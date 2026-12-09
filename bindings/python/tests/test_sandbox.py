@@ -1,0 +1,304 @@
+"""End-to-end tests of potatolang_sandbox over the real libptl_sandbox_c.
+
+Run: PYTHONPATH=bindings/python python3 -m unittest discover -s bindings/python/tests -v
+"""
+
+import ctypes
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from potatolang_sandbox import CompiledProgram, CompileError, Receipt, Sandbox, SandboxRunError, _load, library_path, version
+
+
+SALES_CSV = "region,qty,price\nnorth,3,2.5\nsouth,5,1.0\nnorth,2,4.0\n"
+
+
+class LibraryTests(unittest.TestCase):
+    def test_library_loads_and_reports_a_version(self):
+        self.assertTrue(library_path().is_file())
+        self.assertRegex(version(), r"^\d+\.\d+\.\d+")
+
+    def test_unknown_request_fields_are_refused(self):
+        lib = _load()
+        ptr = lib.ptl_sandbox_eval_json(json.dumps({"code": "1", "shell": "rm -rf /"}).encode())
+        try:
+            r = json.loads(ctypes.string_at(ptr))
+        finally:
+            lib.ptl_sandbox_free_string(ptr)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["error"]["code"], "A606")
+        self.assertIn("shell", r["error"]["message"])
+
+    def test_null_and_bad_json_requests_give_receipts(self):
+        lib = _load()
+        for arg in (None, b"{not json", b"[1, 2]"):
+            ptr = lib.ptl_sandbox_eval_json(arg)
+            try:
+                r = json.loads(ctypes.string_at(ptr))
+            finally:
+                lib.ptl_sandbox_free_string(ptr)
+            self.assertEqual((r["schema"], r["ok"], r["error"]["code"]), ("ptl.receipt/1", False, "A606"), r)
+
+
+class EvalTests(unittest.TestCase):
+    def test_cold_eval_returns_the_last_expression_and_stdout(self):
+        r = Sandbox.strict_python().eval("xs = [x * x for x in range(5)]\nprint('sum', sum(xs))\n{'n': len(xs), 'max': max(xs)}\n")
+        self.assertTrue(r.ok, r.raw_json)
+        self.assertEqual(r.exit_code, 0)
+        self.assertEqual(r.result, {"n": 5, "max": 16})
+        self.assertEqual(r.stdout, "sum 30\n")
+        self.assertGreater(r.fuel_used, 0)
+        self.assertEqual(len(r.source_sha256), 64)
+        self.assertIsNone(r.error)
+        self.assertIsInstance(r, Receipt)
+        self.assertEqual(json.loads(r.raw_json)["schema"], "ptl.receipt/1")
+
+    def test_ptl_dialect(self):
+        r = Sandbox.strict().eval("var total = 0\nfor i in range(4)\n    total += i\nend\ntotal\n")
+        self.assertTrue(r.ok, r.raw_json)
+        self.assertEqual(r.result, 6)
+
+    def test_inputs_are_typed_globals(self):
+        sb = Sandbox.strict_python().with_input("prices", {"spud": 2.5, "yam": 4.0}).with_input("qty", 3)
+        r = sb.eval("{k: v * qty for k, v in prices.items()}")
+        self.assertTrue(r.ok, r.raw_json)
+        self.assertEqual(r.result, {"spud": 7.5, "yam": 12.0})
+
+    def test_with_open_on_virtual_csv_and_json_files(self):
+        sb = (
+            Sandbox.strict_python()
+            .with_read_only_file("data/sales.csv", SALES_CSV)
+            .with_read_only_file("cfg.json", json.dumps({"currency": "AED", "min_qty": 3}))
+        )
+        code = """import csv, json
+from collections import Counter
+with open("cfg.json") as f:
+    cfg = json.load(f)
+with open("data/sales.csv", newline="") as f:
+    rows = list(csv.DictReader(f))
+by_region = Counter()
+for r in rows:
+    by_region[r["region"]] += int(r["qty"])
+revenue = sum(int(r["qty"]) * float(r["price"]) for r in rows)
+with open("out/summary.json", "w") as f:
+    json.dump({"revenue": revenue}, f)
+{"currency": cfg["currency"], "regions": dict(by_region), "big": [k for k, v in by_region.items() if v >= cfg["min_qty"]], "revenue": revenue}
+"""
+        r = sb.eval(code)
+        self.assertTrue(r.ok, r.raw_json)
+        self.assertEqual(r.result, {"currency": "AED", "regions": {"north": 5, "south": 5}, "big": ["north", "south"], "revenue": 20.5})
+        self.assertEqual(json.loads(r.files["out/summary.json"]), {"revenue": 20.5})
+
+    def test_writable_virtual_files_never_touch_the_disk(self):
+        with tempfile.TemporaryDirectory(dir=os.path.expanduser("~/.cache")) as d:
+            target = Path(d) / "pwn.txt"
+            sb = Sandbox.strict_python().with_virtual_text("notes.txt", "a\n")
+            r = sb.eval(f"with open('notes.txt', 'a') as f:\n    f.write('b\\n')\nread_file('notes.txt')\n")
+            self.assertTrue(r.ok, r.raw_json)
+            self.assertEqual((r.result, r.files), ("a\nb\n", {"notes.txt": "a\nb\n"}))
+            r = sb.eval(f"with open({str(target)!r}, 'w') as f:\n    f.write('owned')\n")
+            self.assertEqual(r.error_code, "R222", r.raw_json)
+            self.assertFalse(target.exists())
+
+    def test_read_only_files_refuse_writes(self):
+        r = Sandbox.strict_python().with_read_only_file("ro.txt", "x").eval("with open('ro.txt', 'w') as f:\n    f.write('y')\n")
+        self.assertEqual(r.error_code, "R222", r.raw_json)
+
+    def test_numpy_simd_tensors(self):
+        code = """import numpy as np
+a = np.array([[1.0, 2.0], [3.0, 4.0]])
+b = np.ones((2, 2))
+c = a @ b + np.eye(2) * 10
+{"shape": list(c.shape), "sum": float(np.sum(c)), "mean": float(np.mean(a)), "dot": float(np.dot(np.array([1.0, 2.0]), np.array([3.0, 4.0]))), "max": float(np.max(np.maximum(a, 2.5)))}
+"""
+        r = Sandbox.strict_python().eval(code)
+        self.assertTrue(r.ok, r.raw_json)
+        self.assertEqual(r.result, {"shape": [2, 2], "sum": 40.0, "mean": 2.5, "dot": 11.0, "max": 4.0})
+
+    def test_deterministic_receipts(self):
+        code = "import random\nprint(random.random())\n[random.randint(1, 100) for _ in range(5)]\n"
+        a = Sandbox.strict_python(seed=7).eval(code)
+        b = Sandbox.strict_python(seed=7).eval(code)
+        c = Sandbox.strict_python(seed=8).eval(code)
+        self.assertTrue(a.ok, a.raw_json)
+        self.assertEqual((a.result, a.stdout, a.fuel_used, a.source_sha256), (b.result, b.stdout, b.fuel_used, b.source_sha256))
+        self.assertNotEqual(a.result, c.result)
+        self.assertTrue(a.deterministic)
+
+    def test_check_errors_have_positions(self):
+        r = Sandbox.strict_python().eval("def f(a: int) -> int:\n    return a\n\nf('x')\n")
+        self.assertFalse(r.ok)
+        self.assertEqual(r.error.line, 4, r.raw_json)
+        with self.assertRaises(SandboxRunError):
+            r.raise_for_error()
+
+
+class SecurityTests(unittest.TestCase):
+    def assertFault(self, code, expected, sb=None):
+        r = (sb or Sandbox.strict_python()).eval(code)
+        self.assertFalse(r.ok, r.raw_json)
+        self.assertEqual(r.error_code, expected, r.raw_json)
+        self.assertEqual(r.exit_code, 4 if expected in ("R223", "R224", "R225", "R226") else 1)
+        return r
+
+    def test_host_file_subprocess_os_and_env_are_denied(self):
+        r = self.assertFault("print(open('/etc/passwd').read())\n", "R222")
+        self.assertTrue(any(d.startswith("filesystem:") for d in r.capabilities_denied), r.capabilities_denied)
+        r = self.assertFault("import subprocess\nsubprocess.run(['id'])\n", "R222")
+        self.assertTrue(any(d.startswith("subprocess:") for d in r.capabilities_denied), r.capabilities_denied)
+        self.assertFault("import os\nprint(os.listdir('/'))\n", "R222")
+        self.assertFault("import os\nprint(os.environ)\n", "R222")
+        self.assertFault("import requests\nrequests.get('https://example.com')\n", "R222")
+
+    def test_infinite_loop_runs_out_of_fuel(self):
+        r = self.assertFault("while True:\n    pass\n", "R223", Sandbox.strict_python(fuel=50_000))
+        self.assertEqual(r.fuel_used, 50_000)
+
+    def test_wall_time_stops_jitted_code(self):
+        sb = Sandbox.strict_python(fuel=10**15, timeout_ms=100)
+        t = time.perf_counter()
+        self.assertFault("def spin(n: int) -> int:\n    i = 0\n    while True:\n        i += 1\n    return i\n\nspin(1)\n", "R225", sb)
+        self.assertLess(time.perf_counter() - t, 5.0)
+
+    def test_memory_bomb_hits_the_heap_budget(self):
+        self.assertFault("x = 'a' * 100000000\nprint(len(x))\n", "R224", Sandbox.strict_python(memory_mb=8))
+        self.assertFault("xs = []\nwhile True:\n    xs.append([0] * 1000)\n", "R224", Sandbox.strict_python(memory_mb=8, fuel=10**9))
+
+    def test_output_flood_hits_the_output_budget(self):
+        self.assertFault("while True:\n    print('flood' * 100)\n", "R226", Sandbox.strict_python(output_kb=4, fuel=10**9))
+
+    def test_try_except_cannot_swallow_sandbox_faults(self):
+        r = self.assertFault("import os\ntry:\n    print(os.listdir('/'))\nexcept Exception:\n    print('swallowed')\n", "R222")
+        self.assertNotIn("swallowed", r.stdout)
+        self.assertFault("try:\n    while True:\n        pass\nexcept:\n    pass\nprint('after')\n", "R223", Sandbox.strict_python(fuel=20_000))
+        self.assertFault("try:\n    x = 'a' * 100000000\nexcept Exception:\n    x = ''\n", "R224", Sandbox.strict_python(memory_mb=8))
+
+
+class ToolTests(unittest.TestCase):
+    def test_python_host_tools(self):
+        calls = []
+
+        def get_price(item):
+            calls.append(item)
+            return {"spud": 2.5, "yam": 4.0}[item]
+
+        sb = Sandbox.strict_python().register_tool("get_price", get_price).register_tool("tax", lambda amount, rate: round(amount * rate, 2))
+        r = sb.eval("total = sum(tools.get_price(i) for i in ['spud', 'yam', 'spud'])\n{'total': total, 'tax': tools.tax(total, 0.05)}\n")
+        self.assertTrue(r.ok, r.raw_json)
+        self.assertEqual(r.result, {"total": 9.0, "tax": 0.45})
+        self.assertEqual(calls, ["spud", "yam", "spud"])
+        self.assertEqual([c["name"] for c in r.tool_calls], ["get_price"] * 3 + ["tax"])
+        self.assertTrue(all(c["ok"] for c in r.tool_calls))
+
+    def test_tool_exceptions_are_catchable_tool_errors(self):
+        def boom(x):
+            raise ValueError(f"no item {x}")
+
+        sb = Sandbox.strict_python().register_tool("lookup", boom)
+        r = sb.eval("tools.lookup(3)\n")
+        self.assertFalse(r.ok)
+        self.assertEqual(r.error_code, "R218", r.raw_json)
+        self.assertIn("no item 3", r.error.message)
+        r = sb.eval("try:\n    tools.lookup(3)\n    out = 'no'\nexcept Exception as e:\n    out = 'caught'\nout\n")
+        self.assertEqual(r.result, "caught", r.raw_json)
+        self.assertFalse(r.tool_calls[0]["ok"])
+
+    def test_unregistered_tools_are_denied(self):
+        r = Sandbox.strict_python().register_tool("a", lambda: 1).eval("tools.b()\n")
+        self.assertEqual(r.error_code, "R222", r.raw_json)
+
+    def test_tool_results_that_are_not_json_fail_cleanly(self):
+        r = Sandbox.strict_python().register_tool("obj", lambda: object()).eval("tools.obj()\n")
+        self.assertEqual(r.error_code, "R218", r.raw_json)
+
+    def test_keyboard_interrupt_in_a_tool_is_raised_after_the_run(self):
+        def stop():
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            Sandbox.strict_python().register_tool("stop", stop).eval("tools.stop()\n")
+
+
+class CompiledTests(unittest.TestCase):
+    def test_compiled_runs_match_eval_and_are_fast(self):
+        sb = Sandbox.strict_python().with_input("n", 10)
+        code = "def tri(k):\n    return k * (k + 1) // 2\n[tri(i) for i in range(n)]\n"
+        cold = sb.eval(code)
+        with sb.compile(code) as prog:
+            self.assertIsInstance(prog, CompiledProgram)
+            self.assertEqual(prog.source_sha256, cold.source_sha256)
+            warm = sb.eval_compiled(prog)
+            self.assertTrue(warm.ok, warm.raw_json)
+            self.assertEqual((warm.result, warm.stdout, warm.fuel_used), (cold.result, cold.stdout, cold.fuel_used))
+            # Fresh state every run.
+            for _ in range(20):
+                self.assertEqual(sb.eval_compiled(prog).result, cold.result)
+            runs = 500
+            t = time.perf_counter()
+            for _ in range(runs):
+                sb.eval_compiled(prog)
+            per_run_us = (time.perf_counter() - t) / runs * 1e6
+            t = time.perf_counter()
+            for _ in range(20):
+                sb.eval(code)
+            cold_us = (time.perf_counter() - t) / 20 * 1e6
+        print(f"\n    eval {cold_us:.1f} us/run, eval_compiled {per_run_us:.1f} us/run (from Python, incl. JSON)")
+        self.assertLess(per_run_us, cold_us)
+        self.assertLess(per_run_us, 5000)
+        self.assertTrue(prog.closed)
+        with self.assertRaises(ValueError):
+            sb.eval_compiled(prog)
+
+    def test_compiled_runs_have_isolated_state_and_files(self):
+        sb = Sandbox.strict_python().with_virtual_text("log.txt", "")
+        with sb.compile("with open('log.txt', 'a') as f:\n    f.write('run\\n')\nread_file('log.txt')\n") as prog:
+            self.assertEqual([sb.eval_compiled(prog).result for _ in range(3)], ["run\n"] * 3)
+
+    def test_compiled_programs_take_tools_and_new_inputs(self):
+        sb = Sandbox.strict_python().with_input("ids", [1, 2]).register_tool("double", lambda x: 2 * x)
+        prog = sb.compile("[tools.double(i) for i in ids]\n")
+        self.assertEqual(sb.eval_compiled(prog).result, [2, 4])
+        # Other input values still give the right answer (compiled again for that run).
+        self.assertEqual(sb.with_input("ids", [5]).eval_compiled(prog).result, [10])
+        del prog  # __del__ frees it
+
+    def test_compile_errors_raise(self):
+        with self.assertRaises(CompileError) as cm:
+            Sandbox.strict_python().compile("def f(:\n")
+        self.assertFalse(cm.exception.receipt.ok)
+        self.assertTrue(cm.exception.receipt.error.code)
+
+    def test_denied_capabilities_stay_denied_when_compiled(self):
+        sb = Sandbox.strict_python()
+        with sb.compile("import os\ntry:\n    print(os.listdir('/'))\nexcept Exception:\n    pass\nprint('escaped')\n") as prog:
+            for _ in range(2):
+                r = sb.eval_compiled(prog)
+                self.assertEqual(r.error_code, "R222", r.raw_json)
+                self.assertNotIn("escaped", r.stdout)
+
+    def test_low_level_compile_api(self):
+        lib = _load()
+        err = ctypes.c_void_p()
+        handle = lib.ptl_sandbox_compile(b"1 + 2", b"py", ctypes.byref(err))
+        self.assertTrue(handle)
+        self.assertIsNone(err.value)
+        ptr = lib.ptl_sandbox_eval_compiled_json(handle, None)
+        try:
+            self.assertEqual(json.loads(ctypes.string_at(ptr))["result"], 3)
+        finally:
+            lib.ptl_sandbox_free_string(ptr)
+            lib.ptl_sandbox_free_program(handle)
+        handle = lib.ptl_sandbox_compile(b"1 +", b"cobol", ctypes.byref(err))
+        self.assertFalse(handle)
+        self.assertTrue(err.value)
+        lib.ptl_sandbox_free_string(err.value)
+        lib.ptl_sandbox_free_program(None)
+        lib.ptl_sandbox_free_string(None)
+
+
+if __name__ == "__main__":
+    unittest.main()

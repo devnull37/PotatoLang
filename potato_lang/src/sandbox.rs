@@ -547,6 +547,12 @@ impl Sandbox {
         }
     }
 
+    /// Whether [`Sandbox::eval_compiled`] runs `program` as compiled (same dialect, inputs and
+    /// imported virtual files), without compiling it again first.
+    pub fn runs_compiled(&self, program: &CompiledProgram) -> bool {
+        self.compatible(&program.inner)
+    }
+
     fn compatible(&self, c: &CompiledInner) -> bool {
         self.input_error.is_none()
             && c.dialect == self.policy.dialect
@@ -826,7 +832,8 @@ mod cache {
     use std::rc::Rc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    const CAPACITY: usize = 16;
+    // As large as the `potato code-mode` compiled cache, so its hits never rebuild bytecode.
+    const CAPACITY: usize = 64;
 
     thread_local! {
         static LOCALS: RefCell<Vec<(u64, Rc<Local>)>> = const { RefCell::new(Vec::new()) };

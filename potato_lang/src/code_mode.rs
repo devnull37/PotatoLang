@@ -9,15 +9,22 @@
 //! Tools: `run_code` (a `ptl.receipt/1` receipt), `check_code` (diagnostics) and
 //! `sandbox_info` (policy, modules, host tools). A caller can tighten the server's budgets
 //! for one call but never raise them.
+//!
+//! Agents often run the same script again (a retry, a poll, the same report on new data in
+//! the same files). `run_code` keeps the last [`CACHE_CAPACITY`] compiled programs, keyed by
+//! (source SHA-256, dialect, input names and values, virtual file names): a repeated call skips
+//! parsing, checking and compiling and runs the bytecode directly. Every run still gets a fresh
+//! VM, heap, virtual filesystem and budget, so cached runs share no state.
 
 use crate::error::render::{fix_json, json_list, Obj};
 use crate::mcp::json::{parse, Json};
 use crate::mcp::{check_initialize, no_cursor, schema, serve_with, Rpc};
-use crate::sandbox::Dialect;
+use crate::sandbox::{CompiledProgram, Dialect};
 use crate::sandbox_cli::{flag_name, flag_value, json_value, PolicyArgs};
 use ptl_rt::sandbox::{normalize_path, CapabilityPolicy};
 use ptl_rt::Value;
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::time::Duration;
 
@@ -55,6 +62,8 @@ const INSTRUCTIONS: &str = "Write one short program per task and call run_code; 
 const MODULES: [&str; 15] = ["json", "csv", "re", "math", "random", "hashlib", "base64", "uuid", "datetime", "numpy", "collections", "itertools", "statistics", "functools", "string"];
 const MAX_HTTP_BODY: u64 = 1 << 20;
 const MAX_HTTP_TIMEOUT_MS: u64 = 30_000;
+/// Compiled programs `run_code` keeps (least recently used is dropped first).
+pub const CACHE_CAPACITY: usize = 64;
 
 // ---------------------------------------------------------------------------------------------
 // host tools from the manifest
@@ -280,6 +289,50 @@ pub fn load_manifest(text: &str) -> Result<Vec<HostTool>, String> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// compiled-program cache
+
+/// What a compiled program depends on. Inputs are part of the program text (typed `let`
+/// bindings), so their values are in the key; virtual files are read at run time, so only
+/// their names are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CacheKey {
+    source_sha256: String,
+    dialect: &'static str,
+    /// (name, JSON) sorted by name.
+    inputs: Vec<(String, String)>,
+    /// Sorted virtual file names of the call.
+    files: Vec<String>,
+}
+
+/// A small LRU of compiled programs, most recent first.
+#[derive(Default)]
+struct CompileCache {
+    entries: VecDeque<(CacheKey, CompiledProgram)>,
+    hits: u64,
+    misses: u64,
+}
+
+impl CompileCache {
+    fn get(&mut self, key: &CacheKey) -> Option<CompiledProgram> {
+        let i = self.entries.iter().position(|(k, _)| k == key)?;
+        let entry = self.entries.remove(i)?;
+        let program = entry.1.clone();
+        self.entries.push_front(entry);
+        Some(program)
+    }
+
+    fn put(&mut self, key: CacheKey, program: CompiledProgram) {
+        self.entries.retain(|(k, _)| *k != key);
+        self.entries.push_front((key, program));
+        self.entries.truncate(CACHE_CAPACITY);
+    }
+
+    fn json(&self) -> String {
+        Obj::new().num("capacity", CACHE_CAPACITY).num("entries", self.entries.len()).num("hits", self.hits).num("misses", self.misses).finish()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // the server
 
 /// The Code Mode MCP server: a policy ceiling, host tools and the MCP lifecycle.
@@ -289,6 +342,7 @@ pub struct CodeMode {
     catalog: Json,
     initialized: bool,
     ready: bool,
+    cache: RefCell<CompileCache>,
 }
 
 fn catalog(tools: &[HostTool]) -> String {
@@ -320,7 +374,7 @@ type ToolResult = Result<(String, bool), String>;
 impl CodeMode {
     pub fn new(policy: PolicyArgs, tools: Vec<HostTool>) -> Self {
         let catalog = parse(&catalog(&tools)).expect("valid Code Mode tool catalog");
-        CodeMode { policy, tools, catalog, initialized: false, ready: false }
+        CodeMode { policy, tools, catalog, initialized: false, ready: false, cache: RefCell::default() }
     }
 
     /// Handle one JSON-RPC line (for tests and embedders); `None` for notifications.
@@ -366,6 +420,12 @@ impl CodeMode {
             p.seed = n.parse().map_err(|_| "seed must be a whole number below 2^64")?;
         }
         let mut sb = p.sandbox(dialect);
+        let mut key = CacheKey {
+            source_sha256: ptl_rt::sandbox::sha256_hex(code.as_bytes()),
+            dialect: if dialect == Dialect::Python { "py" } else { "ptl" },
+            inputs: vec![],
+            files: vec![],
+        };
         if let Some(files) = args.get("files") {
             for (path, text) in files.object()? {
                 let text = text.text().ok_or_else(|| format!("files.{path} must be a string"))?;
@@ -374,23 +434,50 @@ impl CodeMode {
                     return Err(format!("files.{path}: the path is empty or a server mount"));
                 }
                 sb = sb.with_virtual_text(&normal, text);
+                key.files.push(normal);
             }
         }
+        key.files.sort();
         if let Some(inputs) = args.get("inputs") {
+            // A JSON object: names come sorted and `dump` is canonical.
             for (name, value) in inputs.object()? {
-                let value = json_value(&value.dump()).map_err(|e| format!("inputs.{name}: {e}"))?;
+                let text = value.dump();
+                let value = json_value(&text).map_err(|e| format!("inputs.{name}: {e}"))?;
                 sb = sb.with_input(name, value);
+                key.inputs.push((name.clone(), text));
             }
         }
         for tool in &self.tools {
             let tool = tool.clone();
             sb.register_tool(&tool.name.clone(), move |args, _| tool.call(args));
         }
-        let receipt = sb.eval(code);
+        let (receipt, hit) = self.run_cached(&mut sb, code, key);
         let mut json = receipt.to_json();
         json.pop();
-        json.push_str(&format!(",\"limits\":{}}}", p.limits_json()));
+        json.push_str(&format!(",\"limits\":{},\"cache\":\"{}\"}}", p.limits_json(), if hit { "hit" } else { "miss" }));
         Ok((json, !receipt.ok))
+    }
+
+    /// Run `code` from the compiled cache (`true`), or compile, cache and run it (`false`).
+    /// The receipt is the one `Sandbox::eval` gives either way.
+    fn run_cached(&self, sb: &mut crate::sandbox::Sandbox, code: &str, key: CacheKey) -> (crate::sandbox::ExecutionReceipt, bool) {
+        let mut cache = self.cache.borrow_mut();
+        if let Some(program) = cache.get(&key).filter(|p| sb.runs_compiled(p)) {
+            cache.hits += 1;
+            drop(cache);
+            return (sb.eval_compiled(&program), true);
+        }
+        cache.misses += 1;
+        let program = match sb.compile(code) {
+            Ok(p) => p,
+            // Programs that do not compile are not cached: the receipt carries the errors.
+            Err(receipt) => return (receipt, false),
+        };
+        if sb.runs_compiled(&program) {
+            cache.put(key, program.clone());
+        }
+        drop(cache);
+        (sb.eval_compiled(&program), false)
     }
 
     fn check_code(&self, args: &Json) -> ToolResult {
@@ -458,6 +545,7 @@ impl CodeMode {
             .str("numpy", "np.array/zeros/ones/arange/dot/matmul/sum/mean/... on SIMD tensors with autodiff")
             .raw("mounts", &mounts)
             .raw("tools", &tools)
+            .raw("compiled_cache", &self.cache.borrow().json())
             .str("files", "with open(p) as f (r, w, a), read_file(p), write_file(p, s), csv.read(p), json.load(p) on virtual files")
             .str("result", "the last top-level expression (else a global `result`)")
             .finish()

@@ -1,0 +1,38 @@
+{
+  "tools": [
+    {
+      "name": "get_price",
+      "description": "Unit price of a product by SKU: {sku, name, price, currency}. Unknown SKUs fail.",
+      "kind": "static",
+      "responses": {
+        "spud-001": {"sku": "spud-001", "name": "Russet", "price": 2.5, "currency": "AED"},
+        "spud-002": {"sku": "spud-002", "name": "Yukon Gold", "price": 3.75, "currency": "AED"},
+        "spud-003": {"sku": "spud-003", "name": "Sweet Potato", "price": 4.0, "currency": "AED"}
+      },
+      "default": null
+    },
+    {
+      "name": "get_customer",
+      "description": "Customer record by id: {id, name, tier}. Unknown ids give a guest record.",
+      "kind": "static",
+      "responses": {
+        "42": {"id": 42, "name": "Ada", "tier": "gold"},
+        "7": {"id": 7, "name": "Grace", "tier": "silver"}
+      },
+      "default": {"id": 0, "name": "guest", "tier": "none"}
+    },
+    {
+      "name": "echo",
+      "description": "Return the arguments unchanged (for testing a client).",
+      "kind": "echo"
+    },
+    {
+      "name": "github_repo",
+      "description": "Public GitHub repository metadata: tools.github_repo(owner, repo).",
+      "kind": "http_get",
+      "url_template": "https://api.github.com/repos/{owner}/{repo}",
+      "allowed_hosts": ["api.github.com"],
+      "timeout_ms": 5000
+    }
+  ]
+}

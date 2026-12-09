@@ -137,6 +137,18 @@ to an allow-listed URL template; redirects are not followed).
 With that manifest, `run_code` with `item = tools.lookup_item(42)` then `item["stock"] * 2` returns a
 receipt with `"result": 24` and one hashed entry in `tool_calls`.
 
+A copy-paste starting point with every kind is in
+[`examples/code_mode_tools.json`](../../examples/code_mode_tools.json).
+
+### Compiled-script cache
+
+`run_code` keeps the last 64 compiled programs, keyed by the source SHA-256, the dialect, the
+input names and values, and the virtual file names. A repeated call (a retry, a poll, the same
+report on new file contents) skips parsing, checking and compiling and runs the bytecode
+directly. Each run still gets a fresh VM, heap, virtual filesystem and budget, so cached runs
+share no state. Every receipt from `run_code` has `"cache": "hit"` or `"miss"`, and
+`sandbox_info` reports `compiled_cache` (capacity, entries, hits, misses).
+
 ## Embedding in Rust
 
 [`potato_lang/examples/embed_sandbox.rs`](../../potato_lang/examples/embed_sandbox.rs) is a complete
@@ -182,6 +194,23 @@ fn main() {
   heap, host and budget under the running sandbox's policy, files, inputs and tools, and gives the
   receipt `eval` gives. Share one program across threads and sandboxes; a program compiled for
   other inputs, another dialect or other imported files is compiled again first.
+
+## Python and Node.js packages
+
+Both packages have zero dependencies.
+
+- **Python** ([`bindings/python`](../../bindings/python)): `potatolang_sandbox` loads the C library
+  `libptl_sandbox_c` with `ctypes` and runs programs in process. Build the library with
+  `CARGO_TARGET_DIR=potato_lang/target cargo build --release --manifest-path ptl_sandbox_c/Cargo.toml`.
+  `Sandbox.strict_python(fuel=..., memory_mb=...)`, `.with_virtual_text`, `.with_read_only_file`,
+  `.with_input`, `.allow_host`, `.register_tool(name, fn)` (Python functions as `tools.NAME(...)`),
+  `.eval(code)`, `.compile(code)` and `.eval_compiled(program)` give a `Receipt` dataclass.
+- **Node.js / TypeScript** ([`bindings/node`](../../bindings/node)): `Sandbox.strictPython({...})`
+  starts one persistent `potato code-mode` worker and multiplexes `eval`, `check` and `info` calls
+  to it. Types are in `index.d.ts`.
+- **C and other languages**: [`ptl_sandbox_c/include/ptl_sandbox.h`](../../ptl_sandbox_c/include/ptl_sandbox.h)
+  is the C ABI. Requests and receipts are JSON text. Host tools answer through a `reply` function,
+  so no memory is freed across the boundary.
 
 ## Security model
 

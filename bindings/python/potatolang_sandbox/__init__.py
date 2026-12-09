@@ -1,0 +1,464 @@
+"""Run untrusted Python 3 code in the PotatoLang sandbox, from Python.
+
+Zero dependencies: the standard library and ``ctypes`` over ``libptl_sandbox_c``.
+
+    from potatolang_sandbox import Sandbox
+
+    sb = Sandbox.strict_python(fuel=200_000).with_virtual_text("sales.csv", "day,amount\\nmon,3\\n")
+    r = sb.eval("rows = csv.read('sales.csv')[1:]\\nsum(int(r[1]) for r in rows)")
+    assert r.ok and r.result == 3
+
+Every run is deny-by-default (no real disk, network, env, subprocess or FFI: error R222) and
+stops at hard budgets: fuel (R223), live heap memory (R224), wall time (R225), output (R226).
+``try``/``except`` inside the program can never catch these.
+
+The shared library is found in this order: ``$PTL_SANDBOX_LIB``; next to this module; the
+repository's ``potato_lang/target/{release,debug}`` (so it works straight from a checkout).
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import sys
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+__all__ = [
+    "Sandbox",
+    "CompiledProgram",
+    "Receipt",
+    "SandboxError",
+    "CompileError",
+    "SandboxRunError",
+    "library_path",
+    "version",
+]
+
+# ---------------------------------------------------------------------------------------------
+# the shared library
+
+
+def _lib_names() -> List[str]:
+    if sys.platform == "darwin":
+        return ["libptl_sandbox_c.dylib"]
+    if sys.platform == "win32":
+        return ["ptl_sandbox_c.dll"]
+    return ["libptl_sandbox_c.so"]
+
+
+def _candidates() -> List[Path]:
+    out: List[Path] = []
+    env = os.environ.get("PTL_SANDBOX_LIB")
+    if env:
+        out.append(Path(env))
+    here = Path(__file__).resolve().parent
+    for name in _lib_names():
+        out.append(here / name)
+    # bindings/python/potatolang_sandbox -> repository root
+    for root in [here.parents[2], Path.cwd()]:
+        for profile in ("release", "debug"):
+            for name in _lib_names():
+                out.append(root / "potato_lang" / "target" / profile / name)
+                out.append(root / "ptl_sandbox_c" / "target" / profile / name)
+    return out
+
+
+def library_path() -> Path:
+    """The shared library this module loads (raises ``OSError`` when none is found)."""
+    env = os.environ.get("PTL_SANDBOX_LIB")
+    if env and not Path(env).is_file():
+        raise OSError(f"PTL_SANDBOX_LIB={env} is not a file")
+    for p in _candidates():
+        if p.is_file():
+            return p
+    raise OSError(
+        "libptl_sandbox_c not found. Build it with:\n"
+        "  CARGO_TARGET_DIR=potato_lang/target cargo build --release --manifest-path ptl_sandbox_c/Cargo.toml\n"
+        "or set PTL_SANDBOX_LIB to its path."
+    )
+
+
+_REPLY = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int)
+_TOOL_CB = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, _REPLY, ctypes.c_void_p)
+
+_lib: Optional[ctypes.CDLL] = None
+_lib_lock = threading.Lock()
+
+
+def _load() -> ctypes.CDLL:
+    global _lib
+    if _lib is not None:
+        return _lib
+    with _lib_lock:
+        if _lib is None:
+            lib = ctypes.CDLL(str(library_path()))
+            # Owned strings come back as raw pointers so they can be freed by the library.
+            lib.ptl_sandbox_version.restype = ctypes.c_char_p
+            lib.ptl_sandbox_version.argtypes = []
+            lib.ptl_sandbox_eval_json.restype = ctypes.c_void_p
+            lib.ptl_sandbox_eval_json.argtypes = [ctypes.c_char_p]
+            lib.ptl_sandbox_eval_with_tools_json.restype = ctypes.c_void_p
+            lib.ptl_sandbox_eval_with_tools_json.argtypes = [ctypes.c_char_p, _TOOL_CB, ctypes.c_void_p]
+            lib.ptl_sandbox_compile.restype = ctypes.c_void_p
+            lib.ptl_sandbox_compile.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+            lib.ptl_sandbox_compile_json.restype = ctypes.c_void_p
+            lib.ptl_sandbox_compile_json.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+            lib.ptl_sandbox_eval_compiled_json.restype = ctypes.c_void_p
+            lib.ptl_sandbox_eval_compiled_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+            lib.ptl_sandbox_eval_compiled_with_tools_json.restype = ctypes.c_void_p
+            lib.ptl_sandbox_eval_compiled_with_tools_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, _TOOL_CB, ctypes.c_void_p]
+            lib.ptl_sandbox_program_sha256.restype = ctypes.c_char_p
+            lib.ptl_sandbox_program_sha256.argtypes = [ctypes.c_void_p]
+            lib.ptl_sandbox_free_program.restype = None
+            lib.ptl_sandbox_free_program.argtypes = [ctypes.c_void_p]
+            lib.ptl_sandbox_free_string.restype = None
+            lib.ptl_sandbox_free_string.argtypes = [ctypes.c_void_p]
+            _lib = lib
+    return _lib
+
+
+def _take_string(lib: ctypes.CDLL, ptr: Optional[int]) -> str:
+    """Copy and free a string the library returned."""
+    if not ptr:
+        raise RuntimeError("ptl_sandbox returned NULL")
+    try:
+        return ctypes.string_at(ptr).decode("utf-8", errors="replace")
+    finally:
+        lib.ptl_sandbox_free_string(ptr)
+
+
+def version() -> str:
+    """The PotatoLang version of the loaded library."""
+    return _load().ptl_sandbox_version().decode()
+
+
+# ---------------------------------------------------------------------------------------------
+# receipts
+
+
+@dataclass(frozen=True)
+class SandboxError:
+    """Why a run failed: ``code`` is stable (R222 capability, R223 fuel, R224 memory, R225 time,
+    R226 output, E1xx check errors, ...); ``line``/``col`` point into the submitted source."""
+
+    code: str
+    message: str
+    hint: Optional[str] = None
+    line: int = 0
+    col: int = 0
+    symbol: Optional[str] = None
+
+    def __str__(self) -> str:
+        at = f"line {self.line}:{self.col}: " if self.line else ""
+        hint = f" (hint: {self.hint})" if self.hint else ""
+        return f"{at}{self.code} {self.message}{hint}"
+
+
+@dataclass(frozen=True)
+class Receipt:
+    """The outcome of one sandboxed run (``ptl.receipt/1``)."""
+
+    ok: bool
+    exit_code: int
+    result: Any
+    stdout: str
+    fuel_used: int
+    memory_peak_bytes: int
+    native_calls: int
+    elapsed_ms: float
+    source_sha256: str
+    deterministic: bool
+    tool_calls: List[Dict[str, Any]] = field(default_factory=list)
+    capabilities_denied: List[str] = field(default_factory=list)
+    files: Dict[str, str] = field(default_factory=dict)
+    error: Optional[SandboxError] = None
+    raw_json: str = ""
+
+    @classmethod
+    def from_json(cls, text: str) -> "Receipt":
+        d = json.loads(text)
+        e = d.get("error")
+        return cls(
+            ok=bool(d.get("ok")),
+            exit_code=int(d.get("exit_code", 1)),
+            result=d.get("result"),
+            stdout=d.get("stdout", ""),
+            fuel_used=int(d.get("fuel_used", 0)),
+            memory_peak_bytes=int(d.get("memory_peak_bytes", 0)),
+            native_calls=int(d.get("native_calls", 0)),
+            elapsed_ms=float(d.get("elapsed_ms") or 0.0),
+            source_sha256=d.get("source_sha256", ""),
+            deterministic=bool(d.get("deterministic", True)),
+            tool_calls=list(d.get("tool_calls") or []),
+            capabilities_denied=list(d.get("capabilities_denied") or []),
+            files=dict(d.get("files") or {}),
+            error=SandboxError(**{k: e.get(k) for k in ("code", "message", "hint", "line", "col", "symbol")}) if e else None,
+            raw_json=text,
+        )
+
+    @property
+    def error_code(self) -> Optional[str]:
+        return self.error.code if self.error else None
+
+    def raise_for_error(self) -> "Receipt":
+        """Return self, or raise ``SandboxRunError`` when the run failed."""
+        if not self.ok:
+            raise SandboxRunError(self)
+        return self
+
+
+class SandboxRunError(Exception):
+    """A failed run, from ``Receipt.raise_for_error``."""
+
+    def __init__(self, receipt: Receipt):
+        self.receipt = receipt
+        super().__init__(str(receipt.error) if receipt.error else f"exit code {receipt.exit_code}")
+
+
+class CompileError(Exception):
+    """``Sandbox.compile`` found errors; ``receipt`` holds them."""
+
+    def __init__(self, receipt: Receipt):
+        self.receipt = receipt
+        super().__init__(str(receipt.error) if receipt.error else "compile failed")
+
+
+# ---------------------------------------------------------------------------------------------
+# compiled programs
+
+
+class CompiledProgram:
+    """A program parsed, checked and compiled once. Run it with ``Sandbox.eval_compiled``.
+
+    Free it with ``close()`` or a ``with`` block (``__del__`` frees it too). It may be shared
+    across threads and sandboxes."""
+
+    def __init__(self, handle: int, lib: ctypes.CDLL):
+        self._handle: Optional[int] = handle
+        self._lib = lib
+        self.source_sha256: str = lib.ptl_sandbox_program_sha256(handle).decode()
+
+    @property
+    def closed(self) -> bool:
+        return self._handle is None
+
+    def _ptr(self) -> int:
+        if self._handle is None:
+            raise ValueError("the compiled program is closed")
+        return self._handle
+
+    def close(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle:
+            self._lib.ptl_sandbox_free_program(handle)
+
+    def __enter__(self) -> "CompiledProgram":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def __repr__(self) -> str:
+        state = "closed" if self.closed else self.source_sha256[:12]
+        return f"<CompiledProgram {state}>"
+
+
+# ---------------------------------------------------------------------------------------------
+# the sandbox
+
+ToolFn = Callable[..., Any]
+
+
+class Sandbox:
+    """A sandbox policy plus virtual files, inputs and host tools.
+
+    Builder methods return ``self``, so calls chain. A ``Sandbox`` holds no native state:
+    every ``eval`` gets a fresh VM, heap, virtual filesystem and budget."""
+
+    def __init__(
+        self,
+        *,
+        dialect: str = "py",
+        fuel: int = 1_000_000,
+        memory_mb: int = 32,
+        timeout_ms: int = 2000,
+        output_kb: int = 64,
+        jit: bool = True,
+        deterministic: bool = True,
+        seed: int = 0,
+    ):
+        if dialect not in ("py", "ptl"):
+            raise ValueError("dialect must be 'py' or 'ptl'")
+        self.dialect = dialect
+        self.fuel = fuel
+        self.memory_mb = memory_mb
+        self.timeout_ms = timeout_ms
+        self.output_kb = output_kb
+        self.jit = jit
+        self.deterministic = deterministic
+        self.seed = seed
+        self._files: Dict[str, str] = {}
+        self._read_only: Dict[str, str] = {}
+        self._inputs: Dict[str, Any] = {}
+        self._hosts: List[str] = []
+        self._tools: Dict[str, ToolFn] = {}
+        self._version = 0  # bumped by every builder call (invalidates the cached request)
+        self._compiled_req: Optional[tuple] = None
+
+    @classmethod
+    def strict_python(cls, **limits: Any) -> "Sandbox":
+        """Python 3 syntax; deny everything; fuel 1,000,000; 32 MiB; 2 s; 64 KiB output."""
+        return cls(dialect="py", **limits)
+
+    @classmethod
+    def strict(cls, **limits: Any) -> "Sandbox":
+        """As ``strict_python`` for programs in PotatoLang syntax."""
+        return cls(dialect="ptl", **limits)
+
+    # ---- builders ----
+
+    def with_virtual_text(self, path: str, text: str) -> "Sandbox":
+        """A writable virtual file (writes stay in the sandbox; see ``Receipt.files``)."""
+        self._files[path] = text
+        self._version += 1
+        return self
+
+    def with_read_only_file(self, path: str, text: str) -> "Sandbox":
+        """A read-only virtual file (writes fail with R222)."""
+        self._read_only[path] = text
+        self._version += 1
+        return self
+
+    def with_input(self, name: str, value: Any) -> "Sandbox":
+        """Bind ``name`` to a JSON-compatible value before the program runs."""
+        # A JSON copy: fails early on non-JSON data, and later changes to `value` do not leak in.
+        self._inputs[name] = json.loads(json.dumps(value))
+        self._version += 1
+        return self
+
+    def allow_host(self, domain: str) -> "Sandbox":
+        """Let ``requests.*`` reach ``domain`` (exact, or ``*.example.com``)."""
+        self._hosts.append(domain)
+        self._version += 1
+        return self
+
+    def register_tool(self, name: str, fn: ToolFn) -> "Sandbox":
+        """Expose ``fn`` to programs as ``tools.NAME(...)``. Arguments and the return value are
+        JSON data; an exception becomes a failed tool call (R218) the program may catch."""
+        if not callable(fn):
+            raise TypeError("fn must be callable")
+        self._tools[name] = fn
+        self._version += 1
+        return self
+
+    # ---- running ----
+
+    def _request(self, code: Optional[str] = None) -> Dict[str, Any]:
+        req: Dict[str, Any] = {
+            "dialect": self.dialect,
+            "fuel": self.fuel,
+            "memory_mb": self.memory_mb,
+            "timeout_ms": self.timeout_ms,
+            "output_kb": self.output_kb,
+            "jit": self.jit,
+            "deterministic": self.deterministic,
+            "seed": self.seed,
+        }
+        if code is not None:
+            req["code"] = code
+        if self._inputs:
+            req["inputs"] = self._inputs
+        if self._files:
+            req["files"] = self._files
+        if self._read_only:
+            req["read_only_files"] = self._read_only
+        if self._hosts:
+            req["allow_hosts"] = self._hosts
+        if self._tools:
+            req["tools"] = list(self._tools)
+        return req
+
+    def _with_tools(self, call: Callable[[Any], Optional[int]]) -> Receipt:
+        """Run ``call(cb)`` with a ctypes callback that dispatches to the registered tools."""
+        lib = _load()
+        escaped: List[BaseException] = []
+        tools = self._tools
+
+        def dispatch(_user: Any, name: bytes, args_json: bytes, reply: Any, ctx: Any) -> None:
+            try:
+                fn = tools[name.decode()]
+                args = json.loads(args_json.decode())
+                value = fn(*args)
+                text = json.dumps(value)
+            except Exception as e:  # the program sees a failed tool call
+                reply(ctx, f"{type(e).__name__}: {e}".encode(), 1)
+                return
+            except BaseException as e:  # KeyboardInterrupt, SystemExit: re-raised after the run
+                escaped.append(e)
+                reply(ctx, b"the host interrupted the tool call", 1)
+                return
+            reply(ctx, text.encode(), 0)
+
+        cb = _TOOL_CB(dispatch)  # referenced until the call returns
+        receipt = Receipt.from_json(_take_string(lib, call(cb)))
+        if escaped:
+            raise escaped[0]
+        return receipt
+
+    def eval(self, code: str) -> Receipt:
+        """Check, compile and run ``code`` once."""
+        lib = _load()
+        req = json.dumps(self._request(code)).encode()
+        if self._tools:
+            return self._with_tools(lambda cb: lib.ptl_sandbox_eval_with_tools_json(req, cb, None))
+        return Receipt.from_json(_take_string(lib, lib.ptl_sandbox_eval_json(req)))
+
+    def compile(self, code: str) -> CompiledProgram:
+        """Compile ``code`` once for this sandbox's dialect and inputs (raises ``CompileError``)."""
+        lib = _load()
+        req = {"code": code, "dialect": self.dialect}
+        for key, value in (("inputs", self._inputs), ("files", self._files), ("read_only_files", self._read_only)):
+            if value:
+                req[key] = value
+        err = ctypes.c_void_p()
+        handle = lib.ptl_sandbox_compile_json(json.dumps(req).encode(), ctypes.byref(err))
+        if not handle:
+            raise CompileError(Receipt.from_json(_take_string(lib, err.value)))
+        return CompiledProgram(handle, lib)
+
+    def _compiled_request(self) -> bytes:
+        """The encoded request of a compiled run, reused while the sandbox is unchanged."""
+        key = (self._version, self.fuel, self.memory_mb, self.timeout_ms, self.output_kb, self.jit, self.deterministic, self.seed)
+        cached = self._compiled_req
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        req = self._request()
+        req.pop("dialect")
+        data = json.dumps(req).encode()
+        self._compiled_req = (key, data)
+        return data
+
+    def eval_compiled(self, program: CompiledProgram) -> Receipt:
+        """Run a compiled program under this sandbox's policy, files, inputs and tools."""
+        lib = _load()
+        data = self._compiled_request()
+        ptr = program._ptr()
+        if self._tools:
+            return self._with_tools(lambda cb: lib.ptl_sandbox_eval_compiled_with_tools_json(ptr, data, cb, None))
+        return Receipt.from_json(_take_string(lib, lib.ptl_sandbox_eval_compiled_json(ptr, data)))
+
+    def __repr__(self) -> str:
+        return (
+            f"<Sandbox {self.dialect} fuel={self.fuel} memory_mb={self.memory_mb} timeout_ms={self.timeout_ms}"
+            f" files={len(self._files) + len(self._read_only)} tools={list(self._tools)}>"
+        )

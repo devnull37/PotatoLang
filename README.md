@@ -51,6 +51,10 @@ sessions that suspend at a tool call and resume when the host answers. The
 [sandbox guide](docs/guides/sandbox.md) covers setup for Claude Code, Codex and OpenCode, embedding,
 the security model and the supported Python subset.
 
+Python and Node.js hosts use the zero-dependency packages in [`bindings/python`](bindings/python)
+(in process, through the C library in [`ptl_sandbox_c`](ptl_sandbox_c)) and
+[`bindings/node`](bindings/node) (one persistent `potato code-mode` worker).
+
 ## Guides
 
 - [Sandbox and Code Mode](docs/guides/sandbox.md)

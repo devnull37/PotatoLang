@@ -1,0 +1,110 @@
+/*
+ * ptl_sandbox.h: C ABI of the PotatoLang sandbox (libptl_sandbox_c).
+ *
+ * Run untrusted Python 3 (or PotatoLang) code in a deny-by-default sandbox with hard budgets
+ * (fuel, live heap memory, wall time, output) and get a `ptl.receipt/1` JSON receipt back.
+ *
+ * Build: cargo build --release --manifest-path ptl_sandbox_c/Cargo.toml
+ *        (gives libptl_sandbox_c.so / .dylib / .dll)
+ *
+ * MEMORY RULES (no allocator is shared across the boundary):
+ *   - Every `char*` this library returns is owned by the caller and must be released with
+ *     ptl_sandbox_free_string(), never with free(). They are never NULL, except where noted.
+ *   - `const char*` results (version, program hash) are owned by the library: never free them.
+ *   - Programs from ptl_sandbox_compile*() are released with ptl_sandbox_free_program().
+ *   - Host tools answer through `reply` (see PtlToolCallback); the library copies the text
+ *     before `reply` returns, so the tool keeps ownership of its own buffer.
+ *
+ * No Rust panic crosses this boundary: an internal failure gives a receipt with error code I799.
+ *
+ * REQUEST JSON (all fields optional except `code` where a run needs it; null = default):
+ *   code             string   program text
+ *   dialect          string   "py" (default) or "ptl"
+ *   fuel             int      default 1000000          (R223 when exceeded)
+ *   memory_mb        int      default 32 (live heap)    (R224)
+ *   timeout_ms       int      default 2000              (R225)
+ *   output_kb        int      default 64 (stdout)       (R226)
+ *   jit              bool     default true  (fuel-metered native code for typed functions)
+ *   deterministic    bool     default true  (fixed seed, virtual clock)
+ *   seed             int      default 0
+ *   inputs           object   name -> JSON value, bound as typed globals before the code runs
+ *   files            object   virtual path -> text (writable; writes never reach the disk)
+ *   read_only_files  object   virtual path -> text (writes fail with R222)
+ *   allow_hosts      array    domains requests.* may reach ("api.example.com", "*.example.com")
+ *   tools            array    host tool names served by the callback (tools.NAME(...) in code)
+ * Unknown fields are rejected (error code A606) so typos never weaken a policy.
+ *
+ * RECEIPT JSON: {"schema":"ptl.receipt/1","ok":..,"exit_code":..,"result":..,"stdout":..,
+ *   "error":{"code","message","hint","line","col","symbol"}|null,"fuel_used":..,
+ *   "memory_peak_bytes":..,"elapsed_ms":..,"deterministic":..,"source_sha256":..,
+ *   "tool_calls":[..],"capabilities_denied":[..],"virtual_files_written":[..],
+ *   "native_calls":..,"files":{path: text written by the program}}
+ *
+ * THREADS: every call is independent and may run on any thread. A PtlCompiledProgram is
+ * immutable and may be shared by concurrent calls on several threads.
+ */
+#ifndef PTL_SANDBOX_H
+#define PTL_SANDBOX_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct PtlCompiledProgram PtlCompiledProgram;
+
+/* How a host tool answers. `text` is a JSON value when is_error == 0, else an error message
+ * the program sees as a failed tool call (R218). The text is copied before reply returns.
+ * Call it once, before the callback returns; later or extra calls are ignored (never UB). */
+typedef void (*PtlToolReply)(void *reply_ctx, const char *text, int is_error);
+
+/* A host tool call: `tool_name` and `args_json` (a JSON array of the positional arguments)
+ * are valid only during the call. The callback runs on the thread that called eval, while
+ * the program waits. A callback that returns without replying fails the call (R218). */
+typedef void (*PtlToolCallback)(void *user_data, const char *tool_name, const char *args_json,
+                                PtlToolReply reply, void *reply_ctx);
+
+/* The library version, e.g. "2.0.0". Static: never free it. */
+const char *ptl_sandbox_version(void);
+
+/* Run request.code once. Returns a receipt (free with ptl_sandbox_free_string). */
+char *ptl_sandbox_eval_json(const char *request_json);
+
+/* As ptl_sandbox_eval_json; tools.NAME(...) for each NAME in request.tools calls `cb`. */
+char *ptl_sandbox_eval_with_tools_json(const char *request_json, PtlToolCallback cb,
+                                       void *user_data);
+
+/* Parse, type-check and compile `source` once. `dialect`: "py" (default when NULL) or "ptl".
+ * Returns NULL on failure and, when err_json_out != NULL, stores the error receipt there
+ * (free it with ptl_sandbox_free_string; it is set to NULL on success). */
+PtlCompiledProgram *ptl_sandbox_compile(const char *source, const char *dialect,
+                                        char **err_json_out);
+
+/* As ptl_sandbox_compile, from a request (code, dialect, inputs, files, read_only_files):
+ * compile against the inputs later runs bind, so those runs skip compilation. */
+PtlCompiledProgram *ptl_sandbox_compile_json(const char *request_json, char **err_json_out);
+
+/* Run a compiled program (microseconds for small programs) with a fresh VM, heap, virtual
+ * filesystem and budget. The request takes every field except `code` (NULL means "{}").
+ * Inputs with other names, types or values than at compile time compile the program again
+ * for this run (same receipt, just slower). */
+char *ptl_sandbox_eval_compiled_json(const PtlCompiledProgram *prog, const char *request_json);
+
+/* As ptl_sandbox_eval_compiled_json, with host tools (see ptl_sandbox_eval_with_tools_json). */
+char *ptl_sandbox_eval_compiled_with_tools_json(const PtlCompiledProgram *prog,
+                                                const char *request_json, PtlToolCallback cb,
+                                                void *user_data);
+
+/* SHA-256 (hex) of the program source. Owned by the program: valid until it is freed. */
+const char *ptl_sandbox_program_sha256(const PtlCompiledProgram *prog);
+
+/* Free a compiled program (NULL is a no-op). No call may use it afterwards. */
+void ptl_sandbox_free_program(PtlCompiledProgram *prog);
+
+/* Free a string this library returned (NULL is a no-op). */
+void ptl_sandbox_free_string(char *s);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PTL_SANDBOX_H */

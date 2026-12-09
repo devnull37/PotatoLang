@@ -8,6 +8,13 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
 
 ### Work packages (WPs) done
 
+- **Python, Node.js and C packages.** `ptl_sandbox_c` is a C ABI (`libptl_sandbox_c`, header
+  `ptl_sandbox.h`): JSON requests in, `ptl.receipt/1` receipts out, compiled programs, host tools
+  through a reply callback, live heap metering. `bindings/python` (`potatolang_sandbox`, ctypes) and
+  `bindings/node` (`@potatolang/sandbox`, one `potato code-mode` worker) have zero dependencies.
+  `potato code-mode` keeps the last 64 compiled programs, so repeated `run_code` calls skip
+  compilation (`"cache": "hit"` in the receipt); `examples/code_mode_tools.json` is a manifest example.
+
 - **Pivot Phase 2 (Python dialect).** `Dialect::Python` (`SandboxPolicy::strict_python()`, `Sandbox::strict_python()`,
   `check_source_with_dialect`): standard Python 3 syntax (indentation blocks, bare assignment, truthiness, `def`,
   stdlib and NumPy imports, `tools.name(...)`, `try`/`except`) lowered onto the Yukon checker, VM, JIT and sandbox,

@@ -1,0 +1,28 @@
+{
+  "name": "@potatolang/sandbox",
+  "version": "2.0.0",
+  "description": "Run untrusted Python 3 code from Node.js in the PotatoLang sandbox (deny-by-default, hard budgets, receipts). Zero dependencies.",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.mjs"
+    }
+  },
+  "files": ["index.mjs", "index.d.ts", "README.md"],
+  "scripts": {
+    "test": "node test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": ["sandbox", "python", "agents", "code-mode", "mcp", "security"],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/devnull37/PotatoLang"
+  },
+  "dependencies": {}
+}

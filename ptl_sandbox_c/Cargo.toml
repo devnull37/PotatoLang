@@ -1,0 +1,23 @@
+[package]
+name = "ptl_sandbox_c"
+version = "2.0.0"
+edition = "2021"
+description = "C ABI for the PotatoLang sandbox: run untrusted Python 3 or PotatoLang code from C, Python (ctypes), Go, ..."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "ptl_sandbox_c"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+potatolang = { path = "../potato_lang" }
+ptl_rt = { path = "../ptl_rt" }
+
+# Same release profile as potato_lang, so a shared CARGO_TARGET_DIR reuses its compiled
+# dependencies (Cranelift included) instead of building them again.
+[profile.release]
+opt-level = 3
+codegen-units = 1
+strip = true

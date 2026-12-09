@@ -432,3 +432,168 @@ fn help_lists_the_new_commands() {
     assert_eq!(code, 0);
     assert!(out.contains("--tools-manifest"), "{out}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// compiled-script cache, files + stdlib + numpy, the example manifest
+
+/// `s` as a JSON string literal.
+fn js(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\t' => o.push_str("\\t"),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn run_code_call(code: &str, extra: &str) -> (&'static str, String) {
+    call("run_code", &format!(r#"{{"code":{}{extra}}}"#, js(code)))
+}
+
+#[test]
+fn code_mode_caches_compiled_programs_with_isolated_runs() {
+    // State a run leaves behind (a global list, an appended virtual file) must not leak into
+    // the next run of the same cached program.
+    let code = "log = []\nfor i in range(n):\n    log.append(i * i)\nwith open(\"out.txt\", \"a\") as f:\n    f.write(\"run\\n\")\nprint(len(log))\n{\"log\": log, \"file\": read_file(\"out.txt\")}\n";
+    let files = r#","files":{"out.txt":"start\n"}"#;
+    let calls = vec![
+        run_code_call(code, &format!(r#","inputs":{{"n":3}}{files}"#)),
+        run_code_call(code, &format!(r#","inputs":{{"n":3}}{files}"#)),
+        run_code_call(code, &format!(r#","inputs":{{"n":3}}{files}"#)),
+        // Other input values: a different program text, so a miss, then a hit.
+        run_code_call(code, &format!(r#","inputs":{{"n":4}}{files}"#)),
+        run_code_call(code, &format!(r#","inputs":{{"n":4}}{files}"#)),
+        // Other virtual file names: a miss (and the program sees the missing file).
+        run_code_call(code, r#","inputs":{"n":3}"#),
+        // A program that does not compile is never cached.
+        run_code_call("def f(:\n", ""),
+        run_code_call("def f(:\n", ""),
+        // Budgets still apply to cached programs, per call.
+        run_code_call("while True:\n    pass\n", r#","fuel":1000"#),
+        run_code_call("while True:\n    pass\n", r#","fuel":2000"#),
+        call("sandbox_info", "{}"),
+    ];
+    let calls: Vec<(&str, &str)> = calls.iter().map(|(m, p)| (*m, p.as_str())).collect();
+    let r = mcp(&[], &calls);
+    let receipts: Vec<(Value, bool)> = r[1..r.len() - 1].iter().map(tool_result).collect();
+    let cache = |i: usize| s(&at(&receipts[i].0, &["cache"]));
+
+    let first = &receipts[0].0;
+    assert_eq!(at(first, &["ok"]), Value::Bool(true), "{}", s(first));
+    assert_eq!(s(&at(first, &["result"])), "{'log': [0, 1, 4], 'file': 'start\\nrun\\n'}");
+    assert_eq!(s(&at(first, &["stdout"])), "3\n");
+    assert_eq!((cache(0), cache(1), cache(2)), ("miss".into(), "hit".into(), "hit".into()));
+    for (again, _) in &receipts[1..3] {
+        for field in ["ok", "result", "stdout", "fuel_used", "source_sha256", "tool_calls", "virtual_files_written"] {
+            assert_eq!(at(again, &[field]), at(first, &[field]), "{field} differs on a cached run: {}", s(again));
+        }
+    }
+    assert_eq!((cache(3), cache(4)), ("miss".into(), "hit".into()));
+    assert_eq!(s(&at(&receipts[4].0, &["result"])), "{'log': [0, 1, 4, 9], 'file': 'start\\nrun\\n'}");
+    assert_eq!(cache(5), "miss");
+    assert_eq!(s(&at(&receipts[5].0, &["result"])), "{'log': [0, 1, 4], 'file': 'run\\n'}", "a new file, not the last run's");
+    assert!(receipts[6].1 && receipts[7].1);
+    assert_eq!((cache(6), cache(7)), ("miss".into(), "miss".into()));
+    assert_eq!(error_code(&receipts[6].0), error_code(&receipts[7].0));
+    assert_eq!((cache(8), cache(9)), ("miss".into(), "hit".into()));
+    assert_eq!((error_code(&receipts[8].0).as_str(), int(&at(&receipts[8].0, &["fuel_used"]))), ("R223", 1000));
+    assert_eq!((error_code(&receipts[9].0).as_str(), int(&at(&receipts[9].0, &["fuel_used"]))), ("R223", 2000));
+
+    let (info, _) = tool_result(r.last().unwrap());
+    let c = at(&info, &["compiled_cache"]);
+    assert_eq!((int(&at(&c, &["capacity"])), int(&at(&c, &["entries"]))), (64, 4), "{}", s(&info));
+    assert_eq!((int(&at(&c, &["hits"])), int(&at(&c, &["misses"]))), (4, 6), "{}", s(&info));
+}
+
+#[test]
+fn code_mode_cache_is_bounded() {
+    // 70 distinct programs, then the first again: it was evicted (64 entries), the last is kept.
+    let mut calls: Vec<(&str, String)> = (0..70).map(|i| run_code_call(&format!("{i} + 1\n"), "")).collect();
+    calls.push(run_code_call("0 + 1\n", ""));
+    calls.push(run_code_call("69 + 1\n", ""));
+    calls.push(call("sandbox_info", "{}"));
+    let calls: Vec<(&str, &str)> = calls.iter().map(|(m, p)| (*m, p.as_str())).collect();
+    let r = mcp(&[], &calls);
+    let n = r.len();
+    let (evicted, _) = tool_result(&r[n - 3]);
+    let (kept, _) = tool_result(&r[n - 2]);
+    assert_eq!((s(&at(&evicted, &["cache"])), s(&at(&evicted, &["result"]))), ("miss".into(), "1".into()));
+    assert_eq!((s(&at(&kept, &["cache"])), s(&at(&kept, &["result"]))), ("hit".into(), "70".into()));
+    let (info, _) = tool_result(&r[n - 1]);
+    assert_eq!(int(&at(&info, &["compiled_cache", "entries"])), 64);
+}
+
+#[test]
+fn code_mode_runs_with_open_counter_and_numpy() {
+    let code = r#"import csv, json
+import numpy as np
+from collections import Counter
+
+with open("data/orders.csv", newline="") as f:
+    rows = list(csv.DictReader(f))
+with open("cfg.json") as f:
+    cfg = json.load(f)
+counts = Counter(r["sku"] for r in rows)
+qty = np.array([float(r["qty"]) for r in rows])
+with open("out/report.json", "w") as f:
+    json.dump({"top": counts.most_common(1)[0][0]}, f)
+{"orders": len(rows), "by_sku": dict(counts), "top": counts.most_common(1), "qty_total": float(np.sum(qty)), "qty_mean": round(float(np.mean(qty)) * cfg["scale"], 3), "report": read_file("out/report.json")}
+"#;
+    let files = r#","files":{"data/orders.csv":"sku,qty\nspud-001,2\nspud-002,1\nspud-001,5\n","cfg.json":"{\"scale\": 2}"}"#;
+    let calls = [run_code_call(code, files), run_code_call(code, files)];
+    let calls: Vec<(&str, &str)> = calls.iter().map(|(m, p)| (*m, p.as_str())).collect();
+    let r = mcp(&[], &calls);
+    for (i, reply) in r[1..].iter().enumerate() {
+        let (receipt, err) = tool_result(reply);
+        assert!(!err, "{}", s(&receipt));
+        assert_eq!(
+            s(&at(&receipt, &["result"])),
+            "{'orders': 3, 'by_sku': {'spud-001': 2, 'spud-002': 1}, 'top': [['spud-001', 2]], 'qty_total': 8.0, 'qty_mean': 5.333, 'report': '{\"top\": \"spud-001\"}'}",
+            "run {i}"
+        );
+        assert_eq!(s(&at(&receipt, &["virtual_files_written"])), "['out/report.json']");
+        assert_eq!(s(&at(&receipt, &["cache"])), if i == 0 { "miss" } else { "hit" });
+    }
+}
+
+#[test]
+fn code_mode_loads_the_example_tools_manifest() {
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/code_mode_tools.json");
+    let code = r#"cart = [("spud-001", 4), ("spud-003", 2), ("spud-001", 1)]
+total = 0.0
+for sku, n in cart:
+    total += tools.get_price(sku)["price"] * n
+customer = tools.get_customer(42)
+guest = tools.get_customer(999)
+try:
+    tools.get_price("nope")
+    missing = "found"
+except Exception as e:
+    missing = "missing"
+{"total": total, "customer": customer["name"], "tier": customer["tier"], "guest": guest["name"], "missing": missing, "echo": tools.echo([1, "two"])}
+"#;
+    let calls = [call("sandbox_info", "{}"), run_code_call(code, ""), ("tools/list", "{}".to_string())];
+    let calls: Vec<(&str, &str)> = calls.iter().map(|(m, p)| (*m, p.as_str())).collect();
+    let r = mcp(&["--tools-manifest", manifest], &calls);
+    let (info, _) = tool_result(&r[1]);
+    let tools = s(&at(&info, &["tools"]));
+    for name in ["get_price", "get_customer", "echo", "github_repo"] {
+        assert!(tools.contains(&format!("tools.{name}(...)")), "{tools}");
+    }
+    let (receipt, err) = tool_result(&r[2]);
+    assert!(!err, "{}", s(&receipt));
+    assert_eq!(
+        s(&at(&receipt, &["result"])),
+        "{'total': 20.5, 'customer': 'Ada', 'tier': 'gold', 'guest': 'guest', 'missing': 'missing', 'echo': [1, 'two']}"
+    );
+    let Value::List(calls) = at(&receipt, &["tool_calls"]) else { panic!() };
+    assert_eq!(calls.len(), 7);
+    let Value::List(listed) = at(&r[3], &["result", "tools"]) else { panic!() };
+    assert!(s(&at(&listed.get(0).unwrap().clone(), &["description"])).contains("tools.github_repo"));
+}
