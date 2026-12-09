@@ -140,6 +140,12 @@ pub enum Op {
     Concat(Reg, Reg),
     Assert(Reg, u32),
     Fail(Reg),
+    /// Python dialect `try`: push a handler (handler pc, filter constant, global slot that
+    /// receives the caught fault as `(code, message, class, text)`). Sandbox faults R222-R226
+    /// are never caught.
+    TryBegin(u32, u32, u32),
+    /// Leave the innermost `try` body normally.
+    TryEnd,
 }
 impl Op {
     pub fn name(self) -> &'static str {
@@ -215,6 +221,8 @@ impl Op {
             Self::Concat(..) => "Concat",
             Self::Assert(..) => "Assert",
             Self::Fail(..) => "Fail",
+            Self::TryBegin(..) => "TryBegin",
+            Self::TryEnd => "TryEnd",
         }
     }
 
@@ -223,7 +231,7 @@ impl Op {
     }
     pub fn patch(&mut self, target: u32) {
         match self {
-            Self::Jump(t) | Self::Branch(_, _, t) | Self::Provided(_, t) | Self::Next(_, _, t) => {
+            Self::Jump(t) | Self::Branch(_, _, t) | Self::Provided(_, t) | Self::Next(_, _, t) | Self::TryBegin(t, _, _) => {
                 *t = target
             }
             _ => panic!("not a jump"),

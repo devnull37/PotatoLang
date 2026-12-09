@@ -28,6 +28,8 @@ pub mod vm;
 pub mod yukon;
 /// Phase 1: embeddable deny-by-default sandbox with budgets, host tools, sessions and receipts.
 pub mod sandbox;
+/// Phase 2: the Python 3 dialect (`Dialect::Python`), lowered onto the Yukon pipeline.
+pub mod py_dialect;
 /// P4: typed Yukon HIR lowering and dynamic entry boundaries for the native tier.
 #[cfg(feature = "jit")]
 pub mod jit;
@@ -38,6 +40,7 @@ mod wasm;
 pub use error::{ErrorKind, PotatoError};
 pub use interp::{Interp, Io};
 pub use parser::parse_program;
+pub use py_dialect::{check_source_with_dialect, Dialect};
 pub use sandbox::{ExecutionReceipt, Sandbox, SandboxError, SandboxPolicy, SandboxSession, SessionStep, ToolCallRecord};
 
 use std::collections::VecDeque;

@@ -965,7 +965,8 @@ fn sequence(v: &Value) -> RtResult<()> {
         Err(Fault::wrong_type("expected a sequence"))
     }
 }
-fn truth(v: &Value) -> RtResult<bool> {
+/// Python truthiness (`bool(x)`): None, 0, 0.0 and empty containers are false.
+pub fn truth(v: &Value) -> RtResult<bool> {
     Ok(match v {
         Value::None => false,
         Value::Bool(b) => *b,

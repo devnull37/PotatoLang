@@ -1,0 +1,2632 @@
+//! Phase 2: the Python 3 dialect (`Dialect::Python`).
+//!
+//! Standard Python 3 source is lowered to Yukon source and then runs through the normal Yukon
+//! pipeline (resolver, type checker, bytecode VM, fuel-metered JIT, sandbox). Nothing about the
+//! Yukon dialect changes: `.ptl` files never pass through this module.
+//!
+//! What the lowering does:
+//! - indentation blocks (`:` headers, one-line suites, `;`) become `end`-closed Yukon blocks;
+//! - bare assignment becomes `var` on the first binding in a scope and plain assignment
+//!   afterwards; names used across blocks are declared (hoisted) in the block that contains all
+//!   their uses; loop variables that already exist, or are reassigned, are renamed;
+//! - parameters that are reassigned or mutated become `var` parameters;
+//! - `import math`, `import numpy as np`, `from re import search`, ... map onto the built-in
+//!   modules (`np.zeros((3, 4))` is `zeros(3, 4)`, `np.dot(a, b)` is `a @ b`); effectful modules
+//!   (`os`, `subprocess`, `requests`, ...) keep their names, so the sandbox capability gate (R222)
+//!   applies exactly as in Yukon;
+//! - `tools.fetch_user(42)` is `tool_call("fetch_user", 42)`;
+//! - `try`/`except` lowers to a VM handler that catches ordinary runtime faults (R201, R205,
+//!   R214, R216-R219, ...) and never the sandbox faults R222-R226;
+//! - `raise E("m")` is `fail("E: m")` (R216), which `except E` catches.
+//!
+//! Python truthiness (`if xs:`, `while n:`, `not s`) and `None`-initialised variables are fixed
+//! with the checker's help: the lowered program is checked, every T308 condition is rewritten to
+//! its explicit Python meaning (`len(xs) > 0`, `n != 0`, `s is not None and len(s) > 0`) and
+//! every `x = None` that is later assigned a `T` is declared `T | None`, then the program is
+//! checked again (a few rounds at most). The explicit forms keep typed code on the JIT.
+//!
+//! Every lowered token remembers where it came from, so static and runtime diagnostics point at
+//! the Python line and column.
+
+use crate::error::diag::{Diag, Span};
+use crate::yukon::TypedProgram;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// The surface syntax of a program.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Dialect {
+    /// Classic Yukon `.ptl` (the default).
+    #[default]
+    Yukon,
+    /// Standard Python 3 syntax (this module).
+    Python,
+}
+
+impl Dialect {
+    pub fn name(self) -> &'static str {
+        match self {
+            Dialect::Yukon => "yukon",
+            Dialect::Python => "python",
+        }
+    }
+    /// `yukon`/`ptl` or `python`/`py`.
+    pub fn parse(s: &str) -> Option<Dialect> {
+        match s.to_ascii_lowercase().as_str() {
+            "yukon" | "ptl" => Some(Dialect::Yukon),
+            "python" | "py" | "python3" => Some(Dialect::Python),
+            _ => None,
+        }
+    }
+    /// The dialect for a file name: `.py` is Python, everything else Yukon.
+    pub fn for_path(path: &str) -> Dialect {
+        if path.ends_with(".py") { Dialect::Python } else { Dialect::Yukon }
+    }
+}
+
+/// Check a whole program in `dialect` without running it. Diagnostics carry positions in
+/// `src` (the Python text for `Dialect::Python`). `Diag::to_json` renders each one.
+pub fn check_source_with_dialect(src: &str, file: &str, dialect: Dialect) -> Vec<Diag> {
+    let mut loader = |p: &std::path::Path| std::fs::read_to_string(p).map_err(|e| e.to_string());
+    check_with_loader(src, file, dialect, &mut loader)
+}
+
+/// [`check_source_with_dialect`] with an import loader.
+pub fn check_with_loader(
+    src: &str,
+    file: &str,
+    dialect: Dialect,
+    loader: &mut dyn FnMut(&std::path::Path) -> Result<String, String>,
+) -> Vec<Diag> {
+    match dialect {
+        Dialect::Yukon => crate::yukon::check_typed_with_loader(src, file, loader).diags,
+        Dialect::Python => {
+            let mut check = |text: &str| crate::yukon::check_typed_unverified(text, file, loader);
+            match lower_checked(src, file, 0, &mut check) {
+                Ok((lowering, checked)) => lowering.python_diags(&checked.diags, 0),
+                Err(diags) => diags,
+            }
+        }
+    }
+}
+
+/// Lower Python source to Yukon source (no checker rounds; truthiness is not rewritten).
+pub fn lower(src: &str, file: &str) -> Result<Lowering, Vec<Diag>> {
+    let program = Program::parse(src, file)?;
+    Ok(program.emit(&Overrides::default()))
+}
+
+/// Lower and repair with the checker. `check` checks a complete Yukon text whose first
+/// `line_offset` lines are a prelude (sandbox inputs) that precedes the lowered program.
+pub fn lower_checked(
+    src: &str,
+    file: &str,
+    line_offset: usize,
+    check: &mut dyn FnMut(&str) -> TypedProgram,
+) -> Result<(Lowering, TypedProgram), Vec<Diag>> {
+    let program = Program::parse(src, file)?;
+    let mut overrides = Overrides::default();
+    let mut round = 0;
+    loop {
+        let lowering = program.emit(&overrides);
+        let checked = check(&lowering.text);
+        round += 1;
+        if round >= 8 || !overrides.learn(&checked.diags, &lowering, line_offset) {
+            return Ok((lowering, checked));
+        }
+    }
+}
+
+// =============================================================================================
+// tokens
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum K {
+    Name,
+    Num,
+    Str,
+    Op,
+}
+
+#[derive(Clone, Debug)]
+struct Tok {
+    k: K,
+    text: String,
+    id: u32,
+    line: u32,
+    col: u32,
+    end_line: u32,
+    end_col: u32,
+}
+
+impl Tok {
+    fn is(&self, s: &str) -> bool {
+        self.text == s && self.k != K::Str
+    }
+    fn name(&self) -> Option<&str> {
+        (self.k == K::Name).then_some(self.text.as_str())
+    }
+    fn adjacent(&self, next: &Tok) -> bool {
+        self.end_line == next.line && self.end_col == next.col
+    }
+}
+
+struct LogicalLine {
+    indent: usize,
+    toks: Vec<Tok>,
+}
+
+const OPS: &[&str] = &[
+    "**=", "//=", ">>=", "<<=", "...", "->", ":=", "**", "//", "==", "!=", "<=", ">=", "<<", ">>", "+=", "-=", "*=",
+    "/=", "%=", "&=", "|=", "^=", "@=", "+", "-", "*", "/", "%", "@", "&", "|", "^", "~", "<", ">", "(", ")", "[",
+    "]", "{", "}", ",", ":", ".", ";", "=", "!",
+];
+
+fn syntax(file: &str, line: u32, col: u32, msg: impl Into<String>) -> Diag {
+    Diag::new("E100", msg).at(Span::new(file, line as usize, col as usize, line as usize, col as usize + 1))
+}
+
+fn tokenize(src: &str, file: &str) -> (Vec<LogicalLine>, Vec<Diag>) {
+    let cs: Vec<char> = src.chars().collect();
+    let n = cs.len();
+    let (mut i, mut line, mut col) = (0usize, 1u32, 1u32);
+    let mut lines = Vec::new();
+    let mut diags = Vec::new();
+    let mut cur: Vec<Tok> = Vec::new();
+    let mut depth = 0usize;
+    let mut at_start = true;
+    let mut indent = 0usize;
+    let mut next_id = 0u32;
+    macro_rules! adv {
+        () => {{
+            if cs[i] == '\n' {
+                line += 1;
+                col = 1;
+            } else {
+                col += 1;
+            }
+            i += 1;
+        }};
+    }
+    while i < n {
+        if at_start && depth == 0 {
+            let mut w = 0;
+            while i < n && matches!(cs[i], ' ' | '\t' | '\x0c') {
+                w = if cs[i] == '\t' { (w / 8 + 1) * 8 } else { w + 1 };
+                adv!();
+            }
+            if i >= n {
+                break;
+            }
+            if cs[i] == '\n' || cs[i] == '\r' {
+                adv!();
+                continue;
+            }
+            if cs[i] == '#' {
+                while i < n && cs[i] != '\n' {
+                    adv!();
+                }
+                continue;
+            }
+            indent = w;
+            at_start = false;
+        }
+        let c = cs[i];
+        let (sl, sc) = (line, col);
+        if matches!(c, ' ' | '\t' | '\x0c' | '\r') {
+            adv!();
+            continue;
+        }
+        if c == '#' {
+            while i < n && cs[i] != '\n' {
+                adv!();
+            }
+            continue;
+        }
+        if c == '\\' && (cs.get(i + 1) == Some(&'\n') || (cs.get(i + 1) == Some(&'\r') && cs.get(i + 2) == Some(&'\n'))) {
+            adv!();
+            while i < n && cs[i] != '\n' {
+                adv!();
+            }
+            adv!();
+            continue;
+        }
+        if c == '\n' {
+            adv!();
+            if depth == 0 {
+                if !cur.is_empty() {
+                    lines.push(LogicalLine { indent, toks: std::mem::take(&mut cur) });
+                }
+                at_start = true;
+            }
+            continue;
+        }
+        let start = i;
+        let mut kind = None;
+        // String literal, with an optional prefix of up to two letters.
+        let mut p = 0;
+        while p < 2 && cs.get(i + p).is_some_and(|c| matches!(c.to_ascii_lowercase(), 'r' | 'b' | 'u' | 'f')) {
+            p += 1;
+        }
+        let q_at = (0..=p).rev().find(|&pre| matches!(cs.get(i + pre), Some('"' | '\'')));
+        if let Some(pre) = q_at {
+            let prefix: String = cs[i..i + pre].iter().map(|c| c.to_ascii_lowercase()).collect();
+            if prefix.contains('b') {
+                diags.push(syntax(file, sl, sc, "bytes literals are not supported").hint("use a str"));
+            }
+            let raw = prefix.contains('r');
+            for _ in 0..pre {
+                adv!();
+            }
+            let q = cs[i];
+            let triple = cs.get(i + 1) == Some(&q) && cs.get(i + 2) == Some(&q);
+            for _ in 0..(if triple { 3 } else { 1 }) {
+                adv!();
+            }
+            let mut closed = false;
+            while i < n {
+                let ch = cs[i];
+                if ch == '\\' {
+                    // Raw strings keep the backslash, but `\"` still does not end them.
+                    let _ = raw;
+                    adv!();
+                    if i < n {
+                        adv!();
+                    }
+                    continue;
+                }
+                if triple {
+                    if ch == q && cs.get(i + 1) == Some(&q) && cs.get(i + 2) == Some(&q) {
+                        adv!();
+                        adv!();
+                        adv!();
+                        closed = true;
+                        break;
+                    }
+                } else if ch == q {
+                    adv!();
+                    closed = true;
+                    break;
+                } else if ch == '\n' {
+                    break;
+                }
+                adv!();
+            }
+            if !closed {
+                diags.push(syntax(file, sl, sc, "unterminated string literal"));
+            }
+            kind = Some(K::Str);
+        } else if c.is_alphabetic() || c == '_' {
+            while i < n && (cs[i].is_alphanumeric() || cs[i] == '_') {
+                adv!();
+            }
+            kind = Some(K::Name);
+        } else if c.is_ascii_digit() || (c == '.' && cs.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
+            while i < n {
+                let d = cs[i];
+                if d.is_alphanumeric() || d == '_' || d == '.' {
+                    let exp = matches!(d, 'e' | 'E') && !(cs[start..i].iter().any(|c| matches!(c, 'x' | 'X')));
+                    adv!();
+                    if exp && matches!(cs.get(i), Some('+' | '-')) {
+                        adv!();
+                    }
+                } else {
+                    break;
+                }
+            }
+            kind = Some(K::Num);
+        } else {
+            for op in OPS {
+                let oc: Vec<char> = op.chars().collect();
+                if cs[i..].starts_with(&oc) {
+                    for _ in 0..oc.len() {
+                        adv!();
+                    }
+                    match *op {
+                        "(" | "[" | "{" => depth += 1,
+                        ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                        _ => {}
+                    }
+                    kind = Some(K::Op);
+                    break;
+                }
+            }
+        }
+        match kind {
+            Some(k) => {
+                cur.push(Tok { k, text: cs[start..i].iter().collect(), id: next_id, line: sl, col: sc, end_line: line, end_col: col });
+                next_id += 1;
+            }
+            None => {
+                diags.push(syntax(file, sl, sc, format!("unexpected character `{c}`")));
+                adv!();
+            }
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(LogicalLine { indent, toks: cur });
+    }
+    if depth > 0 {
+        diags.push(syntax(file, line, col, "a bracket is never closed"));
+    }
+    (lines, diags)
+}
+
+// =============================================================================================
+// statements
+
+type Toks = Vec<Tok>;
+
+#[derive(Clone, Debug, Default)]
+struct Body {
+    stmts: Vec<Stmt>,
+}
+
+#[derive(Clone, Debug)]
+struct Stmt {
+    id: usize,
+    /// The first token (keyword or start of the simple statement).
+    head: Tok,
+    node: Node,
+}
+
+#[derive(Clone, Debug)]
+struct Except {
+    head: Tok,
+    /// Exception class names (empty for a bare `except:`).
+    classes: Vec<String>,
+    name: Option<Tok>,
+    body: Body,
+}
+
+#[derive(Clone, Debug)]
+enum Node {
+    Simple(Toks),
+    If { arms: Vec<(Tok, Toks, Body)>, otherwise: Option<(Tok, Body)> },
+    While { cond: Toks, body: Body },
+    For { target: Toks, iter: Toks, body: Body },
+    Def { name: Tok, params: Toks, ret: Toks, body: Body },
+    Try { body: Body, handlers: Vec<Except>, orelse: Option<Body>, finally: Option<Body> },
+    Record { name: Tok, fields: Vec<Toks> },
+}
+
+const COMPOUND: &[&str] = &["if", "while", "for", "def", "try", "class", "with", "async", "match"];
+
+struct Parser<'a> {
+    lines: Vec<LogicalLine>,
+    pos: usize,
+    next_id: usize,
+    diags: Vec<Diag>,
+    file: &'a str,
+}
+
+/// Index of the first depth-0 `:` that ends a block header (lambda colons skipped).
+fn header_colon(toks: &[Tok]) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut lambdas = 0;
+    for (i, t) in toks.iter().enumerate() {
+        if t.k != K::Op && t.k != K::Name {
+            continue;
+        }
+        match t.text.as_str() {
+            "(" | "[" | "{" if t.k == K::Op => depth += 1,
+            ")" | "]" | "}" if t.k == K::Op => depth -= 1,
+            "lambda" if depth == 0 && t.k == K::Name => lambdas += 1,
+            ":" if depth == 0 && t.k == K::Op => {
+                if lambdas > 0 {
+                    lambdas -= 1;
+                } else {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Split at depth-0 occurrences of `sep`.
+fn split_top(toks: &[Tok], sep: &str) -> Vec<Toks> {
+    let mut out = vec![Vec::new()];
+    let mut depth = 0i32;
+    for t in toks {
+        if t.k == K::Op {
+            match t.text.as_str() {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth -= 1,
+                s if s == sep && depth == 0 => {
+                    out.push(Vec::new());
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.last_mut().unwrap().push(t.clone());
+    }
+    out
+}
+
+fn has_top(toks: &[Tok], sep: &str) -> bool {
+    split_top(toks, sep).len() > 1
+}
+
+impl<'a> Parser<'a> {
+    fn id(&mut self) -> usize {
+        self.next_id += 1;
+        self.next_id
+    }
+    fn err(&mut self, t: &Tok, msg: impl Into<String>, hint: &str) {
+        let mut d = Diag::new("E126", msg).at(Span::new(self.file, t.line as usize, t.col as usize, t.end_line as usize, t.end_col as usize));
+        if !hint.is_empty() {
+            d = d.hint(hint);
+        }
+        self.diags.push(d);
+    }
+    fn block(&mut self, indent: usize) -> Body {
+        let mut body = Body::default();
+        while self.pos < self.lines.len() {
+            let ind = self.lines[self.pos].indent;
+            if ind < indent {
+                break;
+            }
+            if ind > indent {
+                let t = self.lines[self.pos].toks[0].clone();
+                self.diags.push(syntax(self.file, t.line, t.col, "unexpected indent"));
+                let nested = self.block(ind);
+                body.stmts.extend(nested.stmts);
+                continue;
+            }
+            let line = std::mem::take(&mut self.lines[self.pos].toks);
+            self.pos += 1;
+            self.statement(line, indent, &mut body);
+        }
+        body
+    }
+    /// The body of a block header: a one-line suite or the indented lines that follow.
+    fn suite(&mut self, rest: &[Tok], indent: usize, at: &Tok) -> Body {
+        if !rest.is_empty() {
+            let mut body = Body::default();
+            for part in split_top(rest, ";") {
+                if !part.is_empty() {
+                    let s = self.simple(part, indent, true);
+                    body.stmts.extend(s);
+                }
+            }
+            return body;
+        }
+        match self.lines.get(self.pos) {
+            Some(l) if l.indent > indent => {
+                let ind = l.indent;
+                self.block(ind)
+            }
+            _ => {
+                self.diags.push(syntax(self.file, at.line, at.col, "expected an indented block"));
+                Body::default()
+            }
+        }
+    }
+    fn peek_word(&self, indent: usize) -> Option<&str> {
+        let l = self.lines.get(self.pos)?;
+        (l.indent == indent).then(|| l.toks.first().and_then(|t| t.name()))?
+    }
+    fn header(&mut self, toks: &[Tok]) -> Option<(Toks, Toks)> {
+        match header_colon(toks) {
+            Some(c) => Some((toks[1..c].to_vec(), toks[c + 1..].to_vec())),
+            None => {
+                let t = toks.last().unwrap().clone();
+                self.diags.push(syntax(self.file, t.end_line, t.end_col, "expected `:` at the end of the block header"));
+                None
+            }
+        }
+    }
+    fn statement(&mut self, toks: Toks, indent: usize, out: &mut Body) {
+        let head = toks[0].clone();
+        let word = head.name().unwrap_or("");
+        if head.is("@") {
+            // Decorators: only `@dataclass` (with a following class) is understood.
+            let deco: String = toks[1..].iter().map(|t| t.text.as_str()).collect();
+            if !matches!(deco.as_str(), "dataclass" | "dataclasses.dataclass" | "dataclass()") {
+                self.err(&head, "decorators are not supported", "call the function explicitly");
+            }
+            return;
+        }
+        if !COMPOUND.contains(&word) || matches!(word, "match") && !toks.last().is_some_and(|t| t.is(":")) {
+            if matches!(word, "elif" | "else" | "except" | "finally") && header_colon(&toks).is_some() {
+                self.diags.push(syntax(self.file, head.line, head.col, format!("`{word}` without a matching block")));
+                return;
+            }
+            for part in split_top(&toks, ";") {
+                if !part.is_empty() {
+                    let s = self.simple(part, indent, false);
+                    out.stmts.extend(s);
+                }
+            }
+            return;
+        }
+        let Some((h, rest)) = self.header(&toks) else { return };
+        let id = self.id();
+        let node = match word {
+            "if" => {
+                // `if __name__ == "__main__":` runs its body at the top level.
+                let text: String = h.iter().map(|t| t.text.as_str()).collect();
+                if indent == 0 && matches!(text.as_str(), "__name__==\"__main__\"" | "__name__=='__main__'") {
+                    let body = self.suite(&rest, indent, &head);
+                    out.stmts.extend(body.stmts);
+                    return;
+                }
+                let body = self.suite(&rest, indent, &head);
+                let mut arms = vec![(head.clone(), h, body)];
+                let mut otherwise = None;
+                while let Some(w) = self.peek_word(indent) {
+                    if w != "elif" && w != "else" {
+                        break;
+                    }
+                    let line = std::mem::take(&mut self.lines[self.pos].toks);
+                    self.pos += 1;
+                    let kw = line[0].clone();
+                    let Some((h, rest)) = self.header(&line) else { break };
+                    let body = self.suite(&rest, indent, &kw);
+                    if kw.text == "elif" {
+                        arms.push((kw, h, body));
+                    } else {
+                        otherwise = Some((kw, body));
+                        break;
+                    }
+                }
+                Node::If { arms, otherwise }
+            }
+            "while" | "for" => {
+                let body = self.suite(&rest, indent, &head);
+                if self.peek_word(indent) == Some("else") {
+                    let line = std::mem::take(&mut self.lines[self.pos].toks);
+                    self.pos += 1;
+                    self.err(&line[0], format!("`{word} ... else` is not supported"), "use a flag variable");
+                    if let Some((_, rest)) = self.header(&line) {
+                        self.suite(&rest, indent, &head);
+                    }
+                }
+                if word == "while" {
+                    Node::While { cond: h, body }
+                } else {
+                    let in_at = h.iter().position(|t| t.is("in") && t.k == K::Name);
+                    match in_at {
+                        Some(k) if k > 0 && k + 1 < h.len() => Node::For { target: h[..k].to_vec(), iter: h[k + 1..].to_vec(), body },
+                        _ => {
+                            self.diags.push(syntax(self.file, head.line, head.col, "expected `for target in iterable:`"));
+                            return;
+                        }
+                    }
+                }
+            }
+            "def" => {
+                if indent > 0 {
+                    self.err(&head, "nested functions are not supported", "move the def to the top level (or use a lambda)");
+                    self.suite(&rest, indent, &head);
+                    return;
+                }
+                let body = self.suite(&rest, indent, &head);
+                let name = h.first().cloned();
+                let open = h.iter().position(|t| t.is("("));
+                let close = open.and_then(|o| matching(&h, o));
+                match (name, open, close) {
+                    (Some(name), Some(o), Some(c)) if name.k == K::Name && o == 1 => {
+                        let ret = if h.get(c + 1).is_some_and(|t| t.is("->")) { h[c + 2..].to_vec() } else { vec![] };
+                        Node::Def { name, params: h[o + 1..c].to_vec(), ret, body }
+                    }
+                    _ => {
+                        self.diags.push(syntax(self.file, head.line, head.col, "expected `def name(params):`"));
+                        return;
+                    }
+                }
+            }
+            "try" => {
+                let body = self.suite(&rest, indent, &head);
+                let mut handlers = Vec::new();
+                let mut orelse = None;
+                let mut finally = None;
+                while let Some(w) = self.peek_word(indent) {
+                    if !matches!(w, "except" | "else" | "finally") {
+                        break;
+                    }
+                    let line = std::mem::take(&mut self.lines[self.pos].toks);
+                    self.pos += 1;
+                    let kw = line[0].clone();
+                    let Some((h, rest)) = self.header(&line) else { break };
+                    let b = self.suite(&rest, indent, &kw);
+                    match kw.text.as_str() {
+                        "except" => {
+                            let (classes, name) = match h.iter().position(|t| t.is("as") && t.k == K::Name) {
+                                Some(a) => (&h[..a], h.get(a + 1).cloned()),
+                                None => (&h[..], None),
+                            };
+                            let classes = classes
+                                .iter()
+                                .filter(|t| t.k == K::Name)
+                                .map(|t| t.text.clone())
+                                .collect::<Vec<_>>();
+                            let mut classes = classes;
+                            // `json.JSONDecodeError` -> `JSONDecodeError`
+                            classes.retain(|c| c != "json" && c != "requests" && c != "subprocess");
+                            handlers.push(Except { head: kw, classes, name, body: b });
+                        }
+                        "else" => orelse = Some(b),
+                        _ => finally = Some(b),
+                    }
+                }
+                if handlers.is_empty() && finally.is_none() {
+                    self.diags.push(syntax(self.file, head.line, head.col, "`try` needs an `except` or `finally` block"));
+                }
+                Node::Try { body, handlers, orelse, finally }
+            }
+            "class" => {
+                let name = h.first().cloned().filter(|t| t.k == K::Name);
+                let before = self.diags.len();
+                let body = self.suite(&rest, indent, &head);
+                if self.diags.len() > before {
+                    self.diags.truncate(before);
+                    self.err(&head, "classes are not supported (only data classes with typed fields)", "use a dict, a tuple, or `@dataclass` with only `name: type` fields");
+                    return;
+                }
+                let mut fields = Vec::new();
+                let mut ok = name.is_some() && indent == 0;
+                for s in &body.stmts {
+                    match &s.node {
+                        Node::Simple(t) if t.len() == 1 && (t[0].k == K::Str || t[0].is("pass") || t[0].is("...")) => {}
+                        Node::Simple(t) if t.len() >= 3 && t[0].k == K::Name && t[1].is(":") => fields.push(t.clone()),
+                        _ => ok = false,
+                    }
+                }
+                if !ok {
+                    self.err(&head, "classes are not supported (only data classes with typed fields)", "use a dict, a tuple, or `@dataclass` with only `name: type` fields");
+                    return;
+                }
+                Node::Record { name: name.unwrap(), fields }
+            }
+            "with" => {
+                self.err(&head, "`with` is not supported", "use read_file(path) / write_file(path, text) instead of open()");
+                self.suite(&rest, indent, &head);
+                return;
+            }
+            _ => {
+                self.err(&head, format!("`{word}` is not supported"), "");
+                self.suite(&rest, indent, &head);
+                return;
+            }
+        };
+        out.stmts.push(Stmt { id, head, node });
+    }
+    fn simple(&mut self, toks: Toks, _indent: usize, _inline: bool) -> Vec<Stmt> {
+        let head = toks[0].clone();
+        let word = head.name().unwrap_or("");
+        if COMPOUND.contains(&word) && word != "match" {
+            self.diags.push(syntax(self.file, head.line, head.col, format!("`{word}` cannot be used in a one-line block")));
+            return vec![];
+        }
+        match word {
+            "global" | "nonlocal" => {
+                self.err(&head, format!("`{word}` is not supported"), "pass the value in and return the new value");
+                return vec![];
+            }
+            "yield" | "await" => {
+                self.err(&head, format!("`{word}` is not supported"), "");
+                return vec![];
+            }
+            _ => {}
+        }
+        if let Some(t) = toks.iter().find(|t| t.is(":=")) {
+            self.err(t, "the walrus operator `:=` is not supported", "assign on its own line first");
+            return vec![];
+        }
+        if let Some(t) = toks.iter().find(|t| t.k == K::Name && matches!(t.text.as_str(), "yield" | "await")) {
+            self.err(t, format!("`{}` is not supported", t.text), "");
+            return vec![];
+        }
+        let id = self.id();
+        vec![Stmt { id, head, node: Node::Simple(toks) }]
+    }
+}
+
+fn matching(toks: &[Tok], open: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    for (i, t) in toks.iter().enumerate().skip(open) {
+        if t.k != K::Op {
+            continue;
+        }
+        match t.text.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+// =============================================================================================
+// names
+
+const PY_KEYWORDS: &[&str] = &[
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif",
+    "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or",
+    "pass", "raise", "return", "try", "while", "with", "yield",
+];
+/// Python identifiers that are Yukon keywords: renamed with a trailing `_`.
+const YUKON_ONLY_KEYWORDS: &[&str] = &["fn", "let", "var", "end", "test", "type"];
+
+/// Indices of the tokens in `toks` that read or write a variable (attributes, keyword-argument
+/// names, keywords, and names bound by comprehensions or lambdas are left out).
+fn var_refs(toks: &[Tok]) -> Vec<usize> {
+    // Names bound inside a bracket group by `for ... in` or by `lambda ...:`.
+    let mut hidden: Vec<(usize, usize, String)> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        if t.k == K::Op {
+            match t.text.as_str() {
+                "(" | "[" | "{" => stack.push(i),
+                ")" | "]" | "}" => {
+                    if let Some(o) = stack.pop() {
+                        groups.push((o, i));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let group_of = |i: usize| -> (usize, usize) {
+        groups.iter().filter(|(o, c)| *o < i && i < *c).min_by_key(|(o, c)| c - o).copied().unwrap_or((0, toks.len()))
+    };
+    for (i, t) in toks.iter().enumerate() {
+        if t.is("for") && t.k == K::Name {
+            let (o, c) = group_of(i);
+            let mut j = i + 1;
+            while j < c && !(toks[j].is("in") && toks[j].k == K::Name) {
+                if toks[j].k == K::Name {
+                    hidden.push((o, c, toks[j].text.clone()));
+                }
+                j += 1;
+            }
+        }
+        if t.is("lambda") && t.k == K::Name {
+            let (_, c) = group_of(i);
+            let mut j = i + 1;
+            let mut depth = 0;
+            while j < c {
+                let u = &toks[j];
+                if u.is("(") || u.is("[") || u.is("{") {
+                    depth += 1;
+                } else if u.is(")") || u.is("]") || u.is("}") {
+                    depth -= 1;
+                } else if u.is(":") && depth == 0 {
+                    break;
+                } else if u.k == K::Name && depth == 0 && (j == i + 1 || toks[j - 1].is(",") || toks[j - 1].is("*") || toks[j - 1].is("**")) {
+                    hidden.push((i, c, u.text.clone()));
+                }
+                j += 1;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        if t.k != K::Name || PY_KEYWORDS.contains(&t.text.as_str()) {
+            continue;
+        }
+        if i > 0 && toks[i - 1].is(".") {
+            continue;
+        }
+        if is_kwarg(toks, i) {
+            continue;
+        }
+        if hidden.iter().any(|(o, c, n)| *o <= i && i < *c && *n == t.text) {
+            continue;
+        }
+        out.push(i);
+    }
+    out
+}
+
+/// `name=` inside a call's parentheses (a keyword argument), not `==`.
+fn is_kwarg(toks: &[Tok], i: usize) -> bool {
+    if !toks.get(i + 1).is_some_and(|t| t.is("=")) {
+        return false;
+    }
+    let mut depth = 0i32;
+    for t in toks[..i].iter().rev() {
+        if t.is(")") || t.is("]") || t.is("}") {
+            depth += 1;
+        } else if t.is("(") || t.is("[") || t.is("{") {
+            if depth == 0 {
+                return t.is("(");
+            }
+            depth -= 1;
+        }
+    }
+    false
+}
+
+fn names_in(toks: &[Tok]) -> HashSet<String> {
+    var_refs(toks).into_iter().map(|i| toks[i].text.clone()).collect()
+}
+
+/// Names bound by an assignment target (`a`, `a, b`, `(a, [b, c])`, `*rest`).
+fn target_names(toks: &[Tok]) -> Option<Vec<String>> {
+    let toks: Vec<Tok> = toks.to_vec();
+    let mut t = toks.as_slice();
+    if t.is_empty() {
+        return None;
+    }
+    if (t[0].is("(") || t[0].is("[")) && matching(t, 0) == Some(t.len() - 1) {
+        t = &t[1..t.len() - 1];
+    }
+    let parts = split_top(t, ",");
+    if parts.len() == 1 {
+        let p = &parts[0];
+        return match p.as_slice() {
+            [n] if n.k == K::Name && !PY_KEYWORDS.contains(&n.text.as_str()) => Some(vec![n.text.clone()]),
+            [s, n] if s.is("*") && n.k == K::Name => Some(vec![n.text.clone()]),
+            _ if p.len() > 1 && (p[0].is("(") || p[0].is("[")) => target_names(p),
+            _ => None,
+        };
+    }
+    let mut out = Vec::new();
+    for p in parts {
+        if p.is_empty() {
+            continue;
+        }
+        out.extend(target_names(&p)?);
+    }
+    Some(out)
+}
+
+/// The variable at the root of a target like `a[i]`, `a.x`, `a[i].y`.
+fn target_root(toks: &[Tok]) -> Option<String> {
+    let first = toks.first()?;
+    (first.k == K::Name && toks.len() > 1 && (toks[1].is("[") || toks[1].is("."))).then(|| first.text.clone())
+}
+
+#[derive(Debug, Clone)]
+enum Simple {
+    /// `t1 = t2 = value` with an optional annotation on a single target.
+    Assign { targets: Vec<Toks>, ann: Option<Toks>, value: Toks },
+    AugAssign { target: Toks, op: Tok, value: Toks },
+    /// `x: int` (no value).
+    Declare { target: Tok, ann: Toks },
+    Other,
+}
+
+fn classify(toks: &[Tok]) -> Simple {
+    if toks.first().and_then(|t| t.name()).is_some_and(|w| PY_KEYWORDS.contains(&w) && !matches!(w, "None" | "True" | "False" | "lambda" | "not")) {
+        return Simple::Other;
+    }
+    let parts = split_top(toks, "=");
+    if parts.len() >= 2 && parts.iter().all(|p| !p.is_empty()) {
+        let value = parts.last().unwrap().clone();
+        let mut targets: Vec<Toks> = parts[..parts.len() - 1].to_vec();
+        let mut ann = None;
+        if targets.len() == 1 {
+            let colon = split_top(&targets[0], ":");
+            if colon.len() == 2 {
+                ann = Some(colon[1].clone());
+                targets[0] = colon[0].clone();
+            }
+        }
+        return Simple::Assign { targets, ann, value };
+    }
+    let mut depth = 0;
+    for (i, t) in toks.iter().enumerate() {
+        if t.k != K::Op {
+            continue;
+        }
+        match t.text.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            s if depth == 0 && s.len() >= 2 && s.ends_with('=') && !matches!(s, "==" | "!=" | "<=" | ">=") => {
+                return Simple::AugAssign { target: toks[..i].to_vec(), op: t.clone(), value: toks[i + 1..].to_vec() };
+            }
+            _ => {}
+        }
+    }
+    let colon = split_top(toks, ":");
+    if colon.len() == 2 && colon[0].len() == 1 && colon[0][0].k == K::Name {
+        return Simple::Declare { target: colon[0][0].clone(), ann: colon[1].clone() };
+    }
+    Simple::Other
+}
+
+/// What a statement binds and reads directly (not in nested bodies).
+#[derive(Default, Debug)]
+struct Facts {
+    binds: Vec<String>,
+    reads: HashSet<String>,
+}
+
+fn facts(s: &Stmt) -> Facts {
+    let mut f = Facts::default();
+    match &s.node {
+        Node::Simple(toks) => match classify(toks) {
+            Simple::Assign { targets, value, .. } => {
+                f.reads = names_in(&value);
+                for t in &targets {
+                    match target_names(t) {
+                        Some(ns) => f.binds.extend(ns),
+                        None => f.reads.extend(names_in(t)),
+                    }
+                }
+            }
+            Simple::AugAssign { target, value, .. } => {
+                f.reads = names_in(&value);
+                f.reads.extend(names_in(&target));
+            }
+            Simple::Declare { target, .. } => f.binds.push(target.text.clone()),
+            Simple::Other => f.reads = names_in(toks),
+        },
+        Node::If { arms, .. } => {
+            for (_, c, _) in arms {
+                f.reads.extend(names_in(c));
+            }
+        }
+        Node::While { cond, .. } => f.reads = names_in(cond),
+        Node::For { target, iter, .. } => {
+            f.reads = names_in(iter);
+            f.binds = target_names(target).unwrap_or_default();
+        }
+        Node::Def { .. } | Node::Try { .. } | Node::Record { .. } => {}
+    }
+    f
+}
+
+/// Nested bodies of a statement (for `Try`, the handlers come with their binding).
+fn bodies(s: &Stmt) -> Vec<(&Body, Option<String>)> {
+    match &s.node {
+        Node::Simple(_) | Node::Def { .. } | Node::Record { .. } => vec![],
+        Node::If { arms, otherwise } => {
+            let mut v: Vec<_> = arms.iter().map(|(_, _, b)| (b, None)).collect();
+            if let Some((_, b)) = otherwise {
+                v.push((b, None));
+            }
+            v
+        }
+        Node::While { body, .. } | Node::For { body, .. } => vec![(body, None)],
+        Node::Try { body, handlers, orelse, finally } => {
+            let mut v = vec![(body, None)];
+            v.extend(handlers.iter().map(|h| (&h.body, h.name.as_ref().map(|t| t.text.clone()))));
+            if let Some(b) = orelse {
+                v.push((b, None));
+            }
+            if let Some(b) = finally {
+                v.push((b, None));
+            }
+            v
+        }
+    }
+}
+
+fn occurs(s: &Stmt, n: &str) -> bool {
+    let f = facts(s);
+    f.reads.contains(n) || f.binds.iter().any(|b| b == n) || bodies(s).iter().any(|(b, bind)| bind.as_deref() == Some(n) || b.stmts.iter().any(|s| occurs(s, n)))
+}
+
+fn assigned_in(body: &Body, n: &str) -> bool {
+    body.stmts.iter().any(|s| {
+        let direct = match &s.node {
+            Node::Simple(t) => match classify(t) {
+                Simple::Assign { targets, .. } => targets.iter().any(|t| target_names(t).is_some_and(|ns| ns.iter().any(|x| x == n))),
+                Simple::AugAssign { target, .. } => target.len() == 1 && target[0].text == n,
+                Simple::Declare { target, .. } => target.text == n,
+                Simple::Other => false,
+            },
+            Node::For { target, .. } => target_names(target).is_some_and(|ns| ns.iter().any(|x| x == n)),
+            _ => false,
+        };
+        direct || bodies(s).iter().any(|(b, bind)| bind.as_deref() == Some(n) || assigned_in(b, n))
+    })
+}
+
+/// A statement whose first contact with `n` is an unconditional (re)binding, so the value of
+/// `n` from before the statement is never read.
+fn closed(s: &Stmt, n: &str) -> bool {
+    let f = facts(s);
+    match &s.node {
+        Node::Simple(_) => f.binds.iter().any(|b| b == n) && !f.reads.contains(n),
+        Node::For { body, .. } => {
+            !f.reads.contains(n) && (f.binds.iter().any(|b| b == n) || closed_block(body, n))
+        }
+        Node::Def { .. } | Node::Record { .. } => true,
+        _ => !f.reads.contains(n) && bodies(s).iter().all(|(b, bind)| bind.as_deref() == Some(n) || closed_block(b, n)),
+    }
+}
+
+fn closed_block(b: &Body, n: &str) -> bool {
+    let cs: Vec<&Stmt> = b.stmts.iter().filter(|s| occurs(s, n)).collect();
+    match cs.first() {
+        None => true,
+        Some(first) => cs.iter().all(|s| closed(s, n)) || (matches!(first.node, Node::Simple(_)) && closed(first, n)),
+    }
+}
+
+// =============================================================================================
+// planning: where each name is declared
+
+#[derive(Default)]
+struct Plans {
+    /// Declarations to emit before a statement: (name, initial value guess).
+    hoist: HashMap<usize, Vec<(String, String)>>,
+}
+
+fn plan_block(b: &Body, n: &str, readers: &HashSet<usize>, plans: &mut Plans) {
+    let cs: Vec<&Stmt> = b.stmts.iter().filter(|s| occurs(s, n) && !readers.contains(&s.id)).collect();
+    let forced = b.stmts.iter().any(|s| readers.contains(&s.id));
+    let Some(first) = cs.first() else { return };
+    if !forced && cs.iter().all(|s| closed(s, n)) {
+        for s in &cs {
+            for (body, bind) in bodies(s) {
+                if bind.as_deref() != Some(n) || body.stmts.iter().any(|x| occurs(x, n)) {
+                    plan_block(body, n, readers, plans);
+                }
+            }
+        }
+        return;
+    }
+    if matches!(first.node, Node::Simple(_)) && closed(first, n) {
+        return; // declared by its first binding
+    }
+    let guess = guess_for(&cs, n).unwrap_or_else(|| "None".into());
+    plans.hoist.entry(first.id).or_default().push((n.to_string(), guess));
+}
+
+/// A typed zero for a hoisted declaration, from the first binding's value.
+fn guess_for(stmts: &[&Stmt], n: &str) -> Option<String> {
+    for s in stmts {
+        match &s.node {
+            Node::Simple(t) => match classify(t) {
+                Simple::Assign { targets, value, ann } if targets.iter().any(|t| t.len() == 1 && t[0].text == n) => {
+                    if let Some(ann) = ann {
+                        return zero(&ann.iter().map(|t| t.text.as_str()).collect::<String>()).map(|z| z.to_string());
+                    }
+                    return guess_value(&value);
+                }
+                Simple::Declare { target, ann } if target.text == n => {
+                    return zero(&ann.iter().map(|t| t.text.as_str()).collect::<String>()).map(|z| z.to_string());
+                }
+                _ => {}
+            },
+            Node::For { target, iter, .. } if target.len() == 1 && target[0].text == n => {
+                if iter.first().is_some_and(|t| t.is("range")) {
+                    return Some("0".into());
+                }
+                return None;
+            }
+            _ => {}
+        }
+        for (b, _) in bodies(s) {
+            let inner: Vec<&Stmt> = b.stmts.iter().collect();
+            if let Some(g) = guess_for(&inner, n) {
+                return Some(g);
+            }
+        }
+    }
+    None
+}
+
+fn guess_value(v: &[Tok]) -> Option<String> {
+    let first = v.first()?;
+    let single = v.len() == 1;
+    Some(match first.k {
+        K::Num if single => {
+            let t = first.text.to_ascii_lowercase();
+            if !t.starts_with("0x") && (t.contains('.') || t.contains('e')) { "0.0".into() } else { "0".into() }
+        }
+        K::Str => "\"\"".into(),
+        K::Name if single && matches!(first.text.as_str(), "True" | "False") => "False".into(),
+        K::Name if v.get(1).is_some_and(|t| t.is("(")) => match first.text.as_str() {
+            "int" | "len" | "round" | "ord" => "0".into(),
+            "float" => "0.0".into(),
+            "str" | "input" | "repr" | "chr" => "\"\"".into(),
+            "list" | "sorted" => "[]".into(),
+            "dict" => "{}".into(),
+            "set" => "set()".into(),
+            "bool" | "isinstance" | "any" | "all" => "False".into(),
+            _ => return None,
+        },
+        K::Op if first.is("[") && v.len() == 2 => "[]".into(),
+        K::Op if first.is("{") && v.len() == 2 => "{}".into(),
+        _ => return None,
+    })
+}
+
+/// The zero value of a Yukon/Python type annotation.
+fn zero(ty: &str) -> Option<&'static str> {
+    let ty = ty.trim();
+    let base = ty.split('[').next().unwrap_or(ty).trim();
+    Some(match base {
+        "int" => "0",
+        "float" => "0.0",
+        "str" => "\"\"",
+        "bool" => "False",
+        "list" | "List" => "[]",
+        "dict" | "Dict" => "{}",
+        "set" | "Set" => "set()",
+        _ => return None,
+    })
+}
+
+// =============================================================================================
+// the program
+
+/// A parsed Python program, ready to emit.
+struct Program {
+    body: Body,
+    file: String,
+    plans: Plans,
+    /// alias -> module (`np` -> `numpy`, `m` -> `math`, `path` -> `os.path`).
+    aliases: HashMap<String, String>,
+    /// imported name -> qualified builtin (`sqrt` -> `math.sqrt`).
+    imported: HashMap<String, String>,
+    /// Every name the program binds (assignments, parameters, functions, loop targets).
+    bound: HashSet<String>,
+    /// Per function: names bound in the body (Python locals).
+    def_locals: HashMap<usize, HashSet<String>>,
+    /// Per function: parameters that are reassigned or mutated.
+    var_params: HashMap<usize, HashSet<String>>,
+    uses_try: bool,
+    src_lines: Vec<String>,
+}
+
+const MODULES: &[&str] = &[
+    "math", "json", "csv", "re", "random", "time", "hashlib", "base64", "uuid", "datetime", "os", "os.path", "shutil",
+    "tempfile", "glob", "subprocess", "requests", "logging", "sys", "numpy", "typing", "dataclasses", "__future__",
+];
+const MUTATORS: &[&str] = &[
+    "append", "extend", "insert", "pop", "remove", "sort", "reverse", "clear", "update", "add", "discard", "setdefault",
+    "popitem",
+];
+
+fn all_binds(body: &Body, out: &mut HashSet<String>) {
+    for s in &body.stmts {
+        out.extend(facts(s).binds);
+        match &s.node {
+            Node::Def { name, params, .. } => {
+                out.insert(name.text.clone());
+                for p in split_top(params, ",") {
+                    if let Some(t) = p.iter().find(|t| t.k == K::Name) {
+                        out.insert(t.text.clone());
+                    }
+                }
+            }
+            Node::Record { name, .. } => {
+                out.insert(name.text.clone());
+            }
+            _ => {}
+        }
+        for (b, bind) in bodies(s) {
+            if let Some(n) = bind {
+                out.insert(n);
+            }
+            all_binds(b, out);
+        }
+        if let Node::Def { body, .. } = &s.node {
+            all_binds(body, out);
+        }
+    }
+}
+
+fn mutated_roots(body: &Body, out: &mut HashSet<String>) {
+    for s in &body.stmts {
+        if let Node::Simple(t) = &s.node {
+            match classify(t) {
+                Simple::Assign { targets, .. } => {
+                    for tg in targets {
+                        match target_names(&tg) {
+                            Some(ns) => out.extend(ns),
+                            None => out.extend(target_root(&tg)),
+                        }
+                    }
+                }
+                Simple::AugAssign { target, .. } => {
+                    out.extend(target_root(&target));
+                    if target.len() == 1 {
+                        out.insert(target[0].text.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        // `xs.append(...)` anywhere in the statement's own tokens.
+        let own: Vec<&Toks> = match &s.node {
+            Node::Simple(t) => vec![t],
+            Node::If { arms, .. } => arms.iter().map(|(_, c, _)| c).collect(),
+            Node::While { cond, .. } => vec![cond],
+            Node::For { iter, .. } => vec![iter],
+            _ => vec![],
+        };
+        for t in own {
+            for i in 0..t.len().saturating_sub(3) {
+                if t[i].k == K::Name && t[i + 1].is(".") && MUTATORS.contains(&t[i + 2].text.as_str()) && t[i + 3].is("(") && (i == 0 || !t[i - 1].is(".")) {
+                    out.insert(t[i].text.clone());
+                }
+            }
+        }
+        if let Node::For { target, .. } = &s.node {
+            out.extend(target_names(target).unwrap_or_default());
+        }
+        for (b, bind) in bodies(s) {
+            out.extend(bind);
+            mutated_roots(b, out);
+        }
+    }
+}
+
+impl Program {
+    fn parse(src: &str, file: &str) -> Result<Program, Vec<Diag>> {
+        let (lines, mut diags) = tokenize(src, file);
+        let mut p = Parser { lines, pos: 0, next_id: 0, diags: vec![], file };
+        let body = if p.lines.is_empty() { Body::default() } else { p.block(p.lines[0].indent) };
+        diags.extend(p.diags);
+        let mut program = Program {
+            body,
+            file: file.into(),
+            plans: Plans::default(),
+            aliases: HashMap::new(),
+            imported: HashMap::new(),
+            bound: HashSet::new(),
+            def_locals: HashMap::new(),
+            var_params: HashMap::new(),
+            uses_try: false,
+            src_lines: src.lines().map(str::to_string).collect(),
+        };
+        program.imports(&mut diags);
+        if diags.iter().any(Diag::is_error) {
+            for d in &mut diags {
+                *d = d.clone().with_source(src);
+            }
+            return Err(diags);
+        }
+        all_binds(&program.body, &mut program.bound);
+        program.plan();
+        Ok(program)
+    }
+
+    /// Record and remove import lines (they lower to nothing).
+    fn imports(&mut self, diags: &mut Vec<Diag>) {
+        let file = self.file.clone();
+        let mut walk = |stmts: &mut Vec<Stmt>, this: &mut Program| {
+            stmts.retain(|s| {
+                let Node::Simple(t) = &s.node else { return true };
+                let w = t[0].name().unwrap_or("");
+                if w != "import" && w != "from" {
+                    return true;
+                }
+                let dotted = |ts: &[Tok]| ts.iter().map(|t| t.text.as_str()).collect::<String>();
+                let bad = |m: &str, t: &Tok, diags: &mut Vec<Diag>| {
+                    diags.push(
+                        Diag::new("E126", format!("module `{m}` is not available"))
+                            .at(Span::new(&file, t.line as usize, t.col as usize, t.end_line as usize, t.end_col as usize))
+                            .hint("built-in modules: math json csv re random time hashlib base64 uuid datetime os os.path shutil tempfile glob subprocess requests logging sys numpy"),
+                    );
+                };
+                if w == "import" {
+                    for part in split_top(&t[1..], ",") {
+                        let (m, alias) = match part.iter().position(|t| t.is("as")) {
+                            Some(a) => (dotted(&part[..a]), part.get(a + 1).map(|t| t.text.clone())),
+                            None => (dotted(&part), None),
+                        };
+                        if !MODULES.contains(&m.as_str()) {
+                            bad(&m, &part[0], diags);
+                            continue;
+                        }
+                        let alias = alias.unwrap_or_else(|| m.split('.').next().unwrap_or(&m).to_string());
+                        let module = if alias == "os" { "os".to_string() } else { m.clone() };
+                        this.aliases.insert(alias, module);
+                    }
+                } else {
+                    let Some(k) = t.iter().position(|t| t.is("import") && t.k == K::Name) else { return false };
+                    let m = dotted(&t[1..k]);
+                    if !MODULES.contains(&m.as_str()) {
+                        bad(&m, &t[1], diags);
+                        return false;
+                    }
+                    let names: Vec<Tok> = t[k + 1..].iter().filter(|t| !t.is("(") && !t.is(")")).cloned().collect();
+                    for part in split_top(&names, ",") {
+                        let Some(n) = part.first() else { continue };
+                        let alias = match part.iter().position(|t| t.is("as")) {
+                            Some(a) => part.get(a + 1).map(|t| t.text.clone()).unwrap_or_default(),
+                            None => n.text.clone(),
+                        };
+                        if n.is("*") {
+                            continue;
+                        }
+                        match m.as_str() {
+                            "typing" | "dataclasses" | "__future__" => {}
+                            "datetime" if n.text == "datetime" || n.text == "date" => {
+                                this.aliases.insert(alias, "datetime".into());
+                            }
+                            "os" if n.text == "path" => {
+                                this.aliases.insert(alias, "os.path".into());
+                            }
+                            "numpy" if n.text == "random" || n.text == "linalg" => {
+                                this.aliases.insert(alias, format!("numpy.{}", n.text));
+                            }
+                            _ => {
+                                this.imported.insert(alias, format!("{m}.{}", n.text));
+                            }
+                        }
+                    }
+                }
+                false
+            });
+        };
+        let mut body = std::mem::take(&mut self.body);
+        walk(&mut body.stmts, self);
+        for s in &mut body.stmts {
+            if let Node::Def { body, .. } = &mut s.node {
+                walk(&mut body.stmts, self);
+            }
+        }
+        self.body = body;
+    }
+
+    fn plan(&mut self) {
+        let mut plans = Plans::default();
+        // Functions.
+        let mut module_readers: HashMap<String, HashSet<usize>> = HashMap::new();
+        let mut module_names = HashSet::new();
+        for s in &self.body.stmts {
+            if !matches!(s.node, Node::Def { .. } | Node::Record { .. }) {
+                module_names.extend(facts(s).binds);
+                for (b, bind) in bodies(s) {
+                    module_names.extend(bind);
+                    let mut inner = HashSet::new();
+                    all_binds(b, &mut inner);
+                    module_names.extend(inner);
+                }
+            }
+        }
+        for s in &self.body.stmts {
+            if let Node::Def { params, body, .. } = &s.node {
+                let params: HashSet<String> = split_top(params, ",")
+                    .iter()
+                    .filter_map(|p| p.iter().find(|t| t.k == K::Name).map(|t| t.text.clone()))
+                    .collect();
+                let mut locals = HashSet::new();
+                all_binds(body, &mut locals);
+                let mut mutated = HashSet::new();
+                mutated_roots(body, &mut mutated);
+                self.var_params.insert(s.id, params.intersection(&mutated).cloned().collect());
+                let mut free_reads = HashSet::new();
+                collect_reads(body, &mut free_reads);
+                for n in &free_reads {
+                    if !locals.contains(n) && !params.contains(n) && module_names.contains(n) {
+                        module_readers.entry(n.clone()).or_default().insert(s.id);
+                    }
+                }
+                for n in locals.difference(&params) {
+                    plan_block(body, n, &HashSet::new(), &mut plans);
+                }
+                self.def_locals.insert(s.id, locals);
+            }
+        }
+        let empty = HashSet::new();
+        let mut names: Vec<&String> = module_names.iter().collect();
+        names.sort();
+        for n in names {
+            plan_block(&self.body, n, module_readers.get(n).unwrap_or(&empty), &mut plans);
+        }
+        self.plans = plans;
+    }
+}
+
+fn collect_reads(body: &Body, out: &mut HashSet<String>) {
+    for s in &body.stmts {
+        let f = facts(s);
+        out.extend(f.reads);
+        for (b, _) in bodies(s) {
+            collect_reads(b, out);
+        }
+    }
+}
+
+// =============================================================================================
+// emission
+
+/// Fixes learned from checker rounds.
+#[derive(Default, Debug)]
+struct Overrides {
+    /// Token id range -> (prefix, suffix) for conditions that need explicit truthiness.
+    wraps: BTreeMap<(u32, u32), (String, String)>,
+    /// Declaration key -> (annotation, initial value).
+    decls: HashMap<String, (String, Option<String>)>,
+    /// `def id:name` parameters that must be `var`.
+    var_params: HashSet<String>,
+}
+
+#[derive(Clone, Debug)]
+struct OTok {
+    text: String,
+    sp: bool,
+    /// The Python token this came from.
+    id: Option<u32>,
+    /// Exact Python position when `text` is the Python token's text.
+    exact: Option<(u32, u32)>,
+    /// Python position to report for this token.
+    anchor: (u32, u32),
+}
+
+struct OLine {
+    depth: usize,
+    toks: Vec<OTok>,
+    anchor: (u32, u32),
+    def: Option<usize>,
+    /// The declaration a plain assignment on this line writes.
+    assigns: Option<String>,
+    /// The declaration this line makes, and the literal text of its value (`[]`, `{}`, ...).
+    declares: Option<(String, String)>,
+}
+
+#[derive(Clone, Debug)]
+struct Seg {
+    start: u32,
+    end: u32,
+    id: Option<u32>,
+    exact: Option<(u32, u32)>,
+    anchor: (u32, u32),
+}
+
+#[derive(Clone, Debug, Default)]
+struct LineInfo {
+    anchor: (u32, u32),
+    segs: Vec<Seg>,
+    def: Option<usize>,
+    assigns: Option<String>,
+    declares: Option<(String, String)>,
+}
+
+/// A lowered program: the Yukon text and the way back to the Python source.
+#[derive(Clone, Debug)]
+pub struct Lowering {
+    /// The Yukon source the checker, VM and JIT run.
+    pub text: String,
+    file: String,
+    lines: Vec<LineInfo>,
+    src_lines: Vec<String>,
+    def_params: HashMap<usize, Vec<String>>,
+}
+
+impl Lowering {
+    /// The Python (line, col) of a position in the lowered text (both 1-based).
+    pub fn python_pos(&self, line: usize, col: usize) -> (usize, usize) {
+        let Some(info) = line.checked_sub(1).and_then(|l| self.lines.get(l)) else {
+            return (line.min(self.src_lines.len().max(1)), col);
+        };
+        let col = col as u32;
+        let hit = info.segs.iter().find(|s| s.start <= col && col < s.end).or_else(|| info.segs.iter().rev().find(|s| s.end <= col && s.end > s.start).filter(|s| s.end == col));
+        let p = match hit {
+            Some(s) => match s.exact {
+                Some((l, c)) => (l, c + (col - s.start.min(col))),
+                None => s.anchor,
+            },
+            None => info.segs.first().map(|s| s.exact.unwrap_or(s.anchor)).unwrap_or(info.anchor),
+        };
+        (p.0 as usize, p.1.max(1) as usize)
+    }
+    /// The end of a span (exclusive column).
+    fn python_end(&self, line: usize, col: usize) -> (usize, usize) {
+        if let Some(info) = line.checked_sub(1).and_then(|l| self.lines.get(l)) {
+            let c = col as u32;
+            if let Some(s) = info.segs.iter().find(|s| s.start < c && c <= s.end) {
+                if let Some((l, sc)) = s.exact {
+                    return (l as usize, (sc + (c - s.start)) as usize);
+                }
+            }
+        }
+        let (l, c) = self.python_pos(line, col.saturating_sub(1).max(1));
+        (l, c + 1)
+    }
+    /// The token ids covered by a lowered span on one line.
+    fn ids_of(&self, line: usize, col: usize, end_col: usize) -> Option<(u32, u32)> {
+        let info = self.lines.get(line.checked_sub(1)?)?;
+        let first = info.segs.iter().find(|s| s.start as usize == col)?.id?;
+        let last = info.segs.iter().find(|s| s.end as usize == end_col)?.id?;
+        Some((first, last))
+    }
+    /// Map a span of the lowered text (after `line_offset` prelude lines) to Python.
+    pub fn python_span(&self, at: &Span, line_offset: usize) -> Option<Span> {
+        if at.line <= line_offset {
+            return None;
+        }
+        let (l, c) = self.python_pos(at.line - line_offset, at.col);
+        let (el, ec) = if at.end_line >= at.line && at.end_line > line_offset {
+            self.python_end(at.end_line - line_offset, at.end_col)
+        } else {
+            (l, c + 1)
+        };
+        let (el, ec) = if (el, ec) <= (l, c) { (l, c + 1) } else { (el, ec) };
+        Some(Span::new(&self.file, l, c, el, ec))
+    }
+    /// Translate lowered-text diagnostics into Python ones (positions, source lines); drops
+    /// Yukon-only advice (canonical-spelling warnings, machine fixes for the Yukon text).
+    pub fn python_diags(&self, diags: &[Diag], line_offset: usize) -> Vec<Diag> {
+        let mut out = Vec::new();
+        for d in diags {
+            if !self.keep(d) {
+                continue;
+            }
+            out.push(self.python_diag(d, line_offset));
+        }
+        out
+    }
+    fn keep(&self, d: &Diag) -> bool {
+        let code = d.code.as_str();
+        if code == "W504" || code == "W500" || code == "W518" || ("W510"..="W522").contains(&code) {
+            return false;
+        }
+        !(d.msg.contains("__py_") || d.msg.contains("__sandbox_result"))
+    }
+    /// One diagnostic in Python terms.
+    pub fn python_diag(&self, d: &Diag, line_offset: usize) -> Diag {
+        let mut d = d.clone();
+        d.fixes.clear();
+        if let Some(sym) = d.sym.as_mut() {
+            if let Some(name) = sym.strip_prefix("fn ") {
+                *sym = format!("def {name}");
+            }
+        }
+        if let Some(at) = &d.at {
+            if let Some(p) = self.python_span(at, line_offset) {
+                d.src = self.src_lines.get(p.line.saturating_sub(1)).map(|s| s.trim_end().to_string());
+                d.at = Some(p);
+            }
+        }
+        for r in &mut d.related {
+            if let Some(p) = self.python_span(&r.at, line_offset) {
+                r.at = p;
+            }
+        }
+        for f in &mut d.stack {
+            if let Some(p) = self.python_span(&f.at, line_offset) {
+                f.at = p;
+            }
+        }
+        d
+    }
+}
+
+impl Overrides {
+    /// Learn from one checker round. Returns whether anything new was learned.
+    fn learn(&mut self, diags: &[Diag], low: &Lowering, offset: usize) -> bool {
+        let mut changed = false;
+        let local = |at: &Span| -> Option<(usize, usize, usize)> {
+            (at.line > offset && at.line == at.end_line).then(|| (at.line - offset, at.col, at.end_col))
+        };
+        let optional: HashSet<(usize, usize, usize)> =
+            diags.iter().filter(|d| d.code == "T301").filter_map(|d| d.at.as_ref().and_then(local)).collect();
+        for d in diags.iter().filter(|d| d.is_error()) {
+            let Some(at) = d.at.as_ref() else { continue };
+            match d.code.as_str() {
+                "T308" => {
+                    let Some(pos) = local(at) else { continue };
+                    let Some(ids) = low.ids_of(pos.0, pos.1, pos.2) else { continue };
+                    if self.wraps.contains_key(&ids) {
+                        continue;
+                    }
+                    let found = d.found.clone().unwrap_or_default();
+                    let text = low.text.lines().nth(pos.0 - 1).map(|l| l.chars().skip(pos.1 - 1).take(pos.2 - pos.1).collect::<String>()).unwrap_or_default();
+                    let simple = text.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+                    let sized = found.starts_with("list") || found.starts_with("dict") || found.starts_with("set") || found.starts_with("tuple") || found == "str";
+                    let (pre, post) = if sized {
+                        ("(len(".to_string(), ") > 0)".to_string())
+                    } else if found == "int" || found == "float" {
+                        ("(".into(), " != 0)".into())
+                    } else if found == "None" {
+                        ("(".into(), " is not None)".into())
+                    } else {
+                        ("bool(".into(), ")".into())
+                    };
+                    let (pre, post) = if optional.contains(&pos) && simple {
+                        (format!("({text} is not None and {pre}"), format!("{post})"))
+                    } else if optional.contains(&pos) {
+                        ("bool(".into(), ")".into())
+                    } else {
+                        (pre, post)
+                    };
+                    self.wraps.insert(ids, (pre, post));
+                    changed = true;
+                }
+                "T301" => {
+                    // `if m:` where `m: bool | None` (no T308 because the inner type is bool).
+                    let Some(pos) = local(at) else { continue };
+                    let condition = diags.iter().any(|x| x.code == "T308" && x.at.as_ref().and_then(local) == Some(pos));
+                    let _ = condition;
+                }
+                "T300" => {
+                    let Some(pos) = local(at) else { continue };
+                    let Some(info) = low.lines.get(pos.0 - 1) else { continue };
+                    let Some(key) = info.assigns.clone() else { continue };
+                    let (Some(exp), Some(found)) = (d.expected.clone(), d.found.clone()) else {
+                        // "expected int, found float" in the message.
+                        continue;
+                    };
+                    if self.decls.contains_key(&key) {
+                        continue;
+                    }
+                    let hoisted = key.starts_with("hoist:");
+                    let entry = if exp == "None" {
+                        if hoisted {
+                            match zero(&found) {
+                                Some(z) => (found.clone(), Some(z.to_string())),
+                                None => (format!("{found} | None"), None),
+                            }
+                        } else {
+                            (format!("{found} | None"), None)
+                        }
+                    } else if exp == "int" && found == "float" {
+                        ("float".into(), None)
+                    } else if found == "None" {
+                        (format!("{exp} | None"), None)
+                    } else {
+                        continue;
+                    };
+                    self.decls.insert(key, entry);
+                    changed = true;
+                }
+                "T307" => {
+                    // `x = []` / `{}` / `set()` that is never filled: give it an element type.
+                    let Some(pos) = local(at) else { continue };
+                    let Some((key, literal)) = low.lines.get(pos.0 - 1).and_then(|i| i.declares.clone()) else { continue };
+                    if self.decls.contains_key(&key) {
+                        continue;
+                    }
+                    let ann = match literal.trim() {
+                        "[]" => "list[Any]",
+                        "{}" => "dict[Any, Any]",
+                        "set()" => "set[Any]",
+                        _ => continue,
+                    };
+                    self.decls.insert(key, (ann.into(), None));
+                    changed = true;
+                }
+                "E107" => {
+                    let Some(pos) = local(at) else { continue };
+                    let Some(def) = low.lines.get(pos.0 - 1).and_then(|i| i.def) else { continue };
+                    let Some(name) = d.msg.split('`').nth(1) else { continue };
+                    if low.def_params.get(&def).is_some_and(|ps| ps.iter().any(|p| p == name)) && self.var_params.insert(format!("{def}:{name}")) {
+                        changed = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        changed
+    }
+}
+
+struct Emitter<'a> {
+    p: &'a Program,
+    o: &'a Overrides,
+    out: Vec<OLine>,
+    depth: usize,
+    /// Visible declarations, innermost block last: name -> declaration key.
+    scopes: Vec<HashMap<String, String>>,
+    def: Option<usize>,
+    /// Innermost first: (try counter, handler variable) of enclosing `except` blocks.
+    handlers: Vec<String>,
+    counter: usize,
+    def_params: HashMap<usize, Vec<String>>,
+}
+
+fn synth(text: impl Into<String>, sp: bool, at: (u32, u32)) -> OTok {
+    OTok { text: text.into(), sp, id: None, exact: None, anchor: at }
+}
+
+impl Program {
+    fn emit(&self, o: &Overrides) -> Lowering {
+        let mut e = Emitter { p: self, o, out: vec![], depth: 0, scopes: vec![HashMap::new()], def: None, handlers: vec![], counter: 0, def_params: HashMap::new() };
+        if self.uses_try_any() {
+            e.line(vec![synth("let __py_try__ = \"\"", false, (1, 1))], (1, 1));
+            e.line(vec![synth("var __py_caught__ = (\"\", \"\", \"\", \"\")", false, (1, 1))], (1, 1));
+        }
+        e.block(&self.body, false);
+        e.finish()
+    }
+    fn uses_try_any(&self) -> bool {
+        fn any(b: &Body) -> bool {
+            b.stmts.iter().any(|s| matches!(s.node, Node::Try { .. }) || bodies(s).iter().any(|(b, _)| any(b)) || matches!(&s.node, Node::Def { body, .. } if any(body)))
+        }
+        self.uses_try || any(&self.body)
+    }
+}
+
+impl<'a> Emitter<'a> {
+    fn line(&mut self, toks: Vec<OTok>, anchor: (u32, u32)) {
+        self.out.push(OLine { depth: self.depth, toks, anchor, def: self.def, assigns: None, declares: None });
+    }
+    fn visible(&self, n: &str) -> Option<&String> {
+        self.scopes.iter().rev().find_map(|s| s.get(n))
+    }
+    fn declare(&mut self, n: &str, key: String) {
+        self.scopes.last_mut().unwrap().insert(n.to_string(), key);
+    }
+    fn push(&mut self) {
+        self.depth += 1;
+        self.scopes.push(HashMap::new());
+    }
+    fn pop(&mut self, at: (u32, u32)) {
+        self.scopes.pop();
+        self.depth -= 1;
+        self.line(vec![synth("end", false, at)], at);
+    }
+    fn fresh(&mut self, what: &str) -> String {
+        self.counter += 1;
+        format!("__py_{what}{}", self.counter)
+    }
+
+    fn block(&mut self, b: &Body, _inner: bool) {
+        for s in &b.stmts {
+            if let Some(hs) = self.p.plans.hoist.get(&s.id) {
+                for (n, guess) in hs {
+                    if self.visible(n).is_some() {
+                        continue;
+                    }
+                    let key = format!("hoist:{}:{}", s.id, n);
+                    let at = (s.head.line, s.head.col);
+                    let (ann, init) = match self.o.decls.get(&key) {
+                        Some((ann, init)) => (Some(ann.clone()), init.clone().unwrap_or_else(|| "None".into())),
+                        None => (None, guess.clone()),
+                    };
+                    let text = match ann {
+                        Some(a) => format!("var {n}: {a} = {init}"),
+                        None => format!("var {n} = {init}"),
+                    };
+                    self.line(vec![synth(text, false, at)], at);
+                    let literal = init_literal(&self.o.decls, &key, guess);
+                    self.out.last_mut().unwrap().declares = Some((key.clone(), literal));
+                    self.declare(n, key);
+                }
+            }
+            self.stmt(s);
+        }
+    }
+
+    fn at(t: &Tok) -> (u32, u32) {
+        (t.line, t.col)
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        let at = Self::at(&s.head);
+        match &s.node {
+            Node::Simple(toks) => self.simple(s, toks),
+            Node::If { arms, otherwise } => {
+                for (i, (kw, cond, body)) in arms.iter().enumerate() {
+                    let mut t = vec![synth(if i == 0 { "if" } else { "elif" }, false, Self::at(kw))];
+                    if i > 0 {
+                        // `elif` closes the previous arm's scope.
+                        self.scopes.pop();
+                        self.depth -= 1;
+                    }
+                    self.expr(cond, &mut t, true);
+                    self.line(t, Self::at(kw));
+                    self.push();
+                    self.block(body, true);
+                }
+                if let Some((kw, body)) = otherwise {
+                    self.scopes.pop();
+                    self.depth -= 1;
+                    self.line(vec![synth("else", false, Self::at(kw))], Self::at(kw));
+                    self.push();
+                    self.block(body, true);
+                }
+                self.pop(at);
+            }
+            Node::While { cond, body } => {
+                let mut t = vec![synth("while", false, at)];
+                self.expr(cond, &mut t, true);
+                self.line(t, at);
+                self.push();
+                self.block(body, true);
+                self.pop(at);
+            }
+            Node::For { target, iter, body } => self.for_loop(s, target, iter, body),
+            Node::Def { name, params, ret, body } => self.def(s, name, params, ret, body),
+            Node::Try { body, handlers, orelse, finally } => self.try_block(s, body, handlers, orelse.as_ref(), finally.as_ref()),
+            Node::Record { name, fields } => {
+                let mut t = vec![synth("type", false, at), self.tok(name, true)];
+                t.push(synth("(", false, at));
+                for (i, f) in fields.iter().enumerate() {
+                    if i > 0 {
+                        t.push(synth(",", false, at));
+                    }
+                    let mut ft = Vec::new();
+                    self.expr(f, &mut ft, false);
+                    if let Some(first) = ft.first_mut() {
+                        first.sp = i > 0;
+                    }
+                    t.extend(ft);
+                }
+                t.push(synth(")", false, at));
+                self.line(t, at);
+            }
+        }
+    }
+
+    fn tok(&self, t: &Tok, sp: bool) -> OTok {
+        let text = if t.k == K::Str { double_quoted(&t.text).unwrap_or_else(|| t.text.clone()) } else { t.text.clone() };
+        OTok { text, sp, id: Some(t.id), exact: Some((t.line, t.col)), anchor: (t.line, t.col) }
+    }
+    /// `expr` with no space before its first token.
+    fn expr_tight(&mut self, toks: &[Tok], out: &mut Vec<OTok>) {
+        let start = out.len();
+        self.expr(toks, out, false);
+        if let Some(f) = out.get_mut(start) {
+            f.sp = false;
+        }
+    }
+
+    fn for_loop(&mut self, s: &Stmt, target: &[Tok], iter: &[Tok], body: &Body) {
+        let at = Self::at(&s.head);
+        let names = target_names(target).unwrap_or_default();
+        let rename = names.iter().any(|n| self.visible(n).is_some() || assigned_in(body, n) || n == "_" && self.visible("_").is_some());
+        let mut t = vec![synth("for", false, at)];
+        let tmp = if rename { Some(self.fresh("t")) } else { None };
+        match &tmp {
+            Some(v) => t.push(synth(v.clone(), true, at)),
+            None => {
+                let mut tt = Vec::new();
+                self.expr(target, &mut tt, false);
+                t.extend(tt);
+            }
+        }
+        t.push(synth("in", true, at));
+        self.expr(iter, &mut t, false);
+        self.line(t, at);
+        self.push();
+        if let Some(v) = tmp {
+            let mut tt = Vec::new();
+            self.expr(target, &mut tt, false);
+            let single = names.len() == 1 && target.len() == 1;
+            if single {
+                self.bind_line(&names[0], vec![synth(v, true, at)], at, None);
+            } else {
+                // Unpack the tuple: each name is declared or assigned on its own.
+                for (i, n) in target_elements(target).iter().enumerate() {
+                    if let Some(n) = n {
+                        self.bind_line(n, vec![synth(format!("{v}[{i}]"), true, at)], at, None);
+                    }
+                }
+            }
+        } else {
+            for n in &names {
+                self.declare(n, format!("for:{}:{}", s.id, n));
+            }
+        }
+        self.block(body, true);
+        self.pop(at);
+    }
+
+    /// `var n = value` when `n` is not visible, else `n = value`.
+    fn bind_line(&mut self, n: &str, value: Vec<OTok>, at: (u32, u32), ann: Option<Vec<OTok>>) {
+        let name = self.rename(n);
+        match self.visible(n).cloned() {
+            Some(key) => {
+                let mut t = vec![synth(name, false, at), synth("=", true, at)];
+                t.extend(value);
+                self.line(t, at);
+                self.out.last_mut().unwrap().assigns = Some(key);
+            }
+            None => {
+                let key = format!("bind:{}:{}:{}", at.0, at.1, n);
+                let mut t = vec![synth("var", false, at), synth(name, true, at)];
+                match (self.o.decls.get(&key), ann) {
+                    (Some((a, _)), _) => t.push(synth(format!(": {a}"), false, at)),
+                    (None, Some(a)) => {
+                        t.push(synth(":", false, at));
+                        t.extend(a);
+                    }
+                    _ => {}
+                }
+                t.push(synth("=", true, at));
+                let literal: String = value.iter().map(|o| o.text.as_str()).collect();
+                t.extend(value);
+                self.line(t, at);
+                self.out.last_mut().unwrap().declares = Some((key.clone(), literal));
+                self.declare(n, key);
+            }
+        }
+    }
+
+    fn rename(&self, n: &str) -> String {
+        if YUKON_ONLY_KEYWORDS.contains(&n) && self.p.bound.contains(n) { format!("{n}_") } else { n.to_string() }
+    }
+
+    fn def(&mut self, s: &Stmt, name: &Tok, params: &[Tok], ret: &[Tok], body: &Body) {
+        let at = Self::at(&s.head);
+        let saved_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let saved_def = self.def.replace(s.id);
+        let mut t = vec![synth("fn", false, at), synth(self.rename(&name.text), true, Self::at(name))];
+        t.last_mut().unwrap().id = Some(name.id);
+        t.push(synth("(", false, at));
+        let var_params = self.p.var_params.get(&s.id).cloned().unwrap_or_default();
+        let mut names = Vec::new();
+        let mut i = 0;
+        for p in split_top(params, ",").iter() {
+            if p.is_empty() {
+                continue;
+            }
+            if p[0].is("*") || p[0].is("**") || p[0].is("/") {
+                // `*args`, `**kwargs`: not supported; the checker reports the call.
+                continue;
+            }
+            i += 1;
+            let i = i - 1;
+            if i > 0 {
+                t.push(synth(",", false, at));
+            }
+            let n = p[0].text.clone();
+            let mutable = var_params.contains(&n) || self.o.var_params.contains(&format!("{}:{}", s.id, n));
+            let mut pt = Vec::new();
+            if mutable {
+                pt.push(synth("var", i > 0, Self::at(&p[0])));
+            }
+            let mut rest = Vec::new();
+            self.expr(p, &mut rest, false);
+            if let Some(f) = rest.first_mut() {
+                f.sp = mutable || i > 0;
+            }
+            pt.extend(rest);
+            t.extend(pt);
+            names.push(n.clone());
+            self.declare(&n, format!("param:{}:{}", s.id, n));
+        }
+        t.push(synth(")", false, at));
+        if !ret.is_empty() {
+            t.push(synth("->", true, at));
+            self.expr(ret, &mut t, false);
+        }
+        self.def_params.insert(s.id, names);
+        self.line(t, at);
+        self.depth += 1;
+        self.scopes.push(HashMap::new());
+        self.block(body, true);
+        self.pop(at);
+        self.scopes = saved_scopes;
+        self.def = saved_def;
+    }
+
+    fn try_block(&mut self, s: &Stmt, body: &Body, handlers: &[Except], orelse: Option<&Body>, finally: Option<&Body>) {
+        let at = Self::at(&s.head);
+        if handlers.is_empty() {
+            self.block(body, false);
+            if let Some(b) = orelse {
+                self.block(b, false);
+            }
+            if let Some(b) = finally {
+                self.block(b, false);
+            }
+            return;
+        }
+        let mut filter: Vec<String> = Vec::new();
+        for h in handlers {
+            match exception_codes(&h.classes) {
+                None => filter.push("*".into()),
+                Some(cs) => filter.extend(cs),
+            }
+        }
+        filter.dedup();
+        let filter = if filter.iter().any(|f| f == "*") { "*".to_string() } else { filter.join(",") };
+        self.line(vec![synth(format!("if __py_try__ != \"{filter}\""), false, at)], at);
+        self.push();
+        self.block(body, true);
+        if let Some(b) = orelse {
+            self.block(b, true);
+        }
+        self.scopes.pop();
+        self.depth -= 1;
+        let hat = Self::at(&handlers[0].head);
+        self.line(vec![synth("else", false, hat)], hat);
+        self.push();
+        let e = self.fresh("e");
+        self.line(vec![synth(format!("let {e} = __py_caught__"), false, hat)], hat);
+        let n = handlers.len();
+        for (i, h) in handlers.iter().enumerate() {
+            let hat = Self::at(&h.head);
+            if n > 1 {
+                if i + 1 < n {
+                    let cond = match exception_codes(&h.classes) {
+                        None => "True".to_string(),
+                        Some(cs) => cs
+                            .iter()
+                            .map(|c| match c.strip_prefix('=') {
+                                Some(class) => format!("{e}[2] == \"{class}\""),
+                                None if c.len() == 4 => format!("{e}[0] == \"{c}\""),
+                                None => format!("{e}[0].startswith(\"{c}\")"),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" or "),
+                    };
+                    if i > 0 {
+                        self.scopes.pop();
+                        self.depth -= 1;
+                    }
+                    self.line(vec![synth(format!("{} {cond}", if i == 0 { "if" } else { "elif" }), false, hat)], hat);
+                    self.push();
+                } else {
+                    self.scopes.pop();
+                    self.depth -= 1;
+                    self.line(vec![synth("else", false, hat)], hat);
+                    self.push();
+                }
+            }
+            if let Some(name) = &h.name {
+                let nat = Self::at(name);
+                self.bind_line(&name.text, vec![synth(format!("{e}[1]"), true, nat)], nat, None);
+            }
+            self.handlers.push(e.clone());
+            self.block(&h.body, true);
+            self.handlers.pop();
+            if n > 1 && i + 1 == n {
+                self.pop(hat);
+            }
+        }
+        self.pop(at);
+        if let Some(b) = finally {
+            self.block(b, false);
+        }
+    }
+
+    fn simple(&mut self, s: &Stmt, toks: &[Tok]) {
+        let at = Self::at(&s.head);
+        let w = toks[0].name().unwrap_or("");
+        // Docstrings and bare string statements.
+        if toks.iter().all(|t| t.k == K::Str) {
+            return; // a docstring (Yukon blocks may be empty)
+        }
+        match w {
+            "pass" if toks.len() == 1 => return,
+            "raise" => return self.raise(toks, at),
+            "import" | "from" => return,
+            "del" | "return" | "assert" | "break" | "continue" => {
+                let mut t = Vec::new();
+                self.expr(toks, &mut t, false);
+                if let Some(f) = t.first_mut() {
+                    f.sp = false;
+                }
+                return self.line(t, at);
+            }
+            _ => {}
+        }
+        match classify(toks) {
+            Simple::Assign { targets, ann, value } => {
+                let mut v = Vec::new();
+                self.expr(&value, &mut v, false);
+                let ann = ann.map(|a| {
+                    let mut t = Vec::new();
+                    self.expr(&a, &mut t, false);
+                    t
+                });
+                let first = &targets[0];
+                self.assign(first, v, at, ann);
+                // `a = b = value`: later targets copy the first.
+                for t in &targets[1..] {
+                    let mut src = Vec::new();
+                    self.expr(first, &mut src, false);
+                    if let Some(f) = src.first_mut() {
+                        f.sp = true;
+                    }
+                    self.assign(t, src, at, None);
+                }
+            }
+            Simple::AugAssign { target, op, value } => {
+                let mut t = Vec::new();
+                self.expr(&target, &mut t, false);
+                if let Some(f) = t.first_mut() {
+                    f.sp = false;
+                }
+                t.push(self.tok(&op, true));
+                self.expr(&value, &mut t, false);
+                let key = target.first().filter(|_| target.len() == 1).and_then(|n| self.visible(&n.text).cloned());
+                self.line(t, at);
+                self.out.last_mut().unwrap().assigns = key;
+            }
+            Simple::Declare { target, ann } => {
+                if self.visible(&target.text).is_some() {
+                    return;
+                }
+                let text: String = ann.iter().map(|t| t.text.as_str()).collect();
+                let Some(z) = zero(&text) else {
+                    let mut t = Vec::new();
+                    self.expr(&ann, &mut t, false);
+                    return self.bind_line(&target.text, vec![synth("None", true, at)], at, Some(prepend_none(t)));
+                };
+                let mut t = Vec::new();
+                self.expr(&ann, &mut t, false);
+                self.bind_line(&target.text, vec![synth(z, true, at)], at, Some(t));
+            }
+            Simple::Other => {
+                let mut t = Vec::new();
+                self.expr(toks, &mut t, false);
+                if let Some(f) = t.first_mut() {
+                    f.sp = false;
+                }
+                self.line(t, at);
+            }
+        }
+    }
+
+    fn assign(&mut self, target: &[Tok], value: Vec<OTok>, at: (u32, u32), ann: Option<Vec<OTok>>) {
+        match target_names(target) {
+            Some(names) if names.len() == 1 && (target.len() == 1 || (target.len() == 3 && target[0].is("("))) => {
+                self.bind_line(&names[0], value, at, ann);
+            }
+            Some(names) => {
+                let visible: Vec<bool> = names.iter().map(|n| self.visible(n).is_some()).collect();
+                let elements = target_elements(target);
+                let flat = elements.iter().all(Option::is_some) && elements.len() == names.len();
+                if visible.iter().all(|v| *v) || !flat && visible.iter().all(|v| !*v) {
+                    let mut t = Vec::new();
+                    if !visible[0] {
+                        t.push(synth("var", false, at));
+                    }
+                    let mut tt = Vec::new();
+                    self.expr(target, &mut tt, false);
+                    if let Some(f) = tt.first_mut() {
+                        f.sp = !visible[0];
+                    }
+                    t.extend(tt);
+                    t.push(synth("=", true, at));
+                    t.extend(value);
+                    self.line(t, at);
+                    if !visible[0] {
+                        for n in &names {
+                            self.declare(n, format!("bind:{}:{}:{}", at.0, at.1, n));
+                        }
+                    }
+                } else if visible.iter().all(|v| !*v) {
+                    let mut t = vec![synth("var", false, at)];
+                    let mut tt = Vec::new();
+                    self.expr(target, &mut tt, false);
+                    if let Some(f) = tt.first_mut() {
+                        f.sp = true;
+                    }
+                    t.extend(tt);
+                    t.push(synth("=", true, at));
+                    t.extend(value);
+                    self.line(t, at);
+                    for n in &names {
+                        self.declare(n, format!("bind:{}:{}:{}", at.0, at.1, n));
+                    }
+                } else {
+                    // Some names exist, some are new: unpack through a temporary.
+                    let tmp = self.fresh("u");
+                    let mut t = vec![synth("let", false, at), synth(tmp.clone(), true, at), synth("=", true, at)];
+                    t.extend(value);
+                    self.line(t, at);
+                    for (i, n) in elements.iter().enumerate() {
+                        if let Some(n) = n {
+                            self.bind_line(n, vec![synth(format!("{tmp}[{i}]"), true, at)], at, None);
+                        }
+                    }
+                }
+            }
+            None => {
+                let mut t = Vec::new();
+                self.expr(target, &mut t, false);
+                if let Some(f) = t.first_mut() {
+                    f.sp = false;
+                }
+                t.push(synth("=", true, at));
+                t.extend(value);
+                self.line(t, at);
+            }
+        }
+    }
+
+    fn raise(&mut self, toks: &[Tok], at: (u32, u32)) {
+        let toks = match toks.iter().position(|t| t.is("from") && t.k == K::Name) {
+            Some(k) => &toks[..k],
+            None => toks,
+        };
+        let mut t = vec![synth("fail(", false, at)];
+        if toks.len() == 1 {
+            let msg = self.handlers.last().map(|e| format!("{e}[3]")).unwrap_or_else(|| "\"RuntimeError: re-raised\"".into());
+            t.push(synth(msg, false, at));
+        } else if toks[1].k == K::Name && toks.len() == 2 {
+            t.push(synth(format!("\"{}: \"", toks[1].text), false, at));
+        } else if toks[1].k == K::Name && toks.get(2).is_some_and(|t| t.is("(")) && matching(toks, 2) == Some(toks.len() - 1) {
+            let args = split_top(&toks[3..toks.len() - 1], ",");
+            let class = toks[1].text.clone();
+            t.push(synth(format!("\"{class}: \" + str("), false, at));
+            match args.first().filter(|a| !a.is_empty()) {
+                Some(a) => self.expr_tight(a, &mut t),
+                None => t.push(synth("\"\"", false, at)),
+            }
+            t.push(synth(")", false, at));
+        } else {
+            t.push(synth("str(", false, at));
+            self.expr_tight(&toks[1..], &mut t);
+            t.push(synth(")", false, at));
+        }
+        t.push(synth(")", false, at));
+        self.line(t, at);
+    }
+
+    /// Lower an expression's tokens onto `out` (Python spellings become Yukon builtins).
+    fn expr(&mut self, toks: &[Tok], out: &mut Vec<OTok>, _cond: bool) {
+        let mut i = 0;
+        let mut skip: HashSet<u32> = HashSet::new();
+        let n = toks.len();
+        while i < n {
+            let t = &toks[i];
+            if skip.contains(&t.id) {
+                i += 1;
+                continue;
+            }
+            let sp = i == 0 || !toks[i - 1].adjacent(t);
+            let start = out.len();
+            for ((a, _), (pre, _)) in self.o.wraps.iter() {
+                if *a == t.id {
+                    out.push(synth(pre.clone(), sp, (t.line, t.col)));
+                }
+            }
+            let wrapped = out.len() > start;
+            let prev_dot = i > 0 && toks[i - 1].is(".");
+            let consumed = if t.k == K::Name && !prev_dot { self.rewrite(toks, i, out, sp && !wrapped, &mut skip) } else { None };
+            let last = match consumed {
+                Some(next) => {
+                    let last = next - 1;
+                    i = next;
+                    last
+                }
+                None => {
+                    // `.group()` / `.group(0)` on a `re` match: the match is already its text.
+                    if t.is(".") && toks.get(i + 1).is_some_and(|u| u.is("group")) && toks.get(i + 2).is_some_and(|u| u.is("(")) {
+                        let close = if toks.get(i + 3).is_some_and(|u| u.is(")")) {
+                            Some(i + 3)
+                        } else if toks.get(i + 3).is_some_and(|u| u.is("0")) && toks.get(i + 4).is_some_and(|u| u.is(")")) {
+                            Some(i + 4)
+                        } else {
+                            None
+                        };
+                        if let Some(c) = close {
+                            i = c + 1;
+                            continue;
+                        }
+                    }
+                    // `.reshape(2, 3)` / `.reshape(6)` take a shape tuple in Yukon.
+                    if t.is(".") && toks.get(i + 1).is_some_and(|u| u.is("reshape")) && toks.get(i + 2).is_some_and(|u| u.is("(")) {
+                        if let Some(c) = matching(toks, i + 2) {
+                            let args = split_top(&toks[i + 3..c], ",");
+                            let literal_int = args.len() == 1 && args[0].iter().all(|u| u.k == K::Num || u.is("-"));
+                            if args.len() > 1 || literal_int {
+                                out.push(self.tok(t, false));
+                                out.push(self.tok(&toks[i + 1], false));
+                                out.push(synth("((", false, (t.line, t.col)));
+                                self.expr_tight(&toks[i + 3..c], out);
+                                out.push(synth(if literal_int { ",))" } else { "))" }, false, (t.line, t.col)));
+                                i = c + 1;
+                                continue;
+                            }
+                        }
+                    }
+                    let mut o = self.tok(t, sp && !wrapped);
+                    if t.k == K::Name && !prev_dot && YUKON_ONLY_KEYWORDS.contains(&t.text.as_str()) && self.p.bound.contains(&t.text) && !is_kwarg(toks, i) {
+                        o.text.push('_');
+                        o.exact = None;
+                    }
+                    if t.k == K::Name && !prev_dot && toks.get(i + 1).is_some_and(|u| u.is("[")) {
+                        if let Some(l) = typing_alias(&t.text) {
+                            o.text = l.into();
+                            o.exact = None;
+                        }
+                    }
+                    if t.k == K::Name && t.text == "Any" && !prev_dot && !self.p.bound.contains("Any") {
+                        o.exact = Some((t.line, t.col));
+                    }
+                    out.push(o);
+                    i += 1;
+                    i - 1
+                }
+            };
+            let last_id = toks[last].id;
+            for ((_, b), (_, post)) in self.o.wraps.iter() {
+                if *b == last_id && (start..out.len()).any(|k| out[k].id.is_some()) {
+                    out.push(synth(post.clone(), false, (toks[last].end_line, toks[last].end_col)));
+                }
+            }
+        }
+    }
+
+    /// Rewrite a name at `toks[i]` (module members, imported names, `tools.x(...)`).
+    /// Returns the index after the consumed tokens, or None when the name stays as written.
+    fn rewrite(&mut self, toks: &[Tok], i: usize, out: &mut Vec<OTok>, sp: bool, skip: &mut HashSet<u32>) -> Option<usize> {
+        let t = &toks[i];
+        let at = (t.line, t.col);
+        let shadowed = |n: &str| self.p.bound.contains(n);
+        let dot_member = toks.get(i + 1).is_some_and(|u| u.is(".")) && toks.get(i + 2).is_some_and(|u| u.k == K::Name);
+        // tools.name(args) -> tool_call("name", args)
+        if t.text == "tools" && dot_member && !shadowed("tools") && toks.get(i + 3).is_some_and(|u| u.is("(")) {
+            let name = &toks[i + 2].text;
+            let mut o = synth(format!("tool_call(\"{name}\""), sp, at);
+            o.id = Some(t.id);
+            out.push(o);
+            // Keyword-only calls pass one JSON object, like MCP tool arguments:
+            // tools.get_weather(city="Paris") -> tool_call("get_weather", {"city": "Paris"})
+            if let Some(close) = matching(toks, i + 3) {
+                let args = split_top(&toks[i + 4..close], ",");
+                let args: Vec<&Toks> = args.iter().filter(|a| !a.is_empty()).collect();
+                if !args.is_empty() && args.iter().all(|a| a.len() >= 3 && a[0].k == K::Name && a[1].is("=")) {
+                    out.push(synth(", {", false, at));
+                    for (k, a) in args.iter().enumerate() {
+                        out.push(synth(format!("{}\"{}\": ", if k > 0 { ", " } else { "" }, a[0].text), false, at));
+                        self.expr_tight(&a[2..], out);
+                    }
+                    out.push(synth("})", false, at));
+                    return Some(close + 1);
+                }
+            }
+            let empty = toks.get(i + 4).is_some_and(|u| u.is(")"));
+            if !empty {
+                out.push(synth(",", false, at));
+            }
+            return Some(i + 4);
+        }
+        if let Some(module) = self.p.aliases.get(&t.text).filter(|_| !shadowed(&t.text) || self.p.aliases.get(&t.text).is_some_and(|m| m == &t.text)) {
+            if !dot_member {
+                return None;
+            }
+            let module = module.clone();
+            let mut member = toks[i + 2].text.clone();
+            let mut next = i + 3;
+            let mut module_name = module.clone();
+            // np.random.randn, os.path.join, datetime.datetime.now
+            if toks.get(next).is_some_and(|u| u.is(".")) && toks.get(next + 1).is_some_and(|u| u.k == K::Name) {
+                let sub = format!("{module}.{member}");
+                if matches!(sub.as_str(), "numpy.random" | "numpy.linalg" | "os.path" | "datetime.datetime" | "datetime.date") {
+                    module_name = if sub.starts_with("datetime") { "datetime".into() } else { sub };
+                    member = toks[next + 1].text.clone();
+                    next += 2;
+                }
+            }
+            let call = toks.get(next).is_some_and(|u| u.is("("));
+            let mapped = map_member(&module_name, &member);
+            let mut o = synth("", sp, at);
+            o.id = Some(t.id);
+            match mapped {
+                Member::Name(text) => {
+                    o.text = text;
+                    out.push(o);
+                    // np.zeros((3, 4)) -> zeros(3, 4)
+                    if call && module_name.starts_with("numpy") && SHAPE_FNS.contains(&member.as_str()) {
+                        if let Some(close) = matching(toks, next) {
+                            if toks.get(next + 1).is_some_and(|u| u.is("(")) {
+                                if let Some(inner) = matching(toks, next + 1) {
+                                    if inner + 1 == close || toks.get(inner + 1).is_some_and(|u| u.is(",")) {
+                                        skip.insert(toks[next + 1].id);
+                                        skip.insert(toks[inner].id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Some(next)
+                }
+                Member::MatMul if call => {
+                    let close = matching(toks, next)?;
+                    let args = split_top(&toks[next + 1..close], ",");
+                    if args.len() != 2 {
+                        return None;
+                    }
+                    o.text = "((".into();
+                    out.push(o);
+                    self.expr_tight(&args[0], out);
+                    out.push(synth(") @ (", false, at));
+                    self.expr_tight(&args[1], out);
+                    out.push(synth("))", false, at));
+                    Some(close + 1)
+                }
+                Member::Reshape if call => {
+                    let close = matching(toks, next)?;
+                    let args = split_top(&toks[next + 1..close], ",");
+                    if args.len() < 2 {
+                        return None;
+                    }
+                    o.text = "(".into();
+                    out.push(o);
+                    self.expr_tight(&args[0], out);
+                    out.push(synth(").reshape((", false, at));
+                    let shape = &toks[next + 1 + args[0].len() + 1..close];
+                    let shape: Vec<Tok> = if shape.first().is_some_and(|u| u.is("(")) && matching(shape, 0) == Some(shape.len() - 1) { shape[1..shape.len() - 1].to_vec() } else { shape.to_vec() };
+                    self.expr_tight(&shape, out);
+                    let literal = shape.iter().all(|u| u.k == K::Num || u.is("-"));
+                    out.push(synth(if literal && !has_top(&shape, ",") { ",))" } else { "))" }, false, at));
+                    Some(close + 1)
+                }
+                Member::Keep | Member::MatMul | Member::Reshape => {
+                    o.text = format!("{module_name}.{member}");
+                    out.push(o);
+                    Some(next)
+                }
+            }
+        } else if let Some(q) = self.p.imported.get(&t.text).filter(|_| !shadowed(&t.text)) {
+            let (m, member) = q.rsplit_once('.').unwrap_or(("", q));
+            let text = match map_member(m, member) {
+                Member::Name(s) => s,
+                _ => q.clone(),
+            };
+            let mut o = synth(text, sp, at);
+            o.id = Some(t.id);
+            out.push(o);
+            Some(i + 1)
+        } else {
+            None
+        }
+    }
+
+    fn finish(self) -> Lowering {
+        let mut text = String::new();
+        let mut lines: Vec<LineInfo> = Vec::new();
+        for l in &self.out {
+            let mut info = LineInfo { anchor: l.anchor, segs: vec![], def: l.def, assigns: l.assigns.clone(), declares: l.declares.clone() };
+            let indent = "    ".repeat(l.depth);
+            text.push_str(&indent);
+            let mut col = indent.len() as u32 + 1;
+            for (k, t) in l.toks.iter().enumerate() {
+                if t.text.is_empty() {
+                    continue;
+                }
+                if k > 0 && t.sp {
+                    text.push(' ');
+                    col += 1;
+                }
+                let start = col;
+                let parts: Vec<&str> = t.text.split('\n').collect();
+                for (pi, part) in parts.iter().enumerate() {
+                    if pi > 0 {
+                        text.push('\n');
+                        lines.push(std::mem::replace(&mut info, LineInfo { anchor: t.anchor, segs: vec![], def: l.def, assigns: None, declares: None }));
+                        col = 1;
+                    }
+                    text.push_str(part);
+                    col += part.chars().count() as u32;
+                }
+                let s = if parts.len() == 1 { start } else { 1 };
+                info.segs.push(Seg { start: s, end: col, id: t.id, exact: if parts.len() == 1 { t.exact } else { None }, anchor: t.anchor });
+            }
+            text.push('\n');
+            lines.push(info);
+        }
+        Lowering { text, file: self.p.file.clone(), lines, src_lines: self.p.src_lines.clone(), def_params: self.def_params }
+    }
+}
+
+fn init_literal(decls: &HashMap<String, (String, Option<String>)>, key: &str, guess: &str) -> String {
+    match decls.get(key) {
+        Some((_, Some(init))) => init.clone(),
+        Some((_, None)) => "None".into(),
+        None => guess.to_string(),
+    }
+}
+
+/// `'text'` as `"text"` when that is a plain respelling (keeps the Yukon checker from
+/// suggesting the canonical quote).
+fn double_quoted(t: &str) -> Option<String> {
+    let body = t.strip_prefix('\'')?.strip_suffix('\'')?;
+    if t.len() < 2 || body.contains('"') || body.contains('\\') || body.contains('\'') {
+        return None;
+    }
+    Some(format!("\"{body}\""))
+}
+
+fn prepend_none(mut t: Vec<OTok>) -> Vec<OTok> {
+    let at = t.first().map(|o| o.anchor).unwrap_or((1, 1));
+    t.push(synth("| None", true, at));
+    t
+}
+
+/// `a, (b, c)` -> [Some(a), None]; only flat names are unpacked through a temporary.
+fn target_elements(target: &[Tok]) -> Vec<Option<String>> {
+    let mut t = target;
+    if (t.first().is_some_and(|u| u.is("(") || u.is("["))) && matching(t, 0) == Some(t.len() - 1) {
+        t = &t[1..t.len() - 1];
+    }
+    split_top(t, ",")
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .map(|p| (p.len() == 1 && p[0].k == K::Name).then(|| p[0].text.clone()))
+        .collect()
+}
+
+fn typing_alias(n: &str) -> Option<&'static str> {
+    Some(match n {
+        "List" => "list",
+        "Dict" => "dict",
+        "Set" => "set",
+        "Tuple" => "tuple",
+        "FrozenSet" => "set",
+        _ => return None,
+    })
+}
+
+/// NumPy constructors that take a shape: `np.zeros((3, 4))` is `zeros(3, 4)`.
+const SHAPE_FNS: &[&str] = &["zeros", "ones", "randn", "rand", "empty"];
+
+enum Member {
+    /// Replace `module.member` with this text.
+    Name(String),
+    /// `np.dot(a, b)` / `np.matmul(a, b)` -> `a @ b`.
+    MatMul,
+    /// `np.reshape(a, shape)` -> `a.reshape(shape)`.
+    Reshape,
+    /// Keep `module.member` (a built-in module function).
+    Keep,
+}
+
+fn map_member(module: &str, member: &str) -> Member {
+    let builtin = |n: &str| {
+        include_str!("../../builtins.toml").lines().any(|l| l.strip_prefix("name = \"").and_then(|s| s.strip_suffix('"')) == Some(n))
+    };
+    match module {
+        "numpy" | "numpy.random" | "numpy.linalg" => match member {
+            "array" | "asarray" => Member::Name("tensor".into()),
+            "dot" | "matmul" => Member::MatMul,
+            "reshape" => Member::Reshape,
+            "pi" => Member::Name("math.pi".into()),
+            "e" => Member::Name("math.exp(1.0)".into()),
+            "inf" => Member::Name("math.inf".into()),
+            "newaxis" => Member::Name("None".into()),
+            "empty" => Member::Name("zeros".into()),
+            "seed" if module == "numpy.random" => Member::Name("random.seed".into()),
+            "float32" => Member::Name("f32".into()),
+            "float64" => Member::Name("f64".into()),
+            "int32" => Member::Name("i32".into()),
+            "int64" => Member::Name("i64".into()),
+            "normal" | "standard_normal" => Member::Name("randn".into()),
+            "random" if module == "numpy.random" => Member::Name("rand".into()),
+            m if builtin(m) => Member::Name(m.into()),
+            _ => Member::Keep,
+        },
+        "math" => match member {
+            "e" => Member::Name("math.exp(1.0)".into()),
+            "fabs" => Member::Name("abs".into()),
+            "pow" => Member::Name("pow".into()),
+            "isqrt" => Member::Keep,
+            m => Member::Name(format!("math.{m}")),
+        },
+        "sys" if member == "exit" => Member::Name("exit".into()),
+        "typing" => Member::Name(typing_alias(member).unwrap_or(member).into()),
+        "" => Member::Name(member.into()),
+        _ => Member::Keep,
+    }
+}
+
+/// Runtime fault codes an `except` clause catches (`None` = every catchable fault).
+fn exception_codes(classes: &[String]) -> Option<Vec<String>> {
+    if classes.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for c in classes {
+        let codes: &[&str] = match c.as_str() {
+            "Exception" | "BaseException" => return None,
+            "ZeroDivisionError" => &["R201"],
+            "ArithmeticError" => &["R201", "R202", "R213"],
+            "OverflowError" => &["R202"],
+            "IndexError" => &["R205"],
+            "KeyError" => &["R214"],
+            "LookupError" => &["R205", "R214"],
+            "TypeError" | "AttributeError" => &["R206", "R207", "R215"],
+            "ValueError" => &["R211", "R212", "R213", "R217", "R219", "X4"],
+            "NameError" | "UnboundLocalError" => &["R203", "R204"],
+            "AssertionError" => &["R209"],
+            "RecursionError" => &["R208"],
+            "RuntimeError" => &["R200", "R208", "R220", "R221"],
+            "EOFError" => &["R210"],
+            "OSError" | "IOError" | "FileNotFoundError" | "PermissionError" | "ConnectionError" | "TimeoutError" | "ToolError" => &["R218"],
+            "JSONDecodeError" => &["R219"],
+            _ => &[],
+        };
+        out.extend(codes.iter().map(|s| s.to_string()));
+        out.push(format!("={c}"));
+    }
+    Some(out)
+}

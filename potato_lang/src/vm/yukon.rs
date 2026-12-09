@@ -202,6 +202,8 @@ struct Loop {
     start: u32,
     breaks: Vec<usize>,
     continues: Vec<usize>,
+    /// Python-dialect `try` bodies open when the loop started.
+    tries: u32,
 }
 struct Compiler {
     ctx: Rc<Context>,
@@ -210,6 +212,8 @@ struct Compiler {
     slots: HashMap<usize, u32>,
     next: u32,
     loops: Vec<Loop>,
+    /// Python-dialect `try` bodies open at this point of the function.
+    tries: u32,
     statement: Pos,
     returns: Option<Type>,
 }
@@ -225,6 +229,7 @@ impl Compiler {
             slots: HashMap::new(),
             next: 0,
             loops: vec![],
+            tries: 0,
             statement: Pos::default(),
             returns: None,
         }
@@ -1067,6 +1072,28 @@ impl Compiler {
                 }
                 self.emit(bc::Op::Return(r), pos);
             }
+            StmtKind::If { arms, otherwise } if py_try_filter(arms).is_some() => {
+                // Python dialect `try`/`except` (see `crate::py_dialect`): the arm is the body,
+                // `else` the handler. The VM never catches sandbox faults (R222-R226).
+                let filter = py_try_filter(arms).unwrap_or_default();
+                let slot = self
+                    .py_caught_slot()
+                    .ok_or_else(|| Fault::new("I799", "try needs the __py_caught__ global"))?;
+                let k = self.p.constants.len() as u32;
+                self.p.constants.push(Value::str(&filter));
+                let begin = self.emit(bc::Op::TryBegin(0, k, slot), pos);
+                self.tries += 1;
+                let body = self.block(&arms[0].body);
+                self.tries -= 1;
+                body?;
+                self.emit(bc::Op::TryEnd, pos);
+                let end = self.emit(bc::Op::Jump(0), pos);
+                self.patch(begin);
+                if let Some(b) = otherwise {
+                    self.block(b)?;
+                }
+                self.patch(end);
+            }
             StmtKind::If { arms, otherwise } => {
                 let mut ends = vec![];
                 for a in arms {
@@ -1091,6 +1118,7 @@ impl Compiler {
                     start,
                     breaks: vec![exit],
                     continues: vec![],
+                    tries: self.tries,
                 });
                 self.block(body)?;
                 self.end_loop(pos);
@@ -1107,11 +1135,16 @@ impl Compiler {
                     start,
                     breaks: vec![exit],
                     continues: vec![],
+                    tries: self.tries,
                 });
                 self.block(body)?;
                 self.end_loop(pos);
             }
             StmtKind::Break | StmtKind::Continue => {
+                let open = self.tries - self.loops.last().map_or(self.tries, |l| l.tries);
+                for _ in 0..open {
+                    self.emit(bc::Op::TryEnd, pos);
+                }
                 let j = self.emit(bc::Op::Jump(0), pos);
                 let l = self
                     .loops
@@ -1193,6 +1226,15 @@ impl Compiler {
         self.statement = previous;
         Ok(())
     }
+    /// The global slot that receives a caught fault (Python dialect `try`).
+    fn py_caught_slot(&self) -> Option<u32> {
+        let r = &self.ctx.resolution;
+        r.bindings
+            .iter()
+            .enumerate()
+            .find(|(_, b)| b.scope == 0 && b.name == PY_CAUGHT)
+            .and_then(|(id, _)| self.ctx.globals.get(&id).copied())
+    }
     fn end_loop(&mut self, pos: Pos) {
         let l = self.loops.pop().unwrap();
         for j in l.continues {
@@ -1202,6 +1244,19 @@ impl Compiler {
         for j in l.breaks {
             self.patch(j);
         }
+    }
+}
+/// The global a Python-dialect `try` stores its caught fault in.
+pub const PY_CAUGHT: &str = "__py_caught__";
+/// `if __py_try__ != "<filter>"` marks a lowered Python `try` (arm = body, else = handler).
+pub const PY_TRY: &str = "__py_try__";
+/// The filter of a lowered Python `try`, if `arms` is one.
+pub fn py_try_filter(arms: &[crate::yukon::ast::IfArm]) -> Option<String> {
+    let [arm] = arms else { return None };
+    let ExprKind::Compare { first, ops, rest } = &arm.cond.kind else { return None };
+    match (&first.kind, ops.as_slice(), rest.as_slice()) {
+        (ExprKind::Name(n), [CmpOp::Ne], [Expr { kind: ExprKind::Str { value, .. }, .. }]) if n == PY_TRY => Some(value.clone()),
+        _ => None,
     }
 }
 fn span(p: Pos) -> bc::Span {

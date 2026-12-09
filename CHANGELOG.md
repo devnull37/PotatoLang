@@ -8,6 +8,11 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
 
 ### Work packages (WPs) done
 
+- **Pivot Phase 2 (Python dialect).** `Dialect::Python` (`SandboxPolicy::strict_python()`, `Sandbox::strict_python()`,
+  `check_source_with_dialect`): standard Python 3 syntax (indentation blocks, bare assignment, truthiness, `def`,
+  stdlib and NumPy imports, `tools.name(...)`, `try`/`except`) lowered onto the Yukon checker, VM, JIT and sandbox,
+  with Python line numbers in every diagnostic. `try` never catches sandbox faults R222-R226. Yukon is unchanged.
+
 - **F (front end).** New parser with Python-style expressions, `end` blocks and types, resolver for `let`/`var`,
   type inference and checker, shape checker for tensors, `potato fmt` canonical printer, `potato migrate`, the
   rewritten one-page SPEC.md.

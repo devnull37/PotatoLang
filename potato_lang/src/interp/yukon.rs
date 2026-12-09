@@ -469,6 +469,8 @@ impl State {
             if let Some(code)=self.exit.take() {return Err(Signal::Exit(code));}
             let expected=if args.len()==2 {Some(fmt::str(&self.eval(&args[1],rt)?))} else {None};
             return match result {
+                // Sandbox enforcement (R222-R226) is never an expected fault: it always unwinds.
+                Err(Signal::Fault(f)) if !ptl_vm::catchable(&f)=>Err(Signal::Fault(f)),
                 Err(Signal::Fault(f))=>Ok(Value::Bool(expected.is_none_or(|code|code==f.code))),
                 Err(exit @ Signal::Exit(_))=>Err(exit),
                 Ok(_)=>Ok(Value::Bool(false)),

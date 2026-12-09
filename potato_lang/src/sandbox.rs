@@ -43,6 +43,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
 
+pub use crate::py_dialect::Dialect;
 pub use ptl_rt::sandbox::{Capability, CapabilityPolicy, SandboxLimits};
 
 /// The file name diagnostics use for sandboxed programs.
@@ -72,6 +73,9 @@ pub struct SandboxPolicy {
     pub suspend_tools: Vec<String>,
     /// Text that `input()`, `read_all()` and `read_lines()` read.
     pub stdin: String,
+    /// The surface syntax of submitted programs (Yukon by default; Python 3 with
+    /// [`Dialect::Python`]). Both run under exactly the same capabilities and budgets.
+    pub dialect: Dialect,
 }
 
 impl SandboxPolicy {
@@ -92,7 +96,16 @@ impl SandboxPolicy {
             jit: true,
             suspend_tools: Vec::new(),
             stdin: String::new(),
+            dialect: Dialect::Yukon,
         }
+    }
+    /// [`SandboxPolicy::strict`] for programs written in Python 3 syntax.
+    pub fn strict_python() -> Self {
+        Self::strict().with_dialect(Dialect::Python)
+    }
+    pub fn with_dialect(mut self, dialect: Dialect) -> Self {
+        self.dialect = dialect;
+        self
     }
     pub fn with_fuel(mut self, fuel: Option<u64>) -> Self {
         self.limits.fuel = fuel;
@@ -385,6 +398,10 @@ impl Sandbox {
     /// `Sandbox::new(SandboxPolicy::strict())`.
     pub fn strict() -> Self {
         Self::new(SandboxPolicy::strict())
+    }
+    /// `Sandbox::new(SandboxPolicy::strict_python())`: strict, with Python 3 syntax.
+    pub fn strict_python() -> Self {
+        Self::new(SandboxPolicy::strict_python())
     }
     pub fn policy(&self) -> &SandboxPolicy {
         &self.policy
@@ -796,6 +813,24 @@ struct Prepared {
     checked: crate::yukon::TypedProgram,
     source: String,
     capture: bool,
+    /// Python dialect: the lowering, which maps positions back to the Python source.
+    map: Option<Rc<crate::py_dialect::Lowering>>,
+}
+
+/// A diagnostic of the checked text (prelude + program) as a sandbox error in the submitted
+/// source's coordinates.
+fn sandbox_error(d: &Diag, offset: usize, map: Option<&crate::py_dialect::Lowering>) -> SandboxError {
+    match map {
+        None => SandboxError::from_diag(d, offset),
+        Some(m) => {
+            let mut e = SandboxError::from_diag(&m.python_diag(d, offset), 0);
+            if d.at.as_ref().is_none_or(|a| a.line <= offset) {
+                e.line = 0;
+                e.col = 0;
+            }
+            e
+        }
+    }
 }
 
 /// Check the program (with inputs, result capture and static capability checks).
@@ -816,8 +851,25 @@ fn prepare(job: &Job) -> Result<Prepared, SandboxError> {
     let check = |text: &str, loader: &mut dyn FnMut(&std::path::Path) -> Result<String, String>| {
         crate::yukon::check_typed_with_loader(text, SANDBOX_FILE, loader)
     };
-    let plain = format!("{}{}", job.prelude, job.source);
-    let captured = capture_last_expression(&job.source).map(|s| format!("{}{}", job.prelude, s));
+    let (body, map) = match job.policy.dialect {
+        Dialect::Yukon => (job.source.clone(), None),
+        Dialect::Python => {
+            let mut check_text = |text: &str| crate::yukon::check_typed_unverified(&format!("{}{}", job.prelude, text), SANDBOX_FILE, &mut loader);
+            match crate::py_dialect::lower_checked(&job.source, SANDBOX_FILE, offset, &mut check_text) {
+                Ok((lowering, _)) => (lowering.text.clone(), Some(Rc::new(lowering))),
+                Err(diags) => {
+                    let d = diags.iter().find(|d| d.is_error()).cloned().unwrap_or_else(|| Diag::new("E100", "invalid Python program"));
+                    return Err(SandboxError::from_diag(&d, 0));
+                }
+            }
+        }
+    };
+    let plain = format!("{}{}", job.prelude, body);
+    let captured = capture_last_expression(&body).map(|s| format!("{}{}", job.prelude, s));
+    let python = map.is_some();
+    let check = |text: &str, loader: &mut dyn FnMut(&std::path::Path) -> Result<String, String>| {
+        if python { crate::yukon::check_typed_unverified(text, SANDBOX_FILE, loader) } else { check(text, loader) }
+    };
     let (checked, source, capture) = match captured {
         Some(text) => {
             let c = check(&text, &mut loader);
@@ -830,18 +882,26 @@ fn prepare(job: &Job) -> Result<Prepared, SandboxError> {
         None => (check(&plain, &mut loader), plain, false),
     };
     if let Some(d) = checked.diags.iter().find(|d| d.is_error()) {
-        return Err(SandboxError::from_diag(d, offset));
+        return Err(sandbox_error(d, offset, map.as_deref()));
     }
-    static_capabilities(&checked, &job.policy.capabilities, offset)?;
-    Ok(Prepared { checked, source, capture })
+    static_capabilities(&checked, &job.policy.capabilities, offset, map.as_deref())?;
+    Ok(Prepared { checked, source, capture, map })
 }
 
 /// Effects a program declares rather than calls: `extern` FFI and `os.environ`.
-fn static_capabilities(checked: &crate::yukon::TypedProgram, policy: &CapabilityPolicy, offset: usize) -> Result<(), SandboxError> {
+fn static_capabilities(
+    checked: &crate::yukon::TypedProgram,
+    policy: &CapabilityPolicy,
+    offset: usize,
+    map: Option<&crate::py_dialect::Lowering>,
+) -> Result<(), SandboxError> {
     let at = |pos: crate::yukon::ast::Pos, f: Fault| {
         let mut e = SandboxError::from_fault(&f);
         e.line = (pos.line as usize).saturating_sub(offset);
         e.col = pos.col as usize;
+        if let (Some(m), true) = (map, e.line > 0) {
+            (e.line, e.col) = m.python_pos(e.line, e.col);
+        }
         e
     };
     if !policy.native {
@@ -884,7 +944,7 @@ fn execute(job: &Job, p: Prepared, state: &Arc<SandboxState>, events: &Sender<Ev
     let offset = job.prelude_lines;
     let program = match crate::vm::yukon::compile_hir(&p.checked.hir, &p.source, SANDBOX_FILE) {
         Ok(prog) => prog,
-        Err(d) => return Outcome { exit_code: 1, error: Some(SandboxError::from_diag(&d, offset)), ..Default::default() },
+        Err(d) => return Outcome { exit_code: 1, error: Some(sandbox_error(&d, offset, p.map.as_deref())), ..Default::default() },
     };
     if job.policy.capabilities.threads {
         crate::vm::threads::install(&p.source, SANDBOX_FILE);
@@ -927,6 +987,7 @@ fn execute(job: &Job, p: Prepared, state: &Arc<SandboxState>, events: &Sender<Ev
     let (run, result) = {
         let mut vm = ptl_vm::Vm::new(&program);
         vm.max_depth = 1000;
+        vm.truthy = job.policy.dialect == Dialect::Python;
         #[cfg(feature = "jit")]
         let stats = job.policy.jit.then(|| {
             let tier = crate::jit::tier::Tiered::new(&program, &p.checked.hir).with_background(false).with_cache_dir(None);
@@ -946,7 +1007,7 @@ fn execute(job: &Job, p: Prepared, state: &Arc<SandboxState>, events: &Sender<Ev
     let elapsed = state.usage().elapsed.saturating_sub(paused_before);
     let error_from = |e: ptl_vm::VmFault| {
         let d = crate::vm::yukon::diagnostic(e, &p.source);
-        SandboxError::from_diag(&d, offset)
+        sandbox_error(&d, offset, p.map.as_deref())
     };
     let (exit_code, error) = match run {
         Ok(code) => (code, None),

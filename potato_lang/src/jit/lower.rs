@@ -324,6 +324,18 @@ struct Decl<'h> {
 }
 /// Lower all fully typed top-level functions. A rejected callee rejects its callers transitively,
 /// but unrelated functions still compile. The caller owns VM fallback and host registration.
+/// A lowered Python-dialect `try` (only the VM can catch faults).
+fn has_py_try(body: &[a::Stmt]) -> bool {
+    body.iter().any(|s| match &s.kind {
+        a::StmtKind::If { arms, otherwise } => {
+            crate::vm::yukon::py_try_filter(arms).is_some()
+                || arms.iter().any(|arm| has_py_try(&arm.body))
+                || otherwise.as_deref().is_some_and(has_py_try)
+        }
+        a::StmtKind::While { body, .. } | a::StmtKind::For { body, .. } => has_py_try(body),
+        _ => false,
+    })
+}
 pub fn lower_hir(hir: &Hir) -> R<Lowered> {
     let mut types = Types::new(hir);
     let count = hir
@@ -352,6 +364,9 @@ pub fn lower_hir(hir: &Hir) -> R<Lowered> {
                 return unsupported(*name_pos, "missing function type");
             };
             let header = (|| {
+                if has_py_try(body) {
+                    return unsupported(s.pos, "Python try/except runs on the VM");
+                }
                 let mut f = i::Function::new(name, &[], None);
                 f.n_params = params.len();
                 f.locals.reserve(params.len());

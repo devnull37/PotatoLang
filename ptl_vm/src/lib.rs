@@ -4,6 +4,6 @@ pub mod ops;
 pub mod quicken;
 mod vm;
 pub use bytecode::{Program, Proto, Span};
-pub use vm::{NativeExecutor, Outcome, TraceFrame, Vm, VmFault};
+pub use vm::{catchable, NativeExecutor, Outcome, TraceFrame, Vm, VmFault};
 
 mod sampling;

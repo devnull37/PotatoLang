@@ -34,6 +34,15 @@ pub trait NativeExecutor {
     fn call(&mut self, proto: &Proto, args: &[Value], globals: &[Value], live: &[bool],
         runtime: &mut dyn BuiltinContext, depth: usize, max_depth: usize) -> Result<Option<Outcome>, VmFault>;
 }
+/// An active Python-dialect `try` (pushed by `TryBegin`, popped by `TryEnd` or unwinding).
+struct Handler {
+    /// `frames.len()` when the handler was pushed (its frame is `frames[depth - 1]`).
+    depth: usize,
+    base: usize,
+    pc: usize,
+    filter: u32,
+    slot: u32,
+}
 struct Frame<'p> {
     proto: &'p Proto,
     base: usize,
@@ -49,6 +58,9 @@ pub struct Vm<'p> {
     pub allow_nonfinite: bool,
     /// Disable for parity/benchmark comparisons; the reference bytecode is retained.
     pub quickening: bool,
+    /// Python dialect: conditions, `not`, `and`/`or` and `assert` use Python truthiness for
+    /// non-bool values (Yukon requires a bool: R207).
+    pub truthy: bool,
     /// Opt-in only: normal execution performs no profile hash-table updates.
     pub profile: Option<Profile>,
     sampler: Option<crate::sampling::Sampler>,
@@ -57,6 +69,7 @@ pub struct Vm<'p> {
     live: Vec<bool>,
     frames: Vec<Frame<'p>>,
     iterators: HashMap<usize, ValueIter>,
+    handlers: Vec<Handler>,
     fault: Option<VmFault>,
     pending_exit: Option<i32>,
     // An immediately following method write-back whose annotation is preserved.
@@ -74,6 +87,7 @@ impl<'p> Vm<'p> {
             program,
             max_depth: 1000,
             allow_nonfinite: false,
+            truthy: false,
             quickening: std::env::var_os("PTL_VM_QUICKEN").is_none_or(|v| v != "0"),
             profile: None,
             sampler: ptl_tensor::profile::enabled().then(Default::default),
@@ -82,6 +96,7 @@ impl<'p> Vm<'p> {
             live: vec![false; n],
             frames: Vec::with_capacity(64),
             iterators: HashMap::new(),
+            handlers: Vec::new(),
             fault: None,
             pending_exit: None,
             checked_writeback: None,
@@ -202,6 +217,7 @@ impl<'p> Vm<'p> {
         self.live[n..].fill(false);
         self.frames.clear();
         self.iterators.clear();
+        self.handlers.clear();
     }
     fn trace(&self, fault: Fault, left: Option<String>, right: Option<String>) -> VmFault {
         let mut stack = Vec::new();
@@ -445,9 +461,85 @@ impl<'p> Vm<'p> {
         Ok((args, kwargs))
     }
     fn dispatch(&mut self, runtime: &mut dyn BuiltinContext, stop: usize) -> RtResult<Outcome> {
+        loop {
+            match self.dispatch_frames(runtime, stop) {
+                Err(e) if !self.handlers.is_empty() && self.catch(&e, stop) => continue,
+                other => return other,
+            }
+        }
+    }
+    /// A condition's value: a bool in Yukon, Python truthiness in the Python dialect.
+    #[inline]
+    fn truth(&self, v: &Value) -> RtResult<bool> {
+        if self.truthy { ptl_rt::builtins::truth(v) } else { v.as_bool() }
+    }
+    /// Drop the `try` handlers of frames that have returned.
+    #[inline]
+    fn drop_handlers(&mut self) {
+        let n = self.frames.len();
+        while self.handlers.last().is_some_and(|h| h.depth > n) {
+            self.handlers.pop();
+        }
+    }
+    /// Python-dialect `try`: unwind to the innermost handler of this dispatch level whose
+    /// filter matches `fault`. Sandbox enforcement faults (R222-R226, or any fault after a
+    /// budget tripped), internal faults and pending exits are never caught.
+    #[cold]
+    #[inline(never)]
+    fn catch(&mut self, fault: &Fault, stop: usize) -> bool {
+        if self.pending_exit.is_some() || !catchable(fault) {
+            return false;
+        }
+        let (class, text) = fault_class(fault);
+        while let Some(h) = self.handlers.pop() {
+            if h.depth <= stop {
+                // Belongs to an outer dispatch level: it decides there.
+                self.handlers.push(h);
+                return false;
+            }
+            let Some(frame) = self.frames.get(h.depth - 1) else { continue };
+            if frame.base != h.base {
+                continue;
+            }
+            let filter = match frame.proto.constants.get(h.filter as usize) {
+                Some(Value::Str(s)) => s.as_str().to_string(),
+                _ => "*".into(),
+            };
+            if !filter_matches(&filter, fault.code, class) {
+                continue;
+            }
+            while self.frames.len() > h.depth {
+                let f = self.frames.pop().unwrap();
+                let end = (f.base + f.proto.nregs).min(self.regs.len());
+                self.regs[f.base..end].fill(Value::None);
+                self.live[f.base..end].fill(false);
+            }
+            let top = self.frames.last_mut().unwrap();
+            top.pc = h.pc;
+            let end = top.base + top.proto.nregs;
+            if !self.iterators.is_empty() {
+                self.iterators.retain(|r, _| *r < end);
+            }
+            let caught = Value::tuple(vec![
+                Value::str(fault.code),
+                Value::str(text),
+                Value::str(class),
+                Value::str(&fault.msg),
+            ]);
+            self.ensure(h.slot as usize + 1);
+            self.regs[h.slot as usize] = caught;
+            self.live[h.slot as usize] = true;
+            self.fault = None;
+            self.checked_writeback = None;
+            return true;
+        }
+        false
+    }
+    fn dispatch_frames(&mut self, runtime: &mut dyn BuiltinContext, stop: usize) -> RtResult<Outcome> {
         let mut proto = self.frames.last().unwrap().proto;
         let mut base = self.frames.last().unwrap().base;
-        let mut pc = 0usize;
+        // 0 for a new frame; the handler pc after a caught fault.
+        let mut pc = self.frames.last().unwrap().pc;
         let mut adaptive = self.execution(proto);
         let mut previous = usize::MAX;
         loop {
@@ -493,6 +585,7 @@ impl<'p> Vm<'p> {
                             Ok(Some(Outcome::Exit(code))) => return Ok(Outcome::Exit(code)),
                             Ok(Some(Outcome::Value(value))) => {
                                 let frame = self.frames.pop().unwrap();
+                                if !self.handlers.is_empty() { self.drop_handlers(); }
                                 if frame.heap {
                                     self.regs[base..base + proto.nregs].fill(Value::None);
                                 }
@@ -861,6 +954,7 @@ impl<'p> Vm<'p> {
                     if let Some(profile) = &mut self.profile { profile.boundary(); }
                     let value = std::mem::replace(&mut self.regs[base + r as usize], Value::None);
                     let frame = self.frames.pop().unwrap();
+                    if !self.handlers.is_empty() { self.drop_handlers(); }
                     if frame.heap {
                         for v in &mut self.regs[base..base + proto.nregs] {
                             *v = Value::None;
@@ -1005,6 +1099,10 @@ impl<'p> Vm<'p> {
                 }
                 self.put(base + d as usize, v);
             }
+            Unary(crate::bytecode::Unary::Not, d, s) if self.truthy => {
+                let v = !self.truth(&self.regs[base + s as usize])?;
+                self.put(base + d as usize, Value::Bool(v));
+            }
             Unary(o, d, s) => {
                 let v = ops::unary(o, &self.regs[base + s as usize])?;
                 if !self.allow_nonfinite {
@@ -1022,12 +1120,12 @@ impl<'p> Vm<'p> {
             }
             Jump(t) => *pc = t as usize,
             Branch(r, w, t) => {
-                if self.regs[base + r as usize].as_bool()? == w {
+                if self.truth(&self.regs[base + r as usize])? == w {
                     *pc = t as usize;
                 }
             }
             Bool(d, s) => {
-                let v = self.regs[base + s as usize].as_bool()?;
+                let v = self.truth(&self.regs[base + s as usize])?;
                 self.put(base + d as usize, Value::Bool(v));
             }
             Call(i) => {
@@ -1184,6 +1282,7 @@ impl<'p> Vm<'p> {
             Return(r) => {
                 let value = std::mem::replace(&mut self.regs[base + r as usize], Value::None);
                 let frame = self.frames.pop().unwrap();
+                if !self.handlers.is_empty() { self.drop_handlers(); }
                 if frame.heap {
                     for v in &mut self.regs[base..base + proto.nregs] {
                         *v = Value::None;
@@ -1448,7 +1547,7 @@ impl<'p> Vm<'p> {
                 self.put(base + d as usize, Value::Str(Str::concat(&a, &b)));
             }
             Assert(r, i) => {
-                if !self.regs[base + r as usize].as_bool()? {
+                if !self.truth(&self.regs[base + r as usize])? {
                     self.frames.last_mut().unwrap().pc = *pc;
                     let a = &proto.assertions[i as usize];
                     let msg = a
@@ -1468,6 +1567,19 @@ impl<'p> Vm<'p> {
                 }
             }
             Fail(r) => return Err(Fault::new("R216", fmt::str(&self.regs[base + r as usize]))),
+            TryBegin(handler, filter, slot) => self.handlers.push(Handler {
+                depth: self.frames.len(),
+                base,
+                pc: handler as usize,
+                filter,
+                slot,
+            }),
+            TryEnd => {
+                let depth = self.frames.len();
+                if self.handlers.last().is_some_and(|h| h.depth == depth && h.base == base) {
+                    self.handlers.pop();
+                }
+            }
             _ => unreachable!("specialized instruction escaped dispatch"),
         }
         Ok(None)
@@ -1513,6 +1625,36 @@ impl Caller for Vm<'_> {
             }
         }
     }
+}
+/// Whether a Python-dialect `try` may catch `fault`. Sandbox enforcement (R222 capability,
+/// R223-R226 budgets, anything after a budget tripped) and internal faults always unwind.
+pub fn catchable(fault: &Fault) -> bool {
+    let code = fault.code;
+    !(code == ptl_rt::sandbox::CAPABILITY_DENIED
+        || ptl_rt::sandbox::is_limit_code(code)
+        || code.starts_with('I')
+        || ptl_rt::sandbox::tripped().is_some())
+}
+/// `raise ValueError("bad")` lowers to `fail("ValueError: bad")` (R216): split the class off.
+fn fault_class(fault: &Fault) -> (&str, &str) {
+    if fault.code != "R216" {
+        return ("", &fault.msg);
+    }
+    let (head, rest) = match fault.msg.split_once(": ") {
+        Some((h, r)) => (h, r),
+        None => (fault.msg.as_str(), ""),
+    };
+    let ident = head.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        && head.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && (head.ends_with("Error") || head.ends_with("Exception"));
+    if ident { (head, rest) } else { ("", &fault.msg) }
+}
+/// A `try` filter: comma-separated `*` (any catchable fault), code prefixes (`R201`, `X4`) and
+/// `=Class` entries for raised Python exception classes.
+fn filter_matches(filter: &str, code: &str, class: &str) -> bool {
+    filter.split(',').map(str::trim).any(|item| {
+        item == "*" || item.strip_prefix('=').map_or(!item.is_empty() && code.starts_with(item), |c| !class.is_empty() && c == class)
+    })
 }
 fn ascii_repr(value: &Value) -> String {
     let mut out = String::new();

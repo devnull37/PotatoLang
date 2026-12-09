@@ -23,6 +23,21 @@ pub fn check_typed_program(source: &str, file: &str) -> TypedProgram {
         std::fs::read_to_string(p).map_err(|e| e.to_string())
     })
 }
+/// [`check_typed_with_loader`] without re-checking each machine fix (for front ends that
+/// drop the fixes, like the Python dialect, which checks several rounds per program).
+pub fn check_typed_unverified(
+    source: &str,
+    file: &str,
+    loader: &mut dyn FnMut(&Path) -> Result<String, String>,
+) -> TypedProgram {
+    let checked = resolver::check_with_loader(source, file, loader);
+    let (hir, mut types) = infer_program(&checked.program, &checked.resolution, source, file);
+    let mut diags = checked.diags;
+    diags.append(&mut types);
+    diags.extend(crate::ffi::validate(&checked.program, file));
+    sort_diags(&mut diags);
+    TypedProgram { hir, diags }
+}
 pub fn check_typed_with_loader(
     source: &str,
     file: &str,
