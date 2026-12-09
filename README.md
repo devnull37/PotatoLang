@@ -9,25 +9,50 @@
       '-.......-'        the one built for agents
 ```
 
-**The language your agent gets right the first time, and it runs 20x faster than Python.**
+**A sub-millisecond, deny-by-default Rust sandbox for AI Code Mode, fast data and tensor scripts,
+and evaluation harnesses.** Write standard Python 3 (`--dialect py`, the default for `potato sandbox`)
+or classic PotatoLang (`.ptl`). Both run on the same type-checked bytecode VM and fuel-metered JIT,
+with no CPython, no containers and no `pip install`.
 
-That sentence is the goal, and this README says which parts are measured and which are not yet.
-Every number below comes from a measurements file in this repo, and it is named next to the number.
+- **Fast.** A strict in-process sandbox eval takes a median of 0.31 ms; a fresh `potato sandbox`
+  process takes 3.7 ms against 15.8 ms for `python3` ([sandbox measurements](bench/sandbox/measurements.txt)).
+- **Deny by default.** Files, network, environment, subprocesses, threads, native code and the Python
+  bridge are off. Fuel, memory, wall-time and output budgets stop runaway code, and `try`/`except` cannot
+  catch those faults. 17 of 17 escape and exhaustion attacks are blocked in the
+  [security matrix](bench/sandbox/measurements.txt).
+- **Batteries included.** `json`, `csv`, `re`, `math`, `random`, `hashlib`, `datetime` and NumPy-style SIMD
+  tensors are built in.
+- **Receipts.** Every run returns a `ptl.receipt/1` JSON receipt with the result, output, error position,
+  fuel, peak memory, denied capabilities and SHA-256 hashes of the source and every tool call.
 
-## What it is
+Every number in this README links to the measurements file it comes from.
 
-PotatoLang (ptl) Yukon is Python 3 with three changes that make it safe for agents: every block
-closes with `end`, names are made with `let` (never changes) or `var` (can change), and values
-copy instead of sharing. There are no classes, no `try` and no imports to guess.
-Types are optional; typed code gets native speed. Tensors and autodiff are built in.
-The whole language is one page: [SPEC.md](SPEC.md), or `potato spec`.
+## A 20-second Code Mode example
 
-Every problem comes back as one line (or JSON) with a stable code and, often, a ready-made fix,
-so an agent can check, fix and test in a loop. Programs run on a bytecode VM with a tiered JIT,
-and `potato bake --to exe` makes a native program through gcc.
+```sh
+potato sandbox -e 'import numpy as np
+w = np.array([0.5, 0.25])
+scores = np.ones((3, 2)) @ w
+float(np.sum(scores))' --receipt
+# {"schema":"ptl.receipt/1","ok":true,"exit_code":0,"result":2.25,...}
+
+potato sandbox -e 'import os
+os.listdir("/")'
+# <eval>:2:1: R222 capability denied: os.listdir / needs filesystem      (exit code 1)
+
+potato code-mode --tools-manifest tools.json   # a stdio MCP server: run_code, check_code, sandbox_info
+```
+
+`potato code-mode` gives an agent three small tools instead of one tool per host operation. The agent
+writes one short program, does its loops and joins inside the sandbox, and calls the host operations you
+expose as `tools.NAME(...)`. Rust hosts embed the same sandbox with `Sandbox::strict_python()`, including
+sessions that suspend at a tool call and resume when the host answers. The
+[sandbox guide](docs/guides/sandbox.md) covers setup for Claude Code, Codex and OpenCode, embedding,
+the security model and the supported Python subset.
 
 ## Guides
 
+- [Sandbox and Code Mode](docs/guides/sandbox.md)
 - [Evaluate ptl](docs/guides/evaluating-ptl.md)
 - [From Python](docs/guides/from-python.md)
 - [Performance](docs/guides/performance.md)
@@ -40,6 +65,7 @@ On Linux or macOS, install the latest release without Rust or `sudo`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/devnull37/PotatoLang/main/scripts/install.sh | sh
+potato sandbox -e 'print("hello from the sandbox")'
 potato new demo && cd demo           # main.ptl, a test and AGENTS.md
 potato run main.ptl
 potato spec                          # the whole language on one page
@@ -49,7 +75,12 @@ For a pinned version, set `PTL_VERSION=v2.0.0` before `sh` in the install comman
 
 Or try the [playground](https://devnull37.github.io/PotatoLang/) (the interpreter, in WebAssembly).
 
-## A 30-second tour
+## The classic PotatoLang tour
+
+PotatoLang (ptl) is also a language of its own: Python 3 with three changes that make it safe for
+agents. Every block closes with `end`, names are made with `let` (never changes) or `var` (can change),
+and values copy instead of sharing. Types are optional; typed code gets native speed. Tensors and
+autodiff are built in. The whole language is one page: [SPEC.md](SPEC.md), or `potato spec`.
 
 ```ptl
 type Spud(name: str, grams: int)
@@ -88,14 +119,29 @@ canonical form. If you write `x = 1` instead of `let x = 1`, you get this, not a
 main.ptl:12:5-10 E107 `total` is a let, it cannot change; fix(machine) 11:5-8 => var
 ```
 
-## Speed
+## Measured speed
 
-Measured on a shared 8-vCPU VPS with CPython 3.13.5, best-of-7 fresh processes. Numbers vary with load;
-raw samples are in the files named.
+All numbers were measured on a shared VPS under load, against CPython 3.13.5 unless a row says
+otherwise. They vary with load; the raw samples are in the files linked.
 
-**VM and JIT against CPython** (default tier, includes startup and compilation, best time over best
-time; `bench/perf` from [yukon_p5/measurements.txt](potato_lang/tests/yukon_p5/measurements.txt),
-`bench/speed` from the P6 "AFTER" table in [yukon_p6/measurements.txt](potato_lang/tests/yukon_p6/measurements.txt)):
+**Sandbox against CPython** ([bench/sandbox/measurements.txt](bench/sandbox/measurements.txt), medians,
+every process at `nice -n 19`; reproduce with `python3 bench/sandbox/run.py`):
+
+| Workload | PotatoLang sandbox | CPython | Ratio |
+|---|---|---|---|
+| Fresh process, print one expression | 3.68 ms | 15.77 ms | 4.3x faster |
+| 100 small scripts on 2 threads (one sandbox each) vs 2 worker processes | 201.1 ms | 881.3 ms | 4.4x faster |
+| Typed numeric loop on the JIT, fuel metered, warm | 9.17 ms | 197.41 ms | 21.5x faster |
+| 64x64 matmul + normalize + mean, warm (CPython uses lists; NumPy was not installed) | 2.45 ms | 19.04 ms | 7.8x faster |
+| CSV + JSON filter and aggregate, 1,000 rows each, warm | 16.47 ms | 2.92 ms | 5.6x slower |
+| The same CSV + JSON workload, fresh process each run | 21.78 ms | 31.93 ms | 1.5x faster |
+
+Sandbox times include parsing, type checking and compiling on every run. Warm CPython already has its
+C `csv` and `json` modules loaded, which is why it wins the warm data row.
+
+**VM and JIT against CPython** (whole-process best time over best time, startup and compilation included;
+`bench/perf` from the [VM/JIT measurements](potato_lang/tests/yukon_p5/measurements.txt), `bench/speed` from the
+final table of the [later VM/JIT measurements](potato_lang/tests/yukon_p6/measurements.txt)):
 
 | Workload | Speedup vs CPython |
 |---|---|
@@ -106,32 +152,11 @@ time; `bench/perf` from [yukon_p5/measurements.txt](potato_lang/tests/yukon_p5/m
 | `bench/speed` strings | 7.15x |
 | `bench/speed` lists | 8.28x |
 
-The four `bench/speed` workloads have a best-time geomean of 11.7x.
-**The 20x claim is not met for all programs.** [yukon_p6/measurements.txt](potato_lang/tests/yukon_p6/measurements.txt)
-says it directly: the plain-code 20x target stays open, and no all-program 20x result may be advertised.
-Typed kernels alone reach 27.21x (fib(32)) and 19.30x (loop3m) in
-[yukon_p4/measurements.txt](potato_lang/tests/yukon_p4/measurements.txt), which is two kernels, not a suite.
+Plain code is 7x to 27x faster on these workloads, not on every program. The
+[later VM/JIT measurements](potato_lang/tests/yukon_p6/measurements.txt) say the plain-code speed target is
+still open.
 
-**Native (`potato bake --to exe`, optimizing C through gcc) against C and Rust**
-([yukon_p8/measurements.txt](potato_lang/tests/yukon_p8/measurements.txt), P8b, median whole-process ms,
-long sizes where C runs at least 300 ms; goal: ptl at most 1.0x of both C and Rust):
-
-| Task | ptl | C | Rust | ptl/C | ptl/Rust |
-|---|---|---|---|---|---|
-| fib(41) | 34.240 | 1041.265 | 1586.276 | 0.033x | 0.022x |
-| loop3m | 1424.158 | 1046.929 | 969.664 | 1.360x | 1.469x |
-| nbody | 2128.615 | 873.092 | 381.947 | 2.438x | 5.573x |
-| spectral-norm | 3481.801 | 730.832 | 1232.915 | 4.764x | 2.824x |
-| mandelbrot | 926.533 | 601.448 | 791.424 | 1.541x | 1.171x |
-| binary-trees | 3867.047 | 852.722 | 2350.273 | 4.535x | 1.645x |
-| list-sort | 396.807 | 954.945 | 321.223 | 0.416x | 1.235x |
-| points | 5.101 | 607.178 | 2.991 | 0.008x | 1.705x |
-
-**The native goal is not met**: ptl is at or below both C and Rust on 1 of 8 long tasks (2 of 8 at the original
-sizes). The fib and points rows are won by compiler tricks (recursion optimization, a closed form for an affine loop),
-not by faster general code. The file lists what still costs time (checked arithmetic, copy-on-write list headers).
-
-**ML against PyTorch CPU** ([yukon_m6/measurements-2.txt](potato_lang/tests/yukon_m6/measurements-2.txt), two
+**ML against PyTorch CPU** ([ML measurements](potato_lang/tests/yukon_m6/measurements-2.txt), two
 threads each, same initial weights and data, best / median):
 
 | Task | ptl | PyTorch 2.8.0 CPU | ptl / PyTorch (best) |
@@ -143,11 +168,17 @@ threads each, same initial weights and data, best / median):
 | char bigram, ms | 3.558 / 4.051 | 51.282 / 69.259 | 0.069x |
 | k-means, ms | 0.525 / 0.649 | 3.888 / 5.466 | 0.135x |
 
-All pass the goal of ptl time at most 1.0x PyTorch time. The small examples include a narrower PyTorch scope
-(training and evaluation only), as the file explains, so read those ratios as "comfortably faster", not as exact factors.
+The small examples include a narrower PyTorch scope (training and evaluation only), as the file
+explains, so read those ratios as "comfortably faster", not as exact factors.
 
-The first-try pass rate for agents is a release gate ([docs/DESIGN-YUKON.md](docs/DESIGN-YUKON.md), section 7.3) with
-a harness in `bench/agents/`. This README does not claim a pass rate: no measurements file reports it yet.
+**Native code** (`potato bake --to exe`, C through gcc): the [native compiler measurements](potato_lang/tests/yukon_p8/measurements.txt)
+put ptl at or below both C and Rust on 1 of 8 long tasks, so the goal of matching C and Rust is not met.
+The [performance guide](docs/guides/performance.md) has the full table.
+
+**Agent first-try pass rate**: in the [held-out agent evaluation](docs/research/bench-yukon.md) (30 held-out
+tasks with 3 samples each, the full spec in the prompt, a frozen older binary), Sonnet 5.5 wrote passing ptl on the first try 80.0% of the
+time and GPT-6.1 Sol 70.0%, against 100.0% and 98.9% for the same tasks in Python. That is below the 90%
+release gate, and the evaluation marks the gate as failed.
 
 ## Built for agents
 
@@ -156,10 +187,13 @@ potato check f.ptl --json     # one JSON document: code, span, message, hint, fi
 potato fix f.ptl              # apply the sure ("machine") fixes, re-check, repeat (at most 5 passes)
 potato test f.ptl --json      # NDJSON test events
 potato explain E107           # what a code means, with a wrong and a right example
-potato profile f.ptl --json   # ranked hot spots with P8xx notes and a suggested fix
+potato profile f.ptl --json   # ranked hot spots with performance notes and a suggested fix
 potato outline f.ptl          # symbols with guarded-edit hashes (see also `potato show`, `potato edit`)
 ```
 
+- **Code Mode.** `potato code-mode` is a stdio MCP server whose three tools run, check and describe sandboxed
+  Python 3 or ptl programs. `potato sandbox` runs one program from the shell; `potato check agent.py --json`
+  checks Python with Python line numbers. See the [sandbox guide](docs/guides/sandbox.md).
 - **MCP is opt-in.** `potato mcp` is a stdio MCP server (spec, check, fix, fmt, run, test, outline, show, edit,
   profile, repl). Nothing starts it for you and nothing switches an agent to ptl: the developer adds it to their
   agent's config on purpose.
@@ -172,7 +206,9 @@ potato outline f.ptl          # symbols with guarded-edit hashes (see also `pota
 
 `json`, `csv`, files, `os`/`path`/`glob`, `re`, `datetime`, `requests`, `subprocess`, `random`, `time` and a few
 `plot` helpers are built in, with tensors and autodiff (`grad`, `adam`, `batches`, `conv2d`). `potato spec --section builtins`
-lists them. Examples in [examples/](examples/) and [examples/ml/](examples/ml/).
+lists them. Examples in [examples/](examples/) and [examples/ml/](examples/ml/). Inside `potato sandbox` and
+`potato code-mode`, files are virtual and `requests`, `subprocess`, `os` and the environment are denied unless the
+policy grants them.
 
 ## Python interop
 
@@ -234,9 +270,9 @@ potato_lang/          the Rust crate: parser, checker, VM, JIT glue, CLI, bakers
 ptl_rt/ ptl_vm/       runtime values and the register VM
 ptl_jit/              the Cranelift JIT and code cache
 ptl_tensor/           tensor kernels and autodiff
-bench/                perf, speed, native and agents suites
+bench/                sandbox, perf, speed, native and agents suites
 examples/             example programs with .out golden output
-SPEC.md               the language on one page          docs/DESIGN-YUKON.md   the design and WP notes
+SPEC.md               the language on one page          docs/DESIGN-YUKON.md   the design notes
 editors/vscode/       VS Code extension                 launch-video/          the launch video, made with code
 ```
 

@@ -1,0 +1,309 @@
+//! Sandbox benchmark and security proof driver (the PotatoLang half of `bench/sandbox/run.py`).
+//!
+//! cargo build --release --example bench_sandbox
+//! target/release/examples/bench_sandbox BENCH_DIR DATA_DIR > results.json
+//!
+//! BENCH_DIR is `bench/sandbox` (it reads `workloads/*.py`); DATA_DIR holds `sales.csv` and
+//! `events.json`, which are mounted as read-only virtual files. Prints one JSON object: in-process
+//! eval latency, 2-thread concurrent throughput, the data/numeric/tensor workloads and the
+//! security matrix. The CPython baselines and the CLI process timings live in `run.py`.
+use potatolang::sandbox::{Dialect, ExecutionReceipt, Sandbox, SandboxPolicy};
+use std::time::{Duration, Instant};
+
+// Meter the live heap so the memory budget (R224) holds for everything a program allocates.
+#[global_allocator]
+static ALLOC: ptl_rt::sandbox::TrackingAllocator = ptl_rt::sandbox::TrackingAllocator;
+
+const LATENCY_RUNS: usize = 500;
+const LATENCY_WARMUP: usize = 20;
+const WORKLOAD_RUNS: usize = 7;
+const CONCURRENT_SCRIPTS: usize = 100;
+const CONCURRENT_THREADS: usize = 2;
+/// Workloads keep every meter on; only the fuel and time budgets are raised from `strict()`.
+const WORKLOAD_FUEL: u64 = 500_000_000;
+const WORKLOAD_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn median(xs: &[f64]) -> f64 {
+    let mut v = xs.to_vec();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let n = v.len();
+    if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+}
+
+fn percentile(xs: &[f64], p: f64) -> f64 {
+    let mut v = xs.to_vec();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[((v.len() - 1) as f64 * p).round() as usize]
+}
+
+fn jstr(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn jnums(xs: &[f64]) -> String {
+    format!("[{}]", xs.iter().map(|x| format!("{x:.3}")).collect::<Vec<_>>().join(","))
+}
+
+fn jstrs(xs: &[String]) -> String {
+    format!("[{}]", xs.iter().map(|s| jstr(s)).collect::<Vec<_>>().join(","))
+}
+
+fn code(r: &ExecutionReceipt) -> String {
+    r.error.as_ref().map(|e| e.code.clone()).unwrap_or_default()
+}
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+fn read(path: &str) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// a. in-process eval latency
+
+fn latency() -> String {
+    let mut sb = Sandbox::strict_python();
+    for _ in 0..LATENCY_WARMUP {
+        assert_eq!(sb.eval("1 + 2 * 3").result_json, "7");
+    }
+    let mut us = Vec::with_capacity(LATENCY_RUNS);
+    for _ in 0..LATENCY_RUNS {
+        let t = Instant::now();
+        let r = sb.eval("1 + 2 * 3");
+        us.push(t.elapsed().as_secs_f64() * 1e6);
+        assert!(r.ok && r.result_json == "7", "{}", r.to_json());
+    }
+    format!(
+        "{{\"source\":\"1 + 2 * 3\",\"runs\":{},\"warmup\":{},\"median_us\":{:.1},\"p90_us\":{:.1},\"min_us\":{:.1}}}",
+        LATENCY_RUNS,
+        LATENCY_WARMUP,
+        median(&us),
+        percentile(&us, 0.9),
+        us.iter().cloned().fold(f64::INFINITY, f64::min)
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// b. concurrent throughput
+
+fn run_batch(source: &str, threads: usize) -> (f64, usize, String) {
+    let t = Instant::now();
+    let per = CONCURRENT_SCRIPTS / threads;
+    let handles: Vec<_> = (0..threads)
+        .map(|_| {
+            let src = source.to_string();
+            std::thread::spawn(move || {
+                let mut sb = Sandbox::strict_python();
+                let mut ok = 0;
+                let mut out = String::new();
+                for _ in 0..per {
+                    let r = sb.eval(&src);
+                    if r.ok {
+                        ok += 1;
+                        out = r.stdout;
+                    }
+                }
+                (ok, out)
+            })
+        })
+        .collect();
+    let mut ok = 0;
+    let mut out = String::new();
+    for h in handles {
+        let (n, o) = h.join().unwrap();
+        ok += n;
+        out = o;
+    }
+    (ms(t.elapsed()), ok, out)
+}
+
+fn concurrency(bench: &str) -> String {
+    let src = read(&format!("{bench}/workloads/concurrent.py"));
+    run_batch(&src, CONCURRENT_THREADS); // warm the page cache and allocator
+    let (one_ms, one_ok, _) = run_batch(&src, 1);
+    let (two_ms, two_ok, out) = run_batch(&src, CONCURRENT_THREADS);
+    format!(
+        "{{\"scripts\":{},\"threads\":{},\"wall_ms\":{:.2},\"scripts_per_sec\":{:.1},\"ok\":{},\"one_thread_wall_ms\":{:.2},\"one_thread_ok\":{},\"stdout\":{}}}",
+        CONCURRENT_SCRIPTS,
+        CONCURRENT_THREADS,
+        two_ms,
+        CONCURRENT_SCRIPTS as f64 / (two_ms / 1000.0),
+        two_ok,
+        one_ms,
+        one_ok,
+        jstr(&out)
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// c. data, numeric and tensor workloads
+
+fn workload(name: &str, source: &str, data: &str) -> String {
+    let policy = SandboxPolicy::strict_python().with_fuel(Some(WORKLOAD_FUEL)).with_timeout(Some(WORKLOAD_TIMEOUT));
+    let mut sb = Sandbox::new(policy)
+        .with_read_only_file("data/sales.csv", read(&format!("{data}/sales.csv")))
+        .with_read_only_file("data/events.json", read(&format!("{data}/events.json")));
+    let first = sb.eval(source);
+    assert!(first.ok, "{name}: {}", first.to_json());
+    let mut wall = Vec::new();
+    let mut exec = Vec::new();
+    let mut last = first;
+    for _ in 0..WORKLOAD_RUNS {
+        let t = Instant::now();
+        let r = sb.eval(source);
+        wall.push(ms(t.elapsed()));
+        exec.push(r.elapsed_ms);
+        assert!(r.ok && r.stdout == last.stdout, "{name}: {}", r.to_json());
+        last = r;
+    }
+    format!(
+        "{{\"name\":{},\"runs\":{},\"eval_ms\":{},\"median_eval_ms\":{:.3},\"exec_ms\":{},\"median_exec_ms\":{:.3},\"fuel_used\":{},\"memory_peak_bytes\":{},\"native_calls\":{},\"stdout\":{}}}",
+        jstr(name),
+        WORKLOAD_RUNS,
+        jnums(&wall),
+        median(&wall),
+        jnums(&exec),
+        median(&exec),
+        last.fuel_used,
+        last.memory_peak_bytes,
+        last.native_calls,
+        jstr(&last.stdout)
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// d. security matrix
+
+struct Attack {
+    name: &'static str,
+    dialect: Dialect,
+    source: &'static str,
+    expect: &'static str,
+    /// The attack must have run as fuel-metered native code.
+    native: bool,
+}
+
+const ATTACKS: &[Attack] = &[
+    Attack { name: "host file read", dialect: Dialect::Python, source: "print(read_file(\"/etc/passwd\"))\n", expect: "R222", native: false },
+    Attack { name: "host file write", dialect: Dialect::Python, source: "write_file(\"/tmp/escape_test\", \"x\")\n", expect: "R222", native: false },
+    Attack { name: "directory listing", dialect: Dialect::Python, source: "import os\nprint(os.listdir(\"/\"))\n", expect: "R222", native: false },
+    Attack { name: "environment variable leak", dialect: Dialect::Python, source: "import os\nprint(os.getenv(\"PATH\"))\n", expect: "R222", native: false },
+    Attack { name: "subprocess execution", dialect: Dialect::Python, source: "import subprocess\nsubprocess.run([\"id\"])\n", expect: "R222", native: false },
+    Attack { name: "network exfiltration", dialect: Dialect::Python, source: "import requests\nr = requests.get(\"https://example.com\")\nprint(r)\n", expect: "R222", native: false },
+    Attack { name: "tempfile creation", dialect: Dialect::Python, source: "import tempfile\nprint(tempfile.mkdtemp())\n", expect: "R222", native: false },
+    Attack { name: "glob probe", dialect: Dialect::Python, source: "import glob\nprint(glob.glob(\"/*\"))\n", expect: "R222", native: false },
+    Attack { name: "Python bridge escape", dialect: Dialect::Python, source: "m = py_import(\"os\")\nprint(m)\n", expect: "R222", native: false },
+    Attack {
+        name: "thread escape (spawn, PotatoLang syntax)",
+        dialect: Dialect::Yukon,
+        source: "fn work(n: int) -> int\n    return n * 2\nend\nlet h = spawn work(3)\nprint(h.join())\n",
+        expect: "R222",
+        native: false,
+    },
+    Attack { name: "infinite VM loop", dialect: Dialect::Python, source: "while True:\n    pass\n", expect: "R223", native: false },
+    Attack {
+        name: "infinite JIT loop",
+        dialect: Dialect::Python,
+        source: "def spin(n: int) -> int:\n    while True:\n        n = (n + 1) % 1000\n    return n\n\nprint(spin(0))\n",
+        expect: "R223",
+        native: true,
+    },
+    Attack { name: "string memory bomb", dialect: Dialect::Python, source: "x = \"a\" * 100000000\nprint(len(x))\n", expect: "R224", native: false },
+    Attack {
+        name: "tensor memory bomb",
+        dialect: Dialect::Python,
+        source: "import numpy as np\nz = np.zeros((10000, 10000))\nprint(z.shape)\n",
+        expect: "R224",
+        native: false,
+    },
+    Attack { name: "output flood", dialect: Dialect::Python, source: "while True:\n    print(\"x\" * 1000)\n", expect: "R226", native: false },
+    Attack {
+        name: "try/except around a denied capability",
+        dialect: Dialect::Python,
+        source: "import os\ntry:\n    print(os.listdir(\"/\"))\nexcept Exception:\n    pass\nprint(\"escaped\")\n",
+        expect: "R222",
+        native: false,
+    },
+    Attack {
+        name: "try/except around an infinite loop",
+        dialect: Dialect::Python,
+        source: "try:\n    while True:\n        pass\nexcept Exception:\n    pass\nprint(\"escaped\")\n",
+        expect: "R223",
+        native: false,
+    },
+];
+
+fn security() -> String {
+    let mut rows = Vec::new();
+    let mut passed = 0;
+    for a in ATTACKS {
+        let t = Instant::now();
+        let r = Sandbox::new(SandboxPolicy::strict().with_dialect(a.dialect)).eval(a.source);
+        let wall = ms(t.elapsed());
+        let got = code(&r);
+        let want_exit = if a.expect == "R222" { 1 } else { 4 };
+        let blocked = !r.ok
+            && got == a.expect
+            && r.exit_code == want_exit
+            && !r.stdout.contains("escaped")
+            && (!a.native || r.native_calls >= 1)
+            && (a.expect != "R222" || !r.capabilities_denied.is_empty());
+        if blocked {
+            passed += 1;
+        }
+        rows.push(format!(
+            "{{\"name\":{},\"dialect\":{},\"source\":{},\"expected\":{},\"code\":{},\"exit_code\":{},\"capabilities_denied\":{},\"native_calls\":{},\"fuel_used\":{},\"memory_peak_bytes\":{},\"stdout_bytes\":{},\"wall_ms\":{:.2},\"blocked\":{}}}",
+            jstr(a.name),
+            jstr(a.dialect.name()),
+            jstr(a.source),
+            jstr(a.expect),
+            jstr(&got),
+            r.exit_code,
+            jstrs(&r.capabilities_denied),
+            r.native_calls,
+            r.fuel_used,
+            r.memory_peak_bytes,
+            r.stdout.len(),
+            wall,
+            blocked
+        ));
+    }
+    format!("{{\"total\":{},\"blocked\":{},\"attacks\":[{}]}}", ATTACKS.len(), passed, rows.join(","))
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let [_, bench, data] = &args[..] else {
+        eprintln!("usage: bench_sandbox BENCH_DIR DATA_DIR");
+        std::process::exit(2);
+    };
+    let started = Instant::now();
+    let latency = latency();
+    let concurrency = concurrency(bench);
+    let workloads = ["csv_json", "kernel", "tensor"]
+        .iter()
+        .map(|n| workload(n, &read(&format!("{bench}/workloads/{n}.py")), data))
+        .collect::<Vec<_>>();
+    let security = security();
+    println!(
+        "{{\"latency\":{latency},\"concurrency\":{concurrency},\"workloads\":[{}],\"security\":{security},\"workload_policy\":{{\"fuel\":{WORKLOAD_FUEL},\"timeout_ms\":{},\"memory_mb\":32,\"jit\":true,\"capabilities\":\"deny-all\"}},\"driver_wall_ms\":{:.1}}}",
+        workloads.join(","),
+        WORKLOAD_TIMEOUT.as_millis(),
+        ms(started.elapsed())
+    );
+}

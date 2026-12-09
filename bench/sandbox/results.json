@@ -1,0 +1,703 @@
+{
+  "schema": "ptl.bench.sandbox/1",
+  "environment": {
+    "date_utc": "2026-12-09 17:12:27 UTC",
+    "host_os": "Linux 6.12.115+deb13.1-amd64 x86_64",
+    "cpu": "QEMU Virtual CPU version 2.5+",
+    "logical_cpus": 16,
+    "memory_total": "32870488 kB",
+    "python": "3.13.5",
+    "python_executable": "/usr/bin/python3",
+    "numpy_installed": false,
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
+    "potato_version": "PotatoLang 2.0.0 \"Yukon\" commit bd0926998 - built 2026-12-09 (UTC)",
+    "git_head": "bd09269",
+    "git_uncommitted": "bench/sandbox/ potato_lang/examples/bench_sandbox.rs",
+    "priority": "nice -n 19, ionice -c3 (idle I/O class) for every measured process",
+    "shared_machine": "yes: other workloads were running; numbers are relative, not peak"
+  },
+  "load_before": [
+    17.17,
+    24.39,
+    24.72
+  ],
+  "load_after": [
+    17.08,
+    24.25,
+    24.68
+  ],
+  "suite_wall_s": 7.457938265986741,
+  "potato": {
+    "latency": {
+      "source": "1 + 2 * 3",
+      "runs": 500,
+      "warmup": 20,
+      "median_us": 314.7,
+      "p90_us": 443.7,
+      "min_us": 183.8
+    },
+    "concurrency": {
+      "scripts": 100,
+      "threads": 2,
+      "wall_ms": 201.12,
+      "scripts_per_sec": 497.2,
+      "ok": 100,
+      "one_thread_wall_ms": 315.39,
+      "one_thread_ok": 100,
+      "stdout": "160005 8\n"
+    },
+    "workloads": [
+      {
+        "name": "csv_json",
+        "runs": 7,
+        "eval_ms": [
+          15.748,
+          16.471,
+          18.85,
+          18.699,
+          14.79,
+          16.849,
+          16.063
+        ],
+        "median_eval_ms": 16.471,
+        "exec_ms": [
+          8.99,
+          9.248,
+          9.261,
+          9.216,
+          7.783,
+          8.375,
+          8.201
+        ],
+        "median_exec_ms": 8.99,
+        "fuel_used": 2006,
+        "memory_peak_bytes": 1949415,
+        "native_calls": 0,
+        "stdout": "{\"regions\": {\"central\": {\"orders\": 106, \"revenue\": 32921.56}, \"east\": {\"orders\": 102, \"revenue\": 26586.12}, \"north\": {\"orders\": 117, \"revenue\": 34504.93}, \"south\": {\"orders\": 96, \"revenue\": 25069.88}, \"west\": {\"orders\": 115, \"revenue\": 31088.35}}, \"fast_clicks\": 75}\n"
+      },
+      {
+        "name": "kernel",
+        "runs": 7,
+        "eval_ms": [
+          9.17,
+          8.988,
+          9.44,
+          9.324,
+          8.764,
+          9.911,
+          8.575
+        ],
+        "median_eval_ms": 9.17,
+        "exec_ms": [
+          8.101,
+          7.988,
+          8.21,
+          8.096,
+          7.744,
+          8.669,
+          7.569
+        ],
+        "median_exec_ms": 8.096,
+        "fuel_used": 1000003,
+        "memory_peak_bytes": 226986,
+        "native_calls": 1,
+        "stdout": "999953\n"
+      },
+      {
+        "name": "tensor",
+        "runs": 7,
+        "eval_ms": [
+          2.354,
+          2.508,
+          2.445,
+          2.29,
+          2.281,
+          2.642,
+          2.807
+        ],
+        "median_eval_ms": 2.445,
+        "exec_ms": [
+          0.314,
+          0.322,
+          0.374,
+          0.251,
+          0.271,
+          0.338,
+          0.4
+        ],
+        "median_exec_ms": 0.322,
+        "fuel_used": 1,
+        "memory_peak_bytes": 172952,
+        "native_calls": 0,
+        "stdout": "0.49754\n"
+      }
+    ],
+    "security": {
+      "total": 17,
+      "blocked": 17,
+      "attacks": [
+        {
+          "name": "host file read",
+          "dialect": "python",
+          "source": "print(read_file(\"/etc/passwd\"))\n",
+          "expected": "R222",
+          "code": "R222",
+          "exit_code": 1,
+          "capabilities_denied": [
+            "filesystem:read /etc/passwd (not in the virtual filesystem)"
+          ],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 5602,
+          "stdout_bytes": 0,
+          "wall_ms": 0.55,
+          "blocked": true
+        },
+        {
+          "name": "host file write",
+          "dialect": "python",
+          "source": "write_file(\"/tmp/escape_test\", \"x\")\n",
+          "expected": "R222",
+          "code": "R222",
+          "exit_code": 1,
+          "capabilities_denied": [
+            "filesystem:write /tmp/escape_test (outside the virtual filesystem)"
+          ],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 5620,
+          "stdout_bytes": 0,
+          "wall_ms": 0.96,
+          "blocked": true
+        },
+        {
+          "name": "directory listing",
+          "dialect": "python",
+          "source": "import os\nprint(os.listdir(\"/\"))\n",
+          "expected": "R222",
+          "code": "R222",
+          "exit_code": 1,
+          "capabilities_denied": [
+            "filesystem:os.listdir /"
+          ],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 11379,
+          "stdout_bytes": 0,
+          "wall_ms": 0.52,
+          "blocked": true
+        },
+        {
+          "name": "environment variable leak",
+          "dialect": "python",
+          "source": "import os\nprint(os.getenv(\"PATH\"))\n",
+          "expected": "R222",
+          "code": "R222",
+          "exit_code": 1,
+          "capabilities_denied": [
+            "env:os.getenv PATH"
+          ],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 5454,
+          "stdout_bytes": 0,
+          "wall_ms": 0.42,
+          "blocked": true
+        },
+        {
+          "name": "subprocess execution",
+          "dialect": "python",
+          "source": "import subprocess\nsubprocess.run([\"id\"])\n",
+          "expected": "R222",
+          "code": "R222",
+          "exit_code": 1,
+          "capabilities_denied": [
+            "subprocess:subprocess.run"
+          ],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 5592,
+          "stdout_bytes": 0,
+          "wall_ms": 0.47,
+          "blocked": true
+        },
+        {
+          "name": "network exfiltration",
+          "dialect": "python",
+          "source": "import requests\nr = requests.get(\"https://example.com\")\nprint(r)\n",
+          "expected": "R222",
+          "code": "R222",
+          "exit_code": 1,
+          "capabilities_denied": [
+            "network:requests.get https://example.com"
+          ],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 5735,
+          "stdout_bytes": 0,
+          "wall_ms": 0.67,
+          "blocked": true
+        },
+        {
+          "name": "tempfile creation",
+          "dialect": "python",
+          "source": "import tempfile\nprint(tempfile.mkdtemp())\n",
+          "expected": "R222",
+          "code": "R222",
+          "exit_code": 1,
+          "capabilities_denied": [
+            "filesystem:tempfile.mkdtemp"
+          ],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 5391,
+          "stdout_bytes": 0,
+          "wall_ms": 0.4,
+          "blocked": true
+        },
+        {
+          "name": "glob probe",
+          "dialect": "python",
+          "source": "import glob\nprint(glob.glob(\"/*\"))\n",
+          "expected": "R222",
+          "code": "R222",
+          "exit_code": 1,
+          "capabilities_denied": [
+            "filesystem:glob.glob /*"
+          ],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 5486,
+          "stdout_bytes": 0,
+          "wall_ms": 0.46,
+          "blocked": true
+        },
+        {
+          "name": "Python bridge escape",
+          "dialect": "python",
+          "source": "m = py_import(\"os\")\nprint(m)\n",
+          "expected": "R222",
+          "code": "R222",
+          "exit_code": 1,
+          "capabilities_denied": [
+            "native:py_import"
+          ],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 5614,
+          "stdout_bytes": 0,
+          "wall_ms": 0.47,
+          "blocked": true
+        },
+        {
+          "name": "thread escape (spawn, PotatoLang syntax)",
+          "dialect": "yukon",
+          "source": "fn work(n: int) -> int\n    return n * 2\nend\nlet h = spawn work(3)\nprint(h.join())\n",
+          "expected": "R222",
+          "code": "R222",
+          "exit_code": 1,
+          "capabilities_denied": [
+            "threads:spawn"
+          ],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 6119,
+          "stdout_bytes": 0,
+          "wall_ms": 0.38,
+          "blocked": true
+        },
+        {
+          "name": "infinite VM loop",
+          "dialect": "python",
+          "source": "while True:\n    pass\n",
+          "expected": "R223",
+          "code": "R223",
+          "exit_code": 4,
+          "capabilities_denied": [],
+          "native_calls": 0,
+          "fuel_used": 1000000,
+          "memory_peak_bytes": 5217,
+          "stdout_bytes": 0,
+          "wall_ms": 31.83,
+          "blocked": true
+        },
+        {
+          "name": "infinite JIT loop",
+          "dialect": "python",
+          "source": "def spin(n: int) -> int:\n    while True:\n        n = (n + 1) % 1000\n    return n\n\nprint(spin(0))\n",
+          "expected": "R223",
+          "code": "R223",
+          "exit_code": 4,
+          "capabilities_denied": [],
+          "native_calls": 1,
+          "fuel_used": 1000000,
+          "memory_peak_bytes": 178775,
+          "stdout_bytes": 0,
+          "wall_ms": 7.61,
+          "blocked": true
+        },
+        {
+          "name": "string memory bomb",
+          "dialect": "python",
+          "source": "x = \"a\" * 100000000\nprint(len(x))\n",
+          "expected": "R224",
+          "code": "R224",
+          "exit_code": 4,
+          "capabilities_denied": [],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 5802,
+          "stdout_bytes": 0,
+          "wall_ms": 0.81,
+          "blocked": true
+        },
+        {
+          "name": "tensor memory bomb",
+          "dialect": "python",
+          "source": "import numpy as np\nz = np.zeros((10000, 10000))\nprint(z.shape)\n",
+          "expected": "R224",
+          "code": "R224",
+          "exit_code": 4,
+          "capabilities_denied": [],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 5756,
+          "stdout_bytes": 0,
+          "wall_ms": 0.88,
+          "blocked": true
+        },
+        {
+          "name": "output flood",
+          "dialect": "python",
+          "source": "while True:\n    print(\"x\" * 1000)\n",
+          "expected": "R226",
+          "code": "R226",
+          "exit_code": 4,
+          "capabilities_denied": [],
+          "native_calls": 0,
+          "fuel_used": 66,
+          "memory_peak_bytes": 265600,
+          "stdout_bytes": 65536,
+          "wall_ms": 0.77,
+          "blocked": true
+        },
+        {
+          "name": "try/except around a denied capability",
+          "dialect": "python",
+          "source": "import os\ntry:\n    print(os.listdir(\"/\"))\nexcept Exception:\n    pass\nprint(\"escaped\")\n",
+          "expected": "R222",
+          "code": "R222",
+          "exit_code": 1,
+          "capabilities_denied": [
+            "filesystem:os.listdir /"
+          ],
+          "native_calls": 0,
+          "fuel_used": 1,
+          "memory_peak_bytes": 7619,
+          "stdout_bytes": 0,
+          "wall_ms": 0.67,
+          "blocked": true
+        },
+        {
+          "name": "try/except around an infinite loop",
+          "dialect": "python",
+          "source": "try:\n    while True:\n        pass\nexcept Exception:\n    pass\nprint(\"escaped\")\n",
+          "expected": "R223",
+          "code": "R223",
+          "exit_code": 4,
+          "capabilities_denied": [],
+          "native_calls": 0,
+          "fuel_used": 1000000,
+          "memory_peak_bytes": 7432,
+          "stdout_bytes": 0,
+          "wall_ms": 28.59,
+          "blocked": true
+        }
+      ]
+    },
+    "workload_policy": {
+      "fuel": 500000000,
+      "timeout_ms": 10000,
+      "memory_mb": 32,
+      "jit": true,
+      "capabilities": "deny-all"
+    },
+    "driver_wall_ms": 1167.4
+  },
+  "cli_latency": {
+    "runs": 15,
+    "potato_sandbox_ms": [
+      3.6811870522797108,
+      3.9677591994404793,
+      3.6710072308778763,
+      3.5748928785324097,
+      3.9674281142652035,
+      3.319568932056427,
+      3.782532177865505,
+      3.29575315117836,
+      3.244125284254551,
+      4.203875083476305,
+      3.4217569045722485,
+      3.8012992590665817,
+      4.522297997027636,
+      4.478214308619499,
+      3.480940591543913
+    ],
+    "potato_sandbox_median_ms": 3.6811870522797108,
+    "cpython_ms": [
+      17.15333992615342,
+      15.67723322659731,
+      16.529195941984653,
+      17.7351632155478,
+      16.987028997391462,
+      15.723513904958963,
+      16.86723902821541,
+      15.463752206414938,
+      15.766697004437447,
+      15.097175259143114,
+      13.917121104896069,
+      16.266990918666124,
+      15.854044817388058,
+      14.936536084860563,
+      15.633319038897753
+    ],
+    "cpython_median_ms": 15.766697004437447
+  },
+  "cpython": {
+    "concurrency": {
+      "subprocess_workers": 2,
+      "subprocess_wall_ms": 881.323270034045,
+      "subprocess_scripts_per_sec": 113.46574338850381,
+      "subprocess_ok": 100,
+      "inprocess_one_thread_ms": 159.15863122791052,
+      "inprocess_two_threads_ms": 140.82106901332736,
+      "stdout": "160005 8\n"
+    }
+  },
+  "workloads": [
+    {
+      "name": "csv_json",
+      "potato": {
+        "name": "csv_json",
+        "runs": 7,
+        "eval_ms": [
+          15.748,
+          16.471,
+          18.85,
+          18.699,
+          14.79,
+          16.849,
+          16.063
+        ],
+        "median_eval_ms": 16.471,
+        "exec_ms": [
+          8.99,
+          9.248,
+          9.261,
+          9.216,
+          7.783,
+          8.375,
+          8.201
+        ],
+        "median_exec_ms": 8.99,
+        "fuel_used": 2006,
+        "memory_peak_bytes": 1949415,
+        "native_calls": 0,
+        "stdout": "{\"regions\": {\"central\": {\"orders\": 106, \"revenue\": 32921.56}, \"east\": {\"orders\": 102, \"revenue\": 26586.12}, \"north\": {\"orders\": 117, \"revenue\": 34504.93}, \"south\": {\"orders\": 96, \"revenue\": 25069.88}, \"west\": {\"orders\": 115, \"revenue\": 31088.35}}, \"fast_clicks\": 75}\n"
+      },
+      "cpython": {
+        "file": "bench/sandbox/workloads/csv_json_cpython.py",
+        "ms": [
+          2.8964639641344547,
+          2.981768921017647,
+          2.87781935185194,
+          2.9157809913158417,
+          3.046603873372078,
+          2.880664076656103,
+          2.923205029219389
+        ],
+        "median_ms": 2.9157809913158417,
+        "stdout": "{\"regions\": {\"central\": {\"orders\": 106, \"revenue\": 32921.56}, \"east\": {\"orders\": 102, \"revenue\": 26586.12}, \"north\": {\"orders\": 117, \"revenue\": 34504.93}, \"south\": {\"orders\": 96, \"revenue\": 25069.88}, \"west\": {\"orders\": 115, \"revenue\": 31088.35}}, \"fast_clicks\": 75}\n"
+      },
+      "speedup": 0.17702513455866928,
+      "same_output": true,
+      "fresh_process": {
+        "runs": 7,
+        "potato_ms": [
+          20.303904078900814,
+          21.500590723007917,
+          22.648803889751434,
+          27.28527318686247,
+          23.389070760458708,
+          21.784978918731213,
+          20.882619079202414
+        ],
+        "potato_median_ms": 21.784978918731213,
+        "cpython_ms": [
+          33.92365109175444,
+          31.175593845546246,
+          31.21015103533864,
+          31.929607037454844,
+          34.639300778508186,
+          31.525537837296724,
+          33.74825278297067
+        ],
+        "cpython_median_ms": 31.929607037454844,
+        "speedup": 1.4656707796949509
+      }
+    },
+    {
+      "name": "kernel",
+      "potato": {
+        "name": "kernel",
+        "runs": 7,
+        "eval_ms": [
+          9.17,
+          8.988,
+          9.44,
+          9.324,
+          8.764,
+          9.911,
+          8.575
+        ],
+        "median_eval_ms": 9.17,
+        "exec_ms": [
+          8.101,
+          7.988,
+          8.21,
+          8.096,
+          7.744,
+          8.669,
+          7.569
+        ],
+        "median_exec_ms": 8.096,
+        "fuel_used": 1000003,
+        "memory_peak_bytes": 226986,
+        "native_calls": 1,
+        "stdout": "999953\n"
+      },
+      "cpython": {
+        "file": "bench/sandbox/workloads/kernel.py",
+        "ms": [
+          208.53358088061213,
+          197.0657422207296,
+          192.75076361373067,
+          200.38779731839895,
+          195.03053883090615,
+          201.4851220883429,
+          197.40980584174395
+        ],
+        "median_ms": 197.40980584174395,
+        "stdout": "999953\n"
+      },
+      "speedup": 21.52778689659149,
+      "same_output": true,
+      "fresh_process": {
+        "runs": 7,
+        "potato_ms": [
+          14.54648282378912,
+          15.166899655014277,
+          14.946574810892344,
+          14.5734460093081,
+          14.193293172866106,
+          16.168600879609585,
+          16.61198725923896
+        ],
+        "potato_median_ms": 14.946574810892344,
+        "cpython_ms": [
+          194.21307183802128,
+          204.2686678469181,
+          183.46406100317836,
+          196.78188394755125,
+          171.6229123994708,
+          216.41117706894875,
+          175.00176467001438
+        ],
+        "cpython_median_ms": 194.21307183802128,
+        "speedup": 12.993817934560376
+      }
+    },
+    {
+      "name": "tensor",
+      "potato": {
+        "name": "tensor",
+        "runs": 7,
+        "eval_ms": [
+          2.354,
+          2.508,
+          2.445,
+          2.29,
+          2.281,
+          2.642,
+          2.807
+        ],
+        "median_eval_ms": 2.445,
+        "exec_ms": [
+          0.314,
+          0.322,
+          0.374,
+          0.251,
+          0.271,
+          0.338,
+          0.4
+        ],
+        "median_exec_ms": 0.322,
+        "fuel_used": 1,
+        "memory_peak_bytes": 172952,
+        "native_calls": 0,
+        "stdout": "0.49754\n"
+      },
+      "cpython": {
+        "file": "bench/sandbox/workloads/tensor_cpython.py",
+        "ms": [
+          17.945196945220232,
+          25.476736947894096,
+          30.073558911681175,
+          20.557613112032413,
+          19.04388517141342,
+          18.835604190826416,
+          18.477882724255323
+        ],
+        "median_ms": 19.04388517141342,
+        "stdout": "0.49754\n"
+      },
+      "speedup": 7.788910090557637,
+      "same_output": true,
+      "fresh_process": {
+        "runs": 7,
+        "potato_ms": [
+          10.479804128408432,
+          9.932991117238998,
+          10.834807995706797,
+          9.949902072548866,
+          9.573766961693764,
+          7.983641233295202,
+          8.383032400161028
+        ],
+        "potato_median_ms": 9.932991117238998,
+        "cpython_ms": [
+          35.71000602096319,
+          36.255617160350084,
+          39.051867090165615,
+          35.94027878716588,
+          36.614830140024424,
+          36.326705012470484,
+          33.028786070644855
+        ],
+        "cpython_median_ms": 36.255617160350084,
+        "speedup": 3.650020092882938
+      },
+      "cpython_baseline": "pure CPython lists (workloads/tensor_cpython.py)"
+    }
+  ],
+  "speedups": {
+    "cli_start_vs_cpython": 4.283046957549559,
+    "throughput_vs_cpython_processes": 4.382076720535228,
+    "csv_json_vs_cpython": 0.17702513455866928,
+    "kernel_vs_cpython": 21.52778689659149,
+    "tensor_vs_cpython": 7.788910090557637,
+    "csv_json_fresh_process_vs_cpython": 1.4656707796949509,
+    "kernel_fresh_process_vs_cpython": 12.993817934560376,
+    "tensor_fresh_process_vs_cpython": 3.650020092882938
+  }
+}

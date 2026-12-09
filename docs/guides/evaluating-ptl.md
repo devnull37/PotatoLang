@@ -1,5 +1,10 @@
 # Evaluating PotatoLang
 
+PotatoLang has two faces. The first is a deny-by-default Rust sandbox that runs standard Python 3
+syntax (or ptl) with fuel, memory, time and output budgets, for AI Code Mode, data and tensor scripts,
+and evaluation harnesses: `potato sandbox`, `potato code-mode` and the embeddable `Sandbox` type
+([Sandbox and Code Mode](sandbox.md)). The second is the language itself.
+
 PotatoLang (ptl) Yukon is a Python-shaped language with `let`/`var` declarations,
 `end`-closed blocks, whole-program type inference, value semantics, built-in tensors,
 and tools that return structured diagnostics. The default runner uses a bytecode VM with
@@ -11,6 +16,7 @@ links an optimizing GCC executable. See the [language spec](../../SPEC.md) and
 
 | Choose ptl when… | Prefer another language when… |
 |---|---|
+| You run code an agent wrote and want it deny-by-default, budgeted, fast to start and in-process, using Python syntax and built-in JSON, CSV and tensors. | The code needs `pip` packages, Python classes with methods, generators or `async`, or you need an operating-system isolation boundary rather than a language sandbox. |
 | Agent-authored application logic benefits from explicit declarations, checked types, a short spec, and a check/fix/test loop. | Your program depends on libraries or integrations that ptl does not provide. Its package manager accepts git and path dependencies, but there is no package registry. |
 | You want to move between Python-shaped code and typed native kernels in one source tree, and have measured your own hot paths. | A portable C ABI, callbacks, by-value C aggregates, or calling ptl from Python is a requirement. The current C FFI is limited to Linux x86-64 SysV; Python cannot call back into ptl. |
 | You can deploy a binary built for the target machine and accept VM fallback for unsupported constructs. | You need a supported cross-compilation or platform matrix. AOT uses `-march=native` and the repository does not publish cross-target coverage. |
@@ -31,17 +37,20 @@ workloads and include integration, deployment, and review costs in the decision.
 
 | Area | Status | Evidence |
 |---|---|---|
+| Sandbox and Code Mode | Implemented: `potato sandbox`, `potato code-mode` (MCP), `potato check --dialect py` and the Rust `Sandbox` API, with Python 3 syntax, receipts, and suspend and resume at tool calls. Not externally reviewed; it is a language sandbox, not an operating-system boundary. | [Sandbox guide](sandbox.md); tests in `potato_lang/tests/sandbox.rs`, `py_dialect.rs` and `code_mode.rs`. |
+| Sandbox security matrix | **17 of 17** escape and exhaustion attacks blocked with the expected code: host files, directory listing, environment, subprocess, network, tempfile, glob, Python bridge and threads (`R222`), VM and JIT infinite loops (`R223`), string and tensor memory bombs (`R224`), output flood (`R226`), and `try`/`except` around a denied call and around an infinite loop. | [Sandbox measurements](../../bench/sandbox/measurements.txt) |
+| Sandbox speed | Measured medians against CPython 3.13.5 on a shared VPS: in-process eval **0.31 ms**; fresh process **3.68 ms** vs **15.77 ms**; 100 scripts on 2 threads **4.4x** faster than 2 CPython worker processes; typed numeric loop **21.5x**; 64x64 tensor scoring **7.8x** (against pure CPython lists, as NumPy was not installed). A warm CSV and JSON aggregation is **5.6x slower** than warm CPython, and 1.5x faster when each run is a fresh process. | [Sandbox measurements](../../bench/sandbox/measurements.txt) |
 | Language, checker, formatter, tests, packages/lockfile, LSP, and opt-in MCP | Implemented; see the current [CLI spec](../../spec/tools.md) and [built-ins](../../spec/builtins.md). | These describe available commands and package behavior; they are not adoption measurements. |
-| VM/JIT plain-code speed | Measured, workload-dependent. P6 records best/best speedups of fib **14.86x**, loops **21.58x**, strings **7.15x**, and lists **8.28x**. The 20x language-wide target remains unmet. | [P6 measurements](../../potato_lang/tests/yukon_p6/measurements.txt) |
-| Agent first-try pass rate | Below the stated **90%** gate in the reported full-spec arm: Sonnet 5.5 measured **80.0%** and GPT-6.1-Sol **70.0%**. The evaluation marks the gate failed and its model/arm coverage incomplete; it used a frozen evaluation binary. | [Held-out agent evaluation](../research/bench-yukon.md); the [release gate](../DESIGN-YUKON.md) specifies the threshold and originally names GPT-6 Luna. |
-| Cross-tier correctness | The P8 report records **678/678** matching corpus programs across interpreter, VM, JIT, and native output. P5 records **1,000,000** differential fuzz programs with **0** divergences. | [P8 measurements](../../potato_lang/tests/yukon_p8/measurements.txt); [P5 measurements](../../potato_lang/tests/yukon_p5/measurements.txt) |
-| Native performance versus C and Rust | Measured on a shared VPS; most listed long tasks miss the stated per-task goal. The current table is in [Performance](performance.md). | [P8 measurements](../../potato_lang/tests/yukon_p8/measurements.txt). P8c re-measurement is in progress. |
-| C FFI | Implemented with limits: Linux x86-64 SysV, scalar/string/pointer types, and at most 32 arguments; no callbacks or by-value structs/unions. Raw foreign pointer lifetimes remain with the C library; ptl-owned buffers require explicit release. | [W-FFI design](../DESIGN-YUKON.md); [FFI built-ins](../../spec/builtins.md#ffi). |
-| Memory-safety evidence | Missing. The owner has deferred formal memory-safety work. Value semantics and checked operations are language behavior, not an external safety case; FFI does not check arbitrary native pointer use. | [Enterprise adoption research](../research/enterprise-adoption.md); [W-FFI design](../DESIGN-YUKON.md). |
-| Ecosystem and platform coverage | Small ecosystem: no registry, semver ranges, signing, SBOM, or dependency audit. No published cross-target matrix; AOT targets the baking machine, and FFI is limited to Linux x86-64 SysV. | [Package design](../DESIGN-YUKON.md); [AOT notes](../../potato_lang/src/backends/C-AOT.md); [FFI design](../DESIGN-YUKON.md). |
+| VM/JIT plain-code speed | Measured, workload-dependent. Best/best speedups over CPython: fib **14.86x**, loops **21.58x**, strings **7.15x**, and lists **8.28x**. The language-wide plain-code speed target remains open. | [VM/JIT measurements](../../potato_lang/tests/yukon_p6/measurements.txt) |
+| Agent first-try pass rate | Below the stated **90%** gate in the full-spec arm: Sonnet 5.5 measured **80.0%** and GPT-6.1 Sol **70.0%** (Python: 100.0% and 98.9%). The evaluation marks the gate failed and its model coverage incomplete; it used a frozen older binary. | [Held-out agent evaluation](../research/bench-yukon.md); the [release gate](../DESIGN-YUKON.md) specifies the threshold. |
+| Cross-tier correctness | **678/678** matching corpus programs across interpreter, VM, JIT, and native output; **1,000,000** differential fuzz programs with **0** divergences. | [Native compiler measurements](../../potato_lang/tests/yukon_p8/measurements.txt); [JIT fuzz measurements](../../potato_lang/tests/yukon_p5/measurements.txt) |
+| Native performance versus C and Rust | Measured on a shared VPS; most listed long tasks miss the stated per-task goal. The current table is in [Performance](performance.md). A re-measurement is in progress. | [Native compiler measurements](../../potato_lang/tests/yukon_p8/measurements.txt) |
+| C FFI | Implemented with limits: Linux x86-64 SysV, scalar/string/pointer types, and at most 32 arguments; no callbacks or by-value structs/unions. Raw foreign pointer lifetimes remain with the C library; ptl-owned buffers require explicit release. FFI is a denied capability inside the sandbox. | [Design notes](../DESIGN-YUKON.md); [FFI built-ins](../../spec/builtins.md#ffi). |
+| Memory-safety evidence | Missing. The owner has deferred formal memory-safety work. Value semantics and checked operations are language behavior, not an external safety case; FFI does not check arbitrary native pointer use. | [Enterprise adoption research](../research/enterprise-adoption.md); [design notes](../DESIGN-YUKON.md). |
+| Ecosystem and platform coverage | Small ecosystem: no registry, semver ranges, signing, SBOM, or dependency audit. No published cross-target matrix; AOT targets the baking machine, and FFI is limited to Linux x86-64 SysV. | [Design notes](../DESIGN-YUKON.md); [AOT notes](../../potato_lang/src/backends/C-AOT.md). |
 
-The tagline's **20x** Python target is not established by these measurements. The enterprise-adoption
-research note predates the implemented package manager and LSP and the W-FFI implementation; its
-rows describing those as absent are stale against the current [tool spec](../../spec/tools.md),
-[built-ins](../../spec/builtins.md#ffi), and [design](../DESIGN-YUKON.md). Its ecosystem,
-safety-evidence, and support concerns still apply.
+No measurement in this repository shows ptl as 20x faster than Python across programs; the numbers
+above are per workload. The enterprise-adoption research note predates the package manager, the LSP,
+the C FFI and the sandbox; its rows describing those as absent are stale against the current
+[tool spec](../../spec/tools.md), [built-ins](../../spec/builtins.md#ffi), and [design](../DESIGN-YUKON.md).
+Its ecosystem, safety-evidence, and support concerns still apply.

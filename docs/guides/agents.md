@@ -1,10 +1,38 @@
 # Coding agents
 
+There are two ways to use PotatoLang with agents:
+
+- **Code Mode and the sandbox.** The agent keeps writing Python 3. `potato code-mode` (an MCP server)
+  or `potato sandbox` (a CLI) runs that code in a deny-by-default sandbox with hard budgets and returns
+  a JSON receipt. No language switch is needed. See [Sandbox and Code Mode](sandbox.md).
+- **Writing ptl.** The agent writes PotatoLang (`.ptl`) and uses the check, fix and test loop below.
+
+## Code Mode in one minute
+
+```sh
+potato sandbox -e 'import json
+json.dumps({"total": sum([1, 2, 3])})' --receipt     # run one program, print its receipt
+potato check agent.py --json                         # check Python without running it
+potato code-mode --tools-manifest tools.json         # MCP server: run_code, check_code, sandbox_info
+```
+
+`potato code-mode` gives the agent three small tools (the whole catalog is under 2 KB). The agent writes
+one short program per task, does loops and filtering inside the sandbox, calls the host operations you
+list in the manifest as `tools.NAME(...)`, and gets back only the result. Files, network, environment
+and subprocesses are denied (`R222`); fuel, memory, time and output budgets stop runaway code
+(`R223` to `R226`), and `try`/`except` cannot catch those faults. In the
+[security matrix](../../bench/sandbox/measurements.txt), 17 of 17 escape and exhaustion attacks are
+blocked. The client configuration is the same as for `potato mcp` below, with `"args": ["code-mode"]`
+(plus `"--tools-manifest", "tools.json"` when you expose host tools); [the sandbox guide](sandbox.md)
+has the full blocks for Claude Code, Codex and OpenCode.
+
+## Writing ptl
+
 ptl tools are opt-in. An agent client does not switch a project to ptl automatically: ask for ptl or
 make it an explicit project instruction. Add `potato` to the agent's PATH, point its project guidance
 at the language docs, and configure MCP only for agents that should receive ptl tools.
 
-## Give the agent the language context
+### Give the agent the language context
 
 The repository [`llms.txt`](../../llms.txt) is the short model guide. `potato docs --llms` emits the
 offline model bundle; `potato docs --llms-full` includes the larger reference. `potato new` creates
@@ -25,7 +53,7 @@ The JSON check result carries stable codes, source spans, hints, and verified fi
 only machine fixes by default. Tests emit NDJSON events with a summary and rerun command. Use
 `potato profile` after correctness passes to find measured hot spots.
 
-## Enable MCP when wanted
+### Enable MCP when wanted
 
 `potato mcp` is a stdio MCP server. It exposes spec, check, fix, format, run, test, outline/show/edit,
 profile, and REPL tools. Start with `ptl_spec`, then inspect symbols, use guarded edits, check, and test.
@@ -34,7 +62,7 @@ MCP uses the same language and CLI behavior; it does not choose ptl for the agen
 
 Add this server to the client configuration only when you want the agent to call those tools:
 
-**Claude Code** — project-level `.mcp.json`:
+**Claude Code**, project-level `.mcp.json`:
 
 ```json
 {
@@ -50,7 +78,7 @@ Add this server to the client configuration only when you want the agent to call
 
 Project-scoped servers may require workspace trust and approval. See the [Claude Code MCP guide](https://code.claude.com/docs/en/mcp).
 
-**Codex** — project-level `.codex/config.toml` or user-level `~/.codex/config.toml`:
+**Codex**, project-level `.codex/config.toml` or user-level `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.potato]
@@ -60,7 +88,7 @@ args = ["mcp"]
 
 Codex also supports adding and listing MCP servers from its CLI; see the [Codex MCP guide](https://developers.openai.com/codex/mcp).
 
-**OpenCode v2** — add a local stdio server in `opencode.json`:
+**OpenCode v2**: add a local stdio server in `opencode.json`:
 
 ```json
 {
