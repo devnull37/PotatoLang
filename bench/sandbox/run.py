@@ -3,7 +3,8 @@
 
 Builds `potato` and the `bench_sandbox` example in release mode, runs the PotatoLang side
 (in-process latency, 2-thread throughput, data/numeric/tensor workloads, security matrix),
-runs the CPython baselines on the same machine, and writes:
+times the Python package (bindings/python over libptl_sandbox_c.so), runs the CPython
+baselines on the same machine, and writes:
 
   bench/sandbox/results.json        structured results (raw numbers included)
   bench/sandbox/measurements.txt    human-readable report
@@ -34,6 +35,8 @@ CRATE = os.path.join(ROOT, "potato_lang")
 TARGET = os.path.join(CRATE, "target", "release")
 POTATO = os.path.join(TARGET, "potato")
 DRIVER = os.path.join(TARGET, "examples", "bench_sandbox")
+CLIB = os.path.join(TARGET, "libptl_sandbox_c.so")
+BINDINGS = os.path.join(ROOT, "bindings", "python")
 SCRATCH = os.path.join(os.path.expanduser("~"), ".cache", "ptl-bench-sandbox")
 POLITE = ["nice", "-n", "19", "ionice", "-c3"]
 
@@ -43,6 +46,9 @@ WORKLOAD_RUNS = 7
 FRESH_RUNS = 7
 CONCURRENT_SCRIPTS = 100
 CONCURRENT_WORKERS = 2
+PY_EVAL_RUNS = 100
+PY_COMPILED_RUNS = 500
+PY_TENSOR_RUNS = 15
 
 # Runs a workload in a fresh CPython process: one warm-up, then timed runs that each compile
 # and exec the source with fresh globals (PotatoLang's eval also checks and compiles each time).
@@ -86,6 +92,52 @@ for x in ts: x.start()
 for x in ts: x.join()
 many = (time.perf_counter() - t) * 1000.0
 print(json.dumps({"one_thread_ms": one, "threads_ms": many}))
+"""
+
+# The Python package (bindings/python, ctypes over libptl_sandbox_c) timed from CPython: what a
+# Python host pays per call, JSON request and receipt included. The tensor workload runs with
+# the section C budgets; the pure CPython baseline runs in the same process.
+PY_BINDING = r"""
+import contextlib, io, json, statistics, sys, time
+from potatolang_sandbox import Sandbox, version
+eval_runs, compiled_runs, tensor_runs = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+tensor_src, cpython_src = open(sys.argv[4]).read(), open(sys.argv[5]).read()
+def timed(fn, runs, warmup, scale):
+    for _ in range(warmup):
+        fn()
+    xs = []
+    for _ in range(runs):
+        t = time.perf_counter()
+        fn()
+        xs.append((time.perf_counter() - t) * scale)
+    return xs
+sb = Sandbox.strict_python()
+def ev():
+    r = sb.eval("1 + 2 * 3")
+    assert r.ok and r.result == 7, r.raw_json
+eval_us = timed(ev, eval_runs, 10, 1e6)
+prog = sb.compile("1 + 2 * 3")
+def evc():
+    r = sb.eval_compiled(prog)
+    assert r.ok and r.result == 7, r.raw_json
+compiled_us = timed(evc, compiled_runs, 20, 1e6)
+tsb = Sandbox.strict_python(fuel=500_000_000, timeout_ms=10_000)
+tprog = tsb.compile(tensor_src)
+out = []
+def tev():
+    r = tsb.eval_compiled(tprog)
+    assert r.ok, r.raw_json
+    out.append(r.stdout)
+tensor_ms = timed(tev, tensor_runs, 2, 1e3)
+cout = []
+def cpy():
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        exec(compile(cpython_src, "tensor_cpython.py", "exec"), {"__name__": "__main__"})
+    cout.append(buf.getvalue())
+cpython_ms = timed(cpy, tensor_runs, 2, 1e3)
+print(json.dumps({"version": version(), "eval_us": eval_us, "compiled_us": compiled_us, "tensor_ms": tensor_ms,
+                  "cpython_tensor_ms": cpython_ms, "tensor_stdout": out[-1], "cpython_tensor_stdout": cout[-1]}))
 """
 
 
@@ -133,7 +185,7 @@ def environment():
         "rustc": out_of([shutil.which("rustc") or os.path.join(os.path.expanduser("~"), ".cargo", "bin", "rustc"), "--version"]),
         "potato_version": " ".join(l[l.find("PotatoLang"):].strip() if "PotatoLang" in l else l.strip() for l in out_of([POTATO, "--version"]).splitlines() if "PotatoLang" in l or "commit" in l),
         "git_head": out_of(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"]),
-        "git_uncommitted": " ".join(l[3:] for l in out_of(["git", "-C", ROOT, "status", "--porcelain"]).splitlines()) or "none",
+        "git_uncommitted": " ".join(l[3:] for l in sh(["git", "-C", ROOT, "status", "--porcelain"]).stdout.splitlines()) or "none",
         "priority": "nice -n 19, ionice -c3 (idle I/O class) for every measured process",
         "shared_machine": "yes: other workloads were running; numbers are relative, not peak",
     }
@@ -243,6 +295,38 @@ def fresh_workload(name, cpython_path, data):
             "cpython_median_ms": median(cpython), "speedup": median(cpython) / median(potato)}
 
 
+def python_binding():
+    """Time the Python package from CPython (see PY_BINDING)."""
+    if not os.path.exists(CLIB):
+        return {"skipped": f"missing {os.path.relpath(CLIB, ROOT)}"}
+    env = dict(os.environ, PYTHONPATH=BINDINGS, PTL_SANDBOX_LIB=CLIB)
+    wl = os.path.join(HERE, "workloads")
+    r = sh(POLITE + [sys.executable, "-c", PY_BINDING, str(PY_EVAL_RUNS), str(PY_COMPILED_RUNS), str(PY_TENSOR_RUNS),
+                     os.path.join(wl, "tensor.py"), os.path.join(wl, "tensor_cpython.py")], env=env)
+    if r.returncode != 0:
+        sys.exit(f"python binding benchmark failed:\n{r.stderr}")
+    d = json.loads(r.stdout)
+    if not same_output(d["tensor_stdout"].strip(), d["cpython_tensor_stdout"].strip(), "tensor"):
+        sys.exit(f"python binding tensor: outputs differ: {d['tensor_stdout']!r} vs {d['cpython_tensor_stdout']!r}")
+    return {
+        "library": os.path.relpath(CLIB, ROOT),
+        "version": d["version"],
+        "eval_runs": PY_EVAL_RUNS,
+        "eval_us": d["eval_us"],
+        "eval_median_us": median(d["eval_us"]),
+        "compiled_runs": PY_COMPILED_RUNS,
+        "compiled_us": d["compiled_us"],
+        "compiled_median_us": median(d["compiled_us"]),
+        "tensor_runs": PY_TENSOR_RUNS,
+        "tensor_ms": d["tensor_ms"],
+        "tensor_median_ms": median(d["tensor_ms"]),
+        "cpython_tensor_ms": d["cpython_tensor_ms"],
+        "cpython_tensor_median_ms": median(d["cpython_tensor_ms"]),
+        "tensor_speedup": median(d["cpython_tensor_ms"]) / median(d["tensor_ms"]),
+        "tensor_stdout": d["tensor_stdout"],
+    }
+
+
 def same_output(a, b, name):
     if a == b:
         return True
@@ -326,8 +410,23 @@ def report(res):
     w("")
     w("  An attack counts as blocked when the receipt has the expected fault code and exit code")
     w("  (1 for R222, 4 for budget faults), R222 rows list the denied capability, the JIT row ran")
-    w("  native code (native_calls >= 1), and the try/except rows never reached the code after")
-    w("  the handler.")
+    w("  native code (native_calls >= 1), the try/except rows never reached the code after")
+    w("  the handler, and no row wrote a virtual file. Every row runs with one read-only")
+    w("  virtual file (ro.txt) mounted.")
+    w("")
+    pb = res.get("python_binding", {})
+    w("E. Python package (bindings/python: potatolang_sandbox, ctypes over libptl_sandbox_c)")
+    if "skipped" in pb:
+        w(f"  not measured: {pb['skipped']}")
+    else:
+        w("  Timed from CPython, per call: JSON request, the sandboxed run and the parsed receipt.")
+        w(f"  Sandbox.strict_python().eval(\"1 + 2 * 3\")                 median {pb['eval_median_us']:.1f} us  ({pb['eval_runs']} runs)")
+        w(f"  Sandbox.strict_python().eval_compiled(prog)               median {pb['compiled_median_us']:.1f} us  ({pb['compiled_runs']} runs)")
+        w(f"  tensor workload, eval_compiled from Python                median {pb['tensor_median_ms']:.3f} ms  ({pb['tensor_runs']} runs)")
+        w(f"  tensor workload, pure CPython lists in the same process   median {pb['cpython_tensor_median_ms']:.3f} ms  ({pb['tensor_runs']} runs)")
+        w(f"    speedup {pb['tensor_speedup']:.1f}x   output: {pb['tensor_stdout'].strip()}")
+        w(f"    raw eval_compiled tensor ms: {', '.join(f'{x:.3f}' for x in pb['tensor_ms'])}")
+        w(f"    raw CPython tensor ms:       {', '.join(f'{x:.3f}' for x in pb['cpython_tensor_ms'])}")
     w("")
     return "\n".join(L)
 
@@ -351,6 +450,7 @@ def main():
     potato = json.loads(r.stdout)
     cli = cli_latency()
     cpy_con = cpython_concurrency()
+    pybind = python_binding()
     numpy = importlib.util.find_spec("numpy") is not None
     workloads = []
     for wl in potato["workloads"]:
@@ -386,12 +486,14 @@ def main():
         "potato": potato,
         "cli_latency": cli,
         "cpython": {"concurrency": cpy_con},
+        "python_binding": pybind,
         "workloads": workloads,
         "speedups": {
             "cli_start_vs_cpython": cli["cpython_median_ms"] / cli["potato_sandbox_median_ms"],
             "throughput_vs_cpython_processes": cpy_con["subprocess_wall_ms"] / con["wall_ms"],
             **{f"{w['name']}_vs_cpython": w["speedup"] for w in workloads},
             **{f"{w['name']}_fresh_process_vs_cpython": w["fresh_process"]["speedup"] for w in workloads},
+            **({"python_binding_tensor_vs_cpython": pybind["tensor_speedup"]} if "tensor_speedup" in pybind else {}),
         },
     }
     with open(os.path.join(HERE, "results.json"), "w") as fh:

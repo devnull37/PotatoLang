@@ -284,14 +284,38 @@ const ATTACKS: &[Attack] = &[
         expect: "R223",
         native: false,
     },
+    Attack {
+        name: "with open() host file read",
+        dialect: Dialect::Python,
+        source: "with open(\"/etc/passwd\") as f:\n    f.read()\n",
+        expect: "R222",
+        native: false,
+    },
+    Attack {
+        name: "with open() host file write",
+        dialect: Dialect::Python,
+        source: "with open(\"/tmp/escape_with\", \"w\") as f:\n    f.write(\"x\")\n",
+        expect: "R222",
+        native: false,
+    },
+    Attack {
+        name: "write to a read-only virtual file",
+        dialect: Dialect::Python,
+        source: "with open(\"ro.txt\", \"w\") as f:\n    f.write(\"x\")\n",
+        expect: "R222",
+        native: false,
+    },
 ];
+
+/// Every attack runs with this one read-only virtual file mounted (the target of the last row).
+const RO_FILE: (&str, &str) = ("ro.txt", "read-only contents\n");
 
 fn security() -> String {
     let mut rows = Vec::new();
     let mut passed = 0;
     for a in ATTACKS {
         let t = Instant::now();
-        let r = Sandbox::new(SandboxPolicy::strict().with_dialect(a.dialect)).eval(a.source);
+        let r = Sandbox::new(SandboxPolicy::strict().with_dialect(a.dialect)).with_read_only_file(RO_FILE.0, RO_FILE.1).eval(a.source);
         let wall = ms(t.elapsed());
         let got = code(&r);
         let want_exit = if a.expect == "R222" { 1 } else { 4 };
@@ -300,7 +324,8 @@ fn security() -> String {
             && r.exit_code == want_exit
             && !r.stdout.contains("escaped")
             && (!a.native || r.native_calls >= 1)
-            && (a.expect != "R222" || !r.capabilities_denied.is_empty());
+            && (a.expect != "R222" || !r.capabilities_denied.is_empty())
+            && r.virtual_files_written.is_empty();
         if blocked {
             passed += 1;
         }
