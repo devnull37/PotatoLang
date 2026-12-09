@@ -14,12 +14,13 @@ and evaluation harnesses.** Write standard Python 3 (`--dialect py`, the default
 or classic PotatoLang (`.ptl`). Both run on the same type-checked bytecode VM and fuel-metered JIT,
 with no CPython, no containers and no `pip install`.
 
-- **Fast.** A strict in-process sandbox eval takes a median of 52 us, and 1.9 us for a program
-  compiled once with `Sandbox::compile`; a fresh `potato sandbox` process takes 4.9 ms against 17.4 ms
-  for `python3` ([sandbox measurements](bench/sandbox/measurements.txt)).
+- **Fast.** A strict in-process sandbox eval takes a median of 37 us, and 1.8 us for a program
+  compiled once with `Sandbox::compile`; a fresh `potato sandbox` process takes 4.1 ms against 15.8 ms
+  for `python3`. From Python, the `potatolang_sandbox` package runs a compiled program in 31 us
+  ([sandbox measurements](bench/sandbox/measurements.txt)).
 - **Deny by default.** Files, network, environment, subprocesses, threads, native code and the Python
   bridge are off. Fuel, memory, wall-time and output budgets stop runaway code, and `try`/`except` cannot
-  catch those faults. 17 of 17 escape and exhaustion attacks are blocked in the
+  catch those faults. 20 of 20 escape and exhaustion attacks are blocked in the
   [security matrix](bench/sandbox/measurements.txt).
 - **Batteries included.** `json`, `csv`, `re`, `math`, `random`, `hashlib`, `datetime` and NumPy-style SIMD
   tensors are built in.
@@ -41,7 +42,7 @@ potato sandbox -e 'import os
 os.listdir("/")'
 # <eval>:2:1: R222 capability denied: os.listdir / needs filesystem      (exit code 1)
 
-potato code-mode --tools-manifest tools.json   # a stdio MCP server: run_code, check_code, sandbox_info
+potato code-mode --tools-manifest examples/code_mode_tools.json   # stdio MCP server: run_code, check_code, sandbox_info
 ```
 
 `potato code-mode` gives an agent three small tools instead of one tool per host operation. The agent
@@ -51,9 +52,32 @@ sessions that suspend at a tool call and resume when the host answers. The
 [sandbox guide](docs/guides/sandbox.md) covers setup for Claude Code, Codex and OpenCode, embedding,
 the security model and the supported Python subset.
 
-Python and Node.js hosts use the zero-dependency packages in [`bindings/python`](bindings/python)
-(in process, through the C library in [`ptl_sandbox_c`](ptl_sandbox_c)) and
-[`bindings/node`](bindings/node) (one persistent `potato code-mode` worker).
+Python, Node.js and C hosts use zero-dependency packages:
+
+```python
+from potatolang_sandbox import Sandbox          # bindings/python, in process through libptl_sandbox_c
+
+sb = Sandbox.strict_python().with_read_only_file("sales.csv", "region,qty\nnorth,3\nsouth,5\n")
+r = sb.eval("import csv\nwith open('sales.csv') as f:\n    rows = list(csv.DictReader(f))\nsum(int(r['qty']) for r in rows)")
+print(r.ok, r.result)                           # True 8
+```
+
+```js
+import { Sandbox } from "@potatolang/sandbox";   // bindings/node, one persistent potato code-mode worker
+const sb = await Sandbox.strictPython({ toolsManifest: "examples/code_mode_tools.json" });
+console.log((await sb.eval("sum(x * x for x in range(10))")).result);   // 285
+await sb.close();
+```
+
+```c
+#include "ptl_sandbox.h"                         /* ptl_sandbox_c: the C ABI, JSON in and out */
+char *r = ptl_sandbox_eval_json("{\"code\": \"sum(x * x for x in range(10))\"}");
+puts(r);                                         /* {"schema":"ptl.receipt/1","ok":true,...,"result":285,...} */
+ptl_sandbox_free_string(r);
+```
+
+See [`bindings/python`](bindings/python), [`bindings/node`](bindings/node) and
+[`ptl_sandbox_c`](ptl_sandbox_c) for build steps.
 
 ## Guides
 
@@ -134,17 +158,22 @@ every process at `nice -n 19`; reproduce with `python3 bench/sandbox/run.py`):
 
 | Workload | PotatoLang sandbox | CPython | Ratio |
 |---|---|---|---|
-| Fresh process, print one expression | 4.89 ms | 17.37 ms | 3.6x faster |
-| 100 small scripts on 2 threads (one sandbox each) vs 2 worker processes | 114.1 ms | 1085.3 ms | 9.5x faster |
-| The same 100 scripts from one shared compiled program | 9.45 ms | 1085.3 ms | 115x faster |
-| Typed numeric loop on the JIT, fuel metered, warm | 8.71 ms | 178.06 ms | 20.4x faster |
-| 64x64 matmul + normalize + mean, warm (CPython uses lists; NumPy was not installed) | 0.84 ms | 18.70 ms | 22.3x faster |
-| CSV + JSON filter and aggregate, 1,000 rows each, warm | 5.03 ms | 2.96 ms | 1.7x slower |
-| The same CSV + JSON workload, fresh process each run | 11.48 ms | 33.84 ms | 2.9x faster |
+| In-process eval of `1 + 2 * 3` (Rust `Sandbox::eval`) | 37.0 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` (Rust) | 1.80 us | (no in-process sandbox) | |
+| Same from Python (`potatolang_sandbox`): `eval` / `eval_compiled` | 145.8 us / 31.4 us | (no in-process sandbox) | |
+| Fresh process, print one expression | 4.09 ms | 15.75 ms | 3.9x faster |
+| 100 small scripts on 2 threads (one sandbox each) vs 2 worker processes | 113.5 ms | 1025.5 ms | 9.0x faster |
+| The same 100 scripts from one shared compiled program (12,658 scripts/s) | 7.90 ms | 1025.5 ms | 130x faster |
+| Typed numeric loop on the JIT, fuel metered, warm | 8.96 ms | 197.53 ms | 22.0x faster |
+| 64x64 matmul + normalize + mean, warm (CPython uses lists; NumPy was not installed) | 1.00 ms | 18.09 ms | 18.1x faster |
+| The same tensor workload compiled once, run from Python | 0.30 ms | 19.57 ms | 65.0x faster |
+| CSV + JSON filter and aggregate, 1,000 rows each, warm | 5.87 ms | 3.73 ms | 1.6x slower |
+| The same CSV + JSON workload, fresh process each run | 12.21 ms | 35.51 ms | 2.9x faster |
 
 Sandbox times include parsing, type checking and compiling on every run, except the compiled-program
-row. Warm CPython already has its C `csv` and `json` modules loaded, which is why it wins the warm
-data row.
+rows. Warm CPython already has its C `csv` and `json` modules loaded, which is why it wins the warm
+data row; compiled once, the sandbox still takes 4.20 ms there. The security matrix in the same
+[measurements file](bench/sandbox/measurements.txt) blocks 20 of 20 escape and exhaustion attacks.
 
 **VM and JIT against CPython** (whole-process best time over best time, startup and compilation included;
 `bench/perf` from the [VM/JIT measurements](potato_lang/tests/yukon_p5/measurements.txt), `bench/speed` from the

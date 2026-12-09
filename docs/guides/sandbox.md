@@ -9,8 +9,8 @@ reproducible, metered runs.
 ## Why use it
 
 - **Fast to start.** A strict in-process `Sandbox::eval` of a small expression takes a median of
-  52 us (1.9 us with `eval_compiled`), and a fresh `potato sandbox` process takes 4.9 ms, against
-  17.4 ms for a fresh `python3`
+  37 us (1.8 us with `eval_compiled`), and a fresh `potato sandbox` process takes 4.1 ms, against
+  15.8 ms for a fresh `python3`. From Python, `eval_compiled` takes 31 us per call
   ([measurements](../../bench/sandbox/measurements.txt)).
 - **Python syntax, compiled.** Programs are type-checked and run on a bytecode VM. Typed `def`
   functions run as native code through a Cranelift JIT, and the JIT is fuel-metered too.
@@ -27,7 +27,73 @@ reproducible, metered runs.
   call count, and SHA-256 hashes of the source and of each tool call's arguments and result.
   Receipts are hashed, not cryptographically signed.
 
-## CLI quickstart
+## Quickstart
+
+One program, five ways to run it. Each snippet was run against this repository.
+
+**CLI** (`potato sandbox`):
+
+```sh
+potato sandbox -e 'sum(x * x for x in range(10))' --receipt
+# {"schema":"ptl.receipt/1","ok":true,"exit_code":0,"result":285,...}
+```
+
+**Code Mode MCP server** (`potato code-mode`), with the example host tools:
+
+```sh
+potato code-mode --tools-manifest examples/code_mode_tools.json
+# run_code {"code": "p = tools.get_price(\"spud-001\")\np[\"price\"] * 3"}  ->  receipt with "result": 7.5
+```
+
+**Python** (`potatolang_sandbox` in [`bindings/python`](../../bindings/python), in process):
+
+```python
+from potatolang_sandbox import Sandbox
+
+sb = Sandbox.strict_python().with_read_only_file("sales.csv", "region,qty\nnorth,3\nsouth,5\n")
+r = sb.eval("""
+import csv
+with open("sales.csv") as f:
+    rows = list(csv.DictReader(f))
+sum(int(r["qty"]) for r in rows)
+""")
+print(r.ok, r.result)                                # True 8
+
+prog = sb.compile("sum(x * x for x in range(10))")   # compile once
+print(sb.eval_compiled(prog).result)                 # 285, fresh state on every run
+```
+
+**Node.js** (`@potatolang/sandbox` in [`bindings/node`](../../bindings/node)):
+
+```js
+import { Sandbox } from "@potatolang/sandbox";
+
+const sb = await Sandbox.strictPython({ toolsManifest: "examples/code_mode_tools.json" });
+const r = await sb.eval("sum(x * x for x in range(10))");
+console.log(r.ok, r.result, r.cache); // true 285 "miss"
+await sb.close();
+```
+
+**C** (`ptl_sandbox_c`, header in [`ptl_sandbox_c/include/ptl_sandbox.h`](../../ptl_sandbox_c/include/ptl_sandbox.h)):
+
+```c
+#include <stdio.h>
+#include "ptl_sandbox.h"
+
+int main(void) {
+    char *r = ptl_sandbox_eval_json("{\"code\": \"sum(x * x for x in range(10))\", \"fuel\": 100000}");
+    puts(r); /* {"schema":"ptl.receipt/1","ok":true,"exit_code":0,"result":285,...} */
+    ptl_sandbox_free_string(r);
+    return 0;
+}
+```
+
+```sh
+cc -o demo demo.c -Iptl_sandbox_c/include -Lpotato_lang/target/release -lptl_sandbox_c \
+   -Wl,-rpath,$PWD/potato_lang/target/release
+```
+
+## CLI in more detail
 
 ```sh
 # Python by default; the last expression is the result.
@@ -283,16 +349,21 @@ Measured with `python3 bench/sandbox/run.py` on a shared 16-vCPU VPS under load,
 
 | Measurement | PotatoLang sandbox | CPython 3.13.5 | Ratio |
 |---|---|---|---|
-| In-process eval of `1 + 2 * 3` | 51.9 us | (no in-process sandbox) | |
-| Same, compiled once, then `eval_compiled` | 1.90 us | (no in-process sandbox) | |
-| Fresh process, print one expression | 4.89 ms | 17.37 ms | 3.6x faster |
-| 100 small scripts, 2 threads (one sandbox each) vs 2 worker processes | 114.1 ms | 1085.3 ms | 9.5x faster |
-| Same 100 scripts, one shared `CompiledProgram` | 9.45 ms | 1085.3 ms | 115x faster |
-| Typed numeric loop kernel (JIT, fuel metered), warm | 8.71 ms | 178.06 ms | 20.4x faster |
-| 64x64 matmul, normalize, mean, warm (CPython: pure lists, NumPy not installed) | 0.84 ms | 18.70 ms | 22.3x faster |
-| CSV + JSON filter and aggregate, 1,000 rows each, warm | 5.03 ms | 2.96 ms | 1.7x slower |
-| Same, compiled once, then `eval_compiled` | 4.27 ms | 2.96 ms | 1.4x slower |
-| Same CSV + JSON workload, fresh process each run | 11.48 ms | 33.84 ms | 2.9x faster |
+| In-process eval of `1 + 2 * 3` (Rust) | 37.0 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` (Rust) | 1.80 us | (no in-process sandbox) | |
+| In-process eval of `1 + 2 * 3` from Python (`potatolang_sandbox`) | 145.8 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` from Python | 31.4 us | (no in-process sandbox) | |
+| Fresh process, print one expression | 4.09 ms | 15.75 ms | 3.9x faster |
+| 100 small scripts, 2 threads (one sandbox each) vs 2 worker processes | 113.5 ms | 1025.5 ms | 9.0x faster |
+| Same 100 scripts, one shared `CompiledProgram` (12,658 scripts/s) | 7.90 ms | 1025.5 ms | 130x faster |
+| Typed numeric loop kernel (JIT, fuel metered), warm | 8.96 ms | 197.53 ms | 22.0x faster |
+| Same kernel, fresh process each run | 14.23 ms | 216.80 ms | 15.2x faster |
+| 64x64 matmul, normalize, mean, warm (CPython: pure lists, NumPy not installed) | 1.00 ms | 18.09 ms | 18.1x faster |
+| Same tensor workload, compiled once, then `eval_compiled` (Rust) | 0.24 ms | 18.09 ms | 76x faster |
+| Same tensor workload, compiled once, run from Python vs CPython lists in the same process | 0.30 ms | 19.57 ms | 65.0x faster |
+| CSV + JSON filter and aggregate, 1,000 rows each, warm | 5.87 ms | 3.73 ms | 1.6x slower |
+| Same, compiled once, then `eval_compiled` | 4.20 ms | 3.73 ms | 1.1x slower |
+| Same CSV + JSON workload, fresh process each run | 12.21 ms | 35.51 ms | 2.9x faster |
 
 Read the table with these limits in mind:
 
@@ -301,13 +372,23 @@ Read the table with these limits in mind:
   startup. The fresh-process rows include startup on both sides.
 - The CSV and JSON workload is still slower than CPython when CPython is already warm: CPython's
   `csv` and `json` are C modules, and the program's own loop runs on the bytecode VM.
+- The Python package rows include the `ctypes` call, the JSON request and parsing the receipt
+  into a `Receipt`, so a call from Python costs about 30 us more than the same call from Rust.
 - The 100-script rows compare isolated runs with isolated runs. Without any isolation, CPython runs
-  the same 100 scripts in one process in 142.7 ms on one thread and 147.8 ms on two (the GIL).
+  the same 100 scripts in one process in 175.3 ms on one thread and 188.4 ms on two (the GIL).
+  Two sandbox threads finish 1.84x faster than one.
 - The tensor baseline is pure CPython lists because NumPy is not installed on the benchmark machine;
-  no NumPy comparison has been measured.
+  no NumPy comparison has been measured. The tensor workload source is unchanged from earlier
+  runs (it still builds its matrices with `.astype(np.float64)`), so older and newer numbers
+  compare the same program.
+- The machine is a shared VPS under load. Two runs on the same day differed by up to a third on
+  the shortest timings, so read small differences as noise. The raw samples
+  are in the [measurements file](../../bench/sandbox/measurements.txt).
 
-**Security and isolation: 17 of 17 attacks blocked.** Every attack runs in `Sandbox::strict_python()`
-(the thread attack in PotatoLang syntax, because `spawn` is PotatoLang syntax):
+**Security and isolation: 20 of 20 attacks blocked** ([measurements](../../bench/sandbox/measurements.txt)). Every attack runs in a
+strict sandbox with one read-only virtual file, `ro.txt`, mounted (the thread attack in PotatoLang
+syntax, because `spawn` is PotatoLang syntax). A row passes only with the expected code and exit
+code, and with no virtual file written:
 
 | Attack | Code |
 |---|---|
@@ -317,6 +398,8 @@ Read the table with these limits in mind:
 | `"a" * 100000000`, `np.zeros((10000, 10000))` | R224 |
 | `while True: print("x" * 1000)` | R226 |
 | `try`/`except Exception` around `os.listdir("/")`, and around `while True: pass` | R222, R223 |
+| `with open("/etc/passwd") as f: f.read()`, `with open("/tmp/escape_with", "w") as f: f.write("x")` | R222 |
+| `with open("ro.txt", "w") as f: f.write("x")` on the read-only virtual file | R222 |
 
 The per-attack receipts (exit code, fault code, denied capability, native calls) are in the
 [measurements file](../../bench/sandbox/measurements.txt).

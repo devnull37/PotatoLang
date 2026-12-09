@@ -13,7 +13,7 @@ There are two ways to use PotatoLang with agents:
 potato sandbox -e 'import json
 json.dumps({"total": sum([1, 2, 3])})' --receipt     # run one program, print its receipt
 potato check agent.py --json                         # check Python without running it
-potato code-mode --tools-manifest tools.json         # MCP server: run_code, check_code, sandbox_info
+potato code-mode --tools-manifest examples/code_mode_tools.json   # MCP server: run_code, check_code, sandbox_info
 ```
 
 `potato code-mode` gives the agent three small tools (the whole catalog is under 2 KB). The agent writes
@@ -21,8 +21,16 @@ one short program per task, does loops and filtering inside the sandbox, calls t
 list in the manifest as `tools.NAME(...)`, and gets back only the result. Files, network, environment
 and subprocesses are denied (`R222`); fuel, memory, time and output budgets stop runaway code
 (`R223` to `R226`), and `try`/`except` cannot catch those faults. In the
-[security matrix](../../bench/sandbox/measurements.txt), 17 of 17 escape and exhaustion attacks are
-blocked. The client configuration is the same as for `potato mcp` below, with `"args": ["code-mode"]`
+[security matrix](../../bench/sandbox/measurements.txt), 20 of 20 escape and exhaustion attacks are
+blocked, including `with open()` on host paths and writes to a read-only virtual file. A repeated
+script skips parsing and checking through the server's compiled-program cache; one compiled
+program runs in a median of 1.8 us in process, and 100 small scripts finish in 7.9 ms on two
+threads against 1025.5 ms for two CPython worker processes ([measurements](../../bench/sandbox/measurements.txt)).
+
+If your agent harness is itself a program, embed the sandbox instead of starting a server: Python
+(`from potatolang_sandbox import Sandbox`), Node.js (`import { Sandbox } from "@potatolang/sandbox"`)
+and C (`ptl_sandbox.h`). The [sandbox quickstart](sandbox.md#quickstart) has a working snippet for
+each. The client configuration is the same as for `potato mcp` below, with `"args": ["code-mode"]`
 (plus `"--tools-manifest", "tools.json"` when you expose host tools); [the sandbox guide](sandbox.md)
 has the full blocks for Claude Code, Codex and OpenCode.
 
