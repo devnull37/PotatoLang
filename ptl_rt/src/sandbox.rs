@@ -1,0 +1,911 @@
+//! Sandbox: deny-by-default capabilities and hard resource budgets shared by every tier.
+//!
+//! One [`SandboxState`] describes one sandboxed execution. [`enter`] installs it on the current
+//! thread; while it is installed:
+//!
+//! - every builtin call passes [`check_builtin`] (from `Runtime::call_with`), so an effect that
+//!   the [`CapabilityPolicy`] does not grant fails with **R222** before it touches the host;
+//! - the VM and the JIT meter work with [`grant`]/[`refund`] (fuel, **R223**) and poll the
+//!   memory (**R224**) and wall-time (**R225**) budgets at every fuel refill and builtin return;
+//! - [`SandboxHost`] serves files from an in-memory [`VirtualFs`], caps output (**R226**),
+//!   virtualizes the clock in deterministic mode and forwards `tool_call` to the embedder.
+//!
+//! Memory is measured by [`TrackingAllocator`] (`ptl_tensor::profile::Allocator`, which the
+//! `potato` binary installs as its global allocator; embedders install it with
+//! `#[global_allocator]`): it counts the live heap bytes of each sandboxed thread. Large single
+//! allocations (`"a" * n`, list repetition, tensor constructors, virtual file writes) are
+//! refused up front with [`reserve`], so they fail with R224 instead of asking the OS for the
+//! memory. A budget fault is sticky: once tripped, every later check fails with the same fault.
+
+use crate::builtins::host::Host;
+use crate::builtins::Keywords;
+use crate::{Fault, RtResult, Value};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use ptl_tensor::budget;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Capability denied (a side effect the policy does not grant).
+pub const CAPABILITY_DENIED: &str = "R222";
+/// The fuel budget (VM instructions on back-edges and calls, JIT loop/call ticks) ran out.
+pub const FUEL_EXHAUSTED: &str = "R223";
+/// The live heap of the sandboxed execution passed its memory budget.
+pub const MEMORY_EXCEEDED: &str = "R224";
+/// The execution ran longer than its wall-time budget (or its virtual sleep budget).
+pub const TIME_EXCEEDED: &str = "R225";
+/// The program printed more than its output budget.
+pub const OUTPUT_EXCEEDED: &str = "R226";
+
+/// True for the budget codes, which exit with code 4 (limit) like I700-I702.
+pub fn is_limit_code(code: &str) -> bool {
+    matches!(code, FUEL_EXHAUSTED | MEMORY_EXCEEDED | TIME_EXCEEDED | OUTPUT_EXCEEDED)
+}
+
+// ---------------------------------------------------------------------------------------------
+// policy
+
+/// One class of ambient authority. Everything not listed is pure or virtualized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Capability {
+    /// The real host filesystem (paths outside the virtual filesystem, directory listing,
+    /// probing, copying, temp directories, the current directory).
+    Filesystem,
+    /// Environment variables.
+    Env,
+    /// `subprocess.run`.
+    Subprocess,
+    /// `requests.*` (all hosts, or the hosts in `allowed_http_hosts`).
+    Network,
+    /// `py_import`, `py_eval`, `extern` FFI declarations and calls, `ffi_*` buffers.
+    Native,
+    /// `spawn`, `par_map`, `par_for`.
+    Threads,
+    /// An effectful builtin without a sandbox classification (always denied).
+    Unclassified,
+}
+
+impl Capability {
+    pub fn name(self) -> &'static str {
+        match self {
+            Capability::Filesystem => "filesystem",
+            Capability::Env => "env",
+            Capability::Subprocess => "subprocess",
+            Capability::Network => "network",
+            Capability::Native => "native",
+            Capability::Threads => "threads",
+            Capability::Unclassified => "unclassified",
+        }
+    }
+}
+
+/// Which ambient authority a sandboxed program has. The default denies everything.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CapabilityPolicy {
+    pub filesystem: bool,
+    pub env: bool,
+    pub subprocess: bool,
+    /// Any HTTP(S) host. When false, `allowed_http_hosts` still grants the hosts it lists.
+    pub network: bool,
+    /// Exact host names (`api.example.com`) or wildcard suffixes (`*.example.com`).
+    pub allowed_http_hosts: Vec<String>,
+    pub native: bool,
+    /// Threads inherit the sandbox and share its budgets.
+    pub threads: bool,
+}
+
+impl CapabilityPolicy {
+    pub fn deny_all() -> Self {
+        Self::default()
+    }
+    pub fn allow_all() -> Self {
+        CapabilityPolicy {
+            filesystem: true,
+            env: true,
+            subprocess: true,
+            network: true,
+            allowed_http_hosts: vec![],
+            native: true,
+            threads: true,
+        }
+    }
+    pub fn grants(&self, c: Capability) -> bool {
+        match c {
+            Capability::Filesystem => self.filesystem,
+            Capability::Env => self.env,
+            Capability::Subprocess => self.subprocess,
+            Capability::Network => self.network,
+            Capability::Native => self.native,
+            Capability::Threads => self.threads,
+            Capability::Unclassified => false,
+        }
+    }
+    /// Whether an HTTP request to `url` is allowed (scheme must be http or https).
+    pub fn allows_url(&self, url: &str) -> bool {
+        let Some(host) = url_host(url) else { return false };
+        if self.network {
+            return true;
+        }
+        self.allowed_http_hosts.iter().any(|pattern| {
+            let pattern = pattern.trim().to_ascii_lowercase();
+            match pattern.strip_prefix("*.") {
+                Some(suffix) => host.len() > suffix.len() && host.ends_with(&format!(".{suffix}")),
+                None => host == pattern,
+            }
+        })
+    }
+}
+
+/// The lower-cased host of an `http://` or `https://` URL (no user info, no port).
+pub fn url_host(url: &str) -> Option<String> {
+    let lower = url.trim();
+    let rest = lower
+        .get(..8)
+        .filter(|p| p.eq_ignore_ascii_case("https://"))
+        .map(|_| &lower[8..])
+        .or_else(|| lower.get(..7).filter(|p| p.eq_ignore_ascii_case("http://")).map(|_| &lower[7..]))?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit('@').next().unwrap_or("");
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+/// Hard budgets. `None` means unlimited.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SandboxLimits {
+    /// VM back-edges/calls plus JIT loop iterations/calls.
+    pub fuel: Option<u64>,
+    /// Active execution time (time spent suspended in a host tool is not counted).
+    pub wall_time: Option<Duration>,
+    /// Live heap bytes of the execution (peak is reported).
+    pub memory_bytes: Option<usize>,
+    /// Bytes written by `print` and friends.
+    pub output_bytes: Option<usize>,
+}
+
+/// Everything one sandboxed execution needs to know.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SandboxConfig {
+    pub capabilities: CapabilityPolicy,
+    pub limits: SandboxLimits,
+    /// Fixed RNG seed, virtual clock, `time.sleep` advances the virtual clock.
+    pub deterministic: bool,
+    /// Total virtual seconds `time.sleep` may advance in deterministic mode.
+    pub max_virtual_sleep: f64,
+}
+
+impl Default for SandboxConfig {
+    fn default() -> Self {
+        SandboxConfig {
+            capabilities: CapabilityPolicy::deny_all(),
+            limits: SandboxLimits::default(),
+            deterministic: true,
+            max_virtual_sleep: 60.0,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// state
+
+/// The shared, thread-safe state of one sandboxed execution.
+#[derive(Debug)]
+pub struct SandboxState {
+    pub config: SandboxConfig,
+    start: Instant,
+    paused: Mutex<(Duration, Option<Instant>)>,
+    fuel_used: AtomicU64,
+    output_bytes: AtomicUsize,
+    memory_peak: AtomicUsize,
+    tripped: Mutex<Option<Fault>>,
+    denied: Mutex<Vec<String>>,
+    cancelled: AtomicBool,
+    log_level: AtomicU8,
+}
+
+/// A snapshot of what an execution used so far.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Usage {
+    pub fuel_used: u64,
+    pub memory_peak_bytes: usize,
+    pub output_bytes: usize,
+    pub elapsed: Duration,
+    pub capabilities_denied: Vec<String>,
+}
+
+impl SandboxState {
+    pub fn new(config: SandboxConfig) -> Arc<Self> {
+        Arc::new(SandboxState {
+            config,
+            start: Instant::now(),
+            paused: Mutex::new((Duration::ZERO, None)),
+            fuel_used: AtomicU64::new(0),
+            output_bytes: AtomicUsize::new(0),
+            memory_peak: AtomicUsize::new(0),
+            tripped: Mutex::new(None),
+            denied: Mutex::new(Vec::new()),
+            cancelled: AtomicBool::new(false),
+            log_level: AtomicU8::new(30),
+        })
+    }
+    /// Active time: wall time since the start, minus the time spent paused.
+    pub fn elapsed(&self) -> Duration {
+        let p = self.paused.lock().unwrap();
+        let now = Instant::now();
+        let paused = p.0 + p.1.map_or(Duration::ZERO, |since| now - since);
+        (now - self.start).saturating_sub(paused)
+    }
+    /// Stop the wall-time clock (the execution waits for its host).
+    pub fn pause(&self) {
+        let mut p = self.paused.lock().unwrap();
+        if p.1.is_none() {
+            p.1 = Some(Instant::now());
+        }
+    }
+    pub fn resume(&self) {
+        let mut p = self.paused.lock().unwrap();
+        if let Some(since) = p.1.take() {
+            p.0 += since.elapsed();
+        }
+    }
+    /// Ask the execution to stop: every later check fails.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+    pub fn usage(&self) -> Usage {
+        Usage {
+            fuel_used: self.fuel_used.load(Ordering::SeqCst),
+            memory_peak_bytes: self.memory_peak.load(Ordering::SeqCst),
+            output_bytes: self.output_bytes.load(Ordering::SeqCst),
+            elapsed: self.elapsed(),
+            capabilities_denied: self.denied.lock().unwrap().clone(),
+        }
+    }
+    /// The first budget or capability fault, if any (sticky).
+    pub fn tripped(&self) -> Option<Fault> {
+        self.tripped.lock().unwrap().clone()
+    }
+    /// Record a sticky fault and return it (the first one wins).
+    pub fn trip(&self, f: Fault) -> Fault {
+        let mut t = self.tripped.lock().unwrap();
+        t.get_or_insert(f).clone()
+    }
+    fn deny(&self, c: Capability, what: &str) -> Fault {
+        let entry = format!("{}:{what}", c.name());
+        {
+            let mut d = self.denied.lock().unwrap();
+            if !d.contains(&entry) {
+                d.push(entry);
+            }
+        }
+        let hint = match c {
+            Capability::Unclassified => "this builtin has no sandbox classification and is always denied".to_string(),
+            _ => format!("the sandbox policy does not grant the `{}` capability", c.name()),
+        };
+        Fault::new(CAPABILITY_DENIED, format!("capability denied: {what} needs {}", c.name())).with_hint(hint)
+    }
+    fn note_peak(&self, peak: usize) {
+        self.memory_peak.fetch_max(peak, Ordering::SeqCst);
+    }
+    fn poll(&self) -> RtResult<()> {
+        if let Some(f) = self.tripped() {
+            return Err(f);
+        }
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Err(self.trip(Fault::new(TIME_EXCEEDED, "the sandboxed execution was cancelled by its host")));
+        }
+        let meter = budget::read();
+        self.note_peak(meter.peak);
+        if meter.over {
+            return Err(self.trip(memory_fault(self.config.limits.memory_bytes.unwrap_or(0), meter.peak)));
+        }
+        if let Some(limit) = self.config.limits.wall_time {
+            let elapsed = self.elapsed();
+            if elapsed > limit {
+                return Err(self.trip(
+                    Fault::new(TIME_EXCEEDED, format!("wall-time limit of {} ms exceeded", limit.as_millis()))
+                        .with_hint("bound the loop, or raise the sandbox timeout deliberately"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn memory_fault(limit: usize, used: usize) -> Fault {
+    Fault::new(MEMORY_EXCEEDED, format!("memory budget of {limit} bytes exceeded (needs at least {used} bytes)"))
+        .with_hint("process smaller pieces, or raise the sandbox memory limit deliberately")
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Arc<SandboxState>>> = const { RefCell::new(None) };
+}
+
+/// Installed sandboxes on all threads (fast path: zero means nothing to check).
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// While alive, the sandbox stays installed on this thread.
+pub struct SandboxGuard {
+    previous: Option<Arc<SandboxState>>,
+    previous_meter: Option<budget::Saved>,
+    state: Arc<SandboxState>,
+}
+
+/// Install a new sandbox on the current thread.
+pub fn enter(config: SandboxConfig) -> SandboxGuard {
+    attach(SandboxState::new(config))
+}
+
+/// Install an existing sandbox on the current thread (a child thread of a sandboxed program).
+/// Each thread meters its own live heap against the shared memory limit.
+pub fn attach(state: Arc<SandboxState>) -> SandboxGuard {
+    let previous_meter = Some(budget::start(state.config.limits.memory_bytes.unwrap_or(usize::MAX)));
+    ACTIVE.fetch_add(1, Ordering::SeqCst);
+    ptl_tensor::storage::set_thread_cache_bypass(true);
+    let previous = CURRENT.with(|c| c.borrow_mut().replace(state.clone()));
+    SandboxGuard { previous, previous_meter, state }
+}
+
+impl SandboxGuard {
+    pub fn state(&self) -> &Arc<SandboxState> {
+        &self.state
+    }
+}
+
+impl Drop for SandboxGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        let restore_bypass = previous.is_some();
+        CURRENT.with(|c| *c.borrow_mut() = previous);
+        if let Some(saved) = self.previous_meter.take() {
+            self.state.note_peak(budget::stop(saved).peak);
+        }
+        ptl_tensor::storage::set_thread_cache_bypass(restore_bypass);
+        ACTIVE.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The sandbox installed on this thread, if any.
+pub fn current() -> Option<Arc<SandboxState>> {
+    if ACTIVE.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    CURRENT.with(|c| c.borrow().clone())
+}
+
+/// Whether a sandbox is installed on this thread.
+#[inline]
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed) != 0 && CURRENT.with(|c| c.borrow().is_some())
+}
+
+fn with<R>(f: impl FnOnce(&SandboxState) -> R) -> Option<R> {
+    if ACTIVE.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    CURRENT.with(|c| c.borrow().as_deref().map(f))
+}
+
+/// Whether the installed sandbox (if any) runs deterministically.
+pub fn deterministic() -> bool {
+    with(|s| s.config.deterministic).unwrap_or(false)
+}
+
+/// The capability policy of the installed sandbox (`None` outside a sandbox).
+pub fn policy() -> Option<CapabilityPolicy> {
+    with(|s| s.config.capabilities.clone())
+}
+
+/// Fail with R222 unless the installed sandbox grants `c` (no-op outside a sandbox).
+pub fn require(c: Capability, what: &str) -> RtResult<()> {
+    match with(|s| (!s.config.capabilities.grants(c)).then(|| s.deny(c, what))) {
+        Some(Some(f)) => Err(f),
+        _ => Ok(()),
+    }
+}
+
+/// Check memory, time, cancellation and sticky faults (no-op outside a sandbox).
+#[inline]
+pub fn poll() -> RtResult<()> {
+    with(|s| s.poll()).unwrap_or(Ok(()))
+}
+
+/// The sticky fault of the installed sandbox, if one tripped.
+pub fn tripped() -> Option<Fault> {
+    with(|s| s.tripped()).flatten()
+}
+
+/// Reserve up to `want` units of fuel. Returns the granted amount (>= 1), or R223 when none is
+/// left, or another budget fault. Outside a sandbox it grants `want` without bookkeeping.
+pub fn grant(want: u64) -> RtResult<u64> {
+    let want = want.max(1);
+    match with(|s| {
+        s.poll()?;
+        let Some(limit) = s.config.limits.fuel else {
+            s.fuel_used.fetch_add(want, Ordering::SeqCst);
+            return Ok(want);
+        };
+        let mut used = s.fuel_used.load(Ordering::SeqCst);
+        loop {
+            let left = limit.saturating_sub(used);
+            if left == 0 {
+                return Err(s.trip(
+                    Fault::new(FUEL_EXHAUSTED, format!("fuel limit of {limit} steps exhausted"))
+                        .with_hint("bound the loop, or raise the sandbox fuel limit deliberately"),
+                ));
+            }
+            let g = want.min(left);
+            match s.fuel_used.compare_exchange(used, used + g, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return Ok(g),
+                Err(now) => used = now,
+            }
+        }
+    }) {
+        Some(r) => r,
+        None => Ok(want),
+    }
+}
+
+/// Return fuel that was granted but not used.
+pub fn refund(n: u64) {
+    if n > 0 {
+        with(|s| s.fuel_used.fetch_sub(n.min(s.fuel_used.load(Ordering::SeqCst)), Ordering::SeqCst));
+    }
+}
+
+/// Refuse an allocation of `bytes` that would pass the memory budget (R224).
+#[inline]
+pub fn reserve(bytes: usize) -> RtResult<()> {
+    if ACTIVE.load(Ordering::Relaxed) == 0 {
+        return Ok(());
+    }
+    reserve_slow(bytes)
+}
+
+#[cold]
+fn reserve_slow(bytes: usize) -> RtResult<()> {
+    match budget::would_exceed(bytes) {
+        Some(r) => {
+            let f = memory_fault(r.limit, r.live.saturating_add(bytes));
+            Err(with(|s| s.trip(f.clone())).unwrap_or(f))
+        }
+        None => Ok(()),
+    }
+}
+
+/// Measure the heap from here on (live and peak restart at zero; the limit stays).
+/// Sandboxes call it after compilation, so receipts count what the program itself holds.
+pub fn reset_memory() {
+    if active() {
+        budget::reset();
+    }
+}
+
+/// Count `bytes` of output against the budget. Returns how many of them still fit.
+pub fn charge_output(bytes: usize) -> RtResult<usize> {
+    match with(|s| {
+        let before = s.output_bytes.fetch_add(bytes, Ordering::SeqCst);
+        match s.config.limits.output_bytes {
+            Some(limit) if before.saturating_add(bytes) > limit => {
+                let fits = limit.saturating_sub(before);
+                s.output_bytes.store(limit.max(before), Ordering::SeqCst);
+                Err((fits, s.trip(
+                    Fault::new(OUTPUT_EXCEEDED, format!("output limit of {limit} bytes exceeded"))
+                        .with_hint("print a summary instead of every item, or raise the output limit deliberately"),
+                )))
+            }
+            _ => Ok(bytes),
+        }
+    }) {
+        Some(Ok(n)) => Ok(n),
+        Some(Err((_, f))) => Err(f),
+        None => Ok(bytes),
+    }
+}
+
+/// How many more output bytes fit (usize::MAX when unlimited or outside a sandbox).
+pub fn output_room() -> usize {
+    with(|s| match s.config.limits.output_bytes {
+        Some(limit) => limit.saturating_sub(s.output_bytes.load(Ordering::SeqCst)),
+        None => usize::MAX,
+    })
+    .unwrap_or(usize::MAX)
+}
+
+/// The `logging` threshold of the installed sandbox (`logging.basicConfig` sets it).
+pub fn log_level() -> Option<u8> {
+    with(|s| s.log_level.load(Ordering::SeqCst))
+}
+pub fn set_log_level(level: u8) -> bool {
+    with(|s| s.log_level.store(level, Ordering::SeqCst)).is_some()
+}
+
+// ---------------------------------------------------------------------------------------------
+// builtin classification
+
+/// Effects that are safe in a sandbox: they go through [`Host`] (virtual files, captured output,
+/// virtual clock), the seeded RNG, or touch no ambient authority at all.
+const SAFE_EFFECTS: &[&str] = &[
+    "print", "input", "exit", "read_all", "read_lines", "clear", "draw potato", "read_file",
+    "write_file", "fail", "potato", "potato_fact", "time.time", "time.perf_counter", "time.sleep",
+    "time.strftime", "datetime.now", "datetime.utcnow", "datetime.today", "randn", "rand",
+    "randint", "load_npy", "save_npy", "load_csv", "load_json", "batches", "dropout", "fails",
+    "assert_close", "json.load", "json.dump", "csv.read", "csv.read_dicts", "csv.write",
+    "csv.write_dicts", "plot.line", "uuid.uuid4", "logging.basicConfig", "logging.debug",
+    "logging.info", "logging.warning", "logging.error", "chan", "tool_call",
+];
+
+fn effect_names() -> &'static HashSet<&'static str> {
+    static NAMES: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        crate::builtins::BUILTINS
+            .iter()
+            .filter(|s| s.receiver.is_empty() && s.purity == crate::builtins::Purity::Effect)
+            .map(|s| s.name)
+            .collect()
+    })
+}
+
+fn pure_names() -> &'static HashSet<&'static str> {
+    static NAMES: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        crate::builtins::BUILTINS
+            .iter()
+            .filter(|s| s.receiver.is_empty() && s.purity != crate::builtins::Purity::Effect)
+            .map(|s| s.name)
+            .collect()
+    })
+}
+
+/// The capability a builtin needs, or `None` when it is safe inside a sandbox.
+pub fn classify(name: &str) -> Option<Capability> {
+    if SAFE_EFFECTS.contains(&name) || name.starts_with("random.") {
+        return None;
+    }
+    let explicit = if name.starts_with("subprocess.") {
+        Some(Capability::Subprocess)
+    } else if name.starts_with("requests.") {
+        Some(Capability::Network)
+    } else if matches!(name, "py_import" | "py_eval") || name.starts_with("py.") || name.starts_with("ffi_")
+        || name.starts_with("__ffi$")
+    {
+        Some(Capability::Native)
+    } else if matches!(name, "spawn" | "par_map" | "par_for") {
+        Some(Capability::Threads)
+    } else if matches!(name, "os.getenv" | "os.environ" | "os.putenv" | "os.unsetenv") {
+        Some(Capability::Env)
+    } else if name.starts_with("os.") || name.starts_with("glob.") || name.starts_with("shutil.")
+        || name.starts_with("tempfile.") || name == "append_file"
+    {
+        Some(Capability::Filesystem)
+    } else {
+        None
+    };
+    match explicit {
+        // Pure path arithmetic (`os.path.join`, `basename`, ...) stays allowed.
+        Some(Capability::Filesystem) if pure_names().contains(name) => None,
+        Some(c) => Some(c),
+        None if effect_names().contains(name) => Some(Capability::Unclassified),
+        None => None,
+    }
+}
+
+/// The capability gate for one builtin call (called by `Runtime::call_with`).
+pub fn check_builtin(name: &str, args: &[Value]) -> RtResult<()> {
+    let Some(c) = classify(name) else { return Ok(()) };
+    match with(|s| {
+        let p = &s.config.capabilities;
+        if c == Capability::Network {
+            let url = match args.first() {
+                Some(Value::Str(u)) => u.as_str().to_string(),
+                _ => String::new(),
+            };
+            if p.allows_url(&url) {
+                return Ok(());
+            }
+            return Err(s.deny(c, &format!("{name} {url}")));
+        }
+        if p.grants(c) {
+            return Ok(());
+        }
+        let what = match args.first() {
+            Some(Value::Str(a)) if matches!(c, Capability::Filesystem | Capability::Env) => {
+                format!("{name} {}", a.as_str())
+            }
+            _ => name.to_string(),
+        };
+        Err(s.deny(c, &what))
+    }) {
+        Some(r) => r,
+        None => Ok(()),
+    }
+}
+
+/// Deny a capability by name (used for static checks such as `extern` declarations).
+pub fn deny(c: Capability, what: &str) -> Fault {
+    with(|s| s.deny(c, what)).unwrap_or_else(|| {
+        Fault::new(CAPABILITY_DENIED, format!("capability denied: {what} needs {}", c.name()))
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// memory accounting
+
+/// The metering global allocator (`ptl_tensor::profile::Allocator`). Install it with
+/// `#[global_allocator] static A: ptl_rt::sandbox::TrackingAllocator = ptl_rt::sandbox::TrackingAllocator;`
+/// to enforce memory budgets on the live heap; without it only the up-front [`reserve`]
+/// checks apply.
+pub use ptl_tensor::profile::Allocator as TrackingAllocator;
+
+/// Whether [`TrackingAllocator`] has been seen metering (it is the global allocator).
+pub fn memory_tracking_installed() -> bool {
+    budget::installed()
+}
+
+/// Live heap bytes of this thread since its sandbox started (0 outside one).
+pub fn live_bytes() -> usize {
+    budget::read().live
+}
+
+// ---------------------------------------------------------------------------------------------
+// virtual filesystem and host
+
+/// An in-memory filesystem. Paths are normalized lexically (`./a//b/../c` is `a/c`).
+#[derive(Clone, Debug, Default)]
+pub struct VirtualFs {
+    files: BTreeMap<String, Vec<u8>>,
+    read_only: BTreeSet<String>,
+    written: BTreeSet<String>,
+}
+
+/// Lexical path normalization shared by every virtual file operation.
+pub fn normalize_path(path: &str) -> String {
+    let absolute = path.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.last().is_some_and(|p| *p != "..") {
+                    parts.pop();
+                } else if !absolute {
+                    parts.push("..");
+                }
+            }
+            p => parts.push(p),
+        }
+    }
+    let joined = parts.join("/");
+    if absolute { format!("/{joined}") } else { joined }
+}
+
+impl VirtualFs {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Add (or replace) a file. Read-only files reject writes with R222.
+    pub fn insert(&mut self, path: &str, bytes: Vec<u8>, read_only: bool) {
+        let p = normalize_path(path);
+        if read_only {
+            self.read_only.insert(p.clone());
+        } else {
+            self.read_only.remove(&p);
+        }
+        self.files.insert(p, bytes);
+    }
+    pub fn get(&self, path: &str) -> Option<&[u8]> {
+        self.files.get(&normalize_path(path)).map(Vec::as_slice)
+    }
+    pub fn contains(&self, path: &str) -> bool {
+        self.files.contains_key(&normalize_path(path))
+    }
+    pub fn is_read_only(&self, path: &str) -> bool {
+        self.read_only.contains(&normalize_path(path))
+    }
+    /// Write a file (counted against the memory budget). Returns R222 for read-only files.
+    pub fn write(&mut self, path: &str, bytes: &[u8]) -> RtResult<()> {
+        let p = normalize_path(path);
+        if self.read_only.contains(&p) {
+            return Err(deny(Capability::Filesystem, &format!("write to read-only virtual file {p}")));
+        }
+        reserve(bytes.len())?;
+        self.files.insert(p.clone(), bytes.to_vec());
+        self.written.insert(p);
+        Ok(())
+    }
+    /// Paths written during the execution, sorted.
+    pub fn written(&self) -> Vec<String> {
+        self.written.iter().cloned().collect()
+    }
+    pub fn files(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.files
+    }
+    pub fn into_files(self) -> BTreeMap<String, Vec<u8>> {
+        self.files
+    }
+}
+
+/// The embedder callback behind `tool_call(name, *args, **kwargs)`.
+pub type ToolHandler = Box<dyn FnMut(&str, &[Value], &Keywords) -> RtResult<Value>>;
+
+/// A [`Host`] for sandboxed execution: captured output with a byte cap, in-memory stdin, a
+/// virtual filesystem, a virtual clock in deterministic mode, and embedder tools.
+pub struct SandboxHost {
+    pub vfs: VirtualFs,
+    pub stdout: String,
+    pub stdin: std::io::Cursor<Vec<u8>>,
+    /// Real disk access for paths outside the virtual filesystem (needs `filesystem`).
+    pub real_fs: bool,
+    pub deterministic: bool,
+    /// Virtual seconds since the Unix epoch at the start (deterministic mode).
+    pub epoch: f64,
+    /// Virtual seconds elapsed (deterministic mode).
+    pub virtual_elapsed: f64,
+    pub max_virtual_sleep: f64,
+    pub wall_time: Option<Duration>,
+    pub tools: Option<ToolHandler>,
+    start: Instant,
+}
+
+impl SandboxHost {
+    pub fn new(config: &SandboxConfig, vfs: VirtualFs) -> Self {
+        SandboxHost {
+            vfs,
+            stdout: String::new(),
+            stdin: std::io::Cursor::new(Vec::new()),
+            real_fs: config.capabilities.filesystem,
+            deterministic: config.deterministic,
+            epoch: 1_700_000_000.0,
+            virtual_elapsed: 0.0,
+            max_virtual_sleep: config.max_virtual_sleep,
+            wall_time: config.limits.wall_time,
+            tools: None,
+            start: Instant::now(),
+        }
+    }
+    pub fn with_stdin(mut self, text: &str) -> Self {
+        self.stdin = std::io::Cursor::new(text.as_bytes().to_vec());
+        self
+    }
+    fn missing(&self, path: &str) -> Fault {
+        if self.real_fs {
+            Fault::new("R218", format!("no such file: {path}"))
+        } else {
+            deny(Capability::Filesystem, &format!("read {path} (not in the virtual filesystem)"))
+        }
+    }
+}
+
+impl Host for SandboxHost {
+    fn write(&mut self, text: &str) -> RtResult<()> {
+        let room = output_room();
+        if text.len() > room {
+            let mut cut = room.min(text.len());
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            self.stdout.push_str(&text[..cut]);
+            charge_output(text.len())?;
+            return Ok(());
+        }
+        reserve(text.len())?;
+        charge_output(text.len())?;
+        self.stdout.push_str(text);
+        Ok(())
+    }
+    fn read_line(&mut self) -> RtResult<Option<String>> {
+        use std::io::BufRead;
+        let mut s = String::new();
+        let n = self.stdin.read_line(&mut s).map_err(crate::builtins::host::io_fault)?;
+        Ok((n != 0).then_some(s))
+    }
+    fn read_all(&mut self) -> RtResult<String> {
+        use std::io::Read;
+        let mut s = String::new();
+        self.stdin.read_to_string(&mut s).map_err(crate::builtins::host::io_fault)?;
+        Ok(s)
+    }
+    fn read_file(&mut self, path: &str) -> RtResult<String> {
+        let bytes = self.read_bytes(path)?;
+        String::from_utf8(bytes).map_err(|_| Fault::new("R218", format!("{path} is not UTF-8 text")))
+    }
+    fn write_file(&mut self, path: &str, text: &str) -> RtResult<()> {
+        self.write_bytes(path, text.as_bytes())
+    }
+    fn read_bytes(&mut self, path: &str) -> RtResult<Vec<u8>> {
+        if let Some(b) = self.vfs.get(path) {
+            reserve(b.len())?;
+            return Ok(b.to_vec());
+        }
+        if !self.real_fs {
+            return Err(self.missing(path));
+        }
+        let meta = std::fs::metadata(path).map_err(crate::builtins::host::io_fault)?;
+        reserve(meta.len() as usize)?;
+        std::fs::read(path).map_err(crate::builtins::host::io_fault)
+    }
+    fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> RtResult<()> {
+        if self.vfs.contains(path) {
+            return self.vfs.write(path, bytes);
+        }
+        if self.real_fs {
+            return std::fs::write(path, bytes).map_err(crate::builtins::host::io_fault);
+        }
+        // Without the filesystem capability, new files may only appear in the virtual
+        // workspace: relative paths that stay inside it. Host-looking paths are denied.
+        let p = normalize_path(path);
+        let host_like = p.starts_with('/') || p.starts_with("..") || path.as_bytes().get(1) == Some(&b':');
+        if host_like {
+            return Err(deny(Capability::Filesystem, &format!("write {path} (outside the virtual filesystem)")));
+        }
+        self.vfs.write(path, bytes)
+    }
+    fn time(&mut self) -> RtResult<f64> {
+        if self.deterministic {
+            return Ok(self.epoch + self.virtual_elapsed);
+        }
+        Ok(SystemTime::now().duration_since(UNIX_EPOCH).map_err(crate::builtins::host::io_fault)?.as_secs_f64())
+    }
+    fn perf_counter(&mut self) -> RtResult<f64> {
+        if self.deterministic {
+            return Ok(self.virtual_elapsed);
+        }
+        Ok(self.start.elapsed().as_secs_f64())
+    }
+    fn sleep(&mut self, seconds: f64) -> RtResult<()> {
+        let d = Duration::try_from_secs_f64(seconds)
+            .map_err(|_| Fault::out_of_range("sleep length must be finite and nonnegative"))?;
+        if self.deterministic {
+            if self.virtual_elapsed + seconds > self.max_virtual_sleep {
+                let f = Fault::new(
+                    TIME_EXCEEDED,
+                    format!("virtual sleep budget of {} s exceeded", self.max_virtual_sleep),
+                )
+                .with_hint("sleep less; deterministic sandboxes advance a virtual clock");
+                return Err(with(|s| s.trip(f.clone())).unwrap_or(f));
+            }
+            self.virtual_elapsed += seconds;
+            return poll();
+        }
+        // A real sleep never outlives the wall-time budget.
+        if let (Some(limit), Some(state)) = (self.wall_time, current()) {
+            if state.elapsed() + d > limit {
+                std::thread::sleep(limit.saturating_sub(state.elapsed()));
+                return poll().and(Err(state.trip(Fault::new(
+                    TIME_EXCEEDED,
+                    format!("wall-time limit of {} ms exceeded", limit.as_millis()),
+                ))));
+            }
+        }
+        std::thread::sleep(d);
+        poll()
+    }
+    fn tool_call(&mut self, name: &str, args: &[Value], kwargs: &Keywords) -> RtResult<Value> {
+        poll()?;
+        let Some(tools) = &mut self.tools else {
+            return Err(Fault::new(CAPABILITY_DENIED, format!("capability denied: no host tool `{name}` is available"))
+                .with_hint("the embedder registers tools with Sandbox::register_tool"));
+        };
+        let state = current();
+        if let Some(s) = &state {
+            s.pause();
+        }
+        let r = tools(name, args, kwargs);
+        if let Some(s) = &state {
+            s.resume();
+        }
+        let v = r?;
+        poll()?;
+        Ok(v)
+    }
+}
+
+/// Lower-case hex SHA-256 of `bytes` (receipts hash sources and tool payloads with it).
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    crate::builtins::sha256_hex(bytes)
+}

@@ -187,7 +187,11 @@ impl Group {
         }
         if ptl_tensor::profile::enabled() { super::profiling::instrument(&mut module, file); }
         let mut jit = Jit::new().with_opt_level(OptLevel::None);
-        jit.cache_dir = cache_dir;
+        // Sandboxed code is metered (fuel ticks on entries and back-edges) and never shares
+        // the persistent code cache with unmetered runs.
+        let sandboxed = ptl_rt::sandbox::active();
+        jit.fuel_checks = sandboxed;
+        jit.cache_dir = if sandboxed { None } else { cache_dir };
         jit.max_call_depth = Some(1001);
         jit.tiered = true;
         jit.osr = true;
@@ -256,6 +260,18 @@ impl Group {
                     osr: record_osr,
                 });
         Ok(Self { module, cold, hot, state, entries })
+    }
+}
+/// Sandbox fuel for native code: one grant per refill; a budget fault stops the call.
+unsafe extern "C" fn fuel_refill(ctx: *mut RtCtx) -> i64 {
+    match ptl_rt::sandbox::grant(4096) {
+        Ok(n) => n as i64,
+        Err(fault) => {
+            let state = &mut *((*ctx).user.cast::<hosts::HostState<'_>>());
+            (*ctx).raise(fault.msg.clone());
+            state.fault = Some(fault);
+            0
+        }
     }
 }
 unsafe extern "C" fn record_osr(ctx: *mut RtCtx) {
@@ -498,19 +514,40 @@ impl NativeExecutor for Tiered<'_> {
                 entry_ids: &group.entries,
                 prepared_entry: Some(stub.function.0),
             };
+        let sandboxed = ptl_rt::sandbox::active();
         let mut opts =
             CallOptions {
                 user: (&mut host as *mut hosts::HostState<'_>).cast(),
                 initial_depth: depth.saturating_sub(1) as u32,
                 tier: Some(NonNull::from(&mut *group.state)),
+                fuel: sandboxed.then_some(fuel_refill as ptl_jit::runtime::FuelRefill),
                 ..Default::default()
             };
         self.stats.borrow_mut().native_calls += 1;
         let code = group.hot.speed.as_ref().unwrap_or(&group.cold);
         let result = code.call_with(name, prepared.values(), &mut opts);
+        if sandboxed {
+            ptl_rt::sandbox::refund(opts.fuel_left as u64);
+        }
         group.hot.poll();
         if let Some(exit) = host.exit {
             return Ok(Some(Outcome::Exit(exit)));
+        }
+        // A tripped sandbox budget is final: report it at the native entry, never replay the
+        // (possibly endless) invocation in bytecode.
+        if result.is_err() {
+            if let Some(fault) = ptl_rt::sandbox::tripped() {
+                return Err(VmFault {
+                    fault,
+                    file: proto.file.clone(),
+                    source: proto.source.clone(),
+                    span: proto.definition,
+                    stack: vec![ptl_vm::TraceFrame { symbol: proto.name.clone(), file: proto.file.clone(), span: proto.definition }],
+                    locals: vec![],
+                    left: None,
+                    right: None,
+                });
+            }
         }
         match result {
             Ok(v) => {

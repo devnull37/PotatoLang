@@ -245,6 +245,7 @@ pub(super) fn padding(fill: &str, n: usize) -> RtResult<String> {
     let size = n
         .checked_mul(fill.len())
         .ok_or_else(|| Fault::out_of_range("string too large"))?;
+    crate::sandbox::reserve(size)?;
     let mut out = String::new();
     out.try_reserve(size)
         .map_err(|_| Fault::out_of_range("string too large"))?;

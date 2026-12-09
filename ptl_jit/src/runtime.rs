@@ -25,6 +25,30 @@ pub struct RtCtx {
     /// Free for the embedder (e.g. a pointer to the interpreter state).
     pub user: *mut c_void,
     pub(crate) tier: *mut TierState,
+    /// Sandbox fuel left in the current grant (code compiled with `Jit::fuel_checks`).
+    pub(crate) fuel: i64,
+    pub(crate) fuel_refill: Option<FuelRefill>,
+}
+/// Refill sandbox fuel for code compiled with `Jit::fuel_checks`. Returns the new grant (> 0),
+/// or raises on the context (`RtCtx::raise`) and returns 0 to stop the program.
+pub type FuelRefill = unsafe extern "C" fn(*mut RtCtx) -> i64;
+pub(crate) const OFF_FUEL: i32 = offset_of!(RtCtx, fuel) as i32;
+/// Called when the inline fuel countdown goes below zero.
+pub(crate) extern "C" fn rt_fuel(ctx: *mut RtCtx) {
+    let c = unsafe { &mut *ctx };
+    let granted = match c.fuel_refill {
+        Some(refill) => unsafe { refill(ctx) },
+        None => i64::MAX,
+    };
+    let c = unsafe { &mut *ctx };
+    if granted > 0 {
+        c.fuel = granted - 1;
+    } else {
+        c.fuel = 0;
+        if c.has_error == 0 {
+            c.raise("fuel exhausted");
+        }
+    }
 }
 /// Per-compilation-group tier state, owned by the embedder throughout a call.
 /// Counts are countdowns; zero disables profiling after tier-up. Function pointers
@@ -65,6 +89,8 @@ impl RtCtx {
             output: if capture { Some(Vec::new()) } else { None },
             user,
             tier: std::ptr::null_mut(),
+            fuel: i64::MAX,
+            fuel_refill: None,
         }
     }
 

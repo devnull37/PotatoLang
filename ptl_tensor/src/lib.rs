@@ -53,6 +53,8 @@ pub mod rng;
 pub mod shape;
 pub mod simd;
 pub mod storage;
+/// Per-thread live-heap meter behind sandbox memory budgets.
+pub mod budget;
 mod tensor;
 pub mod copies;
 mod reuse;

@@ -26,6 +26,12 @@ pub trait Host {
             .as_secs_f64())
     }
     fn perf_counter(&mut self) -> RtResult<f64>;
+    /// `tool_call(name, *args, **kwargs)`: a callback into the embedding host. Only sandbox
+    /// hosts provide tools; every other host denies it (R222).
+    fn tool_call(&mut self, name: &str, _args: &[crate::Value], _kwargs: &super::Keywords) -> RtResult<crate::Value> {
+        Err(Fault::new("R222", format!("capability denied: no host tool `{name}` is available"))
+            .with_hint("tool_call works inside an embedder's Sandbox with registered tools"))
+    }
     fn sleep(&mut self, seconds: f64) -> RtResult<()> {
         let duration = Duration::try_from_secs_f64(seconds)
             .map_err(|_| Fault::out_of_range("sleep length must be finite and nonnegative"))?;

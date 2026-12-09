@@ -536,6 +536,56 @@ right = "let tx, rx = chan()\ntx.send(1)\ntx.close()\nprint(rx.recv())"
 fix_kinds = []
 related = ["R220"]
 
+[R222]
+sev = "error"
+title = "capability denied"
+summary = "A sandboxed program used a side effect its capability policy does not grant (host files, environment, subprocess, network, Python/FFI, threads)."
+why = "Sandboxes deny ambient authority by default. Read and write the embedder's virtual files, call a registered host tool with tool_call, or ask the embedder to grant the capability."
+wrong = "print(read_file(\"/etc/passwd\"))"
+right = "print(read_file(\"data/input.txt\"))"
+fix_kinds = []
+related = ["R223", "R224", "R225", "R226"]
+
+[R223]
+sev = "error"
+title = "fuel exhausted"
+summary = "A sandboxed program used up its fuel budget (loop iterations and calls, in the VM and in native code)."
+why = "Fuel bounds the work a sandboxed program may do, so an endless loop always stops. Bound the loop or ask the embedder for more fuel."
+wrong = "while True\nend"
+right = "for i in range(3)\n    print(i)\nend"
+fix_kinds = []
+related = ["R225", "I700"]
+
+[R224]
+sev = "error"
+title = "memory budget exceeded"
+summary = "A sandboxed program's live heap (strings, containers, tensors, virtual files) passed its memory budget."
+why = "Large allocations are refused before they happen and growing data stops at the budget, so the host process never runs out of memory. Process smaller pieces or ask for a larger budget."
+wrong = "let s = \"a\" * 100000000000\nprint(len(s))"
+right = "let s = \"a\" * 10\nprint(len(s))"
+fix_kinds = []
+related = ["I702"]
+
+[R225]
+sev = "error"
+title = "wall-time limit exceeded"
+summary = "A sandboxed program ran longer than its wall-time budget, slept past its virtual sleep budget, or was cancelled by its host."
+why = "The wall-time budget counts active execution only (time spent waiting for a host tool is excluded). Bound the work or ask for a longer timeout."
+wrong = "while True\nend"
+right = "print(\"bounded work\")"
+fix_kinds = []
+related = ["R223", "I700"]
+
+[R226]
+sev = "error"
+title = "output limit exceeded"
+summary = "A sandboxed program printed more than its output budget."
+why = "Output is captured up to the byte limit and the program stops there. Print a summary instead of every item."
+wrong = "while True\n    print(\"x\" * 1000)\nend"
+right = "print(\"summary\")"
+fix_kinds = []
+related = ["I701"]
+
 [T300]
 sev = "error"
 title = "type mismatch"

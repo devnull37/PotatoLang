@@ -341,6 +341,14 @@ fn worker_loop() {
 
 /// Run `job` on an idle pool worker, or on a new one (so blocked workers never starve it).
 fn submit(job: Job) -> RtResult<()> {
+    // A sandboxed program's threads inherit its sandbox (policy and shared budgets).
+    let job: Job = match crate::sandbox::current() {
+        Some(state) => Box::new(move || {
+            let _sandbox = crate::sandbox::attach(state);
+            job()
+        }),
+        None => job,
+    };
     let mut g = POOL.state.lock().unwrap();
     g.queue.push_back(job);
     if g.queue.len() > g.idle {

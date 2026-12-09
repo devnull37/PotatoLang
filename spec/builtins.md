@@ -415,6 +415,10 @@
 - `ffi_free(ptr: int) -> None` — Free a live ptl-owned C buffer; never free library-owned memory. (effect).
 - `ffi_string(ptr: int) -> str | None` — Copy a borrowed NUL-terminated UTF-8 C string; NULL becomes None. (effect).
 
+## Sandbox
+
+- `tool_call(name: str, *args: Any) -> Any` — Sandbox: call the embedder's host tool `name` with the arguments and return its result (R222 outside a sandbox or for an unknown tool). A session may suspend here until the host resumes it. (effect).
+
 `Number` denotes the int/float overload family; `Iterable`, `Sequence`, `Sized`, and `MappingOrPairs` describe accepted input categories. `Any` is checked dynamically.
 
 Iterator-producing functions and dict views currently return materialized snapshots on the R1a value API. `any` and `all` require bool items. Philox replaces CPython’s MT19937; random API behavior is tested using CPython methods over Philox entropy.

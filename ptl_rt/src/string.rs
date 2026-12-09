@@ -161,9 +161,10 @@ impl Str {
         }
         let n = n as usize;
         let byte_len = self.byte_len().checked_mul(n).filter(|&b| b <= isize::MAX as usize);
-        let Some(_) = byte_len else {
+        let Some(byte_len) = byte_len else {
             return Err(Fault::out_of_range("repeated str is too long"));
         };
+        crate::sandbox::reserve(byte_len)?;
         Ok(Str::flat(self.as_str().repeat(n).into_boxed_str(), self.len() * n))
     }
 

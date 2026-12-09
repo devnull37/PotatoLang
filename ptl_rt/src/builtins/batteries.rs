@@ -30,6 +30,10 @@ pub fn constant(name: &str) -> Option<Value> {
             let args = ARGS.get_or_init(Default::default).lock().unwrap();
             Some(Value::list(args.iter().map(|s| Value::str(s)).collect()))
         }
+        // Defense in depth: the sandbox front end rejects `os.environ` statically (R222).
+        "os.environ" if crate::sandbox::active() && crate::sandbox::require(crate::sandbox::Capability::Env, "os.environ").is_err() => {
+            Some(Value::Dict(Dict::default()))
+        }
         "os.environ" => {
             let mut vars: Vec<_> = std::env::vars_os()
                 .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))

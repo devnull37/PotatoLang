@@ -611,6 +611,11 @@ fn exit_codes() {
     assert_eq!(exit_code_for(&[d("A603"), d("I700")]), 4);
     assert_eq!(exit_code_for(&[d("I701"), d("I799"), d("E100")]), 70);
     assert_eq!(exit_code_for(&[d("I703")]), 1);
+    // Sandbox: a denied capability is an ordinary fault; budget faults are limits.
+    assert_eq!(exit_code_for(&[d("R222")]), 1);
+    for code in ["R223", "R224", "R225", "R226"] {
+        assert_eq!(exit_code_for(&[d(code)]), 4, "{code}");
+    }
     assert_eq!(sample_usage().exit_code(), 2);
     assert_eq!((exit::OK, exit::FAILED, exit::USAGE, exit::EDIT_REJECTED, exit::LIMIT, exit::INTERNAL), (0, 1, 2, 3, 4, 70));
     assert_eq!(TestEvent::exit_code(0), 0);
@@ -623,13 +628,13 @@ fn exit_codes() {
 // ---------------------------------------------------------------------------------------------
 // The registry
 
-/// Every code §3.4 of DESIGN-YUKON lists, plus later additions: R220-R221 (threads, §6 W-THREAD)
-/// and P910-P913 (C ABI / FFI, W-FFI).
+/// Every code §3.4 of DESIGN-YUKON lists, plus later additions: R220-R221 (threads, §6 W-THREAD),
+/// R222-R226 (sandbox capability and budget faults) and P910-P913 (C ABI / FFI, W-FFI).
 fn design_codes() -> Vec<String> {
     let mut v = Vec::new();
     let mut range = |p: &str, a: u32, b: u32| (a..=b).for_each(|n| v.push(format!("{p}{n}")));
     range("E", 100, 130);
-    range("R", 200, 221);
+    range("R", 200, 226);
     range("T", 300, 310);
     range("X", 400, 409);
     range("W", 500, 505);

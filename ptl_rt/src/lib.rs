@@ -48,3 +48,6 @@ pub mod thread;
 
 /// W-FFI: C ABI calls and explicitly owned buffers.
 pub mod ffi;
+
+/// Phase 1 sandbox: deny-by-default capabilities, hard budgets, virtual filesystem host.
+pub mod sandbox;

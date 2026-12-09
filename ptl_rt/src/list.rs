@@ -79,6 +79,7 @@ fn repeat_items(items: &[Value], n: i64) -> RtResult<Vec<Value>> {
         .checked_mul(n as usize)
         .filter(|&t| t <= isize::MAX as usize / std::mem::size_of::<Value>())
         .ok_or_else(|| Fault::out_of_range("repeated sequence is too long"))?;
+    crate::sandbox::reserve(total * std::mem::size_of::<Value>())?;
     let mut out = Vec::with_capacity(total);
     for _ in 0..n {
         out.extend_from_slice(items);

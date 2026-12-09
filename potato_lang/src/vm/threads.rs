@@ -145,7 +145,8 @@ impl Runner for VmRunner {
         }
         let mut w = warm.unwrap();
         #[cfg(feature = "jit")]
-        if self.code.get().is_some() && w.stats.is_none() {
+        // A sandboxed program's threads stay on the metered VM (native code there is unmetered).
+        if self.code.get().is_some() && w.stats.is_none() && !ptl_rt::sandbox::active() {
             // Both boxes are stable and outlive the VM/native executor in Warm. This also
             // upgrades a reused VM when an embedded caller enables JIT after VM execution.
             let hir_ref = unsafe { &*(&*w._hir as *const crate::yukon::hir::Hir) };

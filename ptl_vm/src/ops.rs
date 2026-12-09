@@ -49,6 +49,9 @@ pub fn int_compare(op: Compare, x: i64, y: i64) -> Option<bool> {
         _ => None,
     }
 }
+/// Results at least this big are checked against a sandbox memory budget.
+pub const LARGE: usize = 1 << 16;
+
 #[inline]
 pub fn binary(op: Binary, a: &Value, b: &Value) -> RtResult<Value> {
     use Binary::*;
@@ -94,6 +97,18 @@ fn numeric_binary(op: Binary, a: &Value, b: &Value) -> RtResult<Value> {
     }
     if matches!(a, Value::Tensor(_)) || matches!(b, Value::Tensor(_)) {
         return tensor::binary(op.text(), a, b);
+    }
+    if op == Add {
+        // Sandbox memory budget: refuse huge concatenations before they exist (R224).
+        let n = match (a, b) {
+            (Value::Str(x), Value::Str(y)) => x.byte_len() + y.byte_len(),
+            (Value::List(x), Value::List(y)) => (x.len() + y.len()) * std::mem::size_of::<Value>(),
+            (Value::Tuple(x), Value::Tuple(y)) => (x.len() + y.len()) * std::mem::size_of::<Value>(),
+            _ => 0,
+        };
+        if n >= LARGE {
+            ptl_rt::sandbox::reserve(n)?;
+        }
     }
     match (op, a, b) {
         (Add, Value::Str(x), Value::Str(y)) => return Ok(Value::Str(Str::concat(x, y))),

@@ -124,6 +124,7 @@ fn shape(v: &Value, dtype: DType) -> RtResult<Vec<usize>> {
     if n > isize::MAX as usize / dtype.size_of() {
         return Err(Fault::out_of_range("tensor byte size overflow"));
     }
+    crate::sandbox::reserve(n * dtype.size_of())?;
     Ok(out)
 }
 fn constructor_shape(a: &Args, dtype: DType) -> RtResult<Vec<usize>> {
@@ -264,8 +265,10 @@ pub(super) fn call<H: Host>(
                 K::arange_dtype(lo, hi, step, d)?
             }
         }
-        "linspace" => K::linspace(
-            a.float_opt(0, "start", 0.0)?,
+        "linspace" => K::linspace({
+            crate::sandbox::reserve(positive(a.int_opt(2, "num", 50)?, "num")?.saturating_mul(8))?;
+            a.float_opt(0, "start", 0.0)?
+        },
             a.float_opt(1, "stop", 1.0)?,
             positive(a.int_opt(2, "num", 50)?, "num")?,
             dt(&a, 3, DType::F32)?,

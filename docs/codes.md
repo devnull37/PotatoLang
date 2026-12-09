@@ -1221,6 +1221,124 @@ Fix kinds: none.
 
 Related: R220.
 
+## R222 — capability denied
+
+A sandboxed program used a side effect its capability policy does not grant (host files, environment, subprocess, network, Python/FFI, threads).
+
+Sandboxes deny ambient authority by default. Read and write the embedder's virtual files, call a registered host tool with tool_call, or ask the embedder to grant the capability.
+
+Wrong:
+
+```text
+print(read_file("/etc/passwd"))
+```
+
+Right:
+
+```text
+print(read_file("data/input.txt"))
+```
+
+Fix kinds: none.
+
+Related: R223, R224, R225, R226.
+
+## R223 — fuel exhausted
+
+A sandboxed program used up its fuel budget (loop iterations and calls, in the VM and in native code).
+
+Fuel bounds the work a sandboxed program may do, so an endless loop always stops. Bound the loop or ask the embedder for more fuel.
+
+Wrong:
+
+```text
+while True
+end
+```
+
+Right:
+
+```text
+for i in range(3)
+    print(i)
+end
+```
+
+Fix kinds: none.
+
+Related: R225, I700.
+
+## R224 — memory budget exceeded
+
+A sandboxed program's live heap (strings, containers, tensors, virtual files) passed its memory budget.
+
+Large allocations are refused before they happen and growing data stops at the budget, so the host process never runs out of memory. Process smaller pieces or ask for a larger budget.
+
+Wrong:
+
+```text
+let s = "a" * 100000000000
+print(len(s))
+```
+
+Right:
+
+```text
+let s = "a" * 10
+print(len(s))
+```
+
+Fix kinds: none.
+
+Related: I702.
+
+## R225 — wall-time limit exceeded
+
+A sandboxed program ran longer than its wall-time budget, slept past its virtual sleep budget, or was cancelled by its host.
+
+The wall-time budget counts active execution only (time spent waiting for a host tool is excluded). Bound the work or ask for a longer timeout.
+
+Wrong:
+
+```text
+while True
+end
+```
+
+Right:
+
+```text
+print("bounded work")
+```
+
+Fix kinds: none.
+
+Related: R223, I700.
+
+## R226 — output limit exceeded
+
+A sandboxed program printed more than its output budget.
+
+Output is captured up to the byte limit and the program stops there. Print a summary instead of every item.
+
+Wrong:
+
+```text
+while True
+    print("x" * 1000)
+end
+```
+
+Right:
+
+```text
+print("summary")
+```
+
+Fix kinds: none.
+
+Related: I701.
+
 ## T300 — type mismatch
 
 A value of one type where another is expected (expected/found).

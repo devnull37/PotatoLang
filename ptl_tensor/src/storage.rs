@@ -102,8 +102,22 @@ fn trim_cache(limit: usize) {
     freed.into_iter().for_each(Block::free);
 }
 
+thread_local! {
+    static BYPASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make this thread neither take buffers from nor return buffers to the process-wide cache.
+/// Sandboxes use it so their memory accounting sees every tensor allocation and release.
+pub fn set_thread_cache_bypass(on: bool) {
+    BYPASS.with(|b| b.set(on));
+}
+
+fn bypass() -> bool {
+    BYPASS.try_with(|b| b.get()).unwrap_or(false)
+}
+
 fn cache_take(bytes: usize) -> Option<Block> {
-    if bytes < CACHE_MIN_BYTES {
+    if bytes < CACHE_MIN_BYTES || bypass() {
         return None;
     }
     let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -115,7 +129,7 @@ fn cache_take(bytes: usize) -> Option<Block> {
 
 fn cache_put(bytes: usize, blk: Block) {
     let limit = cache_limit();
-    if bytes < CACHE_MIN_BYTES || bytes > limit {
+    if bytes < CACHE_MIN_BYTES || bytes > limit || bypass() {
         blk.free();
         return;
     }

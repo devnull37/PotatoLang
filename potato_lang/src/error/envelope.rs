@@ -29,7 +29,7 @@ pub fn exit_code_for(diags: &[Diag]) -> i32 {
     for d in diags.iter().filter(|d| d.is_error()) {
         let c = if d.code == "I799" {
             exit::INTERNAL
-        } else if matches!(d.code.as_str(), "I700" | "I701" | "I702") {
+        } else if matches!(d.code.as_str(), "I700" | "I701" | "I702" | "R223" | "R224" | "R225" | "R226") {
             exit::LIMIT
         } else if d.code.starts_with('A') {
             exit::EDIT_REJECTED

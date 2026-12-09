@@ -61,6 +61,11 @@ One line per code. `potato explain CODE` gives why, wrong/right examples and fix
 - R219 `json.loads` got text that is not JSON.
 - R220 A spawned thread or a `par_map` call stopped with a fault; it is re-raised at `join` (or at the `par_map` call) with the thread's own JSON diagnostic in the hint.
 - R221 A thread or channel was used wrongly: joined twice, sent on a closed channel, a value that cannot cross threads, or threads on a tier without them.
+- R222 A sandboxed program used a side effect its capability policy does not grant (host files, environment, subprocess, network, Python/FFI, threads).
+- R223 A sandboxed program used up its fuel budget (loop iterations and calls, in the VM and in native code).
+- R224 A sandboxed program's live heap (strings, containers, tensors, virtual files) passed its memory budget.
+- R225 A sandboxed program ran longer than its wall-time budget, slept past its virtual sleep budget, or was cancelled by its host.
+- R226 A sandboxed program printed more than its output budget.
 ## T — types
 
 - T300 A value of one type where another is expected (expected/found).

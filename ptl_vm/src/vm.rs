@@ -61,7 +61,12 @@ pub struct Vm<'p> {
     pending_exit: Option<i32>,
     // An immediately following method write-back whose annotation is preserved.
     checked_writeback: Option<(usize, usize)>,
+    /// Sandbox fuel granted to this VM and not used yet. Every backward or frame-changing
+    /// transfer (loop back-edges, calls, returns into earlier code) uses one unit.
+    fuel_left: u64,
 }
+/// Fuel units the VM asks for at a time (a sandbox checks its budgets at every refill).
+const FUEL_BATCH: u64 = 1024;
 impl<'p> Vm<'p> {
     pub fn new(program: &'p Program) -> Self {
         let n = program.globals.len();
@@ -80,7 +85,19 @@ impl<'p> Vm<'p> {
             fault: None,
             pending_exit: None,
             checked_writeback: None,
+            fuel_left: 0,
         }
+    }
+    /// Take a new fuel grant from the sandbox (or a large one outside a sandbox).
+    #[cold]
+    #[inline(never)]
+    fn refuel(&mut self) -> RtResult<()> {
+        self.fuel_left = if ptl_rt::sandbox::active() {
+            ptl_rt::sandbox::grant(FUEL_BATCH)?
+        } else {
+            1 << 20
+        };
+        Ok(())
     }
     #[inline]
     fn ensure(&mut self, n: usize) {
@@ -432,8 +449,21 @@ impl<'p> Vm<'p> {
         let mut base = self.frames.last().unwrap().base;
         let mut pc = 0usize;
         let mut adaptive = self.execution(proto);
+        let mut previous = usize::MAX;
         loop {
             let site = pc;
+            // Fuel: every transfer to an earlier (or the same) pc, which includes loop
+            // back-edges and entering a function at pc 0. Straight-line code is free.
+            if site <= previous {
+                if self.fuel_left == 0 {
+                    if let Err(e) = self.refuel() {
+                        if let Some(f) = self.frames.last_mut() { f.pc = pc + 1; }
+                        return Err(self.remember(e, None, None));
+                    }
+                }
+                self.fuel_left -= 1;
+            }
+            previous = site;
             if let Some(sampler) = &mut self.sampler {
                 if pc == 0 {
                     for (i, name) in proto.params.iter().enumerate() {
@@ -451,6 +481,8 @@ impl<'p> Vm<'p> {
             match op {
                 Native => {
                     if let Some(mut native) = self.native.take() {
+                        // Native code meters its own fuel: hand back this VM's unused grant.
+                        ptl_rt::sandbox::refund(std::mem::take(&mut self.fuel_left));
                         self.frames.last_mut().unwrap().pc = pc;
                         let args = self.regs[base..base + proto.params.len()].to_vec();
                         let n = self.program.globals.len();
@@ -679,9 +711,13 @@ impl<'p> Vm<'p> {
                 }
                 TextAdd(d, a, b) => {
                     if let (Value::Str(x), Value::Str(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if x.byte_len() + y.byte_len() >= ops::LARGE && ptl_rt::sandbox::active() {
+                            // The checked slow path enforces the sandbox memory budget.
+                        } else {
                         let v = Str::concat(x,y);
                         self.put(base+d as usize, Value::Str(v));
                         continue;
+                        }
                     }
                 }
                 CompareInt(o,d,a,b) => {
@@ -1435,6 +1471,12 @@ impl<'p> Vm<'p> {
             _ => unreachable!("specialized instruction escaped dispatch"),
         }
         Ok(None)
+    }
+}
+impl Drop for Vm<'_> {
+    fn drop(&mut self) {
+        // Granted but unused fuel goes back, so receipts count exactly the steps taken.
+        ptl_rt::sandbox::refund(std::mem::take(&mut self.fuel_left));
     }
 }
 impl Caller for Vm<'_> {

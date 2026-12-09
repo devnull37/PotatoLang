@@ -136,11 +136,12 @@ fn allocated(bytes: usize) {
         if let Some(d) = slot.as_mut().filter(|d| d.paused == 0) { *d.allocations.entry(d.current).or_default() += bytes as u64; }
     }});
 }
+// It also feeds the sandbox live-heap meter (`crate::budget`).
 unsafe impl GlobalAlloc for Allocator {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { let p = unsafe { System.alloc(l) }; if !p.is_null() { allocated(l.size()); } p }
-    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 { let p = unsafe { System.alloc_zeroed(l) }; if !p.is_null() { allocated(l.size()); } p }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) }; }
-    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 { let p = unsafe { System.realloc(p, l, n) }; if !p.is_null() { allocated(n); } p }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { let p = unsafe { System.alloc(l) }; if !p.is_null() { allocated(l.size()); crate::budget::track(l.size() as isize); } p }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 { let p = unsafe { System.alloc_zeroed(l) }; if !p.is_null() { allocated(l.size()); crate::budget::track(l.size() as isize); } p }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) }; crate::budget::track(-(l.size() as isize)); }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 { let q = unsafe { System.realloc(p, l, n) }; if !q.is_null() { allocated(n); crate::budget::track(n as isize - l.size() as isize); } q }
 }
 
 /// Timed root-cause work. Its byte/count event is recorded separately by the

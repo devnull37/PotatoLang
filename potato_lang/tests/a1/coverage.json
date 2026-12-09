@@ -169,6 +169,26 @@
     "stage": "pending",
     "reason": "needs the vm or jit tier (threads); covered by tests/yukon_threads.rs"
   },
+  "R222": {
+    "stage": "pending",
+    "reason": "raised only inside an embedder Sandbox (potatolang::sandbox); covered by tests/sandbox.rs"
+  },
+  "R223": {
+    "stage": "pending",
+    "reason": "raised only inside an embedder Sandbox (potatolang::sandbox); covered by tests/sandbox.rs"
+  },
+  "R224": {
+    "stage": "pending",
+    "reason": "raised only inside an embedder Sandbox (potatolang::sandbox); covered by tests/sandbox.rs"
+  },
+  "R225": {
+    "stage": "pending",
+    "reason": "raised only inside an embedder Sandbox (potatolang::sandbox); covered by tests/sandbox.rs"
+  },
+  "R226": {
+    "stage": "pending",
+    "reason": "raised only inside an embedder Sandbox (potatolang::sandbox); covered by tests/sandbox.rs"
+  },
   "T300": {
     "stage": "types"
   },

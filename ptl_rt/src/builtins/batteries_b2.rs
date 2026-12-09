@@ -40,7 +40,9 @@ pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResu
                 Some(Value::Str(s)) => level_number(s.as_str()).ok_or_else(|| bad(format!("unknown logging level {:?}", s.as_str())))?,
                 _ => return Err(bad("logging.basicConfig level must be an int or level name")),
             };
-            *LOG_LEVEL.get_or_init(|| Mutex::new(30)).lock().map_err(io)? = level;
+            if !crate::sandbox::set_log_level(level) {
+                *LOG_LEVEL.get_or_init(|| Mutex::new(30)).lock().map_err(io)? = level;
+            }
             Value::None
         }
         "logging.debug" | "logging.info" | "logging.warning" | "logging.error" => {
@@ -50,9 +52,17 @@ pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResu
                 "logging.warning" => ("WARNING", 30),
                 _ => ("ERROR", 40),
             };
-            let threshold = *LOG_LEVEL.get_or_init(|| Mutex::new(30)).lock().map_err(io)?;
+            let threshold = match crate::sandbox::log_level() {
+                Some(l) => l,
+                None => *LOG_LEVEL.get_or_init(|| Mutex::new(30)).lock().map_err(io)?,
+            };
             if level >= threshold {
                 let line = format!("{label}:root:{}\n", fmt::str(a.req(0, "message").map_err(r218)?));
+                // A sandbox has no stderr: log lines join the captured (and capped) output.
+                if crate::sandbox::active() {
+                    rt.host.write(&line)?;
+                    return Ok(Value::None);
+                }
                 let mut stderr = std::io::stderr().lock();
                 stderr.write_all(line.as_bytes()).and_then(|_| stderr.flush()).map_err(io)?;
             }
@@ -103,6 +113,12 @@ static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 fn uuid4<H: Host>(rt: &mut Runtime<H>) -> RtResult<String> {
     let mut bytes = [0u8; 16];
+    // A sandbox never reads /dev/urandom: UUIDs come from the seeded generator.
+    if crate::sandbox::active() {
+        for chunk in bytes.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&rt.rng.next_word().map_err(r218)?.to_le_bytes());
+        }
+    } else {
     #[cfg(unix)]
     {
         let _ = rt;
@@ -114,6 +130,7 @@ fn uuid4<H: Host>(rt: &mut Runtime<H>) -> RtResult<String> {
         for chunk in bytes.chunks_exact_mut(4) {
             chunk.copy_from_slice(&rt.rng.next_word().map_err(r218)?.to_le_bytes());
         }
+    }
     }
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
@@ -260,6 +277,10 @@ fn sha1(input: &[u8]) -> [u8; 20] {
     let mut out = [0u8; 20];
     for (i, word) in state.iter().enumerate() { out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes()); }
     out
+}
+
+pub(crate) fn sha256_hex(input: &[u8]) -> String {
+    hex(&sha256(input))
 }
 
 fn sha256(input: &[u8]) -> [u8; 32] {

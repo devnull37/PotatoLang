@@ -68,6 +68,10 @@ pub fn constant(name: &str) -> Option<Value> {
     }
 }
 pub type Keywords = [(String, Value)];
+/// Lower-case hex SHA-256 (the `hashlib.sha256` implementation).
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    batteries_b2::sha256_hex(bytes)
+}
 /// Reentrant access to the owning runtime while the tier evaluates a callback.
 /// This keeps nested I/O and RNG calls on the same host and Philox stream.
 pub trait BuiltinContext {
@@ -172,6 +176,29 @@ impl<H: host::Host> Runtime<H> {
         kwargs: &Keywords,
         caller: &mut dyn Caller,
     ) -> RtResult<CallResult> {
+        if crate::sandbox::active() {
+            // Deny-by-default gate, then a budget check after the builtin did its work.
+            crate::sandbox::check_builtin(name, args)?;
+            let r = self.call_unchecked(name, args, kwargs, caller);
+            crate::sandbox::poll()?;
+            return r;
+        }
+        self.call_unchecked(name, args, kwargs, caller)
+    }
+    fn call_unchecked(
+        &mut self,
+        name: &str,
+        args: &[Value],
+        kwargs: &Keywords,
+        caller: &mut dyn Caller,
+    ) -> RtResult<CallResult> {
+        if name == "tool_call" {
+            let Some(Value::Str(tool)) = args.first() else {
+                return Err(Fault::wrong_type("tool_call needs the tool name (a str) first"));
+            };
+            let tool = tool.as_str().to_string();
+            return self.host.tool_call(&tool, &args[1..], kwargs).map(CallResult::Value);
+        }
         if crate::thread::handles(name) {
             let host = &mut self.host;
             return crate::thread::call(name, args, caller, &mut |t| host.write(t)).map(CallResult::Value);
@@ -617,6 +644,21 @@ impl<H: host::Host> Runtime<H> {
         kwargs: &Keywords,
         caller: &mut dyn Caller,
     ) -> RtResult<Value> {
+        if crate::sandbox::active() {
+            let r = self.method_unchecked(receiver, name, args, kwargs, caller);
+            crate::sandbox::poll()?;
+            return r;
+        }
+        self.method_unchecked(receiver, name, args, kwargs, caller)
+    }
+    fn method_unchecked(
+        &mut self,
+        receiver: &mut Value,
+        name: &str,
+        args: &[Value],
+        kwargs: &Keywords,
+        caller: &mut dyn Caller,
+    ) -> RtResult<Value> {
         if matches!(receiver, Value::Tensor(_)) {
             return tensors::method(self, receiver, name, args, kwargs);
         }
@@ -908,6 +950,9 @@ fn size_int(n: usize) -> RtResult<i64> {
         .map_err(|_| Fault::out_of_range("length exceeds i64"))
 }
 fn items(v: &Value) -> RtResult<Vec<Value>> {
+    if let Value::Range(r) = v {
+        crate::sandbox::reserve(r.len().saturating_mul(std::mem::size_of::<Value>()))?;
+    }
     Ok(v.iter()?.collect())
 }
 fn sequence(v: &Value) -> RtResult<()> {

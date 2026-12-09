@@ -197,6 +197,10 @@ pub struct Jit {
     pub osr: bool,
     /// P10 count only the bounds checks that survive the range proof.
     pub profiling: bool,
+    /// Sandbox metering: every function entry and loop back-edge decrements an inline fuel
+    /// counter on the context and calls the `CallOptions::fuel` refill when it runs out, so no
+    /// native loop can outrun a fuel or wall-time budget. Off by default (no code emitted).
+    pub fuel_checks: bool,
     entry_guards: HashMap<u32, unsafe extern "C" fn(*mut RtCtx, u32, *const u64)>,
     /// Optional persistent cache. The CLI enables the user-cache default.
     pub cache_dir: Option<PathBuf>,
@@ -235,6 +239,7 @@ impl Jit {
             tiered: false,
             osr: false,
             profiling: false,
+            fuel_checks: false,
             entry_guards: HashMap::new(),
             cache_dir: None,
             cache_only: false,
@@ -429,9 +434,10 @@ impl Jit {
         stage!("isa/symbols");
         let cache = self.cache_dir.as_ref().filter(|_| !self.dump).and_then(|dir| {
             let mut guards = self.entry_guards.keys().copied().collect::<Vec<_>>(); guards.sort();
-            let mut key = format!("{}|{:?}|{opt}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+            let mut key = format!("{}|{:?}|{opt}|{}|{}|{:?}|{:?}|{:?}|{:?}|fuel={}",
                 env!("PTL_JIT_BUILD"), isa.triple(),
-                self.tiered, self.osr, self.max_call_depth, guards, uniform_hosts, symbols.names).into_bytes();
+                self.tiered, self.osr, self.max_call_depth, guards, uniform_hosts, symbols.names,
+                self.fuel_checks).into_bytes();
             // Raw settings retain every flag without formatting dozens of
             // separately allocated CPU-feature strings on each tier probe.
             use std::hash::Hash;
@@ -567,6 +573,7 @@ impl Jit {
                     tiered: self.tiered,
                     osr: self.osr,
                     profiling: self.profiling,
+                    fuel_checks: self.fuel_checks,
                     resume: None,
                     resume_dispatch: None,
                     resume_sites: Vec::new(),
@@ -911,6 +918,7 @@ struct Lower<'a, 'b> {
     tiered: bool,
     osr: bool,
     profiling: bool,
+    fuel_checks: bool,
     resume: Option<V>,
     resume_dispatch: Option<ir::Block>,
     resume_sites: Vec<(ir::Block, Vec<usize>)>,
@@ -1021,6 +1029,7 @@ impl<'a, 'b> Lower<'a, 'b> {
             self.check_flag(self.f.line);
         }
         self.tier_tick(false);
+        self.fuel_tick(self.f.line);
         self.block(body);
         // Falling off the end (only reachable for unit functions; otherwise dead code).
         self.release_locals();
@@ -1452,6 +1461,24 @@ impl<'a, 'b> Lower<'a, 'b> {
         }
     }
 
+    /// Sandbox fuel: `ctx.fuel -= 1`, and below zero call the refill (which may raise).
+    fn fuel_tick(&mut self, line: Line) {
+        if !self.fuel_checks { return; }
+        let n = self.b.ins().load(types::I64, MemFlagsData::trusted(), self.ctx, runtime::OFF_FUEL);
+        let n = self.b.ins().iadd_imm_s(n, -1);
+        self.b.ins().store(MemFlagsData::trusted(), n, self.ctx, runtime::OFF_FUEL);
+        let empty = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, n, 0);
+        let refill = self.b.create_block();
+        let next = self.b.create_block();
+        self.b.set_cold_block(refill);
+        self.b.ins().brif(empty, refill, &[], next, &[]);
+        self.b.switch_to_block(refill);
+        self.call_rt(fnptr!(runtime::rt_fuel), &[self.ptr_ty], &[], &[self.ctx]);
+        self.check_flag(line);
+        self.b.ins().jump(next, &[]);
+        self.b.switch_to_block(next);
+    }
+
     fn tier_tick(&mut self, loops: bool) {
         if !self.tiered { return; }
         let tier = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), self.ctx, runtime::OFF_TIER);
@@ -1603,6 +1630,7 @@ impl<'a, 'b> Lower<'a, 'b> {
                 self.b.ins().jump(latch, &[]);
                 self.b.switch_to_block(latch);
                 self.tier_tick(true);
+                self.fuel_tick(line);
                 let resume = self.loop_osr();
                 if rotate {
                     let cv = self.scalar(c);
@@ -1715,6 +1743,7 @@ impl<'a, 'b> Lower<'a, 'b> {
 
         self.b.switch_to_block(latch);
         self.tier_tick(true);
+        self.fuel_tick(line);
         let resume = self.loop_osr();
         self.range_advance(counter, stride, const_step, exit);
         let again = self.range_cond(counter, bound, stride, const_step, const_end);
@@ -2872,11 +2901,15 @@ pub struct CallOptions {
     pub initial_depth: u32,
     /// Optional cold-tier state. It must cover every function and outlive this call.
     pub tier: Option<std::ptr::NonNull<runtime::TierState>>,
+    /// Sandbox fuel refill for code compiled with `Jit::fuel_checks` (`None`: unmetered).
+    pub fuel: Option<runtime::FuelRefill>,
+    /// Out: fuel left over from the last grant when the call returned (refund it).
+    pub fuel_left: i64,
 }
 
 impl Default for CallOptions {
     fn default() -> Self {
-        CallOptions { capture_output: false, output: Vec::new(), user: std::ptr::null_mut(), stack_budget: None, initial_depth: 0, tier: None }
+        CallOptions { capture_output: false, output: Vec::new(), user: std::ptr::null_mut(), stack_budget: None, initial_depth: 0, tier: None, fuel: None, fuel_left: 0 }
     }
 }
 
@@ -2989,8 +3022,13 @@ impl CompiledModule {
         let mut ctx = RtCtx::new(limit, opts.capture_output, opts.user);
         ctx.depth = opts.initial_depth;
         ctx.tier = opts.tier.map_or(std::ptr::null_mut(), |p| p.as_ptr());
+        if let Some(refill) = opts.fuel {
+            ctx.fuel = 0;
+            ctx.fuel_refill = Some(refill);
+        }
         let f: EntryFn = unsafe { std::mem::transmute(self.entries[idx]) };
         unsafe { f(&mut ctx, raw.as_ptr(), out.as_mut_ptr()) };
+        opts.fuel_left = if opts.fuel.is_some() { ctx.fuel.max(0) } else { 0 };
         if let Some(o) = ctx.output.take() {
             opts.output.extend(o);
         }
@@ -3221,6 +3259,7 @@ impl Symbols {
         s.add("runtime::rt_tan".into(), runtime::rt_tan as *const () as usize);
         s.add("runtime::rt_tier_hot".into(), runtime::rt_tier_hot as *const () as usize);
         s.add("runtime::rt_tier_osr".into(), runtime::rt_tier_osr as *const () as usize);
+        s.add("runtime::rt_fuel".into(), runtime::rt_fuel as *const () as usize);
         for (id, h) in tys.m.hosts.iter().enumerate() { s.add(format!("host:{id}"), jit.hosts[&h.name].ptr); }
         for (id, (retain, release)) in tys.handles.iter().enumerate() {
             s.add(format!("retain:{id}"), *retain as usize); s.add(format!("release:{id}"), *release as usize);
