@@ -665,7 +665,8 @@ impl<'a> Check<'a> {
         let mut out = x.clone();
         match sig.shape {
             ShapeRule::Construct => {
-                let default_dtype = match name { "randint" | "arange" => "i64", "tensor" => args.first().map(literal_dtype).unwrap_or("f32"), _ => "f32" };
+                let float_arange = name == "arange" && (0..3).any(|i| matches!(value(i), Some(Value::Plain(Ty::Float))));
+                let default_dtype = match name { "arange" if float_arange => "f32", "randint" | "arange" => "i64", "tensor" => args.first().map(literal_dtype).unwrap_or("f32"), _ => "f32" };
                 out.dtype = Some(self.dtype(kwargs.iter().find(|k| k.name.as_deref() == Some("dtype")).map(|k| &k.value).or_else(|| if !matches!(name, "zeros" | "ones" | "rand" | "randn") { sig.params.iter().position(|p| *p == "dtype").and_then(get) } else { None }), default_dtype));
                 out.dims = match name {
                     "tensor" => get(0).and_then(|e| self.literal_shape(e)),

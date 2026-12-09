@@ -2056,7 +2056,7 @@ max_args = 2
 keywords = ["x", "y"]
 owner = "M3"
 module = "Functions"
-overloads = ["maximum(x: tensor, y: tensor) -> tensor"]
+overloads = ["maximum(x: tensor, y: tensor) -> tensor", "maximum(x: tensor, y: Number) -> tensor", "maximum(x: Number, y: tensor) -> tensor"]
 form = "function"
 
 [[builtin]]
@@ -2070,7 +2070,7 @@ max_args = 2
 keywords = ["x", "y"]
 owner = "M3"
 module = "Functions"
-overloads = ["minimum(x: tensor, y: tensor) -> tensor"]
+overloads = ["minimum(x: tensor, y: tensor) -> tensor", "minimum(x: tensor, y: Number) -> tensor", "minimum(x: Number, y: tensor) -> tensor"]
 form = "function"
 
 [[builtin]]
@@ -2084,7 +2084,7 @@ max_args = 3
 keywords = ["condition", "x", "y"]
 owner = "M3"
 module = "Functions"
-overloads = ["where(condition: tensor[bool], x: tensor, y: tensor) -> tensor"]
+overloads = ["where(condition: tensor[bool] | bool, x: tensor | Number, y: tensor | Number) -> tensor"]
 form = "function"
 
 [[builtin]]
@@ -4493,4 +4493,438 @@ keywords = []
 owner = "SANDBOX"
 module = "Sandbox"
 overloads = ["tool_call(name: str, *args: Any) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "rsplit"
+receiver = "str"
+signature = "str.rsplit(sep: str | None=None, maxsplit: int=-1) -> list[str]"
+purity = "pure"
+doc = "Python str.rsplit semantics"
+min_args = 0
+max_args = 2
+keywords = ["sep", "maxsplit"]
+owner = "Q-B"
+module = "Functions"
+overloads = ["str.rsplit(sep: str | None=None, maxsplit: int=-1) -> list[str]"]
+form = "method"
+
+[[builtin]]
+name = "isnumeric"
+receiver = "str"
+signature = "str.isnumeric() -> bool"
+purity = "pure"
+doc = "Python str.isnumeric semantics"
+min_args = 0
+max_args = 0
+keywords = []
+owner = "Q-B"
+module = "Functions"
+overloads = ["str.isnumeric() -> bool"]
+form = "method"
+
+[[builtin]]
+name = "isdecimal"
+receiver = "str"
+signature = "str.isdecimal() -> bool"
+purity = "pure"
+doc = "Python str.isdecimal semantics"
+min_args = 0
+max_args = 0
+keywords = []
+owner = "Q-B"
+module = "Functions"
+overloads = ["str.isdecimal() -> bool"]
+form = "method"
+
+[[builtin]]
+name = "removeprefix"
+receiver = "str"
+signature = "str.removeprefix(prefix: str) -> str"
+purity = "pure"
+doc = "Python str.removeprefix semantics"
+min_args = 1
+max_args = 1
+keywords = ["prefix"]
+owner = "Q-B"
+module = "Functions"
+overloads = ["str.removeprefix(prefix: str) -> str"]
+form = "method"
+
+[[builtin]]
+name = "removesuffix"
+receiver = "str"
+signature = "str.removesuffix(suffix: str) -> str"
+purity = "pure"
+doc = "Python str.removesuffix semantics"
+min_args = 1
+max_args = 1
+keywords = ["suffix"]
+owner = "Q-B"
+module = "Functions"
+overloads = ["str.removesuffix(suffix: str) -> str"]
+form = "method"
+
+[[builtin]]
+name = "format"
+receiver = "str"
+signature = "str.format(*args: Any, **kwargs: Any) -> str"
+purity = "pure"
+doc = "Python str.format: {}, {0}, {name}, !r/!s and format specs"
+min_args = 0
+max_args = 65535
+keywords = []
+owner = "Q-B"
+module = "Functions"
+overloads = ["str.format(*args: Any, **kwargs: Any) -> str"]
+form = "method"
+
+[[builtin]]
+name = "most_common"
+receiver = "dict"
+signature = "dict.most_common(n: int | None=None) -> list[tuple[K, V]]"
+purity = "pure"
+doc = "collections.Counter.most_common: (key, count) pairs, largest first"
+min_args = 0
+max_args = 1
+keywords = ["n"]
+owner = "Q-B"
+module = "Functions"
+overloads = ["dict.most_common(n: int | None=None) -> list[tuple[K, V]]"]
+form = "method"
+
+[[builtin]]
+name = "csv.loads_dicts"
+receiver = ""
+signature = "csv.loads_dicts(s: str, delimiter: str=\",\") -> list[dict[str, Any]]"
+purity = "pure"
+doc = "Parse CSV text with a header row into dicts of str (csv.DictReader over text)"
+min_args = 1
+max_args = 1
+keywords = ["s", "delimiter"]
+owner = "B1"
+module = "csv"
+overloads = ["csv.loads_dicts(s: str, delimiter: str=\",\") -> list[dict[str, Any]]"]
+form = "function"
+
+[[builtin]]
+name = "collections.Counter"
+receiver = ""
+signature = "collections.Counter(xs: Iterable[T]=None) -> dict[T, int]"
+purity = "pure"
+doc = "Count items: a dict of item -> count (dict.most_common sorts it)"
+min_args = 0
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "collections"
+overloads = ["collections.Counter(xs: Iterable[T]=None) -> dict[T, int]"]
+form = "function"
+
+[[builtin]]
+name = "itertools.chain"
+receiver = ""
+signature = "itertools.chain(*xs: Iterable[T]) -> list[T]"
+purity = "pure"
+doc = "The items of each iterable in turn (a list)"
+min_args = 0
+max_args = 65535
+keywords = []
+owner = "Q-B"
+module = "itertools"
+overloads = ["itertools.chain(*xs: Iterable[T]) -> list[T]"]
+form = "function"
+
+[[builtin]]
+name = "itertools.islice"
+receiver = ""
+signature = "itertools.islice(xs: Iterable[T], start: int | None=None, stop: int | None=None, step: int | None=None) -> list[T]"
+purity = "pure"
+doc = "islice(xs, stop) or islice(xs, start, stop[, step]) (a list)"
+min_args = 2
+max_args = 4
+keywords = ["xs", "start", "stop", "step"]
+owner = "Q-B"
+module = "itertools"
+overloads = ["itertools.islice(xs: Iterable[T], start: int | None=None, stop: int | None=None, step: int | None=None) -> list[T]"]
+form = "function"
+
+[[builtin]]
+name = "itertools.product"
+receiver = ""
+signature = "itertools.product(*xs: Iterable[Any], repeat: int=1) -> list[tuple]"
+purity = "pure"
+doc = "Cartesian product as a list of tuples"
+min_args = 0
+max_args = 65535
+keywords = ["repeat"]
+owner = "Q-B"
+module = "itertools"
+overloads = ["itertools.product(*xs: Iterable[Any], repeat: int=1) -> list[tuple]"]
+form = "function"
+
+[[builtin]]
+name = "itertools.combinations"
+receiver = ""
+signature = "itertools.combinations(xs: Iterable[T], r: int) -> list[tuple[T, ...]]"
+purity = "pure"
+doc = "r-length combinations as a list of tuples"
+min_args = 2
+max_args = 2
+keywords = ["xs", "r"]
+owner = "Q-B"
+module = "itertools"
+overloads = ["itertools.combinations(xs: Iterable[T], r: int) -> list[tuple[T, ...]]"]
+form = "function"
+
+[[builtin]]
+name = "itertools.permutations"
+receiver = ""
+signature = "itertools.permutations(xs: Iterable[T], r: int | None=None) -> list[tuple[T, ...]]"
+purity = "pure"
+doc = "r-length permutations as a list of tuples"
+min_args = 1
+max_args = 2
+keywords = ["xs", "r"]
+owner = "Q-B"
+module = "itertools"
+overloads = ["itertools.permutations(xs: Iterable[T], r: int | None=None) -> list[tuple[T, ...]]"]
+form = "function"
+
+[[builtin]]
+name = "itertools.accumulate"
+receiver = ""
+signature = "itertools.accumulate(xs: Iterable[T], func: fn(Any, Any) -> Any=None, initial: Any=None) -> list[Any]"
+purity = "pure"
+doc = "Running totals (or running func results) as a list"
+min_args = 1
+max_args = 2
+keywords = ["xs", "func", "initial"]
+owner = "Q-B"
+module = "itertools"
+overloads = ["itertools.accumulate(xs: Iterable[T], func: fn(Any, Any) -> Any=None, initial: Any=None) -> list[Any]"]
+form = "function"
+
+[[builtin]]
+name = "itertools.groupby"
+receiver = ""
+signature = "itertools.groupby(xs: Iterable[T], key: fn(T) -> Any=None) -> list[tuple[Any, list[T]]]"
+purity = "pure"
+doc = "Consecutive groups as (key, list of items) pairs"
+min_args = 1
+max_args = 2
+keywords = ["xs", "key"]
+owner = "Q-B"
+module = "itertools"
+overloads = ["itertools.groupby(xs: Iterable[T], key: fn(T) -> Any=None) -> list[tuple[Any, list[T]]]"]
+form = "function"
+
+[[builtin]]
+name = "itertools.zip_longest"
+receiver = ""
+signature = "itertools.zip_longest(*xs: Iterable[Any], fillvalue: Any=None) -> list[tuple]"
+purity = "pure"
+doc = "zip that pads shorter iterables with fillvalue"
+min_args = 0
+max_args = 65535
+keywords = ["fillvalue"]
+owner = "Q-B"
+module = "itertools"
+overloads = ["itertools.zip_longest(*xs: Iterable[Any], fillvalue: Any=None) -> list[tuple]"]
+form = "function"
+
+[[builtin]]
+name = "itertools.pairwise"
+receiver = ""
+signature = "itertools.pairwise(xs: Iterable[T]) -> list[tuple[T, T]]"
+purity = "pure"
+doc = "Overlapping pairs (a, b), (b, c), ..."
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "itertools"
+overloads = ["itertools.pairwise(xs: Iterable[T]) -> list[tuple[T, T]]"]
+form = "function"
+
+[[builtin]]
+name = "itertools.repeat"
+receiver = ""
+signature = "itertools.repeat(x: T, times: int) -> list[T]"
+purity = "pure"
+doc = "x repeated times times (a list)"
+min_args = 2
+max_args = 2
+keywords = ["x", "times"]
+owner = "Q-B"
+module = "itertools"
+overloads = ["itertools.repeat(x: T, times: int) -> list[T]"]
+form = "function"
+
+[[builtin]]
+name = "statistics.mean"
+receiver = ""
+signature = "statistics.mean(xs: Iterable[Number]) -> Any"
+purity = "pure"
+doc = "Arithmetic mean (an int when the mean of ints is exact)"
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "statistics"
+overloads = ["statistics.mean(xs: Iterable[Number]) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "statistics.fmean"
+receiver = ""
+signature = "statistics.fmean(xs: Iterable[Number]) -> float"
+purity = "pure"
+doc = "Arithmetic mean as a float"
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "statistics"
+overloads = ["statistics.fmean(xs: Iterable[Number]) -> float"]
+form = "function"
+
+[[builtin]]
+name = "statistics.median"
+receiver = ""
+signature = "statistics.median(xs: Iterable[Number]) -> Any"
+purity = "pure"
+doc = "Median (the mean of the middle two for even lengths)"
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "statistics"
+overloads = ["statistics.median(xs: Iterable[Number]) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "statistics.median_low"
+receiver = ""
+signature = "statistics.median_low(xs: Iterable[Number]) -> Any"
+purity = "pure"
+doc = "Low median"
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "statistics"
+overloads = ["statistics.median_low(xs: Iterable[Number]) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "statistics.median_high"
+receiver = ""
+signature = "statistics.median_high(xs: Iterable[Number]) -> Any"
+purity = "pure"
+doc = "High median"
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "statistics"
+overloads = ["statistics.median_high(xs: Iterable[Number]) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "statistics.variance"
+receiver = ""
+signature = "statistics.variance(xs: Iterable[Number]) -> Any"
+purity = "pure"
+doc = "Sample variance"
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "statistics"
+overloads = ["statistics.variance(xs: Iterable[Number]) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "statistics.pvariance"
+receiver = ""
+signature = "statistics.pvariance(xs: Iterable[Number]) -> Any"
+purity = "pure"
+doc = "Population variance"
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "statistics"
+overloads = ["statistics.pvariance(xs: Iterable[Number]) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "statistics.stdev"
+receiver = ""
+signature = "statistics.stdev(xs: Iterable[Number]) -> float"
+purity = "pure"
+doc = "Sample standard deviation"
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "statistics"
+overloads = ["statistics.stdev(xs: Iterable[Number]) -> float"]
+form = "function"
+
+[[builtin]]
+name = "statistics.pstdev"
+receiver = ""
+signature = "statistics.pstdev(xs: Iterable[Number]) -> float"
+purity = "pure"
+doc = "Population standard deviation"
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "statistics"
+overloads = ["statistics.pstdev(xs: Iterable[Number]) -> float"]
+form = "function"
+
+[[builtin]]
+name = "statistics.mode"
+receiver = ""
+signature = "statistics.mode(xs: Iterable[T]) -> T"
+purity = "pure"
+doc = "Most common value (first seen wins a tie)"
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "statistics"
+overloads = ["statistics.mode(xs: Iterable[T]) -> T"]
+form = "function"
+
+[[builtin]]
+name = "statistics.multimode"
+receiver = ""
+signature = "statistics.multimode(xs: Iterable[T]) -> list[T]"
+purity = "pure"
+doc = "Every most common value, in first-seen order"
+min_args = 1
+max_args = 1
+keywords = ["xs"]
+owner = "Q-B"
+module = "statistics"
+overloads = ["statistics.multimode(xs: Iterable[T]) -> list[T]"]
+form = "function"
+
+[[builtin]]
+name = "functools.reduce"
+receiver = ""
+signature = "functools.reduce(f: fn(Any, Any) -> Any, xs: Iterable[Any], initial: Any=None) -> Any"
+purity = "pure"
+doc = "Fold xs with f from the left (optional initial value)"
+min_args = 2
+max_args = 3
+keywords = ["f", "xs", "initial"]
+owner = "Q-B"
+module = "functools"
+overloads = ["functools.reduce(f: fn(Any, Any) -> Any, xs: Iterable[Any], initial: Any=None) -> Any"]
 form = "function"

@@ -51,8 +51,8 @@ Manifest: {\"tools\": [
 
 /// MCP revisions this server speaks, newest first.
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const INSTRUCTIONS: &str = "Write one short program per task and call run_code; do loops, joins and filtering in code, and return only what you need as the last expression. Python 3 by default. Files: read_file(p), csv.read(p), json.load(p). Host tools: tools.NAME(...). No real disk, network, env or subprocess (R222); budgets stop runaway code (R223-R226). check_code finds errors without running; sandbox_info lists limits, modules and host tools.";
-const MODULES: [&str; 10] = ["json", "csv", "re", "math", "random", "hashlib", "base64", "uuid", "datetime", "numpy"];
+const INSTRUCTIONS: &str = "Write one short program per task and call run_code; do loops, joins and filtering in code, and return only what you need as the last expression. Python 3 by default. Files: with open(p) as f (modes r, w, a), read_file(p), csv.read(p), json.load(p). Host tools: tools.NAME(...). No real disk, network, env or subprocess (R222); budgets stop runaway code (R223-R226). check_code finds errors without running; sandbox_info lists limits, modules and host tools.";
+const MODULES: [&str; 15] = ["json", "csv", "re", "math", "random", "hashlib", "base64", "uuid", "datetime", "numpy", "collections", "itertools", "statistics", "functools", "string"];
 const MAX_HTTP_BODY: u64 = 1 << 20;
 const MAX_HTTP_TIMEOUT_MS: u64 = 30_000;
 
@@ -458,7 +458,7 @@ impl CodeMode {
             .str("numpy", "np.array/zeros/ones/arange/dot/matmul/sum/mean/... on SIMD tensors with autodiff")
             .raw("mounts", &mounts)
             .raw("tools", &tools)
-            .str("files", "read_file(p), write_file(p, s), csv.read(p), json.load(p) on virtual files")
+            .str("files", "with open(p) as f (r, w, a), read_file(p), write_file(p, s), csv.read(p), json.load(p) on virtual files")
             .str("result", "the last top-level expression (else a global `result`)")
             .finish()
     }

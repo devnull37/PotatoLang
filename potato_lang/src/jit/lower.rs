@@ -1474,7 +1474,7 @@ impl FunctionCx<'_, '_> {
             name
         } else if let a::ExprKind::Attr { obj, name, .. } = &func.kind {
             if let a::ExprKind::Name(module) = &obj.kind {
-                if matches!(module.as_str(), "math" | "json" | "time" | "random" | "csv" | "re" | "os" | "glob" | "sys" | "requests" | "subprocess" | "datetime" | "plot" | "hashlib" | "base64" | "uuid" | "logging" | "shutil" | "tempfile") {
+                if matches!(module.as_str(), "math" | "json" | "time" | "random" | "csv" | "re" | "os" | "glob" | "sys" | "requests" | "subprocess" | "datetime" | "plot" | "hashlib" | "base64" | "uuid" | "logging" | "shutil" | "tempfile" | "collections" | "itertools" | "statistics" | "functools") {
                     format!("{module}.{name}")
                 } else {
                     name.clone()
@@ -1488,7 +1488,7 @@ impl FunctionCx<'_, '_> {
         let short = name.strip_prefix("math.").unwrap_or(&name);
         // Receiver first, then explicit arguments in source order.
         let receiver = if let a::ExprKind::Attr { obj, .. } = &func.kind {
-            if ["math", "random", "json", "time", "csv", "re", "os", "glob", "sys", "requests", "subprocess", "datetime", "plot", "hashlib", "base64", "uuid", "logging", "shutil", "tempfile"]
+            if ["math", "random", "json", "time", "csv", "re", "os", "glob", "sys", "requests", "subprocess", "datetime", "plot", "hashlib", "base64", "uuid", "logging", "shutil", "tempfile", "collections", "itertools", "statistics", "functools"]
                 .iter()
                 .any(|m| self.is_module(obj, m))
                 || (name.contains('.') && self.types.hir.resolution.builtins.contains_key(&func.pos))

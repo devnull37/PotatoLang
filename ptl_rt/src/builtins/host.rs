@@ -12,6 +12,12 @@ pub trait Host {
     fn write_file(&mut self, path: &str, text: &str) -> RtResult<()> {
         std::fs::write(path, text).map_err(io_fault)
     }
+    /// `append_file` / Python `open(path, "a")`: append text, creating the file if needed.
+    fn append_file(&mut self, path: &str, text: &str) -> RtResult<()> {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(io_fault)?;
+        f.write_all(text.as_bytes()).map_err(io_fault)
+    }
     /// Binary data loaders/savers (npy); embedders may override file access.
     fn read_bytes(&mut self, path: &str) -> RtResult<Vec<u8>> {
         std::fs::read(path).map_err(io_fault)

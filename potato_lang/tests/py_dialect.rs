@@ -506,7 +506,8 @@ fn effectful_imports_hit_the_capability_gate() {
     fault("import os.path\nprint(os.path.exists(\"/etc/passwd\"))\n", "R222");
     fault("import shutil\nshutil.rmtree(\"/tmp/x\")\n", "R222");
     fault("import os\nprint(os.environ)\n", "R222");
-    fault("print(open(\"/etc/passwd\").read())\n", "E105");
+    // open() goes through the virtual filesystem: host paths are denied at run time.
+    fault("print(open(\"/etc/passwd\").read())\n", "R222");
 }
 
 #[test]
@@ -705,10 +706,13 @@ fn static_errors_report_python_lines_and_json() {
 fn unsupported_python_gets_a_clear_error() {
     for (src, line) in [
         ("x = 1\nclass A:\n    def f(self):\n        return 1\n", 2),
-        ("with open('f') as fh:\n    pass\n", 1),
-        ("def f():\n    def g():\n        return 1\n    return g()\n", 2),
-        ("import collections\n", 1),
+        ("lock = 1\nwith lock:\n    pass\n", 2),
+        ("with open('f', 'rb') as fh:\n    pass\n", 1),
+        ("if True:\n    def g():\n        return 1\n", 2),
+        ("import socket\n", 1),
         ("x = 0\ndef f():\n    global x\n    x = 1\n", 3),
+        // A nested def that changes an outer list cannot run inside a comprehension.
+        ("def f(xs):\n    out = []\n    def add(x):\n        out.append(x)\n        return x\n    return [add(x) for x in xs]\n", 6),
     ] {
         let r = py(src);
         assert!(!r.ok, "{src}");
@@ -839,4 +843,333 @@ fn shared_compiled_python_runs_concurrently() {
         .collect();
     let ok: usize = handles.into_iter().map(|h| h.join().unwrap()).sum();
     assert_eq!(ok, 60);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Quality phase B: `with open`, value `or`/`and`, nested defs, stdlib modules, NumPy aliases
+
+fn files_sandbox() -> Sandbox {
+    Sandbox::strict_python()
+        .with_read_only_file("notes.txt", b"line one\nline two\nline three\n".to_vec())
+        .with_read_only_file("data/sales.csv", b"region,qty\nnorth,3\nsouth,5\n".to_vec())
+        .with_read_only_file("cfg.json", br#"{"retries": 0, "name": "spud"}"#.to_vec())
+}
+
+#[track_caller]
+fn files_out(src: &str, expected: &str) -> ExecutionReceipt {
+    let r = files_sandbox().eval(src);
+    assert!(r.ok, "program failed: {}\n--- lowered ---\n{}", r.to_json(), lowered(src));
+    assert_eq!(r.stdout, expected, "--- lowered ---\n{}", lowered(src));
+    r
+}
+
+#[test]
+fn with_open_reads_virtual_files() {
+    files_out(
+        r#"import json, csv
+with open("notes.txt") as f:
+    text = f.read()
+with open("notes.txt", "r", encoding="utf-8") as f:
+    first = f.readline()
+    rest = f.readlines()
+with open("notes.txt") as f:
+    for line in f:
+        print(line.rstrip())
+with open("notes.txt") as f:
+    stripped = [l.strip() for l in f]
+with open("cfg.json") as f:
+    cfg = json.load(f)
+with open("data/sales.csv", newline="") as f:
+    rows = list(csv.DictReader(f))
+with open("data/sales.csv") as f:
+    reader = csv.reader(f)
+    header = next(reader)
+    body = [r for r in reader]
+print(len(text), repr(first), rest, stripped)
+print(cfg["name"], rows[1]["qty"], header, body)
+"#,
+        "line one\nline two\nline three\n29 'line one\\n' ['line two\\n', 'line three\\n'] ['line one', 'line two', 'line three']\nspud 5 ['region', 'qty'] [['north', '3'], ['south', '5']]\n",
+    );
+}
+
+#[test]
+fn with_open_writes_and_appends_virtual_files() {
+    let r = files_out(
+        r#"import json
+with open("out/report.txt", "w") as f:
+    f.write("total: 3\n")
+    f.writelines(["a\n", "b\n"])
+    print("done", 2, file=f)
+with open("out/report.txt", "a") as f:
+    f.write("appended\n")
+with open("out/report.txt") as f:
+    print(repr(f.read()))
+with open("out/data.json", "w") as f:
+    json.dump({"k": [1, 2]}, f)
+print(read_file("out/data.json"))
+
+def save(path, items):
+    with open(path, "w") as f:
+        for it in items:
+            if it == "stop":
+                return "stopped"
+            f.write(it + ";")
+    return "all"
+
+print(save("out/a.txt", ["x", "stop", "y"]), read_file("out/a.txt"))
+"#,
+        "'total: 3\\na\\nb\\ndone 2\\nappended\\n'\n{\"k\": [1, 2]}\nstopped x;\n",
+    );
+    assert_eq!(r.virtual_files_written, vec!["out/a.txt".to_string(), "out/data.json".into(), "out/report.txt".into()], "{}", r.to_json());
+}
+
+#[test]
+fn with_open_cannot_escape_the_virtual_filesystem() {
+    // Host paths, read or write, are denied; try/except cannot hide it.
+    let r = fault("with open(\"/etc/passwd\") as f:\n    print(f.read())\n", "R222");
+    assert!(r.capabilities_denied.iter().any(|d| d.starts_with("filesystem:")), "{}", r.to_json());
+    let r = fault("with open(\"/tmp/pwn\", \"w\") as f:\n    f.write(\"owned\")\nprint(\"after\")\n", "R222");
+    assert!(!r.stdout.contains("after"));
+    assert!(!std::path::Path::new("/tmp/pwn").exists());
+    fault("with open(\"../escape.txt\", \"a\") as f:\n    f.write(\"x\")\n", "R222");
+    fault("try:\n    with open(\"/etc/shadow\") as f:\n        x = f.read()\nexcept Exception:\n    print(\"swallowed\")\n", "R222");
+    fault("data = open(\"/etc/hosts\").read()\n", "R222");
+    // Read-only mounts stay read-only for "w" and "a" (denied when the file is opened).
+    for mode in ["w", "a"] {
+        let r = files_sandbox().eval(&format!("with open(\"notes.txt\", \"{mode}\") as f:\n    print(\"opened\")\n    f.write(\"x\")\n"));
+        assert_eq!(code(&r), "R222", "{}", r.to_json());
+        assert!(!r.stdout.contains("opened"), "{}", r.to_json());
+    }
+    // Contents count against the memory budget, reading and writing.
+    let mut big = Sandbox::new(SandboxPolicy::strict_python().with_memory(Some(4 << 20))).with_read_only_file("big.txt", vec![b'a'; 6 << 20]);
+    let r = big.eval("with open(\"big.txt\") as f:\n    s = f.read()\nprint(len(s))\n");
+    assert_eq!(code(&r), "R224", "{}", r.to_json());
+    let r = Sandbox::new(SandboxPolicy::strict_python().with_memory(Some(4 << 20)).with_fuel(Some(100_000_000)))
+        .eval("with open(\"out.txt\", \"w\") as f:\n    for i in range(200000):\n        f.write(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\")\n");
+    assert_eq!(code(&r), "R224", "{}", r.to_json());
+}
+
+#[test]
+fn value_or_and_return_operands_and_short_circuit() {
+    out(
+        r#"calls = []
+def f(x):
+    calls.append(x)
+    return x
+
+rows = [{"name": "ann"}, {"name": ""}, {}]
+names = [r.get("name") or "unknown" for r in rows]
+y = f(0) or f(5)
+z = f(3) or f(7)
+w = f(0) and f(9)
+v = f(2) and f(4)
+cfg = {"retries": 0}
+retries = cfg.get("retries") or 3
+def greet(name=None):
+    return (name or "friend").upper()
+items = []
+first = items and items[0]
+def pick(a, b=None):
+    return a or b or "none"
+print(names, y, z, w, v)
+print(calls, retries + 1, greet(), greet("ann"), first, pick(0), pick(0, 2), pick("a"))
+ok = 1 > 0 or 2 > 3
+x = 0
+if x or items:
+    print("wrong")
+elif not (x and items):
+    print("conditions stay boolean", ok)
+"#,
+        "['ann', 'unknown', 'unknown'] 5 3 0 4\n[0, 5, 3, 0, 2, 4] 4 FRIEND ANN [] none 2 a\nconditions stay boolean True\n",
+    );
+    // A typed condition with `or` keeps the function on the JIT.
+    let r = ok("def small(n: int) -> bool:\n    return n < 10\n\ndef keep(n: int) -> bool:\n    return n % 5 == 0 or small(n)\n\ndef count(n: int) -> int:\n    c = 0\n    for i in range(n):\n        if i % 3 == 0 or keep(i):\n            c += 1\n    return c\n\nprint(count(1000))\n");
+    assert_eq!(r.stdout, "472\n");
+    assert!(r.native_calls >= 1, "{}", r.to_json());
+}
+
+#[test]
+fn nested_defs_capture_outer_values() {
+    out(
+        r#"def process(items, factor):
+    results = []
+    seen = set()
+    def scale(x):
+        return x * factor
+    def add(x):
+        if x in seen:
+            return False
+        seen.add(x)
+        results.append(scale(x))
+        return True
+    added = 0
+    for i in items:
+        if add(i):
+            added += 1
+    add(99)
+    return results, added, sorted(items, key=scale)
+
+def outer(n: int) -> int:
+    def fib(k: int) -> int:
+        if k < 2:
+            return k
+        return fib(k - 1) + fib(k - 2)
+    total = 0
+    for i in range(n):
+        total += fib(i)
+    return total
+
+def word_counts(text):
+    counts = {}
+    def bump(w):
+        counts[w] = counts.get(w, 0) + 1
+    for w in text.split():
+        bump(w)
+    return counts
+
+print(process([3, 1, 3, 2], 10))
+print(outer(10), word_counts("a b a"))
+"#,
+        "([30, 10, 20, 990], 3, [1, 2, 3, 3])\n88 {'a': 2, 'b': 1}\n",
+    );
+}
+
+#[test]
+fn dict_and_set_comprehensions() {
+    out(
+        r#"prices = {"apple": 3, "pear": 5, "fig": 1}
+cheap = {k: v * 2 for k, v in prices.items() if v < 4}
+lengths = {len(k) for k in prices}
+first = {k[0] for k in prices if k != "fig"}
+squares = {n: n * n for n in range(4)}
+print(cheap, sorted(lengths), sorted(first), squares)
+"#,
+        "{'apple': 6, 'fig': 2} [3, 4, 5] ['a', 'p'] {0: 0, 1: 1, 2: 4, 3: 9}\n",
+    );
+}
+
+#[test]
+fn collections_counter_and_defaultdict() {
+    out(
+        r#"from collections import Counter, defaultdict
+import collections
+words = "the cat and the hat and the bat".split()
+c = Counter(words)
+print(c["the"], c["dog"], c.get("cat"), c.most_common(2))
+c["dog"] += 2
+groups = defaultdict(list)
+for w in words:
+    groups[w[0]].append(w)
+counts = collections.defaultdict(int)
+for w in words:
+    counts[w] += 1
+nested = defaultdict(dict)
+nested["a"]["b"] = 1
+print(c["dog"], groups["t"], groups["q"], counts["and"], counts["zzz"], nested, Counter("abca").most_common(1))
+"#,
+        "3 0 1 [('the', 3), ('and', 2)]\n2 ['the', 'the', 'the'] [] 2 0 {'a': {'b': 1}} [('a', 2)]\n",
+    );
+}
+
+#[test]
+fn itertools_statistics_functools_string() {
+    out(
+        r#"import itertools, statistics, functools, string
+from itertools import combinations, permutations
+from functools import reduce
+print(list(itertools.chain([1, 2], [3], (4, 5))), list(itertools.islice(range(10), 3)), list(itertools.islice(range(10), 2, 8, 2)))
+print(list(itertools.product([1, 2], "ab")), list(combinations([1, 2, 3], 2)), list(permutations("abc", 2))[:3])
+print(list(itertools.accumulate([1, 2, 3, 4])), [k for k, g in itertools.groupby("aabbbc")])
+xs = [2, 4, 4, 4, 5, 5, 7, 9]
+print(statistics.mean(xs), statistics.median(xs), statistics.pstdev(xs), round(statistics.stdev([1.0, 2.0, 3.0, 4.0]), 6))
+print(statistics.variance(xs), statistics.pvariance(xs), statistics.mode(xs), statistics.mean([1, 2]), statistics.median([3, 1, 2]))
+print(reduce(lambda a, b: a + b, [1, 2, 3, 4]), functools.reduce(lambda a, b: a * b, [1, 2, 3], 10))
+print(string.ascii_lowercase, string.ascii_uppercase[:3], len(string.ascii_letters), string.digits, len(string.punctuation), repr(string.whitespace))
+"#,
+        "[1, 2, 3, 4, 5] [0, 1, 2] [2, 4, 6]\n[(1, 'a'), (1, 'b'), (2, 'a'), (2, 'b')] [(1, 2), (1, 3), (2, 3)] [('a', 'b'), ('a', 'c'), ('b', 'a')]\n[1, 3, 6, 10] ['a', 'b', 'c']\n5 4.5 2.0 1.290994\n4.571428571428571 4 4 1.5 2\n10 60\nabcdefghijklmnopqrstuvwxyz ABC 52 0123456789 32 ' \\t\\n\\r\\x0b\\x0c'\n",
+    );
+    // Combinatorial results are reserved against the memory budget before they are built.
+    let r = Sandbox::new(SandboxPolicy::strict_python().with_memory(Some(8 << 20))).eval("import itertools\nx = itertools.product(range(100), range(100), range(100), range(100))\nprint(len(x))\n");
+    assert_eq!(code(&r), "R224", "{}", r.to_json());
+    fault("import statistics\nprint(statistics.mean([]))\n", "R212");
+}
+
+#[test]
+fn new_string_methods() {
+    out(
+        r#"print("a,b,c".rsplit(",", 1), "a b  c".rsplit(), "a b c".rsplit(None, 1))
+print("123".isnumeric(), "12a".isnumeric(), "12a".isalnum(), " \t".isspace(), "hello world".title(), "hello".capitalize())
+print("pre_x".removeprefix("pre_"), "x.py".removesuffix(".py"), "keep".removeprefix("zz"), "ab".center(6, "*"))
+print("{} + {} = {}".format(1, 2, 3), "{0}{1}{0}".format("a", "b"), "{name}: {v:.2f}".format(name="pi", v=3.14159))
+print("{:>5}|{!r}|{{x}}".format("ab", "q"))
+"#,
+        "['a,b', 'c'] ['a', 'b', 'c'] ['a b', 'c']\nTrue False True True Hello World Hello\nx x keep **ab**\n1 + 2 = 3 aba pi: 3.14\n   ab|'q'|{x}\n",
+    );
+}
+
+#[test]
+fn numpy_float_ranges_broadcasting_and_reductions() {
+    out(
+        r#"import numpy as np
+x = np.array([-1.0, 2.0, -3.0, 4.0])
+print(np.arange(0.0, 1.0, 0.25), np.arange(5.0), np.arange(3))
+print(np.arange(0.0, 1.0, 0.25) + np.ones(4), np.linspace(0, 1, 5))
+print(np.maximum(x, 0.0), np.minimum(x, 1.0), np.maximum(0.0, x))
+print(np.clip(x, -1.5, 1.5), np.std(x), np.var(x), np.argmax(x), np.argmin(x))
+print(np.eye(2), np.where(x > 0, x, 0.0), np.where(x > 0, 1.0, -1.0))
+a = np.array([1.0, 2.0, 3.0])
+b = np.array([4.0, 5.0, 6.0])
+m = np.array([[1.0, 2.0], [3.0, 4.0]])
+print(float(np.dot(a, b)), np.dot(m, m), np.dot(m, np.array([1.0, 1.0])))
+def relu(v):
+    return np.maximum(v, 0.0)
+print(relu(x).sum(), int(np.argmax(relu(x))))
+"#,
+        "tensor([0.0, 0.25, 0.5, 0.75], f32) tensor([0.0, 1.0, 2.0, 3.0, 4.0], f32) tensor([0, 1, 2], i64)\n\
+tensor([1.0, 1.25, 1.5, 1.75], f32) tensor([0.0, 0.25, 0.5, 0.75, 1.0], f32)\n\
+tensor([0.0, 2.0, 0.0, 4.0], f32) tensor([-1.0, 1.0, -3.0, 1.0], f32) tensor([0.0, 2.0, 0.0, 4.0], f32)\n\
+tensor([-1.0, 1.5, -1.5, 1.5], f32) 2.692582368850708 7.25 3 2\n\
+tensor([[1.0, 0.0], [0.0, 1.0]], f32) tensor([0.0, 2.0, 0.0, 4.0], f32) tensor([-1.0, 1.0, -1.0, 1.0], f32)\n\
+32.0 tensor([[7.0, 10.0], [15.0, 22.0]], f32) tensor([3.0, 7.0], f32)\n\
+6.0 3\n",
+    );
+}
+
+#[test]
+fn compiled_python_runs_the_new_features() {
+    let src = r#"import json, csv, statistics
+from collections import Counter
+import numpy as np
+
+def summarize(rows):
+    totals = {}
+    def add(region, amount):
+        totals[region] = totals.get(region, 0.0) + amount
+    for row in rows:
+        add(row.get("region") or "unknown", float(row["qty"]))
+    return totals
+
+with open("data/sales.csv") as f:
+    rows = list(csv.DictReader(f))
+rows.append({"region": "", "qty": "2"})
+totals = summarize(rows)
+with open("out/summary.json", "w") as f:
+    json.dump(totals, f)
+regions = Counter(r["region"] or "unknown" for r in rows)
+qty = np.array([float(r["qty"]) for r in rows])
+print(read_file("out/summary.json"), regions.most_common(1), statistics.mean([3, 5, 2]), float(np.maximum(qty, 4.0).sum()))
+"#;
+    let mut sb = files_sandbox();
+    let want = sb.eval(src);
+    assert!(want.ok, "{}\n{}", want.to_json(), lowered(src));
+    assert_eq!(want.stdout, "{\"north\": 3.0, \"south\": 5.0, \"unknown\": 2.0} [('north', 1)] 3.3333333333333335 13.0\n");
+    let p = sb.compile(src).unwrap();
+    for _ in 0..2 {
+        assert_eq!(comparable(&sb.eval_compiled(&p)), comparable(&want));
+    }
+    // A compiled `with open` still meets the capability gate on every run.
+    let p = sb.compile("with open(\"/etc/passwd\") as f:\n    print(f.read())\n").unwrap();
+    assert_eq!(code(&sb.eval_compiled(&p)), "R222");
+    let p = sb.compile("with open(\"notes.txt\", \"w\") as f:\n    f.write(\"x\")\n").unwrap();
+    assert_eq!(code(&sb.eval_compiled(&p)), "R222");
 }

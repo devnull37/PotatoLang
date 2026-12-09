@@ -1618,6 +1618,9 @@ impl Host for ObservedHost {
     fn write_file(&mut self, path: &str, text: &str) -> ptl_rt::RtResult<()> {
         self.inner.write_file(path, text)
     }
+    fn append_file(&mut self, path: &str, text: &str) -> ptl_rt::RtResult<()> {
+        self.inner.append_file(path, text)
+    }
     fn read_bytes(&mut self, path: &str) -> ptl_rt::RtResult<Vec<u8>> {
         self.inner.read_bytes(path)
     }

@@ -632,7 +632,7 @@ const SAFE_EFFECTS: &[&str] = &[
     "randint", "load_npy", "save_npy", "load_csv", "load_json", "batches", "dropout", "fails",
     "assert_close", "json.load", "json.dump", "csv.read", "csv.read_dicts", "csv.write",
     "csv.write_dicts", "plot.line", "uuid.uuid4", "logging.basicConfig", "logging.debug",
-    "logging.info", "logging.warning", "logging.error", "chan", "tool_call",
+    "logging.info", "logging.warning", "logging.error", "chan", "tool_call", "append_file",
 ];
 
 fn effect_names() -> &'static HashSet<&'static str> {
@@ -688,7 +688,7 @@ fn classify_slow(name: &str) -> Option<Capability> {
     } else if matches!(name, "os.getenv" | "os.environ" | "os.putenv" | "os.unsetenv") {
         Some(Capability::Env)
     } else if name.starts_with("os.") || name.starts_with("glob.") || name.starts_with("shutil.")
-        || name.starts_with("tempfile.") || name == "append_file"
+        || name.starts_with("tempfile.")
     {
         Some(Capability::Filesystem)
     } else {
@@ -925,6 +925,26 @@ impl Host for SandboxHost {
         String::from_utf8(bytes).map_err(|_| Fault::new("R218", format!("{path} is not UTF-8 text")))
     }
     fn write_file(&mut self, path: &str, text: &str) -> RtResult<()> {
+        self.write_bytes(path, text.as_bytes())
+    }
+    /// Appends follow the same rules as writes: virtual files (read-only ones deny with R222),
+    /// new files only inside the virtual workspace, the real disk only with `filesystem`.
+    fn append_file(&mut self, path: &str, text: &str) -> RtResult<()> {
+        if let Some(old) = self.vfs.get(path) {
+            if self.vfs.is_read_only(path) {
+                return self.vfs.write(path, &[]);
+            }
+            reserve(old.len().saturating_add(text.len()))?;
+            let mut bytes = Vec::with_capacity(old.len() + text.len());
+            bytes.extend_from_slice(old);
+            bytes.extend_from_slice(text.as_bytes());
+            return self.vfs.write(path, &bytes);
+        }
+        if self.real_fs {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(crate::builtins::host::io_fault)?;
+            return f.write_all(text.as_bytes()).map_err(crate::builtins::host::io_fault);
+        }
         self.write_bytes(path, text.as_bytes())
     }
     fn read_bytes(&mut self, path: &str) -> RtResult<Vec<u8>> {

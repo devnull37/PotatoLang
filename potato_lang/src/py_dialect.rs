@@ -125,6 +125,8 @@ enum K {
     Num,
     Str,
     Op,
+    /// Synthesized Yukon text emitted verbatim (never a name, never a bracket to the analyses).
+    Raw,
 }
 
 #[derive(Clone, Debug)]
@@ -136,6 +138,8 @@ struct Tok {
     col: u32,
     end_line: u32,
     end_col: u32,
+    /// Made by a lowering pass (not in the Python source).
+    synth: bool,
 }
 
 impl Tok {
@@ -146,7 +150,7 @@ impl Tok {
         (self.k == K::Name).then_some(self.text.as_str())
     }
     fn adjacent(&self, next: &Tok) -> bool {
-        self.end_line == next.line && self.end_col == next.col
+        !self.synth && !next.synth && self.end_line == next.line && self.end_col == next.col
     }
 }
 
@@ -165,7 +169,7 @@ fn syntax(file: &str, line: u32, col: u32, msg: impl Into<String>) -> Diag {
     Diag::new("E100", msg).at(Span::new(file, line as usize, col as usize, line as usize, col as usize + 1))
 }
 
-fn tokenize(src: &str, file: &str) -> (Vec<LogicalLine>, Vec<Diag>) {
+fn tokenize(src: &str, file: &str) -> (Vec<LogicalLine>, Vec<Diag>, u32) {
     let cs: Vec<char> = src.chars().collect();
     let n = cs.len();
     let (mut i, mut line, mut col) = (0usize, 1u32, 1u32);
@@ -333,7 +337,7 @@ fn tokenize(src: &str, file: &str) -> (Vec<LogicalLine>, Vec<Diag>) {
         }
         match kind {
             Some(k) => {
-                cur.push(Tok { k, text: cs[start..i].iter().collect(), id: next_id, line: sl, col: sc, end_line: line, end_col: col });
+                cur.push(Tok { k, text: cs[start..i].iter().collect(), id: next_id, line: sl, col: sc, end_line: line, end_col: col, synth: false });
                 next_id += 1;
             }
             None => {
@@ -348,7 +352,7 @@ fn tokenize(src: &str, file: &str) -> (Vec<LogicalLine>, Vec<Diag>) {
     if depth > 0 {
         diags.push(syntax(file, line, col, "a bracket is never closed"));
     }
-    (lines, diags)
+    (lines, diags, next_id)
 }
 
 // =============================================================================================
@@ -396,6 +400,24 @@ enum Node {
     Def { name: Tok, params: Toks, ret: Toks, body: Body },
     Try { body: Body, handlers: Vec<Except>, orelse: Option<Body>, finally: Option<Body> },
     Record { name: Tok, fields: Vec<Toks> },
+    /// `with open(...) as f, ...:` (flattened into its block before analysis).
+    With { items: Vec<WithItem>, body: Body },
+}
+
+#[derive(Clone, Debug)]
+struct WithItem {
+    /// The `open` token.
+    at: Tok,
+    path: Toks,
+    mode: FileMode,
+    name: Tok,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileMode {
+    Read,
+    Write,
+    Append,
 }
 
 const COMPOUND: &[&str] = &["if", "while", "for", "def", "try", "class", "with", "async", "match"];
@@ -406,6 +428,8 @@ struct Parser<'a> {
     next_id: usize,
     diags: Vec<Diag>,
     file: &'a str,
+    /// How many `def` bodies enclose the line being parsed.
+    def_depth: usize,
 }
 
 /// Index of the first depth-0 `:` that ends a block header (lambda colons skipped).
@@ -607,12 +631,14 @@ impl<'a> Parser<'a> {
                 }
             }
             "def" => {
-                if indent > 0 {
-                    self.err(&head, "nested functions are not supported", "move the def to the top level (or use a lambda)");
+                if indent > 0 && self.def_depth == 0 {
+                    self.err(&head, "a def inside a block is only supported inside another def", "move the def to the top level");
                     self.suite(&rest, indent, &head);
                     return;
                 }
+                self.def_depth += 1;
                 let body = self.suite(&rest, indent, &head);
+                self.def_depth -= 1;
                 let name = h.first().cloned();
                 let open = h.iter().position(|t| t.is("("));
                 let close = open.and_then(|o| matching(&h, o));
@@ -691,9 +717,18 @@ impl<'a> Parser<'a> {
                 Node::Record { name: name.unwrap(), fields }
             }
             "with" => {
-                self.err(&head, "`with` is not supported", "use read_file(path) / write_file(path, text) instead of open()");
-                self.suite(&rest, indent, &head);
-                return;
+                let body = self.suite(&rest, indent, &head);
+                let mut items = Vec::new();
+                for part in split_top(&h, ",") {
+                    match self.with_item(&part) {
+                        Ok(item) => items.push(item),
+                        Err((t, msg, hint)) => {
+                            self.err(&t, msg, hint);
+                            return;
+                        }
+                    }
+                }
+                Node::With { items, body }
             }
             _ => {
                 self.err(&head, format!("`{word}` is not supported"), "");
@@ -702,6 +737,63 @@ impl<'a> Parser<'a> {
             }
         };
         out.stmts.push(Stmt { id, head, node, memo: Memo::default() });
+    }
+    /// `open(path[, mode], encoding=...) as name`.
+    fn with_item(&self, part: &[Tok]) -> Result<WithItem, (Tok, String, &'static str)> {
+        const HINT: &str = "use `with open(path) as f:` / `open(path, \"w\")` / `open(path, \"a\")`";
+        let first = part.first().cloned().ok_or_else(|| (Tok { k: K::Op, text: String::new(), id: 0, line: 1, col: 1, end_line: 1, end_col: 1, synth: true }, "empty `with` item".to_string(), HINT))?;
+        let unsupported = || (first.clone(), "`with` supports only `open(...) as name`".to_string(), HINT);
+        if !first.is("open") || !part.get(1).is_some_and(|t| t.is("(")) {
+            return Err(unsupported());
+        }
+        let close = matching(part, 1).ok_or_else(unsupported)?;
+        let name = match &part[close + 1..] {
+            [a, n] if a.is("as") && a.k == K::Name && n.k == K::Name => n.clone(),
+            _ => return Err(unsupported()),
+        };
+        let mut path = None;
+        let mut mode = None;
+        let mut positional = 0;
+        for arg in split_top(&part[2..close], ",") {
+            if arg.is_empty() {
+                continue;
+            }
+            if arg.len() >= 2 && arg[0].k == K::Name && arg[1].is("=") {
+                match arg[0].text.as_str() {
+                    "file" => path = Some(arg[2..].to_vec()),
+                    "mode" => mode = Some(arg[2..].to_vec()),
+                    "encoding" | "errors" | "newline" | "buffering" => {}
+                    _ => return Err((arg[0].clone(), format!("open() keyword `{}` is not supported", arg[0].text), HINT)),
+                }
+                continue;
+            }
+            match positional {
+                0 => path = Some(arg.clone()),
+                1 => mode = Some(arg.clone()),
+                _ => return Err((arg[0].clone(), "open() takes a path and a mode here".into(), HINT)),
+            }
+            positional += 1;
+        }
+        let path = path.filter(|p| !p.is_empty()).ok_or_else(|| (first.clone(), "open() needs a path".to_string(), HINT))?;
+        let mode = match mode {
+            None => FileMode::Read,
+            Some(m) => {
+                let lit = (m.len() == 1 && m[0].k == K::Str).then(|| m[0].text.trim_matches(|c| c == '"' || c == '\'').to_string());
+                let Some(lit) = lit else { return Err((m[0].clone(), "the open() mode must be a string literal".into(), HINT)) };
+                if lit.contains('b') {
+                    return Err((m[0].clone(), "binary files are not supported".into(), "open the file in text mode"));
+                }
+                if lit.contains('+') {
+                    return Err((m[0].clone(), "read-write (`+`) files are not supported".into(), "read the file, then write it in a second `with`"));
+                }
+                match lit.chars().find(|c| matches!(c, 'r' | 'w' | 'a' | 'x')) {
+                    None | Some('r') => FileMode::Read,
+                    Some('a') => FileMode::Append,
+                    _ => FileMode::Write,
+                }
+            }
+        };
+        Ok(WithItem { at: first, path, mode, name })
     }
     fn simple(&mut self, toks: Toks, _indent: usize, _inline: bool) -> Vec<Stmt> {
         let head = toks[0].clone();
@@ -985,6 +1077,12 @@ fn compute_facts(s: &Stmt) -> Facts {
             f.reads = names_in(iter);
             f.binds = target_names(target).unwrap_or_default();
         }
+        Node::With { items, .. } => {
+            for it in items {
+                f.reads.extend(names_in(&it.path));
+                f.binds.push(it.name.text.clone());
+            }
+        }
         Node::Def { .. } | Node::Try { .. } | Node::Record { .. } => {}
     }
     f
@@ -1001,7 +1099,7 @@ fn bodies(s: &Stmt) -> Vec<(&Body, Option<String>)> {
             }
             v
         }
-        Node::While { body, .. } | Node::For { body, .. } => vec![(body, None)],
+        Node::While { body, .. } | Node::For { body, .. } | Node::With { body, .. } => vec![(body, None)],
         Node::Try { body, handlers, orelse, finally } => {
             let mut v = vec![(body, None)];
             v.extend(handlers.iter().map(|h| (&h.body, h.name.as_ref().map(|t| t.text.clone()))));
@@ -1198,11 +1296,21 @@ struct Program {
     var_params: HashMap<usize, HashSet<String>>,
     uses_try: bool,
     src_lines: Vec<String>,
+    /// Ids for statements and tokens made by the lowering passes.
+    next_stmt: usize,
+    next_tok: u32,
+    /// `with open(...)` temporaries.
+    files: usize,
+    /// Errors found by the lowering passes.
+    pass_diags: Vec<Diag>,
+    /// Functions annotated `-> bool` (their calls are bool operands for `or`/`and`).
+    bool_fns: HashSet<String>,
 }
 
 const MODULES: &[&str] = &[
     "math", "json", "csv", "re", "random", "time", "hashlib", "base64", "uuid", "datetime", "os", "os.path", "shutil",
     "tempfile", "glob", "subprocess", "requests", "logging", "sys", "numpy", "typing", "dataclasses", "__future__",
+    "collections", "itertools", "statistics", "functools", "string",
 ];
 const MUTATORS: &[&str] = &[
     "append", "extend", "insert", "pop", "remove", "sort", "reverse", "clear", "update", "add", "discard", "setdefault",
@@ -1286,8 +1394,8 @@ fn mutated_roots(body: &Body, out: &mut HashSet<String>) {
 
 impl Program {
     fn parse(src: &str, file: &str) -> Result<Program, Vec<Diag>> {
-        let (lines, mut diags) = tokenize(src, file);
-        let mut p = Parser { lines, pos: 0, next_id: 0, diags: vec![], file };
+        let (lines, mut diags, next_tok) = tokenize(src, file);
+        let mut p = Parser { lines, pos: 0, next_id: 0, diags: vec![], file, def_depth: 0 };
         let body = if p.lines.is_empty() { Body::default() } else { p.block(p.lines[0].indent) };
         diags.extend(p.diags);
         let mut program = Program {
@@ -1301,8 +1409,18 @@ impl Program {
             var_params: HashMap::new(),
             uses_try: false,
             src_lines: src.lines().map(str::to_string).collect(),
+            next_stmt: p.next_id + 1,
+            next_tok,
+            files: 0,
+            pass_diags: Vec::new(),
+            bool_fns: HashSet::new(),
         };
+        program.hoist_nested_defs();
+        diags.append(&mut program.pass_diags);
+        reset_memos(&mut program.body);
         program.imports(&mut diags);
+        program.sugar();
+        reset_memos(&mut program.body);
         if diags.iter().any(Diag::is_error) {
             for d in &mut diags {
                 *d = d.clone().with_source(src);
@@ -1329,7 +1447,7 @@ impl Program {
                     diags.push(
                         Diag::new("E126", format!("module `{m}` is not available"))
                             .at(Span::new(&file, t.line as usize, t.col as usize, t.end_line as usize, t.end_col as usize))
-                            .hint("built-in modules: math json csv re random time hashlib base64 uuid datetime os os.path shutil tempfile glob subprocess requests logging sys numpy"),
+                            .hint("built-in modules: math json csv re random time hashlib base64 uuid datetime os os.path shutil tempfile glob subprocess requests logging sys numpy collections itertools statistics functools string"),
                     );
                 };
                 if w == "import" {
@@ -1676,19 +1794,20 @@ impl Overrides {
                         continue;
                     }
                     let hoisted = key.starts_with("hoist:");
+                    let optional = |t: &str| if t.split('|').any(|p| p.trim() == "None") { t.to_string() } else { format!("{t} | None") };
                     let entry = if exp == "None" {
                         if hoisted {
                             match zero(&found) {
                                 Some(z) => (found.clone(), Some(z.to_string())),
-                                None => (format!("{found} | None"), None),
+                                None => (optional(&found), None),
                             }
                         } else {
-                            (format!("{found} | None"), None)
+                            (optional(&found), None)
                         }
                     } else if exp == "int" && found == "float" {
                         ("float".into(), None)
                     } else if found == "None" {
-                        (format!("{exp} | None"), None)
+                        (optional(&exp), None)
                     } else {
                         continue;
                     };
@@ -1854,6 +1973,7 @@ impl<'a> Emitter<'a> {
             Node::For { target, iter, body } => self.for_loop(s, target, iter, body),
             Node::Def { name, params, ret, body } => self.def(s, name, params, ret, body),
             Node::Try { body, handlers, orelse, finally } => self.try_block(s, body, handlers, orelse.as_ref(), finally.as_ref()),
+            Node::With { body, .. } => self.block(body, false),
             Node::Record { name, fields } => {
                 let mut t = vec![synth("type", false, at), self.tok(name, true)];
                 t.push(synth("(", false, at));
@@ -1876,7 +1996,9 @@ impl<'a> Emitter<'a> {
 
     fn tok(&self, t: &Tok, sp: bool) -> OTok {
         let text = if t.k == K::Str { double_quoted(&t.text).unwrap_or_else(|| t.text.clone()) } else { t.text.clone() };
-        OTok { text, sp, id: Some(t.id), exact: Some((t.line, t.col)), anchor: (t.line, t.col) }
+        let sp = sp && !(t.k == K::Raw && t.text.starts_with(['.', ')', ',', ']', ':']));
+        let exact = (!t.synth).then_some((t.line, t.col));
+        OTok { text, sp, id: Some(t.id), exact, anchor: (t.line, t.col) }
     }
     /// `expr` with no space before its first token.
     fn expr_tight(&mut self, toks: &[Tok], out: &mut Vec<OTok>) {
@@ -2465,7 +2587,24 @@ impl<'a> Emitter<'a> {
                     out.push(synth(if literal && !has_top(&shape, ",") { ",))" } else { "))" }, false, at));
                     Some(close + 1)
                 }
-                Member::Keep | Member::MatMul | Member::Reshape => {
+                Member::Method(m) if call => {
+                    let close = matching(toks, next)?;
+                    let args = split_top(&toks[next + 1..close], ",");
+                    if args.first().is_none_or(|a| a.is_empty()) {
+                        return None;
+                    }
+                    o.text = "(".into();
+                    out.push(o);
+                    self.expr_tight(&args[0], out);
+                    out.push(synth(format!(").{m}("), false, at));
+                    let rest: Vec<Tok> = toks[next + 1 + args[0].len()..close].iter().skip(1).cloned().collect();
+                    if !rest.is_empty() {
+                        self.expr_tight(&rest, out);
+                    }
+                    out.push(synth(")", false, at));
+                    Some(close + 1)
+                }
+                Member::Keep | Member::MatMul | Member::Reshape | Member::Method(_) => {
                     o.text = format!("{module_name}.{member}");
                     out.push(o);
                     Some(next)
@@ -2581,6 +2720,8 @@ enum Member {
     MatMul,
     /// `np.reshape(a, shape)` -> `a.reshape(shape)`.
     Reshape,
+    /// `np.var(a, ...)` -> `(a).var(...)` (the function name is a Yukon keyword).
+    Method(&'static str),
     /// Keep `module.member` (a built-in module function).
     Keep,
 }
@@ -2592,6 +2733,7 @@ fn map_member(module: &str, member: &str) -> Member {
             "array" | "asarray" => Member::Name("tensor".into()),
             "dot" | "matmul" => Member::MatMul,
             "reshape" => Member::Reshape,
+            "var" => Member::Method("var"),
             "pi" => Member::Name("math.pi".into()),
             "e" => Member::Name("math.exp(1.0)".into()),
             "inf" => Member::Name("math.inf".into()),
@@ -2615,6 +2757,19 @@ fn map_member(module: &str, member: &str) -> Member {
             m => Member::Name(format!("math.{m}")),
         },
         "sys" if member == "exit" => Member::Name("exit".into()),
+        "string" => match member {
+            "ascii_lowercase" => Member::Name("\"abcdefghijklmnopqrstuvwxyz\"".into()),
+            "ascii_uppercase" => Member::Name("\"ABCDEFGHIJKLMNOPQRSTUVWXYZ\"".into()),
+            "ascii_letters" => Member::Name("\"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\"".into()),
+            "digits" => Member::Name("\"0123456789\"".into()),
+            "hexdigits" => Member::Name("\"0123456789abcdefABCDEF\"".into()),
+            "octdigits" => Member::Name("\"01234567\"".into()),
+            "punctuation" => Member::Name("\"!\\\"#$%&'()*+,-./:;<=>?@[\\\\]^_`{|}~\"".into()),
+            "whitespace" => Member::Name("\" \\t\\n\\r\\x0b\\x0c\"".into()),
+            "printable" => Member::Name("\"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!\\\"#$%&'()*+,-./:;<=>?@[\\\\]^_`{|}~ \\t\\n\\r\\x0b\\x0c\"".into()),
+            _ => Member::Keep,
+        },
+        "collections" if member == "OrderedDict" => Member::Name("dict".into()),
         "typing" => Member::Name(typing_alias(member).unwrap_or(member).into()),
         "" => Member::Name(member.into()),
         _ => Member::Keep,
@@ -2651,4 +2806,1580 @@ fn exception_codes(classes: &[String]) -> Option<Vec<String>> {
         out.push(format!("={c}"));
     }
     Some(out)
+}
+
+// =============================================================================================
+// lowering passes: nested defs, `with open`, defaultdict/Counter, value `or`/`and`
+//
+// These run once, after parsing and before planning. They rewrite Python token lists into
+// equivalent token lists (synthesized text is `K::Raw`, invisible to the name analyses), so the
+// planner, the checker rounds and the emitter keep working on plain statements.
+
+fn reset_memos(b: &mut Body) {
+    for s in &mut b.stmts {
+        s.memo = Memo::default();
+        match &mut s.node {
+            Node::Def { body, .. } | Node::With { body, .. } | Node::While { body, .. } | Node::For { body, .. } => reset_memos(body),
+            Node::If { arms, otherwise } => {
+                for (_, _, b) in arms {
+                    reset_memos(b);
+                }
+                if let Some((_, b)) = otherwise {
+                    reset_memos(b);
+                }
+            }
+            Node::Try { body, handlers, orelse, finally } => {
+                reset_memos(body);
+                for h in handlers {
+                    reset_memos(&mut h.body);
+                }
+                for b in [orelse, finally].into_iter().flatten() {
+                    reset_memos(b);
+                }
+            }
+            Node::Simple(_) | Node::Record { .. } => {}
+        }
+    }
+}
+
+/// Where a token list sits in its statement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Stmt,
+    Cond,
+    Iter,
+}
+
+/// Visit every token list of a body (nested blocks too, not nested defs).
+fn each_toks(b: &mut Body, f: &mut dyn FnMut(&mut Toks, Slot)) {
+    for s in &mut b.stmts {
+        match &mut s.node {
+            Node::Simple(t) => f(t, Slot::Stmt),
+            Node::If { arms, otherwise } => {
+                for (_, c, body) in arms {
+                    f(c, Slot::Cond);
+                    each_toks(body, f);
+                }
+                if let Some((_, body)) = otherwise {
+                    each_toks(body, f);
+                }
+            }
+            Node::While { cond, body } => {
+                f(cond, Slot::Cond);
+                each_toks(body, f);
+            }
+            Node::For { iter, body, .. } => {
+                f(iter, Slot::Iter);
+                each_toks(body, f);
+            }
+            Node::Try { body, handlers, orelse, finally } => {
+                each_toks(body, f);
+                for h in handlers {
+                    each_toks(&mut h.body, f);
+                }
+                for b in [orelse, finally].into_iter().flatten() {
+                    each_toks(b, f);
+                }
+            }
+            Node::With { items, body } => {
+                for it in items {
+                    f(&mut it.path, Slot::Stmt);
+                }
+                each_toks(body, f);
+            }
+            Node::Def { .. } | Node::Record { .. } => {}
+        }
+    }
+}
+
+fn is_kw(t: &Tok, w: &str) -> bool {
+    t.k == K::Name && t.text == w
+}
+fn opens(t: &Tok) -> bool {
+    t.k == K::Op && matches!(t.text.as_str(), "(" | "[" | "{")
+}
+fn closes(t: &Tok) -> bool {
+    t.k == K::Op && matches!(t.text.as_str(), ")" | "]" | "}")
+}
+
+/// Depth-0 positions of the keyword `w`, up to a depth-0 `lambda` (its body belongs to it).
+fn top_kw(toks: &[Tok], w: &str) -> Vec<usize> {
+    let mut depth = 0i32;
+    let mut out = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        if opens(t) {
+            depth += 1;
+        } else if closes(t) {
+            depth -= 1;
+        } else if depth == 0 && i > 0 && is_kw(t, "lambda") {
+            break;
+        } else if depth == 0 && is_kw(t, w) {
+            out.push(i);
+        }
+    }
+    out
+}
+
+/// Depth-0 positions of the operator `op`, skipping a lambda's parameter list.
+fn top_op(toks: &[Tok], op: &str) -> Vec<usize> {
+    let mut depth = 0i32;
+    let mut params = false;
+    let mut out = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        if opens(t) {
+            depth += 1;
+        } else if closes(t) {
+            depth -= 1;
+        } else if depth == 0 && is_kw(t, "lambda") {
+            params = true;
+        } else if depth == 0 && params && t.k == K::Op && t.text == ":" {
+            params = false;
+        } else if depth == 0 && !params && t.k == K::Op && t.text == op {
+            out.push(i);
+        }
+    }
+    out
+}
+
+/// Pieces of `toks` between the positions `at` (the separators themselves are dropped).
+fn cut<'t>(toks: &'t [Tok], at: &[usize]) -> Vec<&'t [Tok]> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for &i in at {
+        out.push(&toks[start..i]);
+        start = i + 1;
+    }
+    out.push(&toks[start..]);
+    out
+}
+
+fn strip_parens(t: &[Tok]) -> &[Tok] {
+    if t.len() >= 2 && t[0].is("(") && matching(t, 0) == Some(t.len() - 1) {
+        strip_parens(&t[1..t.len() - 1])
+    } else {
+        t
+    }
+}
+
+/// An operand that is a bool by its shape (a comparison, `not x`, `isinstance(...)`, ...).
+fn bool_shaped(t: &[Tok], bool_fns: &HashSet<String>) -> bool {
+    let t = strip_parens(t);
+    let Some(first) = t.first() else { return false };
+    if t.len() == 1 && (is_kw(first, "True") || is_kw(first, "False")) || is_kw(first, "not") {
+        return true;
+    }
+    let ors = top_kw(t, "or");
+    if !ors.is_empty() {
+        return cut(t, &ors).iter().all(|p| bool_shaped(p, bool_fns));
+    }
+    let ands = top_kw(t, "and");
+    if !ands.is_empty() {
+        return cut(t, &ands).iter().all(|p| bool_shaped(p, bool_fns));
+    }
+    let mut depth = 0i32;
+    for u in t {
+        if opens(u) {
+            depth += 1;
+        } else if closes(u) {
+            depth -= 1;
+        } else if depth == 0 && (u.k == K::Op && matches!(u.text.as_str(), "==" | "!=" | "<" | ">" | "<=" | ">=") || is_kw(u, "in") || is_kw(u, "is")) {
+            return true;
+        }
+    }
+    if t.last().is_some_and(|u| u.is(")")) {
+        if let Some(open) = (0..t.len()).find(|&k| t[k].is("(") && matching(t, k) == Some(t.len() - 1)) {
+            if open >= 1 && t[open - 1].k == K::Name {
+                let f = t[open - 1].text.as_str();
+                let method = open >= 2 && t[open - 2].is(".");
+                if !method && open == 1 && (matches!(f, "isinstance" | "any" | "all" | "bool" | "callable" | "hasattr") || bool_fns.contains(f)) {
+                    return true;
+                }
+                if method && (f.starts_with("is") || matches!(f, "startswith" | "endswith" | "exists" | "isfile" | "isdir")) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn has_top_for(t: &[Tok]) -> bool {
+    !top_kw(t, "for").is_empty()
+}
+
+impl Program {
+    fn stmt_id(&mut self) -> usize {
+        self.next_stmt += 1;
+        self.next_stmt
+    }
+    fn synth(&mut self, k: K, text: &str, at: &Tok) -> Tok {
+        self.next_tok += 1;
+        Tok { k, text: text.to_string(), id: self.next_tok, line: at.line, col: at.col, end_line: at.line, end_col: at.col, synth: true }
+    }
+    fn raw(&mut self, text: &str, at: &Tok) -> Tok {
+        self.synth(K::Raw, text, at)
+    }
+    fn simple_stmt(&mut self, toks: Toks) -> Stmt {
+        let id = self.stmt_id();
+        Stmt { id, head: toks[0].clone(), node: Node::Simple(toks), memo: Memo::default() }
+    }
+
+    /// All sugar passes, in order.
+    fn sugar(&mut self) {
+        for s in &self.body.stmts {
+            if let Node::Def { name, ret, .. } = &s.node {
+                if ret.len() == 1 && ret[0].is("bool") {
+                    self.bool_fns.insert(name.text.clone());
+                }
+            }
+        }
+        let mut body = std::mem::take(&mut self.body);
+        self.lower_withs(&mut body);
+        // Each scope (module level, each def) gets its own defaultdict/Counter tracking.
+        self.dict_scope(&mut body);
+        for s in &mut body.stmts {
+            if let Node::Def { body, .. } = &mut s.node {
+                self.dict_scope(body);
+            }
+        }
+        let f = |this: &mut Program, b: &mut Body| {
+            each_toks(b, &mut |t, slot| {
+                this.open_reads(t);
+                let cond = slot == Slot::Cond;
+                *t = if slot == Slot::Stmt { this.bool_stmt(t) } else { this.xform(t, cond) };
+            });
+        };
+        f(self, &mut body);
+        for s in &mut body.stmts {
+            if let Node::Def { body, params, .. } = &mut s.node {
+                f(self, body);
+                // Default values of parameters are values too.
+                let x = self.args_x(params);
+                *params = x;
+            }
+        }
+        self.body = body;
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // nested defs
+
+    /// Lift every `def` nested in a `def` to the top level. Outer names the nested function
+    /// reads become leading parameters, and every call passes them (Python reads a closure's
+    /// variables at call time, which is what passing them at the call does).
+    fn hoist_nested_defs(&mut self) {
+        let stmts = std::mem::take(&mut self.body.stmts);
+        let mut out = Vec::with_capacity(stmts.len());
+        for mut s in stmts {
+            if let Node::Def { name, .. } = &s.node {
+                let prefix = name.text.clone();
+                let mut hoisted = Vec::new();
+                self.hoist_from(&mut s, &prefix, &mut hoisted);
+                out.extend(hoisted);
+            }
+            out.push(s);
+        }
+        self.body.stmts = out;
+    }
+
+    fn hoist_from(&mut self, outer: &mut Stmt, prefix: &str, out: &mut Vec<Stmt>) {
+        let Node::Def { params, body, .. } = &mut outer.node else { return };
+        let mut nested = Vec::new();
+        extract_defs(body, &mut nested);
+        if nested.is_empty() {
+            return;
+        }
+        let mut visible: HashSet<String> = param_names(params).into_iter().collect();
+        visible.extend(scope_binds(body));
+        let names: HashSet<String> = nested.iter().filter_map(def_name).collect();
+        struct Info {
+            old: String,
+            new: String,
+            params: Vec<String>,
+            locals: HashSet<String>,
+            reads: HashSet<String>,
+            caps: std::collections::BTreeSet<String>,
+            /// Captured lists/dicts the function changes: returned with its result and written
+            /// back at each call (ptl passes containers by value).
+            muts: std::collections::BTreeSet<String>,
+        }
+        let mut infos: Vec<Info> = nested
+            .iter()
+            .map(|d| {
+                let Node::Def { name, params, body, .. } = &d.node else { unreachable!() };
+                let ps = param_names(params);
+                let mut locals: HashSet<String> = ps.iter().cloned().collect();
+                locals.extend(scope_binds(body));
+                let reads = deep_reads(body);
+                let caps: std::collections::BTreeSet<String> = reads.iter().filter(|n| !locals.contains(*n) && visible.contains(*n) && !names.contains(*n)).cloned().collect();
+                let changed = deep_mutated(body);
+                let muts = caps.iter().filter(|c| changed.contains(*c)).cloned().collect();
+                Info { old: name.text.clone(), new: format!("{prefix}__{}", name.text), params: ps, locals, reads, caps, muts }
+            })
+            .collect();
+        // A nested def that calls a sibling forwards the sibling's captures.
+        loop {
+            let mut changed = false;
+            for i in 0..infos.len() {
+                for j in 0..infos.len() {
+                    if i != j && infos[i].reads.contains(&infos[j].old) && !infos[i].locals.contains(&infos[j].old) {
+                        let add: Vec<String> = infos[j].caps.iter().filter(|c| !infos[i].locals.contains(*c) && !infos[i].caps.contains(*c)).cloned().collect();
+                        if !add.is_empty() {
+                            changed = true;
+                            infos[i].caps.extend(add);
+                        }
+                        let add: Vec<String> = infos[j].muts.iter().filter(|c| infos[i].caps.contains(*c) && !infos[i].muts.contains(*c)).cloned().collect();
+                        if !add.is_empty() {
+                            changed = true;
+                            infos[i].muts.extend(add);
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let renames: HashMap<String, Hoisted> = infos
+            .iter()
+            .map(|i| (i.old.clone(), Hoisted { new: i.new.clone(), caps: i.caps.iter().cloned().collect(), params: i.params.clone(), muts: i.muts.iter().cloned().collect() }))
+            .collect();
+        self.writeback_calls(body, &renames, &HashSet::new());
+        self.rename_calls(body, &renames, &HashSet::new());
+        for (mut d, info) in nested.into_iter().zip(&infos) {
+            let at = d.head.clone();
+            if let Node::Def { name, params, body, .. } = &mut d.node {
+                self.writeback_calls(body, &renames, &info.locals);
+                self.rename_calls(body, &renames, &info.locals);
+                if !info.muts.is_empty() {
+                    let muts: Vec<String> = info.muts.iter().cloned().collect();
+                    self.return_muts(body, &muts);
+                    if !always_returns(body) {
+                        let r = self.synth(K::Name, "return", &at);
+                        let s = self.simple_stmt(vec![r]);
+                        let mut tail = Body { stmts: vec![s] };
+                        self.return_muts(&mut tail, &muts);
+                        body.stmts.extend(tail.stmts);
+                    }
+                }
+                name.text = info.new.clone();
+                let mut ps = Vec::new();
+                for (k, c) in info.caps.iter().enumerate() {
+                    if k > 0 {
+                        ps.push(self.synth(K::Op, ",", &at));
+                    }
+                    ps.push(self.synth(K::Name, c, &at));
+                }
+                if !info.caps.is_empty() && !params.is_empty() {
+                    ps.push(self.synth(K::Op, ",", &at));
+                }
+                ps.append(params);
+                *params = ps;
+            }
+            let new = info.new.clone();
+            self.hoist_from(&mut d, &new, out);
+            out.push(d);
+        }
+    }
+
+    /// The renamed call `new(cap1, cap2, args...)` for the call tokens `name ( args )`.
+    fn hoisted_call(&mut self, h: &Hoisted, call: &[Tok]) -> Toks {
+        let at = call[0].clone();
+        let mut n = at.clone();
+        n.text = h.new.clone();
+        let mut out = vec![n, call[1].clone()];
+        let empty = call.len() == 3;
+        for (k, c) in h.caps.iter().enumerate() {
+            if k > 0 {
+                out.push(self.synth(K::Op, ",", &at));
+            }
+            out.push(self.synth(K::Name, c, &at));
+        }
+        if !h.caps.is_empty() && !empty {
+            out.push(self.synth(K::Op, ",", &at));
+        }
+        out.extend(call[2..].iter().cloned());
+        out
+    }
+
+    /// Calls of a nested def that changes captured containers run before their statement:
+    /// `tmp = f(x)` unpacks its `(result, changed...)` tuple, writes the containers back, and
+    /// the statement uses `tmp[0]` (simple statements, `if` conditions and `for` iterables, when
+    /// the call is not under a lambda, comprehension, `or`/`and` or conditional expression).
+    fn writeback_calls(&mut self, body: &mut Body, renames: &HashMap<String, Hoisted>, shadowed: &HashSet<String>) {
+        if !renames.values().any(|h| !h.muts.is_empty()) {
+            return;
+        }
+        let stmts = std::mem::take(&mut body.stmts);
+        for mut s in stmts {
+            let mut pre = Vec::new();
+            match &mut s.node {
+                Node::Simple(t) => self.pre_eval(t, renames, shadowed, &mut pre),
+                Node::For { iter, body: b, .. } => {
+                    self.pre_eval(iter, renames, shadowed, &mut pre);
+                    self.writeback_calls(b, renames, shadowed);
+                }
+                Node::If { arms, otherwise } => {
+                    self.pre_eval(&mut arms[0].1, renames, shadowed, &mut pre);
+                    for (_, _, b) in arms {
+                        self.writeback_calls(b, renames, shadowed);
+                    }
+                    if let Some((_, b)) = otherwise {
+                        self.writeback_calls(b, renames, shadowed);
+                    }
+                }
+                Node::While { body, .. } | Node::With { body, .. } => self.writeback_calls(body, renames, shadowed),
+                Node::Try { body, handlers, orelse, finally } => {
+                    self.writeback_calls(body, renames, shadowed);
+                    for h in handlers {
+                        self.writeback_calls(&mut h.body, renames, shadowed);
+                    }
+                    for b in [orelse, finally].into_iter().flatten() {
+                        self.writeback_calls(b, renames, shadowed);
+                    }
+                }
+                Node::Def { .. } | Node::Record { .. } => {}
+            }
+            body.stmts.extend(pre);
+            // A call that was the whole statement leaves only `tmp[0]`: drop it.
+            if let Node::Simple(t) = &s.node {
+                if t.len() == 2 && t[0].synth && t[1].k == K::Raw && t[1].text == "[0]" {
+                    continue;
+                }
+            }
+            body.stmts.push(s);
+        }
+    }
+
+    fn pre_eval(&mut self, t: &mut Toks, renames: &HashMap<String, Hoisted>, shadowed: &HashSet<String>, pre: &mut Vec<Stmt>) {
+        let mut i = 0;
+        while i < t.len() {
+            let f = &t[i];
+            let h = renames.get(&f.text).filter(|h| f.k == K::Name && !h.muts.is_empty() && !shadowed.contains(&f.text) && !(i > 0 && t[i - 1].is(".")));
+            let (Some(h), true) = (h, t.get(i + 1).is_some_and(|u| u.is("("))) else {
+                i += 1;
+                continue;
+            };
+            let Some(close) = matching(t, i + 1) else { return };
+            // Only calls that always run, once, before the rest of the statement: not under a
+            // lambda, comprehension or conditional expression, nor right of `or`/`and`.
+            let guarded = t.iter().any(|u| u.k == K::Name && matches!(u.text.as_str(), "lambda" | "for" | "if" | "else"))
+                || t[..i].iter().any(|u| u.k == K::Name && matches!(u.text.as_str(), "or" | "and"));
+            let nested = t[i + 2..close].iter().any(|u| u.k == K::Name && renames.get(&u.text).is_some_and(|h| !h.muts.is_empty()));
+            if guarded || nested {
+                // rename_calls reports it.
+                i = close + 1;
+                continue;
+            }
+            let at = t[i].clone();
+            self.files += 1;
+            let tmp = self.synth(K::Name, &format!("__py_r{}", self.files), &at);
+            let eq = self.synth(K::Op, "=", &at);
+            let call = self.hoisted_call(h, &t[i..=close]);
+            let mut first = vec![tmp.clone(), eq];
+            first.extend(call);
+            pre.push(self.simple_stmt(first));
+            for (k, m) in h.muts.iter().enumerate() {
+                let mt = self.synth(K::Name, m, &at);
+                let eq = self.synth(K::Op, "=", &at);
+                let ix = self.raw(&format!("[{}]", k + 1), &at);
+                pre.push(self.simple_stmt(vec![mt, eq, tmp.clone(), ix]));
+            }
+            let zero = self.raw("[0]", &at);
+            t.splice(i..=close, [tmp, zero]);
+            i += 2;
+        }
+    }
+
+    /// `return x` -> `return (x, changed1, changed2)` in a nested def that changes containers.
+    fn return_muts(&mut self, body: &mut Body, muts: &[String]) {
+        each_toks(body, &mut |t, slot| {
+            if slot != Slot::Stmt || !t[0].is("return") {
+                return;
+            }
+            let at = t[0].clone();
+            let mut out = vec![at.clone(), self.raw("(", &at)];
+            if t.len() > 1 {
+                out.extend(t[1..].iter().cloned());
+            } else {
+                out.push(self.raw("None", &at));
+            }
+            for m in muts {
+                out.push(self.raw(",", &at));
+                out.push(self.synth(K::Name, m, &at));
+            }
+            out.push(self.raw(")", &at));
+            *t = out;
+        });
+    }
+
+    /// `helper(a)` -> `outer__helper(cap1, cap2, a)`; a bare `helper` becomes a lambda.
+    fn rename_calls(&mut self, body: &mut Body, renames: &HashMap<String, Hoisted>, shadowed: &HashSet<String>) {
+        each_toks(body, &mut |toks, _| {
+            if !toks.iter().any(|t| t.k == K::Name && renames.contains_key(&t.text) && !shadowed.contains(&t.text)) {
+                return;
+            }
+            let old = std::mem::take(toks);
+            let mut i = 0;
+            while i < old.len() {
+                let t = &old[i];
+                let hit = t.k == K::Name && !shadowed.contains(&t.text) && !(i > 0 && old[i - 1].is(".")) && !is_kwarg(&old, i);
+                let Some(Hoisted { new, caps, params, muts }) = renames.get(&t.text).filter(|_| hit) else {
+                    toks.push(t.clone());
+                    i += 1;
+                    continue;
+                };
+                if !muts.is_empty() {
+                    self.pass_diags.push(
+                        Diag::new("E126", format!("`{}` changes {} of the enclosing function, so it cannot be called under a lambda, comprehension, `or`/`and`, a conditional expression, an `elif` or a `while` condition", t.text, muts.join(", ")))
+                            .at(Span::new(&self.file, t.line as usize, t.col as usize, t.end_line as usize, t.end_col as usize))
+                            .hint("ptl passes lists and dicts by value; call it in a statement (`ok = f(x)`) and use the result"),
+                    );
+                }
+                let mut n = t.clone();
+                n.text = new.clone();
+                if old.get(i + 1).is_some_and(|u| u.is("(")) {
+                    toks.push(n);
+                    toks.push(old[i + 1].clone());
+                    let empty = old.get(i + 2).is_some_and(|u| u.is(")"));
+                    for (k, c) in caps.iter().enumerate() {
+                        if k > 0 {
+                            toks.push(self.synth(K::Op, ",", t));
+                        }
+                        toks.push(self.synth(K::Name, c, t));
+                    }
+                    if !caps.is_empty() && !empty {
+                        toks.push(self.synth(K::Op, ",", t));
+                    }
+                    i += 2;
+                } else {
+                    let ps = params.join(", ");
+                    toks.push(self.raw(&format!("(lambda {ps}:"), t));
+                    toks.push(n);
+                    toks.push(self.synth(K::Op, "(", t));
+                    for (k, c) in caps.iter().enumerate() {
+                        if k > 0 {
+                            toks.push(self.synth(K::Op, ",", t));
+                        }
+                        toks.push(self.synth(K::Name, c, t));
+                    }
+                    if !params.is_empty() {
+                        let sep = if caps.is_empty() { "" } else { ", " };
+                        toks.push(self.raw(&format!("{sep}{ps}"), t));
+                    }
+                    toks.push(self.synth(K::Op, ")", t));
+                    toks.push(self.raw(")", t));
+                    i += 1;
+                }
+            }
+        });
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // with open(...)
+
+    fn lower_withs(&mut self, b: &mut Body) {
+        for s in &mut b.stmts {
+            match &mut s.node {
+                Node::Def { body, .. } | Node::While { body, .. } | Node::For { body, .. } | Node::With { body, .. } => self.lower_withs(body),
+                Node::If { arms, otherwise } => {
+                    for (_, _, body) in arms {
+                        self.lower_withs(body);
+                    }
+                    if let Some((_, body)) = otherwise {
+                        self.lower_withs(body);
+                    }
+                }
+                Node::Try { body, handlers, orelse, finally } => {
+                    self.lower_withs(body);
+                    for h in handlers {
+                        self.lower_withs(&mut h.body);
+                    }
+                    for b in [orelse, finally].into_iter().flatten() {
+                        self.lower_withs(b);
+                    }
+                }
+                Node::Simple(_) | Node::Record { .. } => {}
+            }
+        }
+        if !b.stmts.iter().any(|s| matches!(s.node, Node::With { .. })) {
+            return;
+        }
+        let stmts = std::mem::take(&mut b.stmts);
+        for s in stmts {
+            if !matches!(s.node, Node::With { .. }) {
+                b.stmts.push(s);
+                continue;
+            }
+            let Node::With { items, body } = s.node else { unreachable!() };
+            let mut inner = body;
+            let mut post = Vec::new();
+            for it in &items {
+                let at = it.at.clone();
+                let n = self.synth(K::Name, &it.name.text, &it.name);
+                let eq = self.synth(K::Op, "=", &at);
+                match it.mode {
+                    FileMode::Read => {
+                        // The lines, last first: readline() is a pop().
+                        let mut t = vec![n.clone(), eq, self.raw("read_file(", &at)];
+                        t.extend(it.path.iter().cloned());
+                        t.push(self.raw(").splitlines(True)", &at));
+                        let s1 = self.simple_stmt(t);
+                        let r = self.raw(".reverse()", &at);
+                        let s2 = self.simple_stmt(vec![n.clone(), r]);
+                        b.stmts.push(s1);
+                        b.stmts.push(s2);
+                    }
+                    FileMode::Write | FileMode::Append => {
+                        self.files += 1;
+                        let path = format!("__py_path{}", self.files);
+                        let p = self.synth(K::Name, &path, &at);
+                        let eq2 = self.synth(K::Op, "=", &at);
+                        let mut t = vec![p.clone(), eq2];
+                        t.extend(it.path.iter().cloned());
+                        let s1 = self.simple_stmt(t);
+                        let f = if it.mode == FileMode::Write { "write_file" } else { "append_file" };
+                        // Opening truncates (or creates) the file now: a denied path fails here (R222).
+                        let open = vec![self.raw(&format!("{f}("), &at), p.clone(), self.raw(", \"\")", &at)];
+                        let s2 = self.simple_stmt(open);
+                        let lb = self.synth(K::Op, "[", &at);
+                        let rb = self.synth(K::Op, "]", &at);
+                        let s3 = self.simple_stmt(vec![n.clone(), eq, lb, rb]);
+                        b.stmts.extend([s1, s2, s3]);
+                        post.push((f, p, n.clone(), at.clone()));
+                    }
+                }
+                self.file_rewrites(&mut inner, &it.name.text, it.mode);
+            }
+            // Leaving the block writes the buffered text: at its end and before a return (or a
+            // break/continue that leaves it).
+            let flush = |this: &mut Program| -> Vec<Stmt> {
+                post.iter()
+                    .rev()
+                    .map(|(f, p, n, at)| {
+                        let t = vec![this.raw(&format!("{f}("), at), p.clone(), this.raw(", \"\".join(", at), n.clone(), this.raw("))", at)];
+                        this.simple_stmt(t)
+                    })
+                    .collect()
+            };
+            if !post.is_empty() {
+                self.flush_exits(&mut inner, 0, &flush);
+            }
+            b.stmts.extend(inner.stmts);
+            let tail = flush(self);
+            b.stmts.extend(tail);
+        }
+    }
+
+    fn flush_exits(&mut self, b: &mut Body, loops: usize, flush: &dyn Fn(&mut Program) -> Vec<Stmt>) {
+        let stmts = std::mem::take(&mut b.stmts);
+        for mut s in stmts {
+            match &mut s.node {
+                Node::Simple(t) => {
+                    let w = t[0].name().unwrap_or("");
+                    if w == "return" || loops == 0 && (w == "break" || w == "continue") {
+                        let f = flush(self);
+                        b.stmts.extend(f);
+                    }
+                }
+                Node::While { body, .. } | Node::For { body, .. } => self.flush_exits(body, loops + 1, flush),
+                Node::If { arms, otherwise } => {
+                    for (_, _, body) in arms {
+                        self.flush_exits(body, loops, flush);
+                    }
+                    if let Some((_, body)) = otherwise {
+                        self.flush_exits(body, loops, flush);
+                    }
+                }
+                Node::Try { body, handlers, orelse, finally } => {
+                    self.flush_exits(body, loops, flush);
+                    for h in handlers {
+                        self.flush_exits(&mut h.body, loops, flush);
+                    }
+                    for b in [orelse, finally].into_iter().flatten() {
+                        self.flush_exits(b, loops, flush);
+                    }
+                }
+                Node::With { body, .. } => self.flush_exits(body, loops, flush),
+                Node::Def { .. } | Node::Record { .. } => {}
+            }
+            b.stmts.push(s);
+        }
+    }
+
+    /// The qualified builtin a call at `toks[i]` names (`json.load`, `csv.reader`, ...) and the
+    /// index of its `(`.
+    fn callee(&self, toks: &[Tok], i: usize) -> Option<(String, usize)> {
+        let t = toks.get(i)?;
+        if t.k != K::Name || i > 0 && toks[i - 1].is(".") {
+            return None;
+        }
+        if toks.get(i + 1).is_some_and(|u| u.is(".")) && toks.get(i + 2).is_some_and(|u| u.k == K::Name) && toks.get(i + 3).is_some_and(|u| u.is("(")) {
+            let m = self.aliases.get(&t.text)?;
+            return Some((format!("{m}.{}", toks[i + 2].text), i + 3));
+        }
+        if toks.get(i + 1).is_some_and(|u| u.is("(")) {
+            if let Some(q) = self.imported.get(&t.text) {
+                return Some((q.clone(), i + 1));
+            }
+            return Some((t.text.clone(), i + 1));
+        }
+        None
+    }
+
+    /// Rewrite uses of the file `name` inside its `with` block.
+    fn file_rewrites(&mut self, body: &mut Body, name: &str, mode: FileMode) {
+        // `reader = csv.reader(f)`: `next(reader)` takes the first row.
+        let mut readers: HashSet<String> = HashSet::new();
+        each_toks(body, &mut |t, slot| {
+            if slot == Slot::Stmt && t.len() > 3 && t[0].k == K::Name && t[1].is("=") {
+                if let Some((q, open)) = self.callee(t, 2) {
+                    if matches!(q.as_str(), "csv.reader" | "csv.DictReader") && t.get(open + 1).is_some_and(|u| u.text == name && u.k == K::Name) {
+                        readers.insert(t[0].text.clone());
+                    }
+                }
+            }
+        });
+        let mut writers: HashSet<String> = HashSet::new();
+        each_toks(body, &mut |t, slot| {
+            if mode != FileMode::Read && slot == Slot::Stmt && t.len() > 3 && t[0].k == K::Name && t[1].is("=") {
+                if let Some((q, open)) = self.callee(t, 2) {
+                    if q == "csv.writer" && t.get(open + 1).is_some_and(|u| u.text == name) && matching(t, open) == Some(open + 2) && open + 3 == t.len() {
+                        // The writer appends to the file's buffer.
+                        writers.insert(t[0].text.clone());
+                        t.truncate(2);
+                        let n = self.synth(K::Name, name, &t[0].clone());
+                        t.push(n);
+                    }
+                }
+            }
+        });
+        each_toks(body, &mut |t, _| {
+            if !t.iter().any(|u| u.k == K::Name && (u.text == name || readers.contains(&u.text) || writers.contains(&u.text))) {
+                return;
+            }
+            let old = std::mem::take(t);
+            let mut i = 0;
+            while i < old.len() {
+                let u = &old[i];
+                let after_dot = i > 0 && old[i - 1].is(".");
+                // f.method(...)
+                if u.k == K::Name && u.text == name && !after_dot && old.get(i + 1).is_some_and(|d| d.is(".")) && old.get(i + 3).is_some_and(|p| p.is("(")) {
+                    let m = old[i + 2].text.as_str();
+                    let empty = old.get(i + 4).is_some_and(|p| p.is(")"));
+                    match (mode, m) {
+                        (FileMode::Read, "read") if empty => {
+                            let r = self.read_all(u);
+                            t.extend(r);
+                            i += 5;
+                            continue;
+                        }
+                        (FileMode::Read, "readlines") if empty => {
+                            let r = self.lines_of(u);
+                            t.extend(r);
+                            i += 5;
+                            continue;
+                        }
+                        (FileMode::Read, "readline") if empty => {
+                            t.push(self.raw("(", u));
+                            t.push(u.clone());
+                            t.push(self.raw(".pop() if len(", u));
+                            t.push(u.clone());
+                            t.push(self.raw(") > 0 else \"\")", u));
+                            i += 5;
+                            continue;
+                        }
+                        (_, "close") if empty => {
+                            t.push(self.raw("None", u));
+                            i += 5;
+                            continue;
+                        }
+                        (FileMode::Write | FileMode::Append, "write" | "writelines") => {
+                            t.push(u.clone());
+                            t.push(old[i + 1].clone());
+                            let mut w = old[i + 2].clone();
+                            w.text = if m == "write" { "append" } else { "extend" }.into();
+                            t.push(w);
+                            i += 3;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                // csv.writer rows
+                if u.k == K::Name && writers.contains(&u.text) && !after_dot && old.get(i + 1).is_some_and(|d| d.is(".")) && old.get(i + 3).is_some_and(|p| p.is("(")) {
+                    let m = old[i + 2].text.as_str();
+                    if let (true, Some(close)) = (matches!(m, "writerow" | "writerows"), matching(&old, i + 3)) {
+                        let mut f = u.clone();
+                        f.text = name.to_string();
+                        t.push(f);
+                        t.push(self.raw(if m == "writerow" { ".append(csv.dumps([" } else { ".append(csv.dumps(" }, u));
+                        t.extend(old[i + 4..close].iter().cloned());
+                        t.push(self.raw(if m == "writerow" { "]))" } else { "))" }, u));
+                        i = close + 1;
+                        continue;
+                    }
+                }
+                if let Some((q, open)) = self.callee(&old, i) {
+                    let close = matching(&old, open);
+                    let args = close.map(|c| split_top(&old[open + 1..c], ",")).unwrap_or_default();
+                    let is_f = |a: &Toks| a.len() == 1 && a[0].k == K::Name && a[0].text == name;
+                    match (q.as_str(), close) {
+                        // json.load(f), csv.reader(f, ...), csv.DictReader(f, ...)
+                        ("json.load" | "csv.reader" | "csv.DictReader", Some(c)) if mode == FileMode::Read && args.first().is_some_and(is_f) => {
+                            let f = match q.as_str() {
+                                "json.load" => "json.loads(",
+                                "csv.reader" => "csv.loads(",
+                                _ => "csv.loads_dicts(",
+                            };
+                            t.push(self.raw(f, u));
+                            let r = self.read_all(&args[0][0]);
+                            t.extend(r);
+                            // The other arguments (`delimiter=...`) and the `)`.
+                            let first_end = open + 1 + args[0].len();
+                            t.extend(old[first_end..c].iter().cloned());
+                            t.push(self.raw(")", u));
+                            i = c + 1;
+                            continue;
+                        }
+                        // json.dump(obj, f, ...) -> f.append(json.dumps(obj, ...))
+                        ("json.dump", Some(c)) if mode != FileMode::Read && args.len() >= 2 && is_f(&args[1]) => {
+                            t.push(args[1][0].clone());
+                            t.push(self.raw(".append(json.dumps(", u));
+                            t.extend(args[0].iter().cloned());
+                            for a in &args[2..] {
+                                t.push(self.raw(",", u));
+                                t.extend(a.iter().cloned());
+                            }
+                            t.push(self.raw("))", u));
+                            i = c + 1;
+                            continue;
+                        }
+                        // print(..., file=f) -> f.append(sep.join([str(a), ...]) + end)
+                        ("print", Some(c)) if mode != FileMode::Read && args.iter().any(|a| a.len() == 3 && a[0].is("file") && a[1].is("=") && is_f(&a[2..].to_vec())) => {
+                            let kw = |k: &str| args.iter().find(|a| a.len() >= 3 && a[0].is(k) && a[1].is("=")).map(|a| a[2..].to_vec());
+                            let pos: Vec<&Toks> = args.iter().filter(|a| !a.is_empty() && !(a.len() >= 2 && a[0].k == K::Name && a[1].is("="))).collect();
+                            let f = args.iter().find(|a| a.len() == 3 && a[0].is("file")).unwrap()[2].clone();
+                            t.push(f);
+                            t.push(self.raw(".append((", u));
+                            match kw("sep") {
+                                Some(sep) => t.extend(sep),
+                                None => t.push(self.raw("\" \"", u)),
+                            }
+                            t.push(self.raw(").join([", u));
+                            for (k, a) in pos.iter().enumerate() {
+                                t.push(self.raw(if k == 0 { "str(" } else { ", str(" }, u));
+                                t.extend(a.iter().cloned());
+                                t.push(self.raw(")", u));
+                            }
+                            t.push(self.raw("]) + (", u));
+                            match kw("end") {
+                                Some(end) => t.extend(end),
+                                None => t.push(self.raw("\"\\n\"", u)),
+                            }
+                            t.push(self.raw("))", u));
+                            i = c + 1;
+                            continue;
+                        }
+                        // next(f), next(reader), next(reader, default)
+                        ("next", Some(c)) if !args.is_empty() && args[0].len() == 1 && args[0][0].k == K::Name && (readers.contains(&args[0][0].text) || args[0][0].text == name && mode == FileMode::Read) => {
+                            let r = args[0][0].clone();
+                            let pop = if r.text == name { ".pop()" } else { ".pop(0)" };
+                            match args.get(1) {
+                                Some(d) => {
+                                    t.push(self.raw("(", u));
+                                    t.push(r.clone());
+                                    t.push(self.raw(&format!("{pop} if len("), u));
+                                    t.push(r);
+                                    t.push(self.raw(") > 0 else (", u));
+                                    t.extend(d.iter().cloned());
+                                    t.push(self.raw("))", u));
+                                }
+                                None => {
+                                    t.push(r);
+                                    t.push(self.raw(pop, u));
+                                }
+                            }
+                            i = c + 1;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                // Any other use of a read-mode file (`for x in f`, `enumerate(f)`, `[l for l in f]`)
+                // iterates its remaining lines.
+                if mode == FileMode::Read && u.k == K::Name && u.text == name && !after_dot && !old.get(i + 1).is_some_and(|d| d.is(".") || d.is("=")) {
+                    let r = self.lines_of(u);
+                    t.extend(r);
+                    i += 1;
+                    continue;
+                }
+                t.push(u.clone());
+                i += 1;
+            }
+        });
+    }
+
+    /// The rest of a read-mode file as one str (consumes it).
+    fn read_all(&mut self, f: &Tok) -> Toks {
+        vec![self.raw("\"\".join([", f), f.clone(), self.raw(".pop() for __py_i in range(len(", f), f.clone(), self.raw("))])", f)]
+    }
+    /// The rest of a read-mode file as a list of lines (consumes it).
+    fn lines_of(&mut self, f: &Tok) -> Toks {
+        vec![self.raw("[", f), f.clone(), self.raw(".pop() for __py_i in range(len(", f), f.clone(), self.raw("))]", f)]
+    }
+
+    /// `open(p).read()` / `.readlines()` and `json.load(open(p))` outside a `with`.
+    fn open_reads(&mut self, toks: &mut Toks) {
+        if !toks.iter().any(|t| is_kw(t, "open")) || self.imported.contains_key("open") {
+            return;
+        }
+        let old = std::mem::take(toks);
+        let mut i = 0;
+        while i < old.len() {
+            let u = &old[i];
+            let plain = u.k == K::Name && u.text == "open" && !(i > 0 && old[i - 1].is(".")) && old.get(i + 1).is_some_and(|p| p.is("("));
+            if plain {
+                if let Some(c) = matching(&old, i + 1) {
+                    let args = split_top(&old[i + 2..c], ",");
+                    let read_mode = args.len() == 1 || args.get(1).is_some_and(|m| m.len() == 1 && m[0].k == K::Str && m[0].text.trim_matches(|c| c == '"' || c == '\'').trim_end_matches('t') == "r");
+                    let method = old.get(c + 1).is_some_and(|d| d.is(".")) && old.get(c + 3).is_some_and(|p| p.is("(")) && old.get(c + 4).is_some_and(|p| p.is(")"));
+                    let m = if method { old[c + 2].text.as_str() } else { "" };
+                    if read_mode && !args[0].is_empty() && matches!(m, "read" | "readlines") {
+                        toks.push(self.raw("read_file(", u));
+                        toks.extend(args[0].iter().cloned());
+                        toks.push(self.raw(if m == "read" { ")" } else { ").splitlines(True)" }, u));
+                        i = c + 5;
+                        continue;
+                    }
+                    // json.load(open(p)): json.load takes the path.
+                    let in_load = i >= 4 && old[i - 1].is("(") && old.get(c + 1).is_some_and(|p| p.is(")")) && self.callee(&old, i - 4).is_some_and(|(q, _)| q == "json.load");
+                    if read_mode && !args[0].is_empty() && in_load {
+                        toks.extend(args[0].iter().cloned());
+                        i = c + 1;
+                        continue;
+                    }
+                }
+            }
+            toks.push(u.clone());
+            i += 1;
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // defaultdict / Counter
+
+    /// In one scope: `d = defaultdict(list)` is a plain dict whose reads `d[k]` become
+    /// `d.setdefault(k, [])`; `c = Counter(xs)` is a dict of counts whose reads are `c.get(k, 0)`.
+    fn dict_scope(&mut self, body: &mut Body) {
+        let mut defaults: HashMap<String, Option<Toks>> = HashMap::new();
+        each_toks(body, &mut |t, slot| {
+            if slot != Slot::Stmt || t.len() < 4 || t[0].k != K::Name {
+                return;
+            }
+            let eq = if t[1].is("=") {
+                2
+            } else if t[1].is(":") {
+                match t.iter().position(|u| u.is("=")) {
+                    Some(k) => k + 1,
+                    None => return,
+                }
+            } else {
+                return;
+            };
+            let Some((q, open)) = self.callee(t, eq) else { return };
+            let Some(close) = matching(t, open) else { return };
+            if close + 1 != t.len() {
+                return;
+            }
+            match q.as_str() {
+                "collections.Counter" => {
+                    defaults.insert(t[0].text.clone(), None);
+                }
+                "collections.defaultdict" => {
+                    let arg = &t[open + 1..close];
+                    let at = t[open].clone();
+                    let d: Toks = match arg {
+                        [] | [_] if arg.first().is_none_or(|a| a.is("None")) => vec![self.raw("None", &at)],
+                        [a] if a.k == K::Name => match a.text.as_str() {
+                            "int" => vec![self.raw("0", a)],
+                            "float" => vec![self.raw("0.0", a)],
+                            "str" => vec![self.raw("\"\"", a)],
+                            "bool" => vec![self.raw("False", a)],
+                            "list" => vec![self.raw("[]", a)],
+                            "dict" => vec![self.raw("{}", a)],
+                            "set" => vec![self.raw("set()", a)],
+                            _ => vec![a.clone(), self.raw("()", a)],
+                        },
+                        [l, rest @ ..] if l.is("lambda") && rest.first().is_some_and(|c| c.is(":")) => rest[1..].to_vec(),
+                        _ => return,
+                    };
+                    defaults.insert(t[0].text.clone(), Some(d));
+                    let lb = self.synth(K::Op, "{", &at);
+                    let rb = self.synth(K::Op, "}", &at);
+                    t.truncate(eq);
+                    t.push(lb);
+                    t.push(rb);
+                }
+                _ => {}
+            }
+        });
+        if defaults.is_empty() {
+            return;
+        }
+        self.dict_places(body, &defaults);
+        each_toks(body, &mut |t, slot| {
+            if !t.iter().any(|u| u.k == K::Name && defaults.contains_key(&u.text)) || t.first().is_some_and(|u| is_kw(u, "del")) {
+                return;
+            }
+            if slot == Slot::Stmt {
+                match classify(t) {
+                    // d[k] += v  ->  d[k] = d.setdefault(k, 0) + (v)
+                    Simple::AugAssign { target, op, value } if target.len() >= 4 && target[0].k == K::Name && defaults.contains_key(&target[0].text) && target[1].is("[") && matching(&target, 1) == Some(target.len() - 1) => {
+                        let at = op.clone();
+                        let idx = self.dict_reads(&target[2..target.len() - 1], &defaults);
+                        let mut out = target.clone();
+                        out.push(self.synth(K::Op, "=", &at));
+                        out.extend(self.dict_read(&target[0], idx, &defaults));
+                        out.push(self.raw(&format!("{} (", op.text.trim_end_matches('=')), &at));
+                        out.extend(self.dict_reads(&value, &defaults));
+                        out.push(self.raw(")", &at));
+                        *t = out;
+                        return;
+                    }
+                    // d[k] = v keeps its target; the value (and nested reads) are rewritten.
+                    Simple::Assign { .. } => {
+                        let eqs = top_op(t, "=");
+                        let last = *eqs.last().unwrap();
+                        let mut out = Vec::new();
+                        for piece in cut(&t[..last], &eqs[..eqs.len() - 1]) {
+                            if !out.is_empty() {
+                                out.push(self.synth(K::Op, "=", &t[last]));
+                            }
+                            let direct = piece.len() >= 4 && piece[0].k == K::Name && defaults.contains_key(&piece[0].text) && piece[1].is("[") && matching(piece, 1) == Some(piece.len() - 1);
+                            if direct {
+                                out.push(piece[0].clone());
+                                out.push(piece[1].clone());
+                                out.extend(self.dict_reads(&piece[2..piece.len() - 1], &defaults));
+                                out.push(piece[piece.len() - 1].clone());
+                            } else {
+                                out.extend(self.dict_reads(piece, &defaults));
+                            }
+                        }
+                        out.push(t[last].clone());
+                        out.extend(self.dict_reads(&t[last + 1..], &defaults));
+                        *t = out;
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            *t = self.dict_reads(t, &defaults);
+        });
+    }
+
+    /// `d[k].append(x)` / `d[k][j] = v` on a defaultdict change the stored value in place:
+    /// `d.setdefault(k, default)` runs first and the statement keeps `d[k]` (a setdefault
+    /// result would be a copy, since ptl containers are values).
+    fn dict_places(&mut self, b: &mut Body, defaults: &HashMap<String, Option<Toks>>) {
+        let stmts = std::mem::take(&mut b.stmts);
+        for mut s in stmts {
+            match &mut s.node {
+                Node::Simple(t) if !t[0].is("del") && !t.iter().any(|u| is_kw(u, "for") || is_kw(u, "lambda")) => {
+                    let mut i = 0;
+                    while i < t.len() {
+                        let u = &t[i];
+                        let place = u.k == K::Name
+                            && defaults.get(&u.text).is_some_and(Option::is_some)
+                            && !(i > 0 && t[i - 1].is("."))
+                            && t.get(i + 1).is_some_and(|x| x.is("["));
+                        if let (true, Some(c)) = (place, if place { matching(t, i + 1) } else { None }) {
+                            if t.get(c + 1).is_some_and(|x| x.is(".") || x.is("[")) && top_op(&t[i + 2..c], ":").is_empty() {
+                                let idx = self.dict_reads(&t[i + 2..c], defaults);
+                                let mut pre = vec![u.clone(), self.raw(".setdefault(", u)];
+                                pre.extend(idx);
+                                pre.push(self.raw(",", u));
+                                pre.extend(defaults[&u.text].clone().unwrap());
+                                pre.push(self.raw(")", u));
+                                let st = self.simple_stmt(pre);
+                                b.stmts.push(st);
+                                // Keep this `d[k]`: mark its name so the read rewrite skips it.
+                                t[i].synth = true;
+                                t[i].k = K::Raw;
+                            }
+                            i = c + 1;
+                            continue;
+                        }
+                        i += 1;
+                    }
+                }
+                Node::If { arms, otherwise } => {
+                    for (_, _, body) in arms {
+                        self.dict_places(body, defaults);
+                    }
+                    if let Some((_, body)) = otherwise {
+                        self.dict_places(body, defaults);
+                    }
+                }
+                Node::While { body, .. } | Node::For { body, .. } | Node::With { body, .. } => self.dict_places(body, defaults),
+                Node::Try { body, handlers, orelse, finally } => {
+                    self.dict_places(body, defaults);
+                    for h in handlers {
+                        self.dict_places(&mut h.body, defaults);
+                    }
+                    for b in [orelse, finally].into_iter().flatten() {
+                        self.dict_places(b, defaults);
+                    }
+                }
+                _ => {}
+            }
+            b.stmts.push(s);
+        }
+    }
+
+    fn dict_read(&mut self, d: &Tok, idx: Toks, defaults: &HashMap<String, Option<Toks>>) -> Toks {
+        let mut out = vec![d.clone()];
+        match defaults.get(&d.text) {
+            Some(Some(default)) => {
+                out.push(self.raw(".setdefault(", d));
+                out.extend(idx);
+                out.push(self.raw(",", d));
+                out.extend(default.iter().cloned());
+                out.push(self.raw(")", d));
+            }
+            _ => {
+                out.push(self.raw(".get(", d));
+                out.extend(idx);
+                out.push(self.raw(", 0)", d));
+            }
+        }
+        out
+    }
+
+    fn dict_reads(&mut self, toks: &[Tok], defaults: &HashMap<String, Option<Toks>>) -> Toks {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < toks.len() {
+            let u = &toks[i];
+            if u.k == K::Name && defaults.contains_key(&u.text) && !(i > 0 && toks[i - 1].is(".")) && toks.get(i + 1).is_some_and(|b| b.is("[")) {
+                if let Some(c) = matching(toks, i + 1) {
+                    if top_op(&toks[i + 2..c], ":").is_empty() {
+                        let idx = self.dict_reads(&toks[i + 2..c], defaults);
+                        let r = self.dict_read(u, idx, defaults);
+                        out.extend(r);
+                        i = c + 1;
+                        continue;
+                    }
+                }
+            }
+            out.push(u.clone());
+            i += 1;
+        }
+        out
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // value `or` / `and`
+
+    /// A simple statement: its values get Python's value-returning `or`/`and`.
+    fn bool_stmt(&mut self, t: &Toks) -> Toks {
+        if !t.iter().any(|u| is_kw(u, "or") || is_kw(u, "and")) {
+            return t.clone();
+        }
+        let w = t[0].name().unwrap_or("");
+        match w {
+            "return" | "raise" => {
+                let mut out = vec![t[0].clone()];
+                out.extend(self.xform(&t[1..], false));
+                return out;
+            }
+            "assert" => {
+                let mut out = vec![t[0].clone()];
+                let commas = top_op(&t[1..], ",");
+                let parts = cut(&t[1..], &commas);
+                out.extend(self.xform(parts[0], true));
+                if parts.len() > 1 {
+                    out.push(t[1 + commas[0]].clone());
+                    out.extend(self.xform(&t[2 + commas[0]..], false));
+                }
+                return out;
+            }
+            "del" | "import" | "from" | "global" | "nonlocal" | "pass" | "break" | "continue" => return t.clone(),
+            _ => {}
+        }
+        match classify(t) {
+            Simple::Assign { .. } => {
+                let last = *top_op(t, "=").last().unwrap();
+                let mut out = t[..=last].to_vec();
+                out.extend(self.xform(&t[last + 1..], false));
+                out
+            }
+            Simple::AugAssign { target, op, value } => {
+                let mut out = target;
+                out.push(op);
+                out.extend(self.xform(&value, false));
+                out
+            }
+            Simple::Declare { .. } => t.clone(),
+            Simple::Other => self.xform(t, false),
+        }
+    }
+
+    /// Parameter lists: default values are values.
+    fn args_x(&mut self, params: &Toks) -> Toks {
+        if !params.iter().any(|u| is_kw(u, "or") || is_kw(u, "and")) {
+            return params.clone();
+        }
+        let commas = top_op(params, ",");
+        self.join_pieces(params, &commas, |this, p| match top_op(p, "=").first() {
+            Some(&eq) => {
+                let mut out = p[..=eq].to_vec();
+                out.extend(this.xform(&p[eq + 1..], false));
+                out
+            }
+            None => p.to_vec(),
+        })
+    }
+
+    /// Lower an expression. In a condition (`cond`), `or`/`and` stay boolean (and keep the
+    /// typed fast path); as a value, `a or b` is `a` when `a` is truthy, else `b`, and `b` is
+    /// evaluated only when needed (the same for `and`).
+    fn xform(&mut self, toks: &[Tok], cond: bool) -> Toks {
+        if toks.is_empty() || !toks.iter().any(|u| is_kw(u, "or") || is_kw(u, "and")) {
+            return toks.to_vec();
+        }
+        let commas = top_op(toks, ",");
+        if !commas.is_empty() {
+            return self.join_pieces(toks, &commas, |this, p| this.xform(p, false));
+        }
+        if is_kw(&toks[0], "lambda") {
+            // The parameter list ends at the first depth-0 `:`.
+            let mut depth = 0i32;
+            for (k, u) in toks.iter().enumerate() {
+                if opens(u) {
+                    depth += 1;
+                } else if closes(u) {
+                    depth -= 1;
+                } else if depth == 0 && u.k == K::Op && u.text == ":" {
+                    let mut out = toks[..=k].to_vec();
+                    out.extend(self.xform(&toks[k + 1..], false));
+                    return out;
+                }
+            }
+            return toks.to_vec();
+        }
+        let ifs = top_kw(toks, "if");
+        if let Some(&i) = ifs.first().filter(|&&i| i > 0) {
+            if let Some(j) = top_kw(&toks[i..], "else").first().map(|j| j + i) {
+                let mut out = self.xform(&toks[..i], cond);
+                out.push(toks[i].clone());
+                out.extend(self.xform(&toks[i + 1..j], true));
+                out.push(toks[j].clone());
+                out.extend(self.xform(&toks[j + 1..], cond));
+                return out;
+            }
+        }
+        for op in ["or", "and"] {
+            let at = top_kw(toks, op);
+            if at.is_empty() {
+                continue;
+            }
+            let parts = cut(toks, &at);
+            if cond || parts.iter().all(|p| bool_shaped(p, &self.bool_fns)) {
+                return self.join_pieces(toks, &at, |this, p| this.xform(p, true));
+            }
+            let first = toks[at[0]].clone();
+            return self.chain(&parts, op == "or", &first);
+        }
+        if is_kw(&toks[0], "not") {
+            let mut out = vec![toks[0].clone()];
+            out.extend(self.xform(&toks[1..], true));
+            return out;
+        }
+        self.atoms(toks, cond)
+    }
+
+    fn join_pieces(&mut self, toks: &[Tok], at: &[usize], mut f: impl FnMut(&mut Self, &[Tok]) -> Toks) -> Toks {
+        let mut out = Vec::new();
+        for (k, p) in cut(toks, at).into_iter().enumerate() {
+            if k > 0 {
+                out.push(toks[at[k - 1]].clone());
+            }
+            out.extend(f(self, p));
+        }
+        out
+    }
+
+    /// `a or b or c` as nested conditionals that evaluate each operand once, left to right.
+    fn chain(&mut self, parts: &[&[Tok]], or: bool, at: &Tok) -> Toks {
+        let a = self.xform(parts[0], false);
+        if parts.len() == 1 {
+            return a;
+        }
+        let rest = self.chain(&parts[1..], or, at);
+        let mut out = Vec::new();
+        let simple = a.len() == 1 && a[0].k == K::Name && !PY_KEYWORDS.contains(&a[0].text.as_str());
+        if simple {
+            // (a if a is not None and bool(a) else (rest))   /   ((rest) if ... else a)
+            let v = a[0].clone();
+            out.push(self.raw("(", at));
+            if or {
+                out.push(v.clone());
+            } else {
+                out.push(self.raw("(", at));
+                out.extend(rest.iter().cloned());
+                out.push(self.raw(")", at));
+            }
+            out.push(self.raw("if", at));
+            out.push(v.clone());
+            out.push(self.raw("is not None and bool(", at));
+            out.push(v.clone());
+            out.push(self.raw(") else (", at));
+            if or {
+                out.extend(rest);
+            } else {
+                out.push(v);
+            }
+            out.push(self.raw("))", at));
+            return out;
+        }
+        self.files += 1;
+        let v = format!("__py_v{}", self.files);
+        let truthy = format!("{v} is not None and bool({v})");
+        let (pre, mid) = if or {
+            (format!("(lambda {v}: {v} if {truthy} else ("), "))(".to_string())
+        } else {
+            (format!("(lambda {v}: ("), format!(") if {truthy} else {v})("))
+        };
+        out.push(self.raw(&pre, at));
+        out.extend(rest);
+        out.push(self.raw(&mid, at));
+        out.extend(a);
+        out.push(self.raw(")", at));
+        out
+    }
+
+    fn atoms(&mut self, toks: &[Tok], cond: bool) -> Toks {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < toks.len() {
+            let t = &toks[i];
+            if opens(t) {
+                if let Some(m) = matching(toks, i) {
+                    let inner = &toks[i + 1..m];
+                    let prev = i.checked_sub(1).map(|k| &toks[k]);
+                    let callish = prev.is_some_and(|p| p.k == K::Name && !PY_KEYWORDS.contains(&p.text.as_str()) || p.is(")") || p.is("]") || p.k == K::Str);
+                    let whole = i == 0 && m == toks.len() - 1;
+                    let new = match t.text.as_str() {
+                        "(" if callish => self.args(inner),
+                        "[" if callish => {
+                            let colons = top_op(inner, ":");
+                            self.join_pieces(inner, &colons, |this, p| this.xform(p, false))
+                        }
+                        _ if has_top_for(inner) => self.comp(inner),
+                        "(" => self.xform(inner, cond && whole),
+                        "[" => self.xform(inner, false),
+                        _ => self.items(inner),
+                    };
+                    out.push(t.clone());
+                    out.extend(new);
+                    out.push(toks[m].clone());
+                    i = m + 1;
+                    continue;
+                }
+            }
+            out.push(t.clone());
+            i += 1;
+        }
+        out
+    }
+
+    fn args(&mut self, inner: &[Tok]) -> Toks {
+        let commas = top_op(inner, ",");
+        self.join_pieces(inner, &commas, |this, p| {
+            if p.len() >= 2 && p[0].k == K::Name && p[1].is("=") {
+                let mut out = p[..2].to_vec();
+                out.extend(this.xform(&p[2..], false));
+                out
+            } else if p.first().is_some_and(|u| u.is("*") || u.is("**")) {
+                let mut out = vec![p[0].clone()];
+                out.extend(this.xform(&p[1..], false));
+                out
+            } else if has_top_for(p) {
+                this.comp(p)
+            } else {
+                this.xform(p, false)
+            }
+        })
+    }
+
+    /// Dict/set display items.
+    fn items(&mut self, inner: &[Tok]) -> Toks {
+        let commas = top_op(inner, ",");
+        self.join_pieces(inner, &commas, |this, p| this.item(p))
+    }
+
+    fn item(&mut self, p: &[Tok]) -> Toks {
+        if p.first().is_some_and(|u| u.is("**")) {
+            let mut out = vec![p[0].clone()];
+            out.extend(self.xform(&p[1..], false));
+            return out;
+        }
+        match top_op(p, ":").first() {
+            Some(&c) => {
+                let mut out = self.xform(&p[..c], false);
+                out.push(p[c].clone());
+                out.extend(self.xform(&p[c + 1..], false));
+                out
+            }
+            None => self.xform(p, false),
+        }
+    }
+
+    /// `elt for x in xs if c ...`: the element and iterables are values, filters conditions.
+    fn comp(&mut self, inner: &[Tok]) -> Toks {
+        let fors = top_kw(inner, "for");
+        let f0 = fors[0];
+        let mut out = self.item(&inner[..f0]);
+        let mut bounds: Vec<usize> = top_kw(inner, "for").into_iter().chain(top_kw(inner, "if").into_iter().filter(|&k| k > f0)).collect();
+        bounds.sort_unstable();
+        for (k, &b) in bounds.iter().enumerate() {
+            let end = bounds.get(k + 1).copied().unwrap_or(inner.len());
+            let clause = &inner[b..end];
+            if is_kw(&clause[0], "if") {
+                out.push(clause[0].clone());
+                out.extend(self.xform(&clause[1..], true));
+            } else {
+                match clause.iter().position(|u| is_kw(u, "in")) {
+                    Some(k) => {
+                        out.extend(clause[..=k].iter().cloned());
+                        out.extend(self.xform(&clause[k + 1..], false));
+                    }
+                    None => out.extend(clause.iter().cloned()),
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A nested def lifted to the top level.
+struct Hoisted {
+    new: String,
+    caps: Vec<String>,
+    params: Vec<String>,
+    muts: Vec<String>,
+}
+
+/// Every path through the body ends in `return` (so no fall-through return is needed).
+fn always_returns(b: &Body) -> bool {
+    match b.stmts.last().map(|s| &s.node) {
+        Some(Node::Simple(t)) => t[0].is("return") || t[0].is("raise"),
+        Some(Node::If { arms, otherwise: Some((_, e)) }) => arms.iter().all(|(_, _, b)| always_returns(b)) && always_returns(e),
+        _ => false,
+    }
+}
+
+/// Names a body changes in place (`xs.append(...)`, `d[k] = v`), including in nested defs.
+fn deep_mutated(b: &Body) -> HashSet<String> {
+    let mut out = HashSet::new();
+    mutated_roots(b, &mut out);
+    fn nested(b: &Body, out: &mut HashSet<String>) {
+        for s in &b.stmts {
+            if let Node::Def { params, body, .. } = &s.node {
+                let mut locals: HashSet<String> = param_names(params).into_iter().collect();
+                locals.extend(scope_binds(body));
+                out.extend(deep_mutated(body).into_iter().filter(|n| !locals.contains(n)));
+            }
+            for (body, _) in bodies(s) {
+                nested(body, out);
+            }
+        }
+    }
+    nested(b, &mut out);
+    out
+}
+
+fn def_name(s: &Stmt) -> Option<String> {
+    match &s.node {
+        Node::Def { name, .. } => Some(name.text.clone()),
+        _ => None,
+    }
+}
+
+/// Parameter names of a `def` parameter list (`*args`/`**kw` names included).
+fn param_names(params: &[Tok]) -> Vec<String> {
+    split_top(params, ",")
+        .iter()
+        .filter_map(|p| p.iter().find(|t| t.k == K::Name).map(|t| t.text.clone()))
+        .collect()
+}
+
+/// Names a body binds (nested blocks too; a nested def binds its name, not its locals).
+fn scope_binds(b: &Body) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for s in &b.stmts {
+        out.extend(facts(s).binds.iter().cloned());
+        if let Node::Def { name, .. } = &s.node {
+            out.insert(name.text.clone());
+        }
+        for (body, bind) in bodies(s) {
+            out.extend(bind);
+            out.extend(scope_binds(body));
+        }
+    }
+    out
+}
+
+/// Free names a body reads, including the reads of defs nested in it.
+fn deep_reads(b: &Body) -> HashSet<String> {
+    let mut out = HashSet::new();
+    collect_reads(b, &mut out);
+    fn nested(b: &Body, out: &mut HashSet<String>) {
+        for s in &b.stmts {
+            if let Node::Def { params, body, .. } = &s.node {
+                let mut locals: HashSet<String> = param_names(params).into_iter().collect();
+                locals.extend(scope_binds(body));
+                out.extend(deep_reads(body).into_iter().filter(|n| !locals.contains(n)));
+            }
+            for (body, _) in bodies(s) {
+                nested(body, out);
+            }
+        }
+    }
+    nested(b, &mut out);
+    out
+}
+
+/// Move the defs nested in a body (at any block depth) out of it, in source order.
+fn extract_defs(b: &mut Body, out: &mut Vec<Stmt>) {
+    let stmts = std::mem::take(&mut b.stmts);
+    for mut s in stmts {
+        if matches!(s.node, Node::Def { .. }) {
+            out.push(s);
+            continue;
+        }
+        match &mut s.node {
+            Node::If { arms, otherwise } => {
+                for (_, _, body) in arms {
+                    extract_defs(body, out);
+                }
+                if let Some((_, body)) = otherwise {
+                    extract_defs(body, out);
+                }
+            }
+            Node::While { body, .. } | Node::For { body, .. } | Node::With { body, .. } => extract_defs(body, out),
+            Node::Try { body, handlers, orelse, finally } => {
+                extract_defs(body, out);
+                for h in handlers {
+                    extract_defs(&mut h.body, out);
+                }
+                for b in [orelse, finally].into_iter().flatten() {
+                    extract_defs(b, out);
+                }
+            }
+            Node::Simple(_) | Node::Def { .. } | Node::Record { .. } => {}
+        }
+        b.stmts.push(s);
+    }
 }

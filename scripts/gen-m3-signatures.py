@@ -46,13 +46,20 @@ def generate():
     out.append('];\n')
     return ''.join(out)
 
+# Scalar operands (NumPy broadcasting): `maximum(x, 0.0)`, `where(x > 0, x, 0.0)`.
+EXTRA_OVERLOADS={
+    'maximum':['maximum(x: tensor, y: tensor) -> tensor','maximum(x: tensor, y: Number) -> tensor','maximum(x: Number, y: tensor) -> tensor'],
+    'minimum':['minimum(x: tensor, y: tensor) -> tensor','minimum(x: tensor, y: Number) -> tensor','minimum(x: Number, y: tensor) -> tensor'],
+    'where':['where(condition: tensor[bool] | bool, x: tensor | Number, y: tensor | Number) -> tensor'],
+}
+
 def update_registry():
     p=ROOT/'builtins.toml';old=p.read_text(); chunks=old.split('[[builtin]]'); by={r['name']:r for r in rows}; seen=set();new=[chunks[0]]
     def block(r,receiver=''):
         ps=r['params'][1:] if receiver else r['params']; req=max(0,r['required']-bool(receiver)); sig=r['signature']
         if receiver: sig=sig.replace('x: tensor, ','',1).replace('x: tensor','',1)
         if r['name'] in ['zeros','ones','rand','randn'] and not receiver: sig=r['name']+'(*shape: int, dtype: dtype=f32) -> tensor';req=0
-        b=dict(name=r['name'],receiver=receiver,signature=sig,purity=r['purity'],doc='Yukon tensor operation; shape rule: '+r['rule'],min_args=req,max_args=65535 if r['name'] in ['zeros','ones','rand','randn'] or receiver and r['name'] in ['reshape','transpose'] else len(ps),keywords=ps,owner='M3',module='Functions',overloads=[sig],form='method' if receiver else 'function')
+        b=dict(name=r['name'],receiver=receiver,signature=sig,purity=r['purity'],doc='Yukon tensor operation; shape rule: '+r['rule'],min_args=req,max_args=65535 if r['name'] in ['zeros','ones','rand','randn'] or receiver and r['name'] in ['reshape','transpose'] else len(ps),keywords=ps,owner='M3',module='Functions',overloads=EXTRA_OVERLOADS.get(r['name'],[sig]) if not receiver else [sig],form='method' if receiver else 'function')
         return '\n'+'\n'.join(k+' = '+json.dumps(v) for k,v in b.items())+'\n\n'
     for chunk in chunks[1:]:
         b=tomllib.loads('[[builtin]]'+chunk)['builtin'][0]; key=(b['receiver'],b['name']);seen.add(key)

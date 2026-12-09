@@ -16,7 +16,7 @@ truthiness. For the full rule list, see the [Yukon spec](../../SPEC.md#not-pytho
 | `try`/`except`, `raise`, and exception recovery. | There is no exception handling. Check expected absence first; use `fail(msg)` only for an abort. |
 | Optional values can flow until a runtime check. | Narrow `T | None` with `if x is None` / `is not None` before using it as `T`. |
 | Integers grow as needed; NaN is a float value. | `int` is signed 64-bit; overflow faults. NaN and new infinity from finite operands fault. |
-| Classes, nested definitions, generators, async functions. | Use top-level `type` records, top-level `fn`, and `lambda`. Classes and those control forms are unsupported. |
+| Classes, nested definitions, generators, async functions. | Use top-level `type` records, top-level `fn`, and `lambda`. Classes and those control forms are unsupported. (The Python 3 dialect of `potato sandbox` accepts nested `def`.) |
 | Identity tests compare object identity. | `is` is only for `None` checks; use `==` for value equality. |
 | `import math`, then call `math.sqrt`. | `math.sqrt` and `random`/`json`/`time` names are built in; a sibling ptl module uses `import util`. |
 | `sorted(xs)` may be called for side effects and ignored. | Keep the result: `let ys = sorted(xs)`, or mutate a `var` with `xs.sort()`. |

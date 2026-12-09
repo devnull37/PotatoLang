@@ -49,6 +49,11 @@ impl Host for ReplHost {
         self.files.get(path).cloned().map(Ok).unwrap_or_else(|| fs::read(path).map_err(ptl_rt::builtins::host::io_fault))
     }
     fn write_file(&mut self, path: &str, text: &str) -> RtResult<()> { self.write_bytes(path, text.as_bytes()) }
+    fn append_file(&mut self, path: &str, text: &str) -> RtResult<()> {
+        let mut bytes = self.read_bytes(path).unwrap_or_default();
+        bytes.extend_from_slice(text.as_bytes());
+        self.write_bytes(path, &bytes)
+    }
     fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> RtResult<()> {
         self.check()?; self.files.insert(path.into(), bytes.to_vec()); Ok(())
     }

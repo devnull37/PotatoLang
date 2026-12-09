@@ -58,9 +58,7 @@ fn some_str(s: Option<String>) -> Value {
 pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResult<Value> {
     Ok(match name {
         "append_file" => {
-            use std::io::Write;
-            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(text(a.req(0, "path")?)?).map_err(io)?;
-            f.write_all(text(a.req(1, "s")?)?.as_bytes()).map_err(io)?;
+            rt.host.append_file(text(a.req(0, "path")?)?, text(a.req(1, "s")?)?)?;
             Value::None
         }
         "json.load" => json::loads(&rt.host.read_file(text(a.req(0, "path")?)?)?)?,
@@ -72,6 +70,7 @@ pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResu
         }
         "csv.loads" => rows_value(parse_csv(text(a.req(0, "s")?)?, delimiter(a)?)?),
         "csv.read" => rows_value(parse_csv(&rt.host.read_file(text(a.req(0, "path")?)?)?, delimiter(a)?)?),
+        "csv.loads_dicts" => dicts_value(parse_csv(text(a.req(0, "s")?)?, delimiter(a)?)?)?,
         "csv.read_dicts" => dicts_value(parse_csv(&rt.host.read_file(text(a.req(0, "path")?)?)?, delimiter(a)?)?)?,
         "csv.dumps" => Value::str(&write_csv(&table(a.req(0, "rows")?)?, delimiter(a)?)),
         "csv.write" => {

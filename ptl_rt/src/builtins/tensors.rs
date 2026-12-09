@@ -364,7 +364,10 @@ pub(super) fn call<H: Host>(
             let y = a.req(2, "y")?;
             let d = match (x, y) {
                 (Value::Tensor(t), _) | (_, Value::Tensor(t)) => t.raw().dtype(),
-                _ => return Err(Fault::wrong_type("where needs tensor branches")),
+                // Two scalars: NumPy picks the dtype from them (ints stay ints).
+                (Value::Int(_) | Value::Bool(_), Value::Int(_) | Value::Bool(_)) => DType::I64,
+                (Value::Int(_) | Value::Float(_) | Value::Bool(_), Value::Int(_) | Value::Float(_) | Value::Bool(_)) => DType::F32,
+                _ => return Err(Fault::wrong_type("where needs tensor or number branches")),
             };
             let xt = tensor::operand(x, d)?;
             let yt = tensor::operand(y, d)?;

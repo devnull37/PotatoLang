@@ -15,6 +15,7 @@ pub use batteries::http_get;
 mod batteries_b2;
 mod batteries_time;
 mod plot;
+mod pystd;
 pub use batteries::set_program_args;
 mod math;
 pub mod rng;
@@ -326,6 +327,10 @@ impl<H: host::Host> Runtime<H> {
             let a = Args::new("", name, args, kwargs)?;
             return batteries::call(self, name, &a).map(CallResult::Value);
         }
+        if pystd::handles(name) {
+            let a = Args::new("", name, args, kwargs)?;
+            return pystd::call(self, name, &a, caller).map(CallResult::Value);
+        }
         let a = Args::new("", name, args, kwargs)?;
         let v = match name {
             "print" => {
@@ -476,6 +481,19 @@ impl<H: host::Host> Runtime<H> {
                     Value::Int(modpow(integer(x)?, integer(y)?, integer(m)?)?)
                 } else {
                     numeric(number(x)?.pow(number(y)?), name)?
+                }
+            }
+            // NumPy: int()/float() of a one-element tensor (`float(np.dot(a, b))`).
+            "int" | "float" if matches!(a.opt(0, "x"), Some(Value::Tensor(t)) if t.raw().numel() == 1 && !t.raw().is_tracked()) => {
+                let Some(Value::Tensor(t)) = a.opt(0, "x") else { unreachable!() };
+                let n = number(&t.scalar_value()?)?;
+                match name {
+                    "int" => Value::Int(match n {
+                        Number::Int(i) => i,
+                        Number::Float(f) if f.is_finite() && f.abs() < 9.2e18 => f.trunc() as i64,
+                        Number::Float(_) => return Err(Fault::out_of_range("cannot convert this float to int")),
+                    }),
+                    _ => Value::Float(n.as_float()),
                 }
             }
             "int" => Value::Int(convert_int(a.opt(0, "x"), a.opt(1, "base"))?),
@@ -832,6 +850,7 @@ impl<H: host::Host> Runtime<H> {
                     Ok(Value::None)
                 }
                 "copy" => Ok(Value::Dict(d.clone())),
+                "most_common" => pystd::most_common(d, a.opt(0, "n")),
                 _ => unreachable!(),
             },
             Value::Set(s) => match name {
@@ -916,6 +935,7 @@ impl<'a> Args<'a> {
         for (i, (k, _)) in kwargs.iter().enumerate() {
             if !s.keywords.contains(&k.as_str())
                 && !(receiver == "dict" && name == "update"
+                    || receiver == "str" && name == "format"
                     || receiver.is_empty() && name == "dict")
             {
                 return Err(Fault::wrong_type(format!(

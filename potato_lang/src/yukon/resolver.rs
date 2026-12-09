@@ -630,7 +630,7 @@ impl<'s, 'p, 'a> Resolver<'s, 'p, 'a> {
         if let Some(id) = self.lookup(name) { self.use_binding(id, pos, true); }
         else if registry().function(name).is_some() || is_module(name) || matches!(name, "inf" | "f32" | "f64" | "i32" | "i64" | "Any") {
             let key = registry().function(name).map(|b| b.name).unwrap_or_else(|| match name {
-                "math" => "math", "random" => "random", "json" => "json", "time" => "time", "csv" | "re" | "os" | "glob" | "sys" | "requests" | "subprocess" | "datetime" | "plot" | "hashlib" | "base64" | "uuid" | "logging" | "shutil" | "tempfile" => batteries_module(name).unwrap(), "inf" => "inf", "f32" => "f32", "f64" => "f64", "i32" => "i32", "i64" => "i64", _ => "Any"
+                "math" => "math", "random" => "random", "json" => "json", "time" => "time", "csv" | "re" | "os" | "glob" | "sys" | "requests" | "subprocess" | "datetime" | "plot" | "hashlib" | "base64" | "uuid" | "logging" | "shutil" | "tempfile" | "collections" | "itertools" | "statistics" | "functools" => batteries_module(name).unwrap(), "inf" => "inf", "f32" => "f32", "f64" => "f64", "i32" => "i32", "i64" => "i64", _ => "Any"
             });
             self.result.builtins.insert(pos, key);
         } else if !self.missing.contains(&(self.scope, name.to_string())) {
@@ -870,8 +870,8 @@ impl<'s, 'p, 'a> Resolver<'s, 'p, 'a> {
                 }
             }
         } else if let Some(b) = builtin.or(method.as_ref()) {
-            // dict(**values) is the one variadic keyword constructor in the registry.
-            if b.name != "dict" {
+            // dict(**values) and str.format(**values) take any keyword.
+            if b.name != "dict" && b.name != "format" {
                 for kw in kwargs { if let Some(name) = &kw.name { if !b.keywords.iter().any(|k| *k == name.as_str()) && b.name != "rearrange" { self.keyword(name, kw.pos, b.keywords.iter().copied()); } } }
             }
         }
@@ -1032,7 +1032,7 @@ fn qualified(e: &Expr) -> Option<String> {
 fn is_module(name: &str) -> bool { matches!(name, "math" | "random" | "json" | "time") || batteries_module(name).is_some() }
 /// B1 battery modules (`re`, `os`, ...); the returned name is the same, but `'static`.
 fn batteries_module(name: &str) -> Option<&'static str> {
-    ["csv", "re", "os", "glob", "sys", "requests", "subprocess", "datetime", "plot", "hashlib", "base64", "uuid", "logging", "shutil", "tempfile"].into_iter().find(|m| *m == name)
+    ["csv", "re", "os", "glob", "sys", "requests", "subprocess", "datetime", "plot", "hashlib", "base64", "uuid", "logging", "shutil", "tempfile", "collections", "itertools", "statistics", "functools"].into_iter().find(|m| *m == name)
 }
 fn chain_root(e: &Expr) -> Option<&str> {
     match &e.kind { ExprKind::Name(n) => Some(n), ExprKind::Attr { obj, .. } => chain_root(obj), _ => None }

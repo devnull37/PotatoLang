@@ -86,6 +86,60 @@ pub(super) fn call(s: &Str, name: &str, a: &Args) -> RtResult<Value> {
                 .unwrap_or(false);
             Value::list(splitlines(t, keep).iter().map(|x| Value::str(x)).collect())
         }
+        "rsplit" => {
+            let sep = a
+                .opt(0, "sep")
+                .filter(|v| !v.is_none())
+                .map(text)
+                .transpose()?;
+            let n = a.int_opt(1, "maxsplit", -1)?;
+            let xs: Vec<String> = match sep {
+                Some("") => return Err(Fault::wrong_type("empty separator")),
+                Some(sep) if n < 0 => t.split(sep).map(str::to_owned).collect(),
+                Some(sep) => {
+                    let mut v: Vec<String> = t.rsplitn(n as usize + 1, sep).map(str::to_owned).collect();
+                    v.reverse();
+                    v
+                }
+                None if n < 0 => whitespace_split(t, -1),
+                None => {
+                    let mut rest = t.trim_end_matches(is_space);
+                    let mut v = Vec::new();
+                    while !rest.is_empty() {
+                        if v.len() as i64 == n {
+                            v.push(rest.to_owned());
+                            break;
+                        }
+                        match rest.rfind(is_space) {
+                            Some(i) => {
+                                let c = rest[i..].chars().next().map_or(1, char::len_utf8);
+                                v.push(rest[i + c..].to_owned());
+                                rest = rest[..i].trim_end_matches(is_space);
+                            }
+                            None => {
+                                v.push(rest.to_owned());
+                                break;
+                            }
+                        }
+                    }
+                    v.reverse();
+                    v
+                }
+            };
+            Value::list(xs.iter().map(|x| Value::str(x)).collect())
+        }
+        "removeprefix" => {
+            let p = text(a.req(0, "prefix")?)?;
+            Value::str(t.strip_prefix(p).unwrap_or(t))
+        }
+        "removesuffix" => {
+            let p = text(a.req(0, "suffix")?)?;
+            Value::str(t.strip_suffix(p).unwrap_or(t))
+        }
+        "isnumeric" | "isdecimal" => {
+            Value::Bool(!t.is_empty() && t.chars().all(|c| if name == "isdecimal" { c.is_ascii_digit() || unicode::flags(c) & 2 != 0 } else { c.is_numeric() }))
+        }
+        "format" => return super::pystd::format(t, a.args, a.kwargs),
         "join" => {
             let xs = a
                 .req(0, "xs")?

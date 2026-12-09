@@ -216,21 +216,32 @@ process or container isolation.
 ## Python support
 
 Supported: indentation blocks, `def` with optional type hints (typed functions run on the JIT),
-bare assignment, Python truthiness, `if`/`elif`/`else`, `for`/`while` with `break`/`continue`,
-list, dict and set literals and comprehensions, generator expressions in calls, `lambda`, keyword
-and default arguments, tuple unpacking, slicing, f-strings, `@dataclass` classes with typed fields,
-`try`/`except`/`raise`, `import numpy as np` (mapped onto built-in tensors), the modules listed
-above, and `tools.NAME(...)` for host tools.
+nested `def` (lifted to the top level; the outer names they read are passed in, and lists or dicts
+they change are written back), bare assignment, Python truthiness, value-returning `a or b` and
+`a and b` (the right side runs only when needed), `if`/`elif`/`else`, `for`/`while` with
+`break`/`continue`, list, dict and set literals and comprehensions, generator expressions in calls,
+`lambda`, keyword and default arguments, tuple unpacking, slicing, f-strings and `str.format`,
+`@dataclass` classes with typed fields, `try`/`except`/`raise`, `with open(path, mode) as f` on
+virtual files (`r`, `w`, `a`; `read`, `readline`, `readlines`, iteration, `write`, `writelines`,
+`json.load`/`json.dump`, `csv.reader`/`csv.DictReader`/`csv.writer`, `print(..., file=f)`),
+`import numpy as np` (mapped onto built-in tensors), the modules listed above plus `collections`
+(`Counter`, `defaultdict`), `itertools`, `statistics`, `functools.reduce` and `string`, and
+`tools.NAME(...)` for host tools.
+
+`open()` uses the same rules as `read_file`/`write_file`: paths outside the virtual filesystem and
+writes to read-only mounts are R222, and file contents count against the memory budget (R224).
 
 Not supported yet (each gives a clear error with the Python line number):
 
-- classes with methods (only `@dataclass` classes with typed fields), nested functions,
-  `global`/`nonlocal`
-- `yield` and generators, `async`/`await`, `with`, `match`, the walrus operator `:=`, `*args`
-- `open()` (use `read_file`, `csv.read`, `json.load` on virtual files), `collections`, `itertools`
-  and other modules outside the built-in list, `datetime.date`
-- NumPy is a subset mapped onto the built-in tensors: `np.arange` always makes an integer tensor
-  (use `.astype(np.float64)`), and `np.maximum` needs two tensors
+- classes with methods (only `@dataclass` classes with typed fields), `global`/`nonlocal`
+- `yield` and generators, `async`/`await`, `with` on anything but `open()`, `match`, the walrus
+  operator `:=`, `*args`
+- binary files (`"rb"`, `"wb"`) and read-write (`"r+"`) files, modules outside the built-in list,
+  `datetime.date`
+- a nested `def` that changes an outer list or dict cannot be called inside a lambda,
+  comprehension, `or`/`and`, conditional expression, `elif` or `while` condition
+- NumPy is a subset mapped onto the built-in tensors; float tensors use the ptl default `f32`
+  (`np.arange(0.0, 1.0, 0.25)` and `np.linspace` too) unless you pass `dtype=np.float64`
 - No `pip` packages inside the sandbox (the Python bridge is a denied capability)
 
 ## Measured results
