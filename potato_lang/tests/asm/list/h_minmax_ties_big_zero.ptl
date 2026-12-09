@@ -1,0 +1,9 @@
+# Ties keep the first value. Here the ties are a zero with a sign, and ints against floats that
+# round to the same double.
+say min(0.0, -0.0)
+say max(-0.0, 0.0)
+say min(9007199254740993, 9007199254740992.0)
+say max(9007199254740992.0, 9007199254740993)
+say min(9223372036854775807, 9223372036854775806)
+say max(-9223372036854775807 - 1, -9223372036854775807)
+say min(9223372036854775807, 9223372036854776000.0)

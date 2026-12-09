@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.edit-2.schema.json",
+  "type": "object",
+  "required": ["schema", "file", "edits"],
+  "properties": {
+    "schema": {"const": "ptl.edit/2"},
+    "file": {"type": "string", "minLength": 1},
+    "require": {"enum": ["parse", "check"], "default": "parse"},
+    "edits": {"type": "array", "items": {
+      "type": "object",
+      "properties": {
+        "replace_symbol": {"type": "string"},
+        "with": {"type": "string"},
+        "insert_after": {"type": "string"},
+        "text": {"type": "string", "minLength": 1},
+        "delete_symbol": {"type": "string"},
+        "if_hash": {"type": "string", "pattern": "^[0-9a-f]{6}$"},
+        "old_text": {"type": "string", "minLength": 1},
+        "new_text": {"type": "string"},
+        "in": {"type": "string"},
+        "all": {"type": "boolean"}
+      },
+      "oneOf": [
+        {"required": ["replace_symbol", "with"], "not": {"anyOf": [{"required": ["insert_after"]}, {"required": ["delete_symbol"]}, {"required": ["old_text"]}]}},
+        {"required": ["insert_after", "text"], "not": {"anyOf": [{"required": ["replace_symbol"]}, {"required": ["delete_symbol"]}, {"required": ["old_text"]}]}},
+        {"required": ["delete_symbol"], "not": {"anyOf": [{"required": ["replace_symbol"]}, {"required": ["insert_after"]}, {"required": ["old_text"]}]}},
+        {"required": ["old_text", "new_text"], "not": {"anyOf": [{"required": ["replace_symbol"]}, {"required": ["insert_after"]}, {"required": ["delete_symbol"]}]}, "dependentRequired": {"if_hash": ["in"]}}
+      ]
+    }}
+  }
+}

@@ -1,0 +1,66 @@
+# Potato farm tycoon: a 5-year farm simulation with random weather, lists and functions
+let weathers = ["sunny", "rainy", "perfect", "drought", "frosty"]
+let growth = [3, 4, 5, 1, 2] # potatoes per seed, matching each weather
+var seeds = 20
+var coins = 50
+let sell_price = 2
+var history = []
+
+fn weather_report(w)
+    if w == "perfect"
+        return "Sun in the morning, rain at night. Potato heaven!"
+    elif w == "drought"
+        return "Not a cloud for months. The soil cracks."
+    elif w == "frosty"
+        return "Frost bites the leaves. Brrr."
+    elif w == "rainy"
+        return "Lots of rain. The potatoes drink and drink."
+    else
+        return "Warm and bright. A good year."
+    end
+end
+
+# A bar chart made of potatoes, one block per 10 potatoes
+fn bar(n)
+    return "#" * (n // 10)
+end
+
+print(f"Welcome to Spud Acres! You start with {seeds} seed potatoes and {coins} coins.")
+for year in range(1, 6)
+    print("")
+    print(f"=== Year {year} ===")
+    let w = random.choice(weathers)
+    let per_seed = growth[weathers.index(w)]
+    print(f"Weather: {w}. {weather_report(w)}")
+
+    # Every plant gives a few extra (or a few fewer) potatoes, just by luck.
+    var harvest = seeds * per_seed + random.randint(-5, 5)
+    harvest = max(harvest, 0)
+    print(f"You planted {seeds} and dug up {harvest} potatoes.")
+    history.append(harvest)
+
+    # Keep a quarter for next year's seeds, sell the rest.
+    let keep = harvest // 4
+    let sold = harvest - keep
+    coins += sold * sell_price
+    print(f"Kept {keep} as seed potatoes, sold {sold} for {sold * sell_price} coins.")
+
+    # Seed prices jump around at the market. Spend some coins on more seeds,
+    # but always keep 20 coins for a rainy day (and the barn only fits 30 more).
+    let seed_price = random.randint(4, 12)
+    let can_buy = max(0, (coins - 20) // seed_price)
+    let buy = min(can_buy, 30)
+    coins -= buy * seed_price
+    seeds = keep + buy
+    print(f"Seeds cost {seed_price} coins today. Bought {buy}. Next year you plant {seeds}. Coins: {coins}")
+end
+
+print("")
+print("=== The farm diary ===")
+for i in range(len(history))
+    print(f"Year {i + 1}: {bar(history[i])} {history[i]}")
+end
+let best = max(history)
+print(f"Best year: year {history.index(best) + 1} with {best} potatoes.")
+print(f"Total harvest: {sum(history)} potatoes. Average: {round(sum(history) / len(history))} a year.")
+print(f"Final purse: {coins} coins. Farmer's fact of the day: {potato_fact()}")

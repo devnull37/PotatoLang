@@ -1,0 +1,2 @@
+# A text amount is not a number, however long it is.
+sleep("123456789012345678901234567890123456789" * 60000)

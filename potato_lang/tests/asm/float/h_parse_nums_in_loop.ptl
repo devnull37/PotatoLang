@@ -1,0 +1,9 @@
+# Parsing in a loop and in a function: the reader keeps no state between calls.
+fn twice(x)
+    ret number(x) * 2.0
+end
+var total = 0.0
+for i in 1..26
+    total += twice("0." + text(i))
+end
+say total, twice("-1e-0"), twice(".25")

@@ -1,0 +1,7 @@
+let header = input().split()
+let n = int(header[0])
+let K = int(header[1])
+let arr = [int(x) for x in input().split()] if n > 0 else []
+let s = 0 if n == 0 else (n - K % n) % n
+let rotated = arr[s:] + arr[:s]
+print(" ".join([str(x) for x in rotated]))

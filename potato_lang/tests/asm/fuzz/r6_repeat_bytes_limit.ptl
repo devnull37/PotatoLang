@@ -1,0 +1,4 @@
+# The text repeat limit counts BYTES (100,000,000): 50,000,001 two-byte characters are too many,
+# although they are only 50,000,001 characters.
+say "ok"
+say len("é" * 50000001)

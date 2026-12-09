@@ -1,0 +1,8 @@
+# sum() adds with the same rules as +: ints add up as ints, and the total starts at int 0.
+say sum([1, 2, 3])
+say sum(range(1, 101))
+say sum([-5, 5, 10])
+say sum([0])
+say sum(range(10, 0, -1))
+say sum(range(1, 100001))
+say sum([-1, -2])

@@ -1,0 +1,13 @@
+# Two lists nested 200,000 levels deep, built the same way, then compared. The baker's equality
+# recursed once per level on the 8 MB kernel stack and crashed near 150,000 levels; the program
+# now runs on a 512 MB stack, like the interpreter's thread (rt_core.s, _start).
+var x = nothing
+for i in 1..200001
+    x = [x]
+end
+var y = nothing
+for i in 1..200001
+    y = [y]
+end
+say x == y
+say x == [x], len(x)

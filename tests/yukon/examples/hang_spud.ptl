@@ -1,0 +1,67 @@
+# Hang Spud: hangman with potato dishes (but nobody really gets hurt, Spud just gets peeled)
+let dishes = ["mashed potatoes", "hash browns", "gnocchi", "poutine", "rosti", "latkes", "jacket potato", "potato salad"]
+let word = random.choice(dishes)
+var guessed = []
+var misses = 0
+let max_misses = 6
+
+# Show the word with blanks for letters not found yet. Spaces show as they are.
+fn show_word()
+    var shown = []
+    for ch in word
+        if ch == " " or ch in guessed
+            shown.append(ch)
+        else
+            shown.append("_")
+        end
+    end
+    return " ".join(shown)
+end
+
+fn is_solved()
+    for ch in word
+        if ch != " " and ch not in guessed
+            return False
+        end
+    end
+    return True
+end
+
+# Spud loses a bit of skin for every miss.
+fn draw_spud()
+    let skin = max_misses - misses
+    print("  Spud: (" + "#" * skin + "." * misses + f")  misses: {misses}/{max_misses}")
+end
+
+print(f"Welcome to Hang Spud! Guess the potato dish, one letter at a time. {spud()}")
+while misses < max_misses and not is_solved()
+    print("")
+    draw_spud()
+    print(f"  Word: {show_word()}")
+    let raw = input("Pick a letter: ")
+    let letter = raw.strip(" .,!?").lower()
+    if len(letter) != 1
+        print("Just one letter please, like a single chip.")
+        continue
+    end
+    if letter in guessed
+        print(f"You already tried '{letter}'. Spud remembers.")
+        continue
+    end
+    guessed.append(letter)
+    if letter in word
+        print(f"Yes! '{letter}' is in there.")
+    else
+        print(f"No '{letter}'. Spud loses some skin!")
+        misses += 1
+    end
+end
+
+print("")
+if is_solved()
+    print(f"You got it: {word}! Spud is safe and delicious.")
+else
+    draw_spud()
+    print(f"Spud is fully peeled. The dish was: {word}")
+end
+print(f"Letters tried: {', '.join(sorted(guessed))}")

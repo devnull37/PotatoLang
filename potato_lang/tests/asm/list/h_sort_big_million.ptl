@@ -1,0 +1,8 @@
+# A million items, shuffled, then sorted again. The checks look at the ends, the middle,
+# the sum, and whether the answer is the same as counting up.
+let big = shuffle(range(1, 1000001))
+let ordered = sort(big)
+say ordered[0], ordered[500000], ordered[-1]
+say sum(ordered)
+say ordered == range(1, 1000001)
+say big == ordered

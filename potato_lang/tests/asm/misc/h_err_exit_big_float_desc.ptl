@@ -1,0 +1,2 @@
+# A float of 1e16 or more is described in exponent form.
+exit(10000000000000000.0)

@@ -1,0 +1,6 @@
+type Point(x: float, y: float)
+type Cfg(lr: float = 0.1, steps: int = 100)
+var p = Point(1.0, 2.0)
+p.x = 2.0
+print(p, Point(x=0.5, y=1.5), p == Point(2.0, 2.0))
+print(Cfg(), Cfg(steps=5))

@@ -1,0 +1,20 @@
+# Rocket launch countdown for Spud's trip to the moon (count down, sleep and yell)
+print(f"Spud is strapped into the rocket. {spud()}")
+print("Mission control, start the countdown!")
+for t in range(10, 0, -1)
+    if t <= 3
+        print(f"{t}!!!".upper())
+    else
+        print(f"{t}...")
+    end
+    time.sleep(1)
+end
+print("lift off! fly, little potato, fly!".upper())
+
+# Count by steps to show the rocket climbing
+for height in range(0, 101, 25)
+    print("Altitude: " + "." * (height // 5) + f" {height} km")
+    time.sleep(0.3)
+end
+print("MOON REACHED. SPUD SAYS HI.".lower())
+print(f"Fun fact from up here: {potato_fact()}")

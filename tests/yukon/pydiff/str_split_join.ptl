@@ -1,0 +1,7 @@
+let line = "a,b,,c"
+print(line.split(","))
+print("  many   spaces here ".split())
+print("one two three".split(" "))
+print("-".join(["x", "y", "z"]), "".join(["a", "b"]), ", ".join([]))
+print("a\nb\r\nc\n".splitlines())
+print("k=v=w".partition("="), "novalue".partition("="))

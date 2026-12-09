@@ -1,0 +1,8 @@
+# for each over a text: one character per round, the same as chars
+for c in "á🥔日"
+    say "[{upper(c)}{lower(c)}]"
+end
+for c in chars("")
+    say "never"
+end
+say "done"

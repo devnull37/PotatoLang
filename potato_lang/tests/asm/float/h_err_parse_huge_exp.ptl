@@ -1,0 +1,2 @@
+# A float text whose value is past the largest double: "1e400" is not a number.
+say number("1e400")

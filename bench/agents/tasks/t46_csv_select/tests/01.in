@@ -1,0 +1,7 @@
+name,city
+age >= 18
+4
+name,age,city
+"Lee, Ann",30,Oslo
+Bo,12,Rome
+Cy,18,"Say ""hi"""

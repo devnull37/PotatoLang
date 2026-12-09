@@ -1,0 +1,4 @@
+let nums = [3, 1.5, -2, 0.0, 7, -2.5]
+print(sorted(nums))
+print(sorted(nums, reverse=True))
+print(max(nums), min(nums))

@@ -1,0 +1,2 @@
+# Hardening error case: <= between text and number. One problem, and it must print the same message and hint.
+say "a" <= 1

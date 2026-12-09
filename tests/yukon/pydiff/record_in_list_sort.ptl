@@ -1,0 +1,8 @@
+type Stat(word: str, count: int)
+let stats = [Stat("b", 3), Stat("a", 2), Stat("c", 3), Stat("d", 1)]
+let ranked = sorted(stats, key=lambda s: (-s.count, s.word))
+for s in ranked
+    print(f"{s.word:<3}{s.count:>3}")
+end
+print(ranked[0])
+print([s.word for s in stats if s.count > 1])

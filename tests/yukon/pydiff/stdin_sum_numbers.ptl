@@ -1,0 +1,11 @@
+var total = 0
+var count = 0
+while True
+    let line = input()
+    if line == "end"
+        break
+    end
+    total += int(line)
+    count += 1
+end
+print(count, total, total / count)

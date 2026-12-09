@@ -1,0 +1,9 @@
+fn greeting(name: str) -> str
+    return f"Hello, {name}!"
+end
+
+print(greeting("Spud"))
+
+test "greeting"
+    assert greeting("Yukon") == "Hello, Yukon!"
+end

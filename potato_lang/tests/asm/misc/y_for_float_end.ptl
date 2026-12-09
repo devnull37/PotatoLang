@@ -1,0 +1,4 @@
+# A for loop over a range wants whole numbers.
+for i in 0..2.5
+    say i
+end

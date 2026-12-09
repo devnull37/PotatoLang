@@ -1,0 +1,9 @@
+for i in range(4)
+    if i == 0
+        print("zero")
+    elif i % 2 == 1
+        print("odd", i)
+    else
+        print("even", i)
+    end
+end

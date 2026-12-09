@@ -1,0 +1,4 @@
+let sentence = "Potatoes are a tuberous crop"
+print("".join([c for c in sentence if c.lower() not in "aeiou"]))
+print(" ".join(w[::-1] for w in sentence.split()))
+print(" ".join(w.capitalize() for w in sentence.lower().split()))

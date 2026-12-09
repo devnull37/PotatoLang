@@ -1,0 +1,4 @@
+# Long texts: more digits than the reader keeps, and long zero runs before a digit.
+say number("0." + "0" * 400 + "1"), number("1" + "0" * 30 + "e-30"), number("1" + "0" * 22 + ".0")
+say number("0." + "0" * 323 + "5"), number("9" * 25 + "." + "9" * 25)
+say number("2." + "0" * 800 + "e-1074") * 1.0, number("3" + "0" * 40 + "e-41")

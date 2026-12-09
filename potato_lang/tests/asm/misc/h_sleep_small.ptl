@@ -1,0 +1,11 @@
+# Small and fractional sleeps: all of these give no time at all, or a little.
+sleep(0)
+sleep(0.0)
+sleep(0.4)
+sleep(0.0 - 0.4)
+sleep(0 - 1)
+sleep(0.0004 * 1000)
+sleep(1)
+sleep(2.5)
+sleep(1.5 * 60000)
+say "rest"

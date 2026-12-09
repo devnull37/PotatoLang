@@ -1,0 +1,19 @@
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+error[E0308]: mismatched types
+   --> src/jit/hosts.rs:29:51
+    |
+ 29 |             let result = ptl_jit::abi::list_alloc((*pointer).info, values.len());
+    |                          ------------------------ ^^^^^^^^^^^^^^^ expected `&ElemInfo`, found `*const ElemInfo`
+    |                          |
+    |                          arguments to this function are incorrect
+    |
+    = note: expected reference `&'static ElemInfo`
+             found raw pointer `*const ElemInfo`
+note: function defined here
+   --> /root/PotatoLang/ptl_jit/src/abi.rs:177:8
+    |
+177 | pub fn list_alloc(info: &'static ElemInfo, len: usize) -> *mut ListHdr {
+    |        ^^^^^^^^^^
+
+For more information about this error, try `rustc --explain E0308`.
+error: could not compile `potatolang` (lib) due to 1 previous error

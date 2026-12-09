@@ -1,0 +1,5 @@
+var best = inf
+for c in [5.0, 2.5, 9.0]
+    best = min(best, c)
+end
+print(best, inf > 1e308, -inf < 0)

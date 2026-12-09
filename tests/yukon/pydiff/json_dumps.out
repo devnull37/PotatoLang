@@ -1,0 +1,4 @@
+{"name": "spud", "age": 3, "tags": ["a", "b"], "ok": true, "none": null, "w": 2.5}
+[1, "two", [3.0]]
+"quote\"d" 5 null
+{"b": 1, "a": 2}

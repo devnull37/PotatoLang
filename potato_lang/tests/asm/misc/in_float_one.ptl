@@ -1,0 +1,2 @@
+let w = float(ask("Enter input: \n"))
+say int(w * 2.0), type_of(w)

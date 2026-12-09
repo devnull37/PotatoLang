@@ -1,0 +1,4 @@
+let q = tensor([[1.0, 0.0], [0.0, 1.0]])
+let v = tensor([[2.0, 3.0], [5.0, 7.0]])
+let mask = tensor([[True, False], [False, False]])
+print(attention(q, q, v, mask=mask))

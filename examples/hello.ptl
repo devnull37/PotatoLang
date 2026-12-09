@@ -1,0 +1,3 @@
+say "Hello, World"
+sleep(1000)
+say "After 1 second"

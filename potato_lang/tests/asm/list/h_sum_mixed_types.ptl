@@ -1,0 +1,12 @@
+# sum() follows the + rules: ints stay ints until a float shows up, and the total can pass
+# through the i64 limits as long as the final answer fits.
+say sum([1.5, 2, 3])
+say sum([2, 3, 1.5])
+say sum([-0.0])
+say sum([0.1, 0.2])
+say sum([9223372036854775807, 0.5])
+say sum([9223372036854775807, -9223372036854775807 - 1])
+say sum([-9223372036854775807 - 1, 9223372036854775807])
+say sum([-1, -2.5, 4])
+say sum([0, 0, 0.0])
+say sum([1.0, 2.0])

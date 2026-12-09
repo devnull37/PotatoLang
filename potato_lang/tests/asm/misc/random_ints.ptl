@@ -1,0 +1,12 @@
+# random(a, b): a whole number from a to b, both included. Seed 42 (asm-check sets it).
+say random(5, 5), random(5, 5)
+say random(0 - 3, 3), random(0 - 3, 3), random(0 - 3, 3), random(0 - 3, 3)
+say random(0 - 3, 3), random(0 - 3, 3), random(0 - 3, 3), random(0 - 3, 3)
+say random(1, 6), random(1, 6), random(1, 6), random(1, 6), random(1, 6), random(1, 6)
+say random(1, 100)
+say random(0, 1000000), random(0, 1000000), random(0, 1000000)
+say random(0 - 9223372036854775807 - 1, 9223372036854775807)
+say random(0 - 9223372036854775807 - 1, 0 - 9223372036854775807 - 1)
+say random(0 - 9223372036854775807 - 1, 0 - 9223372036854775807)
+say random(0 - 1000000000, 1000000000), random(0 - 100000, 100000)
+say random(0 - 2, 0 - 1), random(0 - 2, 0 - 1), random(0 - 2, 0 - 1)

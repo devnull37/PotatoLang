@@ -1,0 +1,30 @@
+let header = list(map(int, input().split()))
+let k = header[0]
+let amount = header[1]
+let coins = list(map(int, input().split()))
+let mod = 1000000007
+let ways = [0] * (amount + 1)
+let minimum = [amount + 1] * (amount + 1)
+ways[0] = 1
+minimum[0] = 0
+
+var i = 0
+var coin = 0
+var total = 0
+while i < k:
+    coin = coins[i]
+    total = coin
+    while total <= amount:
+        ways[total] = (ways[total] + ways[total - coin]) % mod
+        minimum[total] = min(minimum[total], minimum[total - coin] + 1)
+        total = total + 1
+    end
+    i = i + 1
+end
+
+print(f"ways {ways[amount]}")
+if minimum[amount] <= amount:
+    print(f"min {minimum[amount]}")
+else:
+    print("min -1")
+end

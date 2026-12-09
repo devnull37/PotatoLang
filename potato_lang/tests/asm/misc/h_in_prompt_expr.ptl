@@ -1,0 +1,4 @@
+# The prompt can be any expression. It is shown once per question, with no newline.
+let who = "Spud"
+let answer = ask_num("Hello " + who + ", what is 6 times 7? ")
+say answer * 1

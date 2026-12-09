@@ -1,0 +1,9 @@
+{
+  "reason": "Add per-attempt durable checkpoints and fair primary/OpenCode scheduling",
+  "in_flight_workdirs": [
+    "/root/.cache/ptl-targets/e5/phase-b-p7t7d05s",
+    "/root/.cache/ptl-targets/e5/phase-b-e6qlduvd"
+  ],
+  "delivered_first_drafts": 0,
+  "completed_episodes_preserved": true
+}

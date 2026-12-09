@@ -1,0 +1,3 @@
+say "a"
+exit(3)
+say "never"

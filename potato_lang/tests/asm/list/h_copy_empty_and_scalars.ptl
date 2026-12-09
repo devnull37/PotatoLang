@@ -1,0 +1,12 @@
+# copy() of an empty list is a new empty list. Copying anything else gives the same thing back.
+let a = []
+var b = copy(a)
+b += 1
+say a, b
+let c = copy(b)
+let gone = pop(c)
+say b, c, gone
+say copy(nothing)
+say copy(-0.0)
+say copy(9223372036854775807)
+say copy(range(3, 0, -1))

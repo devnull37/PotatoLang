@@ -1,0 +1,17 @@
+# 4000 calls in a row, each one returning from inside a loop: the call depth must come back
+# down after every call, so the 3000-call limit is never reached. The last line fails.
+fn pick_(n)
+    for i in 1..4
+        if i == n
+            ret i * 10
+        end
+    end
+    ret 0
+end
+
+var total = 0
+for k in 1..4001
+    total += pick_(2)
+end
+say total
+say pick_(9) - "x"

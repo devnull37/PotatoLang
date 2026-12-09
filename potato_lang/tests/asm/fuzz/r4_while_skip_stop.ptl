@@ -1,0 +1,21 @@
+# skip goes to the next pass of a while (the counter is already up), stop leaves it. A for each
+# walks the items it started with, even when the body adds to the list.
+var n = 0
+var odd = []
+while n < 10
+    n = n + 1
+    if n % 2 == 0
+        continue
+    end
+    if n > 7
+        break
+    end
+    odd += n
+end
+say odd
+var L = [1, 2, 3]
+for x in L
+    L += x * 10
+    say x
+end
+say L

@@ -1,0 +1,244 @@
+--- a/ptl_jit/src/jit.rs
++++ b/ptl_jit/src/jit.rs
+@@ -333,7 +333,8 @@
+         // Small scalar loops retain their original allocation/layout: removing
+         // their dispatch saved instructions but regressed some cycle samples.
+         let entry_only = self.osr && m.funcs.iter().any(|f| has_loop(&f.body)
+-            && f.locals.iter().any(|l| m.elem_of(l.ty) == Some(Ty::F64)));
++            && f.locals.iter().any(|l| m.elem_of(l.ty) == Some(Ty::F64)))
++            && !std::env::var("PTL_P6D_DISABLE").unwrap_or_default().contains("warm");
+         if entry_only { preferred.osr = false; }
+         let mut warm = preferred.load_cached_with_key(m, key.as_ref())?;
+         if warm.is_none() && entry_only {
+@@ -360,6 +361,7 @@
+ 
+     fn compile_impl(&self, m: &Module, ir_key: Option<&Option<Vec<u8>>>) -> Result<CompiledModule, JitError> {
+         let t0 = Instant::now();
++        let disabled = std::env::var("PTL_P6D_DISABLE").unwrap_or_default();
+         let trace = std::env::var_os("PTL_JIT_CACHE_TRACE").is_some();
+         let mut stage = t0;
+         macro_rules! stage {
+@@ -447,6 +449,7 @@
+             key.extend_from_slice(&shared_flags_key);
+             isa.isa_flags_hash_key().hash(&mut FlagWriter(&mut key));
+             key.extend_from_slice(if self.profiling { b"profile=1" } else { b"profile=0" });
++            key.extend_from_slice(disabled.as_bytes());
+             match ir_key {
+                 Some(key_ir) => key.extend_from_slice(key_ir.as_ref()?),
+                 None => key.extend(crate::cache::ir_key(m, &self.static_keys)?),
+@@ -565,7 +568,7 @@
+                     host_ptrs: &host_ptrs,
+                     uniform_hosts: &uniform_hosts,
+                     tiered: self.tiered,
+-                    osr: self.osr,
++                    osr: self.osr && !(self.dump && std::env::var_os("PTL_P6D_DUMP_ENTRY").is_some()),
+                     profiling: self.profiling,
+                     resume: None,
+                     resume_dispatch: None,
+@@ -574,7 +577,12 @@
+                     active_state: Vec::new(),
+                     aliases: HashMap::new(),
+                     range_proofs: Vec::new(),
+-                    integer_facts: Facts::analyze(m, f),
++                    integer_facts: if disabled.contains("ranges") { Facts::empty() } else { Facts::analyze(m, f) },
++                    compare_checks: !disabled.contains("compare"),
++                    constant_mul: !disabled.contains("multiply"),
++                    optimize_integer: !disabled.contains("integer"),
++                    index_facts: HashMap::new(),
++                    reuse_bounds: !disabled.contains("bounds"),
+                     list_facts: HashMap::new(),
+                     active_facts: Vec::new(),
+                     assigned: (0..f.n_params as u32).map(|n| (LocalId(n), 0)).collect(),
+@@ -919,6 +927,11 @@
+     aliases: HashMap<LocalId, Expr>,
+     range_proofs: Vec<(LocalId, LocalId)>,
+     integer_facts: Facts,
++    compare_checks: bool,
++    constant_mul: bool,
++    optimize_integer: bool,
++    index_facts: HashMap<(V, V), V>,
++    reuse_bounds: bool,
+     /// Loop-invariant facts about list locals in the loops being lowered.
+     list_facts: HashMap<LocalId, ListFact>,
+     /// Hoisted lists, innermost last (their lengths travel in the OSR snapshot).
+@@ -1575,14 +1588,18 @@
+                 let merge = self.b.create_block();
+                 self.b.ins().brif(cv, tb, &[], eb, &[]);
+                 self.b.switch_to_block(tb);
++                self.index_facts.clear();
+                 self.block(t);
+                 self.b.ins().jump(merge, &[]);
+                 self.b.switch_to_block(eb);
++                self.index_facts.clear();
+                 self.block(e);
+                 self.b.ins().jump(merge, &[]);
+                 self.b.switch_to_block(merge);
++                self.index_facts.clear();
+             }
+             StmtKind::While(c, body) => {
++                self.index_facts.clear();
+                 // A small condition without calls is repeated at the bottom of the loop
+                 // (loop rotation: one taken branch per iteration instead of three).
+                 let rotate = !any_expr(c, &mut |e| matches!(e.kind, ExprKind::Call(..) | ExprKind::CallHost(..)))
+@@ -1597,11 +1614,13 @@
+                 let cv = self.scalar(c);
+                 self.b.ins().brif(cv, bb, &[], exit, &[]);
+                 self.b.switch_to_block(bb);
++                self.index_facts.clear();
+                 self.loops.push((latch, exit));
+                 self.block(body);
+                 self.loops.pop();
+                 self.b.ins().jump(latch, &[]);
+                 self.b.switch_to_block(latch);
++                self.index_facts.clear();
+                 self.tier_tick(true);
+                 let resume = self.loop_osr();
+                 if rotate {
+@@ -1612,9 +1631,11 @@
+                 }
+                 if let Some(resume) = resume {
+                     self.b.switch_to_block(resume);
+-                        self.b.ins().jump(header, &[]);
++                    self.index_facts.clear();
++                    self.b.ins().jump(header, &[]);
+                 }
+                 self.b.switch_to_block(exit);
++                self.index_facts.clear();
+                 self.leave_lists(hoisted);
+             }
+             StmtKind::ForRange { var, start, end, step, body } => self.for_range(*var, start, end, step.as_ref(), body, line),
+@@ -1649,6 +1670,7 @@
+     }
+ 
+     fn for_range(&mut self, var: LocalId, start: &Expr, end: &Expr, step: Option<&Expr>, body: &[Stmt], line: Line) {
++        self.index_facts.clear();
+         let proof = if matches!(self.resolve(start).kind, ExprKind::I64(0))
+             && step.map_or(true, |e| matches!(self.resolve(e).kind, ExprKind::I64(1))) {
+             match &self.resolve(end).kind {
+@@ -1701,6 +1723,7 @@
+         self.b.ins().brif(cond, bb, &[], exit, &[]);
+ 
+         self.b.switch_to_block(bb);
++        self.index_facts.clear();
+         let c = self.b.use_var(counter);
+         let vv = self.vars[var.0 as usize][0];
+         self.b.def_var(vv, c);
+@@ -1714,6 +1737,7 @@
+         self.b.ins().jump(latch, &[]);
+ 
+         self.b.switch_to_block(latch);
++        self.index_facts.clear();
+         self.tier_tick(true);
+         let resume = self.loop_osr();
+         self.range_advance(counter, stride, const_step, exit);
+@@ -1725,6 +1749,7 @@
+             self.b.ins().jump(header, &[]);
+         }
+         self.b.switch_to_block(exit);
++        self.index_facts.clear();
+         self.leave_lists(hoisted);
+         self.active_state.truncate(self.active_state.len() - 3);
+     }
+@@ -1902,6 +1927,10 @@
+ 
+     /// Wrap index `i` for length `n` and check it; returns the index in `0..n`.
+     fn checked_index(&mut self, i: V, n: V, line: Line, fptr: usize, extra: &[V], nonneg: bool) -> V {
++        let key = (self.b.func.dfg.resolve_aliases(i), self.b.func.dfg.resolve_aliases(n));
++        if self.reuse_bounds {
++            if let Some(j) = self.index_facts.get(&key) { return *j; }
++        }
+         if self.profiling { self.call_rt(fnptr!(crate::profiling::bounds), &[], &[], &[]); }
+         let j = if nonneg { i } else {
+             let neg = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, i, 0);
+@@ -1915,6 +1944,7 @@
+             args.push(n);
+         }
+         self.fail_unless_with(ok, line, fptr, &args);
++        if self.reuse_bounds { self.index_facts.insert(key, j); }
+         j
+     }
+ 
+@@ -2008,7 +2038,7 @@
+                             (pv, self.b.ins().load(types::I64, MemFlagsData::trusted(), pv, LIST_LEN))
+                         }
+                     };
+-                    let j = if p.path.len() == 1 && self.integer_facts.place_index_safe(p, e) { i }
++                    let j = if self.reuse_bounds && p.path.len() == 1 && self.integer_facts.place_index_safe(p, e) { i }
+                         else { self.checked_index(i, n, line, fnptr!(abi::rt_index_error), &[], nonneg) };
+                     let (_, offs, size) = self.elem_layout(elem);
+                     let base = self.elem_addr(pv, j, size);
+@@ -2094,7 +2124,7 @@
+                 let elem = self.ty(e);
+                 let iv = self.scalar(i);
+                 let p = vals[0];
+-                let j = if self.index_proven(v, i) || self.integer_facts.index_safe(v, i) { iv } else {
++                let j = if self.index_proven(v, i) || (self.reuse_bounds && self.integer_facts.index_safe(v, i)) { iv } else {
+                     let n = self.list_len(v, p);
+                     let nonneg = self.is_nonneg(i);
+                     self.checked_index(iv, n, e.line, fnptr!(abi::rt_index_error), &[], nonneg)
+@@ -2166,6 +2196,7 @@
+                 vec![self.binary_int(*op, x, y, const_rhs, ranges, line)]
+             }
+             ExprKind::Cond(c, a, b) => {
++                self.index_facts.clear();
+                 let t = self.ty(e);
+                 let cv = self.scalar(c);
+                 let tb = self.b.create_block();
+@@ -2176,11 +2207,13 @@
+                 self.b.ins().brif(cv, tb, &[], eb, &[]);
+                 for (blk, x) in [(tb, a), (eb, b)] {
+                     self.b.switch_to_block(blk);
+-                        let vals = self.owned(x);
++                    self.index_facts.clear();
++                    let vals = self.owned(x);
+                     let args: Vec<BlockArg> = vals.into_iter().map(BlockArg::Value).collect();
+                     self.b.ins().jump(merge, &args);
+                 }
+                 self.b.switch_to_block(merge);
++                self.index_facts.clear();
+                 res
+             }
+             ExprKind::Call(id, args) => {
+@@ -2418,7 +2451,7 @@
+     /// these compare/branch pairs fuse, unlike signed add's seto/test sequence.
+     fn integer_op(&mut self, op: BinOp, x: V, y: V, rhs: Option<i64>, ranges: (Range, Range)) -> (V, Option<V>) {
+         let (a, b) = ranges;
+-        if a.safe(op, b) {
++        if self.optimize_integer && a.safe(op, b) {
+             let r = match op { BinOp::Add => self.b.ins().iadd(x, y),
+                 BinOp::Sub => self.b.ins().isub(x, y), _ => self.b.ins().imul(x, y) };
+             return (r, None);
+@@ -2429,7 +2462,7 @@
+             let (r, of) = self.add_const(x, if op == BinOp::Add { k } else { -k });
+             return (r, Some(of));
+         }
+-        if matches!(op, BinOp::Add | BinOp::Sub)
++        if self.optimize_integer && self.compare_checks && matches!(op, BinOp::Add | BinOp::Sub)
+             && (b.lo >= 0 || b.hi <= 0) {
+             let r = if op == BinOp::Add { self.b.ins().iadd(x, y) } else { self.b.ins().isub(x, y) };
+             let below = (op == BinOp::Add) == (b.lo >= 0);
+@@ -2439,7 +2472,7 @@
+         // A non-negative input times a positive constant needs one upper bound
+         // and a shift/lea/immediate multiply, without RAX/RDX clobbers. The
+         // two-sided guard for unrestricted inputs was measured and rejected.
+-        if op == BinOp::Mul && a.lo >= 0 {
++        if self.optimize_integer && self.constant_mul && op == BinOp::Mul && a.lo >= 0 {
+             if let Some(k) = rhs.filter(|k| *k > 0) {
+                 let of = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, x, i64::MAX / k);
+                 let r = self.b.ins().imul_imm_s(x, k);
+@@ -2582,6 +2615,7 @@
+             return if k == is_and { self.scalar(b) } else { self.b.ins().iconst(types::I8, k as i64) };
+         }
+         let x = self.scalar(a);
++        self.index_facts.clear();
+         let rhs = self.b.create_block();
+         let merge = self.b.create_block();
+         let r = self.b.append_block_param(merge, types::I8);
+@@ -2594,6 +2628,7 @@
+         let y = self.scalar(b);
+         self.b.ins().jump(merge, &[BlockArg::Value(y)]);
+         self.b.switch_to_block(merge);
++        self.index_facts.clear();
+         r
+     }
+ 

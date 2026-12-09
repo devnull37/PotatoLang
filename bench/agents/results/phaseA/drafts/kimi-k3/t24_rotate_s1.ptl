@@ -1,0 +1,19 @@
+let parts = input().split()
+let n = int(parts[0])
+let k = int(parts[1])
+var xs = []
+if n > 0
+    let fields = input().split()
+    var i = 0
+    while i < n
+        xs.append(int(fields[i]))
+        i = i + 1
+    end
+end
+if n == 0
+    print("")
+else
+    let r = k % n
+    let out = xs[n - r:] + xs[:n - r]
+    print(" ".join(map(str, out)))
+end

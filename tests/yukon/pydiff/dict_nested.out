@@ -1,0 +1,4 @@
+ann 31 ['ptl', 'py']
+bob 25 ['rust']
+cid 40 ['c']
+{'age': 31, 'langs': ['ptl', 'py']}

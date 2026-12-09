@@ -1,0 +1,7 @@
+# pick() gives back the same item, not a copy. Changing it changes the list it came from.
+let inner = [1, 2]
+let outer = [inner, "x"]
+var got = pick([inner])
+got += 3
+say inner
+say outer

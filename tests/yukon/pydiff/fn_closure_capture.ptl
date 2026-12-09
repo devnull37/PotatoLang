@@ -1,0 +1,9 @@
+let base = 10
+let add_base = lambda x: x + base
+print(add_base(5))
+fn make_scale(k: int)
+    return lambda x: x * k
+end
+let triple = make_scale(3)
+let half_up = make_scale(5)
+print(triple(7), half_up(2))

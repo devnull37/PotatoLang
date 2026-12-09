@@ -1,0 +1,2 @@
+# Hardening error case: a float times text (the message shows the number, so it needs rt_float).
+say 2.5 * "ab"

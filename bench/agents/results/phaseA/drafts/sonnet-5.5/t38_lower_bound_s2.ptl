@@ -1,0 +1,65 @@
+fn read_tok_line()
+    var s = input()
+    while len(s.split()) == 0
+        s = input()
+    end
+    return s.split()
+end
+
+fn lower(a, x, n)
+    var lo = 0
+    var hi = n
+    while lo < hi
+        let mid = (lo + hi) // 2
+        if a[mid] < x
+            lo = mid + 1
+        else
+            hi = mid
+        end
+    end
+    return lo
+end
+
+fn upper(a, x, n)
+    var lo = 0
+    var hi = n
+    while lo < hi
+        let mid = (lo + hi) // 2
+        if a[mid] <= x
+            lo = mid + 1
+        else
+            hi = mid
+        end
+    end
+    return lo
+end
+
+let n = int(read_tok_line()[0])
+var a = []
+while len(a) < n
+    let t = input().split()
+    for v in t
+        a.append(int(v))
+    end
+end
+let qt = read_tok_line()
+let q = int(qt[0])
+var qs = []
+for v in qt[1:]
+    qs.append(int(v))
+end
+while len(qs) < q
+    let t = input().split()
+    for v in t
+        qs.append(int(v))
+    end
+end
+var out = []
+for x in qs
+    let l = lower(a, x, n)
+    let h = upper(a, x, n)
+    out.append(f"{l} {h} {h - l}")
+end
+if len(out) > 0
+    print("\n".join(out))
+end

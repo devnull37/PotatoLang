@@ -1,0 +1,34 @@
+let n = int(input())
+var section = "global"
+let settings = {}
+var malformed = 0
+var i = 0
+
+while i < n:
+    let line = input().strip()
+    if line == "" or line.startswith("#") or line.startswith(";"):
+        i += 1
+        continue
+    end
+
+    if line.startswith("[") and line.endswith("]"):
+        section = line[1:-1].strip()
+    elif "=" in line:
+        let parts = line.split("=", 1)
+        let key = parts[0].strip()
+        let value = parts[1].strip()
+        settings[(section, key)] = value
+    else:
+        malformed += 1
+    end
+    i += 1
+end
+
+let entries = sorted(settings)
+var j = 0
+while j < len(entries):
+    let entry = entries[j]
+    print(f"{entry[0]}.{entry[1]}={settings[entry]}")
+    j += 1
+end
+print(f"malformed {malformed}")

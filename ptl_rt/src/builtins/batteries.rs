@@ -1,0 +1,618 @@
+//! B1 batteries: csv, files and paths, regex, env/args, subprocess, an HTTP client.
+//! Names and meaning follow Python (`re.sub`, `os.path.join`, `requests.get`); results are plain
+//! values (str, list, dict), because ptl has no classes. All failures abort with R218.
+use super::{host::Host, json, number, text, Args, Runtime};
+use crate::{fmt, Dict, Fault, RtResult, Value};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+const PREFIXES: &[&str] = &[
+    "csv.", "re.", "os.", "glob.", "sys.", "requests.", "subprocess.", "datetime.", "plot.",
+];
+pub fn handles(name: &str) -> bool {
+    PREFIXES.iter().any(|p| name.starts_with(p))
+        || matches!(
+            name,
+            "append_file" | "json.load" | "json.dump" | "time.strftime"
+        )
+}
+fn io(e: impl std::fmt::Display) -> Fault {
+    Fault::new("R218", e.to_string())
+}
+static ARGS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+/// The CLI sets `sys.argv` (script path first, as in Python).
+pub fn set_program_args(args: Vec<String>) {
+    *ARGS.get_or_init(Default::default).lock().unwrap() = args;
+}
+pub fn constant(name: &str) -> Option<Value> {
+    match name {
+        "sys.argv" => {
+            let args = ARGS.get_or_init(Default::default).lock().unwrap();
+            Some(Value::list(args.iter().map(|s| Value::str(s)).collect()))
+        }
+        "os.environ" => {
+            let mut vars: Vec<_> = std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .collect();
+            vars.sort();
+            Dict::from_pairs(vars.iter().map(|(k, v)| (Value::str(k), Value::str(v)))).ok().map(Value::Dict)
+        }
+        _ => None,
+    }
+}
+fn strs(v: &Value) -> RtResult<Vec<String>> {
+    v.iter()?.map(|x| text(&x).map(str::to_owned)).collect()
+}
+fn opt_text<'a>(a: &'a Args, i: usize, k: &str) -> RtResult<Option<&'a str>> {
+    a.opt(i, k).filter(|v| !v.is_none()).map(text).transpose()
+}
+fn some_str(s: Option<String>) -> Value {
+    s.map_or(Value::None, |s| Value::str(&s))
+}
+
+pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResult<Value> {
+    Ok(match name {
+        "append_file" => {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(text(a.req(0, "path")?)?).map_err(io)?;
+            f.write_all(text(a.req(1, "s")?)?.as_bytes()).map_err(io)?;
+            Value::None
+        }
+        "json.load" => json::loads(&rt.host.read_file(text(a.req(0, "path")?)?)?)?,
+        "json.dump" => {
+            let mut s = json::dumps(a.req(0, "x")?, a)?;
+            s.push('\n');
+            rt.host.write_file(text(a.req(1, "path")?)?, &s)?;
+            Value::None
+        }
+        "csv.loads" => rows_value(parse_csv(text(a.req(0, "s")?)?, delimiter(a)?)?),
+        "csv.read" => rows_value(parse_csv(&rt.host.read_file(text(a.req(0, "path")?)?)?, delimiter(a)?)?),
+        "csv.read_dicts" => dicts_value(parse_csv(&rt.host.read_file(text(a.req(0, "path")?)?)?, delimiter(a)?)?)?,
+        "csv.dumps" => Value::str(&write_csv(&table(a.req(0, "rows")?)?, delimiter(a)?)),
+        "csv.write" => {
+            rt.host.write_file(text(a.req(0, "path")?)?, &write_csv(&table(a.req(1, "rows")?)?, delimiter(a)?))?;
+            Value::None
+        }
+        "csv.write_dicts" => {
+            let rows = a.req(1, "rows")?;
+            let mut fields = match a.kw("fieldnames").filter(|v| !v.is_none()) {
+                Some(f) => strs(f)?,
+                None => Vec::new(),
+            };
+            let given = !fields.is_empty();
+            let records = rows.iter()?.collect::<Vec<_>>();
+            for r in &records {
+                let Value::Dict(d) = r else { return Err(Fault::wrong_type("csv.write_dicts needs a list of dicts")) };
+                if !given {
+                    for k in d.keys() {
+                        let k = fmt::str(k);
+                        if !fields.contains(&k) {
+                            fields.push(k);
+                        }
+                    }
+                }
+            }
+            let mut out = vec![fields.clone()];
+            for r in &records {
+                let Value::Dict(d) = r else { unreachable!() };
+                out.push(fields.iter().map(|f| match d.get(&Value::str(f)) {
+                    Ok(Some(v)) => cell(v),
+                    _ => String::new(),
+                }).collect());
+            }
+            rt.host.write_file(text(a.req(0, "path")?)?, &write_csv(&out, delimiter(a)?))?;
+            Value::None
+        }
+        "os.getenv" => match std::env::var(text(a.req(0, "key")?)?) {
+            Ok(v) => Value::str(&v),
+            Err(_) => a.opt(1, "default").cloned().unwrap_or(Value::None),
+        },
+        "os.getcwd" => Value::str(&std::env::current_dir().map_err(io)?.to_string_lossy()),
+        "os.listdir" => {
+            let mut names = std::fs::read_dir(opt_text(a, 0, "path")?.unwrap_or("."))
+                .map_err(io)?
+                .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(io)?;
+            names.sort();
+            Value::list(names.iter().map(|s| Value::str(s)).collect())
+        }
+        "os.makedirs" => {
+            std::fs::create_dir_all(text(a.req(0, "path")?)?).map_err(io)?;
+            Value::None
+        }
+        "os.remove" => {
+            let p = std::path::Path::new(text(a.req(0, "path")?)?);
+            if p.is_dir() { std::fs::remove_dir(p) } else { std::fs::remove_file(p) }.map_err(io)?;
+            Value::None
+        }
+        "os.rename" => {
+            std::fs::rename(text(a.req(0, "src")?)?, text(a.req(1, "dst")?)?).map_err(io)?;
+            Value::None
+        }
+        "os.path.exists" => Value::Bool(std::path::Path::new(text(a.req(0, "path")?)?).exists()),
+        "os.path.isfile" => Value::Bool(std::path::Path::new(text(a.req(0, "path")?)?).is_file()),
+        "os.path.isdir" => Value::Bool(std::path::Path::new(text(a.req(0, "path")?)?).is_dir()),
+        "os.path.getsize" => Value::Int(std::fs::metadata(text(a.req(0, "path")?)?).map_err(io)?.len() as i64),
+        "os.path.join" => {
+            let mut out = String::new();
+            for p in a.args {
+                let p = text(p)?;
+                if p.starts_with('/') || out.is_empty() {
+                    out = p.to_owned();
+                } else {
+                    if !out.ends_with('/') {
+                        out.push('/');
+                    }
+                    out.push_str(p);
+                }
+            }
+            Value::str(&out)
+        }
+        "os.path.basename" => Value::str(split_path(text(a.req(0, "path")?)?).1),
+        "os.path.dirname" => Value::str(split_path(text(a.req(0, "path")?)?).0),
+        "os.path.splitext" => {
+            let p = text(a.req(0, "path")?)?;
+            let (dir, base) = split_path(p);
+            let stem_end = match base.rfind('.') {
+                Some(i) if i > 0 && base[..i].chars().any(|c| c != '.') => i,
+                _ => base.len(),
+            };
+            let cut = p.len() - base.len() + stem_end;
+            let _ = dir;
+            Value::tuple(vec![Value::str(&p[..cut]), Value::str(&p[cut..])])
+        }
+        "glob.glob" => {
+            let recursive = a.bool_kw("recursive", false)?;
+            Value::list(glob(text(a.req(0, "pattern")?)?, recursive)?.iter().map(|s| Value::str(s)).collect())
+        }
+        "re.match" | "re.search" | "re.fullmatch" => {
+            let pat = text(a.req(0, "pattern")?)?;
+            let s = text(a.req(1, "string")?)?;
+            let re = regex_for(if name == "re.fullmatch" { format!("\\A(?:{pat})\\z") } else { pat.to_owned() })?;
+            let m = re.find(s).filter(|m| name != "re.match" || m.start() == 0);
+            some_str(m.map(|m| m.as_str().to_owned()))
+        }
+        "re.groups" | "re.groupdict" => {
+            let re = regex_for(text(a.req(0, "pattern")?)?.to_owned())?;
+            match re.captures(text(a.req(1, "string")?)?) {
+                None => Value::None,
+                Some(c) if name == "re.groups" => Value::list(
+                    (1..c.len()).map(|i| some_str(c.get(i).map(|m| m.as_str().to_owned()))).collect(),
+                ),
+                Some(c) => Value::Dict(Dict::from_pairs(re.capture_names().flatten().map(|n| {
+                    (Value::str(n), some_str(c.name(n).map(|m| m.as_str().to_owned())))
+                }))?),
+            }
+        }
+        "re.findall" => {
+            let re = regex_for(text(a.req(0, "pattern")?)?.to_owned())?;
+            let groups = re.captures_len() - 1;
+            let mut out = Vec::new();
+            for c in re.captures_iter(text(a.req(1, "string")?)?) {
+                let g = |i: usize| Value::str(c.get(i).map_or("", |m| m.as_str()));
+                out.push(match groups {
+                    0 => g(0),
+                    1 => g(1),
+                    n => Value::tuple((1..=n).map(g).collect()),
+                });
+            }
+            Value::list(out)
+        }
+        "re.sub" => {
+            let re = regex_for(text(a.req(0, "pattern")?)?.to_owned())?;
+            let repl = translate_replacement(text(a.req(1, "repl")?)?);
+            let n = a.int_opt(3, "count", 0)?;
+            Value::str(&re.replacen(text(a.req(2, "string")?)?, n.max(0) as usize, repl.as_str()))
+        }
+        "re.split" => {
+            let re = regex_for(text(a.req(0, "pattern")?)?.to_owned())?;
+            let s = text(a.req(1, "string")?)?;
+            let max = a.int_opt(2, "maxsplit", 0)?;
+            let (mut out, mut last, mut n) = (Vec::new(), 0, 0);
+            for c in re.captures_iter(s) {
+                let m = c.get(0).unwrap();
+                if m.range().is_empty() && (m.start() == 0 || m.start() == s.len()) {
+                    continue;
+                }
+                if max > 0 && n >= max {
+                    break;
+                }
+                out.push(Value::str(&s[last..m.start()]));
+                for i in 1..c.len() {
+                    out.push(c.get(i).map_or(Value::None, |g| Value::str(g.as_str())));
+                }
+                last = m.end();
+                n += 1;
+            }
+            out.push(Value::str(&s[last..]));
+            Value::list(out)
+        }
+        "re.escape" => Value::str(&regex::escape(text(a.req(0, "pattern")?)?)),
+        "subprocess.run" => run_process(a)?,
+        n if n.starts_with("requests.") => request(&n["requests.".len()..].to_uppercase(), a)?,
+        n if n.starts_with("datetime.") || n == "time.strftime" => super::batteries_time::call(rt, n, a)?,
+        n if n.starts_with("plot.") => return super::plot::call(rt, n, a),
+        _ => return Err(Fault::wrong_type(format!("{name} is not implemented"))),
+    })
+}
+
+// ---- csv ----
+fn delimiter(a: &Args) -> RtResult<char> {
+    let d = a.text_kw("delimiter", ",")?;
+    let mut it = d.chars();
+    match (it.next(), it.next()) {
+        (Some(c), None) => Ok(c),
+        _ => Err(Fault::wrong_type("delimiter must be one character")),
+    }
+}
+fn parse_csv(s: &str, delim: char) -> RtResult<Vec<Vec<String>>> {
+    let (mut rows, mut row, mut field) = (Vec::new(), Vec::new(), String::new());
+    let (mut quoted, mut started) = (false, false);
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if quoted {
+            if c == '"' {
+                if it.peek() == Some(&'"') {
+                    it.next();
+                    field.push('"');
+                } else {
+                    quoted = false;
+                }
+            } else {
+                field.push(c);
+            }
+        } else if c == '"' && field.is_empty() {
+            quoted = true;
+            started = true;
+        } else if c == delim {
+            row.push(std::mem::take(&mut field));
+            started = true;
+        } else if c == '\n' || c == '\r' {
+            if c == '\r' && it.peek() == Some(&'\n') {
+                it.next();
+            }
+            if started || !field.is_empty() {
+                row.push(std::mem::take(&mut field));
+            }
+            rows.push(std::mem::take(&mut row));
+            started = false;
+        } else {
+            field.push(c);
+            started = true;
+        }
+    }
+    if quoted {
+        return Err(io("csv: unterminated quoted field"));
+    }
+    if started || !field.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    Ok(rows)
+}
+fn rows_value(rows: Vec<Vec<String>>) -> Value {
+    Value::list(rows.into_iter().map(|r| Value::list(r.iter().map(|s| Value::str(s)).collect())).collect())
+}
+fn dicts_value(rows: Vec<Vec<String>>) -> RtResult<Value> {
+    let mut it = rows.into_iter();
+    let header = it.next().unwrap_or_default();
+    let mut out = Vec::new();
+    for r in it.filter(|r| !r.is_empty()) {
+        out.push(Value::Dict(Dict::from_pairs(header.iter().enumerate().map(|(i, h)| {
+            (Value::str(h), r.get(i).map_or(Value::None, |v| Value::str(v)))
+        }))?));
+    }
+    Ok(Value::list(out))
+}
+fn cell(v: &Value) -> String {
+    if v.is_none() { String::new() } else { fmt::str(v) }
+}
+fn table(v: &Value) -> RtResult<Vec<Vec<String>>> {
+    v.iter()?.map(|r| Ok(r.iter()?.map(|c| cell(&c)).collect())).collect()
+}
+fn write_csv(rows: &[Vec<String>], delim: char) -> String {
+    let mut out = String::new();
+    for r in rows {
+        for (i, c) in r.iter().enumerate() {
+            if i > 0 {
+                out.push(delim);
+            }
+            if c.contains([delim, '"', '\n', '\r']) {
+                out.push('"');
+                out.push_str(&c.replace('"', "\"\""));
+                out.push('"');
+            } else {
+                out.push_str(c);
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+// ---- paths and glob ----
+fn split_path(p: &str) -> (&str, &str) {
+    match p.rfind('/') {
+        Some(i) => {
+            let dir = p[..=i].trim_end_matches('/');
+            (if dir.is_empty() { &p[..=i] } else { dir }, &p[i + 1..])
+        }
+        None => ("", p),
+    }
+}
+fn glob_segment(seg: &str) -> RtResult<regex::Regex> {
+    let mut re = String::from("\\A");
+    let mut it = seg.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '*' => re.push_str("[^/]*"),
+            '?' => re.push_str("[^/]"),
+            '[' => {
+                let mut class = String::new();
+                let mut closed = false;
+                for c in it.by_ref() {
+                    if c == ']' && !class.is_empty() {
+                        closed = true;
+                        break;
+                    }
+                    class.push(c);
+                }
+                if closed {
+                    re.push('[');
+                    re.push_str(&class.replacen('!', "^", (class.starts_with('!')) as usize).replace('\\', "\\\\"));
+                    re.push(']');
+                } else {
+                    re.push_str("\\[");
+                    re.push_str(&regex::escape(&class));
+                }
+            }
+            c => re.push_str(&regex::escape(&c.to_string())),
+        }
+    }
+    re.push_str("\\z");
+    regex::Regex::new(&re).map_err(io)
+}
+fn glob(pattern: &str, recursive: bool) -> RtResult<Vec<String>> {
+    let absolute = pattern.starts_with('/');
+    let segs: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+    let mut out = Vec::new();
+    let base = if absolute { "/".to_owned() } else { String::new() };
+    glob_walk(&base, &segs, recursive, &mut out)?;
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+fn glob_walk(base: &str, segs: &[&str], recursive: bool, out: &mut Vec<String>) -> RtResult<()> {
+    let Some((seg, rest)) = segs.split_first() else {
+        out.push(base.to_owned());
+        return Ok(());
+    };
+    let join = |name: &str| if base.is_empty() || base.ends_with('/') { format!("{base}{name}") } else { format!("{base}/{name}") };
+    let dir = if base.is_empty() { "." } else { base };
+    if recursive && *seg == "**" {
+        glob_walk(base, rest, recursive, out)?;
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if !name.starts_with('.') && e.path().is_dir() {
+                    glob_walk(&join(&name), segs, recursive, out)?;
+                }
+            }
+        }
+        return Ok(());
+    }
+    if !seg.contains(['*', '?', '[']) {
+        let p = join(seg);
+        if std::path::Path::new(&p).exists() {
+            glob_walk(&p, rest, recursive, out)?;
+        }
+        return Ok(());
+    }
+    let re = glob_segment(seg)?;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if re.is_match(&name) && (!name.starts_with('.') || seg.starts_with('.')) && (rest.is_empty() || e.path().is_dir()) {
+                glob_walk(&join(&name), rest, recursive, out)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---- regex ----
+fn regex_for(pattern: String) -> RtResult<regex::Regex> {
+    static CACHE: OnceLock<Mutex<HashMap<String, regex::Regex>>> = OnceLock::new();
+    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
+    if let Some(r) = cache.get(&pattern) {
+        return Ok(r.clone());
+    }
+    let r = regex::Regex::new(&pattern).map_err(|e| io(format!("bad regex: {e}")))?;
+    if cache.len() > 256 {
+        cache.clear();
+    }
+    cache.insert(pattern, r.clone());
+    Ok(r)
+}
+/// Python replacement syntax (`\1`, `\g<name>`, `\n`) to the regex crate's (`${1}`, `${name}`).
+fn translate_replacement(r: &str) -> String {
+    let mut out = String::new();
+    let mut it = r.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '$' => out.push_str("$$"),
+            '\\' => match it.next() {
+                Some(d) if d.is_ascii_digit() => out.push_str(&format!("${{{d}}}")),
+                Some('g') if it.peek() == Some(&'<') => {
+                    it.next();
+                    let name: String = it.by_ref().take_while(|&c| c != '>').collect();
+                    out.push_str(&format!("${{{name}}}"));
+                }
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('\\') => out.push('\\'),
+                Some(o) => {
+                    out.push('\\');
+                    out.push(o);
+                }
+                None => out.push('\\'),
+            },
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+// ---- subprocess ----
+fn run_process(a: &Args) -> RtResult<Value> {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let cmd = a.req(0, "args")?;
+    let shell = a.bool_kw("shell", false)?;
+    let mut c = match cmd {
+        Value::Str(s) if shell => {
+            let mut c = Command::new("sh");
+            c.arg("-c").arg(s.as_str());
+            c
+        }
+        Value::Str(s) => Command::new(s.as_str()),
+        _ => {
+            let argv = strs(cmd)?;
+            let (first, rest) = argv.split_first().ok_or_else(|| Fault::wrong_type("subprocess.run needs a command"))?;
+            if shell {
+                let mut c = Command::new("sh");
+                c.arg("-c").arg(argv.join(" "));
+                c
+            } else {
+                let mut c = Command::new(first);
+                c.args(rest);
+                c
+            }
+        }
+    };
+    if let Some(d) = opt_text(a, usize::MAX, "cwd")? {
+        c.current_dir(d);
+    }
+    if let Some(Value::Dict(env)) = a.kw("env") {
+        for (k, v) in env.iter() {
+            c.env(fmt::str(k), fmt::str(v));
+        }
+    }
+    let input = opt_text(a, usize::MAX, "input")?.map(str::to_owned);
+    let timeout = a.kw("timeout").filter(|v| !v.is_none()).map(|v| number(v).map(|n| n.as_float())).transpose()?;
+    c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(io)?;
+    let feeder = input.map(|s| {
+        let mut stdin = child.stdin.take().unwrap();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(s.as_bytes());
+        })
+    });
+    let drain = |mut r: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = r.read_to_end(&mut b);
+            b
+        })
+    };
+    let (out, err) = (drain(Box::new(child.stdout.take().unwrap())), drain(Box::new(child.stderr.take().unwrap())));
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait().map_err(io)? {
+            break s;
+        }
+        if timeout.is_some_and(|t| start.elapsed().as_secs_f64() > t) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io("subprocess.run timed out"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+    if let Some(f) = feeder {
+        let _ = f.join();
+    }
+    let lossy = |h: std::thread::JoinHandle<Vec<u8>>| Value::str(&String::from_utf8_lossy(&h.join().unwrap_or_default()));
+    Ok(Value::Dict(Dict::from_pairs([
+        (Value::str("returncode"), Value::Int(status.code().unwrap_or(-1) as i64)),
+        (Value::str("stdout"), lossy(out)),
+        (Value::str("stderr"), lossy(err)),
+    ])?))
+}
+
+// ---- requests ----
+fn pct(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+fn form(d: &Dict) -> String {
+    d.iter().map(|(k, v)| format!("{}={}", pct(&fmt::str(k)), pct(&fmt::str(v)))).collect::<Vec<_>>().join("&")
+}
+#[cfg(target_arch = "wasm32")]
+fn request(_method: &str, _a: &Args) -> RtResult<Value> {
+    Err(io("requests needs a native build, not wasm"))
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn request(method: &str, a: &Args) -> RtResult<Value> {
+    use std::io::Read;
+    let mut url = text(a.req(0, "url")?)?.to_owned();
+    if let Some(Value::Dict(p)) = a.kw("params") {
+        url.push(if url.contains('?') { '&' } else { '?' });
+        url.push_str(&form(p));
+    }
+    let timeout = a.float_opt(usize::MAX, "timeout", 30.0)?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::try_from_secs_f64(timeout).map_err(|_| Fault::out_of_range("bad timeout"))?)
+        .build();
+    let mut req = agent.request(method, &url);
+    let mut has_type = false;
+    if let Some(Value::Dict(h)) = a.kw("headers") {
+        for (k, v) in h.iter() {
+            has_type |= fmt::str(k).eq_ignore_ascii_case("content-type");
+            req = req.set(&fmt::str(k), &fmt::str(v));
+        }
+    }
+    let body: Option<(Vec<u8>, &str)> = if let Some(j) = a.kw("json").filter(|v| !v.is_none()) {
+        Some((json::dumps_default(j)?.into_bytes(), "application/json"))
+    } else {
+        match a.kw("data").filter(|v| !v.is_none()) {
+            Some(Value::Dict(d)) => Some((form(d).into_bytes(), "application/x-www-form-urlencoded")),
+            Some(v) => Some((text(v)?.as_bytes().to_vec(), "text/plain; charset=utf-8")),
+            None => None,
+        }
+    };
+    let result = match body {
+        Some((bytes, kind)) => {
+            if !has_type {
+                req = req.set("Content-Type", kind);
+            }
+            req.send_bytes(&bytes)
+        }
+        None if matches!(method, "POST" | "PUT") => req.send_bytes(&[]),
+        None => req.call(),
+    };
+    let res = match result {
+        Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+        Err(e) => return Err(io(format!("{method} {url}: {e}"))),
+    };
+    let status = res.status() as i64;
+    let mut names = res.headers_names();
+    names.sort();
+    let headers = Dict::from_pairs(names.iter().map(|n| (Value::str(&n.to_lowercase()), Value::str(res.header(n).unwrap_or("")))))?;
+    let mut bytes = Vec::new();
+    res.into_reader().take(64 << 20).read_to_end(&mut bytes).map_err(io)?;
+    Ok(Value::Dict(Dict::from_pairs([
+        (Value::str("status_code"), Value::Int(status)),
+        (Value::str("ok"), Value::Bool(status < 400)),
+        (Value::str("text"), Value::str(&String::from_utf8_lossy(&bytes))),
+        (Value::str("headers"), Value::Dict(headers)),
+        (Value::str("url"), Value::str(&url)),
+    ])?))
+}

@@ -1,0 +1,18 @@
+# Hardening: lists nested 5000 levels deep. Equality and "in" walk all the way down, so the
+# comparison must not run out of stack, and a difference at the very bottom must be seen.
+var a = []
+var b = []
+var i = 0
+while i < 5000
+    a = [a]
+    b = [b]
+    i += 1
+end
+say a == b, a != b, [a] in [[b]], a == a
+var d = [1]
+i = 0
+while i < 5000
+    d = [d]
+    i += 1
+end
+say a == d, d == d, a != d, [d] in [[a]]

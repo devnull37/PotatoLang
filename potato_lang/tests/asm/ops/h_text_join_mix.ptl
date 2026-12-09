@@ -1,0 +1,4 @@
+# Hardening: "+" with text on either side joins the Display forms of both values.
+say "a" + 1, 1 + "a", "x" + [1, "y", [true]], [1] + "x", nothing + "x", true + "x", "no" + false
+say "" + "", "" + [], "ab" + "", "" + "🥔", "🥔" + "", "[" + [] + "]", "x" + nothing
+say "🥔" + "🥔" == "🥔🥔", "a" + "b" + "c" == "abc", "a" + 1 + 2 == "a12", "1" + 2 == "12"

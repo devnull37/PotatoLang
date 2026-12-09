@@ -1,0 +1,58 @@
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:24:40: missed: statement clobbers memory: longjmp (_1, 1);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:24:40: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:92:61: missed: statement clobbers memory: _100 = fn0 (c_9(D), _99, _340);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _108 = fn0 (c_9(D), _99, _101);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _349 = fn0 (c_9(D), _77, _340);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _152 = fn0 (c_9(D), _99, _145);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _130 = fn0 (c_9(D), _77, _101);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _218 = fn0 (c_9(D), _77, _211);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _322 = fn0 (c_9(D), _77, _340);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:92:61: missed: statement clobbers memory: _276 = fn0 (c_9(D), _275, _270);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _284 = fn0 (c_9(D), _275, _277);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _306 = fn0 (c_9(D), _275, _299);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _372 = fn0 (c_9(D), _275, _365);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: missed: statement clobbers memory: fault (c_9(D));
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:112:12: missed: splitting region at control altering definition _17 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:114:80: missed: statement clobbers memory: _17 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:114:80: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:114:80: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:114:80: missed: splitting region at dominance boundary bb6
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:92:61: missed: statement clobbers memory: _91 = fn0 (&context, _90, 34);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _99 = fn0 (&context, _90, 33);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:107:74: missed: statement clobbers memory: ptl_aot_host (_84, 0, &D.5235);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:25:61: missed: statement clobbers memory: _108 = ptl_aot_failed (_107);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:98:57: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:92:61: missed: statement clobbers memory: _62 = fn0 (&context, _61, _104);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _70 = fn0 (&context, _61, _63);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:94:100: missed: statement clobbers memory: _48 = fn0 (&context, _39, _104);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: note: ***** Analysis failed with vector mode V32QI
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V32QI
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: missed: splitting region at dominance boundary bb49
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:112:12: missed: statement clobbers memory: .ABNORMAL_DISPATCHER (0);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: missed: splitting region at dominance boundary bb48
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: missed: splitting region at dominance boundary bb24
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: missed: splitting region at dominance boundary bb44
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: missed: splitting region at dominance boundary bb43
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: missed: splitting region at dominance boundary bb3
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:68:71: missed: splitting region at dominance boundary bb42
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:112:121: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:112:12: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:123:23: missed: statement clobbers memory: _3 = ptl_aot_run ("fn fib(n)\n    if n < 2\n        return n\n    end\n    return fib(n - 1) + fib(n - 2)\nend\nprint(fib(35))\n", 102, "/root/PotatoLang/bench/native/fib.ptl", dispatch, "\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x05\x00\x00\x00print\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00", 31, 1);
+potato_lang/tests/yukon_p8/p8b-generated/fib.c:123:23: note: ***** Analysis failed with vector mode VOID

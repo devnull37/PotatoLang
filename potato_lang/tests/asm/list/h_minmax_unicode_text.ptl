@@ -1,0 +1,5 @@
+# min and max compare text by code point: the emoji is bigger than any letter here.
+say max("é", "😀", "z")
+say min("é", "😀", "z")
+say max(["", "a", "ä"])
+say min(["ä", "a", "ab"])

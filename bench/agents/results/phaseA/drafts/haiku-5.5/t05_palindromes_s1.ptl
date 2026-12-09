@@ -1,0 +1,37 @@
+fn is_palindrome(s)
+    var t = ""
+    var k = 0
+    while k < len(s)
+        let code = ord(s[k])
+        if (code >= 48 and code <= 57) or (code >= 97 and code <= 122)
+            t = t + s[k]
+        end
+        if code >= 65 and code <= 90
+            t = t + chr(code + 32)
+        end
+        k = k + 1
+    end
+    var i = 0
+    var j = len(t) - 1
+    var ok = True
+    while i < j and ok
+        if t[i] != t[j]
+            ok = False
+        end
+        i = i + 1
+        j = j - 1
+    end
+    return ok
+end
+
+let n = int(input())
+var count = 0
+while count < n
+    let line = input()
+    if is_palindrome(line)
+        print("YES")
+    else
+        print("NO")
+    end
+    count = count + 1
+end

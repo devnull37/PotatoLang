@@ -1,0 +1,25 @@
+fn merge_sort(xs: list[int]) -> list[int]
+    if len(xs) <= 1
+        return xs
+    end
+    let mid = len(xs) // 2
+    let left = merge_sort(xs[:mid])
+    let right = merge_sort(xs[mid:])
+    var out = []
+    var i = 0
+    var j = 0
+    while i < len(left) and j < len(right)
+        if left[i] <= right[j]
+            out.append(left[i])
+            i += 1
+        else
+            out.append(right[j])
+            j += 1
+        end
+    end
+    out.extend(left[i:])
+    out.extend(right[j:])
+    return out
+end
+print(merge_sort([38, 27, 43, 3, 9, 82, 10]))
+print(merge_sort([]), merge_sort([1]))

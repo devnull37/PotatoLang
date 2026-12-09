@@ -1,0 +1,11 @@
+fn loss(p)
+    let s = p.sum()
+    if s > 0.0
+        return s * s
+    else
+        return -s
+    end
+end
+let g = grad(loss, tensor([2.0, 3.0], dtype=f64))
+assert g.tolist() == [10.0, 10.0]
+print("scalar branch ok")

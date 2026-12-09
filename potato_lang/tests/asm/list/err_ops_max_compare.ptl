@@ -1,0 +1,2 @@
+# max compares each new value with the best one so far, using '>'.
+say max(1, "a")

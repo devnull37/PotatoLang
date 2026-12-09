@@ -1,0 +1,3 @@
+for s in ["123", "12.5", "-4", "abc", "Ab1", "", "   ", "ABC"]
+    print(repr(s), s.isdigit(), s.isalpha(), s.isalnum(), s.isspace(), s.isupper())
+end

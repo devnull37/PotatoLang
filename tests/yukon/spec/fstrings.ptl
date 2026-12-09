@@ -1,0 +1,5 @@
+let name = "Spud"
+let x = 3.14159
+let n = 1234567
+print(f"{name} {x:.2f} {n:,} {x:>8.3f} {name!r} {{braces}}")
+print(f"{0.25:.0%} {255:x} {7:03d} {name:^10}|")

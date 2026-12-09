@@ -1,0 +1,18 @@
+# Spec blocks that fail on the current potato (expected until F4/R3 land).
+# Regenerate: python3 scripts/spec.py run --update-xfail. Remove lines as blocks pass.
+core_01
+core_02
+core_03
+core_04
+core_05
+core_06
+core_07
+core_08
+core_09
+core_10
+core_11
+core_12
+core_13
+ml_01
+ml_02
+ml_03

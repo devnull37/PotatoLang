@@ -1,0 +1,14 @@
+# Standardize every feature (column) to mean 0 and variance 1.
+fn standardize(x: tensor[f64, (N, F)]) -> tensor[f64, (N, F)]
+    return (x - x.mean(axis=0)) / sqrt(x.var(axis=0) + 1e-8)
+end
+
+let lines = read_lines()
+let head = [int(t) for t in lines[0].split()]
+let n = head[0]
+let f = head[1]
+let x = tensor([[float(t) for t in lines[1 + r].split()] for r in range(n)], dtype=f64)
+let z = standardize(x)
+for i in range(n)
+    print(" ".join(f"{float(z[i, j]):.4f}" for j in range(f)))
+end

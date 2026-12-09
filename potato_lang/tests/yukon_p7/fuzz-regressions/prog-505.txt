@@ -1,0 +1,10 @@
+focus text
+--- tree exit 0
+...
+
+
+--- vm exit 1
+...
+
+/root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-505.ptl:15:6-24 R206 str is immutable; hint: build a new str: s[:i] + c + s[i+1:]
+

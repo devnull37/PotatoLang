@@ -1,0 +1,36 @@
+fn search(n, mask, columns, left_diag, right_diag, path, result)
+    if columns == mask
+        result[0] += 1
+        if result[1] == None
+            result[1] = path.copy()
+        end
+        return
+    end
+
+    var available = mask & ~(columns | left_diag | right_diag)
+    while available != 0
+        let bit = available & -available
+        available -= bit
+        path.append(bit.bit_length())
+        search(n, mask, columns | bit, ((left_diag | bit) << 1) & mask, (right_diag | bit) >> 1, path, result)
+        path.pop()
+    end
+end
+
+let t = int(input())
+let cache = {}
+var i = 0
+while i < t
+    let n = int(input())
+    if n not in cache
+        let result = [0, None]
+        search(n, (1 << n) - 1, 0, 0, 0, [], result)
+        if result[0] == 0
+            cache[n] = "0"
+        else
+            cache[n] = " ".join(map(str, [result[0]] + result[1]))
+        end
+    end
+    print(cache[n])
+    i += 1
+end

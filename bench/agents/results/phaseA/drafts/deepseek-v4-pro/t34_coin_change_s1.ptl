@@ -1,0 +1,58 @@
+let first = input().split()
+let a = int(first[1])
+let coin_list = input().split()
+let k = len(coin_list)
+
+var coins = [0] * k
+var idx = 0
+while idx < k:
+    coins[idx] = int(coin_list[idx])
+    idx = idx + 1
+end
+
+let MOD = 1000000007
+let INF = 1000000000
+
+var ways = [0] * (a + 1)
+ways[0] = 1
+
+var minc = [INF] * (a + 1)
+minc[0] = 0
+
+var i = 0
+var c = 0
+var amount = 0
+var cand = 0
+var ans_min = 0
+
+while i < k:
+    c = coins[i]
+    amount = c
+    while amount <= a:
+        ways[amount] = (ways[amount] + ways[amount - c]) % MOD
+        amount = amount + 1
+    end
+    i = i + 1
+end
+
+i = 0
+while i < k:
+    c = coins[i]
+    amount = c
+    while amount <= a:
+        cand = minc[amount - c] + 1
+        if cand < minc[amount]:
+            minc[amount] = cand
+        end
+        amount = amount + 1
+    end
+    i = i + 1
+end
+
+ans_min = minc[a]
+if ans_min == INF:
+    ans_min = -1
+end
+
+print("ways " + str(ways[a]))
+print("min " + str(ans_min))

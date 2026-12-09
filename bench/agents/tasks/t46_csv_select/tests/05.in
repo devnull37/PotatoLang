@@ -1,0 +1,204 @@
+city,age
+score == 50
+201
+name,age,score,city
+Ann,59,82,"Oslo"
+"Dee",57,91,"New York, NY"
+Émile,37,41,"New York, NY"
+"Bo, Jr.",29,90,"New York, NY"
+Émile,61,27,"The ""Hub"""
+"Bo, Jr.",47,90,"Oslo"
+Dee,67,17,"Paris"
+"Cy ""C""",68,76,Paris
+Émile,68,2,"The ""Hub"""
+"Cy ""C""",26,44,Zürich
+"Émile",52,81,"The ""Hub"""
+"Bo, Jr.",28,22,"New York, NY"
+"Bo, Jr.",62,88,"Paris"
+Ann,25,93,"Paris"
+"Cy ""C""",41,60,"The ""Hub"""
+Émile,53,76,"The ""Hub"""
+"Ann",45,81,Paris
+"Cy ""C""",70,52,"The ""Hub"""
+Ann,63,95,"New York, NY"
+Ann,69,22,Oslo
+"Cy ""C""",58,14,"The ""Hub"""
+Dee,20,100,"New York, NY"
+"Dee",39,27,Paris
+"Bo, Jr.",22,67,"Paris"
+Émile,16,22,"Paris"
+Dee,24,100,Oslo
+"Bo, Jr.",68,52,Oslo
+Émile,65,3,Oslo
+"Cy ""C""",18,14,"New York, NY"
+"Émile",65,1,Paris
+Ann,44,42,"The ""Hub"""
+"Bo, Jr.",45,33,"New York, NY"
+Dee,56,92,"New York, NY"
+Ann,48,35,"New York, NY"
+"Cy ""C""",31,71,Zürich
+Ann,34,11,Oslo
+Ann,56,9,Paris
+Ann,25,65,Oslo
+"Cy ""C""",64,7,"Zürich"
+"Cy ""C""",18,83,"The ""Hub"""
+Émile,57,23,"New York, NY"
+"Cy ""C""",49,30,"New York, NY"
+Dee,63,77,"The ""Hub"""
+"Cy ""C""",32,68,Paris
+Dee,64,19,"New York, NY"
+Ann,50,69,Paris
+Émile,34,28,"Oslo"
+"Cy ""C""",66,77,"Paris"
+Émile,69,89,"Zürich"
+Dee,17,100,"Oslo"
+"Bo, Jr.",15,89,"New York, NY"
+Émile,24,18,Paris
+"Ann",33,96,Paris
+"Cy ""C""",55,87,"New York, NY"
+Ann,28,30,"New York, NY"
+"Cy ""C""",25,95,Oslo
+"Émile",63,83,"Oslo"
+"Cy ""C""",56,50,Paris
+"Cy ""C""",48,50,Paris
+Ann,44,17,Zürich
+"Bo, Jr.",34,78,Zürich
+"Bo, Jr.",46,78,"The ""Hub"""
+Émile,16,85,Paris
+"Bo, Jr.",41,63,"New York, NY"
+Émile,59,13,Oslo
+Ann,26,54,Paris
+Dee,31,66,Paris
+Ann,30,39,Oslo
+"Bo, Jr.",51,58,Oslo
+"Dee",45,100,"The ""Hub"""
+"Émile",54,52,Paris
+"Cy ""C""",70,2,"The ""Hub"""
+"Bo, Jr.",48,7,Zürich
+Dee,48,24,Paris
+"Bo, Jr.",44,76,Paris
+"Bo, Jr.",36,52,"New York, NY"
+Ann,51,89,"The ""Hub"""
+"Cy ""C""",51,24,Zürich
+"Dee",37,99,"Oslo"
+Dee,67,67,Zürich
+"Bo, Jr.",59,21,Paris
+"Cy ""C""",62,19,Paris
+Émile,39,81,"New York, NY"
+"Émile",29,61,"New York, NY"
+Émile,24,92,"New York, NY"
+"Bo, Jr.",54,97,"Oslo"
+Émile,25,34,Paris
+Dee,69,42,Oslo
+Émile,59,13,Oslo
+Dee,30,36,Zürich
+"Bo, Jr.",48,98,"The ""Hub"""
+"Bo, Jr.",43,4,"The ""Hub"""
+"Bo, Jr.",43,79,"The ""Hub"""
+"Bo, Jr.",47,20,Zürich
+"Cy ""C""",50,5,"New York, NY"
+"Cy ""C""",36,95,Zürich
+Dee,32,95,"New York, NY"
+"Dee",55,32,Paris
+"Bo, Jr.",21,49,Oslo
+"Bo, Jr.",44,47,Oslo
+Émile,31,56,"The ""Hub"""
+Dee,33,45,Oslo
+Émile,16,27,"The ""Hub"""
+Ann,22,38,"New York, NY"
+Ann,50,55,"New York, NY"
+"Bo, Jr.",55,48,"The ""Hub"""
+Émile,64,56,"The ""Hub"""
+"Cy ""C""",26,4,"New York, NY"
+"Bo, Jr.",22,53,"The ""Hub"""
+"Cy ""C""",29,25,"New York, NY"
+Dee,42,77,Oslo
+Émile,69,49,Oslo
+Ann,59,17,Oslo
+Émile,34,14,Paris
+"Bo, Jr.",62,2,"New York, NY"
+Ann,29,89,"Paris"
+"Bo, Jr.",61,72,"Zürich"
+Émile,70,96,Zürich
+"Bo, Jr.",19,54,Oslo
+Ann,54,95,"The ""Hub"""
+"Dee",63,24,"Paris"
+Dee,33,93,Paris
+Ann,59,28,"Paris"
+Ann,30,54,"The ""Hub"""
+Dee,18,3,Zürich
+"Cy ""C""",46,98,Zürich
+Ann,15,81,"New York, NY"
+Émile,41,20,"The ""Hub"""
+"Cy ""C""",50,87,"New York, NY"
+Ann,46,3,Paris
+Dee,28,72,"The ""Hub"""
+"Bo, Jr.",18,11,"New York, NY"
+"Bo, Jr.",63,90,Paris
+"Émile",47,48,Paris
+Émile,32,24,Paris
+Émile,48,49,"Oslo"
+"Cy ""C""",54,72,"The ""Hub"""
+Ann,44,59,Paris
+Dee,63,91,Paris
+Émile,18,54,Oslo
+Ann,39,20,Paris
+"Ann",17,63,"Paris"
+Dee,67,75,Paris
+"Bo, Jr.",66,28,Oslo
+Dee,61,4,Paris
+Dee,34,70,Zürich
+Dee,25,47,Oslo
+Émile,40,23,Oslo
+Ann,61,43,"The ""Hub"""
+"Bo, Jr.",50,22,Paris
+Dee,63,44,Zürich
+"Cy ""C""",55,74,"New York, NY"
+"Cy ""C""",24,71,"New York, NY"
+Émile,59,82,Oslo
+"Bo, Jr.",56,83,Oslo
+"Cy ""C""",50,9,"New York, NY"
+Dee,50,75,Paris
+"Cy ""C""",22,84,"Oslo"
+Émile,47,77,"Oslo"
+"Bo, Jr.",66,35,"The ""Hub"""
+"Cy ""C""",23,50,"The ""Hub"""
+"Bo, Jr.",65,4,Zürich
+Émile,36,60,Oslo
+"Cy ""C""",24,16,Zürich
+Émile,70,59,Paris
+"Cy ""C""",29,17,"The ""Hub"""
+Dee,53,69,Oslo
+"Bo, Jr.",37,85,"The ""Hub"""
+"Dee",25,18,"New York, NY"
+"Émile",21,100,Zürich
+"Cy ""C""",60,46,"New York, NY"
+Dee,18,71,Oslo
+"Cy ""C""",68,79,"The ""Hub"""
+Dee,35,19,"New York, NY"
+Ann,38,59,"Paris"
+Dee,64,75,"New York, NY"
+"Bo, Jr.",52,4,"Paris"
+Dee,56,1,Oslo
+"Ann",67,43,"The ""Hub"""
+Émile,46,75,"New York, NY"
+"Bo, Jr.",51,64,"New York, NY"
+Dee,15,6,"Oslo"
+Ann,53,83,Zürich
+"Cy ""C""",61,76,"The ""Hub"""
+"Bo, Jr.",53,50,Oslo
+Ann,28,18,Zürich
+Ann,41,42,Oslo
+Émile,60,96,"New York, NY"
+"Bo, Jr.",54,33,"New York, NY"
+Dee,42,23,Zürich
+"Ann",39,65,"New York, NY"
+Dee,58,9,"Oslo"
+Émile,56,64,Zürich
+Dee,27,40,"The ""Hub"""
+Ann,52,14,Zürich
+"Bo, Jr.",25,40,"New York, NY"
+"Ann",32,34,"The ""Hub"""
+Dee,36,17,Paris
+Dee,66,91,"Paris"
+"Cy ""C""",53,92,Paris

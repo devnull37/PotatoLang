@@ -1,0 +1,3 @@
+# A list long enough for the merge sort, with the one bad item at the very end. The check
+# must look at every item before any sorting starts.
+say sort([9, 4, 7, 2, 8, 6, 3, 5, 1, 9, 4, 7, 2, 8, 6, 3, 5, 1, 9, 4, 7, 2, 8, 6, 3, "x"])

@@ -1,0 +1,56 @@
+# The great potato quiz: multiple choice questions kept as lists inside a list
+# Each question is [question, [choices], number of the right choice].
+var quiz = []
+quiz.append(["Where were potatoes first grown?", ["Ireland", "The Andes in South America", "Idaho"], 2])
+quiz.append(["Which family do potatoes belong to?", ["Nightshades", "Roses", "Grasses"], 1])
+quiz.append(["What are the 'eyes' of a potato?", ["Seeds", "Bruises", "Buds that can grow new plants"], 3])
+quiz.append(["Which dish is grated potato fried flat?", ["Rosti", "Gnocchi", "Vichyssoise"], 1])
+quiz.append(["What colour is an Adirondack Blue inside?", ["White", "Blue-purple", "Green"], 2])
+
+fn ask_number(prompt: str) -> int
+    while True
+        let v = parse_int(input(prompt).strip())
+        if v is not None
+            return v
+        end
+    end
+end
+
+var score = 0
+var question_number = 0
+print(f"Welcome to the Great Potato Quiz! {len(quiz)} questions. {spud()}")
+
+# random.shuffle() mixes a copy in place, so every game feels fresh.
+var order = list(quiz)
+random.shuffle(order)
+for item in order
+    question_number += 1
+    let question = item[0]
+    let choices = item[1]
+    let right = item[2]
+    print("")
+    print(f"Question {question_number}: {question}")
+    for c in range(1, len(choices) + 1)
+        print(f"  {c}) {choices[c - 1]}")
+    end
+    let answer = ask_number(f"Your answer (1-{len(choices)}): ")
+    if answer == right
+        score += 1
+        print("Correct! Have a chip.")
+    else
+        print(f"Not quite. The answer was {right}) {choices[right - 1]}.")
+    end
+end
+
+print("")
+let percent = score * 100 // len(quiz)
+print(f"You scored {score} out of {len(quiz)} ({percent}%).")
+if percent == 100
+    print("perfect score! you are the potato professor!".upper())
+    draw potato
+elif percent >= 60
+    print("A fine harvest. Spud is proud of you.")
+else
+    print("Back to the field to study, little sprout.")
+end
+print(f"Bonus fact for the road: {potato_fact()}")

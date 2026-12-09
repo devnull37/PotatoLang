@@ -1,0 +1,68 @@
+{
+  "threads": 2,
+  "batch": 64,
+  "rows": {
+    "before": {
+      "epoch_s": [
+        3.77209,
+        3.620993,
+        3.738387,
+        3.881308,
+        3.850827,
+        4.335842,
+        3.693656
+      ],
+      "process_s": [
+        4.2114476431161165,
+        4.278429961996153,
+        4.396440080134198,
+        4.409086609026417,
+        4.52150460309349,
+        4.77195177716203,
+        4.279415614204481
+      ],
+      "quality": [
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n"
+      ],
+      "best_s": 3.620993,
+      "median_s": 3.77209
+    },
+    "after": {
+      "epoch_s": [
+        3.765583,
+        3.828672,
+        4.265456,
+        4.645491,
+        4.016009,
+        3.699596,
+        3.913893
+      ],
+      "process_s": [
+        4.357071076054126,
+        4.448716677958146,
+        5.12060079514049,
+        5.261145332129672,
+        4.724433860043064,
+        4.360874322941527,
+        4.4809111601207405
+      ],
+      "quality": [
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+        "epoch 1: mean loss 0.296224; test accuracy 0.9512\n"
+      ],
+      "best_s": 3.699596,
+      "median_s": 3.913893
+    }
+  }
+}

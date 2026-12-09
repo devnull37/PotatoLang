@@ -1,0 +1,16 @@
+fn solve(line):
+    let low = line.lower()
+    let filtered = ''.join(c for c in low if (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9'))
+    if filtered == filtered[::-1]:
+        print("YES")
+    else:
+        print("NO")
+    end
+end
+
+let n = int(input())
+var i = 0
+while i < n:
+    solve(input())
+    i = i + 1
+end

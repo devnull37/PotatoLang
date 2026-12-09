@@ -1,0 +1,14 @@
+# Hardening: removing items one at a time, down to an empty list. Removing from the front, the
+# middle and the end must all shift the rest of the list correctly.
+let xs = [1, 1, 1, 2]
+remove(xs, 1)
+remove(xs, 1)
+remove(xs, 1)
+say xs == [2], xs[0] == 2
+remove(xs, 2)
+say xs == [], xs == [] and xs == []
+let ys = [5, 6, 7, 8, 9]
+remove(ys, 7)
+remove(ys, 5)
+remove(ys, 9)
+say ys == [6, 8], ys[-1] == 8

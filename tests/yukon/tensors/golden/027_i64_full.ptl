@@ -1,0 +1,4 @@
+let result = full((2, 2), 3, dtype=i64)
+print(result.shape)
+print(result.dtype)
+print(result.tolist())

@@ -1,0 +1,10 @@
+# Hardening: "remove" takes out the FIRST item that is equal (2 and 2.0 are equal; text "2" is not).
+let xs = [1, 2.0, 2, "2", [2]]
+remove(xs, 2)
+say xs == [1, 2, "2", [2]], xs[1] == 2.0
+remove(xs, [2])
+say xs == [1, 2, "2"]
+remove(xs, "2")
+say xs == [1, 2]
+remove(xs, 2.0)
+say xs == [1], xs[0] == 1

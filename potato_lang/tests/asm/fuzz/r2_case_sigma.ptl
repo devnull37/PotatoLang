@@ -1,0 +1,6 @@
+say upper("straße İ ǅ ŉ ﬃ ΐ"), lower("İSTANBUL ΟΔΟΣ ΑΣ Β Σ AΣ A Σ B ΑΣΣ ΑΣ.")
+say lower("ΑΣ' ΑΣ­. Σ́ ΑΣ ΒΓ")
+say lower("ΟΔΟΣ ΑΣ ΒΓ Σ")
+say upper("ǆ ǉ ﬀ ᾳ ǰ 𐐨 {lower("𐐀𐐨 🥔 ΣΣ🥔")}")
+let word = "ΟΔΟΣ"
+say lower("{word} {len(word)} {upper(word)}")

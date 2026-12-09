@@ -1,0 +1,30 @@
+fn work(steps: int) -> float
+    var x = [0.0, 1.0, -1.0, 0.0, 0.0]
+    var y = [0.0, 0.0, 0.0, 1.0, -1.0]
+    var vx = [0.0, 0.0, 0.0, -0.5, 0.5]
+    var vy = [0.0, 0.5, -0.5, 0.0, 0.0]
+    for k in range(steps)
+        for i in range(5)
+            for j in range(i + 1, 5)
+                let dx = x[i] - x[j]
+                let dy = y[i] - y[j]
+                let d2 = dx * dx + dy * dy + 0.01
+                let mag = 0.001 / (d2 * math.sqrt(d2))
+                vx[i] -= dx * mag
+                vx[j] += dx * mag
+                vy[i] -= dy * mag
+                vy[j] += dy * mag
+            end
+        end
+        for i in range(5)
+            x[i] += 0.001 * vx[i]
+            y[i] += 0.001 * vy[i]
+        end
+    end
+    var energy = 0.0
+    for i in range(5)
+        energy += x[i] * x[i] + y[i] * y[i]
+    end
+    return energy
+end
+print(f"{work(20000):.9f}")

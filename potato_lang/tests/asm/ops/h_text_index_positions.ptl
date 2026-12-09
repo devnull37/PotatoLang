@@ -1,0 +1,6 @@
+# Hardening: every position of a text with ASCII, a 2-byte, a 3-byte and a 4-byte character.
+# The positions are characters: "a", "🥔", "b", "é", "日" are five positions.
+say "a🥔bé日"[0], "a🥔bé日"[1], "a🥔bé日"[2], "a🥔bé日"[3], "a🥔bé日"[4]
+say "a🥔bé日"[-1], "a🥔bé日"[-2], "a🥔bé日"[-3], "a🥔bé日"[-4], "a🥔bé日"[-5]
+let word = "🥔🥔🥔"
+say word[0] == "🥔", word[1] == word[2], word[-3] == word[0], word[1] + word[0] == "🥔🥔"

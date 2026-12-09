@@ -1,0 +1,3 @@
+let s = "  Spud the Potato  "
+print(s.strip().lower(), s.split(), "-".join(["a", "b"]), s.strip().replace("Potato", "Tuber"))
+print("spud".startswith("sp"), "a,b".partition(","), "7".zfill(3), "abc".find("c"), "x".center(3, "*"))

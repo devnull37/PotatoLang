@@ -1,0 +1,4 @@
+# The smallest int as an exit code: its low 32 bits are 0, so the code is 0.
+say "before"
+exit(0 - 9223372036854775807 - 1)
+say "never"

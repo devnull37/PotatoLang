@@ -1,0 +1,591 @@
+{
+  "best_of": 7,
+  "host": {
+    "cc": "/usr/bin/cc",
+    "cpu_count": 8,
+    "cpu_pin": null,
+    "machine": "x86_64",
+    "platform": "Linux-6.12.107+deb13-amd64-x86_64-with-glibc2.41",
+    "potato": ".-~~~~~~-.        ___     _        _       _\n    .'  o    .  '.     | _ \\___| |_ __ _| |_ ___| |   __ _ _ _  __ _\n   /  .   ___  o  \\    |  _/ _ \\  _/ _` |  _/ _ \\ |__/ _` | ' \\/ _` |\n  |  o   (o o)   . |   |_| \\___/\\__\\__,_|\\__\\___/____\\__,_|_||_\\__, |\n  |      \\___/  o  |                                           |___/\n   \\  .        .  /\n    '.  o   .   .'    PotatoLang 2.0.0 \"Yukon\"\n      '-.......-'     the one built for agents",
+    "processor": "",
+    "python": "3.13.5",
+    "thread_count": 1
+  },
+  "notes": {
+    "allocations": "null when runtime allocation instrumentation is unavailable",
+    "rss": "peak resident set in KiB from /usr/bin/time, null where unavailable",
+    "typed_ptl": "unavailable until typed Yukon execution exists"
+  },
+  "recorded_at": "2026-10-09T09:56:31.248772+00:00",
+  "rows": [
+    {
+      "benchmark": "fib",
+      "c_compile_s": 0.16061068302951753,
+      "ptl_check_exit": 0,
+      "ptl_compile_s": 0.0021417320240288973,
+      "size": "32",
+      "status": "ready",
+      "stdout_parity": true,
+      "stress": "calls, integer add/compare",
+      "tiers": {
+        "c": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.0074996070470660925,
+          "instructions": null,
+          "median_s": 0.008430713089182973,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.0074996070470660925,
+            0.010064028901979327,
+            0.00815370213240385,
+            0.008268984034657478,
+            0.008430713089182973,
+            0.015602682018652558,
+            0.008551276056095958
+          ]
+        },
+        "ptl_typed": {
+          "available": false,
+          "reason": "typed execution requires Yukon F8/P4"
+        },
+        "ptl_untyped": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.36982513894326985,
+          "instructions": null,
+          "median_s": 0.4026693480554968,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.41401064791716635,
+            0.3907317710109055,
+            0.410899676149711,
+            0.3878763010725379,
+            0.410416980041191,
+            0.4026693480554968,
+            0.36982513894326985
+          ]
+        },
+        "python": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.49606300704181194,
+          "instructions": null,
+          "median_s": 0.5431482738349587,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.5431482738349587,
+            0.5382425759453326,
+            0.563076569000259,
+            0.5050089710857719,
+            0.49606300704181194,
+            0.5561621161177754,
+            0.5693606932181865
+          ]
+        }
+      }
+    },
+    {
+      "benchmark": "loop3m",
+      "c_compile_s": 0.05180611810646951,
+      "ptl_check_exit": 0,
+      "ptl_compile_s": 0.001734078163281083,
+      "size": "3 M steps",
+      "status": "ready",
+      "stdout_parity": true,
+      "stress": "loop, integer modulo",
+      "tiers": {
+        "c": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.015396415023133159,
+          "instructions": null,
+          "median_s": 0.016946330899372697,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.022045318968594074,
+            0.02170669916085899,
+            0.016946330899372697,
+            0.016691291006281972,
+            0.019440578995272517,
+            0.015396415023133159,
+            0.016757467994466424
+          ]
+        },
+        "ptl_typed": {
+          "available": false,
+          "reason": "typed execution requires Yukon F8/P4"
+        },
+        "ptl_untyped": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.0957161309197545,
+          "instructions": null,
+          "median_s": 0.11039139982312918,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.11326760309748352,
+            0.0957161309197545,
+            0.11039139982312918,
+            0.11299514910206199,
+            0.11361289699561894,
+            0.10141640296205878,
+            0.10312064294703305
+          ]
+        },
+        "python": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.6673074490390718,
+          "instructions": null,
+          "median_s": 0.7345820011105388,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.7682865590322763,
+            0.6729958879295737,
+            0.7345820011105388,
+            0.7326288910117,
+            0.8298300919122994,
+            0.7758042018394917,
+            0.6673074490390718
+          ]
+        }
+      }
+    },
+    {
+      "benchmark": "sum_floats",
+      "size": "10 M",
+      "status": "awaiting Yukon-compatible implementation",
+      "stdout_parity": null,
+      "stress": "float loop, finite checks",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        }
+      }
+    },
+    {
+      "benchmark": "sieve",
+      "size": "10 M",
+      "status": "awaiting Yukon-compatible implementation",
+      "stdout_parity": null,
+      "stress": "list[bool], bounds checks",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        }
+      }
+    },
+    {
+      "benchmark": "nbody",
+      "size": "1 M steps",
+      "status": "awaiting Yukon-compatible implementation",
+      "stdout_parity": null,
+      "stress": "float math, records",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        }
+      }
+    },
+    {
+      "benchmark": "spectral_norm",
+      "size": "n=1000",
+      "status": "awaiting Yukon-compatible implementation",
+      "stdout_parity": null,
+      "stress": "nested loops, float division",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        }
+      }
+    },
+    {
+      "benchmark": "mandelbrot",
+      "size": "1000x1000",
+      "status": "awaiting Yukon-compatible implementation",
+      "stdout_parity": null,
+      "stress": "float, branches",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        }
+      }
+    },
+    {
+      "benchmark": "binary_trees",
+      "size": "depth 16 / 18",
+      "status": "awaiting Yukon-compatible implementation",
+      "stdout_parity": null,
+      "stress": "allocation, RC",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        }
+      }
+    },
+    {
+      "benchmark": "points",
+      "size": "10 M",
+      "status": "awaiting Yukon-compatible implementation",
+      "stdout_parity": null,
+      "stress": "record create/use",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        }
+      }
+    },
+    {
+      "benchmark": "richards_deltablue",
+      "size": "classic (Richards + DeltaBlue)",
+      "status": "awaiting Yukon-compatible implementation",
+      "stdout_parity": null,
+      "stress": "untyped records, calls, ICs",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        }
+      }
+    },
+    {
+      "benchmark": "text_build",
+      "size": "10^5 / 10^6",
+      "status": "awaiting Yukon-compatible implementation",
+      "stdout_parity": null,
+      "stress": "string concatenation, f-strings",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        }
+      }
+    },
+    {
+      "benchmark": "word_count",
+      "size": "10 MB",
+      "status": "awaiting Yukon-compatible implementation",
+      "stdout_parity": null,
+      "stress": "dict, split, hashing",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        }
+      }
+    },
+    {
+      "benchmark": "json_roundtrip",
+      "size": "5 MB",
+      "status": "awaiting Yukon-compatible implementation",
+      "stdout_parity": null,
+      "stress": "JSON parse/serialize",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting Yukon-compatible implementation"
+        }
+      }
+    },
+    {
+      "benchmark": "boundary",
+      "size": "10 M calls",
+      "status": "awaiting F8/P4",
+      "stdout_parity": null,
+      "stress": "typed function called from untyped loop",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting F8/P4"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting F8/P4"
+        }
+      }
+    },
+    {
+      "benchmark": "matmul",
+      "size": "32,128,512,1024",
+      "status": "awaiting M1/M3",
+      "stdout_parity": null,
+      "stress": "f32 matrix multiply",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting M1/M3"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting M1/M3"
+        }
+      }
+    },
+    {
+      "benchmark": "elementwise",
+      "size": "16 M f32",
+      "status": "awaiting M1/M2/M3",
+      "stdout_parity": null,
+      "stress": "fused relu(a+b*c)",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting M1/M2/M3"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting M1/M2/M3"
+        }
+      }
+    },
+    {
+      "benchmark": "reduce",
+      "size": "4096x4096",
+      "status": "awaiting M1/M3",
+      "stdout_parity": null,
+      "stress": "sum/max/argmax with axis",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting M1/M3"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting M1/M3"
+        }
+      }
+    },
+    {
+      "benchmark": "mlp_step",
+      "size": "batch 64",
+      "status": "awaiting M4/M5",
+      "stdout_parity": null,
+      "stress": "MNIST forward, grad, Adam",
+      "tiers": {
+        "ptl_typed": {
+          "available": false,
+          "reason": "awaiting M4/M5"
+        },
+        "ptl_untyped": {
+          "available": false,
+          "reason": "awaiting M4/M5"
+        }
+      }
+    },
+    {
+      "benchmark": "startup",
+      "c_compile_s": 0.05526902689598501,
+      "ptl_check_exit": 0,
+      "ptl_compile_s": 0.0020003700628876686,
+      "size": "one invocation",
+      "status": "ready",
+      "stdout_parity": true,
+      "stress": "Hello World wall",
+      "tiers": {
+        "c": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.0007042619399726391,
+          "instructions": null,
+          "median_s": 0.0008035919163376093,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.0011259608436375856,
+            0.001109930919483304,
+            0.0008035919163376093,
+            0.0007230581250041723,
+            0.0007042619399726391,
+            0.0007987730205059052,
+            0.0008638780564069748
+          ]
+        },
+        "ptl_typed": {
+          "available": false,
+          "reason": "typed execution requires Yukon F8/P4"
+        },
+        "ptl_untyped": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.0014151758514344692,
+          "instructions": null,
+          "median_s": 0.0015613369178026915,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.0017045109998434782,
+            0.0014151758514344692,
+            0.0017733648419380188,
+            0.0016421128530055285,
+            0.0015613369178026915,
+            0.0014519470278173685,
+            0.001492172945290804
+          ]
+        },
+        "python": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.017240815795958042,
+          "instructions": null,
+          "median_s": 0.01769463694654405,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.018145643174648285,
+            0.021042722975835204,
+            0.01769463694654405,
+            0.02068489696830511,
+            0.01724157715216279,
+            0.017428506864234805,
+            0.017240815795958042
+          ]
+        }
+      }
+    },
+    {
+      "benchmark": "compile_big",
+      "c_compile_s": 13.439936923794448,
+      "ptl_check_exit": 0,
+      "ptl_compile_s": 0.6874428670853376,
+      "python_compile_exit": 0,
+      "python_compile_s": 0.18998268921859562,
+      "size": "20k lines",
+      "status": "ready",
+      "stdout_parity": true,
+      "stress": "parse + check + JIT, generated file",
+      "tiers": {
+        "c": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.0009491119999438524,
+          "instructions": null,
+          "median_s": 0.0010500058997422457,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.001789876027032733,
+            0.001013545086607337,
+            0.0009491119999438524,
+            0.0012055339757353067,
+            0.0011600570287555456,
+            0.0010500058997422457,
+            0.0009619069751352072
+          ]
+        },
+        "ptl_typed": {
+          "available": false,
+          "reason": "typed execution requires Yukon F8/P4"
+        },
+        "ptl_untyped": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.6801530858501792,
+          "instructions": null,
+          "median_s": 0.7330627040937543,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.7495941179804504,
+            0.7030742650385946,
+            0.7725042270030826,
+            0.6801530858501792,
+            0.7560669539961964,
+            0.7228921500500292,
+            0.7330627040937543
+          ]
+        },
+        "python": {
+          "allocations": null,
+          "available": true,
+          "best_s": 0.1361414131242782,
+          "instructions": null,
+          "median_s": 0.1526162689551711,
+          "parity": true,
+          "peak_rss_kb": null,
+          "perf_reason": "perf not installed",
+          "runs": [
+            0.16568399500101805,
+            0.1361414131242782,
+            0.17132617603056133,
+            0.1526162689551711,
+            0.13780283392407,
+            0.13868861296214163,
+            0.16838917811401188
+          ]
+        }
+      }
+    }
+  ],
+  "runs": 7,
+  "schema": "ptl.perf-results/1",
+  "suite_sha256": "3e86bb7e5ff7bfe5f9c19c7faf03e4b8d6f265d4a53c80537c7ad77800435701"
+}

@@ -1,0 +1,364 @@
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+   Compiling ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+   Compiling ptl_vm v0.1.0 (/root/PotatoLang/ptl_vm)
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `release` profile [optimized] target(s) in 5m 13s
+     Running unittests src/lib.rs (/root/.cache/ptl-targets/p7/target/release/deps/potatolang-e0f1a8194a674d9a)
+
+running 4 tests
+test agent::fix::tests::at_most_five_passes_and_atomic_multifile_edits ... ok
+test agent::fix::tests::diff_empty_files_unicode_crlf_and_missing_newline ... ok
+test agent::fix::tests::overlaps_are_refused_and_duplicate_repairs_apply_once ... ok
+test agent::fix::tests::maybe_is_opt_in_placeholders_never_apply_and_new_errors_are_refused ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/main.rs (/root/.cache/ptl-targets/p7/target/release/deps/potato-862decf04d4eded7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/a1.rs (/root/.cache/ptl-targets/p7/target/release/deps/a1-b725f56095314e17)
+
+running 6 tests
+test every_registry_entry_is_complete_and_has_bounded_examples ... ok
+test explain_cli_returns_deterministic_json_and_usage_exit_two ... ok
+test generated_pages_match_the_single_registry ... ok
+test unsafe_fixes_are_suppressed_and_multifile_application_is_atomic ... ok
+test wrong_right_examples_use_actual_compiler_diagnostics ... ok
+test every_published_fix_in_corpus_and_all_e4_drafts_satisfies_invariant has been running for over 60 seconds
+test every_published_fix_in_corpus_and_all_e4_drafts_satisfies_invariant ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 131.87s
+
+     Running tests/asm.rs (/root/.cache/ptl-targets/p7/target/release/deps/asm-520c2d08de2b5eda)
+
+running 1 test
+test asm_programs_match_interpreter ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.02s
+
+     Running tests/asm_float.rs (/root/.cache/ptl-targets/p7/target/release/deps/asm_float-93c672fe60be36f9)
+
+running 1 test
+test float_runtime_matches_rust ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.61s
+
+     Running tests/asm_gc.rs (/root/.cache/ptl-targets/p7/target/release/deps/asm_gc-98c6630801b85cab)
+
+running 3 tests
+test growing_text_stays_under_100_mb ... ok
+test many_holes_do_not_slow_allocation ... ok
+test asm_programs_survive_the_collector_under_stress ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.48s
+
+     Running tests/backends.rs (/root/.cache/ptl-targets/p7/target/release/deps/backends-2c3cad98a013489d)
+
+running 4 tests
+test javascript_matches_interpreter ... ok
+test asm_matches_interpreter ... ok
+test python_matches_interpreter ... ok
+test rust_matches_interpreter ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.00s
+
+     Running tests/common.rs (/root/.cache/ptl-targets/p7/target/release/deps/common-4680583b60333063)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/diag.rs (/root/.cache/ptl-targets/p7/target/release/deps/diag-f0c8511d170baf77)
+
+running 23 tests
+test apply_edits_is_bottom_up_atomic_and_refuses_overlaps ... ok
+test check_sorts_by_file_line_col_code ... ok
+test exit_codes ... ok
+test golden_check_envelope ... ok
+test every_envelope_validates_against_its_schema ... ok
+test golden_json_concise ... ok
+test golden_one_line ... ok
+test golden_json_detailed ... ok
+test golden_other_envelopes ... ok
+test long_quotes_are_clipped ... ok
+test one_line_matches_the_design_example ... ok
+test golden_pretty ... ok
+test one_line_output_is_short ... ok
+test potato_errors_convert_and_keep_only_parsing_fixes ... ok
+test reference_fixes_apply ... ok
+test registry_has_every_code_of_the_design ... ok
+test registry_parser_reads_the_toml_subset ... ok
+test retain_parsing_fixes_drops_fixes_that_do_not_parse ... ok
+test output_is_byte_identical_on_repeated_runs ... ok
+test span_strings_round_trip ... ok
+test truncation_keeps_errors_and_counts_everything ... ok
+test with_source_fills_src_and_enclosing_symbol ... ok
+test schema_checker_rejects_bad_documents ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/golden.rs (/root/.cache/ptl-targets/p7/target/release/deps/golden-c9b019c23e05c332)
+
+running 2 tests
+test examples_are_already_tidy_and_check_clean ... ok
+test examples_match_golden_output ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/lang.rs (/root/.cache/ptl-targets/p7/target/release/deps/lang-d1b10ca4aafe7997)
+
+running 59 tests
+test arithmetic_rules ... ok
+test ask_and_ask_num ... ok
+test assigning_to_let_is_an_error_with_a_fix ... ok
+test assert_passes_and_fails ... ok
+test bare_words_need_quotes ... ok
+test changing_an_unknown_variable_is_an_error ... ok
+test caret_points_at_the_problem ... ok
+test codes_are_stable ... ok
+test comments_blank_lines_and_trailing_comments ... ok
+test conditions_must_be_truths ... ok
+test draw_potato_draws_spud ... ok
+test elif_chains ... ok
+test equality_and_comparison ... ok
+test exit_codes_pass_through ... ok
+test floats_print_with_a_point ... ok
+test fmt_makes_the_canonical_form ... ok
+test fmt_refuses_broken_programs ... ok
+test for_each_repeat_break_continue ... ok
+test functions_are_hoisted_and_recursive ... ok
+test functions_read_and_change_global_vars ... ok
+test hello_template_runs ... ok
+test int_overflow_is_an_error ... ok
+test json_diagnostics_have_the_agreed_shape ... ok
+test interpolation_and_escapes ... ok
+test keywords_are_not_names ... ok
+test let_lists_can_still_change_inside ... ok
+test list_builtins ... ok
+test lists_are_shared_until_copied ... ok
+test loop_variables_cant_change ... ok
+test logic_is_words ... ok
+test migrate_hoists_names_made_in_two_branches ... ok
+test main_ptl_still_prints_15_5_50_2_0 ... ok
+test migrate_rewrites_1_0_programs ... ok
+test migrate_keeps_comments_and_meaning ... ok
+test mod_is_a_fine_variable_name ... ok
+test multi_line_lists_get_a_helpful_hint ... ok
+test migrated_examples_are_fmt_clean ... ok
+test negative_indexes_and_nested_assignment ... ok
+test names_are_made_once_per_scope ... ok
+test old_syntax_gets_a_fix ... ok
+test parameters_can_change ... ok
+test number_builtins ... ok
+test plus_equals_is_smart ... ok
+test random_is_repeatable_with_a_seed ... ok
+test ranges_leave_out_the_end ... ok
+test remove_takes_the_first_match ... ok
+test runaway_recursion_is_caught ... ok
+test running_out_of_input ... ok
+test runtime_codes ... ok
+test spec_is_short ... ok
+test strings_inside_interpolation ... ok
+test test_blocks_run_only_under_potato_test ... ok
+test text_builtins ... ok
+test text_joins_with_anything ... ok
+test unclosed_blocks_and_stray_closers ... ok
+test unknown_statement_suggests_a_fix ... ok
+test range_builtin_matches_for_loops ... ok
+test unknown_variable_suggests_a_fix ... ok
+test wrong_number_of_arguments ... ok
+
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/vm.rs (/root/.cache/ptl-targets/p7/target/release/deps/vm-52f5f5721de35138)
+
+running 6 tests
+test globals_changed_by_calls_are_read_in_order ... ok
+test text_built_in_place_stays_correct ... ok
+test unset_slots_give_the_same_errors ... ok
+test loops_and_calls_edge_cases ... ok
+test vm_matches_tree_walker_on_potato_test ... ok
+test vm_matches_tree_walker_on_every_test_program ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.74s
+
+     Running tests/yukon_agent.rs (/root/.cache/ptl-targets/p7/target/release/deps/yukon_agent-a736da81d31a8750)
+
+running 18 tests
+test agent_code_goldens ... ok
+test atomic_write_keeps_permissions_and_symlinks ... ok
+test bounded_output_can_be_expanded_and_filtered ... ok
+test canonical_hashes_ignore_foreign_spelling_and_trailing_spaces ... ok
+test cli_operations_exit_codes_and_json_stdout ... ok
+test every_a6xx_code_has_a_golden_rejection ... ok
+test failed_edits_preserve_file_hash_for_every_code ... ok
+test formatting_touched_symbols_keeps_whole_program_context ... ok
+test outline_and_show_goldens ... ok
+test parse_requirement_returns_post_edit_errors_and_check_allows_existing_errors ... ok
+test post_edit_diagnostics_match_the_full_checker ... ok
+test release_edit_and_check_round_trip_2k_lines ... ok
+test replace_insert_text_delete_atomic_request_golden ... ok
+test request_json_validation_and_unknown_fields ... ok
+test scoped_and_all_text_edits_golden ... ok
+test unicode_destructuring_escaped_test_names_and_eof ... ok
+test untouched_symbols_remain_byte_identical ... ok
+test canonical_symbol_hashes_match_f5_on_the_yukon_corpus ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.16s
+
+     Running tests/yukon_asm.rs (/root/.cache/ptl-targets/p7/target/release/deps/yukon_asm-b519da814e544464)
+
+running 20 tests
+test atomic_item_arrays_promote_before_pointer_writes ... ok
+test ascii_fstring_conversion_precedes_text_formatting ... ok
+test collection_mutators_and_dynamic_formats ... ok
+test callbacks_and_closure_copies ... ok
+test containers ... ok
+test control_and_comprehensions ... ok
+test cow_paths_and_records ... ok
+test empty_scalar_and_container_constructors ... ok
+test gc_stress_value_semantics ... ok
+test faults_and_static_guards ... ok
+test nonfinite_divmod_and_print_defaults ... ok
+test numeric_formatting_and_conversions ... ok
+test modular_powers_use_full_width_intermediates_and_inverses ... ok
+test numerics ... ok
+test repr_uses_python_unicode_printability_and_control_escapes ... ok
+test scalar_specialization_retains_dynamic_fallback_and_overflow ... ok
+test set_algebra_and_scoped_comprehensions ... ok
+test strings_slices_and_print ... ok
+test unicode_search_and_exact_mixed_order ... ok
+test standalone_builtin_sections_survive_dead_stripping ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.72s
+
+     Running tests/yukon_docs.rs (/root/.cache/ptl-targets/p7/target/release/deps/yukon_docs-85c29332ac416150)
+
+running 7 tests
+test every_embedded_block_passes_without_repository_files ... ok
+test force_refuses_template_symlinks_before_overwriting_either_file ... ok
+test grammar_dialects_share_the_parser_table ... ok
+test cli_bundle_matches_shipped_pages_and_rejects_unknown_options ... ok
+test new_project_has_passing_tests_and_preserves_existing_work ... ok
+test json_envelopes_match_the_published_schemas ... ok
+test spec_sections_keep_a1_registry_content_and_token_metadata ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/yukon_expr.rs (/root/.cache/ptl-targets/p7/target/release/deps/yukon_expr-1a6c4f1f33fdcbaf)
+
+running 9 tests
+test deep_nesting_is_an_error_not_a_crash ... ok
+test every_published_fix_parses ... ok
+test fstring_structure ... ok
+test cpython_cross_check ... ok
+test golden ... ok
+test lexer_basics ... ok
+test throughput ... ok
+test throughput_gate ... ignored
+test fuzz_no_panic ... ok
+
+test result: ok. 8 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.73s
+
+     Running tests/yukon_fix.rs (/root/.cache/ptl-targets/p7/target/release/deps/yukon_fix-deb7764b5fa91373)
+
+running 4 tests
+test dry_run_json_schema_exact_diff_and_usage ... ok
+test machine_loop_repairs_bindings_and_formats_only_touched_symbols ... ok
+test only_codes_and_unreadable_files_are_guarded ... ok
+test all_phase_a_drafts_remove_ninety_percent_without_new_errors_and_are_idempotent has been running for over 60 seconds
+test all_phase_a_drafts_remove_ninety_percent_without_new_errors_and_are_idempotent ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 510.84s
+
+     Running tests/yukon_fmt.rs (/root/.cache/ptl-targets/p7/target/release/deps/yukon_fmt-2fb3f247b8065161)
+
+running 18 tests
+test aliased_import_fixes_also_rewrite_uses ... ok
+test aliases_do_not_rename_user_parameters_or_bindings ... ok
+test canonical_method_choice_requires_a_tensor_receiver ... ok
+test accepted_rows_have_golden_rewrites ... ok
+test fifty_e4_accepted_form_drafts_become_clean ... ok
+test foreign_forms_inside_fstrings_preserve_debug_labels ... ok
+test formatter_never_inserts_a_structural_end ... ok
+test fstring_format_fill_is_not_a_foreign_operator ... ok
+test literals_multiline_and_nested_annotations_are_idempotent ... ok
+test malformed_foreign_forms_are_diagnostics ... ok
+test printer_preserves_expression_trees_and_comments ... ok
+test rejected_braces_are_fixed_atomically ... ok
+test rejected_forms_have_actionable_diagnostics ... ok
+test shared_table_rows_owned_by_f4_and_f7_have_right_form_goldens ... ok
+test spans_still_address_the_original_source ... ok
+test user_bindings_and_literal_text_are_not_module_aliases ... ok
+test whole_yukon_corpus_is_idempotent ... ok
+test expression_corpus_round_trips_with_the_same_tree ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.89s
+
+     Running tests/yukon_interp.rs (/root/.cache/ptl-targets/p7/target/release/deps/yukon_interp-04e96251049bf5a2)
+
+running 15 tests
+test comprehensions_destructuring_and_loop_flow ... ok
+test cow_nested_places_slice_and_delete ... ok
+test assertions_sides_and_test_only_execution ... ok
+test defaults_callbacks_and_closure_snapshots ... ok
+test dynamic_data_is_checked_at_annotated_boundaries ... ok
+test fstrings_and_unicode ... ok
+test mutable_builtin_receivers_are_evaluated_once_and_support_keywords ... ok
+test python_numeric_and_boolean_semantics ... ok
+test recursion_fault_stack_and_bounded_locals ... ok
+test recursive_higher_order_calls_share_runtime ... ok
+test returned_lambda_defaults_use_captured_values_and_callable_record_fields ... ok
+test static_errors_prevent_effects_and_exit_propagates_from_callbacks ... ok
+test sibling_modules_initialize_once_and_keep_fault_sources ... ok
+test tensor_nonfinite_fault_reports_the_producing_operation ... ok
+test tensor_operators_views_and_cow ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/yukon_m5.rs (/root/.cache/ptl-targets/p7/target/release/deps/yukon_m5-887874fada65a483)
+
+running 2 tests
+test warnings_trace_softmax_inputs_and_publish_checked_fixes ... ok
+test planted_log_zero_has_exact_op_span_and_opt_out_works ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/yukon_m6.rs (/root/.cache/ptl-targets/p7/target/release/deps/yukon_m6-0af955d344516539)
+
+running 9 tests
+test fused_fault_replays_exact_source_diagnostic ... ok
+test consumed_matrix_temporaries_reuse_but_returned_aliases_do_not ... ok
+test locals_and_scalar_ad_loads_do_not_get_consumed ... FAILED
+test native_views_keep_strides_and_tape_nodes ... FAILED
+test scalar_operands_and_tensor_negation_preserve_gradients ... ok
+test tracked_forward_executes_natively_while_scalar_loss_retains_its_node ... ok
+test typed_ir_forms_bounded_tile_groups_and_reductions ... ok
+test unknown_entry_dimensions_are_rebound_each_invocation ... ok
+test native_tensor_calls_preserve_record_gradients_and_symbolic_batch_sizes ... ok
+
+failures:
+
+---- locals_and_scalar_ad_loads_do_not_get_consumed stdout ----
+
+thread 'locals_and_scalar_ad_loads_do_not_get_consumed' (2412255) panicked at tests/yukon_m6.rs:8:5:
+[Diag { code: "T300", sev: Error, at: Some(Span { file: "m6.ptl", line: 7, col: 5, end_line: 7, end_col: 23 }), sym: Some("fn scalar"), msg: "return expected float, found tensor[f64, (2)]", hint: None, expected: Some("float"), found: Some("tensor[f64, (2)]"), src: Some("    return x[0] * x[1]"), fixes: [], left: None, right: None, shapes: None, related: [], stack: [], locals: [] }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- native_views_keep_strides_and_tape_nodes stdout ----
+
+thread 'native_views_keep_strides_and_tape_nodes' (2412257) panicked at tests/yukon_m6.rs:80:5:
+assertion failed: parity(src).native_calls >= 3
+
+
+failures:
+    locals_and_scalar_ad_loads_do_not_get_consumed
+    native_views_keep_strides_and_tape_nodes
+
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `--test yukon_m6`

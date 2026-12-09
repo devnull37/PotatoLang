@@ -1,0 +1,4 @@
+# Hardening: float results that are very large but still finite (1.7e308 and 1.5e308) must NOT
+# fail. Only comparisons are printed, so this also needs no float printing.
+say 10.0 ^ 308 * 1.7 > 10.0 ^ 308, 10.0 ^ 308 - 10.0 ^ 308 == 0.0
+say 10.0 ^ 308 / 1.7 < 10.0 ^ 308, -10.0 ^ 308 * 1.7 < 0.0, 10.0 ^ 308 + 10.0 ^ 308 / 2.0 > 10.0 ^ 308

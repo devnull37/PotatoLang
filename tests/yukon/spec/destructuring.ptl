@@ -1,0 +1,8 @@
+let pair = (3, "three")
+let a, b = pair
+var lo, hi = 0, 10
+lo, hi = hi, lo
+print(a, b, lo, hi)
+for k, v in {"x": 1, "y": 2}.items()
+    print(k, v)
+end

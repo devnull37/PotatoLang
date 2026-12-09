@@ -1,0 +1,37 @@
+{
+  "tensor_default": {
+    "passed": 68,
+    "failed": false,
+    "log": "ptl_tensor/benches/m5-tensor-default.txt"
+  },
+  "tensor_blas": {
+    "passed": 69,
+    "failed": false,
+    "log": "ptl_tensor/benches/m5-tensor-blas.txt"
+  },
+  "runtime": {
+    "passed": 63,
+    "failed": false,
+    "log": "ptl_tensor/benches/m5-runtime.txt"
+  },
+  "release_grad_and_fusion": {
+    "passed": 25,
+    "failed": false,
+    "log": "ptl_tensor/benches/m5-release-grad-and-fusion.txt"
+  },
+  "release_training_latest": {
+    "passed": 7,
+    "failed": false,
+    "log": "ptl_tensor/benches/m5-release-training-latest.txt"
+  },
+  "language_m5_no_jit": {
+    "passed": 2,
+    "failed": false,
+    "log": "ptl_tensor/benches/m5-language-m5-no-jit.txt"
+  },
+  "integration_check": {
+    "passed": false,
+    "blocking_crate": "ptl_vm",
+    "log": "ptl_tensor/benches/m5-integration-check.txt"
+  }
+}

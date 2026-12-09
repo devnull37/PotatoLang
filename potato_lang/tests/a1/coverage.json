@@ -1,0 +1,410 @@
+{
+  "E100": {
+    "stage": "check"
+  },
+  "E101": {
+    "stage": "check"
+  },
+  "E102": {
+    "stage": "check"
+  },
+  "E103": {
+    "stage": "check"
+  },
+  "E104": {
+    "stage": "check"
+  },
+  "E105": {
+    "stage": "check"
+  },
+  "E106": {
+    "stage": "pending",
+    "reason": "F8 currently emits T310 for named-function arity; R3 emits R206. E106 is not implemented on Yukon."
+  },
+  "E107": {
+    "stage": "check"
+  },
+  "E108": {
+    "stage": "check"
+  },
+  "E109": {
+    "stage": "check"
+  },
+  "E110": {
+    "stage": "check"
+  },
+  "E111": {
+    "stage": "check"
+  },
+  "E112": {
+    "stage": "check"
+  },
+  "E113": {
+    "stage": "pending",
+    "reason": "F4/F7 owns this emitter; pair activation requires its implementation."
+  },
+  "E114": {
+    "stage": "check"
+  },
+  "E115": {
+    "stage": "check"
+  },
+  "E116": {
+    "stage": "pending",
+    "reason": "F4/F7 owns this emitter; pair activation requires its implementation."
+  },
+  "E117": {
+    "stage": "inactive"
+  },
+  "E118": {
+    "stage": "pending",
+    "reason": "F4/F7 owns this emitter; pair activation requires its implementation."
+  },
+  "E119": {
+    "stage": "pending",
+    "reason": "F4/F7 owns this emitter; pair activation requires its implementation."
+  },
+  "E120": {
+    "stage": "check"
+  },
+  "E121": {
+    "stage": "pending",
+    "reason": "F4/F7 owns this emitter; pair activation requires its implementation."
+  },
+  "E122": {
+    "stage": "check"
+  },
+  "E123": {
+    "stage": "check"
+  },
+  "E124": {
+    "stage": "check"
+  },
+  "E125": {
+    "stage": "inactive"
+  },
+  "E126": {
+    "stage": "check"
+  },
+  "E127": {
+    "stage": "check"
+  },
+  "E128": {
+    "stage": "check"
+  },
+  "E129": {
+    "stage": "check"
+  },
+  "E130": {
+    "stage": "check"
+  },
+  "R200": {
+    "stage": "pending",
+    "reason": "R3 owns this emitter; pair activation requires its implementation."
+  },
+  "R201": {
+    "stage": "run"
+  },
+  "R202": {
+    "stage": "run"
+  },
+  "R203": {
+    "stage": "pending",
+    "reason": "R3 owns this emitter; pair activation requires its implementation."
+  },
+  "R204": {
+    "stage": "pending",
+    "reason": "R3 owns this emitter; pair activation requires its implementation."
+  },
+  "R205": {
+    "stage": "run"
+  },
+  "R206": {
+    "stage": "run"
+  },
+  "R207": {
+    "stage": "run"
+  },
+  "R208": {
+    "stage": "run"
+  },
+  "R209": {
+    "stage": "run"
+  },
+  "R210": {
+    "stage": "run"
+  },
+  "R211": {
+    "stage": "run"
+  },
+  "R212": {
+    "stage": "run"
+  },
+  "R213": {
+    "stage": "run"
+  },
+  "R214": {
+    "stage": "run"
+  },
+  "R215": {
+    "stage": "run"
+  },
+  "R216": {
+    "stage": "run"
+  },
+  "R217": {
+    "stage": "run"
+  },
+  "R218": {
+    "stage": "run"
+  },
+  "R219": {
+    "stage": "run"
+  },
+  "R220": {
+    "stage": "pending",
+    "reason": "raised only by the vm and jit tiers (threads); covered by tests/yukon_threads.rs"
+  },
+  "R221": {
+    "stage": "pending",
+    "reason": "needs the vm or jit tier (threads); covered by tests/yukon_threads.rs"
+  },
+  "T300": {
+    "stage": "types"
+  },
+  "T301": {
+    "stage": "types"
+  },
+  "T302": {
+    "stage": "types"
+  },
+  "T303": {
+    "stage": "types"
+  },
+  "T304": {
+    "stage": "types"
+  },
+  "T305": {
+    "stage": "types"
+  },
+  "T306": {
+    "stage": "types"
+  },
+  "T307": {
+    "stage": "types"
+  },
+  "T308": {
+    "stage": "types"
+  },
+  "T309": {
+    "stage": "types"
+  },
+  "T310": {
+    "stage": "types"
+  },
+  "X400": {
+    "stage": "run"
+  },
+  "X401": {
+    "stage": "run"
+  },
+  "X402": {
+    "stage": "run"
+  },
+  "X403": {
+    "stage": "run"
+  },
+  "X404": {
+    "stage": "run"
+  },
+  "X405": {
+    "stage": "run"
+  },
+  "X406": {
+    "stage": "run"
+  },
+  "X407": {
+    "stage": "pending",
+    "reason": "F9/M3/M5 owns this emitter; pair activation requires its implementation."
+  },
+  "X408": {
+    "stage": "run"
+  },
+  "X409": {
+    "stage": "run"
+  },
+  "W500": {
+    "stage": "check"
+  },
+  "W501": {
+    "stage": "check"
+  },
+  "W502": {
+    "stage": "pending",
+    "reason": "R4 owns this emitter; pair activation requires its implementation."
+  },
+  "W503": {
+    "stage": "pending",
+    "reason": "F4/F7 owns this emitter; pair activation requires its implementation."
+  },
+  "W504": {
+    "stage": "check"
+  },
+  "W505": {
+    "stage": "check"
+  },
+  "W507": {
+    "stage": "types"
+  },
+  "W510": {
+    "stage": "check"
+  },
+  "W511": {
+    "stage": "check"
+  },
+  "W512": {
+    "stage": "check"
+  },
+  "W513": {
+    "stage": "check"
+  },
+  "W514": {
+    "stage": "check"
+  },
+  "W515": {
+    "stage": "check"
+  },
+  "W516": {
+    "stage": "check"
+  },
+  "W517": {
+    "stage": "check"
+  },
+  "W518": {
+    "stage": "check"
+  },
+  "W519": {
+    "stage": "check"
+  },
+  "W520": {
+    "stage": "check"
+  },
+  "W521": {
+    "stage": "check"
+  },
+  "W522": {
+    "stage": "check"
+  },
+  "W550": {
+    "stage": "check"
+  },
+  "W551": {
+    "stage": "check"
+  },
+  "W552": {
+    "stage": "pending",
+    "reason": "R4 owns this emitter; pair activation requires its implementation."
+  },
+  "A600": {
+    "stage": "edit",
+    "context": "fn f()\n    print(1)\n    print(1)\nend\nf()\n"
+  },
+  "A601": {
+    "stage": "edit",
+    "context": "fn f()\n    print(1)\n    print(1)\nend\nf()\n"
+  },
+  "A602": {
+    "stage": "edit",
+    "context": "fn f()\n    print(1)\n    print(1)\nend\nf()\n"
+  },
+  "A603": {
+    "stage": "edit",
+    "context": "fn f()\n    print(1)\n    print(1)\nend\nf()\n"
+  },
+  "A604": {
+    "stage": "edit",
+    "context": "fn f()\n    print(1)\n    print(1)\nend\nf()\n"
+  },
+  "A605": {
+    "stage": "edit",
+    "context": "fn f()\n    print(1)\n    print(1)\nend\nf()\n"
+  },
+  "A606": {
+    "stage": "edit",
+    "context": "fn f()\n    print(1)\n    print(1)\nend\nf()\n"
+  },
+  "I700": {
+    "stage": "pending",
+    "reason": "R4 owns this emitter; pair activation requires its implementation."
+  },
+  "I701": {
+    "stage": "pending",
+    "reason": "R4 owns this emitter; pair activation requires its implementation."
+  },
+  "I702": {
+    "stage": "pending",
+    "reason": "R4 owns this emitter; pair activation requires its implementation."
+  },
+  "I703": {
+    "stage": "types"
+  },
+  "I799": {
+    "stage": "pending",
+    "reason": "R4 owns this emitter; pair activation requires its implementation."
+  },
+  "P800": {
+    "stage": "pending",
+    "reason": "P10 owns this emitter; pair activation requires its implementation."
+  },
+  "P801": {
+    "stage": "pending",
+    "reason": "P10 owns this emitter; pair activation requires its implementation."
+  },
+  "P802": {
+    "stage": "pending",
+    "reason": "P10 owns this emitter; pair activation requires its implementation."
+  },
+  "P803": {
+    "stage": "pending",
+    "reason": "P10 owns this emitter; pair activation requires its implementation."
+  },
+  "P804": {
+    "stage": "pending",
+    "reason": "P10 owns this emitter; pair activation requires its implementation."
+  },
+  "P805": {
+    "stage": "pending",
+    "reason": "P10 owns this emitter; pair activation requires its implementation."
+  },
+  "P900": {
+    "stage": "pending",
+    "reason": "I1 raises this at run time and needs libpython (and the module) on the machine; covered by tests/yukon_i1.rs, skipped there when Python is missing."
+  },
+  "P901": {
+    "stage": "pending",
+    "reason": "I1 raises this at run time and needs libpython (and the module) on the machine; covered by tests/yukon_i1.rs, skipped there when Python is missing."
+  },
+  "P902": {
+    "stage": "pending",
+    "reason": "I1 raises this at run time and needs libpython (and the module) on the machine; covered by tests/yukon_i1.rs, skipped there when Python is missing."
+  },
+  "P903": {
+    "stage": "pending",
+    "reason": "I1 raises this at run time and needs libpython (and the module) on the machine; covered by tests/yukon_i1.rs, skipped there when Python is missing."
+  },
+  "P910": {
+    "stage": "check"
+  },
+  "P911": {
+    "stage": "pending",
+    "reason": "Linux x86-64 C loader boundary; covered by tests/yukon_ffi.rs."
+  },
+  "P912": {
+    "stage": "pending",
+    "reason": "C ABI boundary needs Linux x86-64; widths, strings, buffers and returns are covered by tests/yukon_ffi.rs."
+  },
+  "P913": {
+    "stage": "pending",
+    "reason": "Export eligibility is checked by bake --to lib rather than run; covered by tests/yukon_ffi.rs."
+  }
+}

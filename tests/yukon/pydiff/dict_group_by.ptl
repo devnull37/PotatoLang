@@ -1,0 +1,11 @@
+let rows = [("fruit", "apple"), ("veg", "potato"), ("fruit", "pear"), ("veg", "leek"), ("grain", "rice")]
+var groups = {}
+for kind, item in rows
+    if kind not in groups
+        groups[kind] = []
+    end
+    groups[kind].append(item)
+end
+for kind in groups
+    print(kind, sorted(groups[kind]))
+end

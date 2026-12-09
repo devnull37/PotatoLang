@@ -1,0 +1,27 @@
+let MOD = 1000000007
+let INF = 1000000000
+let parts = input().split()
+let K = int(parts[0])
+let A = int(parts[1])
+var coins = []
+if K > 0
+    coins = [int(t) for t in input().split()]
+end
+var ways = [0] * (A + 1)
+var best = [INF] * (A + 1)
+ways[0] = 1
+best[0] = 0
+for c in coins
+    for a in range(c, A + 1)
+        ways[a] = (ways[a] + ways[a - c]) % MOD
+        if best[a - c] + 1 < best[a]
+            best[a] = best[a - c] + 1
+        end
+    end
+end
+print(f"ways {ways[A]}")
+if best[A] >= INF
+    print("min -1")
+else
+    print(f"min {best[A]}")
+end

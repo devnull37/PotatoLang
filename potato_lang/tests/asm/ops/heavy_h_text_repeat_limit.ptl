@@ -1,0 +1,6 @@
+# Hardening: repeat text right up to the 100000000-byte limit (100 MB). The text itself is never
+# printed (it is far too long); only single characters, and comparisons, are shown.
+let big = "ab" * 50000000
+say big[99999999], big[0], big[-2], big[50000000]
+say "ab" * 50000000 == big
+say ("x" * 100000000)[99999999], "" * 9223372036854775807 == "", "" * 100000000 == ""

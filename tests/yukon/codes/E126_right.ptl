@@ -1,0 +1,6 @@
+type Point(x: int, y: int)
+let p = Point(1, 2)
+let parsed = parse_int("x")
+if parsed is None
+    print("not a number", p)
+end

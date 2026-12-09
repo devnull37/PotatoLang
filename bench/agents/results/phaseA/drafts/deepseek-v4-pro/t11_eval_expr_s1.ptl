@@ -1,0 +1,145 @@
+fn tokenize(s):
+    var tokens = []
+    var i = 0
+    var c = ""
+    var j = 0
+    var num = 0
+    while i < len(s):
+        c = s[i]
+        if c >= "0" and c <= "9":
+            j = i
+            num = 0
+            while j < len(s) and s[j] >= "0" and s[j] <= "9":
+                num = num * 10 + int(s[j])
+                j = j + 1
+            end
+            tokens.append(num)
+            i = j
+        end
+        if c in "+-*/()":
+            tokens.append(c)
+            i = i + 1
+        end
+        if not (c >= "0" and c <= "9") and not (c in "+-*/()"):
+            i = i + 1
+        end
+    end
+    return tokens
+end
+
+fn trunc_div(a, b):
+    var q = abs(a) // abs(b)
+    if (a < 0) != (b < 0):
+        return -q
+    end
+    return q
+end
+
+fn parse_factor(tokens, i):
+    var r = (0, 0)
+    if tokens[i] == "-":
+        r = parse_factor(tokens, i + 1)
+        if r[0] is None:
+            return (None, r[1])
+        end
+        return (-r[0], r[1])
+    end
+    if tokens[i] == "(":
+        r = parse_expr(tokens, i + 1)
+        return (r[0], r[1] + 1)
+    end
+    return (tokens[i], i + 1)
+end
+
+fn parse_term(tokens, i):
+    var value = 0
+    var idx = i
+    var op = ""
+    var r = (0, 0)
+    r = parse_factor(tokens, idx)
+    value = r[0]
+    idx = r[1]
+    while idx < len(tokens):
+        op = tokens[idx]
+        if op != "*" and op != "/":
+            break
+        end
+        r = parse_factor(tokens, idx + 1)
+        if op == "*":
+            if value is None or r[0] is None:
+                value = None
+            end
+            if value is not None:
+                value = value * r[0]
+            end
+        end
+        if op == "/":
+            if value is None or r[0] is None:
+                value = None
+            end
+            if value is not None:
+                if r[0] == 0:
+                    value = None
+                end
+                if r[0] != 0:
+                    value = trunc_div(value, r[0])
+                end
+            end
+        end
+        idx = r[1]
+    end
+    return (value, idx)
+end
+
+fn parse_expr(tokens, i):
+    var value = 0
+    var idx = i
+    var op = ""
+    var r = (0, 0)
+    r = parse_term(tokens, idx)
+    value = r[0]
+    idx = r[1]
+    while idx < len(tokens):
+        op = tokens[idx]
+        if op != "+" and op != "-":
+            break
+        end
+        r = parse_term(tokens, idx + 1)
+        if op == "+":
+            if value is None or r[0] is None:
+                value = None
+            end
+            if value is not None:
+                value = value + r[0]
+            end
+        end
+        if op == "-":
+            if value is None or r[0] is None:
+                value = None
+            end
+            if value is not None:
+                value = value - r[0]
+            end
+        end
+        idx = r[1]
+    end
+    return (value, idx)
+end
+
+var n = int(input())
+var k = 0
+var expr = ""
+var tokens = []
+var res = (0, 0)
+while k < n:
+    expr = input()
+    tokens = tokenize(expr)
+    res = parse_expr(tokens, 0)
+    if res[0] is None:
+        print("DIV0")
+    end
+    if res[0] is not None:
+        print(res[0])
+    end
+    k = k + 1
+end

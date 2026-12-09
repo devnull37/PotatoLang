@@ -1,0 +1,2 @@
+# Past the largest double: the power is not a potato-sized number.
+say 10.0 ^ 400.0

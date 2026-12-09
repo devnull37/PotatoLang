@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.test-result-2.schema.json",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "ptl.test-result/2"
+    },
+    "summary": {
+      "$ref": "ptl.test-2.schema.json"
+    },
+    "failures": {
+      "type": "array",
+      "items": {
+        "$ref": "ptl.test-2.schema.json"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "summary",
+    "failures"
+  ],
+  "additionalProperties": false
+}

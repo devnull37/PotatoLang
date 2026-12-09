@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.scope-2.schema.json",
+  "title": "ptl.scope/2: expected type and names in scope",
+  "type": "object",
+  "required": ["schema", "at", "expected", "names"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "ptl.scope/2"},
+    "at": {"type": "string"},
+    "expected": {"type": "string"},
+    "names": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "type", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string"},
+          "type": {"type": "string"},
+          "kind": {"type": "string"}
+        }
+      }
+    }
+  }
+}

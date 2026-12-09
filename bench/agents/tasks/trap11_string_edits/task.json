@@ -1,0 +1,15 @@
+{
+  "id": "trap11_string_edits",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "str index assignment",
+    "python_reflex": "`s[i] = c` on a str",
+    "yukon": "static",
+    "codes": [
+      "T309"
+    ],
+    "note": "fix: `s = s[:i] + c + s[i + 1:]` or work on `list(s)`"
+  }
+}

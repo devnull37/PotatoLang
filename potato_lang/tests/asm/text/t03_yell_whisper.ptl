@@ -1,0 +1,9 @@
+# yell (upper) and whisper (lower) print the same way say does, in the other case
+say upper("straße")
+say lower("ÀÉÎ")
+say upper("hello wörld {42} {true}")
+say lower("ΟΔΟΣ ΣΟΦΟΣ İ {[1, "ÉTÉ"]}")
+say upper("mixed 🥔 spud ß")
+say lower("ΑΣ ΑΣ.")
+say upper("{nothing}")
+say "done"

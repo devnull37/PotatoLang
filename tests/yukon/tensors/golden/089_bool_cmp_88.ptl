@@ -1,0 +1,6 @@
+let a = tensor([True, False, True], dtype=bool)
+let b = tensor([True, True, False], dtype=bool)
+let result = a != b
+print(result.shape)
+print(result.dtype)
+print(result.tolist())

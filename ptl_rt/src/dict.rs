@@ -1,0 +1,312 @@
+//! `dict[K, V]` (DESIGN-YUKON §2.6): insertion-ordered, copy-on-write.
+//!
+//! Layout follows CPython's compact dict: an `entries` vector in insertion order and an open
+//! addressing `indices` table that points into it. A removed entry leaves a hole (`None`) that
+//! iteration skips; the table is rebuilt (holes dropped, order kept) when holes pile up.
+//! Keys that are equal in Python are the same key (`1`, `1.0`, `True`); the first key stays and
+//! only the value is replaced, as in Python.
+
+use std::rc::Rc;
+
+use crate::error::{Fault, RtResult};
+use crate::hash::spread;
+use crate::value::Value;
+
+const EMPTY: u32 = u32::MAX;
+
+#[derive(Clone)]
+struct Entry {
+    hash: i64,
+    key: Value,
+    value: Value,
+}
+
+#[derive(Clone, Default)]
+struct DictInner {
+    entries: Vec<Option<Entry>>,
+    /// Power-of-two table of entry positions (`EMPTY` = free). Empty until the first insert.
+    indices: Vec<u32>,
+    len: usize,
+}
+
+#[derive(Clone, Default)]
+pub struct Dict(Rc<DictInner>);
+
+impl DictInner {
+    fn find(&self, hash: i64, key: &Value) -> Option<usize> {
+        if self.indices.is_empty() {
+            return None;
+        }
+        let mask = self.indices.len() - 1;
+        let mut i = (spread(hash) >> 32) as usize & mask;
+        loop {
+            let ix = self.indices[i];
+            if ix == EMPTY {
+                return None;
+            }
+            if let Some(e) = &self.entries[ix as usize] {
+                if e.hash == hash && e.key.py_eq(key) {
+                    return Some(ix as usize);
+                }
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    /// Rebuild `indices` for at least `min_len` live entries, dropping the holes.
+    fn rebuild(&mut self, min_len: usize) {
+        if self.entries.len() != self.len {
+            self.entries.retain(|e| e.is_some());
+        }
+        let mut size = 8;
+        while size * 3 < (min_len + 1) * 4 {
+            size *= 2;
+        }
+        // Keep room so the next inserts do not rebuild right away.
+        let size = size.max(8) * 2;
+        self.indices.clear();
+        self.indices.resize(size, EMPTY);
+        let mask = size - 1;
+        for (ix, e) in self.entries.iter().enumerate() {
+            let e = e.as_ref().expect("holes were dropped");
+            let mut i = (spread(e.hash) >> 32) as usize & mask;
+            while self.indices[i] != EMPTY {
+                i = (i + 1) & mask;
+            }
+            self.indices[i] = ix as u32;
+        }
+    }
+
+    fn insert_new(&mut self, hash: i64, key: Value, value: Value) {
+        // Every entry (live or hole) owns one index slot; keep the table at most 3/4 full.
+        if (self.entries.len() + 1) * 4 > self.indices.len() * 3 {
+            self.rebuild(self.len + 1);
+        }
+        assert!(self.entries.len() < EMPTY as usize, "dict too large");
+        let mask = self.indices.len() - 1;
+        let mut i = (spread(hash) >> 32) as usize & mask;
+        while self.indices[i] != EMPTY {
+            i = (i + 1) & mask;
+        }
+        self.indices[i] = self.entries.len() as u32;
+        self.entries.push(Some(Entry { hash, key, value }));
+        self.len += 1;
+    }
+
+    fn remove_at(&mut self, ix: usize) -> Entry {
+        let e = self.entries[ix].take().expect("live entry");
+        self.len -= 1;
+        if self.len == 0 {
+            self.entries.clear();
+            self.indices.clear();
+        } else if self.entries.len() > 16 && self.len * 2 < self.entries.len() {
+            self.rebuild(self.len);
+        }
+        e
+    }
+}
+
+impl Dict {
+    pub fn new() -> Dict {
+        Dict::default()
+    }
+
+    pub fn from_pairs(pairs: impl IntoIterator<Item = (Value, Value)>) -> RtResult<Dict> {
+        let mut d = Dict::new();
+        for (k, v) in pairs {
+            d.insert(k, v)?;
+        }
+        Ok(d)
+    }
+
+    fn make_mut(&mut self) -> &mut DictInner {
+        Rc::make_mut(&mut self.0)
+    }
+
+    pub fn ptr_eq(a: &Dict, b: &Dict) -> bool {
+        Rc::ptr_eq(&a.0, &b.0)
+    }
+
+    pub fn is_unique(&self) -> bool {
+        Rc::strong_count(&self.0) == 1
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.len == 0
+    }
+
+    /// `d.get(k)`: `None` when absent. R206 if `k` is unhashable.
+    pub fn get(&self, key: &Value) -> RtResult<Option<&Value>> {
+        let h = key.py_hash()?;
+        Ok(self.0.find(h, key).map(|ix| &self.0.entries[ix].as_ref().unwrap().value))
+    }
+
+    /// `d[k]`: R214 when absent.
+    pub fn index(&self, key: &Value) -> RtResult<&Value> {
+        self.get(key)?.ok_or_else(|| Fault::missing_key("key is not in the dict"))
+    }
+
+    /// `k in d`.
+    pub fn contains(&self, key: &Value) -> RtResult<bool> {
+        let h = key.py_hash()?;
+        Ok(self.0.find(h, key).is_some())
+    }
+
+    /// `d[k] = v`. Returns the old value.
+    pub fn insert(&mut self, key: Value, value: Value) -> RtResult<Option<Value>> {
+        let h = key.py_hash()?;
+        let inner = self.make_mut();
+        if let Some(ix) = inner.find(h, &key) {
+            let e = inner.entries[ix].as_mut().unwrap();
+            return Ok(Some(std::mem::replace(&mut e.value, value)));
+        }
+        inner.insert_new(h, key, value);
+        Ok(None)
+    }
+
+    /// `d.pop(k)` / `del d[k]`: the value, or `None` when absent (the caller picks the fault or
+    /// the default).
+    pub fn remove(&mut self, key: &Value) -> RtResult<Option<Value>> {
+        let h = key.py_hash()?;
+        match self.0.find(h, key) {
+            None => Ok(None),
+            Some(ix) => Ok(Some(self.make_mut().remove_at(ix).value)),
+        }
+    }
+
+    /// `del d[k]`: R214 when absent.
+    pub fn del(&mut self, key: &Value) -> RtResult<()> {
+        match self.remove(key)? {
+            Some(_) => Ok(()),
+            None => Err(Fault::missing_key("key is not in the dict")),
+        }
+    }
+
+    /// `d.popitem()`: removes the last inserted pair (R214 on an empty dict, like Python's KeyError).
+    pub fn popitem(&mut self) -> RtResult<(Value, Value)> {
+        let Some(ix) = self.0.entries.iter().rposition(|e| e.is_some()) else {
+            return Err(Fault::missing_key("popitem(): dictionary is empty"));
+        };
+        let e = self.make_mut().remove_at(ix);
+        Ok((e.key, e.value))
+    }
+
+    /// `d.setdefault(k, default)`: the value now stored for `k`.
+    pub fn setdefault(&mut self, key: Value, default: Value) -> RtResult<Value> {
+        let h = key.py_hash()?;
+        if let Some(ix) = self.0.find(h, &key) {
+            return Ok(self.0.entries[ix].as_ref().unwrap().value.clone());
+        }
+        self.make_mut().insert_new(h, key, default.clone());
+        Ok(default)
+    }
+
+    /// `d.update(other)`.
+    pub fn update(&mut self, other: &Dict) {
+        if Dict::ptr_eq(self, other) {
+            return;
+        }
+        for e in other.0.entries.iter().flatten() {
+            let inner = self.make_mut();
+            match inner.find(e.hash, &e.key) {
+                Some(ix) => inner.entries[ix].as_mut().unwrap().value = e.value.clone(),
+                None => inner.insert_new(e.hash, e.key.clone(), e.value.clone()),
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        *self = Dict::new();
+    }
+
+    /// Pairs in insertion order.
+    pub fn iter(&self) -> impl Iterator<Item = (&Value, &Value)> {
+        self.0.entries.iter().flatten().map(|e| (&e.key, &e.value))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &Value> {
+        self.iter().map(|(k, _)| k)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &Value> {
+        self.iter().map(|(_, v)| v)
+    }
+
+    /// Keys with their stored hashes (used by `set(d)`).
+    pub(crate) fn hashed_keys(&self) -> impl Iterator<Item = (i64, &Value)> {
+        self.0.entries.iter().flatten().map(|e| (e.hash, &e.key))
+    }
+
+    /// The pair at raw position `pos` and the next position to look at (for owned iterators
+    /// that survive writes to other copies). `None` at the end.
+    pub(crate) fn entry_from(&self, mut pos: usize) -> Option<(usize, &Value, &Value)> {
+        while pos < self.0.entries.len() {
+            if let Some(e) = &self.0.entries[pos] {
+                return Some((pos + 1, &e.key, &e.value));
+            }
+            pos += 1;
+        }
+        None
+    }
+}
+
+impl PartialEq for Dict {
+    /// Same keys with equal values; order does not matter (Python).
+    fn eq(&self, other: &Dict) -> bool {
+        if Dict::ptr_eq(self, other) {
+            return true;
+        }
+        if self.len() != other.len() {
+            return false;
+        }
+        self.0.entries.iter().flatten().all(|e| match other.0.find(e.hash, &e.key) {
+            Some(ix) => other.0.entries[ix].as_ref().unwrap().value.py_eq(&e.value),
+            None => false,
+        })
+    }
+}
+
+impl std::fmt::Debug for Dict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_numbers_are_one_key() {
+        let mut d = Dict::new();
+        d.insert(Value::Int(1), Value::str("a")).unwrap();
+        d.insert(Value::Float(1.0), Value::str("b")).unwrap();
+        d.insert(Value::Bool(true), Value::str("c")).unwrap();
+        assert_eq!(d.len(), 1);
+        let (k, v) = d.iter().next().unwrap();
+        assert!(matches!(k, Value::Int(1)));
+        assert!(v.py_eq(&Value::str("c")));
+    }
+
+    #[test]
+    fn reinsert_moves_to_end_and_holes_compact() {
+        let mut d = Dict::new();
+        for i in 0..100 {
+            d.insert(Value::Int(i), Value::Int(i * i)).unwrap();
+        }
+        for i in 0..90 {
+            d.del(&Value::Int(i)).unwrap();
+        }
+        d.insert(Value::Int(5), Value::Int(0)).unwrap();
+        let keys: Vec<i64> = d.keys().map(|k| if let Value::Int(i) = k { *i } else { 0 }).collect();
+        assert_eq!(keys, vec![90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 5]);
+        assert!(d.0.entries.len() < 40);
+        assert_eq!(d.popitem().unwrap().0.py_eq(&Value::Int(5)), true);
+        assert_eq!(d.index(&Value::Int(5)).unwrap_err().code, "R214");
+        assert_eq!(d.insert(Value::list(vec![]), Value::None).unwrap_err().code, "R206");
+    }
+}

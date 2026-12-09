@@ -1,0 +1,6 @@
+let t = "é🥔日a"
+say t[-1], t[-4], t[0], t[3], len(t)
+let xs = ["é", "🥔", "日"]
+say xs[-1], xs[-3], slice(t, -2), slice(t, -10, 2), slice(t, 3, -10)
+say "é🥔"[-2]
+say t[-5]

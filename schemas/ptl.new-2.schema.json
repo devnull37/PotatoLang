@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "schema",
+    "ok"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ptl.new/2"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "path": {
+      "type": "string"
+    },
+    "msg": {
+      "type": "string"
+    }
+  }
+}

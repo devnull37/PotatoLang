@@ -1,0 +1,7 @@
+3
+4 9 2
+4
+GET -1
+GET 3
+LAST 2
+DIFF

@@ -1,0 +1,18 @@
+# Lists made by range, copy, sort, shuffle and pop can be grown again with add, and they keep
+# their items. The room for new items must be right for each one.
+var r = range(1, 4)
+r += 4
+r += 5
+say r
+var c = copy([7, 8])
+c += 9
+say c, pop(c), c
+var s = sort([3, 1, 2])
+s += 0
+say s, sort(s)
+var f = shuffle(range(1, 3))
+f += "end"
+say len(f), f[-1]
+var e = copy([])
+e += 1
+say e

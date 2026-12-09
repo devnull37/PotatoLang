@@ -1,0 +1,8 @@
+fn bce(z: tensor[f64, (N)], y: tensor[f64, (N)]) -> float
+    return float(mean(maximum(z, 0.0) - z * y + log(1.0 + exp(-abs(z)))))
+end
+
+let lines = read_lines()
+let z = tensor([float(t) for t in lines[1].split()], dtype=f64)
+let y = tensor([float(t) for t in lines[2].split()], dtype=f64)
+print(f"loss {bce(z, y):.4f}")

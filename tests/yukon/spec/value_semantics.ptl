@@ -1,0 +1,8 @@
+var a = [1, 2]
+var b = a
+b.append(3)
+type P(x: int)
+var p = P(1)
+var q = p
+q.x = 9
+print(a, b, p, q)

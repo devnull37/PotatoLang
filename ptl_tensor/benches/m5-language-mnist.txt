@@ -1,0 +1,3 @@
+epoch 1: mean loss 0.296224; test accuracy 0.9512
+epoch 2: mean loss 0.139225; test accuracy 0.9645
+epoch 3: mean loss 0.096072; test accuracy 0.9714

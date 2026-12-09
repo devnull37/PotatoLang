@@ -1,0 +1,7 @@
+{
+  "id": "ml02_logreg_train",
+  "category": "ml",
+  "compare": "float",
+  "tags": [],
+  "tol": 0.001
+}

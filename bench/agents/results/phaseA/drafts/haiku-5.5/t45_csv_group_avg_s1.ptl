@@ -1,0 +1,120 @@
+fn split_csv(line, sep)
+    var fields = []
+    var cur = ""
+    var inq = False
+    var i = 0
+    var c = ""
+    while i < len(line)
+        c = line[i]
+        if inq
+            if c == '"'
+                if i + 1 < len(line) and line[i + 1] == '"'
+                    cur = cur + '"'
+                    i = i + 1
+                else
+                    inq = False
+                end
+            else
+                cur = cur + c
+            end
+        else
+            if c == '"'
+                inq = True
+            else
+                if c == sep
+                    fields = fields + [cur]
+                    cur = ""
+                else
+                    cur = cur + c
+                end
+            end
+        end
+        i = i + 1
+    end
+    fields = fields + [cur]
+    return fields
+end
+
+fn fmt_avg(total, cnt)
+    if cnt == 0
+        return "-"
+    end
+    var n100 = total * 100
+    var a = n100
+    var neg = False
+    if n100 < 0
+        neg = True
+        a = -n100
+    end
+    var r = (2 * a + cnt) // (2 * cnt)
+    var ip = r // 100
+    var fp = r % 100
+    var fs = str(fp)
+    if fp < 10
+        fs = "0" + fs
+    end
+    var s = str(ip) + "." + fs
+    if neg
+        if r != 0
+            s = "-" + s
+        end
+    end
+    return s
+end
+
+var header_line = input()
+var names = split_csv(header_line, " ")
+var gname = names[0]
+var vname = names[1]
+
+var n = int(input())
+var csv_lines = []
+var k = 0
+while k < n
+    csv_lines = csv_lines + [input()]
+    k = k + 1
+end
+
+var head = split_csv(csv_lines[0], ",")
+var gi = 0
+var vi = 0
+var j = 0
+while j < len(head)
+    if head[j] == gname
+        gi = j
+    end
+    if head[j] == vname
+        vi = j
+    end
+    j = j + 1
+end
+
+var stats = {}
+var ri = 1
+var row = []
+var g = ""
+var v = ""
+while ri < n
+    row = split_csv(csv_lines[ri], ",")
+    g = row[gi]
+    if g not in stats
+        stats[g] = [0, 0]
+    end
+    v = row[vi]
+    if v != ""
+        stats[g][0] = stats[g][0] + 1
+        stats[g][1] = stats[g][1] + int(v)
+    end
+    ri = ri + 1
+end
+
+var keys = sorted(stats)
+var idx = 0
+var e = [0, 0]
+var key = ""
+while idx < len(keys)
+    key = keys[idx]
+    e = stats[key]
+    print(key + "|" + str(e[0]) + "|" + fmt_avg(e[1], e[0]))
+    idx = idx + 1
+end

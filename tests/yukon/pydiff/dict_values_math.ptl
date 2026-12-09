@@ -1,0 +1,5 @@
+let scores = {"ann": [90, 85], "bob": [70, 95, 80], "cid": [60]}
+let avgs = {k: sum(v) / len(v) for k, v in scores.items()}
+print(avgs)
+print(sorted(avgs, key=lambda k: avgs[k], reverse=True))
+print(round(sum(avgs.values()) / len(avgs), 3))

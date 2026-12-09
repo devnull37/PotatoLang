@@ -1,0 +1,2 @@
+# Hardening error case: 2 to the power 1024 is past the largest double: "too big", not infinity.
+say 2.0 ^ 1024

@@ -1,0 +1,2 @@
+let name = "spud"
+print("hi {}".format(name))

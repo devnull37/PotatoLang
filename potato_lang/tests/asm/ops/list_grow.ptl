@@ -1,0 +1,19 @@
+# Lists that grow to 2000 items, get joined, and lose items from the front.
+var xs = []
+var i = 0
+while i < 1000
+    xs += i
+    i += 1
+end
+say xs[0], xs[999], xs[500], xs[-1] == 999, xs[-500] == 500
+let ys = xs + xs
+say ys[1000], ys[1999], ys[-1]
+remove(ys, 0)
+say ys[0], ys[-1]
+let zs = [5, 6, 7]
+remove(zs, 6)
+say zs
+remove(zs, 5)
+say zs
+remove(zs, 7)
+say zs, zs == []

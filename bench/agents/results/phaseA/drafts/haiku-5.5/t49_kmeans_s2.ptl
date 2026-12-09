@@ -1,0 +1,84 @@
+let first = input().split()
+let n = int(first[0])
+let k = int(first[1])
+
+var xs = []
+var ys = []
+for i in range(n)
+  let p = input().split()
+  xs.append(float(p[0]))
+  ys.append(float(p[1]))
+end
+
+var cx = []
+var cy = []
+var sz = []
+for c in range(k)
+  cx.append(xs[c])
+  cy.append(ys[c])
+  sz.append(0)
+end
+
+var assign = []
+for i in range(n)
+  assign.append(-1)
+end
+
+var steps = 0
+var changed = True
+var best = 0
+var bestd = 0.0
+var dx = 0.0
+var dy = 0.0
+var d = 0.0
+var cnt = []
+var sx = []
+var sy = []
+var cc = 0
+
+while changed and steps < 100
+  steps = steps + 1
+  changed = False
+
+  for i in range(n)
+    best = 0
+    bestd = 1e300
+    for c in range(k)
+      dx = xs[i] - cx[c]
+      dy = ys[i] - cy[c]
+      d = dx * dx + dy * dy
+      if d < bestd
+        bestd = d
+        best = c
+      end
+    end
+    if best != assign[i]
+      changed = True
+      assign[i] = best
+    end
+  end
+
+  if changed
+    sx = [0.0 for c in range(k)]
+    sy = [0.0 for c in range(k)]
+    cnt = [0 for c in range(k)]
+    for i in range(n)
+      cc = assign[i]
+      sx[cc] = sx[cc] + xs[i]
+      sy[cc] = sy[cc] + ys[i]
+      cnt[cc] = cnt[cc] + 1
+    end
+    for c in range(k)
+      if cnt[c] > 0
+        cx[c] = sx[c] / cnt[c]
+        cy[c] = sy[c] / cnt[c]
+      end
+    end
+    sz = cnt
+  end
+end
+
+print(f"steps {steps}")
+for c in range(k)
+  print(f"{cx[c]:.3f} {cy[c]:.3f} {sz[c]}")
+end

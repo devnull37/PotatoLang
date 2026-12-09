@@ -1,0 +1,28 @@
+# Text repetition at many sizes. The fast doubling copy must agree with joining one piece at a
+# time, for every count from 0 to 69, with a 1-byte, a 3-byte and a 4-byte piece.
+var n = 0
+var bad = 0
+var built = ""
+var built_u = ""
+var built_e = ""
+while n < 70
+    let t = "ab🥔" * n
+    if t != built
+        bad += 1
+    end
+    let u = "é" * n
+    if u != built_u
+        bad += 1
+    end
+    let e = "x" * n
+    if e != built_e
+        bad += 1
+    end
+    built += "ab🥔"
+    built_u += "é"
+    built_e += "x"
+    n += 1
+end
+say "mismatches:", bad
+say "x" * 1000000 == "x" * 1000000, "ab" * 8 == "abababababababab"
+say "xy" * 3 == "xyxyxy", 0 * "xy" == "", "xy" * 2 * 2 == "xyxyxyxy"

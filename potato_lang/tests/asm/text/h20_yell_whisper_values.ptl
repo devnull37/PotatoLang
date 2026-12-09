@@ -1,0 +1,9 @@
+# yell and whisper join all the values first, then change the case of the whole line
+say upper("straße {5} ÀÉÎ")
+say lower("ÀÉÎ {["ΟΔΟΣ", "ß"]} {nothing} {true}")
+say upper("{["ß"]}")
+say upper("  ")
+say lower("日本 🥔")
+say upper("ǅ")
+write "ß"
+say "!"

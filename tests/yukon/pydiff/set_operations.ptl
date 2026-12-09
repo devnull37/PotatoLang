@@ -1,0 +1,5 @@
+let a = {1, 2, 3, 4}
+let b = {3, 4, 5}
+print(sorted(a | b), sorted(a & b), sorted(a - b), sorted(a ^ b))
+print(sorted(a.union(b)), sorted(a.intersection(b)), sorted(a.difference(b)))
+print({1, 2} == {2, 1}, {1, 2} == {1, 2, 2})

@@ -1,0 +1,5 @@
+let lines = read_lines()
+print(len(lines), lines[-1].upper())
+for line in lines
+    print(len(line))
+end

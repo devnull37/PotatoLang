@@ -1,0 +1,4 @@
+let vals = [42, -7, 3.5, 1e-06, True, None, [1, "a"], ("t", 2), {"k": [1.5]}]
+for v in vals
+    print(str(v), repr(v))
+end

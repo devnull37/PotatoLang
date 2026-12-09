@@ -1,0 +1,5 @@
+# goodbye is exit with no code: status 0, output kept.
+say "one"
+write "two"
+exit()
+say "never"

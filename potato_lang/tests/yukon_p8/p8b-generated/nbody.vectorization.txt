@@ -1,0 +1,408 @@
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:24:40: missed: statement clobbers memory: longjmp (_1, 1);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:24:40: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:226:124: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:226:124: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:47:97: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:47:97: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:43: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:43: missed: not vectorized: loop nest containing two or more consecutive inner loops cannot be vectorized
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:218:124: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:218:124: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:43: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:43: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:43: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:43: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:200:118: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:200:118: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:43: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:43: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:43: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:43: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:74:15: note: vectorized 0 loops in function.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:71: missed: statement clobbers memory: p_392 = ptl_aot_list_new (_391, 0, 5);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _395 = ptl_aot_failed (_394);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:71: missed: statement clobbers memory: p_389 = ptl_aot_list_new (_388, 0, 5);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _399 = ptl_aot_failed (_398);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:71: missed: statement clobbers memory: p_386 = ptl_aot_list_new (_385, 0, 5);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _403 = ptl_aot_failed (_402);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:71: missed: statement clobbers memory: p_383 = ptl_aot_list_new (_382, 0, 5);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _407 = ptl_aot_failed (_406);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_571 = ptl_aot_unique (_569, l3_147, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _574 = ptl_aot_failed (_572);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_538 = ptl_aot_unique (_536, _592, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _541 = ptl_aot_failed (_539);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_457 = ptl_aot_unique (_33, l4_14, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _348 = ptl_aot_failed (_424);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_452 = ptl_aot_unique (_451, _160, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _455 = ptl_aot_failed (_454);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_735 = ptl_aot_unique (_733, l3_665, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _738 = ptl_aot_failed (_736);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_784 = ptl_aot_unique (_782, _745, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _787 = ptl_aot_failed (_785);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_829 = ptl_aot_unique (_827, l4_666, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _832 = ptl_aot_failed (_830);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_869 = ptl_aot_unique (_867, _836, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _872 = ptl_aot_failed (_870);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_529 = ptl_aot_unique (_178, l1_56, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _338 = ptl_aot_failed (_185);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_474 = ptl_aot_unique (_473, l2_111, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _477 = ptl_aot_failed (_476);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_364 = ptl_aot_unique (_327, l1_256, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _353 = ptl_aot_failed (_479);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:55:111: missed: statement clobbers memory: p_544 = ptl_aot_unique (_396, l2_254, 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _360 = ptl_aot_failed (_125);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (l1_461);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (l2_143);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (l3_21);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (l4_89);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:74:70: missed: statement clobbers memory: fault (c_157(D));
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: ***** Analysis succeeded with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: SLPing BB part
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node 0x38a29d08 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: op template: p_392->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 0 p_392->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 1 p_392->len = 5;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	children 0x38a29d88
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node (constant) 0x38a29d88 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	{ 1, 5 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Cost model analysis for part in loop 0:
+  Vector cost: 28
+  Scalar cost: 32
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: node 0x38a29e88 (max_nunits=4, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: op template: MEM[(double *)p_392 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	stmt 0 MEM[(double *)p_392 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	stmt 1 MEM[(double *)p_392 + 40B] = 1.0e+0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	stmt 2 MEM[(double *)p_392 + 48B] = -1.0e+0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	stmt 3 MEM[(double *)p_392 + 56B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	children 0x38a29f08
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: node (constant) 0x38a29f08 (max_nunits=1, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	{ 0.0, 1.0e+0, -1.0e+0, 0.0 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: Cost model analysis for part in loop 0:
+  Vector cost: 28
+  Scalar cost: 64
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node 0x38a2a008 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: op template: p_389->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 0 p_389->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 1 p_389->len = 5;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	children 0x38a2a088
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node (constant) 0x38a2a088 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	{ 1, 5 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Cost model analysis for part in loop 0:
+  Vector cost: 28
+  Scalar cost: 32
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: node 0x38a2a188 (max_nunits=4, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: op template: MEM[(double *)p_389 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	stmt 0 MEM[(double *)p_389 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	stmt 1 MEM[(double *)p_389 + 40B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	stmt 2 MEM[(double *)p_389 + 48B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	stmt 3 MEM[(double *)p_389 + 56B] = 1.0e+0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	children 0x38a2a208
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: node (constant) 0x38a2a208 (max_nunits=1, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	{ 0.0, 0.0, 0.0, 1.0e+0 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: Cost model analysis for part in loop 0:
+  Vector cost: 28
+  Scalar cost: 64
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node 0x38a2a308 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: op template: p_386->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 0 p_386->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 1 p_386->len = 5;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	children 0x38a2a388
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node (constant) 0x38a2a388 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	{ 1, 5 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Cost model analysis for part in loop 0:
+  Vector cost: 28
+  Scalar cost: 32
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: node 0x38a2a488 (max_nunits=4, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: op template: MEM[(double *)p_386 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	stmt 0 MEM[(double *)p_386 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	stmt 1 MEM[(double *)p_386 + 40B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	stmt 2 MEM[(double *)p_386 + 48B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	stmt 3 MEM[(double *)p_386 + 56B] = -5.0e-1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	children 0x38a2a508
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: node (constant) 0x38a2a508 (max_nunits=1, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	{ 0.0, 0.0, 0.0, -5.0e-1 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: Cost model analysis for part in loop 0:
+  Vector cost: 28
+  Scalar cost: 64
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node 0x38a2a608 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: op template: p_383->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 0 p_383->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 1 p_383->len = 5;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	children 0x38a2a688
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node (constant) 0x38a2a688 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	{ 1, 5 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Cost model analysis for part in loop 0:
+  Vector cost: 28
+  Scalar cost: 32
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: node 0x38a2a788 (max_nunits=4, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: op template: MEM[(double *)p_383 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	stmt 0 MEM[(double *)p_383 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	stmt 1 MEM[(double *)p_383 + 40B] = 5.0e-1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	stmt 2 MEM[(double *)p_383 + 48B] = -5.0e-1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	stmt 3 MEM[(double *)p_383 + 56B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	children 0x38a2a808
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: node (constant) 0x38a2a808 (max_nunits=1, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	{ 0.0, 5.0e-1, -5.0e-1, 0.0 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: Cost model analysis for part in loop 0:
+  Vector cost: 28
+  Scalar cost: 64
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: Basic block will be vectorized using SLP
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: optimized: basic block part vectorized using 16 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node 0x38a29d08 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: op template: p_392->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 0 p_392->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 1 p_392->len = 5;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	children 0x38a29d88
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node (constant) 0x38a29d88 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	{ 1, 5 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: ------>vectorizing SLP node starting from: p_392->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: vect_is_simple_use: operand 5, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: create vector_type-pointer variable to type: vector(2) long int  vectorizing a pointer ref: p_392->rc
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: created vectp.112_646
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: add new stmt: MEM <vector(2) long int> [(long int *)vectp.112_646] = { 1, 5 };
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: optimized: basic block part vectorized using 32 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: node 0x38a29e88 (max_nunits=4, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: op template: MEM[(double *)p_392 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	stmt 0 MEM[(double *)p_392 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	stmt 1 MEM[(double *)p_392 + 40B] = 1.0e+0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	stmt 2 MEM[(double *)p_392 + 48B] = -1.0e+0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	stmt 3 MEM[(double *)p_392 + 56B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	children 0x38a29f08
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: node (constant) 0x38a29f08 (max_nunits=1, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: 	{ 0.0, 1.0e+0, -1.0e+0, 0.0 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: ------>vectorizing SLP node starting from: MEM[(double *)p_392 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: vect_is_simple_use: operand 1.0e+0, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: vect_is_simple_use: operand -1.0e+0, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: vect_is_simple_use: operand 0.0, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: create vector_type-pointer variable to type: vector(4) double  vectorizing a pointer ref: MEM[(double *)p_392 + 32B]
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: created vectp.114_602
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: add new stmt: MEM <vector(4) double> [(double *)vectp.114_602] = { 0.0, 1.0e+0, -1.0e+0, 0.0 };
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:177:80: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: optimized: basic block part vectorized using 16 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node 0x38a2a008 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: op template: p_389->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 0 p_389->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 1 p_389->len = 5;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	children 0x38a2a088
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node (constant) 0x38a2a088 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	{ 1, 5 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: ------>vectorizing SLP node starting from: p_389->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: vect_is_simple_use: operand 5, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: create vector_type-pointer variable to type: vector(2) long int  vectorizing a pointer ref: p_389->rc
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: created vectp.116_32
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: add new stmt: MEM <vector(2) long int> [(long int *)vectp.116_32] = { 1, 5 };
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: optimized: basic block part vectorized using 32 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: node 0x38a2a188 (max_nunits=4, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: op template: MEM[(double *)p_389 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	stmt 0 MEM[(double *)p_389 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	stmt 1 MEM[(double *)p_389 + 40B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	stmt 2 MEM[(double *)p_389 + 48B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	stmt 3 MEM[(double *)p_389 + 56B] = 1.0e+0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	children 0x38a2a208
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: node (constant) 0x38a2a208 (max_nunits=1, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: 	{ 0.0, 0.0, 0.0, 1.0e+0 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: ------>vectorizing SLP node starting from: MEM[(double *)p_389 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: vect_is_simple_use: operand 0.0, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: vect_is_simple_use: operand 0.0, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: vect_is_simple_use: operand 1.0e+0, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: create vector_type-pointer variable to type: vector(4) double  vectorizing a pointer ref: MEM[(double *)p_389 + 32B]
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: created vectp.118_55
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: add new stmt: MEM <vector(4) double> [(double *)vectp.118_55] = { 0.0, 0.0, 0.0, 1.0e+0 };
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:183:83: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: optimized: basic block part vectorized using 16 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node 0x38a2a308 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: op template: p_386->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 0 p_386->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 1 p_386->len = 5;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	children 0x38a2a388
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node (constant) 0x38a2a388 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	{ 1, 5 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: ------>vectorizing SLP node starting from: p_386->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: vect_is_simple_use: operand 5, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: create vector_type-pointer variable to type: vector(2) long int  vectorizing a pointer ref: p_386->rc
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: created vectp.120_73
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: add new stmt: MEM <vector(2) long int> [(long int *)vectp.120_73] = { 1, 5 };
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: optimized: basic block part vectorized using 32 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: node 0x38a2a488 (max_nunits=4, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: op template: MEM[(double *)p_386 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	stmt 0 MEM[(double *)p_386 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	stmt 1 MEM[(double *)p_386 + 40B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	stmt 2 MEM[(double *)p_386 + 48B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	stmt 3 MEM[(double *)p_386 + 56B] = -5.0e-1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	children 0x38a2a508
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: node (constant) 0x38a2a508 (max_nunits=1, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: 	{ 0.0, 0.0, 0.0, -5.0e-1 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: ------>vectorizing SLP node starting from: MEM[(double *)p_386 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: vect_is_simple_use: operand 0.0, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: vect_is_simple_use: operand 0.0, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: vect_is_simple_use: operand -5.0e-1, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: create vector_type-pointer variable to type: vector(4) double  vectorizing a pointer ref: MEM[(double *)p_386 + 32B]
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: created vectp.122_142
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: add new stmt: MEM <vector(4) double> [(double *)vectp.122_142] = { 0.0, 0.0, 0.0, -5.0e-1 };
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:189:83: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: optimized: basic block part vectorized using 16 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node 0x38a2a608 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: op template: p_383->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 0 p_383->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	stmt 1 p_383->len = 5;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	children 0x38a2a688
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: node (constant) 0x38a2a688 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: 	{ 1, 5 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: ------>vectorizing SLP node starting from: p_383->rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: vect_is_simple_use: operand 5, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: create vector_type-pointer variable to type: vector(2) long int  vectorizing a pointer ref: p_383->rc
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: created vectp.124_102
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: add new stmt: MEM <vector(2) long int> [(long int *)vectp.124_102] = { 1, 5 };
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:56:115: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: optimized: basic block part vectorized using 32 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: node 0x38a2a788 (max_nunits=4, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: op template: MEM[(double *)p_383 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	stmt 0 MEM[(double *)p_383 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	stmt 1 MEM[(double *)p_383 + 40B] = 5.0e-1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	stmt 2 MEM[(double *)p_383 + 48B] = -5.0e-1;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	stmt 3 MEM[(double *)p_383 + 56B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	children 0x38a2a808
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: node (constant) 0x38a2a808 (max_nunits=1, refcnt=1) vector(4) double
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: 	{ 0.0, 5.0e-1, -5.0e-1, 0.0 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: ------>vectorizing SLP node starting from: MEM[(double *)p_383 + 32B] = 0.0;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: vect_is_simple_use: operand 5.0e-1, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: vect_is_simple_use: operand -5.0e-1, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: vect_is_simple_use: operand 0.0, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: create vector_type-pointer variable to type: vector(4) double  vectorizing a pointer ref: MEM[(double *)p_383 + 32B]
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: created vectp.126_471
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: add new stmt: MEM <vector(4) double> [(double *)vectp.126_471] = { 0.0, 5.0e-1, -5.0e-1, 0.0 };
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:195:83: note: ***** The result for vector mode V32QI would be the same
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:253:12: missed: splitting region at control altering definition _16 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:255:80: missed: statement clobbers memory: _16 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:255:80: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:255:80: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:255:80: missed: splitting region at control altering definition _21 = fn0 (&context, _3, _2);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:245:58: missed: statement clobbers memory: _30 = fn0 (&context, _29, 20000);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:22: missed: statement clobbers memory: v4_31 = ptl_aot_string ("", 0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:84: missed: statement clobbers memory: v7_32 = ptl_aot_string (".9f", 3);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:164: missed: statement clobbers memory: _36 = ptl_aot_host (_35, 0, &D.6414);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _44 = ptl_aot_failed (_43);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:67:41: missed: statement clobbers memory: ptl_aot_handle_drop (v7_32);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:349: missed: statement clobbers memory: _40 = ptl_aot_host (_39, 1, &D.6415);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _48 = ptl_aot_failed (_47);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:67:41: missed: statement clobbers memory: ptl_aot_handle_drop (v4_31);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:67:41: missed: statement clobbers memory: ptl_aot_handle_drop (_37);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:66:37: missed: statement clobbers memory: ptl_aot_handle_retain (_41);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:248:59: missed: statement clobbers memory: ptl_aot_host (_42, 2, &D.6413);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:61: missed: statement clobbers memory: _52 = ptl_aot_failed (_51);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:67:41: missed: statement clobbers memory: ptl_aot_handle_drop (_41);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:67:41: missed: statement clobbers memory: ptl_aot_handle_drop (_41);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:233:57: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:257:12: missed: statement clobbers memory: _21 = fn0 (&context, _3, _2);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: ***** Analysis succeeded with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: SLPing BB part
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: node 0x38b8c628 (max_nunits=2, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: op template: D.6414[0] = _33;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: 	stmt 0 D.6414[0] = _33;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: 	stmt 1 D.6414[1] = v7.71_34;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: 	children 0x38b8c728
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: node (external) 0x38b8c728 (max_nunits=1, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: 	{ _33, v7.71_34 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: Cost model analysis for part in loop 0:
+  Vector cost: 32
+  Scalar cost: 32
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: node 0x38b8c7a8 (max_nunits=2, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: op template: D.6415[0] = v4.74_38;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: 	stmt 0 D.6415[0] = v4.74_38;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: 	stmt 1 D.6415[1] = _36;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: 	children 0x38b8c8a8
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: node (external) 0x38b8c8a8 (max_nunits=1, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: 	{ v4.74_38, _36 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: Cost model analysis for part in loop 0:
+  Vector cost: 32
+  Scalar cost: 32
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: Basic block will be vectorized using SLP
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: optimized: basic block part vectorized using 16 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: node 0x38b8c628 (max_nunits=2, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: op template: D.6414[0] = _33;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: 	stmt 0 D.6414[0] = _33;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: 	stmt 1 D.6414[1] = v7.71_34;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: 	children 0x38b8c728
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: node (external) 0x38b8c728 (max_nunits=1, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: 	{ _33, v7.71_34 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: ------>vectorizing SLP node starting from: D.6414[0] = _33;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: vect_is_simple_use: operand (long unsigned int) v7_32, type of def: internal
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: create vector_type-pointer variable to type: vector(2) long unsigned int  vectorizing a pointer ref: D.6414[0]
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: created &D.6414[0]
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: add new stmt: MEM <vector(2) long unsigned int> [(long unsigned int *)&D.6414] = _55;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:197: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: optimized: basic block part vectorized using 16 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: node 0x38b8c7a8 (max_nunits=2, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: op template: D.6415[0] = v4.74_38;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: 	stmt 0 D.6415[0] = v4.74_38;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: 	stmt 1 D.6415[1] = _36;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: 	children 0x38b8c8a8
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: node (external) 0x38b8c8a8 (max_nunits=1, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: 	{ v4.74_38, _36 }
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: ------>vectorizing SLP node starting from: D.6415[0] = v4.74_38;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: vect_is_simple_use: operand ptl_aot_host (_35, 0, &D.6414), type of def: internal
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: create vector_type-pointer variable to type: vector(2) long unsigned int  vectorizing a pointer ref: D.6415[0]
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: created &D.6415[0]
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: add new stmt: MEM <vector(2) long unsigned int> [(long unsigned int *)&D.6415] = _57;
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: ***** The result for vector mode V32QI would be the same
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: missed: splitting region at dominance boundary bb36
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:253:12: missed: statement clobbers memory: .ABNORMAL_DISPATCHER (0);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:246:382: missed: splitting region at dominance boundary bb10
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:253:12: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:253:12: missed: splitting region at dominance boundary bb3
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:258:10: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:258:10: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:258:10: missed: splitting region at dominance boundary bb39
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:253:121: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:253:12: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:264:23: missed: statement clobbers memory: _3 = ptl_aot_run ("fn work(steps: int) -> float\n    var x = [0.0, 1.0, -1.0, 0.0, 0.0]\n    var y = [0.0, 0.0, 0.0, 1.0, -1.0]\n    var vx = [0.0, 0.0, 0.0, -0.5, 0.5]\n    var vy = [0.0, 0.5, -0.5, 0.0, 0.0]\n    for k in range(steps)\n        for i in range(5)\n            for j in range(i + 1, 5)\n                let dx = x[i] - x[j]\n                let dy = y[i] - y[j]\n                let d2 = dx * dx + dy * dy + 0.01\n                let mag = 0.001 / (d2 * math.sqrt(d2))\n                vx[i] -= dx * mag\n                vx[j] += dx * mag\n                vy[i] -= dy * mag\n                vy[j] += dy * mag\n            end\n        end\n        for i in range(5)\n            x[i] += 0.001 * vx[i]\n            y[i] += 0.001 * vy[i]\n        end\n    end\n    var energy = 0.0\n    for i in range(5)\n        energy += x[i] * x[i] + y[i] * y[i]\n    end\n    return energy\nend\nprint(f\"{work(20000):.9f}\")\n", 878, "/root/PotatoLang/bench/native/nbody.ptl", dispatch, "\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x06\x00\x00\x00format\x03\x00\x00\x00\x01\x00\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x06\x00\x00\x00\x00\b\x00\x00\x00binary.+\x02\x00\x00\x00\x06\x00\x00\x00\x00\x06\x00\x00\x00\x00\x01\x06\x00\x00\x00\x00\x05\x00\x00\x00print\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00", 103, 1);
+potato_lang/tests/yukon_p8/p8b-generated/nbody.c:264:23: note: ***** Analysis failed with vector mode VOID

@@ -1,0 +1,20 @@
+# Text building under the garbage collector: chars, joins, splits, replaces and case changes,
+# again and again. A few results are kept and printed at the end.
+var kept = []
+var checks = 0
+for round in 1..401
+    let letters = chars("spud{round}") # a list of one-letter texts (garbage next round)
+    let glued = join(letters, "-")
+    let parts = split(glued, "-")
+    let shouted = upper(join(parts, ""))
+    let fixed = replace(shouted, "SPUD", "Potato")
+    checks += len(fixed) + len(parts)
+    if round % 100 == 0
+        kept += fixed # a few texts are kept, the rest is garbage
+    end
+end
+say "Kept {len(kept)} texts."
+for text in kept
+    say text
+end
+say "Checks: {checks}"

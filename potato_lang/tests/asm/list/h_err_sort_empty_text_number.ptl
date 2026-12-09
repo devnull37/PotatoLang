@@ -1,0 +1,2 @@
+# The empty text is still text, so mixing it with a number is an error.
+say sort(["", 1])

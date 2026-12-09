@@ -1,0 +1,2 @@
+# Hardening error case: (-3) ^ 41 overflows. One problem, and it must print the same message and hint.
+say (-3) ^ 41

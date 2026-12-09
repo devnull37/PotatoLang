@@ -1,0 +1,15 @@
+fn errors(x: tensor[f64, (N, F)], w: tensor[f64, (F, 1)], bias: float, y: tensor[f64, (N)]) -> tensor[f64, (N)]
+    let pred = x @ w + bias
+    return pred[:, 0] - y
+end
+
+let lines = read_lines()
+let head = [int(t) for t in lines[0].split()]
+let n = head[0]
+let f = head[1]
+let w = tensor([[float(lines[1 + k])] for k in range(f)], dtype=f64)
+let bias = float(lines[1 + f])
+let data = tensor([[float(t) for t in lines[2 + f + r].split()] for r in range(n)], dtype=f64)
+let err = errors(data[:, 0:f], w, bias, data[:, f])
+print(f"mse {float(mean(err ** 2)):.4f}")
+print(f"mae {float(mean(abs(err))):.4f}")

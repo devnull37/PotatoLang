@@ -1,0 +1,31 @@
+{
+  "id": "mut04_standardize_axis",
+  "category": "ml",
+  "compare": "float",
+  "tags": [
+    "mutation"
+  ],
+  "tol": 0.001,
+  "mutation": {
+    "kind": "wrong reduction axis",
+    "bug": "`x.mean(axis=1)` / `x.var(axis=1)` (per row) instead of axis=0 (per column)",
+    "yukon": "static",
+    "codes": [
+      "X402"
+    ],
+    "numpy": [
+      "crash",
+      "crash",
+      "silent",
+      "crash",
+      "silent"
+    ],
+    "files": {
+      "mutant": "mutant.ptl",
+      "fixed": "fixed.ptl",
+      "mutant_py": "mutant_np.py",
+      "fixed_py": "fixed_np.py"
+    },
+    "note": "NumPy crashes when N != F and is silently wrong when N == F; Yukon sees (N, F) - (N) with N != F as dim names and refuses it (bias rule needs the last dim)"
+  }
+}

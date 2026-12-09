@@ -1,0 +1,135 @@
+    Blocking waiting for file lock on build directory
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+   Compiling ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 20s
+     Running unittests src/lib.rs (/root/.cache/ptl-targets/m8/debug/deps/ptl_rt-539e8fb6b3e24025)
+
+running 28 tests
+test dict::tests::equal_numbers_are_one_key ... ok
+test dict::tests::reinsert_moves_to_end_and_holes_compact ... ok
+test fmt::tests::composite_values ... ok
+test fmt::tests::format_examples ... ok
+test fmt::tests::hundred_thousand_float_formats_match_cpython_313 ... ok
+test fmt::tests::hundred_thousand_specs_match_cpython_313 ... ok
+test fmt::tests::random_float_repr_matches_cpython_313 ... ok
+test fmt::tests::repr_examples ... ok
+test fmt::tests::runtime_value_adapter ... ok
+test fmt::tests::unicode_string_repr_matches_cpython_313 ... ok
+test hash::tests::matches_cpython_values ... ok
+test list::tests::slice_assignment_and_delete ... ok
+test list::tests::slice_indices_match_python ... ok
+test list::tests::sort_is_stable_and_reverse_keeps_order_of_equals ... ok
+test num::tests::conversions ... ok
+test num::tests::fault_contract ... ok
+test num::tests::floor_and_remainder_signs ... ok
+test num::tests::million_operations_match_cpython_313 ... ok
+test num::tests::powers_bits_and_rounding ... ok
+test num::tests::round_digits_matches_cpython_313 ... ok
+test num::tests::written_infinity_propagates_but_nan_faults ... ok
+test set::tests::order_matches_cpython ... ok
+test string::tests::deep_rope_drop_does_not_overflow ... ok
+test string::tests::rope_flattens_and_indexes ... ok
+test string::tests::slices_match_python ... ok
+test value::tests::python_equality_and_order ... ok
+test value::tests::ranges_match_python ... ok
+test value::tests::value_is_16_bytes ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.02s
+
+     Running tests/m3_tensors.rs (/root/.cache/ptl-targets/m8/debug/deps/m3_tensors-662a29af5c424658)
+
+running 9 tests
+test bounded_printing_and_method_metadata ... ok
+test exact_i64_construction_index_assignment_and_printing ... ok
+test integer_arange_is_exact_past_binary64_precision ... ok
+test kwargs_methods_scalar_overloads_and_dtype_constants ... ok
+test loaders_use_injected_host_and_roundtrip_views_all_dtypes ... ok
+test philox_is_shared_with_scalar_rng_and_reseeding ... ok
+test scalar_losses_full_reductions_and_probability_ops ... ok
+test strict_broadcast_faults_retain_shapes_and_fixes ... ok
+test thin_value_cow_views_and_nested_containers ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/m4_autograd.rs (/root/.cache/ptl-targets/m8/debug/deps/m4_autograd-b4b3ffae83b077cb)
+
+running 6 tests
+test assert_grad_close_and_fault_cleanup ... ok
+test callable_factories_sugar_callbacks_and_fixed_extra_arguments ... ok
+test runtime_reductions_losses_and_indexing_retain_graph_only_during_grad ... ok
+test scalar_float_parameters_constructors_and_math_keep_the_tape ... ok
+test scalar_reduction_branch_keeps_float_comparison_and_printing_semantics ... ok
+test structured_parameters_preserve_types_and_accumulate_repeated_uses ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/m5_training.rs (/root/.cache/ptl-targets/m8/debug/deps/m5_training-a4288fbbd2491890)
+
+running 2 tests
+test optimizer_tree_matches_grad_tree_and_preserves_copies ... ok
+test registry_keywords_and_shared_rng_minibatches ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/m7_model.rs (/root/.cache/ptl-targets/m8/debug/deps/m7_model-0c0ef3460b4f8c29)
+
+running 2 tests
+test builtin_dispatch_keywords_and_validation ... ok
+test dropout_consumes_the_shared_philox_stream_and_reseeds ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/r1a_cow.rs (/root/.cache/ptl-targets/m8/debug/deps/r1a_cow-2b1ba66c299ed1aa)
+
+running 6 tests
+test dict_cow_matches_model ... ok
+test iteration_sees_a_snapshot ... ok
+test list_cow_matches_model ... ok
+test record_writes_copy ... ok
+test set_cow_matches_model ... ok
+test str_ropes_match_model ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.07s
+
+     Running tests/r1a_cpython.rs (/root/.cache/ptl-targets/m8/debug/deps/r1a_cpython-1950016e6d631345)
+
+running 2 tests
+test hashes_match_cpython ... ok
+test set_order_matches_cpython ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.59s
+
+     Running tests/r1a_rope.rs (/root/.cache/ptl-targets/m8/debug/deps/r1a_rope-14ebdf9a243f3817)
+
+running 1 test
+test concat_loop_is_linear ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.62s
+
+     Running tests/r2_cpython.rs (/root/.cache/ptl-targets/m8/debug/deps/r2_cpython-7dd530d95a6ce62e)
+
+running 1 test
+test every_python_name_twenty_cases ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.31s
+
+     Running tests/r2_runtime.rs (/root/.cache/ptl-targets/m8/debug/deps/r2_runtime-0467a14abb68aa49)
+
+running 8 tests
+test arguments_are_checked_and_methods_keep_value_semantics ... ok
+test excessive_format_sizes_fault_without_panicking ... ok
+test io_effects_and_exit_are_embeddable ... ok
+test nested_callbacks_share_runtime_effects_and_builtin_callbacks_work_directly ... ok
+test philox_known_vector_and_scheduling_independence ... ok
+test random_api_repeatability_and_boundaries ... ok
+test registry_constants_defaults_and_mutating_function_dispatch ... ok
+test yukon_faults_and_optional_conversions ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s
+
+   Doc-tests ptl_rt
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

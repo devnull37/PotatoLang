@@ -1,0 +1,2 @@
+# Hardening error case: bracket on a number. One problem, and it must print the same message and hint.
+say 5[0]

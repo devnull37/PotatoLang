@@ -1,0 +1,11 @@
+# round trips: each function undone by its partner gives back the text
+let t = "Ünïcødé 🥔 日本語 é ßΣ"
+say reverse(reverse(t))
+say join(chars(t), "")
+say join(split(t, " "), " ")
+say join(reverse(chars(t)), "")
+say replace(replace(t, "🥔", "P"), "P", "🥔")
+say slice(t, 0, len(t))
+say trim(peel(t))
+say upper(lower(t))
+say lower(upper("ΑΣΟΣ ΣΑΣ"))

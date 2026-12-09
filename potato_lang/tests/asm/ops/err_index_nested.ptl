@@ -1,0 +1,2 @@
+let grid = [[1]]
+say grid[0][3]

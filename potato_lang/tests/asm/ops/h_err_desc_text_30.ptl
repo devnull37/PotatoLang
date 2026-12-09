@@ -1,0 +1,2 @@
+# Hardening error case: a text of exactly 30 characters is shown in full (no cut).
+say "abcdefghijklmnopqrstuvwxyz1234" - 1

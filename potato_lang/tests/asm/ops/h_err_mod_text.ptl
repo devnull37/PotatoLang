@@ -1,0 +1,2 @@
+# Hardening error case: remainder of text. One problem, and it must print the same message and hint.
+say "abc" % 2

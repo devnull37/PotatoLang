@@ -1,0 +1,10 @@
+let pairs = [("a", 1), ("b", 2), ("a", 3), ("c", 4), ("b", 5)]
+var sums = {}
+var counts = {}
+for k, v in pairs
+    sums[k] = sums.get(k, 0) + v
+    counts[k] = counts.get(k, 0) + 1
+end
+for k in sums
+    print(k, sums[k], counts[k], sums[k] / counts[k])
+end

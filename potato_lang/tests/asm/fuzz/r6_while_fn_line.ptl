@@ -1,0 +1,15 @@
+# A while condition calls a function; the function fails on its second call, so the error names
+# the line inside the function (line 6), not the while line.
+var k = 0
+fn check(x)
+    if x == 1
+        say x - "a"
+    end
+    ret x < 2
+end
+
+while check(k)
+    say "pass", k
+    k = k + 1
+end
+say "never"

@@ -1,0 +1,2 @@
+let n = int("3.5")
+print(n)

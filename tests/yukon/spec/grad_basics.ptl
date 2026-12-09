@@ -1,0 +1,5 @@
+let w = tensor([1.0, 2.0])
+let g = grad(lambda v: sum(v * v))(w)
+print(g)
+let loss, g2 = value_and_grad(lambda v: sum(v * 3.0))(w)
+print(loss, g2)

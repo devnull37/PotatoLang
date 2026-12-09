@@ -1,0 +1,2 @@
+# Hardening error case: repeat by minus MAX. One problem, and it must print the same message and hint.
+say "a" * -9223372036854775807

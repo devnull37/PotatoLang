@@ -1,0 +1,9 @@
+coverage=18/18, frontend_ms=4.822, lower_best_ms=0.149, lower_median_ms=0.193
+jit_compile_ms=10.538, native_code_bytes=10024
+fib native_best_ms=23.827, native_median_ms=26.192, output=2178309
+loop3m native_best_ms=20.949, native_median_ms=23.384, output=315
+python=3.13.5
+fib python_best_ms=648.222, python_median_ms=669.438, speedup=27.21x, output=2178309
+loop3m python_best_ms=404.217, python_median_ms=424.750, speedup=19.30x, output=315
+compile_big_many_functions=false, lines=20000, lower_best_ms=8.808, lower_median_ms=9.744
+compile_big_many_functions=true, lines=20000, lower_best_ms=14.208, lower_median_ms=18.079

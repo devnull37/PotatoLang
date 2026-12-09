@@ -1,0 +1,42 @@
+var W = int(input())
+var N = int(input())
+var words = []
+var i = 0
+while i < N
+    words.extend(input().split())
+    i += 1
+end
+
+var lines = []
+var cur = ""
+var w = ""
+i = 0
+while i < len(words)
+    w = words[i]
+    if len(w) > W
+        if cur != ""
+            lines.append(cur)
+            cur = ""
+        end
+        lines.append(w)
+    else
+        if cur == ""
+            cur = w
+        else
+            if len(cur) + 1 + len(w) <= W
+                cur = cur + " " + w
+            else
+                lines.append(cur)
+                cur = w
+            end
+        end
+    end
+    i += 1
+end
+if cur != ""
+    lines.append(cur)
+end
+
+if len(lines) > 0
+    print("\n".join(lines))
+end

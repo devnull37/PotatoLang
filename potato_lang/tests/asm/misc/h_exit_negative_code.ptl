@@ -1,0 +1,2 @@
+# -2 as an exit code: the OS shows it as 254.
+exit(0 - 2)

@@ -1,0 +1,2 @@
+# The same with whole numbers: 0 ^ -2 is a float power that is infinite.
+say 0 ^ -2

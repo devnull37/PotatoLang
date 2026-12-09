@@ -1,0 +1,15 @@
+let n = int(input())
+for i in range(n):
+    let line = input()
+    var chars = []
+    for ch in line:
+        if 'A' <= ch <= 'Z' or 'a' <= ch <= 'z' or '0' <= ch <= '9':
+            chars.append(ch.lower())
+        end
+    end
+    if chars == chars[::-1]:
+        print("YES")
+    else:
+        print("NO")
+    end
+end

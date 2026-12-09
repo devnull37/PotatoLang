@@ -1,0 +1,55 @@
+let n = int(input())
+var inventory = {}
+var line = ""
+var parts = []
+var cmd = ""
+var name = ""
+var q = 0
+var c = 0
+
+for i in range(n):
+    line = input()
+    parts = line.split()
+    cmd = parts[0]
+
+    if cmd == "add":
+        name = parts[1]
+        q = int(parts[2])
+        if name in inventory:
+            inventory[name] = inventory[name] + q
+        else:
+            inventory[name] = q
+        end
+    elif cmd == "remove":
+        name = parts[1]
+        q = int(parts[2])
+        if name not in inventory or inventory[name] < q:
+            print("ERROR not enough " + name)
+        else:
+            inventory[name] = inventory[name] - q
+        end
+    elif cmd == "query":
+        name = parts[1]
+        if name in inventory:
+            print(name + " " + str(inventory[name]))
+        else:
+            print(name + " 0")
+        end
+    else:
+        c = 0
+        for k in inventory:
+            if inventory[k] > 0:
+                c = c + 1
+            end
+        end
+        print(c)
+    end
+end
+
+print("---")
+
+for item in sorted(inventory):
+    if inventory[item] > 0:
+        print(item + " " + str(inventory[item]))
+    end
+end

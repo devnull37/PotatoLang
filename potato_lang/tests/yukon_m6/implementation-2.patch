@@ -1,0 +1,416 @@
+--- a/ptl_tensor/src/training.rs
++++ b/ptl_tensor/src/training.rs
+@@ -1,5 +1,6 @@
+ //! M5 functional optimizers and aligned minibatches. Updates never retain an AD tape.
+ use crate::{no_grad, DType, ErrorKind, Idx, Result, Rng, Tensor, TensorError};
++use crate::storage::ABuf;
+ #[derive(Clone, Debug)]
+ pub struct AdamState {
+     pub step: u64,
+@@ -68,6 +69,7 @@
+     state: &AdamState,
+     o: AdamOptions,
+ ) -> Result<(Tensor, AdamState)> {
++    let _profile_timer = crate::profile::kernel(|| "adam".into(), p.numel() as u64 * 20);
+     pair(p, g)?;
+     pair(p, &state.m)?;
+     pair(p, &state.v)?;
+@@ -94,25 +96,20 @@
+         // One traversal per leaf, native output dtype, no intermediate tensor allocations.
+         macro_rules! update {
+             ($t:ty) => {{
+-                let pv = p.to_vec::<$t>()?;
+-                let gv = g.to_vec::<$t>()?;
+-                let mut m = state.m.to_vec::<$t>()?;
+-                let mut v = state.v.to_vec::<$t>()?;
+-                let mut out = Vec::with_capacity(pv.len());
+-                for i in 0..pv.len() {
+-                    let gi = gv[i] as f64;
+-                    m[i] = (o.beta1 * m[i] as f64 + (1.0 - o.beta1) * gi) as $t;
+-                    v[i] = (o.beta2 * v[i] as f64 + (1.0 - o.beta2) * gi * gi) as $t;
+-                    out.push(
+-                        (pv[i] as f64
+-                            - o.lr * (m[i] as f64 / c1) / ((v[i] as f64 / c2).sqrt() + o.eps))
+-                            as $t,
+-                    );
+-                }
++                // Borrow dense inputs and write aligned outputs directly. Views
++                // materialize only when needed; functional snapshots stay intact.
++                let (pc, gc, mc, vc) = (p.contiguous(), g.contiguous(),
++                    state.m.contiguous(), state.v.contiguous());
++                let (pv, gv, mv, vv) = (pc.as_slice::<$t>()?, gc.as_slice::<$t>()?,
++                    mc.as_slice::<$t>()?, vc.as_slice::<$t>()?);
++                let mut out = ABuf::<$t>::for_overwrite(pv.len());
++                let mut m = ABuf::<$t>::for_overwrite(pv.len());
++                let mut v = ABuf::<$t>::for_overwrite(pv.len());
++                adam_update(pv, gv, mv, vv, &mut out, &mut m, &mut v, o, c1, c2);
+                 (
+-                    Tensor::from_vec(out, p.shape())?,
+-                    Tensor::from_vec(m, p.shape())?,
+-                    Tensor::from_vec(v, p.shape())?,
++                    Tensor::from_buf(out, p.shape().to_vec()),
++                    Tensor::from_buf(m, p.shape().to_vec()),
++                    Tensor::from_buf(v, p.shape().to_vec()),
+                 )
+             }};
+         }
+@@ -128,6 +125,88 @@
+     })
+ }
+ 
++trait AdamElem: crate::dtype::Elem {
++    #[allow(clippy::too_many_arguments)]
++    fn vector_update(p: &[Self], g: &[Self], old_m: &[Self], old_v: &[Self],
++        out: &mut [Self], m: &mut [Self], v: &mut [Self], o: AdamOptions, c1: f64, c2: f64) -> usize;
++}
++
++// Four f64 lanes preserve the scalar optimizer's operation order, including
++// rounding each moment to the storage dtype before bias correction. No FMA or
++// reciprocal approximations: vector division/sqrt obey the existing tolerances.
++macro_rules! adam_vector {
++    ($t:ty, $name:ident, $load:ident, $store:ident, $round:ident) => {
++        impl AdamElem for $t {
++            fn vector_update(p: &[Self], g: &[Self], old_m: &[Self], old_v: &[Self],
++                out: &mut [Self], m: &mut [Self], v: &mut [Self], o: AdamOptions, c1: f64, c2: f64) -> usize {
++                #[cfg(target_arch = "x86_64")]
++                if crate::has_avx2_fma() {
++                    // SAFETY: the caller supplies equally sized, nonaliasing outputs;
++                    // the AVX2 CPU feature is checked and every load/store has four lanes.
++                    return unsafe { $name(p, g, old_m, old_v, out, m, v, o, c1, c2) };
++                }
++                0
++            }
++        }
++        #[cfg(target_arch = "x86_64")]
++        #[target_feature(enable = "avx2")]
++        #[allow(clippy::too_many_arguments)]
++        unsafe fn $name(p: &[$t], g: &[$t], old_m: &[$t], old_v: &[$t],
++            out: &mut [$t], m: &mut [$t], v: &mut [$t], o: AdamOptions, c1: f64, c2: f64) -> usize {
++            use std::arch::x86_64::*;
++            let (b1, b2) = (_mm256_set1_pd(o.beta1), _mm256_set1_pd(o.beta2));
++            let (b1c, b2c) = (_mm256_set1_pd(1.0-o.beta1), _mm256_set1_pd(1.0-o.beta2));
++            let (c1, c2, lr, eps) = (_mm256_set1_pd(c1), _mm256_set1_pd(c2),
++                _mm256_set1_pd(o.lr), _mm256_set1_pd(o.eps));
++            let mut i = 0;
++            while i + 4 <= p.len() {
++                let gi = $load(g.as_ptr().add(i));
++                let mi = $round(_mm256_add_pd(_mm256_mul_pd(b1, $load(old_m.as_ptr().add(i))),
++                    _mm256_mul_pd(b1c, gi)));
++                let vi = $round(_mm256_add_pd(_mm256_mul_pd(b2, $load(old_v.as_ptr().add(i))),
++                    _mm256_mul_pd(_mm256_mul_pd(b2c, gi), gi)));
++                let delta = _mm256_div_pd(_mm256_mul_pd(lr, _mm256_div_pd(mi, c1)),
++                    _mm256_add_pd(_mm256_sqrt_pd(_mm256_div_pd(vi, c2)), eps));
++                $store(out.as_mut_ptr().add(i), _mm256_sub_pd($load(p.as_ptr().add(i)), delta));
++                $store(m.as_mut_ptr().add(i), mi);
++                $store(v.as_mut_ptr().add(i), vi);
++                i += 4;
++            }
++            i
++        }
++    }
++}
++#[cfg(target_arch = "x86_64")]
++use std::arch::x86_64::{__m256d, _mm_loadu_ps, _mm_storeu_ps, _mm256_cvtps_pd, _mm256_cvtpd_ps};
++#[cfg(target_arch = "x86_64")]
++#[target_feature(enable = "avx2")]
++unsafe fn load_f32(p: *const f32) -> __m256d { _mm256_cvtps_pd(_mm_loadu_ps(p)) }
++#[cfg(target_arch = "x86_64")]
++#[target_feature(enable = "avx2")]
++unsafe fn store_f32(p: *mut f32, x: __m256d) { _mm_storeu_ps(p, _mm256_cvtpd_ps(x)); }
++#[cfg(target_arch = "x86_64")]
++#[target_feature(enable = "avx2")]
++unsafe fn round_f32(x: __m256d) -> __m256d { _mm256_cvtps_pd(_mm256_cvtpd_ps(x)) }
++#[cfg(target_arch = "x86_64")]
++#[target_feature(enable = "avx2")]
++unsafe fn round_f64(x: __m256d) -> __m256d { x }
++adam_vector!(f32, adam_f32_avx2, load_f32, store_f32, round_f32);
++adam_vector!(f64, adam_f64_avx2, _mm256_loadu_pd, _mm256_storeu_pd, round_f64);
++
++#[allow(clippy::too_many_arguments)]
++fn adam_update<T: AdamElem>(p: &[T], g: &[T], old_m: &[T], old_v: &[T],
++    out: &mut [T], m: &mut [T], v: &mut [T], o: AdamOptions, c1: f64, c2: f64) {
++    debug_assert!([g.len(), old_m.len(), old_v.len(), out.len(), m.len(), v.len()]
++        .iter().all(|&len| len == p.len()));
++    let start = T::vector_update(p, g, old_m, old_v, out, m, v, o, c1, c2);
++    for i in start..p.len() {
++        let gi = g[i].to_f64();
++        m[i] = T::from_f64(o.beta1 * old_m[i].to_f64() + (1.0-o.beta1) * gi);
++        v[i] = T::from_f64(o.beta2 * old_v[i].to_f64() + (1.0-o.beta2) * gi * gi);
++        out[i] = T::from_f64(p[i].to_f64()
++            - o.lr * (m[i].to_f64()/c1) / ((v[i].to_f64()/c2).sqrt()+o.eps));
++    }
++}
+ /// Global L2 norm with scaled accumulation, avoiding overflow for large gradients.
+ pub fn clip_grad_norm(g: &[&Tensor], max_norm: f64) -> Result<Vec<Tensor>> {
+     if !max_norm.is_finite() || max_norm < 0.0 {
+--- a/ptl_tensor/src/tensor.rs
++++ b/ptl_tensor/src/tensor.rs
+@@ -359,6 +359,11 @@
+     /// True when the tensor has no elements.
+     pub fn is_empty(&self) -> bool {
+         self.numel() == 0
++    }
++    /// True if every element is finite (integer/bool tensors are always finite).
++    /// Dense tensors are scanned in their native dtype without copying storage.
++    pub fn all_finite(&self) -> bool {
++        !crate::numerics::bad(self)
+     }
+     /// Size of one axis (negative counts from the end).
+     pub fn dim(&self, axis: isize) -> Result<usize> {
+--- a/ptl_tensor/src/numerics.rs
++++ b/ptl_tensor/src/numerics.rs
+@@ -20,7 +20,7 @@
+ pub fn nonfinite_allowed() -> bool {
+     ALLOW.with(Cell::get)
+ }
+-fn bad(t: &Tensor) -> bool {
++pub(crate) fn bad(t: &Tensor) -> bool {
+     match t.dtype() {
+         DType::F32 => t
+             .as_slice::<f32>()
+--- a/ptl_tensor/src/gemm.rs
++++ b/ptl_tensor/src/gemm.rs
+@@ -657,10 +657,12 @@
+     let mut mc = T::MC.min(m.div_ceil(T::MR) * T::MR);
+     let mut nc = T::NC.min(n.div_ceil(T::NR) * T::NR);
+     if par {
+-        // Shrink tiles until there are enough tasks to keep every thread busy.
++        // Give each thread a tile before subdividing further. Oversplitting
++        // small batches repacks the same A/B panels and leaves partial MR/NR
++        // tiles, often costing more than it saves in load balancing.
+         loop {
+             let tasks = m.div_ceil(mc) * n.div_ceil(nc);
+-            if tasks >= 3 * threads {
++            if tasks >= threads {
+                 break;
+             }
+             if nc > 4 * T::NR && nc >= mc {
+--- a/ptl_vm/src/ops.rs
++++ b/ptl_vm/src/ops.rs
+@@ -293,11 +293,7 @@
+ fn finite_value(v: &Value) -> RtResult<bool> {
+     Ok(match v {
+         Value::Float(n) => n.is_finite(),
+-        Value::Tensor(t) => match t.raw().dtype().name() {
+-            "f32" => t.raw().to_vec::<f32>()?.into_iter().all(f32::is_finite),
+-            "f64" => t.raw().to_vec::<f64>()?.into_iter().all(f64::is_finite),
+-            _ => true,
+-        },
++        Value::Tensor(t) => t.raw().all_finite(),
+         Value::List(xs) => {
+             for v in xs.iter() {
+                 if !finite_value(v)? {
+--- /dev/null
++++ b/ptl_tensor/tests/m6b.rs
+@@ -0,0 +1,65 @@
++use ptl_tensor::{adam, adam_state, copies, AdamOptions, DType, Idx, Tensor};
++
++#[test]
++fn adam_vector_lanes_and_tails_match_scalar_rounding_with_views_and_snapshots() {
++    for dtype in [DType::F32, DType::F64] {
++        for n in [0, 1, 3, 4, 5, 31, 128, 1027] {
++            let cast = |x: f64| if dtype == DType::F32 { x as f32 as f64 } else { x };
++            let values: Vec<f64> = (0..n).map(|i| cast((i as f64-9.0)*0.017)).collect();
++            let gradients: Vec<f64> = (0..n).map(|i| cast((i as f64*0.73).sin()*0.3)).collect();
++            let mut p = Tensor::from_f64s(&values, &[n], dtype).unwrap();
++            // Negative-stride inputs exercise the materialization fallback.
++            let g = Tensor::from_f64s(&gradients, &[n], dtype).unwrap()
++                .slice(&[Idx::step(-1)]).unwrap();
++            let original = p.clone();
++            let mut state = adam_state(&p).unwrap();
++            let old = state.clone();
++            let (mut reference, mut m, mut v) = (values.clone(), vec![0.0; n], vec![0.0; n]);
++            let o = AdamOptions { lr: 0.007, beta1: 0.8, beta2: 0.95, eps: 1e-6 };
++            for step in 1..=7 {
++                (p, state) = adam(&p, &g, &state, o).unwrap();
++                for i in 0..n {
++                    let gi = gradients[n-1-i];
++                    m[i] = cast(o.beta1*m[i]+(1.0-o.beta1)*gi);
++                    v[i] = cast(o.beta2*v[i]+(1.0-o.beta2)*gi*gi);
++                    reference[i] = cast(reference[i]-o.lr*(m[i]/(1.0-o.beta1.powf(step as f64)))
++                        /((v[i]/(1.0-o.beta2.powf(step as f64))).sqrt()+o.eps));
++                }
++                assert_eq!(p.to_f64_vec(), reference, "dtype={dtype:?} n={n} step={step}");
++                assert_eq!(state.m.to_f64_vec(), m);
++                assert_eq!(state.v.to_f64_vec(), v);
++            }
++            assert_eq!(original.to_f64_vec(), values);
++            assert_eq!(old.m.to_f64_vec(), vec![0.0; n]);
++            assert_eq!(old.v.to_f64_vec(), vec![0.0; n]);
++        }
++    }
++}
++
++#[test]
++fn dense_adam_does_not_export_or_import_tensor_storage() {
++    let p = Tensor::ones(&[17]);
++    let g = Tensor::full(&[17], 0.25);
++    let state = adam_state(&p).unwrap();
++    copies::enable_copy_events(true);
++    let result = adam(&p, &g, &state, AdamOptions::default());
++    let events = copies::take_copy_events();
++    copies::enable_copy_events(false);
++    result.unwrap();
++    assert!(events.is_empty(), "{events:?}");
++}
++
++#[test]
++fn finite_scan_checks_only_the_view_and_never_ignores_nonfinite_values() {
++    for dtype in [DType::F32, DType::F64] {
++        let mut values = vec![1.0; 19];
++        values[8] = f64::INFINITY;
++        values[18] = f64::NAN;
++        let x = Tensor::from_f64s(&values, &[19], dtype).unwrap();
++        assert!(!x.all_finite());
++        assert!(x.slice(&[Idx::to(8)]).unwrap().all_finite());
++        assert!(!x.slice(&[Idx::step(-1)]).unwrap().all_finite());
++        assert!(Tensor::zeros_dtype(&[0], dtype).all_finite());
++    }
++    assert!(Tensor::from_vec(vec![i64::MAX], &[1]).unwrap().all_finite());
++}
+--- /dev/null
++++ b/potato_lang/tests/yukon_m6/measure_2.py
+@@ -0,0 +1,143 @@
++#!/usr/bin/env python3
++"""M6 follow-up: alternating baseline/optimized/PyTorch CPU, two threads.
++
++Run with nice -n 10. Scratch must be supplied outside /tmp. MNIST retains the
++original epoch timer. ML fixtures add only a timer after initial_loss and before
++test declarations; training, evaluation, assertions and printed samples are timed.
++Process times are also retained, but compared separately from internal timers.
++"""
++import argparse
++import hashlib
++import json
++import os
++from pathlib import Path
++import re
++import statistics
++import subprocess
++import sys
++import time
++
++ROOT = Path(__file__).resolve().parents[3]
++HERE = Path(__file__).resolve().parent
++NAMES = ['linear_regression', 'mlp', 'cnn', 'char_bigram', 'kmeans']
++
++
++def torch_small(name, data):
++    import torch
++    import torch.nn.functional as F
++    import numpy as np
++    load = lambda n: torch.from_numpy(np.load(data / f'{name}-{n}.npy'))
++    if name == 'linear_regression':
++        x, y, xt, yt, w, b = [load(n) for n in ('x', 'y', 'xt', 'yt', 'w', 'b')]
++        w = w.clone().requires_grad_(); b = b.clone().requires_grad_()
++        optimizer = torch.optim.SGD([w, b], lr=0.15)
++        tick = time.perf_counter()
++        for _ in range(100):
++            optimizer.zero_grad(set_to_none=True)
++            loss = F.mse_loss(x @ w + b.reshape(1, 1), y)
++            loss.backward(); optimizer.step()
++        with torch.no_grad(): loss = float(F.mse_loss(xt @ w + b.reshape(1, 1), yt))
++        seconds = time.perf_counter() - tick
++        assert loss < 1e-8
++        return seconds, loss
++    x, xt, yt, c = [load(n) for n in ('x', 'xt', 'yt', 'initial')]
++    tick = time.perf_counter()
++    for _ in range(8):
++        labels = ((x[:, None, :] - c[None, :, :]) ** 2).sum(2).argmin(1)
++        centers = []
++        for i in range(len(c)):
++            members = x[labels == i]
++            centers.append(members.mean(0) if len(members) else c[i])
++        c = torch.stack(centers)
++    distances = ((xt[:, None, :] - c[None, :, :]) ** 2).sum(2)
++    loss = float(distances.min(1).values.mean())
++    accuracy = float((distances.argmin(1) == yt).float().mean())
++    seconds = time.perf_counter() - tick
++    assert loss < 0.05 and accuracy >= 0.95
++    return seconds, loss
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--before', type=Path, required=True)
++    parser.add_argument('--after', type=Path, required=True)
++    parser.add_argument('--scratch', type=Path, required=True)
++    parser.add_argument('--report', type=Path, required=True)
++    parser.add_argument('--mnist', action='store_true')
++    a = parser.parse_args()
++    env = dict(os.environ, PTL_THREADS='2', OMP_NUM_THREADS='2', OPENBLAS_NUM_THREADS='2',
++               PTL_JIT_CACHE='0', PTL_JIT_THREADS='0', PYTHONDONTWRITEBYTECODE='1',
++               TMPDIR=str(a.scratch))
++    data = a.scratch / ('mnist' if a.mnist else 'reference-data')
++    rows = []
++    versions = None
++    for name in (['mnist'] if a.mnist else NAMES):
++        if a.mnist:
++            fixture = HERE / 'mnist_epoch.ptl'
++        else:
++            source = (ROOT / f'examples/ml/{name}.ptl').read_text().split('\ntest "')[0]
++            lines = source.splitlines()
++            k = next(i for i, line in enumerate(lines) if line.startswith('let initial_loss ='))
++            lines.insert(k+1, 'let m6b_started = time.perf_counter()')
++            lines.append('print(f"training_seconds={time.perf_counter() - m6b_started:.9f}")')
++            fixture = a.scratch / f'timed-{name}.ptl'
++            fixture.write_text('\n'.join(lines)+'\n')
++        samples = {key: {'raw_s': [], 'process_s': [], 'quality': []}
++                   for key in ('before', 'after', 'torch')}
++        expected = None
++        for trial in range(7):
++            order = ['before', 'after', 'torch']
++            order = order[trial % 3:] + order[:trial % 3]
++            for key in order:
++                if key == 'torch':
++                    # Isolate the engines: idle PyTorch workers cannot spin while
++                    # a PTL sample runs. Imports/loading remain outside its timer.
++                    tick = time.perf_counter()
++                    r = subprocess.run([sys.executable, str(Path(__file__).resolve()),
++                                        '--torch-case', name, str(data)], env=env,
++                                       capture_output=True, text=True, timeout=180, check=True)
++                    process = time.perf_counter() - tick
++                    result = json.loads(r.stdout)
++                    seconds, quality = result['seconds'], result['quality']
++                    versions = result['versions']
++                else:
++                    binary = getattr(a, key)
++                    tick = time.perf_counter()
++                    r = subprocess.run([str(binary), 'run', str(fixture), '--tier', 'jit'],
++                                       cwd=data if a.mnist else ROOT, env=env,
++                                       capture_output=True, text=True, timeout=180)
++                    process = time.perf_counter() - tick
++                    assert r.returncode == 0, (name, key, r.stdout, r.stderr)
++                    seconds = float(re.search(r'training_seconds=([0-9.]+)', r.stdout)[1])
++                    quality = re.sub(r'training_seconds=[0-9.]+\n', '', r.stdout)
++                    if expected is None: expected = quality
++                    assert quality == expected, (name, key, quality, expected)
++                samples[key]['raw_s'].append(seconds)
++                samples[key]['process_s'].append(process)
++                samples[key]['quality'].append(quality)
++                print(name, trial, key, seconds, flush=True)
++        for row in samples.values():
++            row['best_s'] = min(row['raw_s']); row['median_s'] = statistics.median(row['raw_s'])
++        rows.append({'example': name, 'engines': samples,
++                     'ratio_best': samples['after']['best_s']/samples['torch']['best_s'],
++                     'ratio_median': samples['after']['median_s']/samples['torch']['median_s'],
++                     'source_sha256': hashlib.sha256(fixture.read_bytes()).hexdigest()})
++    report = {'threads': 2, 'trials': 7, 'rows': rows, 'versions': versions, 'load': os.getloadavg(),
++              'binaries': {key: hashlib.sha256(getattr(a, key).read_bytes()).hexdigest()
++                           for key in ('before', 'after')},
++              'inputs': {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in data.glob('*.npy')}}
++    a.report.write_text(json.dumps(report, indent=2)+'\n')
++
++
++if __name__ == '__main__':
++    if len(sys.argv) > 1 and sys.argv[1] == '--torch-case':
++        # These references set intra-op threads=2 and inter-op threads=1.
++        import references
++        name, data = sys.argv[2], Path(sys.argv[3])
++        if name == 'mnist': seconds, quality = references.mnist(data)
++        elif name in ('linear_regression', 'kmeans'): seconds, quality = torch_small(name, data)
++        else: seconds, quality = references.run(name, data)
++        print(json.dumps({'seconds': seconds, 'quality': quality,
++                          'versions': {'torch': references.torch.__version__, 'numpy': references.np.__version__}}))
++    else:
++        main()

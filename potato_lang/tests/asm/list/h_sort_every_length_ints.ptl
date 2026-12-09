@@ -1,0 +1,9 @@
+# Every length from 1 to 70, each list full of repeats and negative numbers. Lengths up to
+# 20 use the insertion sort, the longer ones the merge sort. All of them must come out sorted.
+for n in 1..71
+    var xs = []
+    for i in 1..n + 1
+        xs += i * 7919 % 31 - 15
+    end
+    say sort(xs)
+end

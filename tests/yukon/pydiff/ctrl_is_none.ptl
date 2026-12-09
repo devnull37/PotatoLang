@@ -1,0 +1,10 @@
+let vals = [None, 0, "", None, 5]
+var nones = 0
+for v in vals
+    if v is None
+        nones += 1
+    elif v is not None
+        print(repr(v))
+    end
+end
+print(nones)

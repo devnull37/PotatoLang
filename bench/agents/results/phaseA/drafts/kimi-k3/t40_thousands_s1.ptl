@@ -1,0 +1,50 @@
+fn group(s)
+    var t = s
+    var parts = []
+    while len(t) > 3:
+        parts.append(t[len(t) - 3:])
+        t = t[:len(t) - 3]
+    end
+    parts.append(t)
+    parts.reverse()
+    return ",".join(parts)
+end
+
+fn fmt(line)
+    var body = line
+    var neg = False
+    if body.startswith("-"):
+        neg = True
+        body = body[1:]
+    end
+    let parts = body.split(".")
+    var cents = int(parts[0]) * 100
+    var frac = ""
+    if len(parts) > 1:
+        frac = parts[1]
+    end
+    let f3 = (frac + "000")[:3]
+    cents = cents + int(f3[:2])
+    if f3[2] >= "5":
+        cents = cents + 1
+    end
+    let ip = cents // 100
+    let fp = cents % 100
+    var fs = str(fp)
+    if fp < 10:
+        fs = "0" + fs
+    end
+    var out = group(str(ip)) + "." + fs
+    if neg and cents != 0:
+        out = "-" + out
+    end
+    return out
+end
+
+let n = int(input())
+var i = 0
+while i < n:
+    let line = input().strip()
+    print(fmt(line))
+    i = i + 1
+end

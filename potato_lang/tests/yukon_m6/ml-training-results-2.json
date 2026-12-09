@@ -1,0 +1,557 @@
+{
+  "threads": 2,
+  "trials": 7,
+  "rows": [
+    {
+      "example": "linear_regression",
+      "engines": {
+        "before": {
+          "raw_s": [
+            0.005584426,
+            0.004651805,
+            0.00534737,
+            0.003497698,
+            0.003738199,
+            0.004732851,
+            0.004272156
+          ],
+          "process_s": [
+            0.018671092111617327,
+            0.018788316985592246,
+            0.017788847209885716,
+            0.018340467009693384,
+            0.014895479194819927,
+            0.02866706089116633,
+            0.021249613957479596
+          ],
+          "quality": [
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n"
+          ],
+          "best_s": 0.003497698,
+          "median_s": 0.004651805
+        },
+        "after": {
+          "raw_s": [
+            0.004218783,
+            0.003964876,
+            0.003743301,
+            0.005528279,
+            0.004439958,
+            0.006498561,
+            0.008910594
+          ],
+          "process_s": [
+            0.02015816792845726,
+            0.01606402499601245,
+            0.014295637141913176,
+            0.019055370008572936,
+            0.015566389076411724,
+            0.021607019007205963,
+            0.024996339110657573
+          ],
+          "quality": [
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n",
+            "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n"
+          ],
+          "best_s": 0.003743301,
+          "median_s": 0.004439958
+        },
+        "torch": {
+          "raw_s": [
+            0.03850267198868096,
+            0.05475779203698039,
+            0.05588015913963318,
+            0.03340732492506504,
+            0.04296164703555405,
+            0.03890365199185908,
+            0.05439408216625452
+          ],
+          "process_s": [
+            4.430026188027114,
+            4.545074389083311,
+            4.573749942937866,
+            4.191493374062702,
+            5.174968738108873,
+            4.4575250330381095,
+            4.728699409170076
+          ],
+          "quality": [
+            3.5397577532382146e-10,
+            3.5397577532382146e-10,
+            3.5397577532382146e-10,
+            3.5397577532382146e-10,
+            3.5397577532382146e-10,
+            3.5397577532382146e-10,
+            3.5397577532382146e-10
+          ],
+          "best_s": 0.03340732492506504,
+          "median_s": 0.04296164703555405
+        }
+      },
+      "ratio_best": 0.11205030658385505,
+      "ratio_median": 0.10334701545137678,
+      "source_sha256": "f069a427c16c5d832052164e0c453d3cc2d4ba76a22bb2f32df0d293c7b149c0"
+    },
+    {
+      "example": "mlp",
+      "engines": {
+        "before": {
+          "raw_s": [
+            0.007688236,
+            0.007587332,
+            0.009926505,
+            0.006522117,
+            0.005730766,
+            0.006531434,
+            0.007896897
+          ],
+          "process_s": [
+            0.02712118113413453,
+            0.024420805042609572,
+            0.031190226087346673,
+            0.024377812165766954,
+            0.0219245501793921,
+            0.024487391114234924,
+            0.02647683210670948
+          ],
+          "quality": [
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n"
+          ],
+          "best_s": 0.005730766,
+          "median_s": 0.007587332
+        },
+        "after": {
+          "raw_s": [
+            0.008706742,
+            0.019514813,
+            0.006238341,
+            0.009341893,
+            0.00803886,
+            0.006338454,
+            0.005394862
+          ],
+          "process_s": [
+            0.025490760104730725,
+            0.034789209021255374,
+            0.023928489070385695,
+            0.03178505785763264,
+            0.028616341995075345,
+            0.02199756004847586,
+            0.02360861306078732
+          ],
+          "quality": [
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n",
+            "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n"
+          ],
+          "best_s": 0.005394862,
+          "median_s": 0.00803886
+        },
+        "torch": {
+          "raw_s": [
+            0.14084025681950152,
+            0.10588391707278788,
+            0.0952848088927567,
+            0.13670220877975225,
+            0.10088073601946235,
+            0.11373343109153211,
+            0.07928146189078689
+          ],
+          "process_s": [
+            5.084481253987178,
+            4.954739144071937,
+            4.559646972920746,
+            4.6038810489699244,
+            4.869237103033811,
+            4.321845066035166,
+            4.157610181020573
+          ],
+          "quality": [
+            0.00271397503092885,
+            0.00271397503092885,
+            0.00271397503092885,
+            0.00271397503092885,
+            0.00271397503092885,
+            0.00271397503092885,
+            0.00271397503092885
+          ],
+          "best_s": 0.07928146189078689,
+          "median_s": 0.10588391707278788
+        }
+      },
+      "ratio_best": 0.06804695412190583,
+      "ratio_median": 0.07592144512819486,
+      "source_sha256": "e9119603fabe56767a47e6a746e4888d6355f26d0b1ce7cd355297d875d9452e"
+    },
+    {
+      "example": "cnn",
+      "engines": {
+        "before": {
+          "raw_s": [
+            0.00889292,
+            0.010154353,
+            0.010612513,
+            0.009235228,
+            0.007404321,
+            0.010000346,
+            0.009399232
+          ],
+          "process_s": [
+            0.030397122027352452,
+            0.03354142117314041,
+            0.033977767918258905,
+            0.04061849392019212,
+            0.02838125010021031,
+            0.0346286790445447,
+            0.03612282802350819
+          ],
+          "quality": [
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n"
+          ],
+          "best_s": 0.007404321,
+          "median_s": 0.009399232
+        },
+        "after": {
+          "raw_s": [
+            0.008149322,
+            0.00682052,
+            0.011474688,
+            0.008224727,
+            0.011865711,
+            0.007344576,
+            0.007454177
+          ],
+          "process_s": [
+            0.029133785981684923,
+            0.028419633861631155,
+            0.03795252298004925,
+            0.03182941093109548,
+            0.03650746797211468,
+            0.030688459984958172,
+            0.02914263214915991
+          ],
+          "quality": [
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n",
+            "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n"
+          ],
+          "best_s": 0.00682052,
+          "median_s": 0.008149322
+        },
+        "torch": {
+          "raw_s": [
+            0.08799622789956629,
+            0.0775937291327864,
+            0.07415819098241627,
+            0.06840120302513242,
+            0.09493161691352725,
+            0.08443034789524972,
+            0.0852622960228473
+          ],
+          "process_s": [
+            4.363666101824492,
+            4.445559130050242,
+            4.371126042911783,
+            4.66424768907018,
+            4.596029265783727,
+            4.694892565021291,
+            4.414057838032022
+          ],
+          "quality": [
+            5.554912058869377e-05,
+            5.554912058869377e-05,
+            5.554912058869377e-05,
+            5.554912058869377e-05,
+            5.554912058869377e-05,
+            5.554912058869377e-05,
+            5.554912058869377e-05
+          ],
+          "best_s": 0.06840120302513242,
+          "median_s": 0.08443034789524972
+        }
+      },
+      "ratio_best": 0.0997134509095397,
+      "ratio_median": 0.09652124151034681,
+      "source_sha256": "9e782ba74b84bb3bbefeba7df243180de2c2e545ae892aab35e5d33bd7d2248d"
+    },
+    {
+      "example": "char_bigram",
+      "engines": {
+        "before": {
+          "raw_s": [
+            0.020345295,
+            0.004112719,
+            0.003953764,
+            0.005103171,
+            0.019571209,
+            0.003884751,
+            0.00381127
+          ],
+          "process_s": [
+            0.03370541497133672,
+            0.016741505125537515,
+            0.015190214151516557,
+            0.016242084093391895,
+            0.034017583820968866,
+            0.01672310708090663,
+            0.015085601946339011
+          ],
+          "quality": [
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n"
+          ],
+          "best_s": 0.00381127,
+          "median_s": 0.004112719
+        },
+        "after": {
+          "raw_s": [
+            0.003886234,
+            0.004506585,
+            0.00405101,
+            0.003558014,
+            0.006215406,
+            0.005466188,
+            0.00399411
+          ],
+          "process_s": [
+            0.014144205022603273,
+            0.016994129167869687,
+            0.01697394996881485,
+            0.015001502120867372,
+            0.02188912103883922,
+            0.017270759912207723,
+            0.015343549195677042
+          ],
+          "quality": [
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n",
+            "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n"
+          ],
+          "best_s": 0.003558014,
+          "median_s": 0.00405101
+        },
+        "torch": {
+          "raw_s": [
+            0.088174759875983,
+            0.06925925915129483,
+            0.09365823888219893,
+            0.05422624689526856,
+            0.06764964712783694,
+            0.07788545521907508,
+            0.05128162889741361
+          ],
+          "process_s": [
+            5.0001800479367375,
+            4.212905266089365,
+            4.735447351820767,
+            4.633611093973741,
+            4.647389909019694,
+            4.716882084961981,
+            4.1531651630066335
+          ],
+          "quality": [
+            0.46790042519569397,
+            0.46790042519569397,
+            0.46790042519569397,
+            0.46790042519569397,
+            0.46790042519569397,
+            0.46790042519569397,
+            0.46790042519569397
+          ],
+          "best_s": 0.05128162889741361,
+          "median_s": 0.06925925915129483
+        }
+      },
+      "ratio_best": 0.06938184446359208,
+      "ratio_median": 0.058490518807755174,
+      "source_sha256": "0c6f23481dfc43b59a4988a1215dd5b80fc33236e1a550f8dd11e0ef90e7bbc0"
+    },
+    {
+      "example": "kmeans",
+      "engines": {
+        "before": {
+          "raw_s": [
+            0.000741062,
+            0.000796379,
+            0.000701578,
+            0.000824623,
+            0.000828722,
+            0.000517373,
+            0.000517875
+          ],
+          "process_s": [
+            0.015112964902073145,
+            0.013896699994802475,
+            0.013819321058690548,
+            0.01606969302520156,
+            0.01384580205194652,
+            0.019280788954347372,
+            0.010280122980475426
+          ],
+          "quality": [
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n"
+          ],
+          "best_s": 0.000517373,
+          "median_s": 0.000741062
+        },
+        "after": {
+          "raw_s": [
+            0.000842519,
+            0.00098928,
+            0.000618258,
+            0.000725433,
+            0.000649307,
+            0.000525339,
+            0.000546661
+          ],
+          "process_s": [
+            0.015481584006920457,
+            0.03874008194543421,
+            0.011107003083452582,
+            0.02457287209108472,
+            0.03058602986857295,
+            0.010296625085175037,
+            0.00974870310164988
+          ],
+          "quality": [
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n",
+            "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n"
+          ],
+          "best_s": 0.000525339,
+          "median_s": 0.000649307
+        },
+        "torch": {
+          "raw_s": [
+            0.019833850907161832,
+            0.005583443911746144,
+            0.0042441601399332285,
+            0.004797704052180052,
+            0.005465516820549965,
+            0.0038883881643414497,
+            0.010936663951724768
+          ],
+          "process_s": [
+            2.896003997186199,
+            2.98675125814043,
+            2.836176197975874,
+            3.070215660147369,
+            2.743749552872032,
+            2.6110571860335767,
+            3.0324185921344906
+          ],
+          "quality": [
+            0.021045630797743797,
+            0.021045630797743797,
+            0.021045630797743797,
+            0.021045630797743797,
+            0.021045630797743797,
+            0.021045630797743797,
+            0.021045630797743797
+          ],
+          "best_s": 0.0038883881643414497,
+          "median_s": 0.005465516820549965
+        }
+      },
+      "ratio_best": 0.1351045671874102,
+      "ratio_median": 0.11880065898958551,
+      "source_sha256": "8145a656145218839eee42e45552484be8af97a4e9815ebc99c149818b3b4ee1"
+    }
+  ],
+  "versions": {
+    "torch": "2.8.0+cpu",
+    "numpy": "2.4.6"
+  },
+  "load": [
+    7.28564453125,
+    7.333984375,
+    7.2607421875
+  ],
+  "binaries": {
+    "before": "06d50a79e4149faac732d53eef213f0162a5beb78dec4cc0bbd4aff54fe577b5",
+    "after": "6b72ad2906ce73ffc8191e185c1d00c1147af9ec300491b6809bb2f894ddf593"
+  },
+  "inputs": {
+    "cnn-b.npy": "95b1fc3071e0e314a086f3cd8f2ff82c9ea41cf690921dfdb2b9e73c8901e01f",
+    "mlp-w1.npy": "dc95bcb7120dd54f542d1cc9775d919512b84f7ed5d2ecd0dca8b3b6ccf6559c",
+    "cnn-bias.npy": "a6daae432d876c033f7fe181c8841ec4bab52a0b7be0c0e8529e271e793bb027",
+    "cnn-yt.npy": "7ae9a665ccfe30ccdc69c01b5fc57038317d65f25ea928fd0d5cfa709c3a364e",
+    "cnn-xt.npy": "e19546eb9b0fb45f5a6d2453cca357da5cff5af4b6333fe19b9d96351fd115a9",
+    "cnn-y.npy": "c9e16297fe18ec95ddf25400e1a45e4dfaff65ef8aeded4a19a3e5c8a6b7ac95",
+    "linear_regression-y.npy": "8fba5e31398a657f4e6fabbf28c3393c2a081a3065a261394e2451bcac766ebc",
+    "kmeans-x.npy": "d1e1b3fbda9e6dcd28d7862b7c32790121c94b2b54e4c5d8de851aee6e562802",
+    "mlp-x.npy": "3937b05c034000914164fa845c6177d0c35a9c69f3115d8e87f83bdf5179e333",
+    "char_bigram-y.npy": "d25f081afe9e44df98561f9e909b42a498319c427d6e08555ff2422c9f2b620c",
+    "mlp-yt.npy": "9c52e82735a979f32d670280252addafd7f121b6a13bae688141892948d65834",
+    "mlp-b2.npy": "95b1fc3071e0e314a086f3cd8f2ff82c9ea41cf690921dfdb2b9e73c8901e01f",
+    "cnn-x.npy": "6a9c90f0aad1e729eaac2b34d440e9b118d0d9466f2a921e8c2dfd0ef51c36f3",
+    "char_bigram-yt.npy": "1ee1d404cdfd01594b0ecd8ae7a1294197534b0d7ebc6211f8b66112380416ad",
+    "linear_regression-w.npy": "2cabcb9773848419128d4465abee37919bc98536ae2a4bf90135f88a885cc8a1",
+    "cnn-w.npy": "4e0c93c85850ad5b1058df60b041ae7f2282a7036c8af69a6aef000da695f25a",
+    "char_bigram-x.npy": "ec09f88112cbde56d70b7dc7e6d22ff4178d4176ac07530493beee01432944a4",
+    "linear_regression-b.npy": "02fcf6a2d17f32c6d543e461ca7153bb33744f77743d69e715d9cfbce788ca0c",
+    "char_bigram-table.npy": "ddc88905425f09ddca57ef2e41f6af0ca3330e3f3c65eeb8be5f13df28270f7c",
+    "char_bigram-xt.npy": "f81a6135fdeeded97834103dc292c03e24fb5878717f4fd0dab8f4f473ebf4b0",
+    "kmeans-initial.npy": "dd1424ecc2d79b1b88db321b56602797e1354373d8e1a89316865ec0c9e63aca",
+    "linear_regression-x.npy": "fb11d428ba3027dfa7a799f2ee2efe351461968d7b1dbf7010ecad8f09760cee",
+    "mlp-xt.npy": "778d59459d565bc3800973b9de728db6a7e28456e5d0c153b8e7bcedfe36dd7c",
+    "mlp-b1.npy": "1d8162890545e6448c2cb5c317e574cf6d3403f98a74ce782cc689ef2007b64b",
+    "kmeans-xt.npy": "30fd3af97043879133c6a976aac61e2a2495abc865cd5e80a370055d28bc9d4b",
+    "linear_regression-xt.npy": "727f5cdfb64c531a9d748c94dc58d79806517928e5cbeb82e53e9ae36bf328a6",
+    "mlp-y.npy": "22950aee1299134a20b4e8bb4e78386232989c56ae19714950c2aef7f7ac7bb0",
+    "kmeans-yt.npy": "3741a36f5a9b2d187a04d955e92d165bfead41f0b46c590f00c5bb693867de87",
+    "cnn-kernel.npy": "d056fe2df7c2c95c8a214eebb9e3c408178e5bfb099598e3ed5a62ffc5ceb405",
+    "linear_regression-yt.npy": "140ba1575ebccdb8c6f644ea13385c4476364e0949f7dd5b7fc5103ec8f475e6",
+    "mlp-w2.npy": "742b96ef4b33593973c0d96a3b485732e489de7edd2b2655c500ce0228bf044c"
+  }
+}

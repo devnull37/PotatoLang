@@ -1,0 +1,10 @@
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+   Compiling ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.92s
+     Running tests/r1a_rope.rs (ptl_rt/target/debug/deps/r1a_rope-14ebdf9a243f3817)
+
+running 1 test
+test concat_loop_is_linear ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+

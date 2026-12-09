@@ -1,0 +1,26 @@
+let n = int(input().strip())
+var section = "global"
+var malformed = 0
+var settings = {}
+var s = ""
+var i = 0
+while i < n
+    s = input().strip()
+    if s != "" and not s.startswith("#") and not s.startswith(";")
+        if s.startswith("[") and s.endswith("]")
+            section = s[1:-1].strip()
+        elif "=" in s
+            settings[(section, s[:s.find("=")].strip())] = s[s.find("=") + 1:].strip()
+        else
+            malformed = malformed + 1
+        end
+    end
+    i = i + 1
+end
+var keys = sorted(settings)
+var j = 0
+while j < len(keys)
+    print(keys[j][0] + "." + keys[j][1] + "=" + settings[keys[j]])
+    j = j + 1
+end
+print("malformed " + str(malformed))

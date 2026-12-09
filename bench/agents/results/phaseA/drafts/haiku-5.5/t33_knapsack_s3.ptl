@@ -1,0 +1,40 @@
+let first = input().split()
+let n = int(first[0])
+let W = int(first[1])
+
+var wt = []
+var val = []
+for i in range(n):
+    let p = input().split()
+    wt.append(int(p[0]))
+    val.append(int(p[1]))
+end
+
+let best = [[0] * (W + 1) for _ in range(n + 1)]
+for i in range(n - 1, -1, -1):
+    for c in range(W + 1):
+        var top = best[i + 1][c]
+        if c >= wt[i]:
+            let take = best[i + 1][c - wt[i]] + val[i]
+            if take > top:
+                top = take
+            end
+        end
+        best[i][c] = top
+    end
+end
+
+let total = best[0][W]
+var cap = W
+var target = total
+var chosen = []
+for i in range(n):
+    if wt[i] <= cap and best[i + 1][cap - wt[i]] + val[i] == target:
+        chosen.append(i + 1)
+        cap = cap - wt[i]
+        target = target - val[i]
+    end
+end
+
+print(total)
+print(" ".join([str(x) for x in chosen]))

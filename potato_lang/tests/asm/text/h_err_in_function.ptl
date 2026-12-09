@@ -1,0 +1,7 @@
+fn shout(x)
+    say "about to shout"
+    say upper(x)
+end
+say "before"
+shout(5)
+say "never"

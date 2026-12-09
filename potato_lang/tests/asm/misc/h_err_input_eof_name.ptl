@@ -1,0 +1,2 @@
+let player_name = ask("Enter input: \n")
+say player_name

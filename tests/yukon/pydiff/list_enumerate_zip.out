@@ -1,0 +1,11 @@
+0 ann
+1 bob
+2 cid
+1 ann
+2 bob
+3 cid
+ann is 31
+bob is 25
+cid is 40
+[('ann', 31), ('bob', 25), ('cid', 40)] [(0, 'x'), (1, 'y')]
+[(1, 'a'), (2, 'b')]

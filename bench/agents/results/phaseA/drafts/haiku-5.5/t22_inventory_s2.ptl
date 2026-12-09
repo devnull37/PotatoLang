@@ -1,0 +1,45 @@
+var n = int(input())
+var inv = {}
+var parts = []
+var cmd = ""
+var name = ""
+var q = 0
+var have = 0
+var key = ""
+for i in range(n)
+    parts = input().split()
+    cmd = parts[0]
+    if cmd == "add"
+        name = parts[1]
+        q = int(parts[2])
+        inv[name] = inv.get(name, 0) + q
+    else
+        if cmd == "remove"
+            name = parts[1]
+            q = int(parts[2])
+            have = inv.get(name, 0)
+            if have < q
+                print("ERROR not enough " + name)
+            else
+                if have == q
+                    inv.pop(name)
+                else
+                    inv[name] = have - q
+                end
+            end
+        else
+            if cmd == "query"
+                name = parts[1]
+                print(name + " " + str(inv.get(name, 0)))
+            else
+                if cmd == "count"
+                    print(len(inv))
+                end
+            end
+        end
+    end
+end
+print("---")
+for key in sorted(inv.keys())
+    print(key + " " + str(inv[key]))
+end

@@ -1,0 +1,3 @@
+# Hardening error case: remove from a nested empty list. One problem, and it must print the same message and hint.
+let g = [[]]
+remove(g[0], 1)

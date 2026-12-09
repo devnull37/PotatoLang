@@ -1,0 +1,4 @@
+fn ident(x: int) -> int
+    return x
+end
+print(ident(4))

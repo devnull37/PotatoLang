@@ -1,0 +1,7 @@
+fn greet(name: str, greeting: str = "Hello", punct: str = "!") -> str
+    return f"{greeting}, {name}{punct}"
+end
+print(greet("Spud"))
+print(greet("Spud", "Hi"))
+print(greet("Spud", punct="?"))
+print(greet(name="Tater", greeting="Yo"))

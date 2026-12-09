@@ -1,0 +1,20 @@
+# Linear layer; the weights come in PyTorch layout (Out, In).
+fn linear(x: tensor[f64, (B, In)], w: tensor[f64, (Out, In)], b: tensor[f64, (Out)]) -> tensor[f64, (B, Out)]
+    return x @ w.T + b
+end
+
+fn floats(line: str) -> list[float]
+    return [float(t) for t in line.split()]
+end
+
+let lines = read_lines()
+let head = [int(t) for t in lines[0].split()]
+let nb = head[0]
+let n_out = head[2]
+let w = tensor([floats(lines[1 + r]) for r in range(n_out)], dtype=f64)
+let b = tensor(floats(lines[1 + n_out]), dtype=f64)
+let x = tensor([floats(lines[2 + n_out + r]) for r in range(nb)], dtype=f64)
+let y = linear(x, w, b)
+for i in range(nb)
+    print(" ".join(f"{float(y[i, j]):.4f}" for j in range(n_out)))
+end

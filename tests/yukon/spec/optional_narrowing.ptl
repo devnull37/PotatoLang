@@ -1,0 +1,15 @@
+fn first_word(s: str) -> str | None
+    let words = s.split()
+    if len(words) == 0
+        return None
+    end
+    return words[0]
+end
+let w = first_word("hello world")
+if w is not None
+    print(w.upper())
+end
+let none_w = first_word("   ")
+if none_w is None
+    print("no words")
+end

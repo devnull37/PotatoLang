@@ -1,0 +1,7 @@
+# A while condition is checked again on every pass. On the second pass it is "yes", which is
+# not a truth, so the error must name the while line (line 4), not the last line of the body.
+var go = 0
+while go < 1 or "yes"
+    go = go + 1
+    say "pass {go}"
+end

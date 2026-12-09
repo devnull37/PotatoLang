@@ -1,0 +1,11 @@
+fn loss(p)
+    let a, b = p
+    return ((a + b) * (a + b)).sum()
+end
+
+let p = (tensor([[1.0, 2.0], [3.0, 4.0]], dtype=f64), tensor([0.5, -0.5], dtype=f64))
+let g = grad(loss, p)
+assert g[0].tolist() == [[3.0, 3.0], [7.0, 7.0]]
+assert g[1].tolist() == [10.0, 10.0]
+assert_grad_close(loss, p)
+print("broadcast gradients ok")

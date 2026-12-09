@@ -1,0 +1,26 @@
+fn main()
+    let w = int(input())
+    let n = int(input())
+    var words = []
+    for i in range(n)
+        let line = input()
+        words = words + line.split()
+    end
+    var cur = ""
+    for word in words
+        let cand = word if cur == "" else cur + " " + word
+        let breaks = cur != "" and len(cand) > w
+        if breaks
+            print(cur)
+            cur = word
+        end
+        if not breaks
+            cur = cand
+        end
+    end
+    if cur != ""
+        print(cur)
+    end
+end
+
+main()

@@ -1,0 +1,41 @@
+fn bt(r, n, cols, d1, d2, placement)
+    if r == n
+        return [1, list(placement)]
+    end
+    var total = 0
+    var first = []
+    var c = 0
+    while c < n
+        if (c not in cols) and ((r - c) not in d1) and ((r + c) not in d2)
+            cols.add(c)
+            d1.add(r - c)
+            d2.add(r + c)
+            placement.append(c)
+            let res = bt(r + 1, n, cols, d1, d2, placement)
+            total = total + res[0]
+            if len(first) == 0 and res[0] > 0
+                first = res[1]
+            end
+            placement.pop()
+            cols.remove(c)
+            d1.remove(r - c)
+            d2.remove(r + c)
+        end
+        c = c + 1
+    end
+    return [total, first]
+end
+
+let t = int(input())
+var i = 0
+while i < t
+    let n = int(input())
+    let res = bt(0, n, set(), set(), set(), [])
+    if res[0] == 0
+        print(0)
+    else
+        let parts = [str(x + 1) for x in res[1]]
+        print(str(res[0]) + " " + " ".join(parts))
+    end
+    i = i + 1
+end

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.fix-2.schema.json",
+  "title": "ptl.fix/2: result of potato fix",
+  "type": "object",
+  "required": ["schema", "applied", "skipped", "remaining", "diff"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "ptl.fix/2"},
+    "applied": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "at", "sym"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string"},
+          "at": {"$ref": "ptl.diag-2.schema.json#/$defs/span"},
+          "sym": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "reason"],
+        "additionalProperties": false,
+        "properties": {"id": {"type": "string"}, "reason": {"type": "string"}}
+      }
+    },
+    "remaining": {"type": "array", "items": {"$ref": "ptl.diag-2.schema.json"}},
+    "diff": {"type": "string", "description": "For review, not to apply."}
+  }
+}

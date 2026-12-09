@@ -1,0 +1,9 @@
+let items = [(60, 10), (100, 20), (120, 30)]
+let cap = 50
+var best = [0] * (cap + 1)
+for value, weight in items
+    for c in range(cap, weight - 1, -1)
+        best[c] = max(best[c], best[c - weight] + value)
+    end
+end
+print(best[cap], best[25], best[10])

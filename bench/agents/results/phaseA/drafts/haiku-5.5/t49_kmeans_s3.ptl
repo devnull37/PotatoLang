@@ -1,0 +1,72 @@
+let first = input().split()
+let n = int(first[0])
+let k = int(first[1])
+
+var xs = []
+var ys = []
+for i in range(n)
+    let parts = input().split()
+    xs.append(float(parts[0]))
+    ys.append(float(parts[1]))
+end
+
+var cx = []
+var cy = []
+for j in range(k)
+    cx.append(xs[j])
+    cy.append(ys[j])
+end
+
+var labels = [-1] * n
+var steps = 0
+var changed = True
+
+while changed and steps < 100
+    var newLabels = []
+    for i in range(n)
+        var best = 0
+        var bestD = (xs[i] - cx[0]) ** 2 + (ys[i] - cy[0]) ** 2
+        for j in range(1, k)
+            let d = (xs[i] - cx[j]) ** 2 + (ys[i] - cy[j]) ** 2
+            if d < bestD
+                bestD = d
+                best = j
+            end
+        end
+        newLabels.append(best)
+    end
+
+    steps = steps + 1
+    changed = newLabels != labels
+    labels = newLabels
+
+    if changed
+        for j in range(k)
+            var sx = 0.0
+            var sy = 0.0
+            var cnt = 0
+            for i in range(n)
+                if labels[i] == j
+                    sx = sx + xs[i]
+                    sy = sy + ys[i]
+                    cnt = cnt + 1
+                end
+            end
+            if cnt > 0
+                cx[j] = sx / cnt
+                cy[j] = sy / cnt
+            end
+        end
+    end
+end
+
+print(f"steps {steps}")
+for j in range(k)
+    var cnt = 0
+    for i in range(n)
+        if labels[i] == j
+            cnt = cnt + 1
+        end
+    end
+    print(f"{cx[j]:.3f} {cy[j]:.3f} {cnt}")
+end

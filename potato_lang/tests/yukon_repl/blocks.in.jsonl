@@ -1,0 +1,6 @@
+{"id":"a","eval":"fn twice(n: int) -> int\n    return n * 2\nend"}
+{"id":"b","eval":"var xs = [1, 2]"}
+{"id":"c","eval":"xs.append(twice(3))"}
+{"id":"d","eval":"xs"}
+{"id":"e","eval":"zeros(2, 3)"}
+{"id":"f","cmd":"bindings"}

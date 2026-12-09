@@ -1,0 +1,32 @@
+# Survivors and garbage are interleaved, so a collection leaves many small holes between the
+# survivors. Then longer texts are made: they must not overlap the survivors or each other.
+var keep = []
+var made = 0
+for i in 1..3001
+    let tiny = "x" * 1 # 1-character text, kept every other time
+    if i % 2 == 0
+        keep += tiny
+    end
+    let scratch = "y" * 40 # garbage between the survivors
+    made += len(scratch)
+end
+var longer = []
+for j in 1..1501
+    let text = "z" * 20
+    longer += text
+    if j % 3 == 0
+        let drop = "w" * 20
+    end
+end
+var ok = 0
+for t in keep
+    if t == "x"
+        ok += 1
+    end
+end
+for t in longer
+    if t == "z" * 20
+        ok += 1
+    end
+end
+say "Kept {len(keep)} tiny texts and {len(longer)} longer ones. Right: {ok}. Made {made} characters."

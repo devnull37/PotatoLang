@@ -1,0 +1,3 @@
+# Junk lines first: each one gets the 'not a number' answer and the question again.
+let age = ask_num("Age? ")
+say "age:", age

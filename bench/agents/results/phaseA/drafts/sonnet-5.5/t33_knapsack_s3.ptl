@@ -1,0 +1,35 @@
+let first = input().split()
+let n = int(first[0])
+let W = int(first[1])
+let ws = []
+let vs = []
+for k in range(n):
+    let p = input().split()
+    ws.append(int(p[0]))
+    vs.append(int(p[1]))
+end
+let f = [[0] * (W + 1) for _ in range(n + 1)]
+for i in range(n - 1, -1, -1):
+    let w = ws[i]
+    let v = vs[i]
+    for c in range(W + 1):
+        var b = f[i + 1][c]
+        if c >= w:
+            let t = v + f[i + 1][c - w]
+            if t > b:
+                b = t
+            end
+        end
+        f[i][c] = b
+    end
+end
+print(f[0][W])
+var c = W
+let res = []
+for i in range(n):
+    if ws[i] <= c and vs[i] + f[i + 1][c - ws[i]] == f[i][c]:
+        res.append(str(i + 1))
+        c = c - ws[i]
+    end
+end
+print(" ".join(res))

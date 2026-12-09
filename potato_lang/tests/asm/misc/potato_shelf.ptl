@@ -1,0 +1,6 @@
+# The spud shelf: random varieties and facts (the same dice as the interpreter)
+say potato(), potato(), potato(), potato(), potato()
+say potato_fact(), potato_fact(), potato_fact()
+say potato(), potato_fact(), potato()
+say type_of(potato()), type_of(potato_fact())
+say spud(), potato_fact()

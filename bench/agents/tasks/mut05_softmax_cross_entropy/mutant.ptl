@@ -1,0 +1,11 @@
+fn loss(z: tensor[f64, (B, C)], y: tensor[i64, (B)]) -> float
+    return cross_entropy(softmax(z, axis=1), y)
+end
+
+let lines = read_lines()
+let head = [int(t) for t in lines[0].split()]
+let b = head[0]
+let c = head[1]
+let z = tensor([[float(t) for t in lines[1 + r].split()] for r in range(b)], dtype=f64)
+let y = tensor([int(t) for t in lines[1 + b].split()])
+print(f"loss {loss(z, y):.4f}")

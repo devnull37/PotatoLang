@@ -1,0 +1,58 @@
+let header = input().split()
+let n = int(header[0])
+let capacity = int(header[1])
+
+let weights = [0]
+let values = [0]
+var i = 1
+while i <= n:
+    let parts = input().split()
+    weights.append(int(parts[0]))
+    values.append(int(parts[1]))
+    i += 1
+end
+
+let dp = []
+i = 0
+while i <= n + 1:
+    dp.append([0] * (capacity + 1))
+    i += 1
+end
+
+i = n
+while i >= 1:
+    let row = dp[i]
+    let following = dp[i + 1]
+    let weight = weights[i]
+    let value = values[i]
+    var c = 0
+    while c <= capacity:
+        row[c] = following[c]
+        if c >= weight:
+            let candidate = value + following[c - weight]
+            if candidate > row[c]:
+                row[c] = candidate
+            end
+        end
+        c += 1
+    end
+    i -= 1
+end
+
+var remaining = dp[1][capacity]
+print(remaining)
+var available = capacity
+let chosen = []
+i = 1
+while i <= n and remaining > 0:
+    if weights[i] <= available:
+        if values[i] + dp[i + 1][available - weights[i]] == remaining:
+            chosen.append(str(i))
+            available -= weights[i]
+            remaining -= values[i]
+        end
+    end
+    i += 1
+end
+
+print(" ".join(chosen))

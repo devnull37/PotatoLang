@@ -1,0 +1,3 @@
+# Hardening error case: two floats that add up past the largest double (2e308).
+let big = 10.0 ^ 308
+say big + big

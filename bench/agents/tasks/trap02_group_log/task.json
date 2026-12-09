@@ -1,0 +1,16 @@
+{
+  "id": "trap02_group_log",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "value-semantics: alias through a local or a returned container",
+    "python_reflex": "`groups.setdefault(u, []).append(a)`, or `lst = groups.get(u)` / `groups[u] = lst = []` then `lst.append(a)`, expecting the dict to see the append",
+    "yukon": "static",
+    "codes": [
+      "E107",
+      "W505"
+    ],
+    "note": "a write to a copy that is never read again must be reported; mutating the temporary result of `setdefault` must not compile silently"
+  }
+}

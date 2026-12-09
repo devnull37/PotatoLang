@@ -1,0 +1,15 @@
+func plant(name)
+    give back "{name} goes in the ground"
+end
+new var total = 0
+count i from 1 to 10
+    add i to total
+end
+yell "potato party time!"
+for each sack in ["Russet", "Yukon Gold"]
+    say plant(sack)
+end
+say "{total} potatoes in a row."
+repeat 3 times
+    say "mash!"
+end

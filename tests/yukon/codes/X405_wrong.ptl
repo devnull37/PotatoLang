@@ -1,0 +1,3 @@
+let w = ones(3)
+let g = grad(lambda v: v * 2.0)(w)
+print(g)

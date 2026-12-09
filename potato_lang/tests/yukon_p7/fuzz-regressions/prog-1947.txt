@@ -1,0 +1,11 @@
+focus text
+--- tree exit 0
+ΐ [500000, 44.9999] ſ
+🥔 falseΑΣ'
+qſΐqſΐqſΐ 
+
+
+--- vm exit 1
+
+/root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-1947.ptl:7:1-11 R215 None used in an operation; hint: check `is None` before using the value
+

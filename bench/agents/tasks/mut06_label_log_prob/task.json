@@ -1,0 +1,32 @@
+{
+  "id": "mut06_label_log_prob",
+  "category": "ml",
+  "compare": "float",
+  "tags": [
+    "mutation"
+  ],
+  "tol": 0.001,
+  "mutation": {
+    "kind": "log of softmax",
+    "bug": "`log(softmax(z))` underflows to log(0) = -inf for unlikely labels; the fix is `log_softmax(z, axis=1)`",
+    "yukon": "static",
+    "codes": [
+      "W551",
+      "X406"
+    ],
+    "numpy": [
+      "silent",
+      "pass",
+      "silent",
+      "silent",
+      "pass"
+    ],
+    "files": {
+      "mutant": "mutant.ptl",
+      "fixed": "fixed.ptl",
+      "mutant_py": "mutant_np.py",
+      "fixed_py": "fixed_np.py"
+    },
+    "note": "W551 statically; if the warning is ignored the run must abort with X406 at the `log` op. NumPy prints -inf with only a RuntimeWarning on stderr (exit 0)"
+  }
+}

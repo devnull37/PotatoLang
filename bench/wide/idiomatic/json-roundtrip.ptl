@@ -1,0 +1,24 @@
+fn next_seed(s: int) -> int
+    return (s * 3877 + 29573) % 139968
+end
+
+fn work(n: int, seed: int) -> int
+    var parts: list[str] = []
+    var state = seed
+    for i in range(n)
+        state = next_seed(state)
+        parts.append(f"[{i},{state}]")
+    end
+    let text = "[" + ",".join(parts) + "]"
+    let parsed = json.loads(text)
+    let result = json.dumps(parsed)
+    assert json.loads(result) == parsed
+    var checksum = 0
+    for ch in result
+        checksum = (checksum * 31 + ord(ch)) % 1000000007
+    end
+    return checksum
+end
+let n = int(sys.argv[1])
+let seed = int(sys.argv[2])
+print(work(n, seed))

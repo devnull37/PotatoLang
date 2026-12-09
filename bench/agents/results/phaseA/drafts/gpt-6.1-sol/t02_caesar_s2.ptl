@@ -1,0 +1,44 @@
+let shift_text = input().strip()
+var shift = 0
+var i = 0
+var sign = 1
+
+if shift_text.startswith("-")
+    sign = -1
+    i = 1
+elif shift_text.startswith("+")
+    i = 1
+end
+
+while i < len(shift_text)
+    shift = (shift * 10 + int(shift_text[i])) % 26
+    i = i + 1
+end
+
+shift = (shift * sign) % 26
+let n = int(input())
+var line_number = 0
+
+while line_number < n
+    let line = input()
+    let result = []
+    var j = 0
+
+    while j < len(line)
+        let ch = line[j]
+        let code = ord(ch)
+
+        if 65 <= code <= 90
+            result.append(chr(65 + (code - 65 + shift) % 26))
+        elif 97 <= code <= 122
+            result.append(chr(97 + (code - 97 + shift) % 26))
+        else
+            result.append(ch)
+        end
+
+        j = j + 1
+    end
+
+    print("".join(result))
+    line_number = line_number + 1
+end

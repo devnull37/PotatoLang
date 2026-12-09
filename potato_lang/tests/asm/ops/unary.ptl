@@ -1,0 +1,6 @@
+# The minus sign in front of ints and floats.
+let n = 5
+say -n, -(n - 10), --n
+say 9223372036854775807, -9223372036854775807
+say -(-9223372036854775807 - 1 + 1)
+say -0.5 < 0, -0.5 * -2 == 1

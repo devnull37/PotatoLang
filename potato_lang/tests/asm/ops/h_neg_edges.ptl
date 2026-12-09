@@ -1,0 +1,5 @@
+# Hardening: the minus sign in front of numbers, at the limits and on zero.
+let hi = 9223372036854775807
+let lo = -9223372036854775807 - 1
+say -hi, --hi, 1, 0, 0, 1, -hi + hi, -(lo + 1) == hi
+say -2.5 == -2.5, -0.0 == 0.0, 0.0 == 0.0, --hi == hi, -(lo + 1) + lo == -1

@@ -1,0 +1,4 @@
+# A text read from stdin is trimmed, and the error message shows only its first 30 characters.
+let v = ask("Enter input: \n")
+say "got it"
+say v - 1

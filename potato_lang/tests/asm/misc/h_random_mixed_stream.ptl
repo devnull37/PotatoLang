@@ -1,0 +1,7 @@
+# Every kind of random draw, one after another, so the dice must stay in step.
+say potato()
+say random(1, 100), round(random() * 100.0)
+say potato_fact()
+say random(0 - 5, 5), floor(random() * 6.0)
+say spud(), type_of(random())
+say potato(), random(0, 9)

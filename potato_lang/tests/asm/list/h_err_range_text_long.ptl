@@ -1,0 +1,2 @@
+# The text is shown cut to its first 30 characters in the message.
+say range("a long text that goes past the thirty character limit", 3)

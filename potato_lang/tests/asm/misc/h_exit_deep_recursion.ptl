@@ -1,0 +1,10 @@
+# A deep recursion that exits from the bottom: code 9, and the output before it.
+fn down(n)
+    if n == 0
+        say "bottom"
+        exit(9)
+    end
+    down(n - 1)
+end
+down(500)
+say "never"

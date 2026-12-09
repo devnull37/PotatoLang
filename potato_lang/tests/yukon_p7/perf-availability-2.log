@@ -1,0 +1,13 @@
+
+ Performance counter stats for 'true':
+
+             21.54 msec task-clock                       #    0.416 CPUs utilized             
+           2364819      cycles                           #    0.110 GHz                       
+            712678      instructions                     #    0.30  insn per cycle            
+
+       0.051848471 seconds time elapsed
+
+       0.000000000 seconds user
+       0.023213000 seconds sys
+
+

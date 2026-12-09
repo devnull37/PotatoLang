@@ -1,0 +1,68 @@
+# Train a character transition table with embedding + stable cross-entropy.
+# A compact local corpus keeps this example offline and reproducible.
+fn encode_pairs(text: str, alphabet: str) -> tuple[tensor, tensor]
+    var inputs = []
+    var targets = []
+    for i in range(len(text) - 1)
+        let current = alphabet.find(text[i])
+        let following = alphabet.find(text[i + 1])
+        assert current >= 0 and following >= 0
+        inputs.append(current)
+        targets.append(following)
+    end
+    return (tensor(inputs, dtype=i64), tensor(targets, dtype=i64))
+end
+
+fn loss(table: tensor, x: tensor, y: tensor) -> float
+    return cross_entropy(embedding(table, x), y)
+end
+
+random.seed(38)
+let alphabet = " adopstu"
+let text = "potato spud potato potato spud potato spud potato "
+let (x, y) = encode_pairs(text, alphabet)
+let (xt, yt) = encode_pairs("spud potato spud potato potato spud ", alphabet)
+var table = randn(8, 8) * 0.01
+var st = adam_state(table)
+let initial_loss = loss(table, x, y)
+for _step in range(100)
+    let (l, g) = value_and_grad(loss)(table, x, y)
+    assert l >= 0.0
+    (table, st) = adam(table, g, st, lr=0.1)
+end
+let test_loss = loss(table, xt, yt)
+assert test_loss < 0.8
+assert test_loss < initial_loss * 0.5
+var sample = "p"
+var current = alphabet.find("p")
+for _i in range(30)
+    let probabilities = softmax(table[current], axis=0).tolist()
+    let draw = random.random()
+    var total = 0.0
+    var next_id = len(alphabet) - 1
+    for j in range(len(alphabet))
+        total += probabilities[j]
+        if draw < total
+            next_id = j
+            break
+        end
+    end
+    sample += alphabet[next_id]
+    current = next_id
+end
+print(f"char_bigram initial_loss={initial_loss:.6f} test_loss={test_loss:.6f}")
+print(f"sample={sample}")
+
+test "bigram learns held-out character transitions"
+    assert test_loss < 0.8
+    assert len(sample) == 31
+    assert table.shape == (8, 8)
+    assert_close(softmax(table, axis=1).sum(axis=1), ones(8), atol=1e-06)
+end
+
+test "repeated character embedding gradient"
+    let table0 = zeros(8, 8, dtype=f64)
+    let ids = tensor([1, 1, 2], dtype=i64)
+    let labels = tensor([2, 3, 4], dtype=i64)
+    assert_grad_close(lambda q: loss(q, ids, labels), table0)
+end

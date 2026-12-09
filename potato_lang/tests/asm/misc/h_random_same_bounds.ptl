@@ -1,0 +1,4 @@
+# A span of one value always gives that value (and still uses a die roll each time).
+for i in 1..11
+    say random(7, 7), random(0 - 3, 0 - 3), random(0, 0)
+end

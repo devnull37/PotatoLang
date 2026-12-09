@@ -1,0 +1,54 @@
+{
+  "run_id": "3505115626",
+  "started": "2026-10-09T10:15:53+00:00",
+  "model": "kimi-k3",
+  "adapter": "cmd",
+  "langs": [
+    "ptl"
+  ],
+  "arm": "A0",
+  "arm_config": {
+    "description": "Phase A elicitation (E4): 5-line Yukon description, no spec, first draft only (run with --repairs 0).",
+    "include_spec": false,
+    "brief": [
+      "PotatoLang (ptl) 2.0 \"Yukon\" is a new programming language for AI agents.",
+      "Write Python 3: the same expressions, numbers, strings, f-strings, lists, dicts, sets, tuples, comprehensions, lambda and built-in functions, with Python's meanings.",
+      "Close every block with `end`; functions are `fn name(params)` ... `end`; records are `type Point(x: float, y: float)`.",
+      "Declare every name with `let` (cannot change) or `var` (can change) before its first use.",
+      "No classes, no try/except, no imports; `fail(\"msg\")` stops the program with an error."
+    ]
+  },
+  "arms_file": "/root/PotatoLang/bench/agents/arms.json",
+  "tasks": [
+    "t02_caesar",
+    "t05_palindromes",
+    "t08_word_wrap",
+    "t09_unicode_reverse",
+    "t11_eval_expr",
+    "t13_ini_config",
+    "t17_date_diff",
+    "t20_dedupe",
+    "t22_inventory",
+    "t24_rotate",
+    "t33_knapsack",
+    "t34_coin_change",
+    "t35_lcs",
+    "t37_n_queens",
+    "t38_lower_bound",
+    "t39_multi_key_sort",
+    "t40_thousands",
+    "t43_bigint",
+    "t45_csv_group_avg",
+    "t49_kmeans"
+  ],
+  "repairs": 0,
+  "repeat": 3,
+  "shuffle": null,
+  "host": "v2202609427128528845",
+  "platform": "Linux-6.12.107+deb13-amd64-x86_64-with-glibc2.41",
+  "python": "3.13.5",
+  "potato_version": "PotatoLang 2.0.0 \"Yukon\"",
+  "potato_spec_sha256": "627bd3a9e98d8c0e",
+  "potato_spec_chars": 6935,
+  "bench_cmd": "python3 /root/PotatoLang/bench/agents/oc_wrap.py opencode-go/kimi-k3 {prompt_file}"
+}

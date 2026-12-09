@@ -1,0 +1,2 @@
+let img = zeros(2, 3, 4, 5)
+print(rearrange(img, "B C H W -> B (C H W)").shape, img.reshape(6, 20).shape, img[0].shape, img[:, 0:2].shape)

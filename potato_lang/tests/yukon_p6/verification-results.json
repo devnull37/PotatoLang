@@ -1,0 +1,56 @@
+{
+  "release-final.log": {
+    "passed": 382,
+    "ignored": 2,
+    "suites": 35
+  },
+  "release.log": {
+    "passed": 381,
+    "ignored": 2,
+    "suites": 35
+  },
+  "final-targeted.log": {
+    "passed": 77,
+    "ignored": 0,
+    "suites": 5
+  },
+  "jit-release.log": {
+    "passed": 32,
+    "ignored": 0,
+    "suites": 7
+  },
+  "vm-release.log": {
+    "passed": 13,
+    "ignored": 0,
+    "suites": 4
+  },
+  "no-feature.log": {
+    "passed": 27,
+    "ignored": 0,
+    "suites": 4
+  },
+  "parity": {
+    "schema": "ptl.p5-parity/1",
+    "programs": 678,
+    "matched": 678,
+    "differences": []
+  },
+  "fuzz": [
+    {
+      "schema": "ptl.p5-fuzz/1",
+      "programs": 100000,
+      "seed": 20533,
+      "divergences": 0,
+      "native_calls": 83244,
+      "faults": 11751,
+      "speed_compiles": 4,
+      "seconds": 107.026
+    },
+    {
+      "schema": "ptl.p5-fuzz-resources/1",
+      "exit": 0,
+      "wall_s": 107.0294062490575,
+      "peak_rss_kb": 12700
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+# text(x) then number() must give x back exactly, for 200 random floats.
+var bad = 0
+for i in 1..201
+    let x = random() * 1000.0 - 500.0
+    if number(text(x)) != x
+        bad += 1
+    end
+end
+say "mismatches:", bad

@@ -1,0 +1,13 @@
+fn is_even(n: int) -> bool
+    if n == 0
+        return True
+    end
+    return is_odd(n - 1)
+end
+fn is_odd(n: int) -> bool
+    if n == 0
+        return False
+    end
+    return is_even(n - 1)
+end
+print(is_even(10), is_odd(7), is_even(3))

@@ -1,0 +1,13 @@
+# join (also called mash): items shown the way say shows them, between the separator
+say join(["a", "b", "c"], ", ")
+say join(["a", "b", "c"])
+say mash(["x", "y"])
+say join([], "-")
+say join([1, true, nothing, "t"], "|")
+say join([[1, "two"], [], [3]], " ")
+say join(["é", "🥔", "日本"], "·")
+say join(["only"], "--")
+say join(["a", "b"], "")
+say join(split("a b c", " "), "+")
+say join(chars("abc"), "")
+say mash(chars("🥔🥔"))

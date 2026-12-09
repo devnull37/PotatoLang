@@ -1,0 +1,7 @@
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+    Finished `release` profile [optimized] target(s) in 1.38s
+     Running `ptl_tensor/target/release/examples/mnist_mlp`
+real MNIST: train 60000, test 10000; 784-128-10 ReLU; seed=42; Adam lr=0.001; batch=64; epochs=3; kernels=avx2+fma threads=8
+epoch 1: mean loss 0.299790; test accuracy 0.9535 (95.35%); training_ms=5744.949; elapsed_ms=5899.004
+epoch 2: mean loss 0.138442; test accuracy 0.9676 (96.76%); training_ms=11670.913; elapsed_ms=17713.713
+epoch 3: mean loss 0.095160; test accuracy 0.9703 (97.03%); training_ms=10521.794; elapsed_ms=28307.976

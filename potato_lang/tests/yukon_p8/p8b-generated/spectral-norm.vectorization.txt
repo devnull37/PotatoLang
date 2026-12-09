@@ -1,0 +1,317 @@
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:24:40: missed: statement clobbers memory: longjmp (_1, 1);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:24:40: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:76:81: missed: statement clobbers memory: fault (c_9(D));
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:78:46: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:78:46: note: ***** The result for vector mode V32QI would be the same
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:78:46: note: ***** Re-trying analysis with vector mode V16QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:78:46: note: ***** Analysis failed with vector mode V16QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:78:46: note: ***** Re-trying analysis with vector mode V8QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:78:46: note: ***** Analysis failed with vector mode V8QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:78:46: note: ***** Re-trying analysis with vector mode V4QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:78:46: note: ***** Analysis failed with vector mode V4QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:134:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:134:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:137:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:137:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:88:14: note: vectorized 0 loops in function.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:71: missed: statement clobbers memory: p_71 = ptl_aot_list_new (_70, 0, _4);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _74 = ptl_aot_failed (_73);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:131:182: missed: statement clobbers memory: __builtin_memset (_43, 0, _47);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:140:135: missed: statement clobbers memory: _18 = fn0 (c_2(D), _105, counter15_5, counter10_78);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:55:111: missed: statement clobbers memory: p_82 = ptl_aot_unique (_81, l2_44, 0);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _85 = ptl_aot_failed (_84);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_104);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:88:75: missed: statement clobbers memory: fault (c_2(D));
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** The result for vector mode V32QI would be the same
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Re-trying analysis with vector mode V16QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Analysis failed with vector mode V16QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Re-trying analysis with vector mode V8QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Analysis failed with vector mode V8QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Re-trying analysis with vector mode V4QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Analysis failed with vector mode V4QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:134:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:134:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:137:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:137:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:88:14: note: vectorized 0 loops in function.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:71: missed: statement clobbers memory: p_71 = ptl_aot_list_new (_70, 0, _4);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _74 = ptl_aot_failed (_73);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:131:182: missed: statement clobbers memory: __builtin_memset (_29, 0, _47);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:145:137: missed: statement clobbers memory: _33 = fn0 (c_2(D), _105, counter10_78, counter15_5);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:55:111: missed: statement clobbers memory: p_82 = ptl_aot_unique (_81, l2_30, 0);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _85 = ptl_aot_failed (_84);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_104);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:88:75: missed: statement clobbers memory: fault (c_2(D));
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** The result for vector mode V32QI would be the same
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Re-trying analysis with vector mode V16QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Analysis failed with vector mode V16QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Re-trying analysis with vector mode V8QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Analysis failed with vector mode V8QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Re-trying analysis with vector mode V4QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ***** Analysis failed with vector mode V4QI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:134:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:134:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:110: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:110: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:134:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:134:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:137:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:137:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:230:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:230:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:230:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:230:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:208:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:208:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:204:122: optimized: loop vectorized using 32 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:230:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:230:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:208:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:208:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:204:122: optimized: loop vectorized using 32 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:260:12: note: vectorized 2 loops in function.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:260:12: missed: splitting region at control altering definition _31 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:264:80: missed: statement clobbers memory: _31 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:264:80: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:264:80: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:264:80: missed: splitting region at control altering definition _44 = fn0 (&context, _6, _5, _3);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:71: missed: statement clobbers memory: p_350 = ptl_aot_list_new (_349, 0, 300);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _353 = ptl_aot_failed (_352);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:71: missed: statement clobbers memory: p_357 = ptl_aot_list_new (_356, 0, 300);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _360 = ptl_aot_failed (_359);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:206:155: missed: statement clobbers memory: __builtin_memset (_322, 0, 2400);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:210:70: missed: statement clobbers memory: _273 = fn1.constprop (&context, _370, l1_358);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:212:71: missed: statement clobbers memory: _274 = fn1.constprop (&context, _370, _273);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_273);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (l2_341);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:219:71: missed: statement clobbers memory: _280 = fn1.constprop (&context, _370, _274);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:221:71: missed: statement clobbers memory: _281 = fn1.constprop (&context, _370, _280);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_280);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (l1_358);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_541);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_542);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:22: missed: statement clobbers memory: v4_242 = ptl_aot_string ("", 0);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:84: missed: statement clobbers memory: v7_243 = ptl_aot_string (".9f", 3);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:164: missed: statement clobbers memory: _247 = ptl_aot_host (_246, 0, &D.6173);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _368 = ptl_aot_failed (_367);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:67:41: missed: statement clobbers memory: ptl_aot_handle_drop (v7_243);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:349: missed: statement clobbers memory: _251 = ptl_aot_host (_250, 1, &D.6174);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _372 = ptl_aot_failed (_371);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:67:41: missed: statement clobbers memory: ptl_aot_handle_drop (v4_242);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:67:41: missed: statement clobbers memory: ptl_aot_handle_drop (_248);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:66:37: missed: statement clobbers memory: ptl_aot_handle_retain (_252);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:255:59: missed: statement clobbers memory: ptl_aot_host (_253, 2, &D.6172);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _376 = ptl_aot_failed (_375);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:67:41: missed: statement clobbers memory: ptl_aot_handle_drop (_252);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:67:41: missed: statement clobbers memory: ptl_aot_handle_drop (_252);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:48:67: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:54:100: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:54:100: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:157:70: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:240:57: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:71: missed: statement clobbers memory: p_223 = ptl_aot_list_new (_222, 0, _17);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _226 = ptl_aot_failed (_225);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:71: missed: statement clobbers memory: p_230 = ptl_aot_list_new (_229, 0, _17);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _233 = ptl_aot_failed (_232);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:206:155: missed: statement clobbers memory: __builtin_memset (_169, 0, _446);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:210:70: missed: statement clobbers memory: _146 = fn1.constprop (&context, _539, l1_294);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:212:71: missed: statement clobbers memory: _147 = fn1.constprop (&context, _539, _146);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_146);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (l2_483);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:219:71: missed: statement clobbers memory: _153 = fn1.constprop (&context, _539, _147);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:221:71: missed: statement clobbers memory: _154 = fn1.constprop (&context, _539, _153);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_153);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (l1_294);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:54:100: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:54:100: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_553);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_554);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:48:67: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:53:108: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:53:108: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:157:70: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:71: missed: statement clobbers memory: p_110 = ptl_aot_list_new (_109, 0, _54);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _113 = ptl_aot_failed (_112);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:131:182: missed: statement clobbers memory: __builtin_memset (_396, 0, _402);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:140:135: missed: statement clobbers memory: _68 = fn0 (&context, _573, counter15_325, counter10_326);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:55:111: missed: statement clobbers memory: p_121 = ptl_aot_unique (_120, l2_306, 0);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _124 = ptl_aot_failed (_123);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:145:137: missed: statement clobbers memory: _522 = fn0 (&context, _528, counter10_532, counter15_527);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:55:111: missed: statement clobbers memory: p_307 = ptl_aot_unique (_317, l2_531, 0);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:61: missed: statement clobbers memory: _295 = ptl_aot_failed (_302);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_330);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:67: missed: statement clobbers memory: ptl_aot_list_drop (_15);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:53:108: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:47:126: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:88:75: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:266:12: missed: statement clobbers memory: _44 = fn0 (&context, _6, _5, _3);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: ***** Analysis succeeded with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: SLPing BB part
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: node 0x41796008 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: op template: *p_350.rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	stmt 0 *p_350.rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	stmt 1 *p_350.len = 300;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	children 0x41796088
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: node (constant) 0x41796088 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	{ 1, 300 }
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: Cost model analysis for part in loop 0:
+  Vector cost: 28
+  Scalar cost: 32
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: node 0x41796188 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: op template: *p_357.rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	stmt 0 *p_357.rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	stmt 1 *p_357.len = 300;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	children 0x41796208
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: node (constant) 0x41796208 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	{ 1, 300 }
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: Cost model analysis for part in loop 0:
+  Vector cost: 28
+  Scalar cost: 32
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: node 0x41796308 (max_nunits=2, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: op template: D.6173[0] = _244;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: 	stmt 0 D.6173[0] = _244;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: 	stmt 1 D.6173[1] = v7.28_245;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: 	children 0x41796408
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: node (external) 0x41796408 (max_nunits=1, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: 	{ _244, v7.28_245 }
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: Cost model analysis for part in loop 0:
+  Vector cost: 32
+  Scalar cost: 32
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: node 0x41796488 (max_nunits=2, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: op template: D.6174[0] = v4.31_249;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: 	stmt 0 D.6174[0] = v4.31_249;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: 	stmt 1 D.6174[1] = _247;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: 	children 0x41796588
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: node (external) 0x41796588 (max_nunits=1, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: 	{ v4.31_249, _247 }
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: Cost model analysis for part in loop 0:
+  Vector cost: 32
+  Scalar cost: 32
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: Basic block will be vectorized using SLP
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: optimized: basic block part vectorized using 16 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: node 0x41796008 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: op template: *p_350.rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	stmt 0 *p_350.rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	stmt 1 *p_350.len = 300;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	children 0x41796088
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: node (constant) 0x41796088 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	{ 1, 300 }
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ------>vectorizing SLP node starting from: *p_350.rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: vect_is_simple_use: operand 300, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: create vector_type-pointer variable to type: vector(2) long int  vectorizing a pointer ref: *p_350.rc
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: created vectp.142_538
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: add new stmt: MEM <vector(2) long int> [(long int *)vectp.142_538] = { 1, 300 };
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: optimized: basic block part vectorized using 16 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: node 0x41796188 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: op template: *p_357.rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	stmt 0 *p_357.rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	stmt 1 *p_357.len = 300;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	children 0x41796208
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: node (constant) 0x41796208 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: 	{ 1, 300 }
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: ------>vectorizing SLP node starting from: *p_357.rc = 1;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: vect_is_simple_use: operand 300, type of def: constant
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: create vector_type-pointer variable to type: vector(2) long int  vectorizing a pointer ref: *p_357.rc
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: created vectp.144_131
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: add new stmt: MEM <vector(2) long int> [(long int *)vectp.144_131] = { 1, 300 };
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:56:115: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: optimized: basic block part vectorized using 16 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: node 0x41796308 (max_nunits=2, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: op template: D.6173[0] = _244;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: 	stmt 0 D.6173[0] = _244;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: 	stmt 1 D.6173[1] = v7.28_245;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: 	children 0x41796408
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: node (external) 0x41796408 (max_nunits=1, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: 	{ _244, v7.28_245 }
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: ------>vectorizing SLP node starting from: D.6173[0] = _244;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: vect_is_simple_use: operand (long unsigned int) v7_243, type of def: internal
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: create vector_type-pointer variable to type: vector(2) long unsigned int  vectorizing a pointer ref: D.6173[0]
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: created &D.6173[0]
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: add new stmt: MEM <vector(2) long unsigned int> [(long unsigned int *)&D.6173] = _575;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:197: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: optimized: basic block part vectorized using 16 byte vectors
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: node 0x41796488 (max_nunits=2, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: op template: D.6174[0] = v4.31_249;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: 	stmt 0 D.6174[0] = v4.31_249;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: 	stmt 1 D.6174[1] = _247;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: 	children 0x41796588
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: node (external) 0x41796588 (max_nunits=1, refcnt=1) vector(2) long unsigned int
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: 	{ v4.31_249, _247 }
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: ------>vectorizing SLP node starting from: D.6174[0] = v4.31_249;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: vect_is_simple_use: operand ptl_aot_host (_246, 0, &D.6173), type of def: internal
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: create vector_type-pointer variable to type: vector(2) long unsigned int  vectorizing a pointer ref: D.6174[0]
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: created &D.6174[0]
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: add new stmt: MEM <vector(2) long unsigned int> [(long unsigned int *)&D.6174] = _257;
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: ***** The result for vector mode V32QI would be the same
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: missed: splitting region at dominance boundary bb278
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:260:12: missed: statement clobbers memory: .ABNORMAL_DISPATCHER (0);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:253:382: missed: splitting region at dominance boundary bb163
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:260:12: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:260:12: missed: splitting region at dominance boundary bb165
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:260:12: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:260:12: missed: splitting region at dominance boundary bb167
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:54: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:54: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:54: missed: splitting region at dominance boundary bb67
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:275:10: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:275:10: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:275:10: missed: splitting region at dominance boundary bb69
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:275:10: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:275:10: missed: splitting region at dominance boundary bb10
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:54: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:54: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:70:54: missed: splitting region at dominance boundary bb515
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:267:10: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:267:10: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:267:10: missed: splitting region at dominance boundary bb3
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:267:10: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:267:10: missed: splitting region at dominance boundary bb281
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:260:121: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:260:12: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:281:23: missed: statement clobbers memory: _3 = ptl_aot_run ("fn a(i: int, j: int) -> float\n    let n = i + j\n    return 1.0 / (n * (n + 1) // 2 + i + 1)\nend\nfn multiply(u: list[float], transpose: bool) -> list[float]\n    var v = [0.0] * len(u)\n    for i in range(len(u))\n        var s = 0.0\n        for j in range(len(u))\n            if transpose\n                s += a(j, i) * u[j]\n            else\n                s += a(i, j) * u[j]\n            end\n        end\n        v[i] = s\n    end\n    return v\nend\nfn work(n: int) -> float\n    var u = [1.0] * n\n    var v = [0.0] * n\n    for k in range(10)\n        v = multiply(multiply(u, False), True)\n        u = multiply(multiply(v, False), True)\n    end\n    var uv = 0.0\n    var vv = 0.0\n    for i in range(n)\n        uv += u[i] * v[i]\n        vv += v[i] * v[i]\n    end\n    return math.sqrt(uv / vv)\nend\nprint(f\"{work(300):.9f}\")\n", 815, "/root/PotatoLang/bench/native/spectral-norm.ptl", dispatch, "\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x06\x00\x00\x00format\x03\x00\x00\x00\x01\x00\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x06\x00\x00\x00\x00\b\x00\x00\x00binary.+\x02\x00\x00\x00\x06\x00\x00\x00\x00\x06\x00\x00\x00\x00\x01\x06\x00\x00\x00\x00\x05\x00\x00\x00print\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00", 103, 3);
+potato_lang/tests/yukon_p8/p8b-generated/spectral-norm.c:281:23: note: ***** Analysis failed with vector mode VOID

@@ -1,0 +1,5 @@
+# Whole numbers from text: the i64 limits, signs, and leading zeros.
+say number("9223372036854775807"), number("-9223372036854775808"), number("+7"), number("-0")
+say number("0000000000000000000000000000042"), number("  -12  "), int("-9223372036854775808")
+say int("+9223372036854775807"), number("-00000000000000000000000001"), int("12.9"), int("-12.9")
+say float("7"), float("-0"), number("1000000000000000000")

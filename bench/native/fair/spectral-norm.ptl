@@ -1,0 +1,35 @@
+fn a(i: int, j: int) -> float
+    let n = i + j
+    return 1.0 / (n * (n + 1) // 2 + i + 1)
+end
+fn multiply(u: list[float], transpose: bool) -> list[float]
+    var v = [0.0] * len(u)
+    for i in range(len(u))
+        var s = 0.0
+        for j in range(len(u))
+            if transpose
+                s += a(j, i) * u[j]
+            else
+                s += a(i, j) * u[j]
+            end
+        end
+        v[i] = s
+    end
+    return v
+end
+fn work(n: int) -> float
+    var u = [1.0] * n
+    var v = [0.0] * n
+    for k in range(10)
+        v = multiply(multiply(u, False), True)
+        u = multiply(multiply(v, False), True)
+    end
+    var uv = 0.0
+    var vv = 0.0
+    for i in range(n)
+        uv += u[i] * v[i]
+        vv += v[i] * v[i]
+    end
+    return math.sqrt(uv / vv)
+end
+print(f"{work(int(input())):.9f}")

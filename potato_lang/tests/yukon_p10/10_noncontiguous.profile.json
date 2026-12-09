@@ -1,0 +1,110 @@
+{
+  "schema": "ptl.profile/2",
+  "ms": 4840,
+  "tier": "vm",
+  "hot": [
+    {
+      "sym": "fn reshape_view",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:3:16-17",
+      "self_pct": 99.99824093115667,
+      "total_pct": 99.99824093115667,
+      "calls": 1
+    },
+    {
+      "sym": "<module>",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:11:7-8",
+      "self_pct": 0.0017590688433288893,
+      "total_pct": 100,
+      "calls": 1
+    }
+  ],
+  "hot_lines": [
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:6:20-21",
+      "src": "        let flat = reshape(view, (1048576,))",
+      "pct": 94.94890118840377
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:7:9-10",
+      "src": "        total += float(flat[0])",
+      "pct": 3.4735127603579885
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:5:14-15",
+      "src": "    for i in range(1200)",
+      "pct": 1.3237809319774405
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:3:16-17",
+      "src": "    let view = transpose(x)",
+      "pct": 0.252046050417479
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:11:7-8",
+      "src": "print(reshape_view())",
+      "pct": 0.0010641721912410477
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:1:1-2",
+      "src": "fn reshape_view()",
+      "pct": 0.0006948966520878417
+    }
+  ],
+  "alloc": {
+    "bytes": 5095955885,
+    "top": [
+      {
+        "sym": "fn reshape_view",
+        "bytes": 5095948634
+      },
+      {
+        "sym": "<startup>",
+        "bytes": 4229
+      },
+      {
+        "sym": "<module>",
+        "bytes": 3022
+      }
+    ]
+  },
+  "kernels": [
+    {
+      "op": "tensor copy",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:6:20-21",
+      "ms": 2498.821749,
+      "gflops": 0
+    },
+    {
+      "op": "tensor copy",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:3:16-17",
+      "ms": 2.552421,
+      "gflops": 0
+    }
+  ],
+  "notes": [
+    {
+      "code": "P805",
+      "sev": "info",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:6:20-21",
+      "sym": "fn reshape_view",
+      "msg": "non-contiguous view copied 1200 times (5033164800 bytes) during materialization/reshape",
+      "hint": "fix: make the invariant view contiguous once outside the loop, then reshape the contiguous value",
+      "src": "        let flat = reshape(view, (1048576,))",
+      "fixes": [
+        {
+          "id": "P805.repair",
+          "app": "maybe",
+          "title": "materialize the invariant transposed view once before the loop",
+          "edits": [
+            {
+              "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/10_noncontiguous.ptl:3:5-28",
+              "new": "let view = (transpose(x)).copy()"
+            }
+          ]
+        }
+      ],
+      "snippet": "6 |         let flat = reshape(view, (1048576,))\n  |                    ^",
+      "docs": "potato explain P805"
+    }
+  ]
+}

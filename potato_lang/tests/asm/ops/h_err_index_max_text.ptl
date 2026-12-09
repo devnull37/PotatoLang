@@ -1,0 +1,2 @@
+# Hardening error case: read at MAX in text. One problem, and it must print the same message and hint.
+say "abc"[9223372036854775807]

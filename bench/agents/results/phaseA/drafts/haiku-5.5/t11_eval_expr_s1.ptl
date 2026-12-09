@@ -1,0 +1,103 @@
+fn tokenize(s)
+    var toks = []
+    var num = ""
+    for c in s
+        if c.isdigit()
+            num = num + c
+        else
+            if num != ""
+                toks.append(num)
+                num = ""
+            end
+            if c != " "
+                toks.append(c)
+            end
+        end
+    end
+    if num != ""
+        toks.append(num)
+    end
+    return toks
+end
+
+fn tdiv(a, b)
+    let q = abs(a) // abs(b)
+    if (a < 0) != (b < 0)
+        return -q
+    end
+    return q
+end
+
+fn parse_factor(toks, p)
+    if toks[p] == "-"
+        let r = parse_factor(toks, p + 1)
+        if r[0] is None
+            return (None, r[1])
+        end
+        return (-r[0], r[1])
+    end
+    if toks[p] == "("
+        let r = parse_expr(toks, p + 1)
+        return (r[0], r[1] + 1)
+    end
+    return (int(toks[p]), p + 1)
+end
+
+fn parse_term(toks, p0)
+    var pos = p0
+    let first = parse_factor(toks, pos)
+    var v = first[0]
+    pos = first[1]
+    while pos < len(toks) and (toks[pos] == "*" or toks[pos] == "/")
+        let op = toks[pos]
+        let r = parse_factor(toks, pos + 1)
+        pos = r[1]
+        if v is not None and r[0] is not None
+            if op == "*"
+                v = v * r[0]
+            else
+                if r[0] == 0
+                    v = None
+                else
+                    v = tdiv(v, r[0])
+                end
+            end
+        else
+            v = None
+        end
+    end
+    return (v, pos)
+end
+
+fn parse_expr(toks, p0)
+    var pos = p0
+    let first = parse_term(toks, pos)
+    var v = first[0]
+    pos = first[1]
+    while pos < len(toks) and (toks[pos] == "+" or toks[pos] == "-")
+        let op = toks[pos]
+        let r = parse_term(toks, pos + 1)
+        pos = r[1]
+        if v is not None and r[0] is not None
+            if op == "+"
+                v = v + r[0]
+            else
+                v = v - r[0]
+            end
+        else
+            v = None
+        end
+    end
+    return (v, pos)
+end
+
+let n = int(input())
+for _ in range(n)
+    let toks = tokenize(input())
+    let r = parse_expr(toks, 0)
+    if r[0] is None
+        print("DIV0")
+    else
+        print(r[0])
+    end
+end

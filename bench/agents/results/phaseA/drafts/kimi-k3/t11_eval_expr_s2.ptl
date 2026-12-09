@@ -1,0 +1,95 @@
+fn tokenize(s)
+    let toks = []
+    var i = 0
+    while i < len(s)
+        let c = s[i]
+        if c == " "
+            i = i + 1
+        elif c in "+-*/()"
+            toks.append(c)
+            i = i + 1
+        else
+            var j = i
+            while j < len(s) and s[j].isdigit()
+                j = j + 1
+            end
+            toks.append(int(s[i:j]))
+            i = j
+        end
+    end
+    return toks
+end
+
+fn parse_factor(t, p, st)
+    if t[p] == "-"
+        let r = parse_factor(t, p + 1, st)
+        return (-r[0], r[1])
+    end
+    if t[p] == "("
+        let r = parse_expr(t, p + 1, st)
+        return (r[0], r[1] + 1)
+    end
+    return (t[p], p + 1)
+end
+
+fn parse_term(t, p, st)
+    var r = parse_factor(t, p, st)
+    var v = r[0]
+    var p2 = r[1]
+    while p2 < len(t) and (t[p2] == "*" or t[p2] == "/")
+        let op = t[p2]
+        r = parse_factor(t, p2 + 1, st)
+        if op == "*"
+            v = v * r[0]
+        else
+            if r[0] == 0
+                st[0] = true
+                v = 0
+            else
+                var q = abs(v) // abs(r[0])
+                if (v < 0) != (r[0] < 0)
+                    q = -q
+                end
+                v = q
+            end
+        end
+        p2 = r[1]
+    end
+    return (v, p2)
+end
+
+fn parse_expr(t, p, st)
+    var r = parse_term(t, p, st)
+    var v = r[0]
+    var p2 = r[1]
+    while p2 < len(t) and (t[p2] == "+" or t[p2] == "-")
+        let op = t[p2]
+        r = parse_term(t, p2 + 1, st)
+        if op == "+"
+            v = v + r[0]
+        else
+            v = v - r[0]
+        end
+        p2 = r[1]
+    end
+    return (v, p2)
+end
+
+fn main()
+    let n = int(input())
+    var i = 0
+    while i < n
+        let line = input()
+        let toks = tokenize(line)
+        let st = [false]
+        let r = parse_expr(toks, 0, st)
+        if st[0]
+            print("DIV0")
+        else
+            print(r[0])
+        end
+        i = i + 1
+    end
+end
+
+main()

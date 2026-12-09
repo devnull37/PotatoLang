@@ -1,0 +1,24 @@
+# Hardening: the compound statements ("+=", "-=", "*=", "/=") on every kind of target.
+var x = 10
+x += 5
+x -= 3
+x *= 2
+x /= 4
+say x
+var s = "ab"
+s *= 3
+s += "!"
+say s, s == "ababab!"
+var xs = [1]
+xs += 2
+xs += [3]
+say xs == [1, 2, [3]], xs[-1] == [3]
+var f = 1.5
+f *= 2
+f -= 0.5
+say f == 2.5, f > 2
+let grid = [[1, 2], [3]]
+grid[0][1] += 40
+grid[-1][0] *= 7
+grid[1] += "t"
+say grid[0][1] == 42, grid[1][0] == 21, grid[1][1] == "t"

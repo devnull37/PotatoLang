@@ -1,0 +1,4 @@
+# Plain random() floats (seed 42): the printed float digits must match the interpreter.
+for i in 1..13
+    say random()
+end

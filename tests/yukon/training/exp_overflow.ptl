@@ -1,0 +1,2 @@
+let x = tensor([1000.0])
+print(exp(x))

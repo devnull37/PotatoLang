@@ -1,0 +1,7 @@
+fn reduce()
+    let xs = [3] * 2000000
+    var total = 0
+    total += sum(xs)
+    return total
+end
+print(reduce())

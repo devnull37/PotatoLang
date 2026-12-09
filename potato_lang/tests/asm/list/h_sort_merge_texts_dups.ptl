@@ -1,0 +1,9 @@
+# Forty texts with many repeats, unicode, and the empty text, sorted by the merge sort.
+let pool = ["pear", "Apple", "fig", "apple", "ünder", "", "zz", "日本", "fig2"]
+var xs = []
+for i in 1..41
+    xs += pool[i * 4 % 9]
+end
+let sorted = sort(xs)
+say sorted
+say len(sorted), sorted[0], sorted[-1]

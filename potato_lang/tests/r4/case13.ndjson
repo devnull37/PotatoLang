@@ -1,0 +1,3 @@
+{"schema":"ptl.test/2","type":"start","files":1,"tests":1}
+{"type":"fail","test":"tuple","file":"case13.ptl","ms":0,"failure":{"code":"R209","sev":"error","at":"case13.ptl:2:5-28","sym":"test \"tuple\"","msg":"assertion failed","src":"    assert (1, 2) == (1, 3)","left":"(1, 2)","right":"(1, 3)","fixes":[],"output":""}}
+{"type":"summary","ok":false,"passed":0,"failed":1,"skipped":0,"ms":0,"rerun":"potato test 'case13.ptl' --only 'case13.ptl' 'tuple' --seed 0 --json"}

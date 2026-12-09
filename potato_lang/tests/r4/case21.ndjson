@@ -1,0 +1,3 @@
+{"schema":"ptl.test/2","type":"start","files":1,"tests":1}
+{"type":"fail","test":"deep","file":"case21.ptl","ms":0,"failure":{"code":"R209","sev":"error","at":"case21.ptl:2:5-26","sym":"test \"deep\"","msg":"assertion failed","src":"    assert [[1]] == [[2]]","left":"[[1]]","right":"[[2]]","fixes":[],"output":""}}
+{"type":"summary","ok":false,"passed":0,"failed":1,"skipped":0,"ms":0,"rerun":"potato test 'case21.ptl' --only 'case21.ptl' 'deep' --seed 0 --json"}

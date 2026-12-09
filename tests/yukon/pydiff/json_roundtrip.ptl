@@ -1,0 +1,5 @@
+let data = {"items": [{"id": 1, "qty": 2}, {"id": 2, "qty": 0}], "total": 2}
+let text = json.dumps(data)
+let back = json.loads(text)
+print(text)
+print(back == data, back["items"][1]["id"])

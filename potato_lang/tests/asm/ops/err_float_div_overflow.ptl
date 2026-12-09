@@ -1,0 +1,6 @@
+# Float divide: halving a value by 0.5 doubles it, until it overflows.
+var k = 1.0
+repeat 1100
+    k = k / 0.5
+end
+say k == k

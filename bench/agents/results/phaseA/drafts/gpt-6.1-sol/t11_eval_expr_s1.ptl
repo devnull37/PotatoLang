@@ -1,0 +1,99 @@
+fn apply_op(values, operators)
+    let op = operators.pop()
+    if op == "~"
+        let value = values.pop()
+        values.append(-value)
+        return False
+    end
+
+    let right = values.pop()
+    let left = values.pop()
+    var result = 0
+    var div0 = False
+
+    if op == "+"
+        result = left + right
+    elif op == "-"
+        result = left - right
+    elif op == "*"
+        result = left * right
+    else
+        if right == 0
+            div0 = True
+        else
+            result = abs(left) // abs(right)
+            if (left < 0) != (right < 0)
+                result = -result
+            end
+        end
+    end
+
+    values.append(result)
+    return div0
+end
+
+fn evaluate(expression)
+    let values = []
+    let operators = []
+    let precedence = {"+": 1, "-": 1, "*": 2, "/": 2, "~": 3}
+    var position = 0
+    var expecting_value = True
+    var div0 = False
+
+    while position < len(expression)
+        let character = expression[position]
+
+        if character.isspace()
+            position += 1
+        elif character.isdigit()
+            var number = 0
+            while position < len(expression) and expression[position].isdigit()
+                number = number * 10 + int(expression[position])
+                position += 1
+            end
+            values.append(number)
+            expecting_value = False
+        elif character == "("
+            operators.append(character)
+            position += 1
+            expecting_value = True
+        elif character == ")"
+            while operators[-1] != "("
+                let failed = apply_op(values, operators)
+                div0 = div0 or failed
+            end
+            operators.pop()
+            position += 1
+            expecting_value = False
+        elif character == "-" and expecting_value
+            operators.append("~")
+            position += 1
+        else
+            while len(operators) > 0 and operators[-1] != "(" and precedence[operators[-1]] >= precedence[character]
+                let failed = apply_op(values, operators)
+                div0 = div0 or failed
+            end
+            operators.append(character)
+            position += 1
+            expecting_value = True
+        end
+    end
+
+    while len(operators) > 0
+        let failed = apply_op(values, operators)
+        div0 = div0 or failed
+    end
+
+    if div0
+        return "DIV0"
+    end
+    return str(values[0])
+end
+
+let count = int(input())
+var index = 0
+while index < count
+    let expression = input()
+    print(evaluate(expression))
+    index += 1
+end

@@ -1,0 +1,4 @@
+'plain' "it's" 'say "hi"' 'both \' and "'
+'tab\there' 'new\nline' 'back\\slash'
+['a', "b'c", 'd"e']
+x 5 2.5 None True

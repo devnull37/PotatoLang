@@ -1,0 +1,36 @@
+# Fit y = 2.5*x - 0.75 with functional SGD; evaluate on unseen x values.
+type Line(w: tensor[f64, (1, 1)], b: tensor[f64, (1)])
+
+fn predict(p: Line, x: tensor[f64, (B, 1)]) -> tensor[f64, (B, 1)]
+    return x @ p.w + p.b.reshape((1, 1))
+end
+
+fn loss(p: Line, x: tensor, y: tensor) -> float
+    return mse(predict(p, x), y)
+end
+
+random.seed(8)
+let x = linspace(-1.0, 1.0, 32, dtype=f64).reshape((32, 1))
+let y = x * 2.5 - 0.75
+let xt = linspace(-0.95, 0.95, 17, dtype=f64).reshape((17, 1))
+let yt = xt * 2.5 - 0.75
+var p = Line(zeros(1, 1, dtype=f64), zeros(1, dtype=f64))
+let initial_loss = loss(p, x, y)
+for _step in range(100)
+    let g = grad(loss)(p, x, y)
+    p = sgd(p, g, lr=0.15)
+end
+let test_loss = loss(p, xt, yt)
+assert test_loss < 1e-08
+print(f"linear_regression initial_loss={initial_loss:.6f} test_loss={test_loss:.12f}")
+
+test "linear regression learns slope and intercept"
+    assert_close(p.w[0, 0], 2.5, atol=0.0001)
+    assert_close(p.b[0], -0.75, atol=0.0001)
+    assert test_loss < initial_loss * 1e-06
+end
+
+test "linear regression gradient"
+    let p0 = Line(tensor([[0.3]], dtype=f64), tensor([-0.2], dtype=f64))
+    assert_grad_close(lambda q: loss(q, x, y), p0)
+end

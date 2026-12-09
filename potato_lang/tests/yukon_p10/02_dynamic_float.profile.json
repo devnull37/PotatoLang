@@ -1,0 +1,87 @@
+{
+  "schema": "ptl.profile/2",
+  "ms": 993,
+  "tier": "jit",
+  "hot": [
+    {
+      "sym": "fn accumulate",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/02_dynamic_float.ptl:1:1-2",
+      "self_pct": 99.97429813321757,
+      "total_pct": 99.97429813321757,
+      "calls": 1
+    },
+    {
+      "sym": "<module>",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/02_dynamic_float.ptl:8:7-8",
+      "self_pct": 0.025701866782429146,
+      "total_pct": 100,
+      "calls": 1
+    }
+  ],
+  "hot_lines": [
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/02_dynamic_float.ptl:4:9-10",
+      "src": "        total += x",
+      "pct": 58.96210591509802
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/02_dynamic_float.ptl:3:5-6",
+      "src": "    for i in range(n)",
+      "pct": 41.01046966761337
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/02_dynamic_float.ptl:1:1-2",
+      "src": "fn accumulate(x: Any, n: int)",
+      "pct": 0.021595144518560084
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/02_dynamic_float.ptl:8:7-8",
+      "src": "print(accumulate(0.25, 2000000))",
+      "pct": 0.005829272770047924
+    }
+  ],
+  "alloc": {
+    "bytes": 7175,
+    "top": [
+      {
+        "sym": "<startup>",
+        "bytes": 4931
+      },
+      {
+        "sym": "<module>",
+        "bytes": 1856
+      },
+      {
+        "sym": "fn accumulate",
+        "bytes": 388
+      }
+    ]
+  },
+  "kernels": [],
+  "notes": [
+    {
+      "code": "P800",
+      "sev": "info",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/02_dynamic_float.ptl:1:15-16",
+      "sym": "fn accumulate",
+      "msg": "hot function has untyped values: `x` is Any from an explicit dynamic annotation; tagged values block native speed",
+      "hint": "fix: annotate the numeric parameter/local, normalize call-site types, and run with --tier jit",
+      "src": "fn accumulate(x: Any, n: int)",
+      "fixes": [
+        {
+          "id": "P800.repair",
+          "app": "maybe",
+          "title": "annotate the observed parameter type to enable unboxed native execution",
+          "edits": [
+            {
+              "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/02_dynamic_float.ptl:1:1-30",
+              "new": "fn accumulate(x: float, n: int)"
+            }
+          ]
+        }
+      ],
+      "snippet": "1 | fn accumulate(x: Any, n: int)\n  |               ^",
+      "docs": "potato explain P800"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+{"schema":"ptl.test/2","type":"start","files":1,"tests":2}
+{"type":"pass","test":"empty","file":"src/main.ptl","ms":0}
+{"type":"fail","test":"sums","file":"src/main.ptl","ms":1,"failure":{"code":"R209","sev":"error","at":"src/main.ptl:2:12-28","sym":"test \"sums\"","msg":"assert failed: sum([1, 2]) == 4","src":"    assert sum([1, 2]) == 4","left":"3","right":"4","fixes":[],"output":""}}
+{"type":"summary","ok":false,"passed":1,"failed":1,"skipped":0,"ms":2,"rerun":"potato test src/main.ptl --filter \"sums\" --json"}

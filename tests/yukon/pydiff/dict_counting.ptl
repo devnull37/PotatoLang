@@ -1,0 +1,8 @@
+let text = "abracadabra"
+var freq = {}
+for ch in text
+    freq[ch] = freq.get(ch, 0) + 1
+end
+print(freq)
+print(sorted(freq.items(), key=lambda kv: (-kv[1], kv[0])))
+print(max(freq, key=lambda k: freq[k]))

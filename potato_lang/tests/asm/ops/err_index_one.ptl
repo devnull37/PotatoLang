@@ -1,0 +1,2 @@
+let xs = [5]
+say xs[1]

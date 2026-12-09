@@ -1,0 +1,5 @@
+print("a", "b", "c", sep="-")
+print("no newline", end="")
+print(" then newline")
+print()
+print(1, 2.0, "x", None, [1, "a"], (1,), {"k": True})

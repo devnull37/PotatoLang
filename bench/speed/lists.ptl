@@ -1,0 +1,26 @@
+# Lists: grow a list, index it, sum it, sort it, search it.
+var xs = []
+for i in 0..300000
+    xs += (i * 7919) % 100003
+end
+var total = 0
+for i in 0..len(xs)
+    total += xs[i]
+end
+var big = 0
+for x in xs
+    if x > 50000
+        big += 1
+    end
+end
+let sorted = sort(xs)
+var swaps = 0
+var k = 0
+while k < 1000
+    let t = xs[k]
+    xs[k] = xs[len(xs) - 1 - k]
+    xs[len(xs) - 1 - k] = t
+    swaps += 1
+    k += 1
+end
+say total, big, sorted[0], sorted[-1], swaps, xs[0], index_of(xs, 42)

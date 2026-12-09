@@ -1,0 +1,521 @@
+[
+  {
+    "file": "tests/yukon/codes/E101_wrong.ptl",
+    "fix": {
+      "id": "E123.rename",
+      "app": "maybe",
+      "title": "use `a`",
+      "edits": [
+        {
+          "at": "/root/.cache/ptl-targets/e5/verify-9vq_05t5/main.ptl:3:7-8",
+          "new": "a"
+        }
+      ]
+    },
+    "source_sha256": "f19604015b1436c98ff0ed34914f74667138a2a17a67d6797ed752a5f538d62d",
+    "fixed_source": "let a = 1\nlet b = (a + )\nprint(a)\n",
+    "fixed_source_sha256": "d0e8337ff6b28d7396555629371670bccfa63330afd256439751ab805d0a0f37",
+    "parse_exit": 3,
+    "parse": {
+      "schema": "ptl.edit-result/2",
+      "ok": false,
+      "changed": [],
+      "hashes": {},
+      "diags": [
+        {
+          "code": "A603",
+          "sev": "error",
+          "msg": "original file does not parse; file unchanged",
+          "fixes": []
+        },
+        {
+          "code": "E101",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:2:14-15",
+          "msg": "expected an expression, found `)`",
+          "expected": "an expression",
+          "found": "`)`",
+          "src": "let b = (a + )",
+          "fixes": []
+        }
+      ]
+    }
+  },
+  {
+    "file": "tests/yukon/codes/E112_plusplus_wrong.ptl",
+    "fix": {
+      "id": "W504.use-let",
+      "app": "machine",
+      "title": "use `let` for a binding that never changes",
+      "edits": [
+        {
+          "at": "/root/.cache/ptl-targets/e5/verify-9vq_05t5/main.ptl:1:1-4",
+          "new": "let"
+        }
+      ]
+    },
+    "source_sha256": "8b12e08395cfc8d94e8f8a1daa7d1197cc47b0e9dab779fbd789e1d6493f87d8",
+    "fixed_source": "let n = 2\nn++\nprint(n)\n",
+    "fixed_source_sha256": "756cc150eee4eb99f6915ea487d6fab8838924ed90c599f5e65e23401ed96be9",
+    "parse_exit": 3,
+    "parse": {
+      "schema": "ptl.edit-result/2",
+      "ok": false,
+      "changed": [],
+      "hashes": {},
+      "diags": [
+        {
+          "code": "A603",
+          "sev": "error",
+          "msg": "original file does not parse; file unchanged",
+          "fixes": []
+        },
+        {
+          "code": "E112",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:2:1-4",
+          "msg": "foreign form is not supported in Yukon",
+          "hint": "increment a var with += 1",
+          "src": "n++",
+          "fixes": [
+            {
+              "id": "E112.canonical",
+              "app": "machine",
+              "title": "increment a var with += 1",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:2:1-4",
+                  "new": "n += 1"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "file": "tests/yukon/codes/E126_class_wrong.ptl",
+    "fix": {
+      "id": "E122.indent",
+      "app": "machine",
+      "title": "make indentation agree with `end`",
+      "edits": [
+        {
+          "at": "/root/.cache/ptl-targets/e5/verify-9vq_05t5/main.ptl:2:1-5",
+          "new": ""
+        }
+      ]
+    },
+    "source_sha256": "0d99780237d2f8759fac34a989ccff3facb2b13517641a6c37b6894202fdf173",
+    "fixed_source": "class Point:\nx = 0\n",
+    "fixed_source_sha256": "b0fe51b76b848fdd783d7d2bf6240b1567aafb583bcd11658ab6801b6ddba268",
+    "parse_exit": 3,
+    "parse": {
+      "schema": "ptl.edit-result/2",
+      "ok": false,
+      "changed": [],
+      "hashes": {},
+      "diags": [
+        {
+          "code": "A603",
+          "sev": "error",
+          "msg": "original file does not parse; file unchanged",
+          "fixes": []
+        },
+        {
+          "code": "E126",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-13",
+          "msg": "foreign form is not supported in Yukon",
+          "hint": "use type records, top-level functions, or check the condition first",
+          "src": "class Point:",
+          "fixes": [
+            {
+              "id": "E126.yukon",
+              "app": "placeholder",
+              "title": "use type records, top-level functions, or check the condition first",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-13",
+                  "new": "\u27e8Yukon code: use type records and top-level functions; check conditions before operations\u27e9"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "file": "tests/yukon/codes/E126_class_wrong.ptl",
+    "fix": {
+      "id": "E109.declare",
+      "app": "machine",
+      "title": "declare the new binding",
+      "edits": [
+        {
+          "at": "/root/.cache/ptl-targets/e5/verify-9vq_05t5/main.ptl:2:5-5",
+          "new": "let "
+        }
+      ]
+    },
+    "source_sha256": "0d99780237d2f8759fac34a989ccff3facb2b13517641a6c37b6894202fdf173",
+    "fixed_source": "class Point:\n    let x = 0\n",
+    "fixed_source_sha256": "5a1d7ea9f26180035028a14a0bfef1d3615350a115491b9f3b343791cb271f08",
+    "parse_exit": 3,
+    "parse": {
+      "schema": "ptl.edit-result/2",
+      "ok": false,
+      "changed": [],
+      "hashes": {},
+      "diags": [
+        {
+          "code": "A603",
+          "sev": "error",
+          "msg": "original file does not parse; file unchanged",
+          "fixes": []
+        },
+        {
+          "code": "E126",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-13",
+          "msg": "foreign form is not supported in Yukon",
+          "hint": "use type records, top-level functions, or check the condition first",
+          "src": "class Point:",
+          "fixes": [
+            {
+              "id": "E126.yukon",
+              "app": "placeholder",
+              "title": "use type records, top-level functions, or check the condition first",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-13",
+                  "new": "\u27e8Yukon code: use type records and top-level functions; check conditions before operations\u27e9"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "code": "E122",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:2:1-5",
+          "msg": "indentation must be 0 spaces here",
+          "expected": "0 spaces",
+          "found": "    ",
+          "src": "    let x = 0",
+          "fixes": [
+            {
+              "id": "E122.indent",
+              "app": "machine",
+              "title": "make indentation agree with `end`",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:2:1-5",
+                  "new": ""
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "file": "tests/yukon/codes/E126_try_wrong.ptl",
+    "fix": {
+      "id": "E122.indent",
+      "app": "machine",
+      "title": "make indentation agree with `end`",
+      "edits": [
+        {
+          "at": "/root/.cache/ptl-targets/e5/verify-9vq_05t5/main.ptl:2:1-5",
+          "new": ""
+        }
+      ]
+    },
+    "source_sha256": "38d5e6bff25d7fb92cbb465b152c2d78c45fdb6152f140c44c37d181d9c95002",
+    "fixed_source": "try\nprint(int(\"x\"))\nend\n",
+    "fixed_source_sha256": "3276a8065230f5cf842e0478f1fba598a003fbf00798793aaf794d3acef84674",
+    "parse_exit": 3,
+    "parse": {
+      "schema": "ptl.edit-result/2",
+      "ok": false,
+      "changed": [],
+      "hashes": {},
+      "diags": [
+        {
+          "code": "A603",
+          "sev": "error",
+          "msg": "original file does not parse; file unchanged",
+          "fixes": []
+        },
+        {
+          "code": "E126",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-4",
+          "msg": "foreign form is not supported in Yukon",
+          "hint": "use type records, top-level functions, or check the condition first",
+          "src": "try",
+          "fixes": [
+            {
+              "id": "E126.yukon",
+              "app": "placeholder",
+              "title": "use type records, top-level functions, or check the condition first",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-4",
+                  "new": "\u27e8Yukon code: use type records and top-level functions; check conditions before operations\u27e9"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "code": "E104",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:3:1-4",
+          "msg": "`end` has no matching block",
+          "src": "end",
+          "fixes": [
+            {
+              "id": "E104.remove",
+              "app": "machine",
+              "title": "remove the unmatched closing line",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:3:1-4:1",
+                  "new": ""
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "file": "tests/yukon/codes/E126_try_wrong.ptl",
+    "fix": {
+      "id": "E104.remove",
+      "app": "machine",
+      "title": "remove the unmatched closing line",
+      "edits": [
+        {
+          "at": "/root/.cache/ptl-targets/e5/verify-9vq_05t5/main.ptl:3:1-4:1",
+          "new": ""
+        }
+      ]
+    },
+    "source_sha256": "38d5e6bff25d7fb92cbb465b152c2d78c45fdb6152f140c44c37d181d9c95002",
+    "fixed_source": "try\n    print(int(\"x\"))\n",
+    "fixed_source_sha256": "c68b8c7bda0d8ecbeaec2c21bff57aafeeface7c822b7d30b606b9396f5d7075",
+    "parse_exit": 3,
+    "parse": {
+      "schema": "ptl.edit-result/2",
+      "ok": false,
+      "changed": [],
+      "hashes": {},
+      "diags": [
+        {
+          "code": "A603",
+          "sev": "error",
+          "msg": "original file does not parse; file unchanged",
+          "fixes": []
+        },
+        {
+          "code": "E126",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-4",
+          "msg": "foreign form is not supported in Yukon",
+          "hint": "use type records, top-level functions, or check the condition first",
+          "src": "try",
+          "fixes": [
+            {
+              "id": "E126.yukon",
+              "app": "placeholder",
+              "title": "use type records, top-level functions, or check the condition first",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-4",
+                  "new": "\u27e8Yukon code: use type records and top-level functions; check conditions before operations\u27e9"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "code": "E122",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:2:1-5",
+          "msg": "indentation must be 0 spaces here",
+          "expected": "0 spaces",
+          "found": "    ",
+          "src": "    print(int(\"x\"))",
+          "fixes": [
+            {
+              "id": "E122.indent",
+              "app": "machine",
+              "title": "make indentation agree with `end`",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:2:1-5",
+                  "new": ""
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "file": "tests/yukon/codes/E126_with_wrong.ptl",
+    "fix": {
+      "id": "E122.indent",
+      "app": "machine",
+      "title": "make indentation agree with `end`",
+      "edits": [
+        {
+          "at": "/root/.cache/ptl-targets/e5/verify-9vq_05t5/main.ptl:2:1-5",
+          "new": ""
+        }
+      ]
+    },
+    "source_sha256": "05affe2d94eff4468169861769fd2fc792a9c171a66e2f3bf209e100edce3720",
+    "fixed_source": "with open(\"f\") as fh\nprint(1)\nend\n",
+    "fixed_source_sha256": "27d4919b8d811bacd1c2fcc9af0f2ab60fbd4fc6dcea07e7eb5d22043db46d58",
+    "parse_exit": 3,
+    "parse": {
+      "schema": "ptl.edit-result/2",
+      "ok": false,
+      "changed": [],
+      "hashes": {},
+      "diags": [
+        {
+          "code": "A603",
+          "sev": "error",
+          "msg": "original file does not parse; file unchanged",
+          "fixes": []
+        },
+        {
+          "code": "E126",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-21",
+          "msg": "foreign form is not supported in Yukon",
+          "hint": "use type records, top-level functions, or check the condition first",
+          "src": "with open(\"f\") as fh",
+          "fixes": [
+            {
+              "id": "E126.yukon",
+              "app": "placeholder",
+              "title": "use type records, top-level functions, or check the condition first",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-21",
+                  "new": "\u27e8Yukon code: use type records and top-level functions; check conditions before operations\u27e9"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "code": "E104",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:3:1-4",
+          "msg": "`end` has no matching block",
+          "src": "end",
+          "fixes": [
+            {
+              "id": "E104.remove",
+              "app": "machine",
+              "title": "remove the unmatched closing line",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:3:1-4:1",
+                  "new": ""
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "file": "tests/yukon/codes/E126_with_wrong.ptl",
+    "fix": {
+      "id": "E104.remove",
+      "app": "machine",
+      "title": "remove the unmatched closing line",
+      "edits": [
+        {
+          "at": "/root/.cache/ptl-targets/e5/verify-9vq_05t5/main.ptl:3:1-4:1",
+          "new": ""
+        }
+      ]
+    },
+    "source_sha256": "05affe2d94eff4468169861769fd2fc792a9c171a66e2f3bf209e100edce3720",
+    "fixed_source": "with open(\"f\") as fh\n    print(1)\n",
+    "fixed_source_sha256": "c8d7895ddba69e9d1d286e9cbc057e102c4282ac6cdf2369df3106bd437de9a7",
+    "parse_exit": 3,
+    "parse": {
+      "schema": "ptl.edit-result/2",
+      "ok": false,
+      "changed": [],
+      "hashes": {},
+      "diags": [
+        {
+          "code": "A603",
+          "sev": "error",
+          "msg": "original file does not parse; file unchanged",
+          "fixes": []
+        },
+        {
+          "code": "E126",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-21",
+          "msg": "foreign form is not supported in Yukon",
+          "hint": "use type records, top-level functions, or check the condition first",
+          "src": "with open(\"f\") as fh",
+          "fixes": [
+            {
+              "id": "E126.yukon",
+              "app": "placeholder",
+              "title": "use type records, top-level functions, or check the condition first",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:1:1-21",
+                  "new": "\u27e8Yukon code: use type records and top-level functions; check conditions before operations\u27e9"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "code": "E122",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:2:1-5",
+          "msg": "indentation must be 0 spaces here",
+          "expected": "0 spaces",
+          "found": "    ",
+          "src": "    print(1)",
+          "fixes": [
+            {
+              "id": "E122.indent",
+              "app": "machine",
+              "title": "make indentation agree with `end`",
+              "edits": [
+                {
+                  "at": "/root/.cache/ptl-targets/e5/parse-confirm-gm1ln_jz/main.ptl:2:1-5",
+                  "new": ""
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

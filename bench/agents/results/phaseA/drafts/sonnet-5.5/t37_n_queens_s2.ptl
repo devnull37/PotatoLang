@@ -1,0 +1,38 @@
+fn place(n, row, cols, res, first)
+    if row == n:
+        res[0] += 1
+        if res[0] == 1:
+            first[0] = list(cols)
+        end
+        return 0
+    end
+    for c in range(n):
+        var ok = True
+        for r in range(row):
+            if cols[r] == c or abs(cols[r] - c) == row - r:
+                ok = False
+            end
+        end
+        if ok:
+            cols.append(c)
+            place(n, row + 1, cols, res, first)
+            cols.pop()
+        end
+    end
+    return 0
+end
+
+let t = int(input())
+for i in range(t):
+    let n = int(input())
+    let res = [0]
+    let first = [[]]
+    let cols = []
+    place(n, 0, cols, res, first)
+    if res[0] == 0:
+        print(0)
+    else:
+        let parts = [str(res[0])] + [str(x + 1) for x in first[0]]
+        print(" ".join(parts))
+    end
+end

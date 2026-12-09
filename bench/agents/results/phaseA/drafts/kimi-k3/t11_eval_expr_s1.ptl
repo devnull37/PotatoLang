@@ -1,0 +1,112 @@
+fn skip(s, i)
+    var p = i
+    while p < len(s) and (s[p] == " " or s[p] == "\t")
+        p = p + 1
+    end
+    return p
+end
+
+fn tdiv(a, b)
+    var q = abs(a) // abs(b)
+    if (a < 0) != (b < 0)
+        q = 0 - q
+    end
+    return q
+end
+
+fn parse_factor(s, i)
+    var p = skip(s, i)
+    if s[p] == "-"
+        var r = parse_factor(s, p + 1)
+        if r[2]
+            return r
+        end
+        return (0 - r[0], r[1], False)
+    end
+    if s[p] == "("
+        var r2 = parse_expr(s, p + 1)
+        if r2[2]
+            return r2
+        end
+        return (r2[0], skip(s, r2[1]) + 1, False)
+    end
+    var j = p
+    while j < len(s) and s[j] in "0123456789"
+        j = j + 1
+    end
+    return (int(s[p:j]), j, False)
+end
+
+fn parse_term(s, i)
+    var r = parse_factor(s, i)
+    if r[2]
+        return r
+    end
+    var v = r[0]
+    var p = r[1]
+    var op = ""
+    while True
+        p = skip(s, p)
+        if p < len(s) and (s[p] == "*" or s[p] == "/")
+            op = s[p]
+            r = parse_factor(s, p + 1)
+            if r[2]
+                return r
+            end
+            if op == "*"
+                v = v * r[0]
+            else
+                if r[0] == 0
+                    return (0, r[1], True)
+                end
+                v = tdiv(v, r[0])
+            end
+            p = r[1]
+        else
+            return (v, p, False)
+        end
+    end
+end
+
+fn parse_expr(s, i)
+    var r = parse_term(s, i)
+    if r[2]
+        return r
+    end
+    var v = r[0]
+    var p = r[1]
+    var op = ""
+    while True
+        p = skip(s, p)
+        if p < len(s) and (s[p] == "+" or s[p] == "-")
+            op = s[p]
+            r = parse_term(s, p + 1)
+            if r[2]
+                return r
+            end
+            if op == "+"
+                v = v + r[0]
+            else
+                v = v - r[0]
+            end
+            p = r[1]
+        else
+            return (v, p, False)
+        end
+    end
+end
+
+let n = int(input())
+var k = 0
+var line = ""
+var res = (0, 0, False)
+while k < n
+    line = input()
+    res = parse_expr(line, 0)
+    if res[2]
+        print("DIV0")
+    else
+        print(res[0])
+    end
+    k = k + 1
+end

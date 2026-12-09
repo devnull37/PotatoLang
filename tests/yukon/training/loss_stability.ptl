@@ -1,0 +1,10 @@
+let x = tensor([[1e20, 1e20], [1e20, 1e20]], dtype=f64)
+let y = tensor([0, 1], dtype=i64)
+let loss = cross_entropy(x, y)
+assert abs(loss - math.log(2.0)) < 1e-12
+assert abs((log_softmax(x) + math.log(2.0)).sum()) < 1e-12
+assert abs(logsumexp(tensor([1000.0, 1000.0], dtype=f64)) - (1000.0 + math.log(2.0))) < 1e-12
+let l, g = value_and_grad(lambda p: cross_entropy(p, y))(x)
+assert abs(l - math.log(2.0)) < 1e-12
+assert g.tolist() == [[-0.25, 0.25], [0.25, -0.25]]
+print("stable losses ok")

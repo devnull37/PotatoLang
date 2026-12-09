@@ -1,0 +1,15 @@
+# trim: White_Space at both ends goes; zero-width joiners, BOM and Mongolian vowel sign stay
+let a = trim(" x ")
+say "[{a}]"
+let b = trim("​x​")
+say "[{b}]"
+let c = trim("﻿x﻿")
+say "[{c}]"
+let d = trim("   ")
+say "[{d}]"
+let e = trim("")
+say "[{e}]"
+let f = trim("　　日本　")
+say "[{f}]"
+let g = trim(" ᠎ ")
+say "[{g}]"

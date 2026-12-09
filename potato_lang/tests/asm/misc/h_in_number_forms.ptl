@@ -1,0 +1,5 @@
+# 'as number' takes ints and floats, and says which it got.
+for i in 1..5
+    let v = ask_num("n? ")
+    say type_of(v), v
+end

@@ -1,0 +1,10 @@
+# length counts characters: marks, emoji, CJK, and the empty things
+say len("")
+say len("é")
+say len("🥔")
+say len("日本語")
+say len([])
+say len([[], [[]]])
+say len("ß")
+say len("́́")
+say len("a b\tc\nd")

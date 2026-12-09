@@ -1,0 +1,8 @@
+# Every position of a text with 1-, 4-, 2- and 3-byte characters, and a list of lists.
+let s = "a🥔é日b"
+for i in 0..5
+    say s[i]
+end
+say s[-1], s[-5], s[-4] == "🥔"
+let nest = [[1, [2, 3]], [4]]
+say nest[0][1][1], nest[1][0], nest[-2][-1][-1]

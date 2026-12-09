@@ -1,0 +1,2 @@
+# Hardening error case: read past a two-character text (plural items). One problem, and it must print the same message and hint.
+say "ab"[2]

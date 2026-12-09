@@ -1,0 +1,7 @@
+# Forty text lines, one after another, in a loop.
+var total = 0
+for i in 1..41
+    let line = ask("Enter input: \n")
+    total += len(line)
+end
+say "total length:", total

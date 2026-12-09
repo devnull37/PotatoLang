@@ -1,0 +1,7 @@
+# Powers with an int exponent that runs from negative to positive: a float base, an int power.
+for n in -20..21
+    say 2.0 ^ n
+end
+for m in 3..6
+    say 0.5 ^ m, (0.0 - 2.0) ^ m
+end

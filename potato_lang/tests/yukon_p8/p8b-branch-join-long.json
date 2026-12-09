@@ -1,0 +1,528 @@
+{
+  "schema": "ptl.p8-native/1",
+  "compiler_sha256": "20a5b4a6db003766fa7efd47b8cc2c26ee168b45eee193f9edf7e8c47f887d22",
+  "samples": 7,
+  "versions": {
+    "gcc": "gcc (Debian 14.2.0-19) 14.2.0",
+    "rust": "rustc 1.99.0 (b940084d7 2026-09-28)",
+    "python": "Python 3.13.5"
+  },
+  "platform": "Linux-6.12.107+deb13-amd64-x86_64-with-glibc2.41",
+  "affinity": [
+    7
+  ],
+  "load": [
+    5.9814453125,
+    3.95849609375,
+    3.47705078125
+  ],
+  "nice": 10,
+  "flags": {
+    "C": "-O3 -march=native -ffp-contract=off -fno-math-errno",
+    "Rust": "-C opt-level=3 -C target-cpu=native",
+    "ptl": "gcc -O3 -march=native -ffp-contract=off -fno-fast-math -fno-math-errno (checked arithmetic)"
+  },
+  "tasks": {
+    "fib": {
+      "compiler_sha256": "20a5b4a6db003766fa7efd47b8cc2c26ee168b45eee193f9edf7e8c47f887d22",
+      "native_sha256": "b96fd2196e29b981b092785899bf5b481d20574ee3fa323f58d82781dd7a7c97",
+      "sources_sha256": {
+        "ptl": "2ca01e07a2347296dd4155380cb7ddf8ebe7f4d88f4254290ba82572fc3f5370",
+        "c": "2f604bfcd629a67b634a82501c75ad928f2c77d786c23e47f4a7727390f0235f",
+        "rs": "f9d724683f1de8e2b7a738a16ddd6f7c0b7af78bee043e965b5de7adc9da52b9",
+        "py": "703eca633eeeb0241eb9d5fdca152bddc426815e023f106466d846be0794eb66"
+      },
+      "stdout": "165580141\n",
+      "samples_ms": {
+        "ptl": [
+          876.801842,
+          867.804938,
+          1017.178139,
+          832.506515,
+          874.698926,
+          935.798676,
+          892.547586
+        ],
+        "c": [
+          662.539754,
+          645.152309,
+          594.092543,
+          562.735978,
+          641.668129,
+          624.831032,
+          664.942286
+        ],
+        "rust": [
+          921.041424,
+          1009.000697,
+          976.029023,
+          954.884334,
+          942.387589,
+          909.367439,
+          927.944429
+        ]
+      },
+      "median_ms": {
+        "ptl": 876.801842,
+        "c": 641.668129,
+        "rust": 942.387589,
+        "python": null
+      },
+      "best_ms": {
+        "ptl": 832.506515,
+        "c": 562.735978,
+        "rust": 909.367439,
+        "python": null
+      },
+      "compile_ms": {
+        "ptl": 851.094012,
+        "c": 144.284129,
+        "rust": 140.521745
+      },
+      "ptl_over_c": 1.36644131502439,
+      "ptl_over_rust": 0.9304046999710646,
+      "target_met": false,
+      "vm_parity": false,
+      "coverage": "AOT native=[\"fib\", \"$p5_module\"] fallback=[]\n"
+    },
+    "loop3m": {
+      "compiler_sha256": "20a5b4a6db003766fa7efd47b8cc2c26ee168b45eee193f9edf7e8c47f887d22",
+      "native_sha256": "d5f1aae2b173cd465033811a06b6e706e69b9bfdd2bff5105d443d0049928602",
+      "sources_sha256": {
+        "ptl": "6e352a5de4f0adddb2c336459099ba6f4c859e10ac8a10b9dbfb63b9e7d9df2a",
+        "c": "8d67a710f0a517f687a7cbc9cd8c459d0ed4b38bd7ac7a02687a977c9e669523",
+        "rs": "c18e6480e372397588777c4bd7e2db4d4568dd89ab8fbe8baa5187ca05232d28",
+        "py": "ede3baa38547671309636118f2ef23dcc318d54fc32d11c8a0dcfda39f8015a5"
+      },
+      "stdout": "454860\n",
+      "samples_ms": {
+        "ptl": [
+          753.29144,
+          760.514099,
+          961.146407,
+          780.490915,
+          753.804908,
+          845.896797,
+          816.133702
+        ],
+        "c": [
+          667.243727,
+          673.999277,
+          630.023834,
+          624.30379,
+          647.206646,
+          720.003366,
+          659.159346
+        ],
+        "rust": [
+          682.405237,
+          660.627513,
+          647.148714,
+          652.555475,
+          652.862584,
+          682.060867,
+          685.968489
+        ]
+      },
+      "median_ms": {
+        "ptl": 780.490915,
+        "c": 659.159346,
+        "rust": 660.627513,
+        "python": null
+      },
+      "best_ms": {
+        "ptl": 753.29144,
+        "c": 624.30379,
+        "rust": 647.148714,
+        "python": null
+      },
+      "compile_ms": {
+        "ptl": 813.788685,
+        "c": 111.667535,
+        "rust": 148.103494
+      },
+      "ptl_over_c": 1.1840701641208315,
+      "ptl_over_rust": 1.1814387073521717,
+      "target_met": false,
+      "vm_parity": false,
+      "coverage": "AOT native=[\"work\", \"$p5_module\"] fallback=[]\n"
+    },
+    "nbody": {
+      "compiler_sha256": "20a5b4a6db003766fa7efd47b8cc2c26ee168b45eee193f9edf7e8c47f887d22",
+      "native_sha256": "67d5a56e49771eb98b7e080ae0758a7f368920af54b23921871b5a0ff36c5159",
+      "sources_sha256": {
+        "ptl": "1a02f491f394857604daf269d830502d38ecc55be2f4d5e43261a5c84d85e941",
+        "c": "450e145b6bb79518071d2211d6437fc66df6afd4a532f79d9bdf695da870493f",
+        "rs": "a0b601dfe5e83441329d781b76e177674f1cc49ec242614235a55fdf3ecd2714",
+        "py": "e7aab133e23d97fbf2b5e404f9e31fa39465a998c8b9223844dd527d868fb272"
+      },
+      "stdout": "69103172.406280994\n",
+      "samples_ms": {
+        "ptl": [
+          1663.375689,
+          1659.190165,
+          1707.409576,
+          1612.585554,
+          1716.612369,
+          1714.871185,
+          1601.445945
+        ],
+        "c": [
+          586.279474,
+          548.26206,
+          615.695696,
+          564.48572,
+          583.562418,
+          621.770679,
+          620.624918
+        ],
+        "rust": [
+          289.446235,
+          291.608789,
+          325.147984,
+          279.259887,
+          399.137366,
+          296.17266,
+          276.45412
+        ]
+      },
+      "median_ms": {
+        "ptl": 1663.375689,
+        "c": 586.279474,
+        "rust": 291.608789,
+        "python": null
+      },
+      "best_ms": {
+        "ptl": 1601.445945,
+        "c": 548.26206,
+        "rust": 276.45412,
+        "python": null
+      },
+      "compile_ms": {
+        "ptl": 1345.945024,
+        "c": 145.267027,
+        "rust": 169.742671
+      },
+      "ptl_over_c": 2.837171967920541,
+      "ptl_over_rust": 5.7041342776537505,
+      "target_met": false,
+      "vm_parity": false,
+      "coverage": "AOT native=[\"work\", \"$p5_module\"] fallback=[]\n"
+    },
+    "spectral-norm": {
+      "compiler_sha256": "20a5b4a6db003766fa7efd47b8cc2c26ee168b45eee193f9edf7e8c47f887d22",
+      "native_sha256": "484617099a4797a577f60482acea24b821f2ebb374a56b737d132261cc78ba0b",
+      "sources_sha256": {
+        "ptl": "926412038b68477b5f8c633b4daa96a3a268cbe0845cf44d428a2465e829a9f9",
+        "c": "63bae2adf5620a4b0166aad7103596b6edf625b39989d9c0d41654dc43e653a9",
+        "rs": "f951af93c624bbc5e9ba83818334e2dddac4133054f514e0196bfdf4b859bc5f",
+        "py": "c581759a73575b1ad81780499e7b8e4dfe31c1fbc4594929129cc26f73dbcfcf"
+      },
+      "stdout": "1.274224152\n",
+      "samples_ms": {
+        "ptl": [
+          2223.156449,
+          1986.33198,
+          1958.988149,
+          2275.322184,
+          1851.648586,
+          1795.732025,
+          2429.752086
+        ],
+        "c": [
+          655.38421,
+          619.097918,
+          558.866582,
+          599.386763,
+          544.743034,
+          510.804522,
+          510.9586
+        ],
+        "rust": [
+          635.529466,
+          716.716699,
+          738.024942,
+          795.942916,
+          703.739012,
+          658.772265,
+          568.694754
+        ]
+      },
+      "median_ms": {
+        "ptl": 1986.33198,
+        "c": 558.866582,
+        "rust": 703.739012,
+        "python": null
+      },
+      "best_ms": {
+        "ptl": 1795.732025,
+        "c": 510.804522,
+        "rust": 568.694754,
+        "python": null
+      },
+      "compile_ms": {
+        "ptl": 1143.330249,
+        "c": 180.686613,
+        "rust": 298.805706
+      },
+      "ptl_over_c": 3.554214984355604,
+      "ptl_over_rust": 2.822540666539032,
+      "target_met": false,
+      "vm_parity": false,
+      "coverage": "AOT native=[\"a\", \"multiply\", \"work\", \"$p5_module\"] fallback=[]\n"
+    },
+    "mandelbrot": {
+      "compiler_sha256": "20a5b4a6db003766fa7efd47b8cc2c26ee168b45eee193f9edf7e8c47f887d22",
+      "native_sha256": "234db3a73fa56a53221500a559b9fa8723686286a073f3d6d28957ce2c06d13f",
+      "sources_sha256": {
+        "ptl": "ae8d4039bd0cf4b59ba8a1f12eb8e61a436132dc35475082e1c3a96c57c23cdf",
+        "c": "f32cf35fb8ebdfd9d9296c4b16196a99382aa0e1942f35cdcd0d3d264223fe88",
+        "rs": "5f7c708f64c6e719efb2d9d9ca830db5bea85ead170dceb7e2c33d14333acb8a",
+        "py": "b581ade0485982368e785bc38ee07941c0aa0fd45eccde766ff675a88f7faf7a"
+      },
+      "stdout": "1589711\n",
+      "samples_ms": {
+        "ptl": [
+          702.0814,
+          697.062626,
+          721.612142,
+          717.424982,
+          717.176553,
+          725.149964,
+          857.616243
+        ],
+        "c": [
+          481.92892,
+          537.39586,
+          577.329101,
+          504.127701,
+          493.624145,
+          584.953581,
+          564.757155
+        ],
+        "rust": [
+          529.374237,
+          538.870219,
+          555.146349,
+          546.285148,
+          537.522773,
+          583.381914,
+          658.936491
+        ]
+      },
+      "median_ms": {
+        "ptl": 717.424982,
+        "c": 537.39586,
+        "rust": 546.285148,
+        "python": null
+      },
+      "best_ms": {
+        "ptl": 697.062626,
+        "c": 481.92892,
+        "rust": 529.374237,
+        "python": null
+      },
+      "compile_ms": {
+        "ptl": 835.275196,
+        "c": 93.763981,
+        "rust": 133.442905
+      },
+      "ptl_over_c": 1.335002807799822,
+      "ptl_over_rust": 1.3132793095813762,
+      "target_met": false,
+      "vm_parity": false,
+      "coverage": "AOT native=[\"work\", \"$p5_module\"] fallback=[]\n"
+    },
+    "binary-trees": {
+      "compiler_sha256": "20a5b4a6db003766fa7efd47b8cc2c26ee168b45eee193f9edf7e8c47f887d22",
+      "native_sha256": "865cec02eee503c37b13e454ec4e2869726b17a759543c229ed043e4d8fa517e",
+      "sources_sha256": {
+        "ptl": "9e317f7d432ccade6fc6a6569d4216884ab1f6647d117750ff6d4ee78624f329",
+        "c": "b91429412794c979cac78e9ae7fffc33701a760722e4853cdaefdbeacabe65b8",
+        "rs": "4a410125baf4955aea3ffe0d482975c9dc306776e0d151f173e141b7d16c0a36",
+        "py": "796c6e39141435b04888827739e2365dcf0d99462ae946deeb371843bf340863"
+      },
+      "stdout": "393192000\n",
+      "samples_ms": {
+        "ptl": [
+          3507.703666,
+          4677.30169,
+          3545.762555,
+          5939.287315,
+          4887.462638,
+          4101.675999,
+          4256.890878
+        ],
+        "c": [
+          608.239983,
+          1333.300786,
+          719.674792,
+          1328.888948,
+          1062.597007,
+          810.037574,
+          804.421693
+        ],
+        "rust": [
+          1835.250546,
+          2521.417643,
+          1962.60311,
+          2619.020529,
+          2632.100153,
+          2391.051663,
+          2102.544351
+        ]
+      },
+      "median_ms": {
+        "ptl": 4256.890878,
+        "c": 810.037574,
+        "rust": 2391.051663,
+        "python": null
+      },
+      "best_ms": {
+        "ptl": 3507.703666,
+        "c": 608.239983,
+        "rust": 1835.250546,
+        "python": null
+      },
+      "compile_ms": {
+        "ptl": 1133.584102,
+        "c": 210.843336,
+        "rust": 179.060872
+      },
+      "ptl_over_c": 5.2551770617001035,
+      "ptl_over_rust": 1.7803424927502287,
+      "target_met": false,
+      "vm_parity": false,
+      "coverage": "AOT native=[\"check\", \"work\", \"$p5_module\"] fallback=[]\n"
+    },
+    "list-sort": {
+      "compiler_sha256": "20a5b4a6db003766fa7efd47b8cc2c26ee168b45eee193f9edf7e8c47f887d22",
+      "native_sha256": "c38fbe18047a04d0472db6c24bf1ee2c2d42dd329f44e37d0b9aa1bbf27b5e47",
+      "sources_sha256": {
+        "ptl": "5ae14058d71706059daa296908a6eda9b5d643d9a7d32f8cf6de4bfe487674cd",
+        "c": "0d2fea9e6dcbf6233361df6ee855d8eec7d7628bac6ac877c00341ab00730972",
+        "rs": "52880625018f1dfef0bd3a6501ba550680878b582e669805516af20e42e7e49c",
+        "py": "5f051d2a1943d30f0d3f9338b40aa7ceb7a94b287759a97b20c6a9bbe223a989"
+      },
+      "stdout": "2999999354115\n",
+      "samples_ms": {
+        "ptl": [
+          331.478592,
+          434.951535,
+          360.815739,
+          350.657927,
+          377.402288,
+          439.577869,
+          516.525029
+        ],
+        "c": [
+          845.870846,
+          1004.800698,
+          1050.03533,
+          874.08549,
+          932.490139,
+          1528.600976,
+          1067.848823
+        ],
+        "rust": [
+          410.066704,
+          313.749271,
+          330.065611,
+          300.450517,
+          305.00904,
+          318.554848,
+          430.47489
+        ]
+      },
+      "median_ms": {
+        "ptl": 377.402288,
+        "c": 1004.800698,
+        "rust": 318.554848,
+        "python": null
+      },
+      "best_ms": {
+        "ptl": 331.478592,
+        "c": 845.870846,
+        "rust": 300.450517,
+        "python": null
+      },
+      "compile_ms": {
+        "ptl": 1213.111783,
+        "c": 113.668578,
+        "rust": 457.093398
+      },
+      "ptl_over_c": 0.3755991499122147,
+      "ptl_over_rust": 1.1847325205359927,
+      "target_met": false,
+      "vm_parity": false,
+      "coverage": "AOT native=[\"work\", \"$p5_module\"] fallback=[]\n"
+    },
+    "points": {
+      "compiler_sha256": "20a5b4a6db003766fa7efd47b8cc2c26ee168b45eee193f9edf7e8c47f887d22",
+      "native_sha256": "77f2be7e18b72bc922e669109fd4b57b311e3b47fa74f043517226b0d2d8eb9e",
+      "sources_sha256": {
+        "ptl": "3cc359e53f1824cd948c7f4dc52e022e4320e8f3b0991c0e9fe241b23acd5c11",
+        "c": "a16115fdf9cbb9f382c651bf4cb085e52499eab54fccf0eca947577bd0742370",
+        "rs": "23b8c44abf39793f80b3ca35dd0862911775b0dd45479eef19cd4d5ccee77f9c",
+        "py": "e6f6f37e910c492e22311b265f49ce54cf07bd78531c31168e91d4767c2e37e6"
+      },
+      "stdout": "1499999998500000000\n",
+      "samples_ms": {
+        "ptl": [
+          3.283104,
+          2.735644,
+          2.48417,
+          3.582268,
+          1.791479,
+          2.575455,
+          3.925557
+        ],
+        "c": [
+          459.207346,
+          466.20329,
+          428.750779,
+          448.934984,
+          473.710193,
+          469.325575,
+          465.221155
+        ],
+        "rust": [
+          1.662552,
+          2.646441,
+          1.409677,
+          2.909585,
+          2.855252,
+          2.197609,
+          10.001152
+        ]
+      },
+      "median_ms": {
+        "ptl": 2.735644,
+        "c": 465.221155,
+        "rust": 2.646441,
+        "python": null
+      },
+      "best_ms": {
+        "ptl": 1.791479,
+        "c": 428.750779,
+        "rust": 1.409677,
+        "python": null
+      },
+      "compile_ms": {
+        "ptl": 1357.711251,
+        "c": 134.312465,
+        "rust": 140.777268
+      },
+      "ptl_over_c": 0.005880308688885827,
+      "ptl_over_rust": 1.0337067782731602,
+      "target_met": false,
+      "vm_parity": false,
+      "coverage": "AOT native=[\"points\", \"$p5_module\"] fallback=[]\n"
+    }
+  },
+  "load_after": [
+    8.453125,
+    5.59716796875,
+    4.16064453125
+  ]
+}

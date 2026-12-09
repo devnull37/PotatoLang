@@ -1,0 +1,3 @@
+relu size=0 operations=200000 overhead_plus_kernel_us best=0.471478 median=0.483917 raw=[0.4839170700000001, 0.50168282, 0.515145725, 0.47147833, 0.48135415000000004, 0.482386875, 0.52910217]
+relu size=1 operations=200000 overhead_plus_kernel_us best=0.587324 median=0.602400 raw=[0.5908127449999999, 0.594324535, 0.7004007950000001, 0.646831835, 0.602399645, 0.587324055, 0.8122259950000001]
+native_stats=Stats { cold_compiles: 2, speed_compiles: 2, native_calls: 32, osr_transfers: 2, fallback: [], compile_time: 22.355038ms, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }

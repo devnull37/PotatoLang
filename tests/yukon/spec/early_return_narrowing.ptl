@@ -1,0 +1,7 @@
+fn length_or_zero(s: str | None) -> int
+    if s is None
+        return 0
+    end
+    return len(s)
+end
+print(length_or_zero("spud"), length_or_zero(None))

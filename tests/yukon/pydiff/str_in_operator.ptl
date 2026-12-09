@@ -1,0 +1,4 @@
+let hay = "potato salad with chives"
+for needle in ["salad", "Salad", "", "chives!", "to s"]
+    print(repr(needle), needle in hay)
+end

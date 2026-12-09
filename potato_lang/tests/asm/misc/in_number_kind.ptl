@@ -1,0 +1,3 @@
+# ask ... as number: junk lines get the friendly "try again" line, then the prompt comes back
+let age = ask_num("Age? ")
+say age + 1

@@ -1,0 +1,4 @@
+frontend_ms=2.418503 bytecode_entry_ms=0.061748
+fib: first_call_ms=31.425138 warm_best_ms=27.570275 warm_median_ms=31.689154 raw_warm_ms=[27.570275000000002, 52.039478, 27.778847, 31.689154, 46.780311, 31.914977999999998, 29.454194]
+loop3m: first_call_ms=39.072391 warm_best_ms=21.063302 warm_median_ms=21.489320 raw_warm_ms=[21.48932, 21.063302, 40.919167, 21.446028, 21.324072, 21.929747, 37.999711]
+tier_stats=Stats { cold_compiles: 2, speed_compiles: 2, native_calls: 16, fallback: [], compile_time: 17.977728ms }

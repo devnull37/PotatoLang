@@ -1,0 +1,6 @@
+Get:1 http://debian.anexia.at/debian trixie/main amd64 libdebuginfod1t64 amd64 0.192-4 [32.4 kB]
+Get:2 http://debian.anexia.at/debian trixie/main amd64 libdw1t64 amd64 0.192-4 [255 kB]
+Get:3 http://debian.anexia.at/debian trixie/main amd64 libpopt0 amd64 1.19+dfsg-2 [43.8 kB]
+Get:4 http://debian.anexia.at/debian trixie/main amd64 libpython3.13 amd64 3.13.5-2+deb13u5 [2160 kB]
+Fetched 2491 kB in 0s (18.9 MB/s)
+W: Download is performed unsandboxed as root as file '/root/.cache/ptl-targets/p7b/scratch/libdebuginfod1t64_0.192-4_amd64.deb' couldn't be accessed by user '_apt'. - pkgAcquire::Run (13: Permission denied)

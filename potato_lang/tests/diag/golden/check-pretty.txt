@@ -1,0 +1,98 @@
+🥔 Spud found a problem: E107 in src/f0.ptl, line 4, in fn tally
+  |
+4 |         total += x
+  |         ^^^^^ `total` is a let, it cannot change
+  = expected: a var binding
+  = found: let total
+  = hint: make it a var
+  = fix (machine): change `let total` to `var total`
+    2 |     var total = 0
+  = more: potato explain E107
+
+🥔 Spud found a problem: E109 in src/f1.ptl, line 1
+  |
+1 | count = 0
+  | ^^^^^ `count` is assigned but never made
+  = hint: make it with `var` (it changes later)
+  = fix (machine): add `var `
+    1 | var count = 0
+  = more: potato explain E109
+
+🥔 Spud found a problem: E103 in src/f2.ptl, line 1, in fn area
+  |
+1 | fn area(w, h)
+  | ^^^^^^^^^^^^^ `fn area` has no `end`
+  = hint: the body stops where the indentation drops
+  = fix (machine): insert `end` where the indentation drops
+    3 | end
+  = more: potato explain E103
+
+🥔 Spud found a problem: E123 in src/f3.ptl, line 2
+  |
+2 | print(totl)
+  |       ^^^^ unknown name `totl`
+  = hint: did you mean `total`?
+  = fix (machine): use `total`
+    2 | print(total)
+  = more: potato explain E123
+
+🥔 Spud found a problem: E122 in src/f4.ptl, line 3
+  |
+3 |   print(x)
+  | ^^ block body must be indented 4 spaces, found 2
+  = expected: 4 spaces
+  = found: 2 spaces
+  = fix (machine): indent the body by 4 spaces
+    3 |     print(x)
+  = more: potato explain E122
+
+🥔 Spud found a type problem: T301 in src/f5.ptl, line 3, in fn next
+  |
+3 |     return n + 1
+  |            ^ `n` may be None here
+  = expected: int
+  = found: int | None
+  = hint: check `n is None` first
+  = fix (machine): fail when `n` is None
+    3 |     if n is None
+    4 |         fail("bad int")
+    5 |     end
+  = more: potato explain T301
+
+🥔 Spud tripped while running: R205 in src/f6.ptl, line 2, in fn third
+  |
+2 |     return xs[5]
+  |               ^ index 5 is out of range for a list of length 3
+  = expected: an index from -3 to 2
+  = found: 5
+  = called from: fn third at src/f6.ptl:2:12-17
+  = called from: <main> at src/f6.ptl:4:7-23
+  = more: potato explain R205
+
+🥔 Spud tripped while running: R209 in src/f7.ptl, line 2, in test "sums"
+  |
+2 |     assert sum([1, 2]) == 4
+  |            ^^^^^^^^^^^^^^^^ assert failed: sum([1, 2]) == 4
+  = left: 3
+  = right: 4
+  = more: potato explain R209
+
+🥔 Spud found a shape problem: X402 in src/f8.ptl, line 2, in fn center
+  |
+2 |     return x - m
+  |            ^^^^^ cannot broadcast (N) with (N, 1)
+  = shapes: (N) vs (N, 1)
+  = hint: make the ranks equal; NumPy would give (N, N) here
+  = fix (maybe): use `m[:, 0]`
+    2 |     return x - m[:, 0]
+  = more: potato explain X402
+
+🥔 Spud has a suggestion: W511 in src/f9.ptl, line 1, in fn double
+  |
+1 | def double(x):
+  | ^^^ `def` is written `fn`
+  = fix (machine): write `fn double(x)`
+    1 | fn double(x)
+  = more: potato explain W511
+
+🥔 Not yet: 9 errors, 1 warning in 10 files. Fix the first one, then check again.

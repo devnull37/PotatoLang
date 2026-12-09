@@ -1,0 +1,12 @@
+[package]
+name = "ptl_vm"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ptl_rt = { path = "../ptl_rt" }
+ptl_tensor = { path = "../ptl_tensor" }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1

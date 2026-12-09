@@ -1,0 +1,40 @@
+fn solve(r, n, cols, cu, d1, d2, first)
+    if r == n
+        if first[0] == 0
+            for i in range(n)
+                first[i] = cols[i]
+            end
+        end
+        return 1
+    end
+    var total = 0
+    for c in range(n)
+        if cu[c] == 0 and d1[r + c] == 0 and d2[r - c + n - 1] == 0
+            cols[r] = c + 1
+            cu[c] = 1
+            d1[r + c] = 1
+            d2[r - c + n - 1] = 1
+            total = total + solve(r + 1, n, cols, cu, d1, d2, first)
+            cu[c] = 0
+            d1[r + c] = 0
+            d2[r - c + n - 1] = 0
+        end
+    end
+    return total
+end
+
+let t = int(input())
+for _ in range(t)
+    let n = int(input())
+    let cu = [0] * n
+    let d1 = [0] * (2 * n)
+    let d2 = [0] * (2 * n)
+    let cols = [0] * n
+    let first = [0] * n
+    let count = solve(0, n, cols, cu, d1, d2, first)
+    if count == 0
+        print(0)
+    else
+        print(str(count) + " " + " ".join([str(x) for x in first]))
+    end
+end

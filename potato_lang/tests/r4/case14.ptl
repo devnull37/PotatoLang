@@ -1,0 +1,4 @@
+type P(x: int)
+test "record"
+    assert P(1) == P(2)
+end

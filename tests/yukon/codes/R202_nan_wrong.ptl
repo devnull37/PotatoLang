@@ -1,0 +1,2 @@
+let inf_val = float("inf")
+print(inf_val - inf_val)

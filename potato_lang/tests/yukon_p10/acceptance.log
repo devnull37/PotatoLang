@@ -1,0 +1,10 @@
+01_dynamic_int: P800 472.479 -> 13.946 ms, 97.05% reduction
+02_dynamic_float: P800 340.584 -> 15.047 ms, 95.58% reduction
+03_list_growth: P803 823.318 -> 8.574 ms, 98.96% reduction
+04_list_growth: P803 1452.888 -> 8.830 ms, 99.39% reduction
+05_shared_list: P801 433.923 -> 10.520 ms, 97.58% reduction
+06_shared_tensor: P801 60.161 -> 11.420 ms, 81.02% reduction
+07_unfused: P802 2158.000 -> 726.869 ms, 66.32% reduction
+08_unfused: P802 1725.331 -> 539.219 ms, 68.75% reduction
+09_bounds: P804 581.511 -> 76.689 ms, 86.81% reduction
+10_noncontiguous: P805 4423.336 -> 2080.778 ms, 52.96% reduction

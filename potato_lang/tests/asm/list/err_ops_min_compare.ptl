@@ -1,0 +1,2 @@
+# min compares each new value with the best one so far, using '<'.
+say min("a", 1)

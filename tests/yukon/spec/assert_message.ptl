@@ -1,0 +1,4 @@
+let xs = [1, 2, 3]
+assert len(xs) == 3, "three items"
+assert sum(xs) == 6
+print("all good")

@@ -1,0 +1,8 @@
+# sort() gives a NEW list. The list you pass in keeps its order.
+let a = [3, 1, 2]
+let b = sort(a)
+say a
+say b
+let c = sort(b)
+say c
+say sort(sort(sort(range(5, 0, -1))))

@@ -1,0 +1,43 @@
+fn ok(cols, c)
+    let r = len(cols)
+    var good = True
+    for i in range(r)
+        let d = cols[i]
+        if d == c or abs(d - c) == r - i
+            good = False
+        end
+    end
+    return good
+end
+
+fn place(cols, n, res)
+    if len(cols) == n
+        res[0] = res[0] + 1
+        if res[0] == 1
+            res[1] = list(cols)
+        end
+    end
+    if len(cols) < n
+        for c in range(n)
+            if ok(cols, c)
+                cols.append(c)
+                place(cols, n, res)
+                cols.pop()
+            end
+        end
+    end
+end
+
+let t = int(input())
+for k in range(t)
+    let n = int(input())
+    let res = [0, []]
+    place([], n, res)
+    if res[0] == 0
+        print("0")
+    end
+    if res[0] > 0
+        let cols = [str(c + 1) for c in res[1]]
+        print(str(res[0]) + " " + " ".join(cols))
+    end
+end

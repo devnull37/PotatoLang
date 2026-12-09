@@ -1,0 +1,16 @@
+fn gcd(a: int, b: int) -> int
+    var x = a
+    var y = b
+    while y != 0
+        x, y = y, x % y
+    end
+    return x
+end
+fn lcm(a: int, b: int) -> int
+    return a // gcd(a, b) * b
+end
+var acc = 1
+for k in range(1, 21)
+    acc = lcm(acc, k)
+end
+print(gcd(84, 36), lcm(4, 6), acc)

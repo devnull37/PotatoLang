@@ -1,0 +1,3 @@
+{'pear': 4, 'apple': 5, 'fig': 3, 'kiwi': 4}
+['pear', 'apple', 'fig', 'kiwi']
+{'pear': 0, 'fig': 3, 'kiwi': 4, 'apple': 1}

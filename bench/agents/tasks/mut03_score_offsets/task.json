@@ -1,0 +1,31 @@
+{
+  "id": "mut03_score_offsets",
+  "category": "ml",
+  "compare": "float",
+  "tags": [
+    "mutation"
+  ],
+  "tol": 0.001,
+  "mutation": {
+    "kind": "(N) + (N, 1) broadcast",
+    "bug": "`x @ w + o` with o read as an (N, 1) column; the fix is `x @ w + o[:, 0]`",
+    "yukon": "static",
+    "codes": [
+      "X402"
+    ],
+    "numpy": [
+      "silent",
+      "silent",
+      "silent",
+      "pass",
+      "silent"
+    ],
+    "files": {
+      "mutant": "mutant.ptl",
+      "fixed": "fixed.ptl",
+      "mutant_py": "mutant_np.py",
+      "fixed_py": "fixed_np.py"
+    },
+    "note": "NumPy silently builds an (N, N) score matrix; N = 1 is the only case that passes"
+  }
+}

@@ -1,0 +1,13 @@
+# 45 numbers, each one as an int or as a float (every other one is a float). Equal numbers
+# must keep the order they came in, so 3 and 3.0 show up in the same order as the input.
+var xs = []
+for i in 1..46
+    if i % 2 == 0
+        xs += i * 7 % 9 + 0.0
+    else
+        xs += i * 7 % 9
+    end
+end
+let sorted = sort(xs)
+say sorted
+say len(sorted), sorted[0], sorted[-1]

@@ -1,0 +1,90 @@
+fn apply_op(values, operators)
+    let op = operators.pop()
+    let b = values.pop()
+    if op == "~"
+        values.append(-b)
+        return False
+    end
+    let a = values.pop()
+    if op == "+"
+        values.append(a + b)
+    elif op == "-"
+        values.append(a - b)
+    elif op == "*"
+        values.append(a * b)
+    else
+        if b == 0
+            values.append(0)
+            return True
+        end
+        let q = abs(a) // abs(b)
+        if (a < 0) != (b < 0)
+            values.append(-q)
+        else
+            values.append(q)
+        end
+    end
+    return False
+end
+
+let precedence = {"+": 1, "-": 1, "*": 2, "/": 2, "~": 3}
+let n = int(input())
+var line_index = 0
+while line_index < n
+    let expression = input()
+    let values = []
+    let operators = []
+    var div0 = False
+    var expect_operand = True
+    var i = 0
+
+    while i < len(expression)
+        let c = expression[i]
+        if c.isspace()
+            i += 1
+        elif c.isdigit()
+            var number = 0
+            while i < len(expression) and expression[i].isdigit()
+                number = number * 10 + int(expression[i])
+                i += 1
+            end
+            values.append(number)
+            expect_operand = False
+        elif c == "("
+            operators.append(c)
+            expect_operand = True
+            i += 1
+        elif c == ")"
+            while operators[-1] != "("
+                let zero = apply_op(values, operators)
+                div0 = div0 or zero
+            end
+            operators.pop()
+            expect_operand = False
+            i += 1
+        elif c == "-" and expect_operand
+            operators.append("~")
+            i += 1
+        else
+            while len(operators) > 0 and operators[-1] != "(" and precedence[operators[-1]] >= precedence[c]
+                let zero = apply_op(values, operators)
+                div0 = div0 or zero
+            end
+            operators.append(c)
+            expect_operand = True
+            i += 1
+        end
+    end
+
+    while len(operators) > 0
+        let zero = apply_op(values, operators)
+        div0 = div0 or zero
+    end
+
+    if div0
+        print("DIV0")
+    else
+        print(values[0])
+    end
+    line_index += 1
+end

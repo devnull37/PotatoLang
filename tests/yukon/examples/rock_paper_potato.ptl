@@ -1,0 +1,50 @@
+# Rock, paper, potato: first to 3 wins against the computer, which picks with random.choice()
+# The rules of the patch:
+#   rock beats potato   (it squashes it)
+#   potato beats paper  (it soaks right through it)
+#   paper beats rock    (it wraps it up)
+let moves = ["rock", "paper", "potato"]
+let beats = ["potato", "rock", "paper"] # moves[i] beats beats[i]
+
+fn winner(a, b)
+    if a == b
+        return "draw"
+    elif beats[moves.index(a)] == b
+        return "you"
+    else
+        return "computer"
+    end
+end
+
+var you = 0
+var cpu = 0
+var round_number = 0
+print(f"Rock, paper, potato! First to 3 wins. {spud()}")
+while you < 3 and cpu < 3
+    let raw = input("Your move (rock, paper, potato): ")
+    let mine = raw.strip(" .,!?").lower()
+    if mine not in moves
+        print(f"'{raw.strip()}' is not a move. Try rock, paper or potato.")
+        continue
+    end
+    round_number += 1
+    let theirs = random.choice(moves)
+    let result = winner(mine, theirs)
+    print(f"Round {round_number}: you threw {mine}, the computer threw {theirs}. ", end="")
+    if result == "you"
+        you += 1
+        print("You win the round!")
+    elif result == "computer"
+        cpu += 1
+        print("The computer wins the round.")
+    else
+        print("A draw. Nobody gets mashed.")
+    end
+    print(f"  Score: you {you}, computer {cpu}")
+end
+
+if you > cpu
+    print("you are the rock paper potato champion!".upper())
+else
+    print(f"The computer wins this time. Have a {potato()} potato to cheer up.")
+end

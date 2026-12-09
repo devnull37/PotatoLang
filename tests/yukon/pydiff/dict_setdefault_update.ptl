@@ -1,0 +1,6 @@
+var d = {"x": 1}
+print(d.setdefault("x", 5), d.setdefault("y", 7))
+print(d)
+var e = {"a": 1}
+e.update({"b": 2, "a": 5})
+print(e)

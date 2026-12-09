@@ -1,0 +1,10 @@
+let xs = [3, 1, 3, 2, 1, 4, 2]
+var seen = set()
+var out = []
+for x in xs
+    if x not in seen
+        seen.add(x)
+        out.append(x)
+    end
+end
+print(out, sorted(set(xs)))

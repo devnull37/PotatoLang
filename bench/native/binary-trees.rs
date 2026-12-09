@@ -1,0 +1,1 @@
+fn check(t:&[i64],i:usize)->i64 {if i>=t.len(){0}else{t[i]+check(t,i*2+1)+check(t,i*2+2)}}fn main(){let n=std::hint::black_box((1usize<<14)-1);let mut total=0;for _ in 0..128 {let tree=vec![1i64;n];total+=check(&tree,0);}println!("{}",total);}

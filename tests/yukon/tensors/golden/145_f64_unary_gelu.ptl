@@ -1,0 +1,5 @@
+let x = tensor([[-1.0, 0.0, 1.0], [0.5, 1.5, 2.0]], dtype=f64)
+let result = gelu(x)
+print(result.shape)
+print(result.dtype)
+print(result.tolist())

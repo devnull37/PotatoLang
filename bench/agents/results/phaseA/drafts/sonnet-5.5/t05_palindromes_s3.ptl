@@ -1,0 +1,11 @@
+let n = int(input())
+let allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+for i in range(n):
+    let s = input()
+    let t = [c.lower() for c in s if c in allowed]
+    if t == t[::-1]:
+        print("YES")
+    else:
+        print("NO")
+    end
+end

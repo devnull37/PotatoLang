@@ -1,0 +1,2 @@
+let n = int(ask("Enter input: \n"))
+say n

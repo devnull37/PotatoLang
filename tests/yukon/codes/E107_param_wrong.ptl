@@ -1,0 +1,4 @@
+fn add_one(xs: list[int])
+    xs.append(1)
+end
+add_one([1])

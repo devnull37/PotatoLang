@@ -1,0 +1,691 @@
+{
+  "schema": "ptl.p5-perf/1",
+  "suite": "perf",
+  "runs": 7,
+  "cpu_pin": 7,
+  "threads": 1,
+  "python": "3.13.5",
+  "platform": "Linux-6.12.107+deb13-amd64-x86_64-with-glibc2.41",
+  "load": [
+    10.92431640625,
+    9.81396484375,
+    9.33251953125
+  ],
+  "binary_sha256": "201d8b8ed27ed7fab4fc3dbd81fcee827c901f52e14b64ffeff0d11e017a6b8d",
+  "rows": [
+    {
+      "benchmark": "fib",
+      "stdout": "2178309\n",
+      "parity": true,
+      "c_compile_s": 0.48352473694831133,
+      "tiers": {
+        "python": {
+          "samples": [
+            {
+              "wall_s": 1.1116870890837163,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.7368160400073975,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.5966373281553388,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.8386611819732934,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.86712526390329,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.0034873660188168,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.9470577449537814,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.5966373281553388,
+          "median_s": 0.86712526390329,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "default": {
+          "samples": [
+            {
+              "wall_s": 0.09962481795810163,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.04931821604259312,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.056800606893375516,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.06471586786210537,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.0995350768789649,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.08493470586836338,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.07314818305894732,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.04931821604259312,
+          "median_s": 0.07314818305894732,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "vm": {
+          "samples": [
+            {
+              "wall_s": 2.3956705771852285,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.8061339540872723,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.7355118850246072,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.9089415839407593,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.8631005748175085,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.7405762779526412,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.5260120308957994,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 1.5260120308957994,
+          "median_s": 1.8061339540872723,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "jit": {
+          "samples": [
+            {
+              "wall_s": 0.06245216284878552,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.05182752199470997,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.04639973398298025,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.05811358685605228,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.07150551001541317,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.06488547497428954,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.06403092388063669,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.04639973398298025,
+          "median_s": 0.06245216284878552,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "c": {
+          "samples": [
+            {
+              "wall_s": 0.010144510073587298,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.011581858852878213,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.010550488950684667,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.025269248988479376,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.012224612990394235,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.010535130044445395,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.009449075907468796,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.009449075907468796,
+          "median_s": 0.010550488950684667,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        }
+      }
+    },
+    {
+      "benchmark": "loop3m",
+      "stdout": "315\n",
+      "parity": true,
+      "c_compile_s": 0.08178042084909976,
+      "tiers": {
+        "python": {
+          "samples": [
+            {
+              "wall_s": 1.1883135719690472,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.4662608429789543,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.3076187090482563,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.495119993109256,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.0790078591089696,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.1099471349734813,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.1245854930020869,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 1.0790078591089696,
+          "median_s": 1.1883135719690472,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "default": {
+          "samples": [
+            {
+              "wall_s": 0.08914951491169631,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.14202436711639166,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.13106034393422306,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.054878117982298136,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.0610344170127064,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.059074413031339645,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.1585345179773867,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.054878117982298136,
+          "median_s": 0.08914951491169631,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "vm": {
+          "samples": [
+            {
+              "wall_s": 1.937897815136239,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 2.0180200268514454,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 2.0491205560974777,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.4254596349783242,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.5393107149284333,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.4505592889618129,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 1.504084434127435,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 1.4254596349783242,
+          "median_s": 1.5393107149284333,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "jit": {
+          "samples": [
+            {
+              "wall_s": 0.07707789493724704,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.034676324808970094,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.14092055102810264,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.07249777601100504,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.05455720005556941,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.03259327705018222,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.06404928001575172,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.03259327705018222,
+          "median_s": 0.06404928001575172,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "c": {
+          "samples": [
+            {
+              "wall_s": 0.03862916096113622,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.045475162798538804,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.050842240918427706,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.042855954030528665,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.024245453998446465,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.0180608332157135,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.03510588011704385,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.0180608332157135,
+          "median_s": 0.03862916096113622,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        }
+      }
+    },
+    {
+      "benchmark": "startup",
+      "stdout": "Hello, World\n",
+      "parity": true,
+      "c_compile_s": 0.08656218997202814,
+      "tiers": {
+        "python": {
+          "samples": [
+            {
+              "wall_s": 0.06598011706955731,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.04503718996420503,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.022696502972394228,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.024477560073137283,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.026540239108726382,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.03769556898623705,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.07691734097898006,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.022696502972394228,
+          "median_s": 0.03769556898623705,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "default": {
+          "samples": [
+            {
+              "wall_s": 0.0067129849921911955,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.015496102161705494,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.006459387950599194,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.006140033947303891,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.031430026050657034,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.04111201781779528,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.02440310805104673,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.006140033947303891,
+          "median_s": 0.015496102161705494,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "vm": {
+          "samples": [
+            {
+              "wall_s": 0.0069014758337289095,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.008974063908681273,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.00622977688908577,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.005931064020842314,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.008907795883715153,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.010978781851008534,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.044201709097251296,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.005931064020842314,
+          "median_s": 0.008907795883715153,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "jit": {
+          "samples": [
+            {
+              "wall_s": 0.01404881407506764,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.009445938980206847,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.005471621872857213,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.0062821670435369015,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.0088931480422616,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.008804408134892583,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.020780763123184443,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.005471621872857213,
+          "median_s": 0.0088931480422616,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        },
+        "c": {
+          "samples": [
+            {
+              "wall_s": 0.007294580107554793,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.0034446921199560165,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.002088789129629731,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.004873685073107481,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.005004486069083214,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.0046087950468063354,
+              "peak_rss_kb": null,
+              "allocations": null
+            },
+            {
+              "wall_s": 0.005692907143384218,
+              "peak_rss_kb": null,
+              "allocations": null
+            }
+          ],
+          "best_s": 0.002088789129629731,
+          "median_s": 0.004873685073107481,
+          "instructions": null,
+          "perf_reason": "perf not installed"
+        }
+      }
+    }
+  ],
+  "notes": [
+    "All process start, checking, lowering, cold compilation and tier-up are included in wall time.",
+    "C compilation is separate. Allocation instrumentation is unavailable.",
+    "Fixtures cover the runnable perf subset, not the complete release suite."
+  ]
+}

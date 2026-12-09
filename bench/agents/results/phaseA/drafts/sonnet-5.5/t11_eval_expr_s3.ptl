@@ -1,0 +1,70 @@
+fn factor(s, i, err)
+    if s[i] == "-"
+        let r = factor(s, i + 1, err)
+        return (-r[0], r[1])
+    end
+    if s[i] == "("
+        let r = expr(s, i + 1, err)
+        return (r[0], r[1] + 1)
+    end
+    var p = i
+    while p < len(s) and s[p].isdigit()
+        p = p + 1
+    end
+    return (int(s[i:p]), p)
+end
+
+fn term(s, i, err)
+    let r = factor(s, i, err)
+    var v = r[0]
+    var p = r[1]
+    while p < len(s) and (s[p] == "*" or s[p] == "/")
+        let r2 = factor(s, p + 1, err)
+        let b = r2[0]
+        if s[p] == "*"
+            v = v * b
+        else
+            if b == 0
+                err[0] = True
+                v = 0
+            else
+                let q = abs(v) // abs(b)
+                if (v < 0) != (b < 0)
+                    v = -q
+                else
+                    v = q
+                end
+            end
+        end
+        p = r2[1]
+    end
+    return (v, p)
+end
+
+fn expr(s, i, err)
+    let r = term(s, i, err)
+    var v = r[0]
+    var p = r[1]
+    while p < len(s) and (s[p] == "+" or s[p] == "-")
+        let r2 = term(s, p + 1, err)
+        if s[p] == "+"
+            v = v + r2[0]
+        else
+            v = v - r2[0]
+        end
+        p = r2[1]
+    end
+    return (v, p)
+end
+
+let n = int(input())
+for _ in range(n)
+    let s = input().replace(" ", "").strip()
+    let err = [False]
+    let r = expr(s, 0, err)
+    if err[0]
+        print("DIV0")
+    else
+        print(r[0])
+    end
+end

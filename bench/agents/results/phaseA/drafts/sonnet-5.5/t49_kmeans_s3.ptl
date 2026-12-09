@@ -1,0 +1,56 @@
+let first = input().split()
+let n = int(first[0])
+let k = int(first[1])
+var xs = []
+var ys = []
+for i in range(n):
+    let p = input().split()
+    xs.append(float(p[0]))
+    ys.append(float(p[1]))
+end
+var cx = [xs[i] for i in range(k)]
+var cy = [ys[i] for i in range(k)]
+var labels = [-1 for i in range(n)]
+var steps = 0
+while steps < 100:
+    steps += 1
+    var changed = False
+    for i in range(n):
+        var best = 0
+        var bd = (xs[i] - cx[0]) ** 2 + (ys[i] - cy[0]) ** 2
+        for j in range(1, k):
+            let d = (xs[i] - cx[j]) ** 2 + (ys[i] - cy[j]) ** 2
+            if d < bd:
+                bd = d
+                best = j
+            end
+        end
+        if labels[i] != best:
+            changed = True
+            labels[i] = best
+        end
+    end
+    if not changed:
+        break
+    end
+    var sx = [0.0 for j in range(k)]
+    var sy = [0.0 for j in range(k)]
+    var cnt = [0 for j in range(k)]
+    for i in range(n):
+        let l = labels[i]
+        sx[l] += xs[i]
+        sy[l] += ys[i]
+        cnt[l] += 1
+    end
+    for j in range(k):
+        if cnt[j] > 0:
+            cx[j] = sx[j] / cnt[j]
+            cy[j] = sy[j] / cnt[j]
+        end
+    end
+end
+print(f"steps {steps}")
+for j in range(k):
+    let size = len([1 for l in labels if l == j])
+    print(f"{cx[j]:.3f} {cy[j]:.3f} {size}")
+end

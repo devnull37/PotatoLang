@@ -1,0 +1,50 @@
+fn group(d)
+    var out = ""
+    let n = len(d)
+    for i in range(n)
+        if i > 0 and (n - i) % 3 == 0
+            out = out + ","
+        end
+        out = out + d[i]
+    end
+    return out
+end
+
+fn fmt(line)
+    var neg = False
+    var s = line
+    if s[0] == "-"
+        neg = True
+        s = s[1:]
+    end
+    var ip = s
+    var fp = ""
+    if "." in s
+        let parts = s.split(".")
+        ip = parts[0]
+        fp = parts[1]
+    end
+    fp = fp + "00"
+    let d3 = fp[2]
+    var cents = int(ip + fp[0] + fp[1])
+    if d3 >= "5"
+        cents = cents + 1
+    end
+    var digits = str(cents)
+    while len(digits) < 3
+        digits = "0" + digits
+    end
+    let whole = str(int(digits[0:len(digits) - 2]))
+    let frac = digits[len(digits) - 2:]
+    let g = group(whole)
+    if neg and cents > 0
+        return "-" + g + "." + frac
+    end
+    return g + "." + frac
+end
+
+let n = int(input())
+for k in range(n)
+    let line = input().strip()
+    print(fmt(line))
+end

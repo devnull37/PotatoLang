@@ -1,0 +1,12 @@
+# Exactly 20 items (the last size for the insertion sort), then 21 (the first merge size).
+# Each number is there as an int and as a float, so ties must keep their order.
+var twenty = []
+for i in 1..11
+    twenty += i * 3 % 7
+    twenty += i * 3 % 7 + 0.0
+end
+say len(twenty)
+say sort(twenty)
+var twentyone = copy(twenty)
+twentyone += 4
+say sort(twentyone)

@@ -1,0 +1,23 @@
+fn next_seed(s: int) -> int
+    return (s * 3877 + 29573) % 139968
+end
+
+type Row(key: int, payload: int)
+
+fn work(n: int, seed: int) -> int
+    var rows: list[Row] = []
+    var state = seed
+    for i in range(n)
+        state = next_seed(state)
+        rows.append(Row(state * n + i, i))
+    end
+    let ordered = sorted(rows, key=lambda row: row.key)
+    var checksum = 0
+    for i in range(n)
+        checksum = (checksum + ordered[i].payload * (i + 1)) % 1000000007
+    end
+    return checksum
+end
+let n = int(sys.argv[1])
+let seed = int(sys.argv[2])
+print(work(n, seed))

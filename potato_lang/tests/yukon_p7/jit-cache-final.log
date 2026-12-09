@@ -1,0 +1,12 @@
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+    Finished `release` profile [optimized] target(s) in 16.77s
+     Running tests/cache.rs (/root/.cache/ptl-targets/p7/target/release/deps/cache-188374a894ac20ce)
+
+running 4 tests
+test background_compilation_returns_owned_code_without_executing_hosts ... ok
+test concurrent_cache_writers_publish_complete_artifacts ... ok
+test runtime_addresses_are_rebound_for_the_current_registry ... ok
+test roundtrip_invalidation_and_corruption_are_safe_misses ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

@@ -1,0 +1,17 @@
+fn bsearch(xs: list[int], target: int) -> int
+    var lo = 0
+    var hi = len(xs) - 1
+    while lo <= hi
+        let mid = (lo + hi) // 2
+        if xs[mid] == target
+            return mid
+        elif xs[mid] < target
+            lo = mid + 1
+        else
+            hi = mid - 1
+        end
+    end
+    return -1
+end
+let data = [1, 3, 5, 7, 9, 11]
+print([bsearch(data, t) for t in [1, 7, 11, 4, 0, 12]])

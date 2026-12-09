@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.run-2.schema.json",
+  "title": "ptl.run/2: result of potato run --json (last line of run --stream)",
+  "type": "object",
+  "required": ["schema", "ok", "exit", "stdout", "stdout_truncated", "ms", "tier", "error"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "ptl.run/2"},
+    "ok": {"type": "boolean"},
+    "exit": {"type": "integer"},
+    "stdout": {"type": "string"},
+    "stdout_truncated": {"type": "boolean"},
+    "ms": {"type": "integer", "minimum": 0},
+    "tier": {"type": "string"},
+    "error": {"oneOf": [{"type": "null"}, {"$ref": "ptl.diag-2.schema.json"}]}
+  },
+  "$defs": {
+    "stdout_event": {
+      "type": "object",
+      "required": ["type", "text"],
+      "additionalProperties": false,
+      "properties": {"type": {"const": "stdout"}, "text": {"type": "string"}}
+    }
+  }
+}

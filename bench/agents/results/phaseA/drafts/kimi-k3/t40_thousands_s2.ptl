@@ -1,0 +1,48 @@
+fn group3(d)
+    var out = ""
+    var cnt = 0
+    var j = len(d) - 1
+    while j >= 0
+        out = d[j] + out
+        cnt += 1
+        if cnt % 3 == 0 and j > 0
+            out = "," + out
+        end
+        j -= 1
+    end
+    return out
+end
+
+fn fmt(line)
+    var neg = False
+    var s = line
+    if s[0] == "-"
+        neg = True
+        s = s[1:]
+    end
+    var ip = s
+    var fp = ""
+    if "." in s
+        let parts = s.split(".")
+        ip = parts[0]
+        fp = parts[1]
+    end
+    let f2 = (fp + "00")[:2]
+    var cents = int(ip) * 100 + int(f2)
+    if len(fp) > 2 and fp[2] >= "5"
+        cents += 1
+    end
+    var sign = ""
+    if neg and cents != 0
+        sign = "-"
+    end
+    let rem = cents % 100
+    return f"{sign}{group3(str(cents // 100))}.{rem:02d}"
+end
+
+let n = int(input())
+var i = 0
+while i < n
+    print(fmt(input().strip()))
+    i += 1
+end

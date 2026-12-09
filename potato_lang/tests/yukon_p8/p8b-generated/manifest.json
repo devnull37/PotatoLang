@@ -1,0 +1,38 @@
+{
+  "compiler_sha256": "d8397d2a285b47e14fc65da8ec7b76964ca05ea9a189e60ace8dc4ac105e4f3b",
+  "flags": [
+    "-std=gnu11",
+    "-O3",
+    "-march=native",
+    "-ffp-contract=off",
+    "-fno-fast-math",
+    "-fno-math-errno"
+  ],
+  "cpu": 6,
+  "tasks": {
+    "fib": {
+      "c_sha256": "fd8d12f54de61de8272a022ce050a452be70986b44ce1492ecf37fa036841ee3",
+      "report_sha256": "85df100dd2b33b2d9dedd873db76784de773bd254a83117fdb277b4669be982e"
+    },
+    "nbody": {
+      "c_sha256": "b7c6ca2bdfe3c36a7608b79286a18e06cac744287db963774e12989cf0c894dd",
+      "report_sha256": "23cb5a676d4778eb73981d70c224ea187c28769c70b95b25dd7ff42ffd4d8a90"
+    },
+    "spectral-norm": {
+      "c_sha256": "f192a507247d1a9b9b022207d242c5a40d5b76b9ba14279a8e733645d1b184fa",
+      "report_sha256": "9cc05f8225bd89c6379868479bdbc0c648d0042d6cffc20d13b9d6da12513053"
+    },
+    "mandelbrot": {
+      "c_sha256": "49dd06879b377f7908087f80246a5ed0530ed7513dc737befcf2b2c151c5ae12",
+      "report_sha256": "5c1eaf12a5537aae0ddc650d56c10a4812a2960260728ae41d348d173825b88a"
+    },
+    "binary-trees": {
+      "c_sha256": "26b6aee070fb52ce4b22f55b32f51fa6d5066b52868e228e58976760f15975e6",
+      "report_sha256": "01720fcaf24717f41c7bd147abd21c736c511eef2ff8c6314513cd7ad0f1400c"
+    },
+    "points": {
+      "c_sha256": "27399c640c49e8f9517372e6c7d2baad2b8b180f46b62a04f594e9e270179f71",
+      "report_sha256": "a6ee2afb3a4a27a4c36f3ed999ebaae46a79177ff5ca73daa9322f3f471e696c"
+    }
+  }
+}

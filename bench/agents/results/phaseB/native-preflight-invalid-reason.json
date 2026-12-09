@@ -1,0 +1,4 @@
+{
+  "excluded": true,
+  "reason": "Preflight only; wrapper wrongly passed --format to outline/fix. Corrected and live endpoint smoke passed. Interrupted unfinished probes have no measured first draft."
+}

@@ -1,0 +1,2 @@
+# The first item is a list, so the error comes before any adding.
+say sum([[1, 2], 3])

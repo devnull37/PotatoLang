@@ -1,0 +1,27 @@
+let n = int(input())
+let records = []
+var i = 0
+
+while i < n:
+    let parts = input().split()
+    let name = parts[0]
+    let age = int(parts[1])
+    let score = int(parts[2])
+    records.append((-score, age, i, name))
+    i += 1
+end
+
+let ordered = sorted(records)
+var rank = 0
+i = 0
+
+while i < n:
+    let record = ordered[i]
+    if i == 0:
+        rank = 1
+    elif record[0] != ordered[i - 1][0] or record[1] != ordered[i - 1][1]:
+        rank = i + 1
+    end
+    print(rank, record[3], record[1], -record[0])
+    i += 1
+end

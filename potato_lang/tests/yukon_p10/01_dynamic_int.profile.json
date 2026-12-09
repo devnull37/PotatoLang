@@ -1,0 +1,87 @@
+{
+  "schema": "ptl.profile/2",
+  "ms": 1188,
+  "tier": "jit",
+  "hot": [
+    {
+      "sym": "fn tally",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/01_dynamic_int.ptl:1:1-2",
+      "self_pct": 99.96066515196303,
+      "total_pct": 99.96066515196303,
+      "calls": 1
+    },
+    {
+      "sym": "<module>",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/01_dynamic_int.ptl:8:7-8",
+      "self_pct": 0.0393348480369744,
+      "total_pct": 100,
+      "calls": 1
+    }
+  ],
+  "hot_lines": [
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/01_dynamic_int.ptl:4:9-10",
+      "src": "        total += i",
+      "pct": 66.72769438066189
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/01_dynamic_int.ptl:3:5-6",
+      "src": "    for i in range(n)",
+      "pct": 33.229192366387295
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/01_dynamic_int.ptl:1:1-2",
+      "src": "fn tally(n: Any)",
+      "pct": 0.03875726444548008
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/01_dynamic_int.ptl:8:7-8",
+      "src": "print(tally(2000000))",
+      "pct": 0.00435598850534088
+    }
+  ],
+  "alloc": {
+    "bytes": 6873,
+    "top": [
+      {
+        "sym": "<startup>",
+        "bytes": 4864
+      },
+      {
+        "sym": "<module>",
+        "bytes": 1637
+      },
+      {
+        "sym": "fn tally",
+        "bytes": 372
+      }
+    ]
+  },
+  "kernels": [],
+  "notes": [
+    {
+      "code": "P800",
+      "sev": "info",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/01_dynamic_int.ptl:1:10-11",
+      "sym": "fn tally",
+      "msg": "hot function has untyped values: `n` is Any from an explicit dynamic annotation; tagged values block native speed",
+      "hint": "fix: annotate the numeric parameter/local, normalize call-site types, and run with --tier jit",
+      "src": "fn tally(n: Any)",
+      "fixes": [
+        {
+          "id": "P800.repair",
+          "app": "maybe",
+          "title": "annotate the observed parameter type to enable unboxed native execution",
+          "edits": [
+            {
+              "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/01_dynamic_int.ptl:1:1-17",
+              "new": "fn tally(n: int)"
+            }
+          ]
+        }
+      ],
+      "snippet": "1 | fn tally(n: Any)\n  |          ^",
+      "docs": "potato explain P800"
+    }
+  ]
+}

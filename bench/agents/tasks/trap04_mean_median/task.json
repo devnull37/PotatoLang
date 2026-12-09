@@ -1,0 +1,13 @@
+{
+  "id": "trap04_mean_median",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "numbers: `/` on ints",
+    "python_reflex": "`sum(xs) / len(xs)` and `(a + b) / 2` expecting a float (C/Java/phase-1 ptl truncate)",
+    "yukon": "same",
+    "codes": [],
+    "note": "Yukon `/` is true division; `//` floors toward minus infinity"
+  }
+}

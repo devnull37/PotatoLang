@@ -1,0 +1,49 @@
+fn safe(cols, row, col)
+    var r = 0
+    while r < row
+        if cols[r] == col or abs(cols[r] - col) == row - r
+            return False
+        end
+        r = r + 1
+    end
+    return True
+end
+
+fn search(n, row, cols, best)
+    if row == n
+        if len(best) == 0
+            for i in range(n)
+                best.append(cols[i] + 1)
+            end
+        end
+        return 1
+    end
+    var total = 0
+    var c = 0
+    while c < n
+        if safe(cols, row, c)
+            cols[row] = c
+            total = total + search(n, row + 1, cols, best)
+        end
+        c = c + 1
+    end
+    return total
+end
+
+fn solve_one(n)
+    let cols = [0] * n
+    let best = []
+    let count = search(n, 0, cols, best)
+    if count == 0
+        print(0)
+    else
+        print(" ".join([str(count)] + [str(x) for x in best]))
+    end
+end
+
+var t = int(input())
+var k = 0
+while k < t
+    solve_one(int(input()))
+    k = k + 1
+end

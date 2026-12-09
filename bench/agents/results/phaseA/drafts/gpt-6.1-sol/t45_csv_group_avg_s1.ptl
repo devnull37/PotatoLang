@@ -1,0 +1,76 @@
+fn parse_csv(line)
+    var fields = []
+    var field = ""
+    var quoted = False
+    var i = 0
+    while i < len(line)
+        let ch = line[i]
+        if ch == '"'
+            if quoted and i + 1 < len(line) and line[i + 1] == '"'
+                field += '"'
+                i += 2
+            else
+                quoted = not quoted
+                i += 1
+            end
+        elif ch == "," and not quoted
+            fields.append(field)
+            field = ""
+            i += 1
+        else
+            field += ch
+            i += 1
+        end
+    end
+    fields.append(field)
+    return fields
+end
+
+let names = input().split()
+let n = int(input())
+let header = parse_csv(input())
+let group_index = header.index(names[0])
+let value_index = header.index(names[1])
+let totals = {}
+let counts = {}
+
+var row_index = 1
+while row_index < n
+    let row = parse_csv(input())
+    let group = row[group_index]
+    let value = row[value_index]
+    if group not in counts
+        counts[group] = 0
+        totals[group] = 0
+    end
+    if value != ""
+        counts[group] += 1
+        totals[group] += int(value)
+    end
+    row_index += 1
+end
+
+let groups = sorted(counts)
+var i = 0
+while i < len(groups)
+    let group = groups[i]
+    let count = counts[group]
+    if count == 0
+        print(f"{group}|0|-")
+    else
+        let total = totals[group]
+        let scaled = abs(total) * 100
+        var cents = scaled // count
+        if (scaled % count) * 2 >= count
+            cents += 1
+        end
+        var sign = ""
+        if total < 0 and cents != 0
+            sign = "-"
+        end
+        let whole = cents // 100
+        let fraction = str(cents % 100).zfill(2)
+        print(f"{group}|{count}|{sign}{whole}.{fraction}")
+    end
+    i += 1
+end

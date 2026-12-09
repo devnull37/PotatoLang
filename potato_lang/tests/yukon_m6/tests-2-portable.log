@@ -1,0 +1,20 @@
+
+running 3 tests
+test dense_adam_does_not_export_or_import_tensor_storage ... ok
+test finite_scan_checks_only_the_view_and_never_ignores_nonfinite_values ... ok
+test adam_vector_lanes_and_tails_match_scalar_rounding_with_views_and_snapshots ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 7 tests
+test adam_matches_scalar_bias_correction_and_keeps_snapshots ... ok
+test global_norm_is_stable_and_clipping_is_functional ... ok
+test minibatches_shuffle_samples_include_tail_and_preserve_alignment ... ok
+test nonfinite_faults_at_first_primitive_and_scoped_override_restores ... ok
+test nonfinite_rows_do_not_hide_finite_row_overflow ... ok
+test stable_losses_large_logits_and_dense_label_gradients ... ok
+test fused_relu_cannot_hide_negative_overflow_even_in_parallel_tiles ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+

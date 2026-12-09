@@ -1,0 +1,56 @@
+# Common-algorithm benchmark; N and seed come from argv.
+fn next_seed(s: int) -> int
+    return (s * 3877 + 29573) % 139968
+end
+
+fn work(n: int, seed: int) -> int
+    var perm: list[int] = [0] * n
+    for i in range(n)
+        perm[i] = i
+    end
+    var count: list[int] = [0] * n
+    var maximum = 0
+    var checksum = 0
+    var parity = 1
+    var r = n
+    while True
+        while r != 1
+            count[r - 1] = r
+            r -= 1
+        end
+        var p = perm.copy()
+        var flips = 0
+        while p[0] != 0
+            let k = p[0]
+            for j in range((k + 1) // 2)
+                let tmp = p[j]
+                p[j] = p[k - j]
+                p[k - j] = tmp
+            end
+            flips += 1
+        end
+        maximum = max(maximum, flips)
+        checksum += parity * flips
+        parity = -parity
+        while True
+            if r == n
+                return checksum * 100 + maximum + seed
+            end
+            let first = perm[0]
+            for j in range(r)
+                perm[j] = perm[j + 1]
+            end
+            perm[r] = first
+            count[r] -= 1
+            if count[r] > 0
+                break
+            end
+            r += 1
+        end
+    end
+    return 0
+end
+let n = int(sys.argv[1])
+let seed = int(sys.argv[2])
+assert n >= 1 and n <= 11 and seed >= 0 and seed < 139968
+print(work(n, seed))

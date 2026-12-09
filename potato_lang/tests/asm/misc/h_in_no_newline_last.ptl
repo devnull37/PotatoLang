@@ -1,0 +1,4 @@
+# The last line has no newline at all: it still counts.
+let a = ask("Enter input: \n")
+let b = int(ask("Enter input: \n"))
+say "[{a}]", b

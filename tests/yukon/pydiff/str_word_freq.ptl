@@ -1,0 +1,8 @@
+let text = "the quick brown fox jumps over the lazy dog the end"
+var counts = {}
+for w in text.split()
+    counts[w] = counts.get(w, 0) + 1
+end
+let top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+print(top[:3])
+print(len(counts), counts["the"])

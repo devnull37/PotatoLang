@@ -1,0 +1,4 @@
+let result = ones((1, 3), dtype=i32)
+print(result.shape)
+print(result.dtype)
+print(result.tolist())

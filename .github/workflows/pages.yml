@@ -1,0 +1,56 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: potato_lang
+
+      - name: Build the VM-only playground wasm
+        working-directory: potato_lang
+        run: cargo rustc --release --locked --lib --no-default-features --target wasm32-unknown-unknown --crate-type cdylib
+
+      - name: Copy wasm and refresh playground examples
+        run: |
+          cp potato_lang/target/wasm32-unknown-unknown/release/potatolang.wasm docs/potato.wasm
+          bash scripts/build-wasm.sh --examples-only
+          test -s docs/potato.wasm
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

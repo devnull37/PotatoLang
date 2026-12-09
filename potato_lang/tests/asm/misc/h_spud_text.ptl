@@ -1,0 +1,3 @@
+# spud() is one character: the potato emoji.
+say spud() == "🥔", len(spud()), spud() + spud()
+say text(spud()) == spud(), type_of(spud()), upper(spud()) == spud()

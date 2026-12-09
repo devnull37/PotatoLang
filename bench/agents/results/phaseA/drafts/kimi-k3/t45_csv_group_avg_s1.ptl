@@ -1,0 +1,101 @@
+fn parse_line(s):
+    var fields = []
+    var cur = ""
+    var in_q = False
+    var i = 0
+    while i < len(s):
+        let c = s[i]
+        if in_q:
+            if c == "\"":
+                if i + 1 < len(s) and s[i + 1] == "\"":
+                    cur = cur + "\""
+                    i = i + 2
+                else:
+                    in_q = False
+                    i = i + 1
+                end
+            else:
+                cur = cur + c
+                i = i + 1
+            end
+        else:
+            if c == ",":
+                fields.append(cur)
+                cur = ""
+                i = i + 1
+            elif c == "\"":
+                in_q = True
+                i = i + 1
+            else:
+                cur = cur + c
+                i = i + 1
+            end
+        end
+    end
+    fields.append(cur)
+    return fields
+end
+
+let names = input().split(" ")
+let gname = names[0]
+let vname = names[1]
+let n = int(input())
+let header = parse_line(input())
+var gi = 0
+var vi = 0
+var k = 0
+while k < len(header):
+    if header[k] == gname:
+        gi = k
+    end
+    if header[k] == vname:
+        vi = k
+    end
+    k = k + 1
+end
+var counts = {}
+var sums = {}
+var r = 1
+while r < n:
+    let row = parse_line(input())
+    let g = row[gi]
+    let v = row[vi]
+    if not (g in counts):
+        counts[g] = 0
+        sums[g] = 0
+    end
+    if v != "":
+        counts[g] = counts[g] + 1
+        sums[g] = sums[g] + int(v)
+    end
+    r = r + 1
+end
+let keys = sorted(counts.keys())
+var m = 0
+while m < len(keys):
+    let g = keys[m]
+    let c = counts[g]
+    var avg = "-"
+    if c > 0:
+        let total = sums[g]
+        let neg = total < 0
+        var a = total
+        if neg:
+            a = -a
+        end
+        let q = (2 * a * 100 + c) // (2 * c)
+        let whole = q // 100
+        let frac = q % 100
+        var fs = str(frac)
+        if frac < 10:
+            fs = "0" + fs
+        end
+        var body = str(whole) + "." + fs
+        if neg and q > 0:
+            body = "-" + body
+        end
+        avg = body
+    end
+    print(g + "|" + str(c) + "|" + avg)
+    m = m + 1
+end

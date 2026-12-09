@@ -1,0 +1,18 @@
+type P(w: tensor, b: tensor)
+fn loss(p, x, y)
+    let z = x @ p.w + p.b
+    return cross_entropy(z, y)
+end
+let x = tensor([[1.0, 0.0], [0.0, 1.0]], dtype=f64)
+let y = tensor([0, 1])
+var p = P(zeros(2, 2, dtype=f64), zeros(2, dtype=f64))
+var st = adam_state(p)
+let initial = loss(p, x, y)
+for step in range(10)
+    let l, g = value_and_grad(loss)(p, x, y)
+    p, st = adam(p, clip_grad_norm(g, 1.0), st, lr=0.1)
+    assert l > 0.0
+end
+assert st.step == 10
+assert loss(p, x, y) < initial
+print("training step ok")

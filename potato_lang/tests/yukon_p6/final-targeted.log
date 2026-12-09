@@ -1,0 +1,109 @@
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `release` profile [optimized] target(s) in 34.98s
+     Running tests/yukon_p4.rs (/root/.cache/ptl-targets/p6/release/deps/yukon_p4-7d3f48aed1243f9a)
+
+running 26 tests
+test boundaries_opaque_handles_and_result_ownership ... ok
+test builtin_aliases_and_immutable_globals ... ok
+test boundary_stubs_check_types_and_convert_values_once ... ok
+test comparison_chain_single_evaluation_and_lazy_rhs ... ok
+test dynamic_fallback_propagates_and_keeps_unrelated_native_ids_valid ... ok
+test dynamic_power_result_is_not_assumed_integer_from_its_operands ... ok
+test indexed_assignment_and_augassign_evaluation_order ... ok
+test inferred_functions_recursion_and_forward_calls ... ok
+test keyword_order_and_defaults_evaluated_per_call ... ok
+test lists_value_semantics_places_range_steps_and_snapshot_iteration ... ok
+test none_fields_are_distinct_from_empty_tuples ... ok
+test optional_guard_flow_merges_and_short_circuits ... ok
+test optionals_narrow_and_inject_at_typed_calls_and_returns ... ok
+test python_arithmetic_and_promotion ... ok
+test rc_bearing_comparison_chain_has_definite_assignment ... ok
+test records_tuples_destructuring_and_field_places ... ok
+test resolved_module_names_respect_local_shadowing ... ok
+test runtime_imports_have_concrete_signatures_and_semantic_names ... ok
+test shape_descriptors_products_paths_and_fresh_call_bindings ... ok
+test short_circuit_and_while_continue ... ok
+test source_spans_and_faults_match_p3 ... ok
+test tensor_entry_guards_and_strided_descriptor_reads ... ok
+test generated_yukon_programs_match_r3_reference ... ok
+test typed_perf_function_coverage ... ok
+test unsupported_callee_body_propagates_through_mutual_recursion ... ok
+test twenty_thousand_lines_lowering_acceptance ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+     Running tests/yukon_p5.rs (/root/.cache/ptl-targets/p6/release/deps/yukon_p5-fca05748f0995d27)
+
+running 17 tests
+test direct_native_calls_execute_the_callee_shape_guards ... ok
+test dynamic_and_unsupported_functions_fall_back ... ok
+test hello_does_not_compile ... ok
+test faults_retain_exact_vm_diagnostics_and_effects_happen_once ... ok
+test imported_functions_do_not_match_native_entries_by_name ... ok
+test inferred_fib_tiers_up_during_the_first_call ... ok
+test lazy_unused_functions_and_default_keywords ... ok
+test list_unpacking_falls_back_without_disabling_unrelated_native_functions ... ok
+test loop_threshold_and_continue ... ok
+test native_handles_and_lists_keep_value_semantics ... ok
+test permissive_floats_and_custom_depth_limits_use_the_vm ... ok
+test permissive_numeric_annotations_preserve_observable_integer_values ... ok
+test shared_runtime_rng_and_exit ... ok
+test tensor_entry_contracts_are_fresh_per_call ... ok
+test the_thousandth_call_triggers_speed_compilation ... ok
+test top_level_native_loop_faults_keep_the_module_environment ... ok
+test public_race_runs_all_four_tiers ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+     Running tests/yukon_p6.rs (/root/.cache/ptl-targets/p6/release/deps/yukon_p6-2bed12dd2b23e6ae)
+
+running 9 tests
+test active_nested_ranges_transfer_once_without_repeating_effects ... ok
+test annotated_list_growth_validates_only_new_elements ... ok
+test list_methods_preserve_copies_arguments_and_fault_locals ... ok
+test mixed_comparisons_keep_large_integers_exact_in_native_code ... ok
+test monomorphic_integer_float_annotations_keep_integer_storage_native ... ok
+test native_formats_membership_and_comprehensions_match_bytecode ... ok
+test native_indexed_writes_release_dead_list_snapshots ... ok
+test while_osr_transfers_live_lists_and_preserves_fault_replay ... ok
+test list_growth_is_linear_in_all_enabled_tiers ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s
+
+     Running tests/yukon_r4.rs (/root/.cache/ptl-targets/p6/release/deps/yukon_r4-01d00a2f5814e1a7)
+
+running 14 tests
+test close_numbers_and_tensor_shape_and_tolerances ... ok
+test assert_close_keyword_failures_keep_sides_and_text_faults_keep_fixes ... ok
+test close_preserves_scalar_assertion_semantics_during_autodiff ... ok
+test equality_sides_are_evaluated_once ... ok
+test fails_is_lazy_test_only_and_recovers_fault_context ... ok
+test output_and_memory_caps_produce_limit_envelopes ... ok
+test output_is_bounded_at_unicode_boundaries ... ok
+test deadlines_kill_infinite_loops_and_sleep_within_100ms ... ok
+test rerun_selects_exact_failures_across_files_and_shell_quotes ... ok
+test seed_input_exit_and_stream_are_preserved ... ok
+test test_state_is_reproducible_and_fail_fast_counts_skips ... ok
+test setup_faults_and_test_exit_are_reported ... ok
+test warnings_are_attached_to_tests ... ok
+test thirty_golden_ndjson_files ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+     Running tests/yukon_vm.rs (/root/.cache/ptl-targets/p6/release/deps/yukon_vm-3e265d82458896cb)
+
+running 11 tests
+test collections_and_closures ... ok
+test deep_calls_use_vm_frames ... ok
+test faults_retain_stack ... ok
+test formats_and_records ... ok
+test lazy_translation ... ok
+test loops_break_continue ... ok
+test recursion ... ok
+test scalar_calls_and_globals ... ok
+test test_blocks_run_only_when_requested ... ok
+test typed_mutation_fault_preserves_previous_value ... ok
+test corpus_matches_reference ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+

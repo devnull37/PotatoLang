@@ -1,0 +1,6 @@
+# Zeros with signs: -0.0 and 0.0 are equal to each other and to the int 0, so they keep their
+# order. The minus sign must survive the printing.
+say sort([0.0, -0.0, 0, -0.0, 0.0, -1])
+say sort([-0.0, 0.0])
+say sort([0, -0.0])
+say sort([-0.0, 0])

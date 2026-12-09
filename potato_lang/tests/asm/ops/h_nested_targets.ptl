@@ -1,0 +1,7 @@
+# Hardening: reading and writing through two levels of brackets, and with a computed position.
+let board = [[0, 0], [0, 0]]
+let r = 1
+let c = -1
+board[r][c] = board[r][c] + 9
+board[0][0 - 1] = 4
+say board[1][1] == 9, board[0][-1] == 4, board[0][0] == 0, board[r - 1][c] == 4

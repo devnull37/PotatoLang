@@ -1,0 +1,6 @@
+let xs = [1, 2, 3, 4]
+for x in reversed(xs)
+    print(x, end=" ")
+end
+print()
+print(list(reversed(xs)), list(reversed("abc")), xs)

@@ -1,0 +1,24 @@
+fn shift_char(c, k)
+    let o = ord(c)
+    if o >= 65 and o <= 90
+        return chr((o - 65 + k) % 26 + 65)
+    end
+    if o >= 97 and o <= 122
+        return chr((o - 97 + k) % 26 + 97)
+    end
+    return c
+end
+
+let s = int(input())
+let n = int(input())
+let k = s % 26
+var i = 0
+while i < n
+    let line = input()
+    var out = ""
+    for ch in line
+        out = out + shift_char(ch, k)
+    end
+    print(out)
+    i = i + 1
+end

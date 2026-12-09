@@ -1,0 +1,13 @@
+# A recursion 2995 calls deep (the interpreter stops at 3000 frames). Each call keeps values
+# in its own frame while the calls below it make garbage, so the collector must find every value on the stack.
+fn descend(n, carried)
+    let mine = [n, "frame {n}"]
+    if n == 0
+        ret len(carried) + len(mine)
+    end
+    let noise = "noise " * (n % 9 + 1) # garbage that lives only in this frame
+    let below = descend(n - 1, mine)
+    ret below + len(noise) + len(mine[1])
+end
+
+say "Total: {descend(2995, [])}"

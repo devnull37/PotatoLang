@@ -1,0 +1,5 @@
+let x = randn(2, 3)
+let y = tensor([0, 1])
+let p = softmax(x)
+let q = p
+print(cross_entropy(q, y) > 0.0)

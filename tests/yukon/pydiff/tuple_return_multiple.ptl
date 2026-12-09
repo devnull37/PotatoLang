@@ -1,0 +1,11 @@
+fn min_max(xs: list[int]) -> tuple[int, int]
+    var lo = xs[0]
+    var hi = xs[0]
+    for v in xs
+        lo = min(lo, v)
+        hi = max(hi, v)
+    end
+    return (lo, hi)
+end
+let lo, hi = min_max([4, -2, 9, 0])
+print(lo, hi, min_max([7]))

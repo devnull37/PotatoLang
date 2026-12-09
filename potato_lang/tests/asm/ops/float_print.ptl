@@ -1,0 +1,9 @@
+# Float results that are PRINTED (needs rt_float's float printing): the operators' results, the
+# minus sign on zero, and a float joined into text.
+say 7.0 / 2, 2 * 2.5, 1.5 - 0.5, -2.5, 2 ^ -1, 7.5 % 2.0, 2.0 ^ 3
+say 0.1 + 0.2, -0.0, 0.0 * -1.0, 1.0 - 1
+say "x" + 2.5, 2.5 + "", [1.5, 2.0] + [3], "v" + 0.1 + 0.2
+var f = 1.0
+f += 0.5
+f *= 4
+say f, f / 8

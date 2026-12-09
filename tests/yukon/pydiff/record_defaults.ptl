@@ -1,0 +1,6 @@
+type Cfg(lr: float = 0.1, steps: int = 100, name: str = "run")
+print(Cfg())
+print(Cfg(0.5))
+print(Cfg(steps=7, name="fast"))
+let c = Cfg(lr=0.01)
+print(c.lr * c.steps, c.name)

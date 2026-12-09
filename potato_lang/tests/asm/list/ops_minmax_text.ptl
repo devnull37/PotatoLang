@@ -1,0 +1,6 @@
+# min and max compare text by code point, like sort does.
+say min("pear", "apple", "zebra")
+say max("pear", "apple", "zebra")
+say min(["b", "a", "ab"])
+say max(["b", "a", "ab", "B"])
+say min("same", "same")

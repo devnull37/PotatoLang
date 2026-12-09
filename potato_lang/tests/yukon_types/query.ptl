@@ -1,0 +1,6 @@
+fn area(w: float, h: float) -> float
+    return w * h
+end
+let width = 2.0
+let result = area(width, 3.0)
+print(result)

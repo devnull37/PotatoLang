@@ -1,0 +1,10 @@
+{"id":1,"ok":true,"value":null,"stdout":"","changed":["x"]}
+{"id":2,"ok":true,"value":null,"stdout":"","changed":["x"]}
+{"id":3,"ok":true,"value":"10","stdout":"","changed":[]}
+{"id":4,"ok":true,"value":null,"stdout":"5!","changed":[]}
+{"id":5,"ok":true,"bindings":[{"name":"x","value":"5"}]}
+{"id":6,"ok":false,"error":{"code":"R216","sev":"error","at":"repl.ptl:6:1-17","msg":"rollback","src":"fail(\"rollback\")","fixes":[]}}
+{"id":7,"ok":true,"bindings":[{"name":"x","value":"5"}]}
+{"id":8,"ok":true,"source":"var x = 2\nx += 3\nlet __repl_value_2 = x * 2\nlet __repl_value_3 = print(x, end=\"!\")\n"}
+{"id":9,"ok":true,"changed":["x"]}
+{"id":10,"ok":true,"bindings":[]}

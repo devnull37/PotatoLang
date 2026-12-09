@@ -1,0 +1,4 @@
+let doc = json.loads("{\"a\": [1, 2, {\"b\": null}], \"c\": true, \"d\": 1.5, \"e\": \"x\"}")
+print(doc)
+print(doc["a"][2], doc["c"], doc["d"] * 2, doc["e"])
+print(json.loads("[1, 2, 3]"), json.loads("\"hi\""), json.loads("42"), json.loads("2.0"))

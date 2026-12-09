@@ -1,0 +1,2 @@
+# "9223372036854775806.4" is nearer to 2^63 than to anything smaller, so it is too big.
+say int("+9223372036854775806.4")

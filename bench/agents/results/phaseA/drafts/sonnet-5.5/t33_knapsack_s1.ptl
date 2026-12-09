@@ -1,0 +1,33 @@
+let first = input().split()
+let n = int(first[0])
+let cap = int(first[1])
+let wt = []
+let val = []
+for k in range(n):
+    let parts = input().split()
+    wt.append(int(parts[0]))
+    val.append(int(parts[1]))
+end
+let f = [[0] * (cap + 1) for _ in range(n + 1)]
+for i in range(n - 1, -1, -1):
+    for w in range(cap + 1):
+        var best = f[i + 1][w]
+        if w >= wt[i]:
+            let c = val[i] + f[i + 1][w - wt[i]]
+            if c > best:
+                best = c
+            end
+        end
+        f[i][w] = best
+    end
+end
+print(f[0][cap])
+var w = cap
+let chosen = []
+for i in range(n):
+    if w >= wt[i] and val[i] + f[i + 1][w - wt[i]] == f[i][w]:
+        chosen.append(i + 1)
+        w -= wt[i]
+    end
+end
+print(" ".join([str(x) for x in chosen]))

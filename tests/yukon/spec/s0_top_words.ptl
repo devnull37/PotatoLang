@@ -1,0 +1,18 @@
+type Stat(word: str, count: int)
+
+fn top_words(text: str, k: int) -> list[Stat]
+    var counts = {}
+    for w in text.lower().split()
+        counts[w] = counts.get(w, 0) + 1
+    end
+    let stats = [Stat(w, c) for w, c in counts.items()]
+    return sorted(stats, key=lambda s: (-s.count, s.word))[:k]
+end
+
+for s in top_words(read_all(), 3)
+    print(f"{s.word:<10} {s.count:>4}")
+end
+
+test "top words"
+    assert top_words("b a b c b a", 2) == [Stat("b", 3), Stat("a", 2)]
+end

@@ -1,0 +1,303 @@
+city amount
+301
+id,city,amount,note
+1,Paris,480,
+2,Oslo,,
+3,Zürich,44,"said ""hi"""
+4,"New York, NY",18,"said ""hi"""
+5,Zürich,229,
+6,"New York, NY",-2,"said ""hi"""
+7,"New York, NY",358,"said ""hi"""
+8,"New York, NY",435,"late, again"
+9,Zürich,271,"late, again"
+10,Zürich,279,""
+11,Oslo,26,"late, again"
+12,Oslo,271,
+13,Paris,207,"late, again"
+14,"The ""Hub""",480,
+15,"Paris",136,"said ""hi"""
+16,"The ""Hub""",336,"said ""hi"""
+17,"New York, NY",,"late, again"
+18,Paris,75,"said ""hi"""
+19,Paris,-22,"late, again"
+20,"The ""Hub""",228,ok
+21,"New York, NY",,"said ""hi"""
+22,Paris,67,"late, again"
+23,"Paris",283,"late, again"
+24,Zürich,165,ok
+25,"The ""Hub""",236,"late, again"
+26,"The ""Hub""",340,ok
+27,"Paris",392,"late, again"
+28,Paris,151,"said ""hi"""
+29,Zürich,91,"late, again"
+30,Paris,162,"said ""hi"""
+31,Paris,427,"said ""hi"""
+32,Oslo,300,ok
+33,"New York, NY",-36,"said ""hi"""
+34,Oslo,319,
+35,Paris,29,"said ""hi"""
+36,Paris,,"said ""hi"""
+37,Oslo,460,
+38,Oslo,463,"said ""hi"""
+39,Zürich,220,ok
+40,Oslo,67,
+41,"New York, NY",-15,"said ""hi"""
+42,Oslo,357,"said ""hi"""
+43,"The ""Hub""",,
+44,"New York, NY",284,"late, again"
+45,Paris,142,"late, again"
+46,"The ""Hub""",319,"late, again"
+47,Zürich,,ok
+48,Paris,364,"said ""hi"""
+49,Paris,-36,"said ""hi"""
+50,"The ""Hub""",287,ok
+51,"The ""Hub""",,""
+52,Oslo,401,"ok"
+53,Paris,250,"ok"
+54,Oslo,307,"said ""hi"""
+55,"The ""Hub""",280,"late, again"
+56,"The ""Hub""",285,"late, again"
+57,Oslo,288,
+58,Zürich,414,
+59,"New York, NY",163,ok
+60,"New York, NY",53,"ok"
+61,"The ""Hub""",1,"late, again"
+62,Oslo,380,"late, again"
+63,"New York, NY",,ok
+64,Oslo,324,
+65,Oslo,292,"said ""hi"""
+66,Zürich,273,"said ""hi"""
+67,Oslo,371,ok
+68,"New York, NY",118,
+69,Oslo,486,"said ""hi"""
+70,"The ""Hub""",286,
+71,"The ""Hub""",440,ok
+72,"The ""Hub""",191,
+73,"New York, NY",63,"said ""hi"""
+74,"The ""Hub""",185,
+75,"Paris",44,"said ""hi"""
+76,Zürich,,"ok"
+77,Oslo,304,"said ""hi"""
+78,"New York, NY",62,"late, again"
+79,Paris,326,"ok"
+80,"The ""Hub""",313,""
+81,"New York, NY",429,
+82,"New York, NY",428,ok
+83,Zürich,-26,
+84,Oslo,485,"said ""hi"""
+85,Paris,271,"late, again"
+86,Zürich,32,ok
+87,Oslo,162,"said ""hi"""
+88,"Zürich",6,ok
+89,"Paris",488,"said ""hi"""
+90,"New York, NY",221,"late, again"
+91,Zürich,,
+92,"New York, NY",324,ok
+93,"The ""Hub""",430,"said ""hi"""
+94,"Paris",-22,ok
+95,"Paris",398,ok
+96,"New York, NY",364,"late, again"
+97,"The ""Hub""",345,"said ""hi"""
+98,Oslo,401,
+99,"The ""Hub""",202,""
+100,"Oslo",113,ok
+101,Oslo,20,"late, again"
+102,Paris,429,"said ""hi"""
+103,"The ""Hub""",,"late, again"
+104,Paris,500,
+105,"The ""Hub""",309,"late, again"
+106,"The ""Hub""",389,"late, again"
+107,Zürich,375,ok
+108,"New York, NY",133,"said ""hi"""
+109,"The ""Hub""",54,"late, again"
+110,"New York, NY",372,"late, again"
+111,"Oslo",252,"late, again"
+112,Paris,409,
+113,Oslo,398,
+114,Paris,299,ok
+115,"New York, NY",,"late, again"
+116,Paris,428,"late, again"
+117,Oslo,454,
+118,Oslo,372,
+119,Paris,162,"late, again"
+120,Zürich,187,"said ""hi"""
+121,Oslo,7,""
+122,"Zürich",65,"said ""hi"""
+123,Paris,-35,"said ""hi"""
+124,"New York, NY",394,"late, again"
+125,Paris,369,"said ""hi"""
+126,"Oslo",403,ok
+127,Zürich,,"said ""hi"""
+128,"Zürich",202,
+129,Paris,364,ok
+130,"New York, NY",77,
+131,Oslo,148,"said ""hi"""
+132,Zürich,241,
+133,Zürich,346,"late, again"
+134,Zürich,275,"late, again"
+135,"The ""Hub""",,"late, again"
+136,Paris,439,
+137,Zürich,-45,
+138,"Paris",244,"late, again"
+139,Paris,163,"late, again"
+140,"Paris",,ok
+141,Oslo,,"said ""hi"""
+142,"Oslo",304,"late, again"
+143,Zürich,293,
+144,"New York, NY",243,ok
+145,"New York, NY",463,"late, again"
+146,Zürich,119,"said ""hi"""
+147,Zürich,309,
+148,Oslo,46,"ok"
+149,Oslo,25,"said ""hi"""
+150,"New York, NY",131,
+151,Oslo,-26,"said ""hi"""
+152,"Zürich",,ok
+153,"The ""Hub""",323,"said ""hi"""
+154,Oslo,-5,ok
+155,"The ""Hub""",-41,ok
+156,Oslo,420,"said ""hi"""
+157,"New York, NY",94,
+158,Paris,114,""
+159,Paris,143,ok
+160,Zürich,429,"said ""hi"""
+161,"Oslo",,"late, again"
+162,Zürich,162,"late, again"
+163,Paris,26,
+164,"Oslo",-31,
+165,"The ""Hub""",127,"late, again"
+166,"New York, NY",263,""
+167,Paris,393,""
+168,Zürich,351,"late, again"
+169,Paris,425,"said ""hi"""
+170,"New York, NY",50,""
+171,"New York, NY",414,"late, again"
+172,Zürich,81,"late, again"
+173,Zürich,,ok
+174,"The ""Hub""",,"late, again"
+175,Oslo,,"late, again"
+176,"New York, NY",74,ok
+177,Oslo,223,"said ""hi"""
+178,"The ""Hub""",477,ok
+179,"New York, NY",,"late, again"
+180,"New York, NY",,"ok"
+181,"Paris",-48,ok
+182,"Paris",430,"said ""hi"""
+183,"New York, NY",,ok
+184,"The ""Hub""",,ok
+185,Paris,199,""
+186,"Paris",381,
+187,Oslo,426,"said ""hi"""
+188,"Oslo",44,
+189,Paris,492,"said ""hi"""
+190,Paris,220,"said ""hi"""
+191,"The ""Hub""",426,"said ""hi"""
+192,"Paris",-10,"said ""hi"""
+193,"New York, NY",-32,ok
+194,Zürich,36,""
+195,"The ""Hub""",389,
+196,"The ""Hub""",414,
+197,Zürich,76,ok
+198,"The ""Hub""",241,ok
+199,Paris,312,"said ""hi"""
+200,Paris,186,ok
+201,"New York, NY",164,"said ""hi"""
+202,"The ""Hub""",162,"late, again"
+203,"The ""Hub""",176,
+204,"Zürich",306,""
+205,Zürich,449,
+206,"The ""Hub""",10,ok
+207,"New York, NY",395,"said ""hi"""
+208,"Zürich",416,
+209,Zürich,,ok
+210,Zürich,-26,"late, again"
+211,Paris,,"said ""hi"""
+212,"Paris",488,""
+213,Zürich,135,"ok"
+214,"Paris",-39,"said ""hi"""
+215,"New York, NY",449,"said ""hi"""
+216,Paris,313,
+217,"New York, NY",449,
+218,Zürich,157,"said ""hi"""
+219,Paris,436,ok
+220,"Paris",162,""
+221,"New York, NY",468,"late, again"
+222,Paris,294,
+223,"New York, NY",494,"said ""hi"""
+224,"New York, NY",147,ok
+225,"New York, NY",291,ok
+226,Paris,127,"late, again"
+227,"The ""Hub""",,
+228,"The ""Hub""",44,"late, again"
+229,"New York, NY",71,
+230,"The ""Hub""",136,ok
+231,"The ""Hub""",495,
+232,"New York, NY",365,"said ""hi"""
+233,Paris,134,
+234,"New York, NY",209,ok
+235,Oslo,229,"said ""hi"""
+236,Paris,148,ok
+237,Paris,,
+238,Paris,298,"late, again"
+239,"New York, NY",392,
+240,"The ""Hub""",,ok
+241,Oslo,423,
+242,Zürich,388,"late, again"
+243,"Oslo",0,ok
+244,Zürich,387,ok
+245,Paris,174,"late, again"
+246,Zürich,273,"late, again"
+247,"The ""Hub""",334,"late, again"
+248,Paris,,"late, again"
+249,Oslo,81,
+250,Zürich,268,"late, again"
+251,Zürich,280,
+252,Zürich,443,ok
+253,Zürich,378,
+254,Zürich,376,
+255,Zürich,-2,"said ""hi"""
+256,Oslo,44,"ok"
+257,Zürich,467,"said ""hi"""
+258,"New York, NY",-46,"late, again"
+259,"Oslo",97,"said ""hi"""
+260,"The ""Hub""",82,"said ""hi"""
+261,"New York, NY",65,"late, again"
+262,Zürich,189,"said ""hi"""
+263,Paris,422,"late, again"
+264,Paris,413,"late, again"
+265,Oslo,366,"said ""hi"""
+266,"New York, NY",90,"late, again"
+267,Zürich,-18,"said ""hi"""
+268,"Paris",132,ok
+269,Paris,188,
+270,"Paris",441,"said ""hi"""
+271,Oslo,18,"said ""hi"""
+272,Oslo,146,ok
+273,"New York, NY",170,"late, again"
+274,Zürich,272,
+275,Paris,379,"said ""hi"""
+276,"Zürich",395,"late, again"
+277,"The ""Hub""",410,"late, again"
+278,"New York, NY",60,
+279,Paris,208,"late, again"
+280,"New York, NY",73,ok
+281,Zürich,128,ok
+282,Paris,190,"said ""hi"""
+283,Oslo,149,
+284,Zürich,293,"late, again"
+285,Paris,324,"late, again"
+286,Oslo,313,
+287,Oslo,,ok
+288,Paris,149,ok
+289,"The ""Hub""",374,ok
+290,"New York, NY",284,"late, again"
+291,"Oslo",265,"said ""hi"""
+292,Zürich,,ok
+293,"The ""Hub""",,"late, again"
+294,"New York, NY",263,
+295,"The ""Hub""",73,
+296,Paris,93,"said ""hi"""
+297,"Paris",150,"late, again"
+298,Paris,-11,ok
+299,Paris,201,ok
+300,Oslo,,"late, again"

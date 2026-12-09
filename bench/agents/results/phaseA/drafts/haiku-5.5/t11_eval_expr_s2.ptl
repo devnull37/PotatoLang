@@ -1,0 +1,112 @@
+fn tokenize(s)
+    var toks = []
+    var num = ""
+    for c in s
+        if c in "0123456789"
+            num = num + c
+        else
+            if num != ""
+                toks = toks + [num]
+                num = ""
+            end
+            if c in "+-*/()"
+                toks = toks + [c]
+            end
+        end
+    end
+    if num != ""
+        toks = toks + [num]
+    end
+    return toks
+end
+
+fn tdiv(a, b)
+    let q = abs(a) // abs(b)
+    if (a < 0) != (b < 0)
+        return -q
+    end
+    return q
+end
+
+fn parse_atom(toks, pos)
+    let t = toks[pos]
+    if t == "("
+        let r = parse_expr(toks, pos + 1)
+        if r[2]
+            return r
+        end
+        return [r[0], r[1] + 1, False]
+    end
+    return [int(t), pos + 1, False]
+end
+
+fn parse_unary(toks, pos)
+    if toks[pos] == "-"
+        let r = parse_unary(toks, pos + 1)
+        return [-r[0], r[1], r[2]]
+    end
+    return parse_atom(toks, pos)
+end
+
+fn parse_term(toks, pos)
+    let first = parse_unary(toks, pos)
+    if first[2]
+        return first
+    end
+    var val = first[0]
+    var p = first[1]
+    while p < len(toks) and (toks[p] == "*" or toks[p] == "/")
+        let op = toks[p]
+        let r = parse_unary(toks, p + 1)
+        if r[2]
+            return r
+        end
+        if op == "*"
+            val = val * r[0]
+        else
+            if r[0] == 0
+                return [0, r[1], True]
+            end
+            val = tdiv(val, r[0])
+        end
+        p = r[1]
+    end
+    return [val, p, False]
+end
+
+fn parse_expr(toks, pos)
+    let first = parse_term(toks, pos)
+    if first[2]
+        return first
+    end
+    var val = first[0]
+    var p = first[1]
+    while p < len(toks) and (toks[p] == "+" or toks[p] == "-")
+        let op = toks[p]
+        let r = parse_term(toks, p + 1)
+        if r[2]
+            return r
+        end
+        if op == "+"
+            val = val + r[0]
+        else
+            val = val - r[0]
+        end
+        p = r[1]
+    end
+    return [val, p, False]
+end
+
+let n = int(input())
+var i = 0
+while i < n
+    let s = input()
+    let toks = tokenize(s)
+    let r = parse_expr(toks, 0)
+    if r[2]
+        print("DIV0")
+    else
+        print(r[0])
+    end
+    i = i + 1
+end

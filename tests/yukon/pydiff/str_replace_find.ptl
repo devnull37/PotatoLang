@@ -1,0 +1,6 @@
+let t = "the cat sat on the mat"
+print(t.replace("at", "og"))
+print(t.replace("the", "a"))
+print(t.find("at"), t.find("zz"), t.rfind("at"), t.index("sat"))
+print(t.count("at"), t.count("the"), t.count(""))
+print(t.startswith("the"), t.endswith("mat"), t.startswith("cat"))

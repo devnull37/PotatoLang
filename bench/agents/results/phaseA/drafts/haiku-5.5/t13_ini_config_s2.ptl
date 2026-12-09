@@ -1,0 +1,26 @@
+let n = int(input().strip())
+var section = "global"
+var settings = {}
+var malformed = 0
+
+for i in range(n)
+    let raw = input().strip()
+    if raw != "" and raw[0] != "#" and raw[0] != ";"
+        if raw[0] == "[" and raw[-1] == "]"
+            section = raw[1:-1].strip()
+        elif "=" in raw
+            let parts = raw.split("=", 1)
+            let key = parts[0].strip()
+            let value = parts[1].strip()
+            settings[(section, key)] = value
+        else
+            malformed = malformed + 1
+        end
+    end
+end
+
+for k in sorted(settings.keys())
+    print(k[0] + "." + k[1] + "=" + settings[k])
+end
+
+print("malformed " + str(malformed))

@@ -1,0 +1,4 @@
+# sqrt of ints and floats. sqrt(-0.0) is -0.0 (no error: it is not below zero).
+say sqrt(0), sqrt(1), sqrt(2), sqrt(16), sqrt(0.25), sqrt(9223372036854775807)
+say sqrt(-0.0)
+say sqrt(0.0 - 0.0), sqrt(1000000), sqrt(2.25)

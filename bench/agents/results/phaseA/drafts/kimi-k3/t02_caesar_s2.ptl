@@ -1,0 +1,26 @@
+let s = int(input())
+let n = int(input())
+let sh = s % 26
+var i = 0
+var line = ""
+var out = ""
+var j = 0
+var ch = ""
+while i < n
+    line = input()
+    out = ""
+    j = 0
+    while j < len(line)
+        ch = line[j]
+        if "a" <= ch <= "z"
+            out += chr((ord(ch) - 97 + sh) % 26 + 97)
+        elif "A" <= ch <= "Z"
+            out += chr((ord(ch) - 65 + sh) % 26 + 65)
+        else
+            out += ch
+        end
+        j += 1
+    end
+    print(out)
+    i += 1
+end

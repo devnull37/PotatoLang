@@ -1,0 +1,2 @@
+let xs = []
+say xs[0]

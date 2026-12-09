@@ -1,0 +1,4 @@
+Cfg(lr=0.1, steps=100, name='run')
+Cfg(lr=0.5, steps=100, name='run')
+Cfg(lr=0.1, steps=7, name='fast')
+1.0 run

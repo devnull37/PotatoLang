@@ -1,0 +1,8 @@
+# Hardening: joining a list with itself, and with empty lists. The joined list is always new.
+var xs = [1, [2]]
+let both = xs + xs
+xs += 3
+say both == [1, [2], 1, [2]], xs == [1, [2], 3], both[-1] == [2]
+var none = [] + []
+none += 1
+say none == [1], [] + xs == xs, xs + [] == xs

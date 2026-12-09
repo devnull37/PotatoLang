@@ -1,0 +1,4 @@
+db.host=localhost
+db.port=5432
+global.name=demo
+malformed 1

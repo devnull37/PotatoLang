@@ -1,0 +1,1237 @@
+# PotatoLang Yukon diagnostic codes (DESIGN-YUKON §3.4). One table per code.
+# Codes never change meaning. Retired and reserved codes stay listed.
+# sev: error | warning | info. status: active | retired | reserved.
+# Explanations and examples maintained by A1. CI coverage: potato_lang/tests/a1/coverage.json.
+# Generates `potato explain`, codes.md and the spec's error section.
+
+[E100]
+sev = "error"
+title = "syntax error"
+summary = "Any other syntax problem."
+why = "The source must have one unambiguous parse. Split complex expressions into named steps; use brackets for continuation."
+wrong = "print(1) \\\n"
+right = "print(1)"
+fix_kinds = []
+related = []
+
+[E101]
+sev = "error"
+title = "unexpected token"
+summary = "A token that cannot go here."
+why = "The parser found a token where another form is required. Repair the earliest unexpected token before later lines."
+wrong = "print(1 + )"
+right = "print(1 + 2)"
+fix_kinds = ["machine", "maybe"]
+related = []
+
+[E102]
+sev = "error"
+title = "bad text literal"
+summary = "Text that never ends, or a bad escape in text."
+why = "Quotes, escapes and f-string braces must balance so text cannot consume surrounding code."
+wrong = "print(\"never closed)"
+right = "print(\"closed\")"
+fix_kinds = ["machine"]
+related = []
+
+[E103]
+sev = "error"
+title = "block not closed"
+summary = "A block (if, while, for, fn, test) never gets its `end`."
+why = "Every block needs an explicit end aligned with its header; indentation identifies where the missing end belongs."
+wrong = "let n = 3\nif n > 2\n    print(\"big\")"
+right = "let n = 3\nif n > 2\n    print(\"big\")\nend"
+fix_kinds = ["machine"]
+related = ["E104", "E122"]
+
+[E104]
+sev = "error"
+title = "stray closer"
+summary = "An `end`, `elif` or `else` with no matching block."
+why = "A closer must belong to an open block. Remove an extra end or restore its missing header."
+wrong = "let n = 3\nprint(n)\nend"
+right = "let n = 3\nprint(n)"
+fix_kinds = ["machine"]
+related = ["E103", "E122"]
+
+[E105]
+sev = "error"
+title = "unknown function"
+summary = "A call to a function that does not exist (did-you-mean)."
+why = "Calls resolve statically. Use a registered builtin, its Python method form, or define a top-level fn."
+wrong = "let xs = [3, 1]\nprint(sortd(xs))"
+right = "print(\"spud\".upper())\nlet xs = [3, 1]\nprint(sorted(xs))"
+fix_kinds = ["machine", "maybe"]
+related = []
+
+[E106]
+sev = "error"
+title = "wrong number of arguments"
+summary = "A call with the wrong number of arguments."
+why = "Every required parameter needs one argument; defaults supply only optional parameters."
+wrong = "fn area(w, h)\n    return w * h\nend\nprint(area(2))"
+right = "fn area(w, h)\n    return w * h\nend\nprint(area(2, 3))"
+fix_kinds = []
+related = []
+
+[E107]
+sev = "error"
+title = "let cannot change"
+summary = "Changing a `let` or a parameter (deep: also items, fields and in-place methods)."
+why = "Values copy on assignment and call. A let and a plain parameter are deeply immutable; use var and return changed values."
+wrong = "let total = 0\ntotal += 5\nprint(total)"
+right = "var total = 0\ntotal += 5\nprint(total)"
+fix_kinds = ["machine"]
+related = ["E109", "E120", "W505"]
+
+[E108]
+sev = "error"
+title = "name made twice"
+summary = "Making the same name twice in one block, or hiding a name of an enclosing block."
+why = "A name ends with the block (if, for, while, fn) that made it, so sibling blocks may reuse it. Inside one block, or inside a block nested in the name's block, a second declaration is an accident: assign the existing var (`x = ...`) or choose another name."
+wrong = "let x = 1\nlet x = 2\nprint(x)"
+right = "let x = 1\nlet y = 2\nprint(x, y)"
+fix_kinds = ["maybe"]
+related = []
+
+[E109]
+sev = "error"
+title = "name never made"
+summary = "Assigning a name that was never made with `let`/`var`."
+why = "Assignments update existing names. Declare a new name with let, or var when it changes later."
+wrong = "count = 0\nprint(count)"
+right = "let count = 0\nprint(count)"
+fix_kinds = ["machine"]
+related = []
+
+[E110]
+sev = "error"
+title = "break/continue outside a loop"
+summary = "`break` or `continue` outside a loop."
+why = "break and continue need an enclosing loop to identify where control goes."
+wrong = "break"
+right = "for i in range(3)\n    print(i)\n    break\nend"
+fix_kinds = []
+related = []
+
+[E111]
+sev = "error"
+title = "return outside fn"
+summary = "`return` outside a function."
+why = "return exits the enclosing fn. Use print at top level or move the return inside a function."
+wrong = "print(\"top\")\nreturn 5"
+right = "fn five() -> int\n    return 5\nend\nprint(five())"
+fix_kinds = []
+related = []
+
+[E112]
+sev = "error"
+title = "foreign or old syntax"
+summary = "Phase-1 or another language's syntax with one meaning (`{}` blocks, `;`, `===`, `++`)."
+why = "Foreign punctuation is rejected when it could change meaning. The suggested rewrite uses Yukon syntax."
+wrong = "print(1);"
+right = "print(1)"
+fix_kinds = ["machine"]
+related = []
+
+[E113]
+sev = "error"
+title = "not a statement"
+summary = "A line that is not a statement (a bare value or an unknown word)."
+why = "A standalone value has no effect. Print it, bind it, or use it in a larger expression."
+wrong = "42"
+right = "print(42)"
+fix_kinds = []
+related = []
+
+[E114]
+sev = "error"
+title = "keyword used as a name"
+summary = "A keyword used as a name."
+why = "Reserved keywords identify syntax and cannot identify bindings. Choose a descriptive non-keyword name."
+wrong = "let for = 3"
+right = "let four = 3\nprint(four)\nprint(1, end=\"!\\n\")"
+fix_kinds = ["machine", "maybe"]
+related = []
+
+[E115]
+sev = "error"
+title = "bad number literal"
+summary = "A number that cannot be read (too big, or a name that starts with a digit)."
+why = "A numeric literal must have valid digits and fit its representation. int is a signed 64-bit value."
+wrong = "let n = 0x\nprint(n)"
+right = "let n = 0x1f\nprint(n)"
+fix_kinds = []
+related = []
+
+[E116]
+sev = "error"
+title = "= instead of =="
+summary = "A single `=` where a comparison was meant."
+why = "A condition compares with ==. A single = assigns and cannot serve as a condition."
+wrong = "if 1 = 1\n    print(1)\nend"
+right = "if 1 == 1\n    print(1)\nend"
+fix_kinds = ["machine"]
+related = []
+
+[E117]
+sev = "error"
+status = "retired"
+title = "chained comparison (retired)"
+summary = "Retired in Yukon: chained comparisons have Python meaning."
+why = "This code is retired. Yukon evaluates chained comparisons as Python does, evaluating middle operands once."
+wrong = "# Historical: chained comparisons were rejected.\nprint(1 < 2 < 3)"
+right = "print(1 < 2 < 3)"
+fix_kinds = []
+related = []
+
+[E118]
+sev = "error"
+title = "bad fn definition"
+summary = "A function defined twice, or not at the top level."
+why = "Named functions are unique top-level symbols. Use a top-level fn or a lambda for a local callable."
+wrong = "fn f()\n    fn g()\n        return 1\n    end\nend"
+right = "fn g()\n    return 1\nend\nprint(g())"
+fix_kinds = []
+related = []
+
+[E119]
+sev = "error"
+title = "bad test definition"
+summary = "A `test` block that is not at the top level, or has no name."
+why = "Tests are named top-level blocks. Quote the test name and keep the block outside functions and other tests."
+wrong = "test case\n    assert True\nend"
+right = "test \"case\"\n    assert True\nend"
+fix_kinds = []
+related = []
+
+[E120]
+sev = "error"
+title = "loop variable cannot change"
+summary = "Assigning a loop variable."
+why = "Loop variables are immutable iteration values. Bind a separate var if a local calculation needs mutation."
+wrong = "for i in range(3)\n    i = 5\n    print(i)\nend"
+right = "for i in range(3)\n    let j = i + 5\n    print(j)\nend"
+fix_kinds = []
+related = []
+
+[E121]
+sev = "error"
+title = "statement-only call used as a value"
+summary = "A statement-only call (`exit`, `clear`, `time.sleep`) inside an expression."
+why = "A statement-only operation does not produce a usable value. Call it as a standalone statement."
+wrong = "let code = exit(0)\nprint(code)"
+right = "exit(0)"
+fix_kinds = []
+related = []
+
+[E122]
+sev = "error"
+title = "indentation and end disagree"
+summary = "A block body is not 4 spaces deeper than its header, `end` does not align, or a tab is used."
+why = "Four-space indentation and explicit end must agree. Checking both catches slips that either alone would miss."
+wrong = "if True\n  print(1)\nend"
+right = "if True\n    print(1)\nend"
+fix_kinds = ["machine"]
+related = []
+
+[E123]
+sev = "error"
+title = "unknown name"
+summary = "A name (not a call) that does not exist (did-you-mean)."
+why = "Names must resolve to a declaration. Correct the spelling or declare the value before using it; a name made inside an if, for or while block ends with that block."
+wrong = "let total = 10\nprint(total, totl)"
+right = "let total = 10\nprint(total)"
+fix_kinds = ["machine", "maybe"]
+related = []
+
+[E124]
+sev = "error"
+title = "unused pure result"
+summary = "A bare call to a pure builtin whose result is thrown away (`sorted(xs)`)."
+why = "Pure operations return new values; discarding one often hides a missing update. Use the result or an in-place var method."
+wrong = "let xs = [2, 1]\nsorted(xs)"
+right = "let xs = [2, 1]\nprint(sorted(xs))"
+fix_kinds = ["maybe"]
+related = []
+
+[E125]
+sev = "error"
+status = "reserved"
+title = "reserved"
+summary = "Reserved."
+why = "This number is reserved and must not be emitted or reused for another meaning."
+wrong = "# Reserved; no program emits E125."
+right = "print(1)"
+fix_kinds = []
+related = []
+
+[E126]
+sev = "error"
+title = "unsupported Python feature"
+summary = "`class`, `try`, `with`, `yield`, `async`, `while ... else`, `if __name__ == ...`."
+why = "Yukon has records, top-level functions and explicit condition checks. Classes, exceptions, generators and async are unsupported."
+wrong = "yield 1"
+right = "print(1)"
+fix_kinds = ["maybe", "placeholder"]
+related = []
+
+[E127]
+sev = "error"
+title = "unknown keyword argument"
+summary = "A keyword argument the function does not have."
+why = "Keyword names must match the callable signature. Correct the name shown in the diagnostic."
+wrong = "fn greet(name: str, loud: bool = False) -> str\n    return name.upper() if loud else name\nend\nprint(greet(\"spud\", shout=True))"
+right = "fn greet(name: str, loud: bool = False) -> str\n    return name.upper() if loud else name\nend\nprint(greet(\"spud\", loud=True))"
+fix_kinds = ["machine", "maybe"]
+related = []
+
+[E128]
+sev = "error"
+title = "positional after keyword"
+summary = "A positional argument after a keyword argument."
+why = "Positional arguments must precede keyword arguments, matching Python call syntax."
+wrong = "print(1, sep=\" \", 2)"
+right = "print(1, 2, sep=\" \")"
+fix_kinds = []
+related = []
+
+[E129]
+sev = "error"
+title = "duplicate field or parameter"
+summary = "A field or parameter name used twice."
+why = "Each parameter or field can receive only one value. Remove a duplicate name or duplicate argument."
+wrong = "type P(x: int, x: int)\nprint(P(1, 2))"
+right = "type P(x: int, y: int)\nprint(P(1, 2))"
+fix_kinds = []
+related = []
+
+[E130]
+sev = "error"
+title = "bad import"
+summary = "An `import` of a file that does not exist or is not allowed, or an unsupported `edition`."
+why = "User imports load a sibling name.ptl file. Missing files, forbidden paths and cyclic imports cannot resolve. An edition (`potato.toml` or `# edition:`) that this compiler does not support cannot be checked."
+wrong = "import no_such_module_here"
+right = "print(math.sqrt(9.0))"
+fix_kinds = []
+related = []
+
+[R200]
+sev = "error"
+title = "runtime problem"
+summary = "Any other problem while running."
+why = "The runtime encountered a fault without a more specific code. Read the diagnostic context and report unexpected faults."
+wrong = "# Fallback for an uncategorized runtime fault.\nprint(1)"
+right = "print(1)"
+fix_kinds = []
+related = []
+
+[R201]
+sev = "error"
+title = "division by zero"
+summary = "Division or modulo by zero (int or float)."
+why = "Division and modulo require a nonzero divisor. Check the divisor before the operation."
+wrong = "let z = float(len(\"\"))\nprint(1.5 / z)"
+right = "let n = len(\"ab\")\nprint(10 // n, 1 / n, 7 % n, 1.5 / n)"
+fix_kinds = []
+related = []
+
+[R202]
+sev = "error"
+title = "number out of range"
+summary = "Int overflow, a non-finite result from finite operands, or NaN."
+why = "int is i64. Scalar NaN and new non-finite results from finite operands abort at the operation that creates them."
+wrong = "let big = 9223372036854775807\nprint(big + int(\"1\"))"
+right = "let big = 9223372036854775807\nprint(big - 1, 2 ** 62, 1 << 62, float(\"inf\") + 1.0)"
+fix_kinds = []
+related = ["R201", "X406"]
+
+[R203]
+sev = "error"
+title = "no such variable"
+summary = "A name with no value at run time."
+why = "Dynamic execution found a name without a value. Declare it; static resolution usually catches this earlier as E123."
+wrong = "print(missing)"
+right = "let missing = 1\nprint(missing)"
+fix_kinds = []
+related = []
+
+[R204]
+sev = "error"
+title = "used before it has a value"
+summary = "A local read before its `let`/`var` ran."
+why = "A local declaration exists but has not executed on this path. Initialize the local before every possible read."
+wrong = "fn f()\n    print(x)\n    let x = 1\nend\nf()"
+right = "fn f()\n    let x = 1\n    print(x)\nend\nf()"
+fix_kinds = []
+related = []
+
+[R205]
+sev = "error"
+title = "index out of range"
+summary = "An index outside the list or str, or not an int (names index and length)."
+why = "Indices must be integers within the container length; negative indices count from the end. Slices clamp their bounds."
+wrong = "var xs = [0]\nxs[int(\"1\")] = 5"
+right = "let xs = [1, 2, 3]\nprint(xs[2], xs[-3], \"abc\"[2], xs[1:10])"
+fix_kinds = []
+related = []
+
+[R206]
+sev = "error"
+title = "wrong type"
+summary = "Wrong type for an operation or builtin (dynamic code)."
+why = "Dynamic values must satisfy the operation at runtime. Convert deliberately or narrow with isinstance before the operation."
+wrong = "let data = json.loads(\"[1, \\\"a\\\"]\")\nprint(data[0] - data[1])"
+right = "let data = json.loads(\"[1, \\\"a\\\"]\")\nprint(str(data[0]) + data[1])"
+fix_kinds = []
+related = []
+
+[R207]
+sev = "error"
+title = "not a bool"
+summary = "A condition that is not `True`/`False` (dynamic code)."
+why = "Conditions require bool; Yukon does not use Python truthiness. Compare explicitly or call bool intentionally."
+wrong = "let flag = json.loads(\"1\")\nif flag\n    print(\"yes\")\nend"
+right = "let flag = json.loads(\"true\")\nif flag\n    print(\"yes\")\nend"
+fix_kinds = []
+related = ["T308"]
+
+[R208]
+sev = "error"
+title = "too deep"
+summary = "Recursion deeper than the call limit."
+why = "The call limit bounds stack use. Add a base case or replace deep recursion with a loop."
+wrong = "fn f(n)\n    return f(n + 1)\nend\nprint(f(0))"
+right = "fn f(n)\n    return n + 1\nend\nprint(f(0))"
+fix_kinds = []
+related = []
+
+[R209]
+sev = "error"
+title = "assert failed"
+summary = "An `assert` was false (carries `left`/`right` for `==`)."
+why = "The assertion evaluated to False. Equality assertions report both sides so the mismatch can be repaired."
+wrong = "print(\"checking\")\nlet xs = [1, 2]\nassert len(xs) > 2"
+right = "let x = 3\nassert x == 3, \"x should be three\"\nprint(\"ok\")"
+fix_kinds = []
+related = []
+
+[R210]
+sev = "error"
+title = "input ran out"
+summary = "`input()` with no more input."
+why = "input needs a line of stdin. Supply enough input lines or read_all/read_lines when the input length is unknown."
+wrong = "# stdin is empty\nprint(input())"
+right = "print(\"supply stdin when calling input()\")"
+fix_kinds = []
+related = []
+
+[R211]
+sev = "error"
+title = "not in list"
+summary = "`xs.index(v)` or `xs.remove(v)` with `v` not in the list."
+why = "index and remove require the value to be present. Check membership first when absence is expected."
+wrong = "let xs = [1, 2, 3]\nprint(xs.index(9))"
+right = "var xs = [1, 2, 3]\nxs.remove(2)\nprint(xs.index(3), xs)"
+fix_kinds = []
+related = []
+
+[R212]
+sev = "error"
+title = "empty"
+summary = "An empty list or str where items are needed (`min([])`, `xs.pop()`)."
+why = "This operation requires at least one item. Guard with len or provide an appropriate default."
+wrong = "let xs = [int(v) for v in \"\".split()]\nprint(max(xs))"
+right = "let xs = [int(v) for v in \"4 9 2\".split()]\nprint(max(xs), min(xs))"
+fix_kinds = []
+related = []
+
+[R213]
+sev = "error"
+title = "no real answer"
+summary = "Math with no real answer (sqrt of a negative, range step 0)."
+why = "This argument lies outside the real-valued operation domain. Check the domain before calling the operation."
+wrong = "let x = float(\"-1\")\nprint(math.sqrt(x))"
+right = "let x = float(\"4\")\nprint(math.sqrt(x))"
+fix_kinds = []
+related = []
+
+[R214]
+sev = "error"
+title = "missing key"
+summary = "`d[k]` with `k` not in the dict."
+why = "A direct dict lookup requires an existing key. Use get with a default or check membership for expected absence."
+wrong = "let d = {\"a\": 1}\nprint(d[\"b\"])"
+right = "let d = {\"a\": 1}\nprint(d.get(\"b\", 0), d[\"a\"], \"b\" in d)"
+fix_kinds = []
+related = []
+
+[R215]
+sev = "error"
+title = "None used"
+summary = "`None` used as a value (dynamic code)."
+why = "A dynamic value is None where an actual value is required. Check is None before using it."
+wrong = "let v = json.loads(\"null\")\nprint(v + 1)"
+right = "let v = json.loads(\"null\")\nif v is None\n    print(\"nothing there\")\nend"
+fix_kinds = []
+related = []
+
+[R216]
+sev = "error"
+title = "fail()"
+summary = "The program called `fail(msg)`."
+why = "fail intentionally aborts with your message. Use it for violated assumptions; check expected absence without aborting."
+wrong = "fail(\"age must not be negative\")"
+right = "print(\"age accepted\")"
+fix_kinds = []
+related = []
+
+[R217]
+sev = "error"
+title = "bad conversion"
+summary = "A conversion that cannot work (`int(\"x\")`)."
+why = "The conversion cannot read this input. Use parse_int or parse_float for expected bad input and check for None."
+wrong = "print(float(\"abc\"))"
+right = "print(int(\"12\"), float(\"2.5\"), parse_int(\"12x\"), parse_float(\"abc\"))"
+fix_kinds = []
+related = []
+
+[R218]
+sev = "error"
+title = "I/O error"
+summary = "File not found or another I/O problem."
+why = "The I/O operation failed. Check the path, permissions and the operation described in the diagnostic."
+wrong = "print(read_file(\"no_such_file_here.txt\"))"
+right = "print(\"check that the file exists before reading it\")"
+fix_kinds = []
+related = []
+
+[R219]
+sev = "error"
+title = "JSON error"
+summary = "`json.loads` got text that is not JSON."
+why = "json.loads requires valid JSON, including quoted object keys. Correct the input JSON before parsing it."
+wrong = "print(json.loads(\"{bad json\"))"
+right = "print(json.loads(\"{\\\"good\\\": [1]}\"))"
+fix_kinds = []
+related = []
+
+[R220]
+sev = "error"
+title = "thread faulted"
+summary = "A spawned thread or a `par_map` call stopped with a fault; it is re-raised at `join` (or at the `par_map` call) with the thread's own JSON diagnostic in the hint."
+why = "Threads are isolated: a fault ends only that thread, and the parent sees it when it asks for the result. Fix the fault named in the message (the full diagnostic is in the hint), or check inputs before the work is spawned."
+wrong = "fn first(xs)\n    return xs[0]\nend\nlet h = spawn first([])\nprint(h.join())"
+right = "fn first(xs)\n    return xs[0]\nend\nlet h = spawn first([7])\nprint(h.join())"
+fix_kinds = []
+related = ["R221"]
+
+[R221]
+sev = "error"
+title = "thread misuse"
+summary = "A thread or channel was used wrongly: joined twice, sent on a closed channel, a value that cannot cross threads, or threads on a tier without them."
+why = "A handle can be joined once. Only plain values, tensors, functions and channel ends cross a thread boundary (Python handles cannot). Threads run on the vm and jit tiers."
+wrong = "let tx, rx = chan()\ntx.close()\ntx.send(1)"
+right = "let tx, rx = chan()\ntx.send(1)\ntx.close()\nprint(rx.recv())"
+fix_kinds = []
+related = ["R220"]
+
+[T300]
+sev = "error"
+title = "type mismatch"
+summary = "A value of one type where another is expected (expected/found)."
+why = "The inferred or annotated types disagree. Convert explicitly or use an operation defined for those types."
+wrong = "var xs = [1, 2]\nxs += 4\nprint(xs)"
+right = "var xs = [1, 2]\nxs.append(4)\nprint(xs)"
+fix_kinds = ["machine", "maybe"]
+related = []
+
+[T301]
+sev = "error"
+title = "None not narrowed"
+summary = "A `T | None` used as `T` before an `is None` check."
+why = "Only a None guard narrows T | None to T. Test is None/is not None before the value operation."
+wrong = "let d = {\"a\": 1}\nlet v = d.get(\"a\")\nprint(v + 1)"
+right = "let d = {\"a\": 1}\nlet v = d.get(\"a\")\nif v is not None\n    print(v + 1)\nend"
+fix_kinds = ["machine"]
+related = ["R215", "T305"]
+
+[T302]
+sev = "error"
+title = "unknown field"
+summary = "A record field that does not exist (did-you-mean)."
+why = "Record fields are fixed by their type declaration. Correct the spelling or declare the intended field."
+wrong = "type Point(x: float, y: float)\nlet p = Point(1.0, 2.0)\nprint(p.z)"
+right = "type Point(x: float, y: float)\nlet p = Point(1.0, 2.0)\nprint(p.y)"
+fix_kinds = ["machine"]
+related = []
+
+[T303]
+sev = "error"
+title = "builtin argument type"
+summary = "A builtin called with an argument of the wrong type."
+why = "Builtin signatures specify accepted argument types. Convert the argument deliberately rather than relying on coercion."
+wrong = "print(len(5))"
+right = "print(len(\"5\"))"
+fix_kinds = ["maybe"]
+related = []
+
+[T304]
+sev = "error"
+title = "inconsistent returns"
+summary = "The `return`s of a function give types that do not join."
+why = "Return paths must join to one type, optionally with None. Return consistent types or represent absence with None."
+wrong = "fn pick(flag: bool)\n    if flag\n        return 1\n    end\n    return \"one\"\nend"
+right = "fn pick(flag: bool)\n    if flag\n        return 1\n    end\n    return None\nend"
+fix_kinds = ["placeholder"]
+related = []
+
+[T305]
+sev = "error"
+title = "union not allowed"
+summary = "A union other than `T | None`."
+why = "Only optional unions T | None exist. Use a record or Any boundary for unrelated alternatives."
+wrong = "fn show(x: int | str) -> str\n    return str(x)\nend\nprint(show(1))"
+right = "fn show(x: int | None) -> str\n    return str(x)\nend\nprint(show(1), show(None))"
+fix_kinds = []
+related = []
+
+[T306]
+sev = "error"
+title = "unhashable key"
+summary = "A dict key or set item that is not hashable (a list)."
+why = "Hash keys must be immutable hashable values. Use a tuple instead of a list key."
+wrong = "let d = {[1, 2]: \"pair\"}\nprint(d)"
+right = "let d = {(1, 2): \"pair\"}\nprint(d)"
+fix_kinds = ["maybe"]
+related = []
+
+[T307]
+sev = "error"
+title = "cannot infer empty literal"
+summary = "An empty `[]`/`{}` whose element type nothing fixes."
+why = "No later use determines the empty container element type. Add a concrete annotation."
+wrong = "let xs = []\nprint(len(xs))"
+right = "let xs: list[int] = []\nprint(len(xs))"
+fix_kinds = ["machine", "placeholder"]
+related = []
+
+[T308]
+sev = "error"
+title = "not a bool"
+summary = "A non-bool condition where the type is known (no truthiness)."
+why = "A known non-bool cannot control a branch or loop. Compare explicitly, such as len(xs) > 0."
+wrong = "if 1\n    print(1)\nend"
+right = "if 1 != 0\n    print(1)\nend"
+fix_kinds = ["machine"]
+related = ["R207"]
+
+[T309]
+sev = "error"
+title = "str is immutable"
+summary = "Assigning into a str by index."
+why = "str values are immutable even in a var. Build a replacement string with slices and assign the new value."
+wrong = "var s = \"cat\"\ns[0] = \"b\"\nprint(s)"
+right = "var s = \"cat\"\ns = \"b\" + s[1:]\nprint(s)"
+fix_kinds = ["machine", "maybe"]
+related = []
+
+[T310]
+sev = "error"
+title = "wrong arity for fn value"
+summary = "A lambda or fn value with the wrong number of parameters."
+why = "A function value or lambda must receive its declared number of arguments, just like a named function."
+wrong = "let f = lambda x: x + 1\nprint(f(1, 2))"
+right = "let f = lambda x: x + 1\nprint(f(1))"
+fix_kinds = []
+related = []
+
+[X400]
+sev = "error"
+title = "shape mismatch"
+summary = "Tensor shapes that must be equal are not (both shapes shown)."
+why = "Tensor dimensions must satisfy the declared equalities. Match the supplied shape to the function or operation contract."
+wrong = "print(concatenate([zeros(2, 3), zeros(3, 4)], axis=0))"
+right = "print(concatenate([zeros(2, 3), zeros(3, 3)], axis=0).shape)"
+fix_kinds = ["maybe"]
+related = []
+
+[X401]
+sev = "error"
+title = "matmul inner dims"
+summary = "`a @ b` where the inner dims differ."
+why = "Matrix multiplication requires the left last dimension to equal the right second-last dimension. Transpose only when intended."
+wrong = "let a = zeros(2, 3)\nlet b = zeros(2, 3)\nprint(a @ b)"
+right = "let a = zeros(2, 3)\nlet b = zeros(3, 4)\nprint((a @ b).shape)"
+fix_kinds = ["maybe"]
+related = []
+
+[X402]
+sev = "error"
+title = "broadcast refused"
+summary = "Shapes outside the strict broadcast rule."
+why = "Broadcasting allows equal ranks, scalars, or the last-dimension bias rule. Insert an explicit axis to make intent clear."
+wrong = "let a = zeros(3)\nlet b = zeros(3, 1)\nprint(a + b)"
+right = "let a = zeros(3)\nlet b = zeros(3, 1)\nprint(a[:, None] + b)"
+fix_kinds = ["maybe"]
+related = ["X400", "X401"]
+
+[X403]
+sev = "error"
+title = "dtype mismatch"
+summary = "Mixed dtypes in one op."
+why = "Tensor arithmetic requires matching dtypes. Choose one dtype and cast explicitly with astype."
+wrong = "let a = tensor([1, 2])\nlet b = tensor([1.0, 2.0])\nprint(a + b)"
+right = "let a = tensor([1, 2])\nlet b = tensor([1.0, 2.0])\nprint((a.astype(f32) + b).shape)"
+fix_kinds = ["maybe"]
+related = []
+
+[X404]
+sev = "error"
+title = "bad axis"
+summary = "An axis outside the tensor's rank, or an unknown dim name."
+why = "An axis must identify an existing dimension of the tensor. Check rank and the declared symbolic dim names."
+wrong = "let a = zeros(2, 3)\nprint(sum(a, axis=2))"
+right = "let a = ones(2, 3)\nprint(sum(a, axis=1).shape, a.sum(axis=0).shape)"
+fix_kinds = ["maybe"]
+related = []
+
+[X405]
+sev = "error"
+title = "grad of non-scalar"
+summary = "`grad(f)` where `f` does not return a scalar."
+why = "grad differentiates a scalar loss. Reduce vector outputs with sum or mean before differentiating."
+wrong = "let w = ones(3)\nlet g = grad(lambda v: v * 2.0)(w)\nprint(g)"
+right = "let w = ones(3)\nlet g = grad(lambda v: sum(v * 2.0))(w)\nprint(g.shape)"
+fix_kinds = ["maybe"]
+related = []
+
+[X406]
+sev = "error"
+title = "non-finite created"
+summary = "A tensor op made NaN/Inf from finite inputs."
+why = "The first tensor operation that creates NaN or Inf aborts at its source. Check its input domain or use a stable formulation."
+wrong = "let z = zeros(3)\nlet l = log(z)\nprint(l.shape)"
+right = "let z = ones(3)\nlet l = log(z)\nprint(l.shape)"
+fix_kinds = []
+related = []
+
+[X407]
+sev = "error"
+title = "view outlives parent"
+summary = "A view used after its parent was written, or outliving the op."
+why = "A view cannot remain live across an invalidating parent write. Finish reading it first or create the view after the write."
+wrong = "var x = zeros(3)\nlet view = x[:]\nx[0] = 1.0\nprint(view)"
+right = "var x = zeros(3)\nx[0] = 1.0\nlet view = x[:]\nprint(view)"
+fix_kinds = ["maybe"]
+related = []
+
+[X408]
+sev = "error"
+title = "reshape size"
+summary = "`reshape` to a shape with a different element count."
+why = "Reshape preserves the number of elements. The product of requested dimensions must equal the original size."
+wrong = "let a = zeros(6)\nprint(a.reshape(4, 2).shape)"
+right = "let a = zeros(6)\nprint(a.reshape(3, 2).shape)"
+fix_kinds = ["maybe"]
+related = []
+
+[X409]
+sev = "error"
+title = "rearrange pattern"
+summary = "A bad `rearrange` pattern."
+why = "A rearrange pattern must account for input axes and preserve their total size. Correct missing or invented axes."
+wrong = "let img = zeros(2, 3, 4, 5)\nprint(rearrange(img, \"B C H W -> B (C H) Q\").shape)"
+right = "let img = zeros(2, 3, 4, 5)\nprint(rearrange(img, \"B C H W -> B (C H W)\").shape)"
+fix_kinds = ["maybe"]
+related = []
+
+[W500]
+sev = "warning"
+title = "unused name"
+summary = "A name that is made but never read."
+why = "The binding is never read. Remove it or use it; unused names often reveal a typo in another name."
+wrong = "let unused = 5\nprint(\"hi\")"
+right = "let used = 5\nprint(used)"
+fix_kinds = []
+related = []
+
+[W501]
+sev = "warning"
+title = "unreachable code"
+summary = "Code after `return`, `break`, `continue`, `fail` or `exit`."
+why = "Control already left this path. Move the operation before the exit or remove the unreachable code."
+wrong = "fn f()\n    return 1\n    print(2)\nend\nprint(f())"
+right = "fn f()\n    print(2)\n    return 1\nend\nprint(f())"
+fix_kinds = ["maybe"]
+related = []
+
+[W502]
+sev = "warning"
+title = "test without assert"
+summary = "A `test` block with no `assert`."
+why = "A test with no assertion cannot verify behavior. Add an assertion for the intended result."
+wrong = "test \"double\"\n    print(2 * 2)\nend"
+right = "test \"double\"\n    assert 2 * 2 == 4\nend"
+fix_kinds = []
+related = []
+
+[W503]
+sev = "warning"
+title = "non-canonical format"
+summary = "The file is not in `potato fmt` form."
+why = "Canonical formatting keeps program text stable for guarded edits. Run potato fmt."
+wrong = "print( 1+2 )"
+right = "print(1 + 2)"
+fix_kinds = ["machine"]
+related = []
+
+[W504]
+sev = "warning"
+title = "var never assigned"
+summary = "A `var` that is never assigned again (use `let`)."
+why = "This var is never changed. Declare it with let to express deep immutability."
+wrong = "var limit = 10\nprint(limit)"
+right = "let limit = 10\nprint(limit)"
+fix_kinds = ["machine"]
+related = []
+
+[W505]
+sev = "warning"
+title = "mutated copy never read"
+summary = "A copy is changed but never read (aliasing reflex)."
+why = "Assignment copies values. Changing a local copy does not update its source; read or return the changed copy."
+wrong = "let a = [1, 2]\nvar b = a\nb.append(3)\nprint(a)"
+right = "let a = [1, 2]\nvar b = a\nb.append(3)\nprint(a, b)"
+fix_kinds = []
+related = []
+
+[W507]
+sev = "warning"
+title = "parameter inferred as Any"
+summary = "An unannotated parameter gets several types from its call sites."
+why = "Call sites supply unrelated parameter types, so inference uses Any. Annotate or separate functions to retain static checking."
+wrong = "fn show(x)\n    return str(x)\nend\nprint(show(1), show(\"a\"))"
+right = "fn show(x)\n    return str(x)\nend\nprint(show(1), show(2))"
+fix_kinds = ["maybe"]
+related = []
+
+[W510]
+sev = "warning"
+title = "trailing colon"
+summary = "A trailing `:` on a block header."
+why = "Blocks use end rather than a trailing colon. The colon is accepted and can be removed without changing meaning."
+wrong = "if True:\n    print(1)\nend"
+right = "if True\n    print(1)\nend"
+fix_kinds = ["machine"]
+related = ["W511", "E122"]
+
+[W511]
+sev = "warning"
+title = "def"
+summary = "`def f(x):` instead of `fn f(x)`."
+why = "def is accepted as a desire path. Canonical named functions start with fn and still close with end."
+wrong = "def double(x)\n    return x * 2\nend\nprint(double(4))"
+right = "fn double(x)\n    return x * 2\nend\nprint(double(4))"
+fix_kinds = ["machine"]
+related = ["W510", "E118"]
+
+[W512]
+sev = "warning"
+title = "single quotes"
+summary = "`'text'` instead of `\"text\"`."
+why = "Single and double quotes mean the same thing. Canonical formatting prints double quotes."
+wrong = "print('spud')"
+right = "print(\"spud\")"
+fix_kinds = ["machine"]
+related = []
+
+[W513]
+sev = "warning"
+title = "lowercase constant"
+summary = "`true`, `false`, `none`, `nothing` instead of `True`, `False`, `None`."
+why = "Python constants are True, False and None. Lowercase foreign spellings are accepted and rewritten."
+wrong = "print(true)"
+right = "print(True)"
+fix_kinds = ["machine"]
+related = []
+
+[W514]
+sev = "warning"
+title = "module prefix"
+summary = "`np.`, `numpy.`, `torch.`, `F.`, `sys.` prefixes."
+why = "Tensor constructors and operations are available without numpy/torch prefixes. Use the builtin name directly."
+wrong = "print(np.zeros(2).shape)"
+right = "print(zeros(2).shape)"
+fix_kinds = ["machine"]
+related = []
+
+[W515]
+sev = "warning"
+title = "builtin import"
+summary = "`import math`, `import numpy as np`, `from x import y` of builtin modules."
+why = "Builtin modules are already present. Removing their imports keeps the same meaning; sibling file imports remain valid."
+wrong = "import math\nprint(math.sqrt(4))"
+right = "print(math.sqrt(4))"
+fix_kinds = ["machine"]
+related = []
+
+[W516]
+sev = "warning"
+title = "foreign spelling"
+summary = "`dim=`, `keepdim=`, `Optional[T]`, `T?`, `Callable[[A], B]`, `float32`."
+why = "Use Python/NumPy keyword names and Yukon type spellings. The accepted aliases have one canonical equivalent."
+wrong = "fn f(x: Optional[int])\n    return x\nend\nprint(f(None))"
+right = "fn f(x: int | None)\n    return x\nend\nprint(f(None))"
+fix_kinds = ["machine"]
+related = []
+
+[W517]
+sev = "warning"
+title = "== None"
+summary = "`x == None` instead of `x is None`."
+why = "Only identity checks against None exist. Use is None or is not None to express optional narrowing."
+wrong = "let v = None\nprint(v == None)"
+right = "let v = None\nprint(v is None)"
+fix_kinds = ["machine"]
+related = []
+
+[W518]
+sev = "warning"
+title = "global or pass"
+summary = "`global x` and `pass` are not needed."
+why = "Globals are resolved automatically and an empty block needs no pass. These accepted statements can be deleted."
+wrong = "if True\n    pass\nend"
+right = "if True\nend"
+fix_kinds = ["machine"]
+related = []
+
+[W519]
+sev = "warning"
+title = "str.format"
+summary = "`\"{}\".format(x)` instead of an f-string."
+why = "Use an f-string for formatted text. Fields are expressions and retain the Python format specifiers."
+wrong = "let name = \"spud\"\nprint(\"hi {}\".format(name))"
+right = "let name = \"spud\"\nprint(f\"hi {name}\")"
+fix_kinds = ["machine"]
+related = []
+
+[W520]
+sev = "warning"
+title = "raise"
+summary = "`raise E(\"m\")` instead of `fail(\"m\")`."
+why = "fail(msg) is the Yukon spelling for an intentional abort. There is no exception recovery."
+wrong = "raise ValueError(\"bad\")"
+right = "fail(\"bad\")"
+fix_kinds = ["machine"]
+related = []
+
+[W521]
+sev = "warning"
+title = "else if"
+summary = "`else if c` instead of `elif c`."
+why = "The canonical branch header is elif. else if is accepted with the same meaning."
+wrong = "if False\n    print(0)\nelse if True\n    print(1)\nend"
+right = "if False\n    print(0)\nelif True\n    print(1)\nend"
+fix_kinds = ["machine"]
+related = []
+
+[W522]
+sev = "warning"
+title = "C-style logic"
+summary = "`&&`, `||`, `!x` instead of `and`, `or`, `not x`."
+why = "Boolean operators are and, or and not. Accepted symbolic forms are rewritten to those words."
+wrong = "print(True && False)"
+right = "print(True and False)"
+fix_kinds = ["machine"]
+related = []
+
+[W550]
+sev = "warning"
+title = "softmax into cross_entropy"
+summary = "`cross_entropy` takes logits; the softmax is applied twice."
+why = "cross_entropy takes logits and applies its own stable normalization. Passing softmax applies normalization twice."
+wrong = "let logits = randn(4, 3)\nlet labels = tensor([0, 1, 2, 1])\nprint(cross_entropy(softmax(logits, axis=1), labels))"
+right = "let logits = randn(4, 3)\nlet labels = tensor([0, 1, 2, 1])\nprint(cross_entropy(logits, labels))"
+fix_kinds = ["machine", "maybe"]
+related = ["W551", "X406"]
+
+[W551]
+sev = "warning"
+title = "log(softmax(x))"
+summary = "Use `log_softmax(x)` (stable)."
+why = "log_softmax is numerically stable. Taking log of a separately computed softmax can underflow."
+wrong = "let x = randn(2, 3)\nprint(log(softmax(x, axis=1)))"
+right = "let x = randn(2, 3)\nprint(log_softmax(x, axis=1))"
+fix_kinds = ["machine", "maybe"]
+related = ["W550", "X406"]
+
+[W552]
+sev = "warning"
+title = "unseeded randomness in a test"
+summary = "A test uses randomness without `random.seed`."
+why = "Seed randomness explicitly in a test to make the expected stream visible and reproducible."
+wrong = "test \"random pick\"\n    let v = random.randint(1, 6)\n    assert 1 <= v <= 6\nend\nprint(\"ok\")"
+right = "test \"random pick\"\n    random.seed(7)\n    let v = random.randint(1, 6)\n    assert 1 <= v <= 6\nend\nprint(\"ok\")"
+fix_kinds = ["maybe"]
+related = []
+
+[A600]
+sev = "error"
+title = "target not found"
+summary = "The edit target does not exist (closest names listed)."
+why = "Symbol edits require an existing selector. Use outline and the closest names to choose the target."
+wrong = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"delete_symbol\":\"fn missing\"}]}"
+right = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"replace_symbol\":\"fn f\",\"with\":\"fn f()\\n    print(1)\\n    print(1)\\nend\\n\"}]}"
+fix_kinds = []
+related = []
+
+[A601]
+sev = "error"
+title = "text matches more than once"
+summary = "`old_text` matches more than once (count and symbols listed)."
+why = "Text edits must match exactly once in their scope. Narrow with in or explicitly request all matches."
+wrong = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"old_text\":\"print(1)\",\"new_text\":\"print(2)\"}]}"
+right = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"old_text\":\"print(1)\",\"new_text\":\"print(2)\",\"all\":true}]}"
+fix_kinds = []
+related = []
+
+[A602]
+sev = "error"
+title = "stale hash"
+summary = "`if_hash` does not match the symbol's current hash."
+why = "The symbol changed since it was read. Read show again and review the new content before retrying with its hash."
+wrong = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"replace_symbol\":\"fn f\",\"if_hash\":\"000000\",\"with\":\"fn f()\\n    print(1)\\n    print(1)\\nend\\n\"}]}"
+right = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"replace_symbol\":\"fn f\",\"if_hash\":\"e87992\",\"with\":\"fn f()\\n    print(1)\\n    print(1)\\nend\\n\"}]}"
+fix_kinds = []
+related = []
+
+[A603]
+sev = "error"
+title = "result does not parse"
+summary = "The edited file does not parse; nothing was written."
+why = "Edits are atomic and must parse. Repair the replacement; the original file is unchanged."
+wrong = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"replace_symbol\":\"fn f\",\"with\":\"fn f(\"}]}"
+right = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"replace_symbol\":\"fn f\",\"with\":\"fn f()\\n    print(1)\\n    print(1)\\nend\\n\"}]}"
+fix_kinds = []
+related = ["A604", "A602"]
+
+[A604]
+sev = "error"
+title = "result breaks check"
+summary = "The edit adds errors under `require: \"check\"`; nothing was written."
+why = "require: check rejects new check errors. Repair the proposed edit; the original file is unchanged."
+wrong = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"old_text\":\"print(1)\",\"new_text\":\"print(missing)\",\"all\":true}]}"
+right = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"old_text\":\"print(1)\",\"new_text\":\"print(2)\",\"all\":true}]}"
+fix_kinds = []
+related = ["A603"]
+
+[A605]
+sev = "error"
+title = "overlapping edits"
+summary = "Two edits in one request overlap."
+why = "Overlapping edits have ambiguous ordering and are rejected atomically. Combine them into one replacement."
+wrong = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"old_text\":\"print(1)\",\"new_text\":\"print(2)\",\"all\":true},{\"old_text\":\"print(1)\",\"new_text\":\"print(3)\",\"all\":true}]}"
+right = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"old_text\":\"print(1)\",\"new_text\":\"print(3)\",\"all\":true}]}"
+fix_kinds = []
+related = []
+
+[A606]
+sev = "error"
+title = "bad selector"
+summary = "A selector that cannot be read."
+why = "Selectors use fn NAME, test \"NAME\", type NAME, let NAME or var NAME, optionally preceded by path::."
+wrong = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"replace_symbol\":\"function f\",\"with\":\"fn f()\\n    print(1)\\n    print(1)\\nend\\n\"}]}"
+right = "{\"schema\":\"ptl.edit/2\",\"file\":\"example.ptl\",\"require\":\"check\",\"edits\":[{\"replace_symbol\":\"fn f\",\"with\":\"fn f()\\n    print(1)\\n    print(1)\\nend\\n\"}]}"
+fix_kinds = []
+related = []
+
+[I700]
+sev = "error"
+title = "timeout"
+summary = "The program ran longer than the time limit."
+why = "The configured time budget was exceeded. Bound the work or increase the timeout deliberately."
+wrong = "while True\nend"
+right = "for i in range(3)\n    print(i)\nend"
+fix_kinds = []
+related = []
+
+[I701]
+sev = "error"
+title = "output cap"
+summary = "The program printed more than the output limit."
+why = "Output exceeded the configured byte cap. Summarize results or narrow what the program prints."
+wrong = "for i in range(10000000)\n    print(i)\nend"
+right = "print(\"bounded output\")"
+fix_kinds = []
+related = []
+
+[I702]
+sev = "error"
+title = "memory cap"
+summary = "The program used more than the memory limit."
+why = "Memory use exceeded the configured cap. Process smaller batches or avoid materializing huge containers."
+wrong = "let xs = list(range(1000000000))\nprint(len(xs))"
+right = "let xs = list(range(10))\nprint(len(xs))"
+fix_kinds = []
+related = []
+
+[I703]
+sev = "error"
+title = "checker recursion cap"
+summary = "The checker hit its recursion limit."
+why = "Unbounded recursive inference can keep expanding a type. Add parameter and return annotations, or split deeply nested expressions into named steps."
+wrong = "fn f(x)\n    return (f(x), f(x))\nend\nprint(f(1))"
+right = "fn f(x: int) -> int\n    return x\nend\nprint(f(1))"
+fix_kinds = []
+related = []
+
+[I799]
+sev = "error"
+title = "internal bug"
+summary = "A bug in potato itself (exit code 70). Please report it."
+why = "This is a compiler/tool defect, not an ordinary program fault. Report the smallest input that reproduces it and the version."
+wrong = "# An internal compiler defect; no source program should cause it.\nprint(1)"
+right = "# Report the input and potato version when I799 occurs.\nprint(1)"
+fix_kinds = []
+related = []
+
+[P800]
+sev = "info"
+title = "hot function is dynamic"
+summary = "A hot function runs boxed because a type is `Any` (names the source)."
+why = "Any reaches a hot function. Annotate the source of Any so the native tier can use concrete machine types."
+wrong = "fn square(x)\n    return x * x\nend\nlet value = json.loads(\"2\")\nprint(square(value))"
+right = "fn square(x: int) -> int\n    return x * x\nend\nlet value = int(json.loads(\"2\"))\nprint(square(value))"
+fix_kinds = ["maybe"]
+related = []
+
+[P801]
+sev = "info"
+title = "copy because storage is shared"
+summary = "A write copied a big value whose storage was shared."
+why = "A write copies a shared buffer under value semantics. Avoid retaining an unnecessary copy across a hot write."
+wrong = "var a = ones(100)\nlet b = a\na[0] = 2.0\nprint(a, b)"
+right = "var a = ones(100)\na[0] = 2.0\nprint(a)"
+fix_kinds = []
+related = []
+
+[P802]
+sev = "info"
+title = "op breaks fusion"
+summary = "An op stops loop fusion of tensor kernels."
+why = "This operation forms a fusion boundary. Compute it outside the elementwise chain when doing so preserves intent."
+wrong = "let x = ones(3)\nprint(relu(x + (x @ x)))"
+right = "let x = ones(3)\nlet product = x @ x\nprint(relu(x + product))"
+fix_kinds = []
+related = []
+
+[P803]
+sev = "info"
+title = "list growth in hot loop"
+summary = "A list grows one item at a time in a hot loop."
+why = "Repeated list growth allocates in the hot loop. Construct the final list with a comprehension when possible."
+wrong = "var xs: list[int] = []\nfor i in range(100)\n    xs.append(i * i)\nend\nprint(xs)"
+right = "let xs = [i * i for i in range(100)]\nprint(xs)"
+fix_kinds = []
+related = []
+
+[P804]
+sev = "info"
+title = "boundary check in hot loop"
+summary = "A dynamic-to-typed boundary check repeats in a hot loop."
+why = "A dynamic-to-typed boundary check repeats in a hot loop. Convert or narrow once before the loop."
+wrong = "let xs = json.loads(\"[1, 2]\")\nvar total = 0\nfor _ in range(1000000)\n    total += xs[0]\nend\nprint(total)"
+right = "let xs: list[int] = json.loads(\"[1, 2]\")\nvar total = 0\nfor _ in range(1000000)\n    total += xs[0]\nend\nprint(total)"
+fix_kinds = []
+related = []
+
+[P805]
+sev = "info"
+title = "non-contiguous view copied"
+summary = "A non-contiguous view was copied for a kernel."
+why = "A non-contiguous view was copied. Keep the hot path contiguous when the algorithm permits it."
+wrong = "let x = ones(2, 3).T\nprint(x.reshape(6))"
+right = "let x = ones(2, 3)\nprint(x.reshape(6))"
+fix_kinds = []
+related = []
+
+[P900]
+sev = "error"
+title = "python not available"
+summary = "libpython could not be loaded at run time (nothing links it at build time)."
+why = "Python interop loads a shared libpython with dlopen on first use. Install python3-dev / libpython3.x or set PTL_PYTHON_LIB to its path; a VIRTUAL_ENV is honored."
+wrong = "import py \"math\" as m\nprint(m.pi)  # PTL_PYTHON_LIB=/nonexistent"
+right = "import py \"math\" as m\nprint(m.pi)  # libpython found"
+fix_kinds = []
+related = []
+
+[P901]
+sev = "error"
+title = "python import failed"
+summary = "An import of a Python module that Python cannot import."
+why = "The module is not installed in the Python that was loaded (check VIRTUAL_ENV and the package name), or a tensor was passed to Python without numpy installed."
+wrong = "import py \"no_such_module\" as m"
+right = "import py \"math\" as m"
+fix_kinds = []
+related = []
+
+[P902]
+sev = "error"
+title = "python raised an exception"
+summary = "A Python call raised; the text is the Python exception, the hint its traceback."
+why = "Python exceptions are faults (no try/except). Fix the arguments, or check them before the call."
+wrong = "import py \"math\" as m\nprint(m.sqrt(-1.0))"
+right = "import py \"math\" as m\nprint(m.sqrt(4.0))"
+fix_kinds = []
+related = []
+
+[P903]
+sev = "error"
+title = "python value cannot convert"
+summary = "A value cannot cross the ptl/Python boundary (record, function, NaN, int over 64 bits, numpy dtype without a tensor type)."
+why = "Only None, bool, int, float, str, list, tuple, dict, set, tensors and Python objects cross. Cast numpy data first, e.g. x.astype(\"float64\")."
+wrong = "import py \"math\" as m\nfn f(x)\n    return x\nend\nprint(m.floor(f))"
+right = "import py \"math\" as m\nprint(m.floor(2.5))"
+fix_kinds = []
+related = []
+
+[P910]
+sev = "error"
+title = "invalid C declaration"
+summary = "A C ABI declaration has an invalid or missing signature."
+why = "Annotate every parameter and return; use extern \"library\" fn name(...) -> type = \"symbol\", closed by end."
+wrong = "extern \"c\" fn c_abs(x) -> i32 = \"abs\"\nend"
+right = "extern \"c\" fn c_abs(x: i32) -> i32 = \"abs\"\nend\nprint(c_abs(-1))"
+fix_kinds = []
+related = []
+
+[P911]
+sev = "error"
+title = "C library or symbol unavailable"
+summary = "The C library or named symbol could not be loaded."
+why = "Install the library, use an explicit path, and expose unmangled C symbols."
+wrong = "extern \"c\" fn missing() -> int = \"ptl_missing_c_symbol\"\nend\nprint(missing())"
+right = "extern \"c\" fn c_abs(x: i32) -> i32 = \"abs\"\nend\nprint(c_abs(-1))"
+fix_kinds = []
+related = []
+
+[P912]
+sev = "error"
+title = "C boundary value invalid"
+summary = "A C boundary value has the wrong width, string encoding, or buffer lifetime."
+why = "Strings are borrowed only during calls. Use ptr for nullable pointers, check ranges, and free only live ptl-owned buffers."
+wrong = "extern \"c\" fn c_abs(x: i32) -> i32 = \"abs\"\nend\nprint(c_abs(2147483648))"
+right = "extern \"c\" fn c_abs(x: i32) -> i32 = \"abs\"\nend\nprint(c_abs(-1))"
+fix_kinds = []
+related = []
+
+[P913]
+sev = "error"
+title = "C export unavailable"
+summary = "An exported function cannot be baked to the requested C ABI library."
+why = "Exports need explicit scalar or string signatures and a fully native implementation without mutable module dependencies."
+wrong = "var state = 1\nexport fn ptl_state() -> int\n    return state\nend\n# potato bake source.ptl --to lib"
+right = "export fn ptl_add(a: int, b: int) -> int\n    return a + b\nend"
+fix_kinds = []
+related = []

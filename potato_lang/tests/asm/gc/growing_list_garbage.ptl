@@ -1,0 +1,23 @@
+# A long-lived list that grows while garbage is made all around it. Every collection must
+# keep all of its items, in order.
+var keep = []
+var garbage_total = 0
+for i in 1..3001
+    let scratch = copy(keep) # garbage: a copy of everything kept so far
+    keep += "row {i}"
+    if i % 3 == 0
+        keep += i * i
+    end
+    let temp = "scratch {i}" * 4 # more garbage
+    garbage_total += len(temp) + len(scratch)
+end
+say "Kept {len(keep)} items."
+say "Garbage made: {garbage_total} items and characters."
+say "First: {keep[0]}. Last: {keep[len(keep) - 1]}."
+var numbers = 0
+for item in keep
+    if type_of(item) == "int"
+        numbers += 1
+    end
+end
+say "Of those, {numbers} are whole numbers."

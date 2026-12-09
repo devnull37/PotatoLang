@@ -1,0 +1,31 @@
+{
+  "id": "mut07_softmax_keepdims",
+  "category": "ml",
+  "compare": "float",
+  "tags": [
+    "mutation"
+  ],
+  "tol": 0.001,
+  "mutation": {
+    "kind": "reduction without keepdims",
+    "bug": "`z - z.max(axis=1)` and `e / e.sum(axis=1)` drop the class axis, so (B, C) - (B) broadcasts on the wrong axis; the fix is `keepdims=True`",
+    "yukon": "static",
+    "codes": [
+      "X402"
+    ],
+    "numpy": [
+      "crash",
+      "crash",
+      "silent",
+      "pass",
+      "crash"
+    ],
+    "files": {
+      "mutant": "mutant.ptl",
+      "fixed": "fixed.ptl",
+      "mutant_py": "mutant_np.py",
+      "fixed_py": "fixed_np.py"
+    },
+    "note": "NumPy crashes when B != C (B > 1) and is silently wrong when B == C"
+  }
+}

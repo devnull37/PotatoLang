@@ -1,0 +1,1 @@
+struct Point{x:i64,y:i64}#[inline(never)]fn points(n:i64)->i64 {let mut total=0;for i in 0..n {let p=Point{x:i,y:i*2};let pair=(p.x,p.y);total+=pair.0+pair.1;}total}fn rd()->i64{let mut s=String::new();std::io::stdin().read_line(&mut s).unwrap();s.trim().parse().unwrap()}fn main(){println!("{}",points(rd()));}

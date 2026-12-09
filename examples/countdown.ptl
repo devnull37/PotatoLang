@@ -1,0 +1,20 @@
+# Rocket launch countdown for Spud's trip to the moon (count down, sleep and yell)
+say "Spud is strapped into the rocket. {spud()}"
+say "Mission control, start the countdown!"
+for t in range(10, 0, -1)
+    if t <= 3
+        say upper("{t}!!!")
+    else
+        say "{t}..."
+    end
+    sleep(1 * 1000)
+end
+say upper("lift off! fly, little potato, fly!")
+
+# Count by steps to show the rocket climbing
+for height in range(0, 101, 25)
+    say "Altitude: " + "." * (height / 5) + " {height} km"
+    sleep(300)
+end
+say lower("MOON REACHED. SPUD SAYS HI.")
+say "Fun fact from up here: {potato_fact()}"

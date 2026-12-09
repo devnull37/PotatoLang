@@ -1,0 +1,18 @@
+# Counting down to the bottom of the whole number range stops there (no wrap-around), with steps
+# of -1 and of -2^62. The bottom is written as -9223372036854775807 - 1, the only way to say it.
+for i in range(-9223372036854775806, -9223372036854775807 - 1, -1)
+    say i
+end
+for k in range(-9223372036854775807, -9223372036854775807 - 1, -4611686018427387904)
+    say k
+end
+for m in range(9223372036854775807, -9223372036854775807 - 1, -4611686018427387904)
+    say m
+end
+for p in range(0, 9223372036854775807, 4611686018427387904)
+    say p
+end
+for q in range(3, 3, -1)
+    say q
+end
+say "done"

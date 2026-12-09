@@ -1,0 +1,15 @@
+01_dynamic_int: P800 517.024 -> 12.876 ms, 97.51% reduction
+02_dynamic_float: P800 488.234 -> 23.491 ms, 95.19% reduction
+03_list_growth: P803 1262.264 -> 16.743 ms, 98.67% reduction
+04_list_growth: P803 1980.048 -> 12.468 ms, 99.37% reduction
+05_shared_list: P801 587.936 -> 21.020 ms, 96.42% reduction
+06_shared_tensor: P801 156.639 -> 24.930 ms, 84.08% reduction
+07_unfused: P802 3555.596 -> 1019.808 ms, 71.32% reduction
+08_unfused: P802 2090.547 -> 592.840 ms, 71.64% reduction
+09_bounds: P804 652.802 -> 73.392 ms, 88.76% reduction
+10_noncontiguous: P805 869.918 -> 457.440 ms, 47.42% reduction
+Traceback (most recent call last):
+  File "/root/PotatoLang/potato_lang/tests/yukon_p10/measure.py", line 93, in <module>
+    assert passed==10, f'Only {passed}/10 met the runtime gate'
+           ^^^^^^^^^^
+AssertionError: Only 9/10 met the runtime gate

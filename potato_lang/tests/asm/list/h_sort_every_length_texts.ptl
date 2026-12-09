@@ -1,0 +1,9 @@
+# Every length from 1 to 45 of texts with repeats, the empty text, capitals and unicode.
+let pool = ["", "b", "é", "a", "😀", "B", "ab", "ä"]
+for n in 1..46
+    var xs = []
+    for i in 1..n + 1
+        xs += pool[i * 5 % 8]
+    end
+    say sort(xs)
+end

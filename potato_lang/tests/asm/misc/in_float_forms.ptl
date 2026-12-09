@@ -1,0 +1,9 @@
+# Float input: exponents, leading and trailing dots, signs, spaces, and whole numbers
+let a = float(ask("Enter input: \n"))
+let b = float(ask("Enter input: \n"))
+let c = float(ask("Enter input: \n"))
+let d = float(ask("Enter input: \n"))
+let e = float(ask("Enter input: \n"))
+let f = float(ask("Enter input: \n"))
+say int(a * 100.0), int(b * 100.0), int(c * 100.0)
+say int(d * 100.0), int(e * 100.0), int(f * 100.0)

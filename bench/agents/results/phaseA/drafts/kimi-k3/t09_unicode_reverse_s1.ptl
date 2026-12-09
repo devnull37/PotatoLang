@@ -1,0 +1,7 @@
+let n = int(input())
+var i = 0
+while i < n
+    let line = input()
+    print(len(line), line[::-1])
+    i += 1
+end

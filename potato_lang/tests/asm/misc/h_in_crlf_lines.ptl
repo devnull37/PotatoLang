@@ -1,0 +1,5 @@
+# Windows line endings: the CRs go, and so do any extra CRs before the line end.
+for i in 1..5
+    let t = ask("Enter input: \n")
+    say "<{t}>"
+end

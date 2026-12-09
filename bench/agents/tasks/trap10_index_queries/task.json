@@ -1,0 +1,15 @@
+{
+  "id": "trap10_index_queries",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "indexing: last index and out-of-range checks",
+    "python_reflex": "`try: xs[i] except IndexError`, `xs[-k:]` with k = 0 (gives the whole list), `xs[i + 1]` past the end",
+    "yukon": "static",
+    "codes": [
+      "E126"
+    ],
+    "note": "no `try` in Yukon: E126 with the hint to check the condition first; a real out-of-range index is R205 naming index and length"
+  }
+}

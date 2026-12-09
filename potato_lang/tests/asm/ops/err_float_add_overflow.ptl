@@ -1,0 +1,6 @@
+# Float add: doubling by adding a value to itself overflows.
+var g = 1.0
+repeat 1100
+    g = g + g
+end
+say g == g

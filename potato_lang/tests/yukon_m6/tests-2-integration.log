@@ -1,0 +1,66 @@
+    Blocking waiting for file lock on build directory
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `release` profile [optimized] target(s) in 3m 26s
+     Running tests/yukon_m5.rs (/root/.cache/ptl-targets/m6b/release/deps/yukon_m5-c43ed3585175f1d2)
+
+running 2 tests
+test warnings_trace_softmax_inputs_and_publish_checked_fixes ... ok
+test planted_log_zero_has_exact_op_span_and_opt_out_works ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/yukon_m6.rs (/root/.cache/ptl-targets/m6b/release/deps/yukon_m6-fa372551a544b623)
+
+running 9 tests
+test fused_fault_replays_exact_source_diagnostic ... ok
+test consumed_matrix_temporaries_reuse_but_returned_aliases_do_not ... ok
+test locals_and_scalar_ad_loads_do_not_get_consumed ... ok
+test native_tensor_calls_preserve_record_gradients_and_symbolic_batch_sizes ... ok
+test native_views_keep_strides_and_tape_nodes ... ok
+test scalar_operands_and_tensor_negation_preserve_gradients ... ok
+test tracked_forward_executes_natively_while_scalar_loss_retains_its_node ... ok
+test unknown_entry_dimensions_are_rebound_each_invocation ... ok
+test typed_ir_forms_bounded_tile_groups_and_reductions ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/yukon_m7.rs (/root/.cache/ptl-targets/m6b/release/deps/yukon_m7-737440baace3e094)
+
+running 1 test
+test model_corpus_checks_and_runs_on_both_tiers ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/yukon_p10.rs (/root/.cache/ptl-targets/m6b/release/deps/yukon_p10-7dc8ac1ba018479a)
+
+running 8 tests
+test dead_causes_and_inferred_unannotated_functions_get_no_dynamic_note ... ok
+test errors_and_repeated_sessions_do_not_leave_profiling_enabled ... ok
+test native_cow_is_attributed_and_only_retained_checks_are_counted ... ok
+test native_samples_include_direct_callee_source_stacks ... ok
+test speedscope_weights_and_frames_match_vm_samples ... ok
+test tensor_kernel_timing_and_layout_copies_are_source_attributed ... ok
+test vm_profile_contains_real_allocations_source_lines_and_valid_json ... ok
+test cli_json_and_speedscope_keep_program_stdout_out_of_the_report ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
+
+     Running tests/yukon_vm.rs (/root/.cache/ptl-targets/m6b/release/deps/yukon_vm-6e34bb2ad766c070)
+
+running 13 tests
+test collections_and_closures ... ok
+test deep_calls_use_vm_frames ... ok
+test faults_retain_stack ... ok
+test formats_and_records ... ok
+test lazy_translation ... ok
+test loops_break_continue ... ok
+test method_receiver_faults_and_none_string_coercion_match_reference ... ok
+test read_only_methods_preserve_receiver_places_and_callback_changes ... ok
+test recursion ... ok
+test scalar_calls_and_globals ... ok
+test test_blocks_run_only_when_requested ... ok
+test typed_mutation_fault_preserves_previous_value ... ok
+test corpus_matches_reference ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+

@@ -1,0 +1,2 @@
+# The empty list is one candidate (it is not spread out), and it cannot be compared with a number.
+say max([], 1)

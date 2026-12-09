@@ -1,0 +1,1 @@
+say starts_with("a", 5)

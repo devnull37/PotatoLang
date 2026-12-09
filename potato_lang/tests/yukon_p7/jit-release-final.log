@@ -1,0 +1,87 @@
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+    Finished `release` profile [optimized] target(s) in 26.75s
+     Running unittests src/lib.rs (/root/.cache/ptl-targets/p7/target/release/deps/ptl_jit-61a2ed93b7cf6807)
+
+running 3 tests
+test num::tests::pow_and_shift ... ok
+test num::tests::repr_matches_python ... ok
+test num::tests::truediv_large ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/basic.rs (/root/.cache/ptl-targets/p7/target/release/deps/basic-dc6e02211c8f7e03)
+
+running 12 tests
+test deep_recursion_is_an_error_not_a_crash ... ok
+test division_semantics ... ok
+test call_api_checks_arguments ... ok
+test exact_call_depth_limit_matches_reference ... ok
+test float_math ... ok
+test host_functions_and_errors ... ok
+test nested_calls_and_bools ... ok
+test fib_recursion ... ok
+test overflow_reports_line_and_function ... ok
+test verifier_rejects_bad_ir ... ok
+test print_capture_and_order ... ok
+test while_and_for_loops ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/cache.rs (/root/.cache/ptl-targets/p7/target/release/deps/cache-188374a894ac20ce)
+
+running 5 tests
+test background_compilation_returns_owned_code_without_executing_hosts ... ok
+test cached_compound_returns_preserve_list_ownership ... ok
+test concurrent_cache_writers_publish_complete_artifacts ... ok
+test runtime_addresses_are_rebound_for_the_current_registry ... ok
+test roundtrip_invalidation_and_corruption_are_safe_misses ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/compound.rs (/root/.cache/ptl-targets/p7/target/release/deps/compound-15cecbfd0bfb2175)
+
+running 10 tests
+test index_errors_name_index_and_length ... ok
+test handles_are_reference_counted ... ok
+test lists_copy_on_write ... ok
+test nested_places_push_pop ... ok
+test print_is_python_repr ... ok
+test records_inline ... ok
+test optionals ... ok
+test structural_equality ... ok
+test verifier_rules ... ok
+test tensor_descriptors ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/differential.rs (/root/.cache/ptl-targets/p7/target/release/deps/differential-16077a5dff078231)
+
+running 2 tests
+test jit_opt_levels_agree ... ok
+test jit_matches_reference_interpreter ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.30s
+
+     Running tests/numerics.rs (/root/.cache/ptl-targets/p7/target/release/deps/numerics-226a9fe98c64ff36)
+
+running 1 test
+test numerics_match_cpython ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+
+     Running tests/p6.rs (/root/.cache/ptl-targets/p7/target/release/deps/p6-82b98c6d5898f694)
+
+running 3 tests
+test bounds_proofs_require_unchanged_lists_and_indices ... ok
+test overflow_cancellation_still_traps ... ok
+test points_records_tuples_and_ranges_allocate_nothing_in_the_hot_loop ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests ptl_jit
+
+running 1 test
+test src/lib.rs - (line 7) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+

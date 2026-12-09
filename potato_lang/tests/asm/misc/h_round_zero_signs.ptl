@@ -1,0 +1,14 @@
+# Zeros and tiny numbers. Negative zero must come out as a plain 0.
+let nz = 0.0 - 0.0
+say round(nz), floor(nz), ceil(nz), int(nz)
+say round(0.0 - 0.3), floor(0.0 - 0.3), ceil(0.0 - 0.3), int(0.0 - 0.3)
+say round(0.0 - 0.0000000001), floor(0.0 - 0.0000000001), ceil(0.0 - 0.0000000001)
+say round(0.0000000001), floor(0.0000000001), ceil(0.0000000001)
+# A subnormal double (about 1e-310), made by repeated multiplication: no exponent literals here.
+var tiny = 1.0
+for i in 1..311
+    tiny = tiny * 0.1
+end
+say round(tiny), floor(tiny), ceil(tiny), round(0.0 - tiny), floor(0.0 - tiny), ceil(0.0 - tiny)
+say int(0.0 - 0.0), abs(0.0 - 0.0), abs(0.0 - 2.5), abs(0.0 - 0.0 - 2.5)
+say sqrt(-0.0), sqrt(0.0 - 0.0), sqrt(0)

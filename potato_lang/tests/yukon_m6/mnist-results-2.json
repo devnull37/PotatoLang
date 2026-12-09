@@ -1,0 +1,130 @@
+{
+  "threads": 2,
+  "trials": 7,
+  "rows": [
+    {
+      "example": "mnist",
+      "engines": {
+        "before": {
+          "raw_s": [
+            4.815439,
+            4.901457,
+            4.267646,
+            4.642132,
+            3.864597,
+            3.609038,
+            3.255975
+          ],
+          "process_s": [
+            5.999468391994014,
+            5.781333011807874,
+            5.169483819045126,
+            5.5963128679431975,
+            4.539922406198457,
+            4.3468746561557055,
+            4.021059334976599
+          ],
+          "quality": [
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n"
+          ],
+          "best_s": 3.255975,
+          "median_s": 4.267646
+        },
+        "after": {
+          "raw_s": [
+            1.806056,
+            1.752199,
+            2.043707,
+            1.799977,
+            1.514082,
+            1.374353,
+            1.357156
+          ],
+          "process_s": [
+            2.5721317098941654,
+            2.2659511701203883,
+            2.6925300101283938,
+            2.64829222089611,
+            2.0553920019883662,
+            1.8809920970816165,
+            1.9494450050406158
+          ],
+          "quality": [
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n",
+            "epoch 1: mean loss 0.296224; test accuracy 0.9512\n"
+          ],
+          "best_s": 1.357156,
+          "median_s": 1.752199
+        },
+        "torch": {
+          "raw_s": [
+            3.29643232608214,
+            3.2247343128547072,
+            3.537798603065312,
+            2.6956495989579707,
+            2.906641917070374,
+            2.235489886952564,
+            2.2464076159521937
+          ],
+          "process_s": [
+            8.60783047717996,
+            9.54120537219569,
+            10.92076428909786,
+            8.18760827393271,
+            8.186604775022715,
+            6.6923166459891945,
+            7.078238387126476
+          ],
+          "quality": [
+            0.9531000256538391,
+            0.9531000256538391,
+            0.9531000256538391,
+            0.9531000256538391,
+            0.9531000256538391,
+            0.9531000256538391,
+            0.9531000256538391
+          ],
+          "best_s": 2.235489886952564,
+          "median_s": 2.906641917070374
+        }
+      },
+      "ratio_best": 0.6070955668021764,
+      "ratio_median": 0.602825889804154,
+      "source_sha256": "cababa03f8820a1baeb38040f8f35cffdedf6810b5794c169efd2e961ee98b70"
+    }
+  ],
+  "versions": {
+    "torch": "2.8.0+cpu",
+    "numpy": "2.4.6"
+  },
+  "load": [
+    7.94189453125,
+    7.56005859375,
+    7.31591796875
+  ],
+  "binaries": {
+    "before": "06d50a79e4149faac732d53eef213f0162a5beb78dec4cc0bbd4aff54fe577b5",
+    "after": "6b72ad2906ce73ffc8191e185c1d00c1147af9ec300491b6809bb2f894ddf593"
+  },
+  "inputs": {
+    "train_y.npy": "10226b938104d9231ead4e9a0627f17e66cd18baf31a28784f1b72147057decf",
+    "test_x.npy": "83e9f6c6c14ce71b1bddff849cc0299299ed449995a8c2019effa30235a049a3",
+    "w2.npy": "16b68d9e08fb007ebfd7e839a31ace17f9b46f00f2c818c32054bf8522d07514",
+    "test_y.npy": "996074233ccae69ee65b8551233f608adc1bce84b6b440e3531478a847958149",
+    "w1.npy": "ef9a605be695b920825bb5cc0586e6e5652d8e6e39dbf2407f8e3eb65876ea79",
+    "train_x.npy": "b5afba5c829d8efe7ba191c5297f834bbd671952fec18d080a2974011469b2bf",
+    "b1.npy": "bbfaf67af7b5d758f23d9f646ce52f9ee3e7fd28616a7dbcacbe13484c12e824",
+    "b2.npy": "8c3ec13e4ffaa18531f16952ced66c992e61f17854d4462241656cab78f076d5"
+  }
+}

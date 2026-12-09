@@ -1,0 +1,2 @@
+# Hardening error case: 31 characters of 4-byte emoji. The cut must fall on a character edge.
+say "🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔🥔x" - 1

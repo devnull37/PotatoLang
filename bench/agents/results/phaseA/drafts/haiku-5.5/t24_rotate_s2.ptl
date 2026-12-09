@@ -1,0 +1,8 @@
+let first = input().split()
+let n = int(first[0])
+let k = int(first[1])
+let nums = [int(t) for t in input().split()] if n > 0 else []
+let s = k % n if n > 0 else 0
+let cut = n - s
+let rotated = nums[cut:] + nums[:cut]
+print(" ".join([str(x) for x in rotated]))

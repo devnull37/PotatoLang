@@ -1,0 +1,125 @@
+# sample.ptl - shows off every PotatoLang 2.0 "Yukon" construct for the syntax highlighter.
+draw potato
+
+# Values
+let name = "Spud"
+var age = 3
+let weight = 2.5
+let real = true
+let fake = false
+let empty = nothing
+var sack = [1, "two", [3]]
+let fancy = "Hi {name}, next year you are {age + 1}\n\tQuote: \" slash: \\ braces: \{ \} \r\0"
+
+# Output
+say "Hello, potato world!" # trailing comment
+say "x =", age
+write "no newline: "
+say ""
+
+# Changing names
+age = age + 1
+age += 1
+age -= 1
+age *= 3
+age /= 2
+sack[0] = 10
+sack += "more"
+remove(sack, "more")
+
+# Expressions and operators
+let maths = (1 + 2) * 3 - 4 / 2 % 5 ^ 2
+let check = age > 2 and age <= 100 or not real
+let same = age == 3 or age != 4
+let has = 10 in sack or "ell" in "hello" or 9 not in sack
+let first = sack[0]
+let last = sack[-1]
+let dice = random(1, 6)
+
+# Conditionals
+if age > 10
+    say "big spud"
+elif age > 5
+    say "medium spud"
+else
+    say "tiny tater"
+end
+
+# Loops
+while age > 0
+    age -= 1
+end
+
+while true
+    age += 1
+    if age == 2
+        continue
+    end
+    if age > 3
+        break
+    end
+end
+
+repeat 3
+    say "mash"
+end
+
+for i in 0..10
+    if i == 5
+        break
+    end
+    say i
+end
+
+for j in range(10, 0, -2)
+    say j
+end
+
+for letter in "spud"
+    write letter
+end
+say ""
+
+# Functions
+fn greet(who, greeting)
+    say "{greeting}, {who}!"
+end
+
+fn add_up(a, b)
+    ret a + b
+end
+
+fn shout()
+    say upper("potato!")
+    ret
+end
+
+shout()
+greet("Spud", "Howdy")
+let total = add_up(1, 2)
+
+# Tests (run with: potato test sample.ptl)
+test "add_up works"
+    assert add_up(1, 2) == 3
+end
+
+# Input
+let who = ask("What is your name? ")
+let many = ask_num("How many potatoes? ")
+
+# Waiting and screen
+sleep(500)
+clear()
+
+# Built-in functions (the Pantry)
+say len("abc"), len(sack), upper(name), lower(name), trim("  x  ")
+say split("a,b", ","), join(["a", "b"], "-"), contains(sack, 10), replace(name, "S", "s")
+say starts_with(name, "S"), ends_with(name, "d"), chars(name), index_of(sack, 10), slice(sack, 0, 1)
+say number("4"), int(2.9), float(2), text(5), round(2.5), floor(2.5), ceil(2.5), abs(-3), sqrt(16)
+say min(1, 2), max([1, 2]), random(1, 6), random(), time()
+say range(1, 5), sort([3, 1]), reverse(sack), copy(sack), pop(sack), pick(sack), shuffle(sack), sum([1, 2]), type_of(sack)
+
+# The spud shelf
+say potato(), potato_fact(), mash(["a", "b"]), peel("  spud!! "), spud()
+
+exit(0)

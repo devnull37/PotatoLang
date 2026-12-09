@@ -1,0 +1,19 @@
+let grid = ["S.#.", "..#.", "...E", "#..."]
+let rows = len(grid)
+let cols = len(grid[0])
+var dist = {(0, 0): 0}
+var queue = [(0, 0)]
+var head = 0
+while head < len(queue)
+    let cur = queue[head]
+    head += 1
+    for d in [(1, 0), (-1, 0), (0, 1), (0, -1)]
+        let nr = cur[0] + d[0]
+        let nc = cur[1] + d[1]
+        if 0 <= nr < rows and 0 <= nc < cols and grid[nr][nc] != "#" and (nr, nc) not in dist
+            dist[(nr, nc)] = dist[cur] + 1
+            queue.append((nr, nc))
+        end
+    end
+end
+print(dist[(2, 3)], len(dist))

@@ -1,0 +1,7 @@
+# Small ranges that cross zero, count down, or hold one number.
+say range(-7, -6)
+say range(-1, 1)
+say range(0, -2, -1)
+say range(-2, -6, -1)
+say range(2, -3, -1)
+say range(-3, 0)

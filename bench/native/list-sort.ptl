@@ -1,0 +1,13 @@
+fn work(n: int) -> int
+    var xs: list[int] = []
+    for i in range(n)
+        xs.append((i * 7919) % 1000003)
+    end
+    let ys = sorted(xs)
+    var total = 0
+    for i in range(len(ys))
+        total += ys[i]
+    end
+    return total + ys[0] + ys[-1]
+end
+print(work(150000))

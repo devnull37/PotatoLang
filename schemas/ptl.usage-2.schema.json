@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.usage-2.schema.json",
+  "title": "ptl.usage/2: bad command line (exit code 2)",
+  "type": "object",
+  "required": ["schema", "msg", "hint"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "ptl.usage/2"},
+    "msg": {"type": "string", "minLength": 1},
+    "hint": {"type": "string"}
+  }
+}

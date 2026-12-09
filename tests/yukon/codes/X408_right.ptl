@@ -1,0 +1,2 @@
+let a = zeros(6)
+print(a.reshape(3, 2).shape)

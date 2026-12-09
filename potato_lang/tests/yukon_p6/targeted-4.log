@@ -1,0 +1,39 @@
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `release` profile [optimized] target(s) in 2m 22s
+     Running tests/yukon_p5.rs (/root/.cache/ptl-targets/p6/release/deps/yukon_p5-fca05748f0995d27)
+
+running 17 tests
+test dynamic_and_unsupported_functions_fall_back ... ok
+test direct_native_calls_execute_the_callee_shape_guards ... ok
+test hello_does_not_compile ... ok
+test imported_functions_do_not_match_native_entries_by_name ... ok
+test inferred_fib_tiers_up_during_the_first_call ... ok
+test lazy_unused_functions_and_default_keywords ... ok
+test list_unpacking_falls_back_without_disabling_unrelated_native_functions ... ok
+test loop_threshold_and_continue ... ok
+test faults_retain_exact_vm_diagnostics_and_effects_happen_once ... ok
+test permissive_floats_and_custom_depth_limits_use_the_vm ... ok
+test native_handles_and_lists_keep_value_semantics ... ok
+test permissive_numeric_annotations_preserve_observable_integer_values ... ok
+test shared_runtime_rng_and_exit ... ok
+test tensor_entry_contracts_are_fresh_per_call ... ok
+test the_thousandth_call_triggers_speed_compilation ... ok
+test top_level_native_loop_faults_keep_the_module_environment ... ok
+test public_race_runs_all_four_tiers ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+
+     Running tests/yukon_p6.rs (/root/.cache/ptl-targets/p6/release/deps/yukon_p6-2bed12dd2b23e6ae)
+
+running 7 tests
+test active_nested_ranges_transfer_once_without_repeating_effects ... ok
+test list_methods_preserve_copies_arguments_and_fault_locals ... ok
+test mixed_comparisons_keep_large_integers_exact_in_native_code ... ok
+test monomorphic_integer_float_annotations_keep_integer_storage_native ... ok
+test native_formats_membership_and_comprehensions_match_bytecode ... ok
+test while_osr_transfers_live_lists_and_preserves_fault_replay ... ok
+test list_growth_is_linear_in_all_enabled_tiers ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s
+

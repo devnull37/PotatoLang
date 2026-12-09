@@ -1,0 +1,54 @@
+var toks = []
+var pos = 0
+
+while len(toks) - pos < 1:
+    toks.extend(input().split())
+end
+let n = int(toks[pos])
+pos += 1
+
+while len(toks) - pos < n:
+    toks.extend(input().split())
+end
+let a = [int(t) for t in toks[pos:pos + n]]
+pos += n
+
+while len(toks) - pos < 1:
+    toks.extend(input().split())
+end
+let q = int(toks[pos])
+pos += 1
+
+while len(toks) - pos < q:
+    toks.extend(input().split())
+end
+let qs = [int(t) for t in toks[pos:pos + q]]
+
+let out = []
+for x in qs:
+    var l = 0
+    var h = n
+    while l < h:
+        let m = (l + h) // 2
+        if a[m] >= x:
+            h = m
+        else:
+            l = m + 1
+        end
+    end
+    let lo = l
+    l = lo
+    h = n
+    while l < h:
+        let m = (l + h) // 2
+        if a[m] > x:
+            h = m
+        else:
+            l = m + 1
+        end
+    end
+    out.append(f"{lo} {l} {l - lo}")
+end
+if len(out) > 0:
+    print("\n".join(out))
+end

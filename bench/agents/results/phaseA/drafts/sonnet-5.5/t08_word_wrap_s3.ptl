@@ -1,0 +1,27 @@
+let w = int(input().strip())
+let n = int(input().strip())
+var words = []
+var i = 0
+while i < n
+    let line = input()
+    for t in line.split()
+        words.append(t)
+    end
+    i += 1
+end
+var cur = ""
+var has = false
+for t in words
+    if not has
+        cur = t
+        has = true
+    elif len(cur) + 1 + len(t) <= w
+        cur = cur + " " + t
+    else
+        print(cur)
+        cur = t
+    end
+end
+if has
+    print(cur)
+end

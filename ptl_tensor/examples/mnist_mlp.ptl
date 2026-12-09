@@ -1,0 +1,42 @@
+# Run in the directory containing the four exported MNIST .npy files.
+# See ptl_rt/M5.md for the data preparation and acceptance commands.
+type Mlp(w1: tensor, b1: tensor, w2: tensor, b2: tensor)
+
+fn forward(p, x)
+    return relu(x @ p.w1 + p.b1) @ p.w2 + p.b2
+end
+
+fn loss(p, x, y)
+    return cross_entropy(forward(p, x), y)
+end
+
+fn accuracy(p, x, y)
+    let predictions = forward(p, x).argmax(axis=1)
+    var correct = 0
+    for predicted, label in zip(predictions.tolist(), y.tolist())
+        if predicted == label
+            correct += 1
+        end
+    end
+    return correct / len(y)
+end
+
+let x = load_npy("train_x.npy")
+let y = load_npy("train_y.npy")
+let xt = load_npy("test_x.npy")
+let yt = load_npy("test_y.npy")
+assert x.shape == (60000, 784)
+assert xt.shape == (10000, 784)
+random.seed(42)
+var p = Mlp(randn(784, 128) * math.sqrt(2.0 / 784), zeros(128), randn(128, 10) * math.sqrt(2.0 / 128), zeros(10))
+var st = adam_state(p)
+for epoch in range(3)
+    var total = 0.0
+    for xb, yb in batches(x, y, size=64, shuffle=True)
+        let l, g = value_and_grad(loss)(p, xb, yb)
+        p, st = adam(p, g, st, lr=1e-3)
+        total += l * len(yb)
+    end
+    print(f"epoch {epoch + 1}: mean loss {total / len(y):.6f}; test accuracy {accuracy(p, xt, yt):.4f}")
+end
+assert accuracy(p, xt, yt) >= 0.97

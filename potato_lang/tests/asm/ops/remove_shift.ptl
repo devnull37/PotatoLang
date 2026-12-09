@@ -1,0 +1,21 @@
+# remove takes out the FIRST equal item and shifts the rest down (first, middle, last, only).
+let xs = [1, 2, 3, 4, 5]
+remove(xs, 1)
+say xs
+remove(xs, 5)
+say xs
+remove(xs, 3)
+say xs
+remove(xs, 2)
+say xs
+remove(xs, 4)
+say xs, xs == []
+let d = [7, 8, 7, 8]
+remove(d, 7)
+say d
+remove(d, 8)
+say d
+let e = "a" * 0
+let r = ["", "a"]
+remove(r, e)
+say r, r == ["a"]

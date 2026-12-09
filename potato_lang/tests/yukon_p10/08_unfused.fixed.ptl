@@ -1,0 +1,13 @@
+fn forward(a: tensor[f64, (N)], b: tensor[f64, (N)], c: tensor[f64, (N)]) -> tensor[f64, (N)]
+    
+    
+    return relu((a + (b * c)))
+end
+let a = ones(8388608, dtype=f64)
+let b = ones(8388608, dtype=f64)
+let c = ones(8388608, dtype=f64)
+var total = 0.0
+for i in range(30)
+    total += float(forward(a, b, c)[0])
+end
+print(total)

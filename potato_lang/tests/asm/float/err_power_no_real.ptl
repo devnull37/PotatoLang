@@ -1,0 +1,4 @@
+# A power with no real answer stops the program (the NaN comes from p_powf).
+say "before"
+say (-8.0) ^ 0.5
+say "never printed"

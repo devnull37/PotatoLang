@@ -1,0 +1,5 @@
+# Prefixes come first, capitals come before small letters, and a space or a tab sorts before
+# any letter.
+say sort(["b", "B", "ab", "a", "abc", "a b", "aB", "", " ", "\t", "a\n"])
+say sort(["ab", "a"])
+say sort(["a", "ab", "abc"])

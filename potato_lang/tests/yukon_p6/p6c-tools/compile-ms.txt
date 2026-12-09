@@ -1,0 +1,7 @@
+task                         before:                final:   (cold ms + speed ms, min of runs)
+fib                        1.0 + 1.4             0.7 + 2.3
+loop3m                     1.0 + 0.7             0.7 + 0.6
+nbody                     10.0 + 5.5             5.3 + 5.9
+spectral-norm              8.0 + 7.0             5.9 + 8.6
+mandelbrot                 4.8 + 2.8             2.7 + 2.9
+points                     1.2 + 0.6             0.8 + 0.7

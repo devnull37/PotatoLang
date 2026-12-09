@@ -1,0 +1,3 @@
+let xs = []
+let y = pop(xs)
+say y

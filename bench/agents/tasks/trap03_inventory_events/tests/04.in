@@ -1,0 +1,11 @@
+3
+k 10 100
+l 0 1
+m 3 3
+6
+SELL l 1
+RESTOCK l 2
+PRICE l 9
+SELL l 5
+SELL k 10
+SELL m 0

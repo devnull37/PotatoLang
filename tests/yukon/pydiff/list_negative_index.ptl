@@ -1,0 +1,6 @@
+let xs = ["a", "b", "c", "d"]
+print(xs[-1], xs[-4], xs[len(xs) - 1])
+var ys = [1, 2, 3]
+ys[-1] = 30
+ys[-3] += 10
+print(ys)

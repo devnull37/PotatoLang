@@ -1,0 +1,23 @@
+let n = int(input())
+var rows = []
+for i in range(n):
+    let parts = input().split()
+    let name = parts[0]
+    let age = int(parts[1])
+    let score = int(parts[2])
+    rows.append((name, age, score))
+end
+
+let ordered = sorted(rows, key=lambda r: (-r[2], r[1]))
+
+var rank = 0
+var last = None
+for i in range(len(ordered)):
+    let r = ordered[i]
+    let key = (r[2], r[1])
+    if i == 0 or key != last:
+        rank = i + 1
+        last = key
+    end
+    print(f"{rank} {r[0]} {r[1]} {r[2]}")
+end

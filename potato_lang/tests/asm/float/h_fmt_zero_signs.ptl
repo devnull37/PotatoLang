@@ -1,0 +1,6 @@
+# Zero keeps its sign in the text: -0.0 prints "-0.0", but a sum that makes +0.0 prints "0.0".
+say -0.0, 0.0, 0.0 * -1.0, 0.0 - 0.0
+say -0.0 + 0.0, text(-0.0), text(0.0 * -2.5), "[" + text(0.0 - 0.0) + "]"
+let z = -0.0
+say z, z * 3.0, z - 1.0, abs(z)
+say [-0.0, 0.0, -1.0 * 0.0]

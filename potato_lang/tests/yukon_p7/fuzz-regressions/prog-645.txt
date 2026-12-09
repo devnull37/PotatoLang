@@ -1,0 +1,47 @@
+focus text
+--- tree exit 0
+𐐀
+}
+𐐨
+ϴ
+
+ᾳ
+ 
+!
+ 
+𐐀
+-
+ß
+-
+	
+Β
+ﬃ
+Ω
+ſ
+İ
+﻿
+́
+ΐ
+ 
+ᾳ
+­
+.
+Β
+ϴ
+
+ 
+᠎
+ΐ
+İ
+İ
+ΐ
+Z
+Β
+ǆ
+ﬃ𐐀
+
+
+--- vm exit 1
+
+/root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-645.ptl:5:6-22 R206 slice assignment requires a list
+

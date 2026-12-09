@@ -1,0 +1,122 @@
+# P4 typed/inferred kernels. E1's existing perf sources still use phase-1 spelling.
+# Keep this self-contained acceptance fixture in P4's tests, outside E1's manifest.
+type Point(x: float, y: float)
+fn fib(n: int) -> int
+    if n < 2
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+fn loop3m(n: int) -> int
+    var acc = 0
+    for i in range(n)
+        acc = (acc + i * 7) % 1000003
+    end
+    return acc
+end
+fn sum_floats(n: int) -> float
+    var acc = 0.0
+    for i in range(n)
+        acc += 1.0 / (i + 1)
+    end
+    return acc
+end
+fn sieve(n: int) -> int
+    var flags = [True] * n
+    var count = 0
+    for i in range(2, n)
+        if flags[i]
+            count += 1
+            for j in range(i * 2, n, i)
+                flags[j] = False
+            end
+        end
+    end
+    return count
+end
+fn energy(p: Point, v: Point) -> float
+    return p.x * p.x + p.y * p.y + v.x * v.x + v.y * v.y
+end
+fn nbody(n: int) -> float
+    var p = Point(0.0, 1.0)
+    let v = Point(0.01, 0.02)
+    for i in range(n)
+        p.x += v.x
+        p.y += v.y
+    end
+    return energy(p, v)
+end
+fn spectral_entry(i: int, j: int) -> float
+    return 1.0 / ((i + j) * (i + j + 1) // 2 + i + 1)
+end
+fn spectral_norm(n: int) -> float
+    var acc = 0.0
+    for i in range(n)
+        for j in range(n)
+            acc += spectral_entry(i, j)
+        end
+    end
+    return acc
+end
+fn mandelbrot(cr: float, ci: float, limit: int) -> int
+    var zr = 0.0
+    var zi = 0.0
+    var n = 0
+    while n < limit and zr * zr + zi * zi <= 4.0
+        let next = zr * zr - zi * zi + cr
+        zi = 2.0 * zr * zi + ci
+        zr = next
+        n += 1
+    end
+    return n
+end
+fn points(n: int) -> float
+    var total = 0.0
+    for i in range(n)
+        let p = Point(float(i), float(i) + 1.0)
+        total += p.x + p.y
+    end
+    return total
+end
+fn boundary(x: int) -> int
+    return x + 1
+end
+fn elementwise(a: list[float], b: list[float], c: list[float]) -> list[float]
+    var result = [0.0] * len(a)
+    for i in range(len(a))
+        result[i] = max(0.0, a[i] + b[i] * c[i])
+    end
+    return result
+end
+fn reduce(xs: list[float]) -> float
+    var total = 0.0
+    for x in xs
+        total += x
+    end
+    return total
+end
+fn matmul_dot(a: list[float], b: list[float]) -> float
+    var total = 0.0
+    for i in range(len(a))
+        total += a[i] * b[i]
+    end
+    return total
+end
+fn optional_boundary(x: int | None) -> int
+    if x is None
+        return 0
+    end
+    return x + 1
+end
+fn inferred_double(x)
+    return x * 2
+end
+fn startup() -> int
+    return inferred_double(21)
+end
+fn compile_big(x: int) -> int
+    var result = x
+    result += 1
+    result += 1
+    return result
+end

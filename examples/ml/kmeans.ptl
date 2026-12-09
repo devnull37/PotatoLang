@@ -1,0 +1,60 @@
+# Lloyd's algorithm with explicit equal-rank distance broadcasting.
+fn distances(x: tensor[f32, (N, 2)], centers: tensor[f32, (K, 2)]) -> tensor[f32, (N, K)]
+    let delta = x[:, None, :] - centers[None, :, :]
+    return sum(delta * delta, axis=2)
+end
+
+fn fit(x: tensor, initial: tensor, steps: int) -> tensor
+    var centers = initial
+    for _step in range(steps)
+        let labels = distances(x, centers).argmin(axis=1)
+        var updated = []
+        for cluster in range(len(centers))
+            let members = x[labels == cluster]
+            if len(members) > 0
+                updated.append(mean(members, axis=0))
+            else
+                # Preserve an empty cluster rather than taking the mean of nothing.
+                updated.append(centers[cluster])
+            end
+        end
+        centers = stack(updated)
+    end
+    return centers
+end
+
+random.seed(48)
+let true_centers = tensor([[-2.0, -2.0], [0.0, 2.0], [2.0, -1.0]])
+let labels = arange(45) % 3
+let x = true_centers[labels] + randn(45, 2) * 0.1
+let test_labels = arange(24) % 3
+let xt = true_centers[test_labels] + randn(24, 2) * 0.1
+let initial = tensor([[-1.0, -1.0], [0.5, 1.0], [1.0, 0.0]])
+let initial_loss = mean(distances(x, initial).min(axis=1))
+let centers = fit(x, initial, 8)
+let test_loss = mean(distances(xt, centers).min(axis=1))
+var hits = 0
+for (predicted, label) in zip(distances(xt, centers).argmin(axis=1).tolist(), test_labels.tolist())
+    if predicted == label
+        hits += 1
+    end
+end
+let test_accuracy = hits / len(test_labels)
+assert test_loss < 0.05
+assert test_accuracy >= 0.95
+print(f"kmeans initial_loss={initial_loss:.6f} test_loss={test_loss:.6f} accuracy={test_accuracy:.4f}")
+
+test "k-means recovers separated clusters"
+    assert test_loss < initial_loss * 0.1
+    assert test_accuracy >= 0.95
+    assert_close(centers, true_centers, atol=0.1)
+    assert_close(fit(x, centers, 1), centers, atol=1e-06)
+end
+
+test "empty clusters retain their previous center"
+    let points = tensor([[0.0, 0.0], [0.2, 0.0]])
+    let seeds = tensor([[0.0, 0.0], [100.0, 100.0]])
+    let result = fit(points, seeds, 2)
+    assert_close(result[0], tensor([0.1, 0.0]), atol=1e-06)
+    assert result[1].tolist() == [100.0, 100.0]
+end

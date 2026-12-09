@@ -1,0 +1,2 @@
+let z = float(len(""))
+print(1.5 / z)

@@ -1,0 +1,8 @@
+7
+  # comment
+; another
+[ web ]
+url = http://x/?a=b&c=d
+empty =
+url=override
+

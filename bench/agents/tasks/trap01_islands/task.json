@@ -1,0 +1,15 @@
+{
+  "id": "trap01_islands",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "value-semantics: mutated parameter",
+    "python_reflex": "a helper `dfs(grid, r, c)` / `fill(seen, ...)` marks cells in a list or set parameter and the caller relies on seeing the change",
+    "yukon": "static",
+    "codes": [
+      "E107"
+    ],
+    "note": "parameters are immutable copies; the hint says to return the new value or use a top-level var"
+  }
+}

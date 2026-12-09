@@ -1,0 +1,4 @@
+test "output"
+    print("before")
+    assert False
+end

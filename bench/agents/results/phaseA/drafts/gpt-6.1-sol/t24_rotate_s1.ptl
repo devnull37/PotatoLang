@@ -1,0 +1,12 @@
+let header = input().split()
+let n = int(header[0])
+let k = int(header[1])
+let values = input().split()
+
+if n == 0:
+    print("")
+else:
+    let shift = k % n
+    let rotated = values[n - shift:] + values[:n - shift]
+    print(" ".join(rotated))
+end

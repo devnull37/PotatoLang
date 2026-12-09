@@ -1,0 +1,6 @@
+let a = tensor([[-7.0, 2.0, 9.0], [4.0, -5.0, 6.0]], dtype=f64)
+let b = tensor([[2.0, 3.0, 2.0], [3.0, 2.0, 4.0]], dtype=f64)
+let result = a + b
+print(result.shape)
+print(result.dtype)
+print(result.tolist())

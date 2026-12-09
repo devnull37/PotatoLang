@@ -1,0 +1,7 @@
+random.seed(42)
+let a = [random.randint(1, 6) for _ in range(5)]
+random.seed(42)
+let b = [random.randint(1, 6) for _ in range(5)]
+print(a == b, len(a), all(1 <= v <= 6 for v in a))
+let r = random.random()
+print(0.0 <= r < 1.0)

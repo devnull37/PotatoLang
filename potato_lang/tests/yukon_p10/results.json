@@ -1,0 +1,726 @@
+{
+  "platform": "Linux-6.12.107+deb13-amd64-x86_64-with-glibc2.41",
+  "trials": 7,
+  "rows": [
+    {
+      "name": "01_dynamic_int",
+      "code": "P800",
+      "tier": "jit",
+      "cause": "untyped values",
+      "before_ms": 472.478978,
+      "after_ms": 13.946028,
+      "reduction_pct": 97.04832835970112,
+      "before": [
+        {
+          "wall_ms": 634.209465,
+          "runtime_ms": 628
+        },
+        {
+          "wall_ms": 472.478978,
+          "runtime_ms": 470
+        },
+        {
+          "wall_ms": 406.554483,
+          "runtime_ms": 403
+        },
+        {
+          "wall_ms": 494.303715,
+          "runtime_ms": 491
+        },
+        {
+          "wall_ms": 383.063849,
+          "runtime_ms": 380
+        },
+        {
+          "wall_ms": 375.040071,
+          "runtime_ms": 371
+        },
+        {
+          "wall_ms": 544.295777,
+          "runtime_ms": 541
+        }
+      ],
+      "after": [
+        {
+          "wall_ms": 13.946028,
+          "runtime_ms": 10
+        },
+        {
+          "wall_ms": 10.404569,
+          "runtime_ms": 7
+        },
+        {
+          "wall_ms": 13.964163,
+          "runtime_ms": 10
+        },
+        {
+          "wall_ms": 19.193825,
+          "runtime_ms": 14
+        },
+        {
+          "wall_ms": 9.296421,
+          "runtime_ms": 6
+        },
+        {
+          "wall_ms": 13.360424,
+          "runtime_ms": 11
+        },
+        {
+          "wall_ms": 14.574164,
+          "runtime_ms": 11
+        }
+      ],
+      "top_note": "hot function has untyped values: `n` is Any from an explicit dynamic annotation; tagged values block native speed",
+      "fix": "annotate the observed parameter type to enable unboxed native execution",
+      "stdout": "1999999000000\n"
+    },
+    {
+      "name": "02_dynamic_float",
+      "code": "P800",
+      "tier": "jit",
+      "cause": "untyped values",
+      "before_ms": 340.58401,
+      "after_ms": 15.046841,
+      "reduction_pct": 95.58204714308226,
+      "before": [
+        {
+          "wall_ms": 329.974008,
+          "runtime_ms": 327
+        },
+        {
+          "wall_ms": 340.58401,
+          "runtime_ms": 338
+        },
+        {
+          "wall_ms": 351.137805,
+          "runtime_ms": 348
+        },
+        {
+          "wall_ms": 297.644502,
+          "runtime_ms": 294
+        },
+        {
+          "wall_ms": 396.317427,
+          "runtime_ms": 387
+        },
+        {
+          "wall_ms": 328.906187,
+          "runtime_ms": 326
+        },
+        {
+          "wall_ms": 371.847151,
+          "runtime_ms": 368
+        }
+      ],
+      "after": [
+        {
+          "wall_ms": 16.452902,
+          "runtime_ms": 13
+        },
+        {
+          "wall_ms": 16.26977,
+          "runtime_ms": 13
+        },
+        {
+          "wall_ms": 19.343002,
+          "runtime_ms": 16
+        },
+        {
+          "wall_ms": 14.601976,
+          "runtime_ms": 11
+        },
+        {
+          "wall_ms": 14.873269,
+          "runtime_ms": 11
+        },
+        {
+          "wall_ms": 14.662815,
+          "runtime_ms": 11
+        },
+        {
+          "wall_ms": 15.046841,
+          "runtime_ms": 11
+        }
+      ],
+      "top_note": "hot function has untyped values: `x` is Any from an explicit dynamic annotation; tagged values block native speed",
+      "fix": "annotate the observed parameter type to enable unboxed native execution",
+      "stdout": "500000.0\n"
+    },
+    {
+      "name": "03_list_growth",
+      "code": "P803",
+      "tier": "jit",
+      "cause": "list growth",
+      "before_ms": 823.317719,
+      "after_ms": 8.574163,
+      "reduction_pct": 98.95858393398673,
+      "before": [
+        {
+          "wall_ms": 813.947054,
+          "runtime_ms": 811
+        },
+        {
+          "wall_ms": 823.317719,
+          "runtime_ms": 819
+        },
+        {
+          "wall_ms": 857.621786,
+          "runtime_ms": 854
+        },
+        {
+          "wall_ms": 892.301587,
+          "runtime_ms": 889
+        },
+        {
+          "wall_ms": 820.846281,
+          "runtime_ms": 818
+        },
+        {
+          "wall_ms": 780.703801,
+          "runtime_ms": 778
+        },
+        {
+          "wall_ms": 863.965506,
+          "runtime_ms": 860
+        }
+      ],
+      "after": [
+        {
+          "wall_ms": 8.952371,
+          "runtime_ms": 6
+        },
+        {
+          "wall_ms": 8.148205,
+          "runtime_ms": 5
+        },
+        {
+          "wall_ms": 8.574163,
+          "runtime_ms": 6
+        },
+        {
+          "wall_ms": 9.531642,
+          "runtime_ms": 7
+        },
+        {
+          "wall_ms": 8.550618,
+          "runtime_ms": 5
+        },
+        {
+          "wall_ms": 7.783495,
+          "runtime_ms": 5
+        },
+        {
+          "wall_ms": 9.023748,
+          "runtime_ms": 6
+        }
+      ],
+      "top_note": "list growth in a hot loop: 9000 growth/copy requests (648072000 bytes); boxed lists prevent native array speed",
+      "fix": "append in place instead of concatenating the growing boxed list",
+      "stdout": "9000\n"
+    },
+    {
+      "name": "04_list_growth",
+      "code": "P803",
+      "tier": "jit",
+      "cause": "list growth",
+      "before_ms": 1452.888035,
+      "after_ms": 8.829905,
+      "reduction_pct": 99.39225151647697,
+      "before": [
+        {
+          "wall_ms": 4036.935658,
+          "runtime_ms": 4030
+        },
+        {
+          "wall_ms": 1459.412082,
+          "runtime_ms": 1457
+        },
+        {
+          "wall_ms": 1452.888035,
+          "runtime_ms": 1450
+        },
+        {
+          "wall_ms": 1417.16387,
+          "runtime_ms": 1414
+        },
+        {
+          "wall_ms": 1444.895978,
+          "runtime_ms": 1442
+        },
+        {
+          "wall_ms": 1407.207651,
+          "runtime_ms": 1404
+        },
+        {
+          "wall_ms": 1509.990686,
+          "runtime_ms": 1506
+        }
+      ],
+      "after": [
+        {
+          "wall_ms": 10.870342,
+          "runtime_ms": 7
+        },
+        {
+          "wall_ms": 8.829905,
+          "runtime_ms": 6
+        },
+        {
+          "wall_ms": 9.548053,
+          "runtime_ms": 7
+        },
+        {
+          "wall_ms": 8.551339,
+          "runtime_ms": 5
+        },
+        {
+          "wall_ms": 8.505131,
+          "runtime_ms": 6
+        },
+        {
+          "wall_ms": 8.634409,
+          "runtime_ms": 5
+        },
+        {
+          "wall_ms": 11.061679,
+          "runtime_ms": 6
+        }
+      ],
+      "top_note": "list growth in a hot loop: 12000 growth/copy requests (1152096000 bytes); boxed lists prevent native array speed",
+      "fix": "append in place instead of concatenating the growing boxed list",
+      "stdout": "12000\n"
+    },
+    {
+      "name": "05_shared_list",
+      "code": "P801",
+      "tier": "vm",
+      "cause": "storage is shared",
+      "before_ms": 433.92309,
+      "after_ms": 10.520141,
+      "reduction_pct": 97.57557474067582,
+      "before": [
+        {
+          "wall_ms": 443.196417,
+          "runtime_ms": 436
+        },
+        {
+          "wall_ms": 435.8128,
+          "runtime_ms": 432
+        },
+        {
+          "wall_ms": 401.007529,
+          "runtime_ms": 397
+        },
+        {
+          "wall_ms": 433.92309,
+          "runtime_ms": 423
+        },
+        {
+          "wall_ms": 460.695528,
+          "runtime_ms": 457
+        },
+        {
+          "wall_ms": 387.042223,
+          "runtime_ms": 384
+        },
+        {
+          "wall_ms": 423.143914,
+          "runtime_ms": 417
+        }
+      ],
+      "after": [
+        {
+          "wall_ms": 11.564877,
+          "runtime_ms": 6
+        },
+        {
+          "wall_ms": 9.365012,
+          "runtime_ms": 7
+        },
+        {
+          "wall_ms": 10.405,
+          "runtime_ms": 7
+        },
+        {
+          "wall_ms": 9.177893,
+          "runtime_ms": 6
+        },
+        {
+          "wall_ms": 10.835224,
+          "runtime_ms": 7
+        },
+        {
+          "wall_ms": 10.520141,
+          "runtime_ms": 7
+        },
+        {
+          "wall_ms": 12.287475,
+          "runtime_ms": 9
+        }
+      ],
+      "top_note": "storage is shared: 500 copy-on-write copies (800000000 bytes)",
+      "fix": "remove the unused alias before mutation",
+      "stdout": "499\n"
+    },
+    {
+      "name": "06_shared_tensor",
+      "code": "P801",
+      "tier": "vm",
+      "cause": "storage is shared",
+      "before_ms": 60.160907,
+      "after_ms": 11.420109,
+      "reduction_pct": 81.017392241111,
+      "before": [
+        {
+          "wall_ms": 58.310304,
+          "runtime_ms": 55
+        },
+        {
+          "wall_ms": 60.160907,
+          "runtime_ms": 58
+        },
+        {
+          "wall_ms": 61.493255,
+          "runtime_ms": 59
+        },
+        {
+          "wall_ms": 60.124026,
+          "runtime_ms": 57
+        },
+        {
+          "wall_ms": 60.622574,
+          "runtime_ms": 58
+        },
+        {
+          "wall_ms": 87.219724,
+          "runtime_ms": 82
+        },
+        {
+          "wall_ms": 57.143963,
+          "runtime_ms": 54
+        }
+      ],
+      "after": [
+        {
+          "wall_ms": 8.865964,
+          "runtime_ms": 6
+        },
+        {
+          "wall_ms": 9.235313,
+          "runtime_ms": 7
+        },
+        {
+          "wall_ms": 11.943583,
+          "runtime_ms": 9
+        },
+        {
+          "wall_ms": 10.690306,
+          "runtime_ms": 8
+        },
+        {
+          "wall_ms": 11.583843,
+          "runtime_ms": 8
+        },
+        {
+          "wall_ms": 19.756926,
+          "runtime_ms": 17
+        },
+        {
+          "wall_ms": 11.420109,
+          "runtime_ms": 9
+        }
+      ],
+      "top_note": "storage is shared: 1200 copy-on-write copies (1258291200 bytes)",
+      "fix": "remove the unused alias before mutation",
+      "stdout": "1199.0\n"
+    },
+    {
+      "name": "07_unfused",
+      "code": "P802",
+      "tier": "jit",
+      "cause": "breaks expression fusion",
+      "before_ms": 2158.000443,
+      "after_ms": 726.868964,
+      "reduction_pct": 66.3174784621673,
+      "before": [
+        {
+          "wall_ms": 2608.789744,
+          "runtime_ms": 2598
+        },
+        {
+          "wall_ms": 2400.207748,
+          "runtime_ms": 2397
+        },
+        {
+          "wall_ms": 2367.210636,
+          "runtime_ms": 2360
+        },
+        {
+          "wall_ms": 2158.000443,
+          "runtime_ms": 2155
+        },
+        {
+          "wall_ms": 1999.214943,
+          "runtime_ms": 1996
+        },
+        {
+          "wall_ms": 2086.014869,
+          "runtime_ms": 2083
+        },
+        {
+          "wall_ms": 1978.825691,
+          "runtime_ms": 1970
+        }
+      ],
+      "after": [
+        {
+          "wall_ms": 630.932705,
+          "runtime_ms": 627
+        },
+        {
+          "wall_ms": 752.49473,
+          "runtime_ms": 748
+        },
+        {
+          "wall_ms": 726.868964,
+          "runtime_ms": 723
+        },
+        {
+          "wall_ms": 713.656685,
+          "runtime_ms": 709
+        },
+        {
+          "wall_ms": 751.387512,
+          "runtime_ms": 748
+        },
+        {
+          "wall_ms": 625.664116,
+          "runtime_ms": 622
+        },
+        {
+          "wall_ms": 727.907206,
+          "runtime_ms": 724
+        }
+      ],
+      "top_note": "single-use tensor intermediate breaks expression fusion; intermediate buffers and memory passes block native speed",
+      "fix": "inline single-use tensor intermediates into one expression and execute with --tier jit",
+      "stdout": "80.0\n"
+    },
+    {
+      "name": "08_unfused",
+      "code": "P802",
+      "tier": "jit",
+      "cause": "breaks expression fusion",
+      "before_ms": 1725.330641,
+      "after_ms": 539.218908,
+      "reduction_pct": 68.74692333247677,
+      "before": [
+        {
+          "wall_ms": 1509.948063,
+          "runtime_ms": 1506
+        },
+        {
+          "wall_ms": 2060.30081,
+          "runtime_ms": 2057
+        },
+        {
+          "wall_ms": 1798.088118,
+          "runtime_ms": 1795
+        },
+        {
+          "wall_ms": 1953.627421,
+          "runtime_ms": 1948
+        },
+        {
+          "wall_ms": 1725.330641,
+          "runtime_ms": 1707
+        },
+        {
+          "wall_ms": 1668.964391,
+          "runtime_ms": 1666
+        },
+        {
+          "wall_ms": 1649.367893,
+          "runtime_ms": 1646
+        }
+      ],
+      "after": [
+        {
+          "wall_ms": 432.222924,
+          "runtime_ms": 429
+        },
+        {
+          "wall_ms": 502.474123,
+          "runtime_ms": 499
+        },
+        {
+          "wall_ms": 592.494113,
+          "runtime_ms": 589
+        },
+        {
+          "wall_ms": 611.742123,
+          "runtime_ms": 608
+        },
+        {
+          "wall_ms": 539.218908,
+          "runtime_ms": 535
+        },
+        {
+          "wall_ms": 518.472402,
+          "runtime_ms": 515
+        },
+        {
+          "wall_ms": 539.763132,
+          "runtime_ms": 536
+        }
+      ],
+      "top_note": "single-use tensor intermediate breaks expression fusion; intermediate buffers and memory passes block native speed",
+      "fix": "inline single-use tensor intermediates into one expression and execute with --tier jit",
+      "stdout": "60.0\n"
+    },
+    {
+      "name": "09_bounds",
+      "code": "P804",
+      "tier": "vm",
+      "cause": "bounds checks kept",
+      "before_ms": 581.510561,
+      "after_ms": 76.688902,
+      "reduction_pct": 86.81212223074311,
+      "before": [
+        {
+          "wall_ms": 622.828217,
+          "runtime_ms": 620
+        },
+        {
+          "wall_ms": 631.840773,
+          "runtime_ms": 629
+        },
+        {
+          "wall_ms": 581.510561,
+          "runtime_ms": 574
+        },
+        {
+          "wall_ms": 705.134986,
+          "runtime_ms": 702
+        },
+        {
+          "wall_ms": 530.438839,
+          "runtime_ms": 526
+        },
+        {
+          "wall_ms": 504.174477,
+          "runtime_ms": 501
+        },
+        {
+          "wall_ms": 547.924152,
+          "runtime_ms": 545
+        }
+      ],
+      "after": [
+        {
+          "wall_ms": 76.688902,
+          "runtime_ms": 73
+        },
+        {
+          "wall_ms": 69.373615,
+          "runtime_ms": 67
+        },
+        {
+          "wall_ms": 54.489356,
+          "runtime_ms": 52
+        },
+        {
+          "wall_ms": 61.082214,
+          "runtime_ms": 58
+        },
+        {
+          "wall_ms": 76.850853,
+          "runtime_ms": 74
+        },
+        {
+          "wall_ms": 135.573116,
+          "runtime_ms": 132
+        },
+        {
+          "wall_ms": 95.628569,
+          "runtime_ms": 92
+        }
+      ],
+      "top_note": "bounds checks kept in the hot VM loop: 2000000 checked boxed-list reads",
+      "fix": "replace indexed loop with one checked sum",
+      "stdout": "6000000\n"
+    },
+    {
+      "name": "10_noncontiguous",
+      "code": "P805",
+      "tier": "vm",
+      "cause": "non-contiguous view",
+      "before_ms": 4423.336313,
+      "after_ms": 2080.777959,
+      "reduction_pct": 52.959083104653814,
+      "before": [
+        {
+          "wall_ms": 4472.63687,
+          "runtime_ms": 4468
+        },
+        {
+          "wall_ms": 4922.627005,
+          "runtime_ms": 4919
+        },
+        {
+          "wall_ms": 5309.655961,
+          "runtime_ms": 5306
+        },
+        {
+          "wall_ms": 4423.336313,
+          "runtime_ms": 4420
+        },
+        {
+          "wall_ms": 4324.099688,
+          "runtime_ms": 4321
+        },
+        {
+          "wall_ms": 4018.501365,
+          "runtime_ms": 4014
+        },
+        {
+          "wall_ms": 4117.48952,
+          "runtime_ms": 4114
+        }
+      ],
+      "after": [
+        {
+          "wall_ms": 1831.540286,
+          "runtime_ms": 1827
+        },
+        {
+          "wall_ms": 1862.157704,
+          "runtime_ms": 1859
+        },
+        {
+          "wall_ms": 2311.315245,
+          "runtime_ms": 2280
+        },
+        {
+          "wall_ms": 2465.823436,
+          "runtime_ms": 2462
+        },
+        {
+          "wall_ms": 1920.945764,
+          "runtime_ms": 1917
+        },
+        {
+          "wall_ms": 2080.777959,
+          "runtime_ms": 2077
+        },
+        {
+          "wall_ms": 2095.065149,
+          "runtime_ms": 2090
+        }
+      ],
+      "top_note": "non-contiguous view copied 1200 times (5033164800 bytes) during materialization/reshape",
+      "fix": "materialize the invariant transposed view once before the loop",
+      "stdout": "1200.0\n"
+    }
+  ]
+}

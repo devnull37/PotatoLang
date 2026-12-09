@@ -1,0 +1,14 @@
+The unsorted sack (grams): [210, 95, 340, 150, 80, 275, 120, 190]
+  after pass 1: [95, 210, 150, 80, 275, 120, 190, 340]
+  after pass 2: [95, 150, 80, 210, 120, 190, 275, 340]
+  after pass 3: [95, 80, 150, 120, 190, 210, 275, 340]
+  after pass 4: [80, 95, 120, 150, 190, 210, 275, 340]
+  after pass 5: [80, 95, 120, 150, 190, 210, 275, 340]
+  no swaps, so the sack is sorted. We stop early!
+  15 swaps in total.
+Sorted by hand: [80, 95, 120, 150, 190, 210, 275, 340]
+Sorted by sort(): [80, 95, 120, 150, 190, 210, 275, 340]
+They match! Our hands are as good as the machine. 🥔
+Lightest: 80 g, heaviest: 340 g, total: 1460 g
+The original sack is untouched: [210, 95, 340, 150, 80, 275, 120, 190]
+Text sorts too: ['Desiree', 'Kennebec', 'Maris Piper', 'Russet', 'Yukon Gold']

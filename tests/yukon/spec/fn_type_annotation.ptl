@@ -1,0 +1,4 @@
+fn apply(f: fn(int) -> int, x: int) -> int
+    return f(x)
+end
+print(apply(lambda v: v * 3, 4))

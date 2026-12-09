@@ -1,0 +1,50 @@
+# Rock, paper, potato: first to 3 wins against the computer, which picks with pick()
+# The rules of the patch:
+#   rock beats potato   (it squashes it)
+#   potato beats paper  (it soaks right through it)
+#   paper beats rock    (it wraps it up)
+let moves = ["rock", "paper", "potato"]
+let beats = ["potato", "rock", "paper"] # moves[i] beats beats[i]
+
+fn winner(a, b)
+    if a == b
+        ret "draw"
+    elif beats[index_of(moves, a)] == b
+        ret "you"
+    else
+        ret "computer"
+    end
+end
+
+var you = 0
+var cpu = 0
+var round_number = 0
+say "Rock, paper, potato! First to 3 wins. {spud()}"
+while you < 3 and cpu < 3
+    let raw = ask("Your move (rock, paper, potato): ")
+    let mine = lower(peel(raw))
+    if mine not in moves
+        say "'{raw}' is not a move. Try rock, paper or potato."
+        continue
+    end
+    round_number += 1
+    let theirs = pick(moves)
+    let result = winner(mine, theirs)
+    write "Round {round_number}: you threw {mine}, the computer threw {theirs}. "
+    if result == "you"
+        you += 1
+        say "You win the round!"
+    elif result == "computer"
+        cpu += 1
+        say "The computer wins the round."
+    else
+        say "A draw. Nobody gets mashed."
+    end
+    say "  Score: you {you}, computer {cpu}"
+end
+
+if you > cpu
+    say upper("you are the rock paper potato champion!")
+else
+    say "The computer wins this time. Have a {potato()} potato to cheer up."
+end

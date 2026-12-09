@@ -1,0 +1,9 @@
+# Halves go AWAY from zero for round(). floor and ceil go to the neighbours.
+say round(0.5), round(0.0 - 0.5), round(1.5), round(0.0 - 1.5), round(2.5), round(0.0 - 2.5)
+say floor(0.0 - 0.5), ceil(0.0 - 0.5), floor(0.5), ceil(0.5)
+say round(0.49999999999999994), round(0.0 - 0.49999999999999994)
+say round(0.5000000000000001), round(0.0 - 0.5000000000000001)
+say round(4503599627370495.5), round(0.0 - 4503599627370495.5)
+say floor(4503599627370495.5), ceil(4503599627370495.5)
+say round(4503599627370496.0), floor(4503599627370497.0), ceil(0.0 - 4503599627370497.0)
+say round(2251799813685247.5), round(0.0 - 2251799813685247.5)

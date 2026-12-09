@@ -1,0 +1,2 @@
+type P(x: int, x: int)
+print(P(1, 2))

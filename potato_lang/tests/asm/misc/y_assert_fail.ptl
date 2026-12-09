@@ -1,0 +1,5 @@
+# An assert that fails stops the program with its source text.
+let x = 3
+say "before"
+assert x * 2 == 7
+say "after"

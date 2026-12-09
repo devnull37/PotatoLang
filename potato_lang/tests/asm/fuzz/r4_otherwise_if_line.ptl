@@ -1,0 +1,8 @@
+# An "otherwise if" condition is on a line of its own: the error must name that line (line 6),
+# not the line of the "if" above it.
+let n = 3
+if n == 1
+    say "one"
+elif n + "x" > 1
+    say "three"
+end

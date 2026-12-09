@@ -1,0 +1,50 @@
+let header = list(map(int, input().split()))
+let N = header[0]
+let W = header[1]
+
+let weights = []
+let values = []
+var i = 0
+while i < N:
+    let item = list(map(int, input().split()))
+    weights.append(item[0])
+    values.append(item[1])
+    i += 1
+end
+
+let dp = [None] * (N + 1)
+dp[N] = [0] * (W + 1)
+
+i = N - 1
+while i >= 0:
+    let row = dp[i + 1][:]
+    var capacity = weights[i]
+    while capacity <= W:
+        let candidate = values[i] + dp[i + 1][capacity - weights[i]]
+        if candidate > row[capacity]:
+            row[capacity] = candidate
+        end
+        capacity += 1
+    end
+    dp[i] = row
+    i -= 1
+end
+
+print(dp[0][W])
+
+let chosen = []
+var remaining = dp[0][W]
+var capacity_left = W
+i = 0
+while i < N and remaining > 0:
+    if weights[i] <= capacity_left:
+        if values[i] + dp[i + 1][capacity_left - weights[i]] == remaining:
+            chosen.append(str(i + 1))
+            capacity_left -= weights[i]
+            remaining -= values[i]
+        end
+    end
+    i += 1
+end
+
+print(" ".join(chosen))

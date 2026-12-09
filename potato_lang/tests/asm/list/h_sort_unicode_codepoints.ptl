@@ -1,0 +1,5 @@
+# Text order is code point order (the byte order of the UTF-8). The empty text is first, and a
+# letter with an accent comes after every plain letter. The last word is e + a combining accent.
+say sort(["😀", "é", "e", "ea", "Z", "ä", "", "a", "ß", "日本語", "日", "eé"])
+# A plain e and an e with a combining accent (U+0301) that looks the same.
+say sort(["e" + "́", "ea", "e", "f"])

@@ -1,0 +1,2 @@
+# A float below 1e-4 is described in exponent form too (through the sleep message).
+sleep("x" + text(0.0 - 0.00001))

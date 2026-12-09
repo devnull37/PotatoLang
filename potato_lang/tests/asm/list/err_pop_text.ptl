@@ -1,0 +1,1 @@
+say pop("this text is longer than thirty characters")

@@ -1,0 +1,22 @@
+# Built-ins called from user functions and loops. The registers they keep must survive.
+fn collect(n)
+    var got = []
+    for i in 1..n + 1
+        got += pick(range(1, i + 1))
+    end
+    ret sort(got)
+end
+
+fn fold(xs)
+    var total = 0
+    for x in xs
+        total += x
+    end
+    ret total
+end
+
+let a = collect(20)
+say a
+say fold(a), sum(a), min(a), max(a)
+say pop(a), len(a)
+say fold(shuffle(range(1, 101)))

@@ -1,0 +1,2 @@
+# A digits-only text that does not fit a whole number is not a number at all.
+say number("123456789012345678901234567890")

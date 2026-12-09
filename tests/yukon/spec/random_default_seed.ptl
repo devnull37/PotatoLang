@@ -1,0 +1,4 @@
+print(random.randint(1, 100), random.random(), random.choice(["a", "b", "c"]))
+var xs = [1, 2, 3, 4]
+random.shuffle(xs)
+print(xs, random.sample([1, 2, 3, 4, 5], 2), random.uniform(0.0, 1.0), random.gauss(0.0, 1.0))

@@ -1,0 +1,4 @@
+let v = json.loads("null")
+if v is None
+    print("nothing there")
+end

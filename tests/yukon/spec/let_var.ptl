@@ -1,0 +1,5 @@
+let x = 5
+var n = 0
+n = n + 1
+n += x
+print(x, n)

@@ -1,0 +1,5 @@
+# A line much longer than the 64 KiB stdin buffer is still one line
+let s = ask("Enter input: \n")
+let after = ask("Enter input: \n")
+say len(s)
+say after

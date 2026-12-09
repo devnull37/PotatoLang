@@ -1,0 +1,2 @@
+# Two nothings cannot be compared with '<', and min says so.
+say min(nothing, nothing)

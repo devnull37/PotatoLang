@@ -1,0 +1,5 @@
+let xs = [1, 2, 3, 4, 5, 6]
+print(list(map(lambda x: x * 10, xs)))
+print(list(filter(lambda x: x % 2 == 0, xs)))
+print(list(map(str, xs)), "".join(map(str, xs)))
+print(list(map(abs, [-1, 2, -3])))

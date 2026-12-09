@@ -1,0 +1,21 @@
+let n = int(input())
+let counts = {}
+let words = []
+var i = 0
+
+while i < n:
+    let word = input()
+    if word in counts:
+        counts[word] += 1
+    else:
+        counts[word] = 1
+        words.append(word)
+    end
+    i += 1
+end
+
+i = 0
+while i < len(words):
+    print(words[i], counts[words[i]])
+    i += 1
+end

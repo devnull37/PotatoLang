@@ -1,0 +1,12 @@
+# Hardening: a list grows to 20000 items (many doublings), is joined, and is compared.
+var xs = []
+var i = 0
+while i < 20000
+    xs += i * 2
+    i += 1
+end
+say xs[0], xs[19999], xs[-1], xs[10000], xs[-20000]
+var ys = xs + []
+say ys == xs, ys[12345], xs[-20000]
+ys += 7
+say ys == xs, ys[-1], xs[-1]

@@ -1,0 +1,5 @@
+    Blocking waiting for file lock on build directory
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+    Finished `release` profile [optimized] target(s) in 49.08s
+     Running `ptl_tensor/target/release/examples/m7_conv_bench ptl_tensor/benches/.m7-conv-data`
+{"op":"conv2d","shape":"NHWC 1x56x56x64, HWIO 3x3x64x64, stride=1 padding=1","kernel":"avx2+fma","threads":1,"samples_ms":[19.785711000000003, 49.522718, 17.268206000000003, 15.902023000000002, 50.08615, 15.049737, 16.338741],"best_ms":15.049737,"median_ms":17.268206000000003,"gflops":15.363126146324017}

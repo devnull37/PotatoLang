@@ -1,0 +1,5 @@
+var d = {"a": 1, "b": 2}
+var xs = [1, 2, 3]
+del d["a"]
+del xs[0]
+print(d, xs)

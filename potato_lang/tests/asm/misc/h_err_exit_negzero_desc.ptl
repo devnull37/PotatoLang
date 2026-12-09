@@ -1,0 +1,2 @@
+# The description of negative zero keeps its sign.
+exit(-0.0)

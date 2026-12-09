@@ -1,0 +1,7 @@
+# type_of for results of every built-in family.
+say type_of(number("12")), type_of(int(2.5)), type_of(float(3)), type_of(round(2.5))
+say type_of([1, 2]), type_of(trim(" a ")), type_of(lower("AB"))
+say type_of(sqrt(4)), type_of(random()), type_of(random(1, 2)), type_of(time())
+say type_of(0 - 0.0), type_of(true == false), type_of(nothing), type_of(text(5))
+say type_of(spud()), type_of(potato()), type_of(potato_fact()), type_of([[]])
+say type_of(0 - 9223372036854775807 - 1), type_of(abs(0 - 2.5))

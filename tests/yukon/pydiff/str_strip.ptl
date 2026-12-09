@@ -1,0 +1,5 @@
+let raw = "  \tpadded text \n"
+print("[" + raw.strip() + "]")
+print("[" + raw.lstrip() + "]")
+print("[" + raw.rstrip() + "]")
+print("xxhixx".strip("x"), "..wow!!".strip(".!"), "abcba".lstrip("ab"), "abcba".rstrip("ab"))

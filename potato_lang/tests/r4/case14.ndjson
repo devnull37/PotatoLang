@@ -1,0 +1,3 @@
+{"schema":"ptl.test/2","type":"start","files":1,"tests":1}
+{"type":"fail","test":"record","file":"case14.ptl","ms":0,"failure":{"code":"R209","sev":"error","at":"case14.ptl:3:5-24","sym":"test \"record\"","msg":"assertion failed","src":"    assert P(1) == P(2)","left":"P(x=1)","right":"P(x=2)","fixes":[],"output":""}}
+{"type":"summary","ok":false,"passed":0,"failed":1,"skipped":0,"ms":0,"rerun":"potato test 'case14.ptl' --only 'case14.ptl' 'record' --seed 0 --json"}

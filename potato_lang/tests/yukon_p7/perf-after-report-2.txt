@@ -1,0 +1,686 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 469  of event 'cycles:u'
+# Event count (approx.): 970991386
+#
+# Overhead  Command  Shared Object         Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                                              
+# ........  .......  ....................  ....................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+     9.32%  potato   potato                [.] _RNvXs3_NtNtCsevLNFiNqfJP_4core4hash3sipINtB5_6HasherNtB5_11Sip13RoundsENtB7_6Hasher5writeCs5jKbETIbXed_10potatolang.llvm.9750985505454883756
+            |
+            ---_RNvXs3_NtNtCsevLNFiNqfJP_4core4hash3sipINtB5_6HasherNtB5_11Sip13RoundsENtB7_6Hasher5writeCs5jKbETIbXed_10potatolang.llvm.9750985505454883756
+               |          
+               |--8.86%--_RINvYNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateNtNtCsevLNFiNqfJP_4core4hash11BuildHasher8hash_oneRNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosEB1L_
+               |          |          
+               |          |--2.73%--_RNvMs1_NtCskibSv91bgl1_9hashbrown3mapINtB5_7HashMapNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtBR_3hir2TyNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateE6insertBT_
+               |          |          |          
+               |          |          |--1.11%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6refine
+               |          |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker14check_expected
+               |          |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6assign
+               |          |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          |          |          
+               |          |          |--0.67%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+               |          |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          |          |          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               |          |          |          
+               |          |          |--0.60%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker14check_expected
+               |          |          |          |          
+               |          |          |           --0.38%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6assign
+               |          |          |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |          |                     _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          |          |                     _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          |          |          
+               |          |           --0.36%--_RINvXs0_NtNtNtCsevLNFiNqfJP_4core4iter8adapters3mapINtB6_3MapINtNtNtNtCsgHYyB3hU8Ec_3std11collections4hash3map8IntoIterNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtB1X_3hir2TyENCNvMs_NtB1X_7checkerNtB30_7Checker3runs1_0ENtNtNtBa_6traits8iterator8Iterator4folduNCINvNvB3B_8for_each4callTB1T_B2D_ENCINvXs1i_NtCskibSv91bgl1_9hashbrown3mapINtB4Y_7HashMapB1T_B2D_NtNtNtB16_4hash6random11RandomStateEINtNtB3F_7collect6ExtendB4E_E6extendBN_E0E0EB1Z_
+               |          |                     _RINvXs1c_NtNtNtCsgHYyB3hU8Ec_3std11collections4hash3mapINtB7_7HashMapNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtB19_3hir2TyEINtNtNtNtCsevLNFiNqfJP_4core4iter6traits7collect12FromIteratorTB15_B1P_EE9from_iterINtNtNtB2c_8adapters3map3MapINtB7_8IntoIterB15_B1P_ENCNvMs_NtB19_7checkerNtB4n_7Checker3runs1_0EEB1b_
+               |          |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |                     _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          |                     _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          |                     _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               |          |          
+               |          |--1.16%--_RINvMs6_NtCskibSv91bgl1_9hashbrown3rawINtB6_8RawTableTNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtBU_3hir2TyEE14reserve_rehashNCINvNtB8_3map11make_hasherBQ_B1A_NtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateE0EBW_
+               |          |          _RNvMs1_NtCskibSv91bgl1_9hashbrown3mapINtB5_7HashMapNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtBR_3hir2TyNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateE6insertBT_
+               |          |          |          
+               |          |          |--0.82%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+               |          |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          |          |          
+               |          |           --0.34%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker14check_expected
+               |          |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6assign
+               |          |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |                     _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          |                     _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          |          
+               |          |--1.15%--_RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check4expr
+               |          |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               |          |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8function
+               |          |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon6shapes7analyze
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |          
+               |          |--0.89%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6assign
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          |          
+               |          |--0.68%--_RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check4root
+               |          |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               |          |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8function
+               |          |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon6shapes7analyze
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |          
+               |          |--0.66%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6refine
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker14check_expected
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6assign
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          |          
+               |          |--0.66%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               |          |          
+               |          |--0.46%--_RNvNtNtCs5jKbETIbXed_10potatolang3jit9semantics10expression.llvm.15077919455751075607
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang3jit9semantics5block.llvm.15077919455751075607
+               |          |          _RINvXs1i_NtCskibSv91bgl1_9hashbrown3mapINtB7_7HashMapNtNtCs1C1lLj4PWSY_5alloc6string6StringTNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosReENtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateEINtNtNtNtCsevLNFiNqfJP_4core4iter6traits7collect6ExtendTBP_B1r_EE6extendINtNtNtB3a_8adapters10filter_map9FilterMapINtNtNtB3c_5slice4iter4IterNtB1u_4StmtENCNvNtNtB1y_3jit4tier10lower_safe0EEB1y_
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+               |          |          _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+               |          |          
+               |           --0.45%--_RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               |                     _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8function
+               |                     _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               |                     _RNvNtNtCs5jKbETIbXed_10potatolang5yukon6shapes7analyze
+               |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          
+                --0.46%--_RINvYNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateNtNtCsevLNFiNqfJP_4core4hash11BuildHasher8hash_oneRjECs5jKbETIbXed_10potatolang
+
+     6.44%  potato   potato                [.] _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier11lift_module
+            |
+            ---_RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier11lift_module
+               _RINvMNtCsevLNFiNqfJP_4core6optionINtB3_6OptionNtNtNtCs5jKbETIbXed_10potatolang5error4diag4DiagE11map_or_elseINtNtB5_6result6ResultlBI_ENCNvNtNtBO_2vm9yukon_cli8dispatchs8_0NcNtB1I_3Err0EBO_
+               _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+
+     6.36%  potato   potato                [.] _RINvYNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateNtNtCsevLNFiNqfJP_4core4hash11BuildHasher8hash_oneRNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosEB1L_
+            |
+            ---_RINvYNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateNtNtCsevLNFiNqfJP_4core4hash11BuildHasher8hash_oneRNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosEB1L_
+               |          
+               |--1.10%--_RNvMs1_NtCskibSv91bgl1_9hashbrown3mapINtB5_7HashMapNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtBR_3hir2TyNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateE6insertBT_
+               |          |          
+               |           --0.45%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+               |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |                     _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |                     _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |                     _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |                     _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               |          
+               |--0.71%--_RINvNtNtCs5jKbETIbXed_10potatolang3jit10specialize4exprNCNvB2_6narrow0EB6_
+               |          _RINvNtNtCs5jKbETIbXed_10potatolang3jit10specialize11expressionsNCNvB2_6narrow0EB6_
+               |          _RINvNtNtCs5jKbETIbXed_10potatolang3jit10specialize11expressionsNCNvB2_6narrow0EB6_
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang3jit10specialize6narrow
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+               |          _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+               |          
+               |--0.70%--_RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8fallback
+               |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check4expr
+               |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8function
+               |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon6shapes7analyze
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          
+               |--0.67%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6refine
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker14check_expected
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6assign
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          
+               |--0.49%--_RNvNtNtCs5jKbETIbXed_10potatolang3jit9semantics10expression.llvm.15077919455751075607
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang3jit9semantics5block.llvm.15077919455751075607
+               |          _RINvXs1i_NtCskibSv91bgl1_9hashbrown3mapINtB7_7HashMapNtNtCs1C1lLj4PWSY_5alloc6string6StringTNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosReENtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateEINtNtNtNtCsevLNFiNqfJP_4core4iter6traits7collect6ExtendTBP_B1r_EE6extendINtNtNtB3a_8adapters10filter_map9FilterMapINtNtNtB3c_5slice4iter4IterNtB1u_4StmtENCNvNtNtB1y_3jit4tier10lower_safe0EEB1y_
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+               |          _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+               |          
+               |--0.46%--_RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8function
+               |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon6shapes7analyze
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          
+               |--0.45%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker9name_type
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               |          
+                --0.44%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+                          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+
+     4.57%  potato   potato                [.] _RINvNtNtCs5jKbETIbXed_10potatolang3jit10specialize11expressionsNCNvB2_6narrow0EB6_
+            |
+            ---_RINvNtNtCs5jKbETIbXed_10potatolang3jit10specialize11expressionsNCNvB2_6narrow0EB6_
+               _RINvNtNtCs5jKbETIbXed_10potatolang3jit10specialize11expressionsNCNvB2_6narrow0EB6_
+               _RNvNtNtCs5jKbETIbXed_10potatolang3jit10specialize6narrow
+               _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+               _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+
+     4.55%  potato   potato                [.] _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check4expr
+            |
+            ---_RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check4expr
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8function
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon6shapes7analyze
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+
+     3.85%  potato   potato                [.] _RNvNtNtCs5jKbETIbXed_10potatolang3jit10specialize6narrow
+            |
+            ---_RNvNtNtCs5jKbETIbXed_10potatolang3jit10specialize6narrow
+               _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+               _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+
+     3.44%  potato   potato                [.] _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8fallback
+            |
+            ---_RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8fallback
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check4expr
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8function
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon6shapes7analyze
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+
+     3.28%  potato   potato                [.] _RINvNtNtCs5jKbETIbXed_10potatolang3jit10specialize4exprNCNvB2_6narrow0EB6_
+            |
+            ---_RINvNtNtCs5jKbETIbXed_10potatolang3jit10specialize4exprNCNvB2_6narrow0EB6_
+               |          
+                --3.04%--_RINvNtNtCs5jKbETIbXed_10potatolang3jit10specialize11expressionsNCNvB2_6narrow0EB6_
+                          _RINvNtNtCs5jKbETIbXed_10potatolang3jit10specialize11expressionsNCNvB2_6narrow0EB6_
+                          _RNvNtNtCs5jKbETIbXed_10potatolang3jit10specialize6narrow
+                          _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+                          _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+
+     2.61%  potato   potato                [.] _RNvNtNtCs5jKbETIbXed_10potatolang3fmt7foreign12normalize_at.llvm.13432576993873983312
+            |
+            ---_RNvNtNtCs5jKbETIbXed_10potatolang3fmt7foreign12normalize_at.llvm.13432576993873983312
+               _RNvNtNtCs5jKbETIbXed_10potatolang3fmt7foreign16parse_unverified
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon8resolverNtB5_7Project5check
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon8resolver17check_with_loader
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+
+     2.44%  potato   potato                [.] _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker9name_type
+            |
+            ---_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker9name_type
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+
+     2.40%  potato   potato                [.] _RNvNtNtCs5jKbETIbXed_10potatolang3jit9semantics10expression.llvm.15077919455751075607
+            |
+            ---_RNvNtNtCs5jKbETIbXed_10potatolang3jit9semantics10expression.llvm.15077919455751075607
+               |          
+                --2.18%--_RNvNtNtCs5jKbETIbXed_10potatolang3jit9semantics5block.llvm.15077919455751075607
+                          _RINvXs1i_NtCskibSv91bgl1_9hashbrown3mapINtB7_7HashMapNtNtCs1C1lLj4PWSY_5alloc6string6StringTNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosReENtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateEINtNtNtNtCsevLNFiNqfJP_4core4iter6traits7collect6ExtendTBP_B1r_EE6extendINtNtNtB3a_8adapters10filter_map9FilterMapINtNtNtB3c_5slice4iter4IterNtB1u_4StmtENCNvNtNtB1y_3jit4tier10lower_safe0EEB1y_
+                          _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+                          _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+
+     2.26%  potato   potato                [.] _RNvXsb_NtCs1C1lLj4PWSY_5alloc3vecINtB5_3VecNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast4StmtENtNtCsevLNFiNqfJP_4core5clone5Clone5cloneBL_
+            |
+            ---_RNvXsb_NtCs1C1lLj4PWSY_5alloc3vecINtB5_3VecNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast4StmtENtNtCsevLNFiNqfJP_4core5clone5Clone5cloneBL_
+               |          
+               |--0.88%--_RNvXsb_NtCs1C1lLj4PWSY_5alloc3vecINtB5_3VecNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast4StmtENtNtCsevLNFiNqfJP_4core5clone5Clone5cloneBL_
+               |          |          
+               |          |--0.46%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          |          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               |          |          
+               |           --0.42%--_RNvNtNtCs5jKbETIbXed_10potatolang3jit10specialize6narrow
+               |                     _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+               |                     _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+               |          
+               |--0.46%--_RNvXs1V_NtNtCs5jKbETIbXed_10potatolang5yukon3astNtB6_4StmtNtNtCsevLNFiNqfJP_4core5clone5Clone5clone
+               |          _RNvMNtNtCs5jKbETIbXed_10potatolang2vm5yukonNtB2_5Build6module
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang2vm5yukon16compile_resolved.llvm.6727215508667507125
+               |          _RINvMNtCsevLNFiNqfJP_4core6optionINtB3_6OptionNtNtNtCs5jKbETIbXed_10potatolang5error4diag4DiagE11map_or_elseINtNtB5_6result6ResultlBI_ENCNvNtNtBO_2vm9yukon_cli8dispatchs8_0NcNtB1I_3Err0EBO_
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               |          
+                --0.45%--_RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon6shapes7analyze
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+
+     2.15%  potato   potato                [.] _RNvMs1_NtCskibSv91bgl1_9hashbrown3mapINtB5_7HashMapNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtBR_3hir2TyNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateE6insertBT_
+            |
+            ---_RNvMs1_NtCskibSv91bgl1_9hashbrown3mapINtB5_7HashMapNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtBR_3hir2TyNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateE6insertBT_
+               |          
+               |--1.09%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               |          
+               |--0.63%--_RINvXs0_NtNtNtCsevLNFiNqfJP_4core4iter8adapters3mapINtB6_3MapINtNtNtNtCsgHYyB3hU8Ec_3std11collections4hash3map8IntoIterNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtB1X_3hir2TyENCNvMs_NtB1X_7checkerNtB30_7Checker3runs1_0ENtNtNtBa_6traits8iterator8Iterator4folduNCINvNvB3B_8for_each4callTB1T_B2D_ENCINvXs1i_NtCskibSv91bgl1_9hashbrown3mapINtB4Y_7HashMapB1T_B2D_NtNtNtB16_4hash6random11RandomStateEINtNtB3F_7collect6ExtendB4E_E6extendBN_E0E0EB1Z_
+               |          _RINvXs1c_NtNtNtCsgHYyB3hU8Ec_3std11collections4hash3mapINtB7_7HashMapNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtB19_3hir2TyEINtNtNtNtCsevLNFiNqfJP_4core4iter6traits7collect12FromIteratorTB15_B1P_EE9from_iterINtNtNtB2c_8adapters3map3MapINtB7_8IntoIterB15_B1P_ENCNvMs_NtB19_7checkerNtB4n_7Checker3runs1_0EEB1b_
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               |          
+                --0.43%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6refine
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker14check_expected
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6assign
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+
+     2.09%  potato   potato                [.] _RNvMs3_NtNtCs5jKbETIbXed_10potatolang3jit5lowerNtB5_10FunctionCx3hty
+            |
+            ---_RNvMs3_NtNtCs5jKbETIbXed_10potatolang3jit5lowerNtB5_10FunctionCx3hty
+               _RNvMs3_NtNtCs5jKbETIbXed_10potatolang3jit5lowerNtB5_10FunctionCx5block
+               _RNvNtNtCs5jKbETIbXed_10potatolang3jit5lower9lower_hir
+               _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+               _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+
+     2.00%  potato   potato                [.] _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6refine
+            |
+            ---_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6refine
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker14check_expected
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6assign
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+
+     1.69%  potato   potato                [.] _RNvXs4_NtNtCs5jKbETIbXed_10potatolang5yukon3hirNtB5_2TyNtNtCsevLNFiNqfJP_4core3cmp9PartialEq2eq
+            |
+            ---_RNvXs4_NtNtCs5jKbETIbXed_10potatolang5yukon3hirNtB5_2TyNtNtCsevLNFiNqfJP_4core3cmp9PartialEq2eq
+               |          
+                --1.51%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6binary
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+
+     1.64%  potato   potato                [.] _RNvNtNtCs5jKbETIbXed_10potatolang5yukon5lexer3lex
+            |
+            ---_RNvNtNtCs5jKbETIbXed_10potatolang5yukon5lexer3lex
+               |          
+               |--1.08%--_RNvNtNtNtCs5jKbETIbXed_10potatolang5yukon6parser10statements15parse_unchecked
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang3fmt7foreign16parse_unverified
+               |          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon8resolverNtB5_7Project5check
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon8resolver17check_with_loader
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          
+                --0.56%--_RNvNtNtCs5jKbETIbXed_10potatolang3fmt7foreign12normalize_at.llvm.13432576993873983312
+                          _RNvNtNtCs5jKbETIbXed_10potatolang3fmt7foreign16parse_unverified
+                          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon8resolverNtB5_7Project5check
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon8resolver17check_with_loader
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+
+     1.58%  potato   potato                [.] _RNvMNtNtCs5jKbETIbXed_10potatolang5yukon3hirNtB2_2Ty10complexity
+            |
+            ---_RNvMNtNtCs5jKbETIbXed_10potatolang5yukon3hirNtB2_2Ty10complexity
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+
+     1.55%  potato   potato                [.] _RINvNtCsevLNFiNqfJP_4core3ptr9drop_glueNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast8StmtKindEBH_.llvm.18342465825182377089
+            |
+            ---_RINvNtCsevLNFiNqfJP_4core3ptr9drop_glueNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast8StmtKindEBH_.llvm.18342465825182377089
+               |          
+                --0.88%--_RINvNtCsevLNFiNqfJP_4core3ptr9drop_glueNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast8StmtKindEBH_.llvm.18342465825182377089
+
+     1.50%  potato   libc.so.6             [.] malloc
+            |
+            ---malloc
+               _RNvXs4_NtCs10SQ9OT63e8_10ptl_tensor7profileNtB5_9AllocatorNtNtNtCsevLNFiNqfJP_4core5alloc6global11GlobalAlloc5alloc
+               |          
+                --1.12%--_RNvXs4_NtCs1C1lLj4PWSY_5alloc6stringNtB5_6StringNtNtCsevLNFiNqfJP_4core5clone5Clone5clone
+                          |          
+                           --0.69%--_RNvXs12_NtNtCs5jKbETIbXed_10potatolang5yukon3astNtB6_8ExprKindNtNtCsevLNFiNqfJP_4core5clone5Clone5clone.llvm.18342465825182377089
+                                     _RNvXsb_NtCs1C1lLj4PWSY_5alloc3vecINtB5_3VecNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast4StmtENtNtCsevLNFiNqfJP_4core5clone5Clone5cloneBL_
+                                     _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check4call
+                                     _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check4expr
+                                     _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check4expr
+                                     _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+                                     _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8function
+                                     _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+                                     _RNvNtNtCs5jKbETIbXed_10potatolang5yukon6shapes7analyze
+
+     1.36%  potato   potato                [.] _RINvXs0_NtNtNtCsevLNFiNqfJP_4core4iter8adapters3mapINtB6_3MapINtNtNtNtCsgHYyB3hU8Ec_3std11collections4hash3map8IntoIterNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtB1X_3hir2TyENCNvMs_NtB1X_7checkerNtB30_7Checker3runs1_0ENtNtNtBa_6traits8iterator8Iterator4folduNCINvNvB3B_8for_each4callTB1T_B2D_ENCINvXs1i_NtCskibSv91bgl1_9hashbrown3mapINtB4Y_7HashMapB1T_B2D_NtNtNtB16_4hash6random11RandomStateEINtNtB3F_7collect6ExtendB4E_E6extendBN_E0E0EB1Z_
+            |
+            ---_RINvXs0_NtNtNtCsevLNFiNqfJP_4core4iter8adapters3mapINtB6_3MapINtNtNtNtCsgHYyB3hU8Ec_3std11collections4hash3map8IntoIterNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtB1X_3hir2TyENCNvMs_NtB1X_7checkerNtB30_7Checker3runs1_0ENtNtNtBa_6traits8iterator8Iterator4folduNCINvNvB3B_8for_each4callTB1T_B2D_ENCINvXs1i_NtCskibSv91bgl1_9hashbrown3mapINtB4Y_7HashMapB1T_B2D_NtNtNtB16_4hash6random11RandomStateEINtNtB3F_7collect6ExtendB4E_E6extendBN_E0E0EB1Z_
+               |          
+               |--0.70%--_RINvXs1c_NtNtNtCsgHYyB3hU8Ec_3std11collections4hash3mapINtB7_7HashMapNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtB19_3hir2TyEINtNtNtNtCsevLNFiNqfJP_4core4iter6traits7collect12FromIteratorTB15_B1P_EE9from_iterINtNtNtB2c_8adapters3map3MapINtB7_8IntoIterB15_B1P_ENCNvMs_NtB19_7checkerNtB4n_7Checker3runs2_0EEB1b_
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               |          
+                --0.66%--_RINvXs1c_NtNtNtCsgHYyB3hU8Ec_3std11collections4hash3mapINtB7_7HashMapNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtB19_3hir2TyEINtNtNtNtCsevLNFiNqfJP_4core4iter6traits7collect12FromIteratorTB15_B1P_EE9from_iterINtNtNtB2c_8adapters3map3MapINtB7_8IntoIterB15_B1P_ENCNvMs_NtB19_7checkerNtB4n_7Checker3runs1_0EEB1b_
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+                          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+
+     1.30%  potato   libc.so.6             [.] cfree
+            |
+            ---cfree
+               |          
+               |--0.45%--_RINvNtCsevLNFiNqfJP_4core3ptr9drop_glueNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast8StmtKindEBH_.llvm.18342465825182377089
+               |          
+                --0.43%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6invoke
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4call
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+
+     1.13%  potato   potato                [.] _RNvMs3_NtNtCs5jKbETIbXed_10potatolang3jit5lowerNtB5_10FunctionCx2id
+            |
+            ---_RNvMs3_NtNtCs5jKbETIbXed_10potatolang3jit5lowerNtB5_10FunctionCx2id
+               _RNvMs3_NtNtCs5jKbETIbXed_10potatolang3jit5lowerNtB5_10FunctionCx5local
+               _RNvMs3_NtNtCs5jKbETIbXed_10potatolang3jit5lowerNtB5_10FunctionCx5place
+               _RNvMs3_NtNtCs5jKbETIbXed_10potatolang3jit5lowerNtB5_10FunctionCx5block
+               _RNvNtNtCs5jKbETIbXed_10potatolang3jit5lower9lower_hir
+               _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+
+     1.12%  potato   potato                [.] _RINvYNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateNtNtCsevLNFiNqfJP_4core4hash11BuildHasher8hash_oneRjECs5jKbETIbXed_10potatolang
+            |
+            ---_RINvYNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateNtNtCsevLNFiNqfJP_4core4hash11BuildHasher8hash_oneRjECs5jKbETIbXed_10potatolang
+               |          
+                --0.45%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6assign
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+
+     1.10%  potato   potato                [.] _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+            |
+            ---_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+
+     1.05%  potato   potato                [.] _RNvXs2_NtNtCs5jKbETIbXed_10potatolang5yukon3hirNtB5_2TyNtNtCsevLNFiNqfJP_4core5clone5Clone5clone
+            |
+            ---_RNvXs2_NtNtCs5jKbETIbXed_10potatolang5yukon3hirNtB5_2TyNtNtCsevLNFiNqfJP_4core5clone5Clone5clone
+               |          
+               |--0.62%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker4expr
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               |          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               |          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               |          
+                --0.44%--_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6binary
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+                          _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+
+     0.91%  potato   potato                [.] _RNvXsb_NtCs1C1lLj4PWSY_5alloc3vecINtB5_3VecNtNtCsIjo4UruadI_7ptl_jit2ir4StmtENtNtCsevLNFiNqfJP_4core5clone5Clone5cloneCs5jKbETIbXed_10potatolang
+            |
+            ---_RNvXsb_NtCs1C1lLj4PWSY_5alloc3vecINtB5_3VecNtNtCsIjo4UruadI_7ptl_jit2ir4StmtENtNtCsevLNFiNqfJP_4core5clone5Clone5cloneCs5jKbETIbXed_10potatolang
+               |          
+               |--0.46%--_RINvXs0_NtNtNtCsevLNFiNqfJP_4core4iter8adapters3mapINtB6_3MapINtNtNtBc_5slice4iter4IterjENCNvMNtNtCs5jKbETIbXed_10potatolang3jit4tierNtB1u_5Group7compiles0_0ENtNtNtBa_6traits8iterator8Iterator4folduNCINvNvB2w_8for_each4callNtNtCsIjo4UruadI_7ptl_jit2ir8FunctionNCINvMsk_NtCs1C1lLj4PWSY_5alloc3vecINtB4j_3VecB3z_E14extend_trustedBN_E0E0EB1y_
+               |          _RNvXs_NtNtCs1C1lLj4PWSY_5alloc3vec21spec_from_iter_nestedINtB6_3VecNtNtCsIjo4UruadI_7ptl_jit2ir8FunctionEINtB4_18SpecFromIterNestedB13_INtNtNtNtCsevLNFiNqfJP_4core4iter8adapters3map3MapINtNtNtB2i_5slice4iter4IterjENCNvMNtNtCs5jKbETIbXed_10potatolang3jit4tierNtB3v_5Group7compiles0_0EE9from_iterB3z_
+               |          _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+               |          _RNvMNtCs3bfbFLT4fHx_6ptl_vm2vmNtB2_2Vm8dispatch
+               |          
+                --0.45%--_RNvNtNtCs5jKbETIbXed_10potatolang3jit5lower9lower_hir
+                          _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+                          _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+
+     0.88%  potato   potato                [.] _RNvXs4_NtCs1C1lLj4PWSY_5alloc6stringNtB5_6StringNtNtCsevLNFiNqfJP_4core5clone5Clone5clone
+            |
+            ---_RNvXs4_NtCs1C1lLj4PWSY_5alloc6stringNtB5_6StringNtNtCsevLNFiNqfJP_4core5clone5Clone5clone
+               |          
+                --0.65%--_RNvMs1_NtNtCs5jKbETIbXed_10potatolang5yukon8resolverNtB5_8Resolver12count_target
+                          _RNvMs1_NtNtCs5jKbETIbXed_10potatolang5yukon8resolverNtB5_8Resolver7collect
+                          _RNvMs1_NtNtCs5jKbETIbXed_10potatolang5yukon8resolverNtB5_8Resolver9statement
+                          _RNvMs1_NtNtCs5jKbETIbXed_10potatolang5yukon8resolverNtB5_8Resolver3run.llvm.15077919455751075607
+                          _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon8resolverNtB5_7Project5check
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon8resolver17check_with_loader
+                          _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+
+     0.86%  potato   potato                [.] _RNvNtNtCsevLNFiNqfJP_4core5slice6memchr14memchr_aligned
+            |
+            ---_RNvNtNtCsevLNFiNqfJP_4core5slice6memchr14memchr_aligned
+               |          
+                --0.42%--_RNvXNtNtCs1C1lLj4PWSY_5alloc3vec21spec_from_iter_nestedINtB4_3VecReEINtB2_18SpecFromIterNestedB11_INtNtNtCsevLNFiNqfJP_4core3str4iter5SplitcEE9from_iterCs5jKbETIbXed_10potatolang
+
+     0.69%  potato   potato                [.] _RNvXs12_NtNtCs5jKbETIbXed_10potatolang5yukon3astNtB6_8ExprKindNtNtCsevLNFiNqfJP_4core5clone5Clone5clone.llvm.18342465825182377089
+            |
+            ---_RNvXs12_NtNtCs5jKbETIbXed_10potatolang5yukon3astNtB6_8ExprKindNtNtCsevLNFiNqfJP_4core5clone5Clone5clone.llvm.18342465825182377089
+               |          
+                --0.47%--_RNvXsb_NtCs1C1lLj4PWSY_5alloc3vecINtB5_3VecNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast4StmtENtNtCsevLNFiNqfJP_4core5clone5Clone5cloneBL_
+
+     0.69%  potato   potato                [.] _RINvNtCsevLNFiNqfJP_4core3ptr9drop_glueNtNtNtCs5jKbETIbXed_10potatolang5yukon3hir2TyEBH_.llvm.7341349815777814094
+            |
+            ---_RINvNtCsevLNFiNqfJP_4core3ptr9drop_glueNtNtNtCs5jKbETIbXed_10potatolang5yukon3hir2TyEBH_.llvm.7341349815777814094
+               |          
+                --0.47%--_RINvNtCsevLNFiNqfJP_4core3ptr9drop_glueNtNtNtCs5jKbETIbXed_10potatolang5yukon3hir3HirEBH_
+                          _RINvNtCsevLNFiNqfJP_4core3ptr9drop_glueNtNtNtCs5jKbETIbXed_10potatolang5yukon7checker12TypedProgramEBH_
+                          _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+                          _RNvNtNtCs5jKbETIbXed_10potatolang7testing3cli8dispatch
+                          _RNvCsdEnOg9Hgv1c_6potato4main
+                          _RINvNtNtCsgHYyB3hU8Ec_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECsdEnOg9Hgv1c_6potato
+                          _RNCINvNtCsgHYyB3hU8Ec_3std2rt10lang_startuE0CsdEnOg9Hgv1c_6potato.llvm.11887440871893735267
+                          _RNvNtCsgHYyB3hU8Ec_3std2rt19lang_start_internal
+                          main
+                          0x7f1eba7beca7
+                          __libc_start_main
+                          _start
+
+     0.66%  potato   potato                [.] _RNvXs4_NtCs10SQ9OT63e8_10ptl_tensor7profileNtB5_9AllocatorNtNtNtCsevLNFiNqfJP_4core5alloc6global11GlobalAlloc5alloc
+            |
+            ---_RNvXs4_NtCs10SQ9OT63e8_10ptl_tensor7profileNtB5_9AllocatorNtNtNtCsevLNFiNqfJP_4core5alloc6global11GlobalAlloc5alloc
+               |          
+                --0.47%--_RNvXs4_NtCs1C1lLj4PWSY_5alloc6stringNtB5_6StringNtNtCsevLNFiNqfJP_4core5clone5Clone5clone
+                          _RNvXs12_NtNtCs5jKbETIbXed_10potatolang5yukon3astNtB6_8ExprKindNtNtCsevLNFiNqfJP_4core5clone5Clone5clone.llvm.18342465825182377089
+                          _RNvXsb_NtCs1C1lLj4PWSY_5alloc3vecINtB5_3VecNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast4StmtENtNtCsevLNFiNqfJP_4core5clone5Clone5cloneBL_
+
+     0.65%  potato   potato                [.] _RNvMNtCsIjo4UruadI_7ptl_jit6verifyNtB2_7Checker5block
+            |
+            ---_RNvMNtCsIjo4UruadI_7ptl_jit6verifyNtB2_7Checker5block
+               _RNvNtCsIjo4UruadI_7ptl_jit6verify6verify
+               _RNvNtNtCs5jKbETIbXed_10potatolang3jit5lower9lower_hir
+               _RNvNtNtCs5jKbETIbXed_10potatolang3jit4tier10lower_safe
+               _RNvXs2_NtNtCs5jKbETIbXed_10potatolang3jit4tierNtB5_6TieredNtNtCs3bfbFLT4fHx_6ptl_vm2vm14NativeExecutor4call
+
+     0.61%  potato   libc.so.6             [.] 0x0000000000162124
+            |
+            ---0x7f1eba8f7124
+               _RNvNtNtCs5jKbETIbXed_10potatolang3fmt7foreign12normalize_at.llvm.13432576993873983312
+               _RNvNtNtCs5jKbETIbXed_10potatolang3fmt7foreign16parse_unverified
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon8resolverNtB5_7Project5check
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon8resolver17check_with_loader
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+
+     0.47%  potato   potato                [.] _RNvNtCs10SQ9OT63e8_10ptl_tensor7profile9allocated
+            |
+            ---_RNvNtCs10SQ9OT63e8_10ptl_tensor7profile9allocated
+               _RNvXs4_NtCs10SQ9OT63e8_10ptl_tensor7profileNtB5_9AllocatorNtNtNtCsevLNFiNqfJP_4core5alloc6global11GlobalAlloc5alloc
+
+     0.46%  potato   potato                [.] _RNvXs2_NtNtCs5jKbETIbXed_10potatolang5yukon3hirNtB5_2TyNtNtCsevLNFiNqfJP_4core5clone5Clone5clone.llvm.14408690406822418019
+            |
+            ---_RNvXs2_NtNtCs5jKbETIbXed_10potatolang5yukon3hirNtB5_2TyNtNtCsevLNFiNqfJP_4core5clone5Clone5clone.llvm.14408690406822418019
+               _RNvMNtNtCs5jKbETIbXed_10potatolang5yukon3hirNtB2_2Ty6finish
+               _RINvXs0_NtNtNtCsevLNFiNqfJP_4core4iter8adapters3mapINtB6_3MapINtNtNtNtCsgHYyB3hU8Ec_3std11collections4hash3map8IntoIterNtNtNtCs5jKbETIbXed_10potatolang5yukon3ast3PosNtNtB1X_3hir2TyENCNvMs_NtB1X_7checkerNtB30_7Checker3runs1_0ENtNtNtBa_6traits8iterator8Iterator4folduNCINvNvB3B_8for_each4callTB1T_B2D_ENCINvXs1i_NtCskibSv91bgl1_9hashbrown3mapINtB4Y_7HashMapB1T_B2D_NtNtNtB16_4hash6random11RandomStateEINtNtB3F_7collect6ExtendB4E_E6extendBN_E0E0EB1Z_
+
+     0.45%  potato   potato                [.] _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check4root
+            |
+            ---_RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check4root
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8function
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon6shapes7analyze
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+
+     0.45%  potato   potato                [.] _RNvMNtNtCs5jKbETIbXed_10potatolang5yukon3hirNtB2_2Ty11has_unknown
+            |
+            ---_RNvMNtNtCs5jKbETIbXed_10potatolang5yukon3hirNtB2_2Ty11has_unknown
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6assign
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+
+     0.45%  potato   potato                [.] _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+            |
+            ---_RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+
+     0.45%  potato   potato                [.] _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker13require_value
+            |
+            ---_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker13require_value
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6binary
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+
+     0.45%  potato   potato                [.] _RNvMs1_NtCskibSv91bgl1_9hashbrown3mapINtB5_7HashMapjNtNtNtCs5jKbETIbXed_10potatolang5yukon6shapes5ValueNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateE6insertBU_
+            |
+            ---_RNvMs1_NtCskibSv91bgl1_9hashbrown3mapINtB5_7HashMapjNtNtNtCs5jKbETIbXed_10potatolang5yukon6shapes5ValueNtNtNtCsgHYyB3hU8Ec_3std4hash6random11RandomStateE6insertBU_
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8remember
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check8function
+               _RNvMs0_NtNtCs5jKbETIbXed_10potatolang5yukon6shapesNtB5_5Check5block
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon6shapes7analyze
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+
+     0.45%  potato   potato                [.] _RNvMNtNtCs5jKbETIbXed_10potatolang5yukon2mlNtB2_5Check4bind
+            |
+            ---_RNvMNtNtCs5jKbETIbXed_10potatolang5yukon2mlNtB2_5Check4bind
+               _RNvMNtNtCs5jKbETIbXed_10potatolang5yukon2mlNtB2_5Check5block.llvm.13432576993873983312
+               _RNvMNtNtCs5jKbETIbXed_10potatolang5yukon2mlNtB2_5Check5block.llvm.13432576993873983312
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon2ml8warnings
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon8resolver17check_with_loader
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+               _RNvNtNtCs5jKbETIbXed_10potatolang2vm9yukon_cli8dispatch
+               _RNvNtNtCs5jKbETIbXed_10potatolang7testing3cli8dispatch
+
+     0.44%  potato   potato                [.] _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6binary
+            |
+            ---_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6binary
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+
+     0.43%  potato   potato                [.] _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker14check_expected
+            |
+            ---_RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker14check_expected
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker6assign
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker5block
+               _RNvMs_NtNtCs5jKbETIbXed_10potatolang5yukon7checkerNtB4_7Checker3run
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker13infer_program
+               _RNvNtNtCs5jKbETIbXed_10potatolang5yukon7checker23check_typed_with_loader
+
+     0.43%  potato   [unknown]             [k] 0xffffffffadaa5b5b
+            |
+            ---0xffffffffadaa5b5b
+               0xffffffffad1a74c7
+               0xffffffffad1ad2b6
+               0xffffffffad1af8db
+               0xffffffffad1e6467
+               0xffffffffad1e66d4
+               0xffffffffad1e68b9
+               0xffffffffad17f2a3
+               0xffffffffad181764
+               0xffffffffad181cb2
+               0xffffffffacea42e7
+               0xffffffffadb03a6e
+               0xffffffffadc012a6
+
+     0.43%  potato   potato                [.] _RINvNtCsevLNFiNqfJP_4core3ptr9drop_glueNtNtNtCs5jKbETIbXed_10potatolang5yukon5lexer5TokenEBH_.llvm.18342465825182377089
+            |
+            ---_RINvNtCsevLNFiNqfJP_4core3ptr9drop_glueNtNtNtCs5jKbETIbXed_10potatolang5yukon5lexer5TokenEBH_.llvm.18342465825182377089
+               _RNvXsp_NtCs1C1lLj4PWSY_5alloc3vecINtB5_3VecNtNtNtCs5jKbETIbXed_10potatolang5yukon5lexer5TokenENtNtNtCsevLNFiNqfJP_4core3ops4drop4Drop4dropBL_
+
+     0.41%  potato   potato                [.] _RNvMNtNtCs5jKbETIbXed_10potatolang5yukon6parserNtB2_6Parser9expr_list
+            |
+            ---_RNvMNtNtCs5jKbETIbXed_10potatolang5yukon6parserNtB2_6Parser9expr_list
+               _RNvMNtNtNtCs5jKbETIbXed_10potatolang5yukon6parser10statementsNtB2_5Front9statement
+               _RNvMNtNtNtCs5jKbETIbXed_10potatolang5yukon6parser10statementsNtB2_5Front5suite
+               _RNvMNtNtNtCs5jKbETIbXed_10potatolang5yukon6parser10statementsNtB2_5Front4body
+               _RNCNvMNtNtNtCs5jKbETIbXed_10potatolang5yukon6parser10statementsNtB4_5Front8function0Ba_
+               _RNvMNtNtNtCs5jKbETIbXed_10potatolang5yukon6parser10statementsNtB2_5Front9statement
+               _RNvMNtNtNtCs5jKbETIbXed_10potatolang5yukon6parser10statementsNtB2_5Front5suite
+               _RNvNtNtNtCs5jKbETIbXed_10potatolang5yukon6parser10statements15parse_unchecked
+
+     0.40%  potato   [unknown]             [k] 0xffffffffadc01280
+            |
+            ---0xffffffffadc01280
+
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#

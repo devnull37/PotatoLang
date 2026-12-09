@@ -1,0 +1,13 @@
+let header = input().split(",")
+var rows = []
+while True
+    let line = input()
+    if line == ""
+        break
+    end
+    let cells = line.split(",")
+    rows.append({header[i]: cells[i] for i in range(len(header))})
+end
+for row in rows
+    print(row["name"], float(row["price"]) * int(row["qty"]))
+end

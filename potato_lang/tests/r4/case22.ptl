@@ -1,0 +1,4 @@
+test "seed"
+    random.seed(7)
+    assert random.random() >= 0.0
+end

@@ -1,0 +1,8 @@
+var xs = [10, 20, 30, 40]
+del xs[1]
+print(xs)
+del xs[-1]
+print(xs)
+var d = {"a": 1, "b": 2}
+del d["a"]
+print(d)

@@ -1,0 +1,3 @@
+# A plain whole number from input stays a whole number.
+let k = ask_num("how many? ")
+say k + 1, k / 2

@@ -1,0 +1,6 @@
+let n = 0
+if n > 0
+    print("pos")
+else if n == 0
+    print("zero")
+end

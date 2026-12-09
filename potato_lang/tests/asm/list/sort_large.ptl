@@ -1,0 +1,5 @@
+# Long lists go through many merge passes (an odd and an even number of them).
+say sort(shuffle(range(1, 301)))
+say sort(shuffle(range(1, 1001)))
+say sort(range(-500, 501))
+say sort(range(500, -501, -1))

@@ -1,0 +1,4 @@
+let files = ["main.ptl", "test_main.ptl", "README.md", "notes.txt", "ptl.toml"]
+print([f for f in files if f.endswith(".ptl")])
+print([f for f in files if f.startswith("test_") or f.startswith("README")])
+print(sorted(files, key=lambda f: f.split(".")[-1]))

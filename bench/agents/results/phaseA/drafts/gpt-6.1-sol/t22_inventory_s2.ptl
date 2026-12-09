@@ -1,0 +1,39 @@
+let n = int(input())
+let inventory = {}
+var i = 0
+var parts = []
+var name = ""
+var quantity = 0
+var remaining = 0
+
+for i in range(n):
+    parts = input().split()
+    if parts[0] == "add":
+        name = parts[1]
+        quantity = int(parts[2])
+        inventory[name] = inventory.get(name, 0) + quantity
+    elif parts[0] == "remove":
+        name = parts[1]
+        quantity = int(parts[2])
+        if name not in inventory or inventory[name] < quantity:
+            print(f"ERROR not enough {name}")
+        else:
+            remaining = inventory[name] - quantity
+            if remaining == 0:
+                del inventory[name]
+            else:
+                inventory[name] = remaining
+            end
+        end
+    elif parts[0] == "query":
+        name = parts[1]
+        print(f"{name} {inventory.get(name, 0)}")
+    elif parts[0] == "count":
+        print(len(inventory))
+    end
+end
+
+print("---")
+for name in sorted(inventory):
+    print(f"{name} {inventory[name]}")
+end

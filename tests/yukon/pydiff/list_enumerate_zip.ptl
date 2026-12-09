@@ -1,0 +1,13 @@
+let names = ["ann", "bob", "cid"]
+let ages = [31, 25, 40]
+for i, n in enumerate(names)
+    print(i, n)
+end
+for i, n in enumerate(names, 1)
+    print(i, n)
+end
+for n, a in zip(names, ages)
+    print(f"{n} is {a}")
+end
+print(list(zip(names, ages)), list(enumerate("xy")))
+print(list(zip([1, 2, 3], "ab")))

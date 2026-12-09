@@ -1,0 +1,4 @@
+# Subnormal and tiny values: the shortest digits of the smallest doubles.
+say 2.0 ^ -1074, 2.0 ^ -1073, 2.0 ^ -1074 * 3.0, 2.0 ^ -1074 * 1000.0
+say 2.0 ^ -1022, 2.0 ^ -1023, 2.0 ^ -1040, 10.0 ^ -320.0
+say 0.5 ^ 1074, 1.5 * 2.0 ^ -1000, 2.0 ^ -1074 / 2.0

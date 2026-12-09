@@ -1,0 +1,2 @@
+# A negative base with a fraction for an exponent has no real answer.
+say (-8.0) ^ (1.0 / 3.0)

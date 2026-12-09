@@ -1,0 +1,3 @@
+{"schema":"ptl.test/2","type":"start","files":1,"tests":1}
+{"type":"fail","test":"fault","file":"case16.ptl","ms":0,"failure":{"code":"R201","sev":"error","at":"case16.ptl:2:11-16","sym":"test \"fault\"","msg":"/: division by zero","src":"    print(1 / 0)","fixes":[],"output":""}}
+{"type":"summary","ok":false,"passed":0,"failed":1,"skipped":0,"ms":0,"rerun":"potato test 'case16.ptl' --only 'case16.ptl' 'fault' --seed 0 --json"}

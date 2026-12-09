@@ -1,0 +1,26 @@
+fn next_seed(s: int) -> int
+    return (s * 3877 + 29573) % 139968
+end
+
+# Idiomatic dict companion. Library hash/probe policies differ across languages.
+fn work(n: int, seed: int) -> int
+    var state = seed
+    var words: list[str] = []
+    for i in range(n)
+        state = next_seed(state)
+        words.append(f"word{state % 4096}")
+    end
+    let text = " ".join(words)
+    var counts: dict[str, int] = {}
+    for word in text.split()
+        counts[word] = counts.get(word, 0) + 1
+    end
+    var checksum = 0
+    for word, count in counts.items()
+        checksum = (checksum + int(word[4:]) * count) % 1000000007
+    end
+    return checksum
+end
+let n = int(sys.argv[1])
+let seed = int(sys.argv[2])
+print(work(n, seed))

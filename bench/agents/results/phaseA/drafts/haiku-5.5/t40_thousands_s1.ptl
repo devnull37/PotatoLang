@@ -1,0 +1,44 @@
+fn fmt(s)
+    var neg = False
+    var body = s.strip()
+    if body.startswith("-")
+        neg = True
+        body = body[1:]
+    end
+    let parts = body.split(".")
+    let ip = parts[0]
+    var fp = ""
+    if len(parts) > 1
+        fp = parts[1]
+    end
+    let frac = (fp + "000")[0:3]
+    var scaled = int(ip + frac[0:2])
+    if frac[2] >= "5"
+        scaled += 1
+    end
+    if scaled == 0
+        neg = False
+    end
+    let whole = scaled // 100
+    let cents = scaled % 100
+    let cs = str(cents + 100)[1:]
+    let digits = str(whole)
+    let n2 = len(digits)
+    var out = ""
+    for i in range(n2)
+        if i > 0 and (n2 - i) % 3 == 0
+            out += ","
+        end
+        out += digits[i]
+    end
+    var sign = ""
+    if neg
+        sign = "-"
+    end
+    return sign + out + "." + cs
+end
+
+let n = int(input())
+for k in range(n)
+    print(fmt(input()))
+end

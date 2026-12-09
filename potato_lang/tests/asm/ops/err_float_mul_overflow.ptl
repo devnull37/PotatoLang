@@ -1,0 +1,6 @@
+# Float multiply runs past the largest double: "too big", not infinity.
+var f = 1.0
+repeat 1100
+    f *= 2.0
+end
+say f == f

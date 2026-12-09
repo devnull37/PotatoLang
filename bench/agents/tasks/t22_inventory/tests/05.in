@@ -1,0 +1,81 @@
+80
+add d 3
+count
+add e 4
+query f
+count
+remove b 1
+remove c 3
+remove a 4
+remove b 5
+add b 3
+count
+count
+count
+query f
+query c
+count
+query f
+count
+count
+remove e 4
+remove c 2
+count
+remove d 3
+add c 5
+count
+remove d 3
+count
+remove a 5
+count
+add b 5
+add b 4
+query f
+query f
+count
+remove c 2
+add c 3
+count
+count
+remove b 1
+query d
+remove e 3
+remove c 2
+add d 2
+query b
+add e 1
+count
+remove e 1
+count
+query c
+query f
+add c 2
+count
+remove d 4
+remove e 4
+add b 2
+count
+count
+query e
+add b 1
+count
+query e
+remove d 1
+count
+count
+add b 3
+remove d 4
+count
+query c
+remove c 4
+count
+add a 3
+remove a 5
+remove c 4
+query c
+count
+query a
+remove c 4
+add d 4
+query d
+remove c 4

@@ -1,0 +1,97 @@
+fn tokenize(s)
+    let toks = []
+    var i = 0
+    while i < len(s):
+        let c = s[i]
+        if c == " ":
+            i += 1
+        elif c.isdigit():
+            var j = i
+            while j < len(s) and s[j].isdigit():
+                j += 1
+            end
+            toks.append(s[i:j])
+            i = j
+        else:
+            toks.append(c)
+            i += 1
+        end
+    end
+    return toks
+end
+
+fn tdiv(a, b)
+    let q = abs(a) // abs(b)
+    if (a < 0) != (b < 0):
+        return -q
+    end
+    return q
+end
+
+fn primary(toks, pos, err)
+    let t = toks[pos[0]]
+    pos[0] += 1
+    if t == "(":
+        let v = expr(toks, pos, err)
+        pos[0] += 1
+        return v
+    end
+    return int(t)
+end
+
+fn unary(toks, pos, err)
+    if pos[0] < len(toks) and toks[pos[0]] == "-":
+        pos[0] += 1
+        return -unary(toks, pos, err)
+    end
+    return primary(toks, pos, err)
+end
+
+fn term(toks, pos, err)
+    var v = unary(toks, pos, err)
+    while pos[0] < len(toks) and (toks[pos[0]] == "*" or toks[pos[0]] == "/"):
+        let op = toks[pos[0]]
+        pos[0] += 1
+        let r = unary(toks, pos, err)
+        if op == "*":
+            v = v * r
+        else:
+            if r == 0:
+                err[0] = 1
+                v = 0
+            else:
+                v = tdiv(v, r)
+            end
+        end
+    end
+    return v
+end
+
+fn expr(toks, pos, err)
+    var v = term(toks, pos, err)
+    while pos[0] < len(toks) and (toks[pos[0]] == "+" or toks[pos[0]] == "-"):
+        let op = toks[pos[0]]
+        pos[0] += 1
+        let r = term(toks, pos, err)
+        if op == "+":
+            v = v + r
+        else:
+            v = v - r
+        end
+    end
+    return v
+end
+
+let n = int(input().strip())
+for _ in range(n):
+    let line = input()
+    let toks = tokenize(line)
+    let pos = [0]
+    let err = [0]
+    let v = expr(toks, pos, err)
+    if err[0] == 1:
+        print("DIV0")
+    else:
+        print(v)
+    end
+end

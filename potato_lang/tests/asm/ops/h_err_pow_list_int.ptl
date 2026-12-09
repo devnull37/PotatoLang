@@ -1,0 +1,2 @@
+# Hardening error case: list to the power of a number. One problem, and it must print the same message and hint.
+say [2] ^ 2

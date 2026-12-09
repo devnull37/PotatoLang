@@ -1,0 +1,33 @@
+# FizzBuzz, potato style: Mash for 3, Fry for 5, MashFry for both
+fn fizzmash(n)
+    if n % 15 == 0
+        return "MashFry"
+    elif n % 3 == 0
+        return "Mash"
+    elif n % 5 == 0
+        return "Fry"
+    else
+        return str(n)
+    end
+end
+
+print(f"Welcome to the FizzMash kitchen! {spud()}")
+for i in range(1, 31)
+    print(fizzmash(i))
+end
+
+# Let's count how much of each dish we cooked from 1 to 100
+var mashes = 0
+var fries = 0
+var both = 0
+for i in range(1, 101)
+    let dish = fizzmash(i)
+    if dish == "MashFry"
+        both += 1
+    elif dish == "Mash"
+        mashes += 1
+    elif dish == "Fry"
+        fries += 1
+    end
+end
+print(f"From 1 to 100 we made {mashes} Mash, {fries} Fry and {both} MashFry.")

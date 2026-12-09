@@ -1,0 +1,2 @@
+# One double below -2^63 is too big, even though it rounds to a whole number.
+say floor(0.0 - 9223372036854778000.0)

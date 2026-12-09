@@ -1,0 +1,8 @@
+fn accumulate(x: Any, n: int)
+    var total = 0.0
+    for i in range(n)
+        total += x
+    end
+    return total
+end
+print(accumulate(0.25, 2000000))

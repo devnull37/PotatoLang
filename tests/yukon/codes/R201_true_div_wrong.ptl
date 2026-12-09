@@ -1,0 +1,3 @@
+print("before")
+let zero = len("")
+print(1 / zero)

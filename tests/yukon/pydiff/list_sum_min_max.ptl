@@ -1,0 +1,4 @@
+let xs = [5, -3, 12, 0, 7]
+print(sum(xs), min(xs), max(xs), sum(xs) / len(xs))
+print(sum([0.5, 0.25]), sum(range(101)))
+print(max(xs, key=lambda v: -v), min(["aa", "b", "ccc"], key=len))

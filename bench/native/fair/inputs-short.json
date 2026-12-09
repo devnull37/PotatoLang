@@ -1,0 +1,10 @@
+{
+ "fib": "35\n",
+ "loop3m": "3000000\n",
+ "nbody": "20000\n",
+ "spectral-norm": "300\n",
+ "mandelbrot": "400\n",
+ "binary-trees": "13\n128\n",
+ "list-sort": "150000\n",
+ "points": "10000000\n"
+}

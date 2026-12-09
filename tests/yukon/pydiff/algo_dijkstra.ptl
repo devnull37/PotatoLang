@@ -1,0 +1,14 @@
+let graph = {"a": [("b", 7), ("c", 9), ("f", 14)], "b": [("a", 7), ("c", 10), ("d", 15)], "c": [("a", 9), ("b", 10), ("d", 11), ("f", 2)], "d": [("b", 15), ("c", 11), ("e", 6)], "e": [("d", 6), ("f", 9)], "f": [("a", 14), ("c", 2), ("e", 9)]}
+var dist = {k: math.inf for k in graph}
+dist["a"] = 0.0
+var done = set()
+while len(done) < len(graph)
+    let u = min([k for k in graph if k not in done], key=lambda k: dist[k])
+    done.add(u)
+    for v, w in graph[u]
+        if dist[u] + w < dist[v]
+            dist[v] = dist[u] + w
+        end
+    end
+end
+print(dist)

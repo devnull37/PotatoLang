@@ -1,0 +1,11 @@
+{
+  "binary_sha256": "6211bfd906897ba5b2e3b3f01c6cea76a9e2f95cc2a00cfcc4a8e9164f291f33",
+  "dispatch_binary_sha256": "c2e21ec53109a14ea34bad8bee76e592c66573ccc494572c4db934177b8f9197",
+  "build_log": "final-symbol-fix-build.log",
+  "sources": {
+    "ptl_jit/src/jit.rs": "5bda7d06ca44eff68a490954da883dee48ba90e0a156d0b7ea18cf0f773d6a76",
+    "potato_lang/src/jit/tensors.rs": "7342813e0dc92d8a4b638a3a90a3227c9e687ed305726f6560d588eff55b8a34",
+    "potato_lang/examples/m6_measure.rs": "36cc6615fb38d59de4bc4e3b563fbe82b14c8a971f9f37becbf2e12e3f8ab247"
+  },
+  "jit_model": "native non-PIC with consistent inlined runtime/static symbol-name prefix"
+}

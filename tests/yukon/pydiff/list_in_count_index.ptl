@@ -1,0 +1,3 @@
+let xs = [3, 5, 3, 9, 3]
+print(3 in xs, 4 in xs, 4 not in xs, xs.count(3), xs.index(9))
+print([1, 2] in [[1, 2], [3]], "b" in ["a", "b"])

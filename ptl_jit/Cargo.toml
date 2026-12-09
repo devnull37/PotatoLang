@@ -1,0 +1,20 @@
+[package]
+name = "ptl_jit"
+version = "0.1.0"
+edition = "2021"
+description = "Typed IR + Cranelift JIT for ptl2 Yukon (standalone prototype)"
+license = "MIT"
+
+[dependencies]
+cranelift-codegen = "0.136"
+cranelift-frontend = "0.136"
+cranelift-jit = "0.136"
+cranelift-module = "0.136"
+cranelift-native = "0.136"
+
+[profile.release]
+debug = false
+
+# Cranelift is slow unoptimized; keep test runs fast.
+[profile.dev.package."*"]
+opt-level = 2

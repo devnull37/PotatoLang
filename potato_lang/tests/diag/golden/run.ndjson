@@ -1,0 +1,3 @@
+{"type":"stdout","text":"start\n"}
+{"schema":"ptl.run/2","ok":false,"exit":1,"stdout":"start\n","stdout_truncated":false,"ms":3,"tier":"vm","error":{"code":"R205","sev":"error","at":"src/main.ptl:2:15-16","sym":"fn third","msg":"index 5 is out of range for a list of length 3","expected":"an index from -3 to 2","found":"5","src":"    return xs[5]","fixes":[]}}
+{"schema":"ptl.run/2","ok":true,"exit":0,"stdout":"6\n","stdout_truncated":false,"ms":1,"tier":"vm","error":null}

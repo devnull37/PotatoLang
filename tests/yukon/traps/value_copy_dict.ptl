@@ -1,0 +1,4 @@
+var stock = {"russet": 1}
+var other = stock
+other["gold"] = 2
+print(stock, other)

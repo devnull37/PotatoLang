@@ -1,0 +1,19 @@
+{
+  "summary": {
+    "schema": "ptl.p5-fuzz/1",
+    "programs": 1000000,
+    "seed": 20533,
+    "divergences": 0,
+    "native_calls": 665961,
+    "faults": 116564,
+    "speed_compiles": 52,
+    "seconds": 1042.904
+  },
+  "resources": {
+    "schema": "ptl.p5-fuzz-resources/1",
+    "exit": 0,
+    "wall_s": 1042.9093384589069,
+    "peak_rss_kb": 23592
+  },
+  "source_recipes": 18
+}

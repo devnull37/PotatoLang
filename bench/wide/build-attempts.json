@@ -1,0 +1,9 @@
+[
+  {
+    "start_utc": "2026-10-13T09:16:18.306724+00:00",
+    "duration_ms": 1292051.249239,
+    "status": "failed",
+    "cause": "Concurrent main.rs now requires PTL_GIT_COMMIT/PTL_BUILD_DATE; the earlier build script did not supply them.",
+    "log": "build-attempt1.log"
+  }
+]

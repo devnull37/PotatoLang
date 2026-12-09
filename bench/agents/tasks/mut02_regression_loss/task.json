@@ -1,0 +1,31 @@
+{
+  "id": "mut02_regression_loss",
+  "category": "ml",
+  "compare": "float",
+  "tags": [
+    "mutation"
+  ],
+  "tol": 0.001,
+  "mutation": {
+    "kind": "(B, 1) vs (B) loss",
+    "bug": "`pred - y` with pred (N, 1) from a column weight and y (N); the fix is `pred[:, 0] - y`",
+    "yukon": "static",
+    "codes": [
+      "X402"
+    ],
+    "numpy": [
+      "silent",
+      "silent",
+      "silent",
+      "silent",
+      "pass"
+    ],
+    "files": {
+      "mutant": "mutant.ptl",
+      "fixed": "fixed.ptl",
+      "mutant_py": "mutant_np.py",
+      "fixed_py": "fixed_np.py"
+    },
+    "note": "NumPy broadcasts to (N, N) and prints a wrong loss (N = 1 is the only case that passes); without annotations Yukon must still refuse at runtime with X402"
+  }
+}

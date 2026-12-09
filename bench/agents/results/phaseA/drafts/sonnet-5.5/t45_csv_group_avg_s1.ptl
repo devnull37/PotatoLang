@@ -1,0 +1,89 @@
+fn parse(line):
+    var fields = []
+    var cur = ""
+    var inq = false
+    var i = 0
+    let n = len(line)
+    while i < n:
+        let ch = line[i]
+        if inq:
+            if ch == '"':
+                if i + 1 < n and line[i + 1] == '"':
+                    cur = cur + '"'
+                    i = i + 1
+                else:
+                    inq = false
+                end
+            else:
+                cur = cur + ch
+            end
+        else:
+            if ch == '"':
+                inq = true
+            elif ch == ",":
+                fields.append(cur)
+                cur = ""
+            else:
+                cur = cur + ch
+            end
+        end
+        i = i + 1
+    end
+    fields.append(cur)
+    return fields
+end
+
+let names = input().strip().split(" ")
+let n = int(input().strip())
+let header = parse(input().rstrip("\r\n"))
+var gi = -1
+var vi = -1
+for k in range(len(header)):
+    if header[k] == names[0] and gi < 0:
+        gi = k
+    end
+    if header[k] == names[1] and vi < 0:
+        vi = k
+    end
+end
+let cnt = {}
+let sm = {}
+for _ in range(n - 1):
+    let f = parse(input().rstrip("\r\n"))
+    var g = ""
+    if gi < len(f):
+        g = f[gi]
+    end
+    var v = ""
+    if vi < len(f):
+        v = f[vi].strip()
+    end
+    if g not in cnt:
+        cnt[g] = 0
+        sm[g] = 0
+    end
+    if v != "":
+        cnt[g] = cnt[g] + 1
+        sm[g] = sm[g] + int(v)
+    end
+end
+for g in sorted(cnt.keys()):
+    let c = cnt[g]
+    if c == 0:
+        print(g + "|0|-")
+    else:
+        let s = sm[g]
+        let num = abs(s) * 100
+        let q = (2 * num + c) // (2 * c)
+        var sign = ""
+        if s < 0 and q > 0:
+            sign = "-"
+        end
+        let frac = q % 100
+        var fs = str(frac)
+        if frac < 10:
+            fs = "0" + fs
+        end
+        print(g + "|" + str(c) + "|" + sign + str(q // 100) + "." + fs)
+    end
+end

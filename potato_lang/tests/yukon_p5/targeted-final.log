@@ -1,0 +1,25 @@
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `release` profile [optimized] target(s) in 6.99s
+     Running tests/yukon_p5.rs (/root/.cache/ptl-targets/p5/release/deps/yukon_p5-fca05748f0995d27)
+
+running 17 tests
+test dynamic_and_unsupported_functions_fall_back ... ok
+test direct_native_calls_execute_the_callee_shape_guards ... ok
+test hello_does_not_compile ... ok
+test imported_functions_do_not_match_native_entries_by_name ... ok
+test faults_retain_exact_vm_diagnostics_and_effects_happen_once ... ok
+test lazy_unused_functions_and_default_keywords ... ok
+test list_unpacking_falls_back_without_disabling_unrelated_native_functions ... ok
+test inferred_fib_tiers_up_during_the_first_call ... ok
+test loop_threshold_and_continue ... ok
+test permissive_floats_and_custom_depth_limits_use_the_vm ... ok
+test native_handles_and_lists_keep_value_semantics ... ok
+test permissive_numeric_annotations_preserve_observable_integer_values ... ok
+test shared_runtime_rng_and_exit ... ok
+test tensor_entry_contracts_are_fresh_per_call ... ok
+test the_thousandth_call_triggers_speed_compilation ... ok
+test top_level_native_loop_faults_keep_the_module_environment ... ok
+test public_race_runs_all_four_tiers ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+

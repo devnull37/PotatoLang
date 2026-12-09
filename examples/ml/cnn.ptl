@@ -1,0 +1,67 @@
+# Small synthetic image task: distinguish a vertical bar from a horizontal bar.
+# NHWC images / HWIO kernels; held-out images have independent noise.
+type Cnn(kernel: tensor[f32, (3, 3, 1, 4)], bias: tensor[f32, (4)], w: tensor[f32, (16, 2)], b: tensor[f32, (2)])
+
+fn forward(p: Cnn, x: tensor[f32, (B, 6, 6, 1)]) -> tensor[f32, (B, 2)]
+    let features = max_pool2d(relu(conv2d(x, p.kernel, bias=p.bias)), 2)
+    return rearrange(features, "B H W C -> B (H W C)") @ p.w + p.b
+end
+
+fn loss(p: Cnn, x: tensor, y: tensor) -> float
+    return cross_entropy(forward(p, x), y)
+end
+
+fn images(n: int) -> tensor
+    var rows = []
+    for i in range(n)
+        var image = []
+        for h in range(6)
+            var row = []
+            for w in range(6)
+                let bar = w == 2 or w == 3 if i % 2 == 0 else h == 2 or h == 3
+                row.append([1.0 if bar else 0.0])
+            end
+            image.append(row)
+        end
+        rows.append(image)
+    end
+    return tensor(rows).reshape((n, 6, 6, 1)) + randn(n, 6, 6, 1) * 0.08
+end
+
+random.seed(28)
+let x = images(32)
+let y = arange(32) % 2
+let xt = images(16)
+let yt = arange(16) % 2
+var p = Cnn(randn(3, 3, 1, 4) * 0.4, zeros(4), randn(16, 2) * 0.25, zeros(2))
+var st = adam_state(p)
+let initial_loss = loss(p, x, y)
+for _step in range(40)
+    let (l, g) = value_and_grad(loss)(p, x, y)
+    assert l >= 0.0
+    (p, st) = adam(p, g, st, lr=0.03)
+end
+let test_loss = loss(p, xt, yt)
+var hits = 0
+for (predicted, label) in zip(forward(p, xt).argmax(axis=1).tolist(), yt.tolist())
+    if predicted == label
+        hits += 1
+    end
+end
+let test_accuracy = hits / len(yt)
+assert test_loss < 0.05
+assert test_accuracy >= 0.95
+print(f"cnn initial_loss={initial_loss:.6f} test_loss={test_loss:.6f} accuracy={test_accuracy:.4f}")
+
+test "CNN trains through convolution and pooling"
+    assert test_loss < initial_loss * 0.1
+    assert test_accuracy >= 0.95
+    assert forward(p, xt).shape == (16, 2)
+    assert st.step == 40
+end
+
+test "convolution and pooling gradient"
+    let tiny = tensor([[[[1.0], [2.0]], [[3.0], [4.0]]]], dtype=f64)
+    let kernel = ones(1, 1, 1, 1, dtype=f64)
+    assert_grad_close(lambda q: sum(max_pool2d(conv2d(tiny, q), 2)), kernel)
+end

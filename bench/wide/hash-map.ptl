@@ -1,0 +1,36 @@
+# Common-algorithm benchmark; N and seed come from argv.
+fn next_seed(s: int) -> int
+    return (s * 3877 + 29573) % 139968
+end
+
+fn work(n: int, seed: int) -> int
+    var keys: list[int] = [-1] * 32768
+    var values: list[int] = [0] * 32768
+    var state = seed
+    for i in range(n)
+        state = next_seed(state)
+        let key = state % 16384
+        var slot = (key * 31 + key // 97) % 32768
+        while keys[slot] != -1 and keys[slot] != key
+            slot = (slot + 1) % 32768
+        end
+        keys[slot] = key
+        values[slot] += 1
+    end
+    var checksum = 0
+    state = seed
+    for i in range(n)
+        state = next_seed(state)
+        let key = state % 16384
+        var slot = (key * 31 + key // 97) % 32768
+        while keys[slot] != -1 and keys[slot] != key
+            slot = (slot + 1) % 32768
+        end
+        checksum = (checksum + values[slot] * (key + 1)) % 1000000007
+    end
+    return checksum
+end
+let n = int(sys.argv[1])
+let seed = int(sys.argv[2])
+assert n >= 1 and n <= 500000000 and seed >= 0 and seed < 139968
+print(work(n, seed))

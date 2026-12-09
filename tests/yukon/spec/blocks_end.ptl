@@ -1,0 +1,13 @@
+let n = 7
+if n > 5
+    for i in range(2)
+        while n > 5
+            print(n)
+            break
+        end
+    end
+elif n > 0
+    print("small")
+else
+    print("none")
+end

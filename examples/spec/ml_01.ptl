@@ -1,0 +1,2 @@
+let x = tensor([[1.0, 2.0], [3.0, 4.0]])
+print(x.shape, (x + tensor([10.0, 20.0])).sum(axis=0))    # (2, 2) tensor([24.0, 46.0], f32)

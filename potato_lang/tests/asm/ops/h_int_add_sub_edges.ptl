@@ -1,0 +1,7 @@
+# Hardening: whole-number add and subtract right at the 64-bit limits. Every result here fits,
+# so nothing may fail; the values are the interpreter's answers.
+let hi = 9223372036854775807
+let lo = -9223372036854775807 - 1
+say hi - hi, lo + hi, hi + lo, lo - -1, hi + -1, lo - -hi
+say lo + 1 - 1 == lo, hi - 1 + 1 == hi, lo + 0, hi - 0, 0 - hi - 1 == lo
+say hi + 0.0 == hi, lo - 0.0 == lo, -hi - 1 == lo, lo + hi + hi == hi - 1 + 0

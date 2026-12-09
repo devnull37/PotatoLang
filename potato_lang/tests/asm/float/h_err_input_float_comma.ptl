@@ -1,0 +1,3 @@
+# A comma is not a decimal point in this language: "1,5" is not a number.
+let x = float(ask("Enter input: \n"))
+say x

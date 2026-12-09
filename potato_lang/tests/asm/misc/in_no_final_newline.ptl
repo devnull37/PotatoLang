@@ -1,0 +1,4 @@
+# The last line has no newline at the end, and it still counts
+let a = ask("Enter input: \n")
+let b = ask("Enter input: \n")
+say a, "|", b

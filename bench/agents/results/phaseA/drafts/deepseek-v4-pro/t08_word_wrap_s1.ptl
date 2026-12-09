@@ -1,0 +1,33 @@
+let w = int(input())
+let n = int(input())
+var lines = []
+var i = 0
+while i < n
+    lines.append(input())
+    i = i + 1
+end
+let words = " ".join(lines).split()
+var out = []
+var line = ""
+var j = 0
+while j < len(words)
+    if line == ""
+        line = words[j]
+    else
+        if len(line + " " + words[j]) <= w
+            line = line + " " + words[j]
+        else
+            out.append(line)
+            line = words[j]
+        end
+    end
+    j = j + 1
+end
+if line != ""
+    out.append(line)
+end
+var k = 0
+while k < len(out)
+    print(out[k])
+    k = k + 1
+end

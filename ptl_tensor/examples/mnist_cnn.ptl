@@ -1,0 +1,45 @@
+# M7 real-MNIST language harness. Export NHWC .npy data with mnist_cnn --export-npy.
+# Run from PTL_MNIST_DIR. Full 60000/10000 split, fixed seed, exactly three epochs.
+type Cnn(w1: tensor[f32, (3, 3, 1, 16)], b1: tensor[f32, (16)], w2: tensor[f32, (3, 3, 16, 32)], b2: tensor[f32, (32)], w3: tensor[f32, (800, 128)], b3: tensor[f32, (128)], w4: tensor[f32, (128, 10)], b4: tensor[f32, (10)])
+
+fn forward(p: Cnn, x: tensor[f32, (B, 28, 28, 1)]) -> tensor[f32, (B, 10)]
+    let a = max_pool2d(relu(conv2d(x, p.w1, bias=p.b1)), 2)
+    let b = max_pool2d(relu(conv2d(a, p.w2, bias=p.b2)), 2)
+    let flat = rearrange(b, "B H W C -> B (H W C)")
+    return relu(flat @ p.w3 + p.b3) @ p.w4 + p.b4
+end
+
+fn loss(p: Cnn, x: tensor, y: tensor) -> float
+    return cross_entropy(forward(p, x), y)
+end
+
+let x = load_npy("cnn_train_x.npy")
+let y = load_npy("train_y.npy")
+let xt = load_npy("cnn_test_x.npy")
+let yt = load_npy("test_y.npy")
+assert x.shape == (60000, 28, 28, 1)
+assert xt.shape == (10000, 28, 28, 1)
+random.seed(42)
+var p = Cnn(randn(3, 3, 1, 16) * math.sqrt(2.0 / 9.0), zeros(16), randn(3, 3, 16, 32) * math.sqrt(2.0 / 144.0), zeros(32), randn(800, 128) * math.sqrt(2.0 / 800.0), zeros(128), randn(128, 10) * math.sqrt(2.0 / 128.0), zeros(10))
+var st = adam_state(p)
+var accuracy = 0.0
+for epoch in range(3)
+    var total = 0.0
+    for xb, yb in batches(x, y, size=128, shuffle=True)
+        let l, g = value_and_grad(loss)(p, xb, yb)
+        p, st = adam(p, g, st, lr=0.001)
+        total += l * len(yb)
+    end
+    var hits = 0
+    for xb, yb in batches(xt, yt, size=128, shuffle=False)
+        let predictions = argmax(forward(p, xb), axis=-1)
+        for predicted, label in zip(predictions.tolist(), yb.tolist())
+            if predicted == label
+                hits += 1
+            end
+        end
+    end
+    accuracy = hits / len(yt)
+    print(f"epoch {epoch + 1}: mean loss {total / len(y):.6f}; test accuracy {accuracy:.4f}")
+end
+assert accuracy >= 0.985

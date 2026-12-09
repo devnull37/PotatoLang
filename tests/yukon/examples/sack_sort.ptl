@@ -1,0 +1,43 @@
+# Bubble sort a sack of potatoes by weight, by hand, then check it with sort()
+let weights = [210, 95, 340, 150, 80, 275, 120, 190]
+
+print("The unsorted sack (grams):", weights)
+
+# Bubble sort: walk the sack and swap any two neighbours that are in the wrong order.
+# The heaviest potato "bubbles" to the end on every pass.
+fn bubble_sort(xs)
+    var sack = list(xs)
+    var swaps = 0
+    let n = len(sack)
+    for sweep in range(1, n)
+        var swapped = False
+        for i in range(n - 1 - sweep + 1)
+            if sack[i] > sack[i + 1]
+                let held = sack[i]
+                sack[i] = sack[i + 1]
+                sack[i + 1] = held
+                swaps += 1
+                swapped = True
+            end
+        end
+        print(f"  after pass {sweep}:", sack)
+        if not swapped
+            print("  no swaps, so the sack is sorted. We stop early!")
+            break
+        end
+    end
+    print(f"  {swaps} swaps in total.")
+    return sack
+end
+
+let sorted_sack = bubble_sort(weights)
+print("Sorted by hand:", sorted_sack)
+print("Sorted by sort():", sorted(weights))
+if sorted_sack == sorted(weights)
+    print(f"They match! Our hands are as good as the machine. {spud()}")
+else
+    print("They do not match. Somebody dropped a potato.")
+end
+print(f"Lightest: {sorted_sack[0]} g, heaviest: {sorted_sack[-1]} g, total: {sum(weights)} g")
+print("The original sack is untouched:", weights)
+print("Text sorts too:", sorted(["Russet", "Kennebec", "Yukon Gold", "Desiree", "Maris Piper"]))

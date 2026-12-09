@@ -1,0 +1,6 @@
+var n = 1
+for i in range(1, 30)
+    let step = i
+    n = n * 10
+end
+print(n)

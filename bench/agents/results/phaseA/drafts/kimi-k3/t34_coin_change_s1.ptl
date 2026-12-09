@@ -1,0 +1,67 @@
+let MOD = 1000000007
+
+let first = input().split()
+let k = int(first[0])
+let a = int(first[1])
+
+var raw = []
+if k > 0
+    raw = input().split()
+end
+
+var coins = []
+var i = 0
+var c = 0
+while i < k
+    c = int(raw[i])
+    if c <= a
+        coins.append(c)
+    end
+    i = i + 1
+end
+coins = sorted(coins)
+let n = len(coins)
+
+var ways = [0] * (a + 1)
+ways[0] = 1
+
+i = 0
+var s = 0
+while i < n
+    c = coins[i]
+    s = c
+    while s <= a
+        ways[s] = (ways[s] + ways[s - c]) % MOD
+        s = s + 1
+    end
+    i = i + 1
+end
+
+var INF = a + 1
+var minc = [INF] * (a + 1)
+minc[0] = 0
+
+s = 1
+var best = 0
+var prev = 0
+while s <= a
+    best = INF
+    i = 0
+    while i < n and coins[i] <= s and best > 1
+        c = coins[i]
+        prev = minc[s - c] + 1
+        if prev < best
+            best = prev
+        end
+        i = i + 1
+    end
+    minc[s] = best
+    s = s + 1
+end
+
+print("ways " + str(ways[a]))
+if minc[a] == INF
+    print("min -1")
+else
+    print("min " + str(minc[a]))
+end

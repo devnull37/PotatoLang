@@ -1,0 +1,4 @@
+let result = tensor(1, dtype=f32)
+print(result.shape)
+print(result.dtype)
+print(result.tolist())

@@ -1,0 +1,7 @@
+{
+  "id": "t47_linreg_gd",
+  "category": "numeric",
+  "compare": "float",
+  "tags": [],
+  "tol": 0.001
+}

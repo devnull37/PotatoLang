@@ -1,0 +1,4 @@
+let m = [[1, 2, 3], [4, 5, 6]]
+let t = [[m[r][c] for r in range(len(m))] for c in range(len(m[0]))]
+print(t)
+print([list(col) for col in zip(m[0], m[1])])

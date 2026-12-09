@@ -1,0 +1,3 @@
+let a = input()
+let b = input()
+print("[" + a + "]", "[" + b + "]", len(a), "[" + a.strip() + "]")

@@ -1,0 +1,13 @@
+# A running sum of fractions: every line prints a value with a long shortest form.
+var total = 0.0
+for i in 1..31
+    total += 1.0 / i
+    if i % 10 == 0
+        say i, total
+    end
+end
+var alt = 0.0
+for k in 1..41
+    alt += (0.0 - 1.0) ^ k / (2.0 * k - 1.0)
+end
+say alt * 4.0

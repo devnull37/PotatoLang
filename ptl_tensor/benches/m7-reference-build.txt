@@ -1,0 +1,2 @@
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+    Finished `release` profile [optimized] target(s) in 4.04s

@@ -1,0 +1,137 @@
+M6 follow-up — allocation-free validation and direct SIMD Adam (2026-10-10)
+
+Target: PTL time / PyTorch CPU time <= 1.0. PASS on best and median for
+MNIST and all five ML training/evaluation comparisons, using two threads.
+
+Changes
+- Adam borrows contiguous input slices, materializing only strided views, and
+  writes parameter/moment results directly into aligned output buffers. Large
+  outputs reuse the existing buffer cache; no owned host vectors or re-imports.
+  Functional snapshots remain intact. AVX2 evaluates four f64 lanes, preserving
+  scalar operation order and dtype rounding of moments before bias correction.
+  Division and sqrt are exact hardware operations; there is no FMA contraction
+  or reciprocal approximation. The scalar fallback has the same formulas.
+- Tensor::all_finite exposes the existing native-dtype finite scan. VM builtin
+  result validation uses it instead of copying each float tensor into a Vec.
+  Dense scans allocate nothing; strided views keep the existing fallback.
+  Nonfinite checks and propagated-nonfinite behavior remain enabled.
+- GEMM tile subdivision targets one task per participating thread rather than
+  three, reducing repeated panel packing and partial tiles for small batches.
+  K-panel sizes, accumulation order, microkernels and epilogues are unchanged.
+- P10 now records Adam leaf kernel timings. No precision policy or test
+  tolerance was weakened. No source or schedule change to examples/ml.
+
+Profiler evidence
+Commands: potato profile tests/yukon_m6/mnist_epoch.ptl --tier jit --json
+(full absolute fixture path, cwd = scratch/mnist, environment below).
+profile-2-before-mnist.json: 4,380,176,393 allocation-request bytes;
+4,125,020,056 attributed to <module>. Matmul: 543.149 + 371.226 ms.
+Inspection found Adam host exports/re-imports and VM finite-check exports.
+profile-2-after-mnist.json: 915,770,377 allocation-request bytes (79.09% less);
+Adam: 331.053 ms; matmul: 485.511 + 279.660 ms (see JSON for exact values).
+Profiling covers loading and evaluation and adds instrumentation. These are
+diagnostic runs, not the uninstrumented benchmark timings below. Requested
+bytes are not live memory or total worker/cache traffic. Profiling overlapped
+build work, so kernel wall times are illustrative, not a kernel speed gate.
+
+Method
+- Before is the current M6 working tree at the start of this continuation,
+  not the P7 reconstruction called baseline in measurements.txt. Before/after
+  are independent executable snapshots; SHA-256 hashes are in the raw reports.
+- All builds: nice -n 10 cargo --release --offline -j 2. All tests use
+  --test-threads=2. CARGO_TARGET_DIR=/root/.cache/ptl-targets/m6b and TMPDIR
+  under its scratch directory. Builds finished before the final timing batch.
+- All benchmarks run through nice -n 10. PTL_THREADS=2, PTL_JIT_CACHE=0,
+  PTL_JIT_THREADS=0, OMP_NUM_THREADS=2, OPENBLAS_NUM_THREADS=2. PyTorch intra-op
+  threads=2, inter-op=1. No benchmark pool exceeds four threads.
+- Seven trials per engine. Rotate before/after/PyTorch order on each trial.
+  PyTorch workers use separate processes so idle workers cannot compete with
+  PTL. Reference imports/loading are outside the internal reference timer.
+- Existing /root/dimba-distill-private/.venv: PyTorch 2.8.0+cpu, NumPy 2.4.6.
+  No dependencies installed or downloaded. Rust 1.99.0 (b940084d7 2026-09-28).
+- MNIST uses the unchanged mnist_epoch.ptl: 60000/10000, normalized f32,
+  784 -> 128 ReLU -> 10, batch 64, Adam lr=0.001, seed 42, one epoch.
+  Timer includes shuffle, materializing batches, gradients and optimizer;
+  excludes loading, parameter initialization and evaluation. Exact PTL initial
+  parameters/data are exported to PyTorch. Shuffle streams differ as before.
+- ML internal timers are inserted after initial_loss and before test blocks.
+  They exclude frontend, input generation, initialization and the initial loss.
+  PTL includes original evaluation/assertions/output and bigram sampling.
+  PyTorch times training + evaluation; this is a slightly narrower scope.
+  Linear regression now uses PyTorch autograd/MSE/SGD for 100 steps, rather
+  than the historical NumPy closed-form gradient. K-means now uses PyTorch
+  Lloyd iterations (eight steps), rather than the historical NumPy reference.
+  MLP/CNN/bigram use references.py with the same existing schedules and inputs.
+- The separate whole-process batch runs unchanged examples/ml files directly
+  with before JIT, after JIT and after VM. All 105 processes pass, and stdout
+  agrees byte for byte. Do not compare process times to internal reference times.
+- Shared-VPS load changes during runs. Raw samples are retained; small-example
+  before/after changes are noisy and are not claimed as uniform speedups.
+
+MNIST epoch seconds, best / median:
+engine             best       median
+before             3.255975   4.267646
+after              1.357156   1.752199
+torch              2.235490   2.906642
+after / PyTorch: 0.6071x best; 0.6028x median. PASS.
+epoch speedup vs before: 2.399x best; 2.436x median.
+All 14 PTL runs: mean loss 0.296224, test accuracy 0.9512 (identical stdout
+except the timer). PyTorch: test accuracy 0.9531, different shuffle stream.
+Raw samples, parameter/data hashes: mnist-results-2.json.
+
+ML training/evaluation milliseconds, best / median:
+example            before PTL          after PTL           PyTorch CPU         ratio best / median
+linear_regression  3.498 / 4.652       3.743 / 4.440       33.407 / 42.962     0.1121 / 0.1033 PASS
+mlp                5.731 / 7.587       5.395 / 8.039       79.281 / 105.884    0.0680 / 0.0759 PASS
+cnn                7.404 / 9.399       6.821 / 8.149       68.401 / 84.430     0.0997 / 0.0965 PASS
+char_bigram        3.811 / 4.113       3.558 / 4.051       51.282 / 69.259     0.0694 / 0.0585 PASS
+kmeans             0.517 / 0.741       0.525 / 0.649       3.888 / 5.466       0.1351 / 0.1188 PASS
+All 70 PTL timed fixture runs pass and before/after stdout agrees exactly.
+Raw samples, quality metrics, fixture hashes: ml-training-results-2.json.
+
+Unchanged ML CLI whole-process milliseconds, best / median:
+example            before JIT          after JIT           after VM
+linear_regression  14.458 / 17.980     14.060 / 16.558     9.910 / 11.709
+mlp                18.238 / 22.553     18.821 / 22.002     13.182 / 15.445
+cnn                27.589 / 37.648     26.177 / 31.564     22.809 / 28.690
+char_bigram        13.654 / 15.871     13.007 / 13.448     10.566 / 14.386
+kmeans             9.965 / 12.417      8.986 / 11.660      6.643 / 7.862
+Raw times, stdout, binaries/source hashes and JIT statistics:
+ml-process-results-2.json.
+
+Correctness
+- Full ptl_tensor suite: 81 pass, including three new tests for exact Adam
+  vector/tail rounding, negative-stride gradients, retained snapshots, copy-free
+  dense updates and finite scans. Existing tolerances are unchanged.
+- Full ptl_rt suite: 65 pass. Full ptl_vm suite: 13 pass.
+- Main release integration targets yukon_m5, yukon_m6, yukon_m7, yukon_p10
+  and yukon_vm: 33 pass, including nine M6 tests and exact nonfinite diagnostics.
+- All ten embedded examples/ml tests pass, including f64 finite differences.
+- 202 distinct test cases pass in total. The optimizer/M5 tests are also rerun
+  with PTL_SIMD=baseline: ten pass (scalar finite-scan/optimizer fallback).
+- Logs: tests-2-{tensor,ptl_rt,ptl_vm,integration,portable}.log;
+  examples-2-tests.json. Build logs: build-2-{before,after}.log.
+
+Reproduction (after preparing original MNIST .npy files in scratch/mnist)
+Use the environment and nice/cargo limits above for every command:
+1. In an isolated source copy, reverse implementation-2.patch for the before
+   runtime. Build and copy release/potato to scratch/potato-before.
+2. Export identical parameters with mnist_measure.py or the export block
+   before the epoch loop; prepare_references.py exports the five ML datasets.
+3. Apply implementation-2.patch, build, copy release/potato to scratch/potato-after.
+4. With the existing Python environment, run measure_2.py --before <before>
+   --after <after> --scratch <scratch> --mnist --report <mnist-report>.
+5. Run the same command without --mnist for the five ML training cases.
+6. Run measure.py --before <before> --after <after> --report <process-report>
+   for original CLI/VM stdout and whole-process timings.
+
+Ownership/cleanup
+Implementation files: ptl_tensor/src/{training,tensor,numerics,gemm}.rs,
+ptl_vm/src/ops.rs, ptl_tensor/tests/m6b.rs; report/harness artifacts in this
+directory and the M6 note in docs/DESIGN-YUKON.md. implementation-2.patch
+retains only the runtime/test/harness edits for review and baseline reconstruction.
+P8 files in src/backends
+and bench/native were not edited. No commits or git writes.
+Cleanup completed: /root/.cache/ptl-targets/m6b, including all target artifacts,
+executable snapshots and scratch/data, was deleted. No scratch was created in
+/tmp. Preserved reports contain binary/input/source hashes and raw samples.

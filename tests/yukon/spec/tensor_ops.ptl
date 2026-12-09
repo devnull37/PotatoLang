@@ -1,0 +1,5 @@
+let a = tensor([1.0, 2.0, 3.0])
+let m = ones(2, 3)
+print(a + 1.0)
+print((m + a).shape, (m @ a).shape, sum(m, axis=0).shape, m.sum(axis=1, keepdims=True).shape)
+print(sum(a), mean(a), max(a))

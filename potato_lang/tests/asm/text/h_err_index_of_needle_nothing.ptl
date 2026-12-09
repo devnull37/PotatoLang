@@ -1,0 +1,1 @@
+say index_of("日本", nothing)

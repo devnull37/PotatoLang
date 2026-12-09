@@ -1,0 +1,2 @@
+# The text in the message is cut to 30 characters.
+say sort("a text that is definitely longer than thirty characters")

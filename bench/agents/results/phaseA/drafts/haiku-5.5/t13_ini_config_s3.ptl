@@ -1,0 +1,31 @@
+let n = int(input())
+var section = "global"
+var malformed = 0
+var settings = {}
+
+for i in range(n)
+    let line = input().strip()
+    let is_comment = len(line) > 0 and (line[0] == "#" or line[0] == ";")
+    let skip = line == "" or is_comment
+    let is_header = len(line) > 1 and line[0] == "[" and line[len(line) - 1] == "]"
+    let has_eq = "=" in line
+
+    if not skip and is_header
+        section = line[1:len(line) - 1].strip()
+    end
+
+    if not skip and not is_header and has_eq
+        let parts = line.split("=", 1)
+        settings[(section, parts[0].strip())] = parts[1].strip()
+    end
+
+    if not skip and not is_header and not has_eq
+        malformed = malformed + 1
+    end
+end
+
+for k in sorted(settings.keys())
+    print(k[0] + "." + k[1] + "=" + settings[k])
+end
+
+print("malformed " + str(malformed))

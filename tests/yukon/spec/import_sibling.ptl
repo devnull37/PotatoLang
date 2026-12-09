@@ -1,0 +1,2 @@
+import lib_shapes
+print(lib_shapes.square_area(3.0), lib_shapes.unit)

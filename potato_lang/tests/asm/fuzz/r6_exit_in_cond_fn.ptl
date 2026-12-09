@@ -1,0 +1,12 @@
+# exit inside a function that an if condition calls: the program ends with that code (-1 is 255).
+let code = -1
+fn stopper(p)
+    say "bye from stopper"
+    exit(code)
+end
+
+say "start"
+if stopper(1)
+    say "not reached"
+end
+say "not reached either"

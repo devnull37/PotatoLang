@@ -1,0 +1,70 @@
+# Yukon parser grammar table, WP A6. Precedence follows parser.rs; block/type forms
+# follow statements.rs. Whitespace agreement, reserved names, types and f-string
+# field validity are checked by potato check after constrained decoding.
+root ::= blank* (statement blank*)*
+statement ::= h (simple eol | function | record eol | if-block | while-block | for-block | test-block)
+blank ::= h comment? newline
+h ::= [ \t]*
+ws ::= ([ \t\r\n] | comment)*
+comment ::= "#" [^\r\n]*
+newline ::= "\r"? "\n"
+eol ::= h comment? newline
+header ::= h ":"? eol
+suite ::= blank* (statement blank*)*
+close ::= h "end" eol
+function ::= ("fn" | "def") h name ws "(" ws params? ")" h ("->" h annotation)? header suite close
+record ::= "type" h name ws "(" ws params? ")"
+params ::= param ("," ws param)* ("," ws)?
+param ::= ("var" h)? name ws (":" ws annotation)? ("=" ws expression)? ws
+if-block ::= "if" h expression header suite (h ("elif" | "else" h "if") h expression header suite)* (h "else" header suite)? close
+while-block ::= "while" h expression header suite close
+for-block ::= "for" h targets h "in" h expr-list header suite close
+test-block ::= "test" h string header suite close
+simple ::= ("let" | "var") h targets h (":" h annotation)? "=" h expr-list | "return" (h expr-list)? | "assert" h expr-list | "del" h expr-list | "import" h name (h "as" h name)? | "from" h name h "import" h name | "global" h targets | "raise" h expression | "break" | "continue" | "pass" | "draw" h "potato" | expr-list (h assign-op h expr-list)?
+assign-op ::= "=" | "+=" | "-=" | "*=" | "/=" | "//=" | "%=" | "**=" | "@=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+targets ::= target (h "," h target)* (h ",")?
+target ::= name | "(" ws targets ws ")" | "[" ws targets ws "]"
+annotation ::= type-atom (ws "|" ws type-atom)* ws
+type-atom ::= "None" | name (ws "[" ws type-args? "]")? | "fn" ws "(" ws type-args? ")" ws "->" ws annotation | "(" ws annotation ")"
+type-args ::= (annotation | shape) ("," ws (annotation | shape))* ("," ws)?
+shape ::= "(" ws dim (ws "," ws dim)* (ws ",")? ws ")"
+dim ::= name | number | "..."
+expr-list ::= expression (ws "," ws expression)* (ws ",")?
+expression ::= "lambda" ws lambda-params? ":" ws expression | conditional
+lambda-params ::= name (ws "," ws name)* ws
+conditional ::= disjunction (ws "if" ws disjunction ws "else" ws expression)?
+disjunction ::= conjunction (ws ("or" | "||") ws conjunction)*
+conjunction ::= inversion (ws ("and" | "&&") ws inversion)*
+inversion ::= ("not" | "!") ws inversion | comparison
+comparison ::= bit-or (ws compare-op ws bit-or)*
+compare-op ::= "==" | "!=" | "<=" | ">=" | "<" | ">" | "in" | "not" ws "in" | "is" (ws "not")? | "===" | "!=="
+bit-or ::= bit-xor (ws "|" ws bit-xor)*
+bit-xor ::= bit-and (ws "^" ws bit-and)*
+bit-and ::= shift (ws "&" ws shift)*
+shift ::= sum (ws ("<<" | ">>") ws sum)*
+sum ::= product (ws ("+" | "-") ws product)*
+product ::= unary (ws ("*" | "@" | "/" | "//" | "%") ws unary)*
+unary ::= ("+" | "-" | "~") ws unary | power
+power ::= primary (ws "**" ws unary)?
+primary ::= atom (ws trailer)*
+trailer ::= "(" ws arguments? ")" | "[" ws subscripts "]" | "." attr-name
+arguments ::= argument (ws "," ws argument)* (ws ",")? ws
+argument ::= (name | "end") ws "=" ws expression | "*" ws expression | expression comprehension?
+subscripts ::= subscript (ws "," ws subscript)* (ws ",")? ws
+subscript ::= expression? ws ":" ws expression? (ws ":" ws expression?)? | expression
+atom ::= number | strings | "True" | "False" | "None" | name | "..." | "(" ws (expr-list comprehension?)? ws ")" | "[" ws (expression comprehension | expr-list)? ws "]" | "{" ws (dict-entry comprehension | expression comprehension | dict-items | expr-list)? ws "}"
+dict-entry ::= expression ws ":" ws expression
+dict-item ::= dict-entry | "**" ws bit-or
+dict-items ::= dict-item (ws "," ws dict-item)* (ws ",")?
+comprehension ::= ws "for" ws targets ws "in" ws disjunction (ws "if" ws disjunction)* comprehension?
+name ::= [a-zA-Z_\u0080-\U0010ffff] [a-zA-Z_0-9\u0080-\U0010ffff]*
+number ::= "0" [xX] [0-9a-fA-F_]+ | "0" [bB] [01_]+ | "0" [oO] [0-7_]+ | [0-9] [0-9_]* ("." [0-9_]*)? exponent? | "." [0-9] [0-9_]* exponent?
+exponent ::= [eE] [+-]? [0-9] [0-9_]*
+strings ::= string (ws string)*
+attr-name ::= name | "fn" | "let" | "var" | "end" | "test" | "type"
+string ::= ([fFrRuU] | [rR] [fF] | [fF] [rR])? (triple-double | triple-single | double-string | single-string)
+double-string ::= "\"" ([^"\\\r\n] | escape)* "\""
+single-string ::= "'" ([^'\\\r\n] | escape)* "'"
+triple-double ::= "\"\"\"" ([^"\\] | escape | "\"" [^"\\] | "\"\"" [^"\\])* "\"\"\""
+triple-single ::= "'''" ([^'\\] | escape | "'" [^'\\] | "''" [^'\\])* "'''"
+escape ::= "\\" [\u0000-\U0010ffff]

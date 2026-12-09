@@ -1,0 +1,8 @@
+'123' True False True False False
+'12.5' False False False False False
+'-4' False False False False False
+'abc' False True True False False
+'Ab1' False False True False False
+'' False False False False False
+'   ' False False False True False
+'ABC' False True True False True

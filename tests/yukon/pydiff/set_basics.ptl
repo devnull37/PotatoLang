@@ -1,0 +1,8 @@
+var s = {3, 1, 2}
+s.add(5)
+s.add(1)
+s.discard(2)
+s.discard(42)
+s.remove(3)
+print(sorted(s), len(s), 5 in s, 2 in s)
+print(sorted(set("hello")), len(set([1, 1, 2])), sorted({x % 3 for x in range(10)}))

@@ -1,0 +1,10 @@
+src/main.ptl:4:9-14 E107 `total` is a let, it cannot change; fix(machine) 2:5-8 => var
+src/main.ptl:1:1-6 E109 `count` is assigned but never made; fix(machine) 1:1-1 => "var "
+src/main.ptl:1:1-14 E103 `fn area` has no `end`; fix(machine) 3:1-1 => "end\n"
+src/main.ptl:2:7-11 E123 unknown name `totl`; fix(machine) 2:7-11 => total
+src/main.ptl:3:1-3 E122 block body must be indented 4 spaces, found 2; fix(machine) 3:1-3 => "    "
+src/main.ptl:3:12-13 T301 `n` may be None here; fix(machine): fail when `n` is None
+src/main.ptl:2:15-16 R205 index 5 is out of range for a list of length 3
+src/main.ptl:2:12-28 R209 assert failed: sum([1, 2]) == 4; left: 3; right: 4
+src/main.ptl:2:12-17 X402 cannot broadcast (N) with (N, 1); fix(maybe) 2:16-17 => m[:, 0]
+src/main.ptl:1:1-4 W511 `def` is written `fn`; fix(machine) 1:1-4 => fn, 1:14-15 => ""

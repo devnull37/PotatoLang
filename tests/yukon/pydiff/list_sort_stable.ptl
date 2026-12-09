@@ -1,0 +1,4 @@
+let people = [("ann", 30), ("bob", 25), ("cid", 30), ("dee", 25), ("eve", 35)]
+print(sorted(people, key=lambda p: p[1]))
+print(sorted(people, key=lambda p: p[1], reverse=True))
+print(sorted(people, key=lambda p: -p[1]))

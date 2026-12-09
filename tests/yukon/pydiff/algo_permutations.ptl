@@ -1,0 +1,16 @@
+fn perms(xs: list[int]) -> list[list[int]]
+    if len(xs) <= 1
+        return [xs]
+    end
+    var out = []
+    for i in range(len(xs))
+        let rest = xs[:i] + xs[i + 1:]
+        for p in perms(rest)
+            out.append([xs[i]] + p)
+        end
+    end
+    return out
+end
+let ps = perms([1, 2, 3])
+print(len(ps), ps)
+print(len(perms([1, 2, 3, 4, 5])))

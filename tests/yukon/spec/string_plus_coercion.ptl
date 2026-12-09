@@ -1,0 +1,2 @@
+let n = 3
+print("n=" + n, 2.5 + "kg", "flag " + True)

@@ -1,0 +1,239 @@
+//! VM and P5 JIT CLI adapters: `potato run FILE --tier vm|jit`.
+use super::yukon;
+use crate::error::{
+    envelope::{Run, Usage},
+    render::Format,
+};
+use ptl_rt::builtins::Runtime;
+use ptl_rt::{
+    builtins::host::{Host, MemoryHost, SystemHost},
+    RtResult,
+};
+use std::{io::Write, time::Instant};
+
+struct CliHost {
+    system: SystemHost,
+    input: Option<MemoryHost>,
+    output: Option<String>,
+    no_sleep: bool,
+}
+impl Host for CliHost {
+    fn write(&mut self, s: &str) -> RtResult<()> {
+        if let Some(out) = &mut self.output {
+            out.push_str(s);
+            Ok(())
+        } else {
+            self.system.write(s)
+        }
+    }
+    fn read_line(&mut self) -> RtResult<Option<String>> {
+        match &mut self.input {
+            Some(h) => h.read_line(),
+            None => self.system.read_line(),
+        }
+    }
+    fn read_all(&mut self) -> RtResult<String> {
+        match &mut self.input {
+            Some(h) => h.read_all(),
+            None => self.system.read_all(),
+        }
+    }
+    fn time(&mut self) -> RtResult<f64> {
+        self.system.time()
+    }
+    fn perf_counter(&mut self) -> RtResult<f64> {
+        self.system.perf_counter()
+    }
+    fn sleep(&mut self, seconds: f64) -> RtResult<()> {
+        if self.no_sleep {
+            std::time::Duration::try_from_secs_f64(seconds).map_err(|_| {
+                ptl_rt::Fault::out_of_range("sleep length must be finite and nonnegative")
+            })?;
+            Ok(())
+        } else {
+            self.system.sleep(seconds)
+        }
+    }
+}
+
+/// Return `None` for commands owned by another work package or legacy execution paths.
+pub fn dispatch(args: &[String]) -> Option<i32> {
+    if args.first().map(String::as_str) != Some("run") {
+        return None;
+    }
+    let tier = args
+        .windows(2)
+        .find(|w| w[0] == "--tier")
+        .map(|w| w[1].as_str())
+        .or_else(|| args.iter().find_map(|s| s.strip_prefix("--tier=")));
+    if !matches!(tier, Some("vm" | "jit")) {
+        return None;
+    }
+    let tier = tier.unwrap();
+    if tier == "jit" && !cfg!(feature = "jit") {
+        let u = Usage::new("this build has no JIT support", "rebuild with the default jit feature, or use --tier vm");
+        if args.iter().any(|a| a == "--json") { println!("{}", u.to_json()); } else { eprintln!("{}", u.to_text()); }
+        return Some(2);
+    }
+    let json = args.iter().any(|a| a == "--json");
+    let usage = |msg: &str| {
+        let u = Usage::new(
+            msg,
+            "potato run FILE --tier vm|jit [--json] [--seed N] [--input TEXT]",
+        );
+        if json {
+            println!("{}", u.to_json());
+        } else {
+            eprintln!("{}", u.to_text());
+        }
+        2
+    };
+    let mut file = None;
+    let mut input = None;
+    let mut seed_value = 0u64;
+    let mut format = Format::Concise;
+    let mut pretty = false;
+    let mut no_sleep = std::env::var("POTATO_NO_SLEEP").is_ok_and(|v| v == "1");
+    let mut show_time = false;
+    let mut allow_nonfinite = false;
+    let mut program_args: Vec<String> = Vec::new();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            // B1: `potato run f.ptl -- a b` makes `sys.argv == ["f.ptl", "a", "b"]`.
+            "--" => {
+                program_args = args[i + 1..].to_vec();
+                break;
+            }
+            "--tier" => {
+                i += 1;
+            }
+            "--tier=vm" | "--tier=jit" | "--json" | "--no-color" => {}
+            "--seed" => {
+                i += 1;
+                let Some(seed) = args.get(i).and_then(|s| s.parse().ok()) else {
+                    return Some(usage("--seed needs an unsigned integer"));
+                };
+                seed_value = seed;
+            }
+            "--input" => {
+                i += 1;
+                let Some(text) = args.get(i) else {
+                    return Some(usage("--input needs text"));
+                };
+                input = Some(text.clone());
+            }
+            "--format" => {
+                i += 1;
+                let Some(f) = args.get(i).and_then(|s| Format::parse(s)) else {
+                    return Some(usage("--format needs concise or detailed"));
+                };
+                format = f;
+            }
+            "--pretty" => pretty = true,
+            "--no-sleep" => no_sleep = true,
+            "--time" => show_time = true,
+            "--allow-nonfinite" => allow_nonfinite = true,
+            flag if flag.starts_with('-') => {
+                return Some(usage(&format!("unknown VM option {flag}")))
+            }
+            path => {
+                if file.replace(path.to_string()).is_some() {
+                    return Some(usage("run needs exactly one file"));
+                }
+            }
+        }
+        i += 1;
+    }
+    let Some(file) = file else {
+        return Some(usage("run needs a file"));
+    };
+    let source = match std::fs::read_to_string(&file) {
+        Ok(s) => s,
+        Err(e) => {
+            let diag = crate::error::Diag::new("R218", e.to_string())
+                .at(crate::error::Span::point(&file, 1, 1));
+            if json {
+                println!(
+                    "{}",
+                    Run {
+                        exit: 1,
+                        stdout: String::new(),
+                        stdout_truncated: false,
+                        ms: 0,
+                        tier: tier.into(),
+                        error: Some(diag)
+                    }
+                    .to_json(format, &crate::error::SourceMap::new())
+                );
+            } else {
+                eprintln!("{}", diag.one_line());
+            }
+            return Some(1);
+        }
+    };
+    let start = Instant::now();
+    ptl_rt::builtins::set_program_args(std::iter::once(file.clone()).chain(program_args).collect());
+    let checked = crate::yukon::check_typed_program(&source, &file);
+    let mut runtime = Runtime::new(
+        CliHost {
+            system: SystemHost::default(),
+            input: input.as_deref().map(MemoryHost::new),
+            output: json.then(String::new),
+            no_sleep,
+        },
+        seed_value,
+    );
+    let result = if tier == "jit" {
+        #[cfg(feature = "jit")]
+        { checked.diags.iter().find(|d| d.is_error()).cloned().map_or_else(|| crate::jit::tier::run(&checked.hir, &source, &file, &mut runtime, allow_nonfinite), Err) }
+        #[cfg(not(feature = "jit"))]
+        { unreachable!() }
+    } else { checked
+        .diags
+        .iter()
+        .find(|d| d.is_error())
+        .cloned()
+        .map_or_else(|| yukon::compile_hir(&checked.hir, &source, &file), Err)
+        .and_then(|program| {
+            let mut vm = ptl_vm::Vm::new(&program);
+            vm.max_depth = 1000;
+            vm.allow_nonfinite = allow_nonfinite;
+            vm.run(&mut runtime)
+                .map_err(|error| yukon::diagnostic(error, &source))
+        }) };
+    let elapsed = start.elapsed().as_millis() as u64;
+    let (exit, error) = match result {
+        Ok(exit) => (exit, None),
+        Err(error) => (1, Some(error)),
+    };
+    let mut sources = crate::error::SourceMap::new();
+    sources.add(&file, &source);
+    if json {
+        println!(
+            "{}",
+            Run {
+                exit,
+                stdout: runtime.host.output.take().unwrap_or_default(),
+                stdout_truncated: false,
+                ms: elapsed,
+                tier: tier.into(),
+                error
+            }
+            .to_json(format, &sources)
+        );
+    } else {
+        if let Some(error) = error {
+            if pretty {
+                eprint!("{}", error.render_pretty(&sources, false));
+            } else {
+                eprintln!("{}", error.one_line());
+            }
+        }
+        if show_time {
+            eprintln!("{elapsed} ms ({tier})");
+        }
+        let _ = std::io::stdout().flush();
+    }
+    Some(exit)
+}

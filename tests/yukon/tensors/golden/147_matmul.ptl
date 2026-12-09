@@ -1,0 +1,4 @@
+let result = tensor([[1, 2], [3, 4]], dtype=f64) @ tensor([[2, 1], [0, 2]], dtype=f64)
+print(result.shape)
+print(result.dtype)
+print(result.tolist())

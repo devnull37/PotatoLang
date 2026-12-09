@@ -1,0 +1,8 @@
+# exit leaves a counted loop at once; the code is i * 10 = 40.
+for i in 1..11
+    say "i =", i
+    if i == 4
+        exit(i * 10)
+    end
+end
+say "not reached"

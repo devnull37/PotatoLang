@@ -1,0 +1,49 @@
+# Fibonacci potatoes: the same numbers two ways, by recursion and by a loop
+# Each new potato patch is as big as the two patches before it put together.
+
+# Way 1: recursion. Short and pretty, but it does the same work again and again.
+fn fib(n)
+    if n < 2
+        ret n
+    end
+    ret fib(n - 1) + fib(n - 2)
+end
+
+# Way 2: a loop. It walks forward and keeps only the last two numbers.
+fn fib_fast(n)
+    var a = 0
+    var b = 1
+    repeat n
+        let next = a + b
+        a = b
+        b = next
+    end
+    ret a
+end
+
+say "Patch sizes, the recursive way:"
+var patches = []
+for i in 0..16
+    patches += fib(i)
+end
+say patches
+
+say "Do both ways agree?"
+var all_good = true
+for i in 0..21
+    if fib(i) != fib_fast(i)
+        say "Uh oh, they disagree at {i}!"
+        all_good = false
+    end
+end
+if all_good
+    say "Yes! fib and fib_fast agree from 0 to 20. {spud()}"
+end
+
+# The loop version is fast enough for big numbers too.
+say "Patch number 50 holds {fib_fast(50)} potatoes."
+say "Patch number 90 holds {fib_fast(90)} potatoes. That is a lot of chips."
+
+# Neighbouring Fibonacci numbers divide to the golden ratio.
+let ratio = float(fib_fast(30)) / fib_fast(29)
+say "fib(30) / fib(29) = {ratio}  (the golden ratio is about 1.618)"

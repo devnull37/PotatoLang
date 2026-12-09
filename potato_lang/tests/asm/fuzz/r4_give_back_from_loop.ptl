@@ -1,0 +1,18 @@
+# give back leaves the function from inside a count and a repeat. stop and skip act on the
+# innermost loop only.
+fn find(target)
+    for i in 1..6
+        repeat 3
+            if i * 3 == target
+                ret i
+            end
+        end
+        if i == 2
+            continue
+        end
+        say i
+    end
+    ret nothing
+end
+say find(9)
+say find(100)

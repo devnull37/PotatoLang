@@ -1,0 +1,45 @@
+   Compiling foldhash v0.2.0
+   Compiling libm v0.2.16
+   Compiling hashbrown v0.17.1
+   Compiling cranelift-srcgen v0.136.2
+   Compiling cranelift-assembler-x64-meta v0.136.2
+   Compiling wasmtime-internal-core v49.0.2
+   Compiling cranelift-isle v0.136.2
+   Compiling heck v0.5.0
+   Compiling cranelift-codegen-shared v0.136.2
+   Compiling cranelift-codegen-meta v0.136.2
+   Compiling cranelift-bitset v0.136.2
+   Compiling cranelift-assembler-x64 v0.136.2
+   Compiling allocator-api2 v0.2.21
+   Compiling target-lexicon v0.13.5
+   Compiling equivalent v1.0.2
+   Compiling indexmap v2.14.2
+   Compiling bumpalo v3.20.3
+   Compiling cranelift-entity v0.136.2
+   Compiling cranelift-codegen v0.136.2
+   Compiling smallvec v1.16.2
+   Compiling libc v0.2.190
+   Compiling rustc-hash v2.1.3
+   Compiling log v0.4.34
+   Compiling hashbrown v0.16.1
+   Compiling fnv v1.0.7
+   Compiling arbitrary v1.5.0
+   Compiling gimli v0.33.0
+   Compiling cranelift-control v0.136.2
+   Compiling regalloc2 v0.15.2
+   Compiling cranelift-bforest v0.136.2
+   Compiling anyhow v1.0.104
+   Compiling bitflags v1.3.2
+   Compiling region v3.0.2
+   Compiling wasmtime-internal-jit-icache-coherence v49.0.2
+   Compiling memmap2 v0.9.11
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+   Compiling cranelift-native v0.136.2
+   Compiling cranelift-module v0.136.2
+   Compiling cranelift-jit v0.136.2
+   Compiling ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+   Compiling cranelift-frontend v0.136.2
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+   Compiling ptl_vm v0.1.0 (/root/PotatoLang/ptl_vm)
+    Finished `release` profile [optimized + debuginfo] target(s) in 6m 55s

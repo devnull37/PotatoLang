@@ -1,0 +1,18 @@
+{
+  "baseline": "P6 plain-code JIT; P7 and M6 hooks removed in isolated source copy",
+  "provided_by": "P7 implementation coordinator",
+  "source": "/root/.cache/ptl-targets/p7/scratch/baseline-src",
+  "binary_sha256": "d1389349931a0f486470bac7e33fca90b5fda455aae793ddda92460e2cf9fc84",
+  "platform": "Linux-6.12.107+deb13-amd64-x86_64-with-glibc2.41",
+  "benchmark_threads": 2,
+  "cpu_affinity": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ]
+}

@@ -1,0 +1,10 @@
+prog-1184.ptl: identical stdout, process/JSON exit, full diagnostic JSON
+prog-1476.ptl: identical stdout, process/JSON exit, full diagnostic JSON
+prog-1534.ptl: identical stdout, process/JSON exit, full diagnostic JSON
+prog-1632.ptl: identical stdout, process/JSON exit, full diagnostic JSON
+prog-1947.ptl: identical stdout, process/JSON exit, full diagnostic JSON
+prog-225.ptl: identical stdout, process/JSON exit, full diagnostic JSON
+prog-505.ptl: identical stdout, process/JSON exit, full diagnostic JSON
+prog-645.ptl: identical stdout, process/JSON exit, full diagnostic JSON
+prog-890.ptl: identical stdout, process/JSON exit, full diagnostic JSON
+9/9 retained regressions match interp/VM/JIT

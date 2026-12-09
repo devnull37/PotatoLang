@@ -1,0 +1,6 @@
+test "copy"
+    var a = [1]
+    var b = a
+    b.append(2)
+    assert a == [1]
+end

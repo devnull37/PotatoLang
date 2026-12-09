@@ -1,0 +1,162 @@
+[
+  {
+    "example": "linear_regression",
+    "events": [
+      {
+        "schema": "ptl.test/2",
+        "type": "start",
+        "files": 1,
+        "tests": 2
+      },
+      {
+        "type": "pass",
+        "test": "linear regression learns slope and intercept",
+        "file": "examples/ml/linear_regression.ptl",
+        "ms": 5
+      },
+      {
+        "type": "pass",
+        "test": "linear regression gradient",
+        "file": "examples/ml/linear_regression.ptl",
+        "ms": 7
+      },
+      {
+        "type": "summary",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "ms": 21,
+        "rerun": null
+      }
+    ]
+  },
+  {
+    "example": "mlp",
+    "events": [
+      {
+        "schema": "ptl.test/2",
+        "type": "start",
+        "files": 1,
+        "tests": 2
+      },
+      {
+        "type": "pass",
+        "test": "MLP learns nonlinear XOR and keeps parameter shapes",
+        "file": "examples/ml/mlp.ptl",
+        "ms": 8
+      },
+      {
+        "type": "pass",
+        "test": "MLP f64 finite differences",
+        "file": "examples/ml/mlp.ptl",
+        "ms": 11
+      },
+      {
+        "type": "summary",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "ms": 43,
+        "rerun": null
+      }
+    ]
+  },
+  {
+    "example": "cnn",
+    "events": [
+      {
+        "schema": "ptl.test/2",
+        "type": "start",
+        "files": 1,
+        "tests": 2
+      },
+      {
+        "type": "pass",
+        "test": "CNN trains through convolution and pooling",
+        "file": "examples/ml/cnn.ptl",
+        "ms": 19
+      },
+      {
+        "type": "pass",
+        "test": "convolution and pooling gradient",
+        "file": "examples/ml/cnn.ptl",
+        "ms": 16
+      },
+      {
+        "type": "summary",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "ms": 60,
+        "rerun": null
+      }
+    ]
+  },
+  {
+    "example": "char_bigram",
+    "events": [
+      {
+        "schema": "ptl.test/2",
+        "type": "start",
+        "files": 1,
+        "tests": 2
+      },
+      {
+        "type": "pass",
+        "test": "bigram learns held-out character transitions",
+        "file": "examples/ml/char_bigram.ptl",
+        "ms": 6
+      },
+      {
+        "type": "pass",
+        "test": "repeated character embedding gradient",
+        "file": "examples/ml/char_bigram.ptl",
+        "ms": 8
+      },
+      {
+        "type": "summary",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "ms": 25,
+        "rerun": null
+      }
+    ]
+  },
+  {
+    "example": "kmeans",
+    "events": [
+      {
+        "schema": "ptl.test/2",
+        "type": "start",
+        "files": 1,
+        "tests": 2
+      },
+      {
+        "type": "pass",
+        "test": "k-means recovers separated clusters",
+        "file": "examples/ml/kmeans.ptl",
+        "ms": 3
+      },
+      {
+        "type": "pass",
+        "test": "empty clusters retain their previous center",
+        "file": "examples/ml/kmeans.ptl",
+        "ms": 2
+      },
+      {
+        "type": "summary",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "ms": 15,
+        "rerun": null
+      }
+    ]
+  }
+]

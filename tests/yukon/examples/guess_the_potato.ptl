@@ -1,0 +1,49 @@
+# Guess the potato: find Spud's secret number from 1 to 100 with hot and cold hints
+fn ask_number(prompt: str) -> int
+    while True
+        let v = parse_int(input(prompt).strip())
+        if v is not None
+            return v
+        end
+    end
+end
+
+print(f"Spud has buried a potato in row 1 to 100 of the field. {spud()}")
+print("Can you guess which row? You have 7 tries.")
+let secret = random.randint(1, 100)
+var tries = 0
+var found = False
+
+while tries < 7 and not found
+    let guess = ask_number("Your guess: ")
+    tries += 1
+    let gap = abs(guess - secret)
+    if guess == secret
+        found = True
+    elif guess < 1 or guess > 100
+        print("That row is not even on the farm!")
+    else
+        var way = "higher"
+        if guess > secret
+            way = "lower"
+        end
+        if gap <= 3
+            print(f"Steaming hot! Spud can smell the butter. Go {way}.")
+        elif gap <= 10
+            print(f"Warm, like a baked potato. Go {way}.")
+        else
+            print(f"Cold as a frozen chip. Go {way}.")
+        end
+    end
+end
+
+if found
+    if tries == 1
+        print("first try?! are you a potato whisperer?".upper())
+    else
+        print(f"You found it in row {secret} after {tries} tries! {spud()}")
+    end
+    print(f"Your prize is a fresh {potato()} potato.")
+else
+    print(f"Out of tries! The potato was in row {secret}.")
+end

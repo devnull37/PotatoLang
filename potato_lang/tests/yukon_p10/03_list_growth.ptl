@@ -1,0 +1,8 @@
+fn grow(n: int)
+    var xs = []
+    for i in range(n)
+        xs = xs + [i]
+    end
+    return len(xs)
+end
+print(grow(9000))

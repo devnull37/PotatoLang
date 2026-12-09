@@ -1,0 +1,1834 @@
+
+running 1 test
+=== cow (clif before opt)
+function u0:0(i64, i64, i64) -> i64, i64, i8 system_v {
+    gv0 = symbol userextname0
+    gv1 = symbol userextname1
+    gv2 = symbol userextname2
+    gv3 = symbol userextname3
+    gv4 = symbol userextname0
+    gv5 = symbol userextname0
+    gv6 = symbol userextname0
+    gv7 = symbol userextname0
+    gv8 = symbol userextname4
+    sig0 = (i64) system_v
+    sig1 = (i64, i64) -> i64 system_v
+    sig2 = (i64, i64, i64) system_v
+    sig3 = (i64, i32, i32, i32) system_v
+
+block0(v0: i64, v1: i64, v2: i64):
+    v11 -> v2
+    v115 -> v2
+    v116 -> v2
+    v117 -> v2
+    v118 -> v2
+    v119 -> v2
+    v120 -> v2
+    v3 = iconst.i64 0
+    v15 -> v3
+    v4 = get_stack_pointer.i64 
+    v5 = load.i64 notrap aligned v0
+    v6 = icmp ult v4, v5
+    brif v6, block1, block2
+
+block1 cold:
+    v7 = iconst.i32 6
+    v8 = iconst.i32 0
+    jump block3(v7, v8)  ; v7 = 6, v8 = 0
+
+block2:
+    brif.i64 v11, block4, block5
+
+block4:
+    v12 = load.i64 notrap aligned v11
+    v13 = iconst.i64 1
+    v14 = iadd v12, v13  ; v13 = 1
+    store notrap aligned v14, v11
+    jump block5
+
+block5:
+    brif.i64 v15, block6, block7(v11)  ; v15 = 0
+
+block6:
+    v16 = load.i64 notrap aligned v15  ; v15 = 0
+    v17 = iconst.i64 -1
+    v18 = iadd v16, v17  ; v17 = -1
+    store notrap aligned v18, v15  ; v15 = 0
+    v19 = iconst.i64 0
+    v20 = icmp eq v18, v19  ; v19 = 0
+    brif v20, block8, block9
+
+block8 cold:
+    v21 = symbol_value.i64 gv0
+    call_indirect sig0, v21(v15)  ; v15 = 0
+    jump block9
+
+block9:
+    jump block7(v115)
+
+block7(v24: i64):
+    v22 = iconst.i64 99
+    v23 = iconst.i64 0
+    v25 = load.i64 notrap aligned v24
+    v26 = iconst.i64 1
+    v27 = icmp eq v25, v26  ; v26 = 1
+    brif v27, block11(v24), block10
+
+block10 cold:
+    v29 = symbol_value.i64 gv1
+    v30 = call_indirect sig1, v29(v0, v24)
+    v31 = load.i8 notrap aligned v0+8
+    brif v31, block12, block13
+
+block12 cold:
+    v32 = iconst.i32 7
+    v33 = iconst.i32 0
+    jump block3(v32, v33)  ; v32 = 7, v33 = 0
+
+block13:
+    jump block11(v30)
+
+block11(v28: i64):
+    v49 -> v28
+    v34 = load.i64 notrap aligned v28+8
+    v35 = iconst.i64 0
+    v36 = icmp.i64 slt v23, v35  ; v23 = 0, v35 = 0
+    v37 = iadd.i64 v23, v34  ; v23 = 0
+    v38 = select v36, v37, v23  ; v23 = 0
+    v39 = icmp ult v38, v34
+    brif v39, block15, block14
+
+block14 cold:
+    v40 = symbol_value.i64 gv2
+    call_indirect sig2, v40(v0, v23, v34)  ; v23 = 0
+    v41 = iconst.i32 7
+    v42 = iconst.i32 0
+    jump block3(v41, v42)  ; v41 = 7, v42 = 0
+
+block15:
+    v43 = iconst.i64 8
+    v44 = imul.i64 v38, v43  ; v43 = 8
+    v45 = iadd.i64 v28, v44
+    v46 = iconst.i64 32
+    v47 = iadd v45, v46  ; v46 = 32
+    store.i64 notrap aligned v22, v47  ; v22 = 99
+    v48 = iconst.i64 7
+    v50 = load.i64 notrap aligned v49
+    v51 = load.i64 notrap aligned v49+8
+    v52 = load.i64 notrap aligned v49+16
+    v53 = iconst.i64 1
+    v54 = icmp eq v50, v53  ; v53 = 1
+    v55 = icmp slt v51, v52
+    v56 = band v54, v55
+    brif v56, block17(v49, v2), block16
+
+block16 cold:
+    v58 = symbol_value.i64 gv3
+    v59 = call_indirect sig1, v58(v0, v49)
+    v60 = load.i8 notrap aligned v0+8
+    brif v60, block18, block19
+
+block18 cold:
+    v61 = iconst.i32 7
+    v62 = iconst.i32 0
+    jump block3(v61, v62)  ; v61 = 7, v62 = 0
+
+block19:
+    jump block17(v59, v120)
+
+block17(v57: i64, v70: i64):
+    v74 -> v57
+    v122 -> v57
+    v123 -> v57
+    v78 -> v70
+    v121 -> v70
+    v63 = iconst.i64 8
+    v64 = imul.i64 v51, v63  ; v63 = 8
+    v65 = iadd v57, v64
+    v66 = iconst.i64 32
+    v67 = iadd v65, v66  ; v66 = 32
+    store.i64 notrap aligned v48, v67  ; v48 = 7
+    v68 = iconst.i64 1
+    v69 = iadd.i64 v51, v68  ; v68 = 1
+    store notrap aligned v69, v57+8
+    brif v70, block20, block21
+
+block20:
+    v71 = load.i64 notrap aligned v70
+    v72 = iconst.i64 1
+    v73 = iadd v71, v72  ; v72 = 1
+    store notrap aligned v73, v70
+    jump block21
+
+block21:
+    brif.i64 v74, block22, block23
+
+block22:
+    v75 = load.i64 notrap aligned v74
+    v76 = iconst.i64 1
+    v77 = iadd v75, v76  ; v76 = 1
+    store notrap aligned v77, v74
+    jump block23
+
+block23:
+    brif.i64 v78, block24, block25(v57)
+
+block24:
+    v79 = load.i64 notrap aligned v78
+    v80 = iconst.i64 -1
+    v81 = iadd v79, v80  ; v80 = -1
+    store notrap aligned v81, v78
+    v82 = iconst.i64 0
+    v83 = icmp eq v81, v82  ; v82 = 0
+    brif v83, block26, block27
+
+block26 cold:
+    v84 = symbol_value.i64 gv4
+    call_indirect sig0, v84(v78)
+    jump block27
+
+block27:
+    jump block25(v123)
+
+block25(v85: i64):
+    brif v85, block28, block29
+
+block28:
+    v86 = load.i64 notrap aligned v85
+    v87 = iconst.i64 -1
+    v88 = iadd v86, v87  ; v87 = -1
+    store notrap aligned v88, v85
+    v89 = iconst.i64 0
+    v90 = icmp eq v88, v89  ; v89 = 0
+    brif v90, block30, block31
+
+block30 cold:
+    v91 = symbol_value.i64 gv5
+    call_indirect sig0, v91(v85)
+    jump block31
+
+block31:
+    jump block29
+
+block29:
+    v92 = iconst.i8 0
+    return v70, v74, v92  ; v92 = 0
+
+block32:
+    v126 = iconst.i64 0
+    v125 -> v126
+    v127 -> v126
+    v124 = iconst.i64 0
+    v93 -> v124
+    brif v93, block33, block34(v126)  ; v93 = 0, v126 = 0
+
+block33:
+    v94 = load.i64 notrap aligned v93  ; v93 = 0
+    v95 = iconst.i64 -1
+    v96 = iadd v94, v95  ; v95 = -1
+    store notrap aligned v96, v93  ; v93 = 0
+    v97 = iconst.i64 0
+    v98 = icmp eq v96, v97  ; v97 = 0
+    brif v98, block35, block36
+
+block35 cold:
+    v99 = symbol_value.i64 gv6
+    call_indirect sig0, v99(v93)  ; v93 = 0
+    jump block36
+
+block36:
+    jump block34(v127)  ; v127 = 0
+
+block34(v100: i64):
+    brif v100, block37, block38
+
+block37:
+    v101 = load.i64 notrap aligned v100
+    v102 = iconst.i64 -1
+    v103 = iadd v101, v102  ; v102 = -1
+    store notrap aligned v103, v100
+    v104 = iconst.i64 0
+    v105 = icmp eq v103, v104  ; v104 = 0
+    brif v105, block39, block40
+
+block39 cold:
+    v106 = symbol_value.i64 gv7
+    call_indirect sig0, v106(v100)
+    jump block40
+
+block40:
+    jump block38
+
+block38:
+    v107 = iconst.i8 0
+    v108 = iconst.i64 0
+    v109 = iconst.i64 0
+    return v108, v109, v107  ; v108 = 0, v109 = 0, v107 = 0
+
+block3(v9: i32, v10: i32) cold:
+    v110 = iconst.i32 0
+    v111 = symbol_value.i64 gv8
+    call_indirect sig3, v111(v0, v9, v10, v110)  ; v110 = 0
+    v112 = iconst.i8 1
+    v113 = iconst.i64 0
+    v114 = iconst.i64 0
+    return v113, v114, v112  ; v113 = 0, v114 = 0, v112 = 1
+}
+
+=== cow (machine code)
+  pushq %rbp
+  unwind PushFrameRegs { offset_upward_to_caller_sp: 16 }
+  movq %rsp, %rbp
+  unwind DefineNewFrame { offset_upward_to_caller_sp: 16, offset_downward_to_clobbers: 48 }
+  subq $0x30, %rsp
+  movq %rbx, (%rsp)
+  unwind SaveReg { clobber_offset: 0, reg: p3i }
+  movq %r12, 8(%rsp)
+  unwind SaveReg { clobber_offset: 8, reg: p12i }
+  movq %r13, 0x10(%rsp)
+  unwind SaveReg { clobber_offset: 16, reg: p13i }
+  movq %r14, 0x18(%rsp)
+  unwind SaveReg { clobber_offset: 24, reg: p14i }
+  movq %r15, 0x20(%rsp)
+  unwind SaveReg { clobber_offset: 32, reg: p15i }
+block0:
+  movq %rdi, %r14
+  movq %rcx, %r15
+  movq (%rsi), %rax
+  movq %rsi, %rdi
+  movq    %rsp, %rcx
+  cmpq %rax, %rcx
+  jb      label36; j label1
+block1:
+  movq %r15, %rcx
+  movq %r15, %rsi
+  testq %rsi, %rcx
+  jnz     label3; j label2
+block2:
+  jmp     label4
+block3:
+  movq %r15, %rcx
+  addq $0x1, (%rcx)
+  jmp     label4
+block4:
+  jmp     label5
+block5:
+  movq %r15, %rcx
+  movq (%rcx), %rax
+  cmpq $0x1, %rax
+  jz      label6; j label7
+block6:
+  movq %r15, %rsi
+  movq %rdi, %r12
+  jmp     label10
+block8:
+  movq %rax, %rsi
+  jmp     label10
+block10:
+  movq 8(%rsi), %rdx
+  testq %rdx, %rdx
+  jnz     label12; j label11
+block12:
+  movq $0x63, 0x20(%rsi)
+  movq (%rsi), %r9
+  movq 8(%rsi), %r13
+  cmpq $0x1, %r9
+  sete %r10b
+  cmpq 0x10(%rsi), %r13
+  setl %r11b
+  testb %r10b, %r11b
+  jnz     label13; j label14
+block13:
+  movq %rsi, %rbx
+  jmp     label17
+block15:
+  movq %rax, %rbx
+  jmp     label17
+block17:
+  movq $0x7, 0x20(%rbx, %r13, 8)
+  leaq 1(%r13), %rax
+  movq %rax, 8(%rbx)
+  movq %r15, %r12
+  testq %r12, %r12
+  jnz     label19; j label18
+block18:
+  jmp     label20
+block19:
+  addq $0x1, (%r12)
+  jmp     label20
+block20:
+  testq %rbx, %rbx
+  jnz     label22; j label21
+block21:
+  jmp     label23
+block22:
+  addq $0x1, (%rbx)
+  jmp     label23
+block23:
+  testq %r12, %r12
+  jnz     label25; j label24
+block24:
+  movq %rbx, %rdi
+  movq %r12, %r15
+  jmp     label29
+block25:
+  movq (%r12), %rax
+  leaq -1(%rax), %rcx
+  movq %rcx, (%r12)
+  cmpq $0x1, %rax
+  jz      label27; j label26
+block26:
+  movq %r12, %r15
+  jmp     label28
+block28:
+  movq %rbx, %rdi
+  jmp     label29
+block29:
+  testq %rdi, %rdi
+  jnz     label31; j label30
+block30:
+  jmp     label35
+block31:
+  movq (%rdi), %rax
+  leaq -1(%rax), %rcx
+  movq %rcx, (%rdi)
+  cmpq $0x1, %rax
+  jz      label33; j label32
+block32:
+  jmp     label34
+block34:
+  jmp     label35
+block35:
+  uninit  %rax
+  xorl %eax, %eax
+  movq %r14, %r12
+  movb %al, (%r12)
+  movq %r15, %rax
+  movq %rbx, %rdx
+  movq (%rsp), %rbx
+  movq 8(%rsp), %r12
+  movq 0x10(%rsp), %r13
+  movq 0x18(%rsp), %r14
+  movq 0x20(%rsp), %r15
+  addq $0x30, %rsp
+  movq %rbp, %rsp
+  popq %rbp
+  retq
+block7:
+  load_ext_name userextname1+0, %rax
+  movq %rdi, %r12
+  movq %r15, %rsi
+  call    *%rax
+  movzbq 8(%r12), %rcx
+  testb %cl, %cl
+  jnz     label9; j label8
+block9:
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  movq %r12, %rdi
+  movq %r14, %r12
+  jmp     label37
+block11:
+  load_ext_name userextname2+0, %r8
+  uninit  %rsi
+  xorq %rsi, %rsi
+  movq %r12, %rdi
+  call    *%r8
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  movq %r12, %rdi
+  movq %r14, %r12
+  jmp     label37
+block14:
+  load_ext_name userextname3+0, %rax
+  movq %r12, %rdi
+  call    *%rax
+  movzbq 8(%r12), %rcx
+  movq %r12, %rdi
+  testb %cl, %cl
+  jnz     label16; j label15
+block16:
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  movq %r14, %r12
+  jmp     label37
+block27:
+  load_ext_name userextname0+0, %rax
+  movq %r12, %rdi
+  call    *%rax
+  movq %r12, %r15
+  jmp     label28
+block33:
+  load_ext_name userextname0+0, %rax
+  call    *%rax
+  jmp     label34
+block36:
+  movq %r14, %r12
+  movl $0x6, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label37
+block37:
+  load_ext_name userextname4+0, %rax
+  uninit  %rcx
+  xorl %ecx, %ecx
+  call    *%rax
+  uninit  %rdx
+  xorq %rdx, %rdx
+  movl $0x1, %eax
+  movb %al, (%r12)
+  movq %rdx, %rax
+  movq (%rsp), %rbx
+  movq 8(%rsp), %r12
+  movq 0x10(%rsp), %r13
+  movq 0x18(%rsp), %r14
+  movq 0x20(%rsp), %r15
+  addq $0x30, %rsp
+  movq %rbp, %rsp
+  popq %rbp
+  retq
+
+=== cow (clif before opt)
+function u0:0(i64, i64, i64) -> i64, i64, i8 system_v {
+    gv0 = symbol userextname0
+    gv1 = symbol userextname1
+    gv2 = symbol userextname2
+    gv3 = symbol userextname3
+    gv4 = symbol userextname0
+    gv5 = symbol userextname0
+    gv6 = symbol userextname0
+    gv7 = symbol userextname0
+    gv8 = symbol userextname4
+    sig0 = (i64) system_v
+    sig1 = (i64, i64) -> i64 system_v
+    sig2 = (i64, i64, i64) system_v
+    sig3 = (i64, i32, i32, i32) system_v
+
+block0(v0: i64, v1: i64, v2: i64):
+    v11 -> v2
+    v115 -> v2
+    v116 -> v2
+    v117 -> v2
+    v118 -> v2
+    v119 -> v2
+    v120 -> v2
+    v3 = iconst.i64 0
+    v15 -> v3
+    v4 = get_stack_pointer.i64 
+    v5 = load.i64 notrap aligned v0
+    v6 = icmp ult v4, v5
+    brif v6, block1, block2
+
+block1 cold:
+    v7 = iconst.i32 6
+    v8 = iconst.i32 0
+    jump block3(v7, v8)  ; v7 = 6, v8 = 0
+
+block2:
+    brif.i64 v11, block4, block5
+
+block4:
+    v12 = load.i64 notrap aligned v11
+    v13 = iconst.i64 1
+    v14 = iadd v12, v13  ; v13 = 1
+    store notrap aligned v14, v11
+    jump block5
+
+block5:
+    brif.i64 v15, block6, block7(v11)  ; v15 = 0
+
+block6:
+    v16 = load.i64 notrap aligned v15  ; v15 = 0
+    v17 = iconst.i64 -1
+    v18 = iadd v16, v17  ; v17 = -1
+    store notrap aligned v18, v15  ; v15 = 0
+    v19 = iconst.i64 0
+    v20 = icmp eq v18, v19  ; v19 = 0
+    brif v20, block8, block9
+
+block8 cold:
+    v21 = symbol_value.i64 gv0
+    call_indirect sig0, v21(v15)  ; v15 = 0
+    jump block9
+
+block9:
+    jump block7(v115)
+
+block7(v24: i64):
+    v22 = iconst.i64 99
+    v23 = iconst.i64 0
+    v25 = load.i64 notrap aligned v24
+    v26 = iconst.i64 1
+    v27 = icmp eq v25, v26  ; v26 = 1
+    brif v27, block11(v24), block10
+
+block10 cold:
+    v29 = symbol_value.i64 gv1
+    v30 = call_indirect sig1, v29(v0, v24)
+    v31 = load.i8 notrap aligned v0+8
+    brif v31, block12, block13
+
+block12 cold:
+    v32 = iconst.i32 7
+    v33 = iconst.i32 0
+    jump block3(v32, v33)  ; v32 = 7, v33 = 0
+
+block13:
+    jump block11(v30)
+
+block11(v28: i64):
+    v49 -> v28
+    v34 = load.i64 notrap aligned v28+8
+    v35 = iconst.i64 0
+    v36 = icmp.i64 slt v23, v35  ; v23 = 0, v35 = 0
+    v37 = iadd.i64 v23, v34  ; v23 = 0
+    v38 = select v36, v37, v23  ; v23 = 0
+    v39 = icmp ult v38, v34
+    brif v39, block15, block14
+
+block14 cold:
+    v40 = symbol_value.i64 gv2
+    call_indirect sig2, v40(v0, v23, v34)  ; v23 = 0
+    v41 = iconst.i32 7
+    v42 = iconst.i32 0
+    jump block3(v41, v42)  ; v41 = 7, v42 = 0
+
+block15:
+    v43 = iconst.i64 8
+    v44 = imul.i64 v38, v43  ; v43 = 8
+    v45 = iadd.i64 v28, v44
+    v46 = iconst.i64 32
+    v47 = iadd v45, v46  ; v46 = 32
+    store.i64 notrap aligned v22, v47  ; v22 = 99
+    v48 = iconst.i64 7
+    v50 = load.i64 notrap aligned v49
+    v51 = load.i64 notrap aligned v49+8
+    v52 = load.i64 notrap aligned v49+16
+    v53 = iconst.i64 1
+    v54 = icmp eq v50, v53  ; v53 = 1
+    v55 = icmp slt v51, v52
+    v56 = band v54, v55
+    brif v56, block17(v49, v2), block16
+
+block16 cold:
+    v58 = symbol_value.i64 gv3
+    v59 = call_indirect sig1, v58(v0, v49)
+    v60 = load.i8 notrap aligned v0+8
+    brif v60, block18, block19
+
+block18 cold:
+    v61 = iconst.i32 7
+    v62 = iconst.i32 0
+    jump block3(v61, v62)  ; v61 = 7, v62 = 0
+
+block19:
+    jump block17(v59, v120)
+
+block17(v57: i64, v70: i64):
+    v74 -> v57
+    v122 -> v57
+    v123 -> v57
+    v78 -> v70
+    v121 -> v70
+    v63 = iconst.i64 8
+    v64 = imul.i64 v51, v63  ; v63 = 8
+    v65 = iadd v57, v64
+    v66 = iconst.i64 32
+    v67 = iadd v65, v66  ; v66 = 32
+    store.i64 notrap aligned v48, v67  ; v48 = 7
+    v68 = iconst.i64 1
+    v69 = iadd.i64 v51, v68  ; v68 = 1
+    store notrap aligned v69, v57+8
+    brif v70, block20, block21
+
+block20:
+    v71 = load.i64 notrap aligned v70
+    v72 = iconst.i64 1
+    v73 = iadd v71, v72  ; v72 = 1
+    store notrap aligned v73, v70
+    jump block21
+
+block21:
+    brif.i64 v74, block22, block23
+
+block22:
+    v75 = load.i64 notrap aligned v74
+    v76 = iconst.i64 1
+    v77 = iadd v75, v76  ; v76 = 1
+    store notrap aligned v77, v74
+    jump block23
+
+block23:
+    brif.i64 v78, block24, block25(v57)
+
+block24:
+    v79 = load.i64 notrap aligned v78
+    v80 = iconst.i64 -1
+    v81 = iadd v79, v80  ; v80 = -1
+    store notrap aligned v81, v78
+    v82 = iconst.i64 0
+    v83 = icmp eq v81, v82  ; v82 = 0
+    brif v83, block26, block27
+
+block26 cold:
+    v84 = symbol_value.i64 gv4
+    call_indirect sig0, v84(v78)
+    jump block27
+
+block27:
+    jump block25(v123)
+
+block25(v85: i64):
+    brif v85, block28, block29
+
+block28:
+    v86 = load.i64 notrap aligned v85
+    v87 = iconst.i64 -1
+    v88 = iadd v86, v87  ; v87 = -1
+    store notrap aligned v88, v85
+    v89 = iconst.i64 0
+    v90 = icmp eq v88, v89  ; v89 = 0
+    brif v90, block30, block31
+
+block30 cold:
+    v91 = symbol_value.i64 gv5
+    call_indirect sig0, v91(v85)
+    jump block31
+
+block31:
+    jump block29
+
+block29:
+    v92 = iconst.i8 0
+    return v70, v74, v92  ; v92 = 0
+
+block32:
+    v126 = iconst.i64 0
+    v125 -> v126
+    v127 -> v126
+    v124 = iconst.i64 0
+    v93 -> v124
+    brif v93, block33, block34(v126)  ; v93 = 0, v126 = 0
+
+block33:
+    v94 = load.i64 notrap aligned v93  ; v93 = 0
+    v95 = iconst.i64 -1
+    v96 = iadd v94, v95  ; v95 = -1
+    store notrap aligned v96, v93  ; v93 = 0
+    v97 = iconst.i64 0
+    v98 = icmp eq v96, v97  ; v97 = 0
+    brif v98, block35, block36
+
+block35 cold:
+    v99 = symbol_value.i64 gv6
+    call_indirect sig0, v99(v93)  ; v93 = 0
+    jump block36
+
+block36:
+    jump block34(v127)  ; v127 = 0
+
+block34(v100: i64):
+    brif v100, block37, block38
+
+block37:
+    v101 = load.i64 notrap aligned v100
+    v102 = iconst.i64 -1
+    v103 = iadd v101, v102  ; v102 = -1
+    store notrap aligned v103, v100
+    v104 = iconst.i64 0
+    v105 = icmp eq v103, v104  ; v104 = 0
+    brif v105, block39, block40
+
+block39 cold:
+    v106 = symbol_value.i64 gv7
+    call_indirect sig0, v106(v100)
+    jump block40
+
+block40:
+    jump block38
+
+block38:
+    v107 = iconst.i8 0
+    v108 = iconst.i64 0
+    v109 = iconst.i64 0
+    return v108, v109, v107  ; v108 = 0, v109 = 0, v107 = 0
+
+block3(v9: i32, v10: i32) cold:
+    v110 = iconst.i32 0
+    v111 = symbol_value.i64 gv8
+    call_indirect sig3, v111(v0, v9, v10, v110)  ; v110 = 0
+    v112 = iconst.i8 1
+    v113 = iconst.i64 0
+    v114 = iconst.i64 0
+    return v113, v114, v112  ; v113 = 0, v114 = 0, v112 = 1
+}
+
+=== cow (machine code)
+  pushq %rbp
+  unwind PushFrameRegs { offset_upward_to_caller_sp: 16 }
+  movq %rsp, %rbp
+  unwind DefineNewFrame { offset_upward_to_caller_sp: 16, offset_downward_to_clobbers: 48 }
+  subq $0x30, %rsp
+  movq %rbx, (%rsp)
+  unwind SaveReg { clobber_offset: 0, reg: p3i }
+  movq %r12, 8(%rsp)
+  unwind SaveReg { clobber_offset: 8, reg: p12i }
+  movq %r13, 0x10(%rsp)
+  unwind SaveReg { clobber_offset: 16, reg: p13i }
+  movq %r14, 0x18(%rsp)
+  unwind SaveReg { clobber_offset: 24, reg: p14i }
+  movq %r15, 0x20(%rsp)
+  unwind SaveReg { clobber_offset: 32, reg: p15i }
+block0:
+  movq %rdi, %r14
+  movq %rcx, %r15
+  movq (%rsi), %rax
+  movq %rsi, %rdi
+  movq    %rsp, %rcx
+  cmpq %rax, %rcx
+  jb      label36; j label1
+block1:
+  movq %r15, %rcx
+  movq %r15, %rsi
+  testq %rsi, %rcx
+  jnz     label3; j label2
+block2:
+  jmp     label4
+block3:
+  movq %r15, %rcx
+  addq $0x1, (%rcx)
+  jmp     label4
+block4:
+  jmp     label5
+block5:
+  movq %r15, %rcx
+  movq (%rcx), %rax
+  cmpq $0x1, %rax
+  jz      label6; j label7
+block6:
+  movq %r15, %rsi
+  movq %rdi, %r12
+  jmp     label10
+block8:
+  movq %rax, %rsi
+  jmp     label10
+block10:
+  movq 8(%rsi), %rdx
+  testq %rdx, %rdx
+  jnz     label12; j label11
+block12:
+  movq $0x63, 0x20(%rsi)
+  movq (%rsi), %r9
+  movq 8(%rsi), %r13
+  cmpq $0x1, %r9
+  sete %r10b
+  cmpq 0x10(%rsi), %r13
+  setl %r11b
+  testb %r10b, %r11b
+  jnz     label13; j label14
+block13:
+  movq %rsi, %rbx
+  jmp     label17
+block15:
+  movq %rax, %rbx
+  jmp     label17
+block17:
+  movq $0x7, 0x20(%rbx, %r13, 8)
+  leaq 1(%r13), %rax
+  movq %rax, 8(%rbx)
+  movq %r15, %r12
+  testq %r12, %r12
+  jnz     label19; j label18
+block18:
+  jmp     label20
+block19:
+  addq $0x1, (%r12)
+  jmp     label20
+block20:
+  testq %rbx, %rbx
+  jnz     label22; j label21
+block21:
+  jmp     label23
+block22:
+  addq $0x1, (%rbx)
+  jmp     label23
+block23:
+  testq %r12, %r12
+  jnz     label25; j label24
+block24:
+  movq %rbx, %rdi
+  movq %r12, %r15
+  jmp     label29
+block25:
+  movq (%r12), %rax
+  leaq -1(%rax), %rcx
+  movq %rcx, (%r12)
+  cmpq $0x1, %rax
+  jz      label27; j label26
+block26:
+  movq %r12, %r15
+  jmp     label28
+block28:
+  movq %rbx, %rdi
+  jmp     label29
+block29:
+  testq %rdi, %rdi
+  jnz     label31; j label30
+block30:
+  jmp     label35
+block31:
+  movq (%rdi), %rax
+  leaq -1(%rax), %rcx
+  movq %rcx, (%rdi)
+  cmpq $0x1, %rax
+  jz      label33; j label32
+block32:
+  jmp     label34
+block34:
+  jmp     label35
+block35:
+  uninit  %rax
+  xorl %eax, %eax
+  movq %r14, %r12
+  movb %al, (%r12)
+  movq %r15, %rax
+  movq %rbx, %rdx
+  movq (%rsp), %rbx
+  movq 8(%rsp), %r12
+  movq 0x10(%rsp), %r13
+  movq 0x18(%rsp), %r14
+  movq 0x20(%rsp), %r15
+  addq $0x30, %rsp
+  movq %rbp, %rsp
+  popq %rbp
+  retq
+block7:
+  load_ext_name userextname1+0, %rax
+  movq %rdi, %r12
+  movq %r15, %rsi
+  call    *%rax
+  movzbq 8(%r12), %rcx
+  testb %cl, %cl
+  jnz     label9; j label8
+block9:
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  movq %r12, %rdi
+  movq %r14, %r12
+  jmp     label37
+block11:
+  load_ext_name userextname2+0, %r8
+  uninit  %rsi
+  xorq %rsi, %rsi
+  movq %r12, %rdi
+  call    *%r8
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  movq %r12, %rdi
+  movq %r14, %r12
+  jmp     label37
+block14:
+  load_ext_name userextname3+0, %rax
+  movq %r12, %rdi
+  call    *%rax
+  movzbq 8(%r12), %rcx
+  movq %r12, %rdi
+  testb %cl, %cl
+  jnz     label16; j label15
+block16:
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  movq %r14, %r12
+  jmp     label37
+block27:
+  load_ext_name userextname0+0, %rax
+  movq %r12, %rdi
+  call    *%rax
+  movq %r12, %r15
+  jmp     label28
+block33:
+  load_ext_name userextname0+0, %rax
+  call    *%rax
+  jmp     label34
+block36:
+  movq %r14, %r12
+  movl $0x6, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label37
+block37:
+  load_ext_name userextname4+0, %rax
+  uninit  %rcx
+  xorl %ecx, %ecx
+  call    *%rax
+  uninit  %rdx
+  xorq %rdx, %rdx
+  movl $0x1, %eax
+  movb %al, (%r12)
+  movq %rdx, %rax
+  movq (%rsp), %rbx
+  movq 8(%rsp), %r12
+  movq 0x10(%rsp), %r13
+  movq 0x18(%rsp), %r14
+  movq 0x20(%rsp), %r15
+  addq $0x30, %rsp
+  movq %rbp, %rsp
+  popq %rbp
+  retq
+
+=== bump (clif before opt)
+function u0:1(i64, i64, i64) -> i64, i8 system_v {
+    gv0 = symbol userextname0
+    gv1 = symbol userextname1
+    gv2 = symbol userextname1
+    gv3 = symbol userextname2
+    gv4 = symbol userextname2
+    gv5 = symbol userextname3
+    sig0 = (i64, i64) -> i64 system_v
+    sig1 = (i64, i64, i64) system_v
+    sig2 = (i64) system_v
+    sig3 = (i64, i32, i32, i32) system_v
+
+block0(v0: i64, v1: i64, v2: i64):
+    v12 -> v2
+    v3 = get_stack_pointer.i64 
+    v4 = load.i64 notrap aligned v0
+    v5 = icmp ult v3, v4
+    brif v5, block1, block2
+
+block1 cold:
+    v6 = iconst.i32 6
+    v7 = iconst.i32 0
+    jump block3(v6, v7)  ; v6 = 6, v7 = 0
+
+block2:
+    v10 = iconst.i64 0
+    v11 = iconst.i64 -1
+    v13 = load.i64 notrap aligned v12
+    v14 = iconst.i64 1
+    v15 = icmp eq v13, v14  ; v14 = 1
+    brif v15, block5(v12), block4
+
+block4 cold:
+    v17 = symbol_value.i64 gv0
+    v18 = call_indirect sig0, v17(v0, v12)
+    v19 = load.i8 notrap aligned v0+8
+    brif v19, block6, block7
+
+block6 cold:
+    v20 = iconst.i32 7
+    v21 = iconst.i32 0
+    jump block3(v20, v21)  ; v20 = 7, v21 = 0
+
+block7:
+    jump block5(v18)
+
+block5(v16: i64):
+    v36 -> v16
+    v53 -> v16
+    v22 = load.i64 notrap aligned v16+8
+    v23 = iconst.i64 0
+    v24 = icmp.i64 slt v11, v23  ; v11 = -1, v23 = 0
+    v25 = iadd.i64 v11, v22  ; v11 = -1
+    v26 = select v24, v25, v11  ; v11 = -1
+    v27 = icmp ult v26, v22
+    brif v27, block9, block8
+
+block8 cold:
+    v28 = symbol_value.i64 gv1
+    call_indirect sig1, v28(v0, v11, v22)  ; v11 = -1
+    v29 = iconst.i32 7
+    v30 = iconst.i32 0
+    jump block3(v29, v30)  ; v29 = 7, v30 = 0
+
+block9:
+    v31 = iconst.i64 8
+    v32 = imul.i64 v26, v31  ; v31 = 8
+    v33 = iadd.i64 v16, v32
+    v34 = iconst.i64 32
+    v35 = iadd v33, v34  ; v34 = 32
+    store.i64 notrap aligned v10, v35  ; v10 = 0
+    v37 = iconst.i64 -1
+    v38 = load.i64 notrap aligned v36+8
+    v39 = iconst.i64 0
+    v40 = icmp slt v37, v39  ; v37 = -1, v39 = 0
+    v41 = iadd v37, v38  ; v37 = -1
+    v42 = select v40, v41, v37  ; v37 = -1
+    v43 = icmp ult v42, v38
+    brif v43, block11, block10
+
+block10 cold:
+    v44 = symbol_value.i64 gv2
+    call_indirect sig1, v44(v0, v37, v38)  ; v37 = -1
+    v45 = iconst.i32 7
+    v46 = iconst.i32 0
+    jump block3(v45, v46)  ; v45 = 7, v46 = 0
+
+block11:
+    v47 = iconst.i64 8
+    v48 = imul.i64 v42, v47  ; v47 = 8
+    v49 = iadd.i64 v36, v48
+    v50 = iconst.i64 32
+    v51 = iadd v49, v50  ; v50 = 32
+    v52 = load.i64 notrap aligned v51
+    brif.i64 v53, block12, block13
+
+block12:
+    v54 = load.i64 notrap aligned v53
+    v55 = iconst.i64 -1
+    v56 = iadd v54, v55  ; v55 = -1
+    store notrap aligned v56, v53
+    v57 = iconst.i64 0
+    v58 = icmp eq v56, v57  ; v57 = 0
+    brif v58, block14, block15
+
+block14 cold:
+    v59 = symbol_value.i64 gv3
+    call_indirect sig2, v59(v53)
+    jump block15
+
+block15:
+    jump block13
+
+block13:
+    v60 = iconst.i8 0
+    return v52, v60  ; v60 = 0
+
+block16:
+    v74 = iconst.i64 0
+    v61 -> v74
+    brif v61, block17, block18  ; v61 = 0
+
+block17:
+    v62 = load.i64 notrap aligned v61  ; v61 = 0
+    v63 = iconst.i64 -1
+    v64 = iadd v62, v63  ; v63 = -1
+    store notrap aligned v64, v61  ; v61 = 0
+    v65 = iconst.i64 0
+    v66 = icmp eq v64, v65  ; v65 = 0
+    brif v66, block19, block20
+
+block19 cold:
+    v67 = symbol_value.i64 gv4
+    call_indirect sig2, v67(v61)  ; v61 = 0
+    jump block20
+
+block20:
+    jump block18
+
+block18:
+    v68 = iconst.i8 0
+    v69 = iconst.i64 0
+    return v69, v68  ; v69 = 0, v68 = 0
+
+block3(v8: i32, v9: i32) cold:
+    v70 = iconst.i32 1
+    v71 = symbol_value.i64 gv5
+    call_indirect sig3, v71(v0, v8, v9, v70)  ; v70 = 1
+    v72 = iconst.i8 1
+    v73 = iconst.i64 0
+    return v73, v72  ; v73 = 0, v72 = 1
+}
+
+=== bump (machine code)
+  pushq %rbp
+  unwind PushFrameRegs { offset_upward_to_caller_sp: 16 }
+  movq %rsp, %rbp
+  unwind DefineNewFrame { offset_upward_to_caller_sp: 16, offset_downward_to_clobbers: 16 }
+  subq $0x10, %rsp
+  movq %rbx, (%rsp)
+  unwind SaveReg { clobber_offset: 0, reg: p3i }
+block0:
+  movq (%rdi), %rax
+  movq %rdi, %rbx
+  movq    %rsp, %rcx
+  cmpq %rax, %rcx
+  jb      label17; j label1
+block1:
+  movq (%rdx), %rax
+  cmpq $0x1, %rax
+  jz      label2; j label3
+block2:
+  movq %rdx, %rdi
+  jmp     label6
+block4:
+  movq %rax, %rdi
+  jmp     label6
+block6:
+  movq 8(%rdi), %rdx
+  leaq -1(%rdx), %rax
+  cmpq %rdx, %rax
+  jb      label8; j label7
+block8:
+  leaq -1(%rdx), %rax
+  movq $0x0, 0x20(%rdi, %rax, 8)
+  movq 8(%rdi), %rdx
+  leaq -1(%rdx), %rax
+  cmpq %rdx, %rax
+  jb      label10; j label9
+block10:
+  movq 0x20(%rdi, %rax, 8), %rbx
+  testq %rdi, %rdi
+  jnz     label12; j label11
+block11:
+  jmp     label16
+block12:
+  movq (%rdi), %rcx
+  leaq -1(%rcx), %rdx
+  movq %rdx, (%rdi)
+  cmpq $0x1, %rcx
+  jz      label14; j label13
+block13:
+  jmp     label15
+block15:
+  jmp     label16
+block16:
+  uninit  %rdx
+  xorl %edx, %edx
+  movq %rbx, %rax
+  movq (%rsp), %rbx
+  addq $0x10, %rsp
+  movq %rbp, %rsp
+  popq %rbp
+  retq
+block3:
+  load_ext_name userextname0+0, %rax
+  movq %rdx, %rsi
+  movq %rbx, %rdi
+  call    *%rax
+  movq %rbx, %rdi
+  movzbq 8(%rdi), %rcx
+  testb %cl, %cl
+  jnz     label5; j label4
+block5:
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label18
+block7:
+  load_ext_name userextname1+0, %rax
+  movq $0xffffffffffffffff, %rsi
+  movq %rbx, %rdi
+  call    *%rax
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label18
+block9:
+  load_ext_name userextname1+0, %rax
+  movq $0xffffffffffffffff, %rsi
+  movq %rbx, %rdi
+  call    *%rax
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label18
+block14:
+  load_ext_name userextname2+0, %rsi
+  call    *%rsi
+  jmp     label15
+block17:
+  movl $0x6, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label18
+block18:
+  load_ext_name userextname3+0, %r10
+  movl $0x1, %ecx
+  movq %rbx, %rdi
+  call    *%r10
+  uninit  %rax
+  xorq %rax, %rax
+  movl $0x1, %edx
+  movq (%rsp), %rbx
+  addq $0x10, %rsp
+  movq %rbp, %rsp
+  popq %rbp
+  retq
+
+=== caller (clif before opt)
+function u0:2(i64, i64) -> i64, i8 system_v {
+    gv0 = symbol userextname0
+    gv1 = symbol userextname1
+    gv2 = symbol userextname2
+    gv3 = symbol userextname4
+    gv4 = symbol userextname2
+    gv5 = symbol userextname2
+    gv6 = symbol userextname5
+    gv7 = symbol userextname0
+    gv8 = symbol userextname1
+    gv9 = symbol userextname1
+    gv10 = symbol userextname2
+    gv11 = symbol userextname2
+    gv12 = symbol userextname3
+    sig0 = (i64, i64, i64) -> i64 system_v
+    sig1 = (i64) system_v
+    sig2 = (i64, i64, i64) -> i64, i8 system_v
+    sig3 = (i64, i64) -> i64 system_v
+    sig4 = (i64, i32, i32, i32) system_v
+    sig5 = (i64, i64) -> i64 system_v
+    sig6 = (i64, i64, i64) system_v
+    sig7 = (i64) system_v
+    sig8 = (i64, i32, i32, i32) system_v
+    fn0 = colocated u0:1 sig2
+
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 0
+    v24 -> v2
+    v3 = iconst.i64 0
+    v4 = get_stack_pointer.i64 
+    v5 = load.i64 notrap aligned v0
+    v6 = icmp ult v4, v5
+    brif v6, block1, block2
+
+block1 cold:
+    v7 = iconst.i32 6
+    v8 = iconst.i32 0
+    jump block3(v7, v8)  ; v7 = 6, v8 = 0
+
+block2:
+    v11 = iconst.i64 5
+    v12 = iconst.i64 6
+    v13 = symbol_value.i64 gv0
+    v14 = iconst.i64 2
+    v15 = symbol_value.i64 gv1
+    v16 = call_indirect sig0, v15(v0, v13, v14)  ; v14 = 2
+    v85 -> v16
+    v17 = load.i8 notrap aligned v0+8
+    brif v17, block4, block5
+
+block4 cold:
+    v18 = iconst.i32 7
+    v19 = iconst.i32 0
+    jump block3(v18, v19)  ; v18 = 7, v19 = 0
+
+block5:
+    v20 = iconst.i64 32
+    v21 = iadd.i64 v16, v20  ; v20 = 32
+    store.i64 notrap aligned v11, v21  ; v11 = 5
+    v22 = iconst.i64 40
+    v23 = iadd.i64 v16, v22  ; v22 = 40
+    store.i64 notrap aligned v12, v23  ; v12 = 6
+    brif.i64 v24, block6, block7(v16)  ; v24 = 0
+
+block6:
+    v25 = load.i64 notrap aligned v24  ; v24 = 0
+    v26 = iconst.i64 -1
+    v27 = iadd v25, v26  ; v26 = -1
+    store notrap aligned v27, v24  ; v24 = 0
+    v28 = iconst.i64 0
+    v29 = icmp eq v27, v28  ; v28 = 0
+    brif v29, block8, block9
+
+block8 cold:
+    v30 = symbol_value.i64 gv2
+    call_indirect sig1, v30(v24)  ; v24 = 0
+    jump block9
+
+block9:
+    jump block7(v85)
+
+block7(v32: i64):
+    v38 -> v32
+    v86 -> v32
+    v31 = iconst.i64 0
+    brif v32, block10, block11
+
+block10:
+    v33 = load.i64 notrap aligned v32
+    v34 = iconst.i64 1
+    v35 = iadd v33, v34  ; v34 = 1
+    store notrap aligned v35, v32
+    jump block11
+
+block11:
+    jump block30
+
+block30:
+    v93 = get_stack_pointer.i64 
+    v94 = load.i64 notrap aligned v0
+    v95 = icmp ult v93, v94
+    brif v95, block31, block32
+
+block31 cold:
+    v96 = iconst.i32 6
+    v97 = iconst.i32 0
+    jump block33(v96, v97)  ; v96 = 6, v97 = 0
+
+block32:
+    v102 = iconst.i64 0
+    v103 = iconst.i64 -1
+    v104 = load.i64 notrap aligned v32
+    v105 = iconst.i64 1
+    v106 = icmp eq v104, v105  ; v105 = 1
+    brif v106, block35(v32), block34
+
+block34 cold:
+    v144 = symbol_value.i64 gv7
+    v145 = call_indirect sig5, v144(v0, v32)
+    v146 = load.i8 notrap aligned v0+8
+    brif v146, block36, block37
+
+block36 cold:
+    v147 = iconst.i32 7
+    v148 = iconst.i32 0
+    jump block33(v147, v148)  ; v147 = 7, v148 = 0
+
+block37:
+    jump block35(v145)
+
+block35(v90: i64):
+    v107 = load.i64 notrap aligned v90+8
+    v108 = iconst.i64 0
+    v109 = icmp.i64 slt v103, v108  ; v103 = -1, v108 = 0
+    v110 = iadd.i64 v103, v107  ; v103 = -1
+    v111 = select v109, v110, v103  ; v103 = -1
+    v112 = icmp ult v111, v107
+    brif v112, block39, block38
+
+block38 cold:
+    v141 = symbol_value.i64 gv8
+    call_indirect sig6, v141(v0, v103, v107)  ; v103 = -1
+    v142 = iconst.i32 7
+    v143 = iconst.i32 0
+    jump block33(v142, v143)  ; v142 = 7, v143 = 0
+
+block39:
+    v113 = iconst.i64 8
+    v114 = imul.i64 v111, v113  ; v113 = 8
+    v115 = iadd.i64 v90, v114
+    v116 = iconst.i64 32
+    v117 = iadd v115, v116  ; v116 = 32
+    store.i64 notrap aligned v102, v117  ; v102 = 0
+    v118 = iconst.i64 -1
+    v119 = load.i64 notrap aligned v90+8
+    v120 = iconst.i64 0
+    v121 = icmp slt v118, v120  ; v118 = -1, v120 = 0
+    v122 = iadd v118, v119  ; v118 = -1
+    v123 = select v121, v122, v118  ; v118 = -1
+    v124 = icmp ult v123, v119
+    brif v124, block41, block40
+
+block40 cold:
+    v138 = symbol_value.i64 gv9
+    call_indirect sig6, v138(v0, v118, v119)  ; v118 = -1
+    v139 = iconst.i32 7
+    v140 = iconst.i32 0
+    jump block33(v139, v140)  ; v139 = 7, v140 = 0
+
+block41:
+    v125 = iconst.i64 8
+    v126 = imul.i64 v123, v125  ; v125 = 8
+    v127 = iadd.i64 v90, v126
+    v128 = iconst.i64 32
+    v129 = iadd v127, v128  ; v128 = 32
+    v130 = load.i64 notrap aligned v129
+    brif.i64 v90, block42, block43
+
+block42:
+    v131 = load.i64 notrap aligned v90
+    v132 = iconst.i64 -1
+    v133 = iadd v131, v132  ; v132 = -1
+    store notrap aligned v133, v90
+    v134 = iconst.i64 0
+    v135 = icmp eq v133, v134  ; v134 = 0
+    brif v135, block44, block45
+
+block44 cold:
+    v136 = symbol_value.i64 gv10
+    call_indirect sig7, v136(v90)
+    jump block45
+
+block45:
+    jump block43
+
+block43:
+    v137 = iconst.i8 0
+    jump block52(v130, v137)  ; v137 = 0
+
+block33(v88: i32, v89: i32) cold:
+    v98 = iconst.i32 1
+    v99 = symbol_value.i64 gv12
+    call_indirect sig8, v99(v0, v88, v89, v98)  ; v98 = 1
+    v100 = iconst.i8 1
+    v101 = iconst.i64 0
+    jump block52(v101, v100)  ; v101 = 0, v100 = 1
+
+block52(v91: i64, v92: i8):
+    v36 -> v91
+    v37 -> v92
+    brif v37, block12, block13
+
+block13:
+    v39 = load.i64 notrap aligned v38
+    v40 = load.i64 notrap aligned v38+8
+    v41 = load.i64 notrap aligned v38+16
+    v42 = iconst.i64 1
+    v43 = icmp eq v39, v42  ; v42 = 1
+    v44 = icmp slt v40, v41
+    v45 = band v43, v44
+    brif v45, block15(v38), block14
+
+block14 cold:
+    v47 = symbol_value.i64 gv3
+    v48 = call_indirect sig3, v47(v0, v38)
+    v49 = load.i8 notrap aligned v0+8
+    brif v49, block16, block17
+
+block16 cold:
+    v50 = iconst.i32 7
+    v51 = iconst.i32 0
+    jump block3(v50, v51)  ; v50 = 7, v51 = 0
+
+block17:
+    jump block15(v48)
+
+block15(v46: i64):
+    v62 -> v46
+    v52 = iconst.i64 8
+    v53 = imul.i64 v40, v52  ; v52 = 8
+    v54 = iadd v46, v53
+    v55 = iconst.i64 32
+    v56 = iadd v54, v55  ; v55 = 32
+    store.i64 notrap aligned v36, v56
+    v57 = iconst.i64 1
+    v58 = iadd.i64 v40, v57  ; v57 = 1
+    store notrap aligned v58, v46+8
+    brif v46, block18, block19
+
+block18:
+    v59 = load.i64 notrap aligned v46
+    v60 = iconst.i64 1
+    v61 = iadd v59, v60  ; v60 = 1
+    store notrap aligned v61, v46
+    jump block19
+
+block19:
+    brif.i64 v62, block20, block21
+
+block20:
+    v63 = load.i64 notrap aligned v62
+    v64 = iconst.i64 -1
+    v65 = iadd v63, v64  ; v64 = -1
+    store notrap aligned v65, v62
+    v66 = iconst.i64 0
+    v67 = icmp eq v65, v66  ; v66 = 0
+    brif v67, block22, block23
+
+block22 cold:
+    v68 = symbol_value.i64 gv4
+    call_indirect sig1, v68(v62)
+    jump block23
+
+block23:
+    jump block21
+
+block21:
+    v69 = iconst.i8 0
+    return v46, v69  ; v69 = 0
+
+block24:
+    v87 = iconst.i64 0
+    v70 -> v87
+    brif v70, block25, block26  ; v70 = 0
+
+block25:
+    v71 = load.i64 notrap aligned v70  ; v70 = 0
+    v72 = iconst.i64 -1
+    v73 = iadd v71, v72  ; v72 = -1
+    store notrap aligned v73, v70  ; v70 = 0
+    v74 = iconst.i64 0
+    v75 = icmp eq v73, v74  ; v74 = 0
+    brif v75, block27, block28
+
+block27 cold:
+    v76 = symbol_value.i64 gv5
+    call_indirect sig1, v76(v70)  ; v70 = 0
+    jump block28
+
+block28:
+    jump block26
+
+block26:
+    v77 = iconst.i8 0
+    v78 = iconst.i64 0
+    return v78, v77  ; v78 = 0, v77 = 0
+
+block3(v9: i32, v10: i32) cold:
+    v79 = iconst.i32 2
+    v80 = symbol_value.i64 gv6
+    call_indirect sig4, v80(v0, v9, v10, v79)  ; v79 = 2
+    v81 = iconst.i8 1
+    v82 = iconst.i64 0
+    return v82, v81  ; v82 = 0, v81 = 1
+
+block12 cold:
+    v83 = iconst.i8 1
+    v84 = iconst.i64 0
+    return v84, v83  ; v84 = 0, v83 = 1
+}
+
+=== caller (machine code)
+  pushq %rbp
+  unwind PushFrameRegs { offset_upward_to_caller_sp: 16 }
+  movq %rsp, %rbp
+  unwind DefineNewFrame { offset_upward_to_caller_sp: 16, offset_downward_to_clobbers: 32 }
+  subq $0x20, %rsp
+  movq %rbx, (%rsp)
+  unwind SaveReg { clobber_offset: 0, reg: p3i }
+  movq %r12, 8(%rsp)
+  unwind SaveReg { clobber_offset: 8, reg: p12i }
+  movq %r13, 0x10(%rsp)
+  unwind SaveReg { clobber_offset: 16, reg: p13i }
+block0:
+  movq (%rdi), %rax
+  movq %rdi, %r13
+  movq    %rsp, %rbx
+  cmpq %rax, %rbx
+  jb      label44; j label1
+block1:
+  load_ext_name userextname1+0, %rax
+  load_ext_name userextname0+0, %rsi
+  movl $0x2, %edx
+  movq %r13, %rdi
+  call    *%rax
+  movq %r13, %rdi
+  movq %rax, %r12
+  movzbq 8(%rdi), %rcx
+  testb %cl, %cl
+  jnz     label43; j label2
+block2:
+  movq %r12, %rax
+  movq $0x5, 0x20(%rax)
+  movq $0x6, 0x28(%rax)
+  jmp     label3
+block3:
+  movq %r12, %rax
+  movq %r12, %rcx
+  testq %rcx, %rax
+  jnz     label5; j label4
+block4:
+  jmp     label6
+block5:
+  movq %r12, %rax
+  addq $0x1, (%rax)
+  jmp     label6
+block6:
+  jmp     label7
+block7:
+  movq %r13, %rdi
+  movq (%rdi), %rcx
+  cmpq %rcx, %rbx
+  jb      label24; j label8
+block8:
+  movq %r12, %rax
+  movq (%rax), %rcx
+  cmpq $0x1, %rcx
+  jz      label9; j label10
+block9:
+  movq %r12, %rdi
+  jmp     label13
+block11:
+  movq %rcx, %rdi
+  jmp     label13
+block13:
+  movq 8(%rdi), %rdx
+  leaq -1(%rdx), %rax
+  cmpq %rdx, %rax
+  jb      label15; j label14
+block15:
+  leaq -1(%rdx), %rax
+  movq $0x0, 0x20(%rdi, %rax, 8)
+  movq 8(%rdi), %rdx
+  leaq -1(%rdx), %rax
+  cmpq %rdx, %rax
+  jb      label17; j label16
+block17:
+  movq 0x20(%rdi, %rax, 8), %rbx
+  testq %rdi, %rdi
+  jnz     label19; j label18
+block18:
+  jmp     label23
+block19:
+  movq (%rdi), %rax
+  leaq -1(%rax), %rcx
+  movq %rcx, (%rdi)
+  cmpq $0x1, %rax
+  jz      label21; j label20
+block20:
+  jmp     label22
+block22:
+  jmp     label23
+block23:
+  uninit  %rax
+  xorl %eax, %eax
+  jmp     label26
+block26:
+  testb %al, %al
+  jnz     label42; j label27
+block27:
+  movq %r12, %rax
+  movq (%rax), %rsi
+  movq 8(%rax), %r12
+  cmpq $0x1, %rsi
+  sete %sil
+  cmpq 0x10(%rax), %r12
+  setl %dil
+  testb %sil, %dil
+  jnz     label28; j label29
+block28:
+  jmp     label32
+block30:
+  jmp     label32
+block32:
+  movq %rbx, 0x20(%rax, %r12, 8)
+  leaq 1(%r12), %rcx
+  movq %rcx, 8(%rax)
+  testq %rax, %rax
+  jnz     label34; j label33
+block33:
+  jmp     label35
+block34:
+  addq $0x1, (%rax)
+  jmp     label35
+block35:
+  testq %rax, %rax
+  jnz     label37; j label36
+block36:
+  movq %rax, %rbx
+  jmp     label41
+block37:
+  movq (%rax), %rcx
+  leaq -1(%rcx), %rdx
+  movq %rdx, (%rax)
+  movq %rax, %rbx
+  cmpq $0x1, %rcx
+  jz      label39; j label38
+block38:
+  jmp     label40
+block40:
+  jmp     label41
+block41:
+  uninit  %rdx
+  xorl %edx, %edx
+  movq %rbx, %rax
+  movq (%rsp), %rbx
+  movq 8(%rsp), %r12
+  movq 0x10(%rsp), %r13
+  addq $0x20, %rsp
+  movq %rbp, %rsp
+  popq %rbp
+  retq
+block10:
+  load_ext_name userextname0+0, %rcx
+  movq %r12, %rsi
+  movq %r13, %rdi
+  call    *%rcx
+  movq %rax, %rcx
+  movq %r13, %rdi
+  movzbq 8(%rdi), %rax
+  testb %al, %al
+  jnz     label12; j label11
+block12:
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label25
+block14:
+  load_ext_name userextname1+0, %rax
+  movq $0xffffffffffffffff, %rsi
+  movq %r13, %rdi
+  call    *%rax
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label25
+block16:
+  load_ext_name userextname1+0, %rax
+  movq $0xffffffffffffffff, %rsi
+  movq %r13, %rdi
+  call    *%rax
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label25
+block21:
+  load_ext_name userextname2+0, %rax
+  call    *%rax
+  jmp     label22
+block24:
+  movl $0x6, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label25
+block25:
+  load_ext_name userextname3+0, %rax
+  movl $0x1, %ecx
+  movq %r13, %rdi
+  call    *%rax
+  uninit  %rbx
+  xorq %rbx, %rbx
+  movl $0x1, %eax
+  jmp     label26
+block29:
+  load_ext_name userextname4+0, %r9
+  movq %rax, %rsi
+  movq %r13, %rdi
+  call    *%r9
+  movq %r13, %rdi
+  movzbq 8(%rdi), %r9
+  testb %r9b, %r9b
+  jnz     label31; j label30
+block31:
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label45
+block39:
+  load_ext_name userextname2+0, %rax
+  movq %rbx, %rdi
+  call    *%rax
+  jmp     label40
+block42:
+  uninit  %rax
+  xorq %rax, %rax
+  movl $0x1, %edx
+  movq (%rsp), %rbx
+  movq 8(%rsp), %r12
+  movq 0x10(%rsp), %r13
+  addq $0x20, %rsp
+  movq %rbp, %rsp
+  popq %rbp
+  retq
+block43:
+  movl $0x7, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label45
+block44:
+  movl $0x6, %esi
+  uninit  %rdx
+  xorl %edx, %edx
+  jmp     label45
+block45:
+  load_ext_name userextname5+0, %rax
+  movl $0x2, %ecx
+  movq %r13, %rdi
+  call    *%rax
+  uninit  %rax
+  xorq %rax, %rax
+  movl $0x1, %edx
+  movq (%rsp), %rbx
+  movq 8(%rsp), %r12
+  movq 0x10(%rsp), %r13
+  addq $0x20, %rsp
+  movq %rbp, %rsp
+  popq %rbp
+  retq
+

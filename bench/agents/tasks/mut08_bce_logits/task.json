@@ -1,0 +1,31 @@
+{
+  "id": "mut08_bce_logits",
+  "category": "ml",
+  "compare": "float",
+  "tags": [
+    "mutation"
+  ],
+  "tol": 0.001,
+  "mutation": {
+    "kind": "non-finite value at its source",
+    "bug": "`p = sigmoid(z)` then `log(p)` / `log(1 - p)`: p rounds to exactly 0 or 1 for large |z|, so log gives -inf and 0 * -inf gives NaN; the fix is `maximum(z, 0) - z * y + log(1 + exp(-abs(z)))`",
+    "yukon": "runtime",
+    "codes": [
+      "X406"
+    ],
+    "numpy": [
+      "silent",
+      "pass",
+      "silent",
+      "silent",
+      "pass"
+    ],
+    "files": {
+      "mutant": "mutant.ptl",
+      "fixed": "fixed.ptl",
+      "mutant_py": "mutant_np.py",
+      "fixed_py": "fixed_np.py"
+    },
+    "note": "Yukon must abort at the `log` op that first makes -inf (not at the final mean). NumPy prints nan/inf with only RuntimeWarnings (exit 0)"
+  }
+}

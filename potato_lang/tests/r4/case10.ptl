@@ -1,0 +1,3 @@
+test "é🥔"
+    assert "é" == "🥔"
+end

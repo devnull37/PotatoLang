@@ -1,0 +1,10 @@
+var moves = []
+fn hanoi(n: int, src: str, dst: str, via: str) -> list[str]
+    if n == 0
+        return []
+    end
+    return hanoi(n - 1, src, via, dst) + [f"{src}->{dst}"] + hanoi(n - 1, via, dst, src)
+end
+moves = hanoi(3, "A", "C", "B")
+print(len(moves), moves)
+print(len(hanoi(10, "A", "C", "B")))

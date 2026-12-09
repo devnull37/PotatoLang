@@ -1,0 +1,8 @@
+fn double(x: int) -> int
+    return x * 2
+end
+test "double"
+    let y = double(2)
+    print(y)
+end
+print(double(3))

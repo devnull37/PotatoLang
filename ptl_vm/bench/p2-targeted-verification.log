@@ -1,0 +1,92 @@
+Core release
+   Compiling ptl_vm v0.1.0 (/root/PotatoLang/ptl_vm)
+    Finished `release` profile [optimized] target(s) in 31.49s
+     Running unittests src/lib.rs (ptl_vm/target/release/deps/ptl_vm-b76e0aa33a46b349)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/frames.rs (ptl_vm/target/release/deps/frames-27dfc6deea4be5d8)
+
+running 4 tests
+test deep_recursion_uses_no_native_call_stack ... ok
+test heap_return_remains_valid_after_frame_cleanup ... ok
+test exit_releases_frames_before_another_entry ... ok
+test fault_discards_frames_and_allows_another_entry ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/quickening.rs (ptl_vm/target/release/deps/quickening-b7830eeb07daa2d9)
+
+running 9 tests
+test cached_fields_guard_declaration_identity_and_keep_cow ... ok
+test float_specialization_uses_shared_python_numeric_rules ... ok
+test indirect_call_cache_guards_target_and_current_captures ... ok
+test global_cache_never_keeps_a_value_or_an_initialization_assumption ... ok
+test specialize_deopt_and_respecialize_without_changing_bytecode ... ok
+test comparison_sites_guard_int_float_and_text ... ok
+test profiling_is_opt_in_and_pair_candidates_are_deterministic ... ok
+test quickened_faults_keep_exact_diagnostic_state ... ok
+test seeded_scalar_differential_cases ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+   Doc-tests ptl_vm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+
+P2/P1 integration release
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+   Compiling ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+   Compiling ptl_vm v0.1.0 (/root/PotatoLang/ptl_vm)
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `release` profile [optimized] target(s) in 15m 51s
+     Running tests/yukon_p2.rs (potato_lang/target-p2/release/deps/yukon_p2-8e868df932cc0f50)
+
+running 5 tests
+test changing_scalar_kinds_and_closure_values ... ok
+test profile_fib_pairs ... ignored, development instruction profiling
+test field_cache_global_changes_and_value_semantics ... ok
+test warmed_sites_keep_runtime_diagnostics ... ok
+test corpus_quickened_and_generic_modes_match ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.60s
+
+     Running tests/yukon_vm.rs (potato_lang/target-p2/release/deps/yukon_vm-ffefb3e2dd9c41d8)
+
+running 11 tests
+test deep_calls_use_vm_frames ... ok
+test loops_break_continue ... ok
+test collections_and_closures ... ok
+test lazy_translation ... ok
+test scalar_calls_and_globals ... ok
+test test_blocks_run_only_when_requested ... ok
+test recursion ... ok
+test faults_retain_stack ... ok
+test typed_mutation_fault_preserves_previous_value ... ok
+test formats_and_records ... ok
+test corpus_matches_reference ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.38s
+
+
+
+Opt-in profile hook
+
+running 1 test
+CompareInt -> Branch: 21882
+Const -> CompareInt: 21882
+Const -> IntSub: 21872
+IntSub -> CallDirect: 21872
+Branch -> Return: 10946
+Clear -> Const: 10946
+IntAdd -> Return: 10936
+test profile_fib_pairs ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.10s
+

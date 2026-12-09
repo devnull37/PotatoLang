@@ -1,0 +1,32 @@
+name: Yukon ML examples
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ml:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: potato_lang
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build Yukon VM and reference interpreter
+        run: cargo build --release --locked --no-default-features --manifest-path potato_lang/Cargo.toml --bin potato
+      - name: Test the CI gate
+        run: python3 examples/ml/test_check.py
+      - name: Check, train, test and enforce the 60-second total gate
+        run: python3 examples/ml/check.py --potato potato_lang/target/release/potato --report examples/ml/ci-results.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: yukon-ml-results
+          path: examples/ml/ci-results.json

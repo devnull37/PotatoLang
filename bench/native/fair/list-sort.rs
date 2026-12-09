@@ -1,0 +1,1 @@
+fn rd()->i64{let mut s=String::new();std::io::stdin().read_line(&mut s).unwrap();s.trim().parse().unwrap()}fn main(){let n=rd();let mut xs:Vec<i64>=(0..n).map(|i|(i*7919)%1000003).collect();xs.sort_unstable();let total:i64=xs.iter().sum();println!("{}",total+xs[0]+xs[xs.len()-1]);}

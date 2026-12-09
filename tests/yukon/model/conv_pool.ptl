@@ -1,0 +1,5 @@
+let x = tensor([[[[1.0], [2.0]], [[3.0], [4.0]]]])
+let w = ones(1, 1, 1, 1)
+let b = tensor([3.0])
+print(conv2d(x, w, bias=b))
+print(max_pool2d(x, kernel=2))

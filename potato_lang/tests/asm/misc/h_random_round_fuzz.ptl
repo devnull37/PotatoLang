@@ -1,0 +1,5 @@
+# 150 random floats (seed 42), each rounded three ways and cut. Same floats in both.
+for i in 1..151
+    let x = random() * 2000.0 - 1000.0
+    say round(x), floor(x), ceil(x), int(x)
+end

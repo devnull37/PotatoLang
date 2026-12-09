@@ -1,0 +1,2 @@
+# Underscores are for the source code, not for text.
+say number("1_000")

@@ -1,0 +1,8 @@
+# pick() uses the random numbers in order, so the seed decides every answer.
+say pick([1, 2, 3])
+say pick(["a", "b", "c", "d"])
+say pick(range(1, 101))
+say pick(range(1, 101))
+say pick([[1], [2]])
+say pick([5])
+say pick(range(-50, 51))

@@ -1,0 +1,6 @@
+var words = ["banana", "Apple", "cherry", "fig", "date"]
+words.sort(key=len)
+print(words)
+words.sort(key=lambda w: w.lower(), reverse=True)
+print(words)
+print(sorted(words), sorted(words, key=lambda w: (len(w), w)))

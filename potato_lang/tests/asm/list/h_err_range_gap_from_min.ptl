@@ -1,0 +1,2 @@
+# The gap is 2^63 (more than an i64 can hold), counting down from zero.
+say range(0, -9223372036854775807 - 1 + 1)

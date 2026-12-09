@@ -1,0 +1,10 @@
+let x = 5
+print(1 < x < 10, 1 < x > 10, 0 <= x <= 5, 5 == x == 5.0)
+print(1 < 2 < 3 < 4, 4 > 3 > 3)
+var count = 0
+for v in range(20)
+    if 3 <= v < 8 or 15 < v <= 17
+        count += 1
+    end
+end
+print(count)

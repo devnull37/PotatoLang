@@ -1,0 +1,8 @@
+{
+  "id": "e615_stack_machine",
+  "category": "parsing",
+  "compare": "exact",
+  "tags": [
+    "e6-fresh"
+  ]
+}

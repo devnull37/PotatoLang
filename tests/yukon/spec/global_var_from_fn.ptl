@@ -1,0 +1,7 @@
+var counter = 0
+fn bump(by: int)
+    counter += by
+end
+bump(2)
+bump(3)
+print(counter)

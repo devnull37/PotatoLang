@@ -1,0 +1,7 @@
+fn is_pal(word: str) -> bool
+    let clean = "".join([c.lower() for c in word if c.isalnum()])
+    return clean == clean[::-1]
+end
+for w in ["Racecar", "A man, a plan, a canal: Panama", "potato", "", "No 'x' in Nixon"]
+    print(w, is_pal(w))
+end

@@ -1,0 +1,2 @@
+let v = none
+print(v is None)

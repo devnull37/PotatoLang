@@ -1,0 +1,2 @@
+# Hardening error case: a float division that runs past the largest double (1e308 / 0.1).
+say 10.0 ^ 308 / 0.1

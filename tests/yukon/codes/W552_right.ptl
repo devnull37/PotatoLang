@@ -1,0 +1,6 @@
+test "random pick"
+    random.seed(7)
+    let v = random.randint(1, 6)
+    assert 1 <= v <= 6
+end
+print("ok")

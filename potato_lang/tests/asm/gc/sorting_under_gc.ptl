@@ -1,0 +1,44 @@
+# Sorting under the garbage collector. Sorting more than twenty items uses a merge sort with
+# its own scratch arrays, so collections run in the middle of a sort, while the items live
+# only in the sort's registers and on the stack.
+fn checksum(xs)
+    var total = 0
+    for i in 0..len(xs)
+        total = (total * 7 + xs[i]) % 1000003
+    end
+    ret total
+end
+
+fn in_order(xs)
+    for i in 1..len(xs)
+        if xs[i - 1] > xs[i]
+            ret false
+        end
+    end
+    ret true
+end
+
+var all_sorted = true
+var sums = 0
+for round in 1..61
+    let numbers = shuffle(range(1, 400 + round * 3 + 1))
+    let ordered = sort(numbers)
+    let junk = copy(ordered) # garbage, next to the real result
+    if not in_order(ordered)
+        all_sorted = false
+    end
+    sums += checksum(ordered)
+end
+say "Every sort in order: {all_sorted}"
+say "Checksums add up to {sums}"
+
+let words = split("pear apple fig plum cherry date banana grape lemon kiwi melon lime", " ")
+var big_words = []
+for round in 1..41
+    var mixed = copy(words)
+    mixed += "zucchini {round}"
+    let sorted_words = sort(mixed)
+    big_words += sorted_words[0]
+end
+say "Smallest words: {big_words[0]}, {big_words[39]}"
+say "The last word of the first sort: {sort(words)[11]}"

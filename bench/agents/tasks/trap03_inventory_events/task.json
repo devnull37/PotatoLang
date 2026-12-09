@@ -1,0 +1,16 @@
+{
+  "id": "trap03_inventory_events",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "value-semantics: update through the loop variable",
+    "python_reflex": "`for item in items: if item[0] == name: item[1] -= k` (or `item['qty'] -= k`) expecting the list to change",
+    "yukon": "static",
+    "codes": [
+      "E120",
+      "E107"
+    ],
+    "note": "loop variables are copies and cannot be assigned or mutated; fix uses `items[i][1] -= k`"
+  }
+}

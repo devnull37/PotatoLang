@@ -1,0 +1,23 @@
+let W = int(input().strip())
+let n = int(input().strip())
+var words = []
+for i in range(n):
+    let line = input()
+    for w in line.split():
+        words.append(w)
+    end
+end
+var cur = ""
+for w in words:
+    if cur == "":
+        cur = w
+    elif len(cur) + 1 + len(w) <= W:
+        cur = cur + " " + w
+    else:
+        print(cur)
+        cur = w
+    end
+end
+if cur != "":
+    print(cur)
+end

@@ -1,0 +1,17 @@
+focus vm
+--- tree exit 0
+1 1
+164 1
+164729 1
+8
+[1, 9, 3, 0]
+7 8 164729NoneNone [1, 9, 3, 0]
+
+
+--- vm exit 1
+1 1
+164 1
+164729 1
+
+/root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-1476.ptl:17:9-18 R215 None used in an operation; hint: check `is None` before using the value
+

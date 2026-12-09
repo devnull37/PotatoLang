@@ -1,0 +1,11 @@
+fn is_pal(s)
+    let t = [c.lower() for c in s if c.isascii() and c.isalnum()]
+    return t == t[::-1]
+end
+
+let n = int(input())
+for i in range(n)
+    let line = input()
+    let ans = "YES" if is_pal(line) else "NO"
+    print(ans)
+end

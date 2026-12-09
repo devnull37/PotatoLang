@@ -1,0 +1,11 @@
+# One program, four languages. Bake it and it still says the same thing.
+func weigh(sack)
+    give back sack * 5
+end
+
+new var sacks = [3, 7, 4]
+new var total = 0
+for each sack in sacks
+    add weigh(sack) to total
+end
+say "Total weight: {total} kg"

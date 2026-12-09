@@ -1,0 +1,5 @@
+var d = {"a": 1}
+d["b"] = 2
+print(d.get("c", 0), d.setdefault("c", 3), d.pop("a"), list(d.keys()), list(d.values()), list(d.items()))
+d.update({"z": 26})
+print(d, "z" in d, len(d))

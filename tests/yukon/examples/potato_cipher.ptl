@@ -1,0 +1,65 @@
+# Secret potato messages: a Caesar cipher built with lists, for each and find
+let alphabet = "abcdefghijklmnopqrstuvwxyz"
+
+# Shift every letter along the alphabet. Other characters stay as they are.
+fn shift_text(message, key)
+    var out = []
+    for ch in message
+        let small = ch.lower()
+        let pos = alphabet.find(small)
+        if pos == -1
+            out.append(ch)
+            continue
+        end
+        var moved = alphabet[(pos + key % 26 + 26) % 26]
+        if ch != small
+            moved = moved.upper()
+        end
+        out.append(moved)
+    end
+    return "".join(out)
+end
+
+fn encode(message, key)
+    return shift_text(message, key)
+end
+
+fn decode(message, key)
+    return shift_text(message, -key)
+end
+
+let secret = "Meet me at the Potato Patch at midnight. Bring butter!"
+let key = 3
+let scrambled = encode(secret, key)
+print(f"Plain:     {secret}")
+print(f"Key:       {key}")
+print(f"Scrambled: {scrambled}")
+print(f"Unlocked:  {decode(scrambled, key)}")
+if decode(scrambled, key) == secret
+    print(f"Round trip worked! {spud()}")
+end
+
+# ROT13 is a Caesar cipher with key 13. Doing it twice gives the message back.
+let rot = encode("Spud loves chips", 13)
+print(f"ROT13 once:  {rot}")
+print(f"ROT13 twice: {encode(rot, 13)}")
+
+# Crack a message without the key: try all 26 keys and look for a potato word.
+let intercepted = encode("the gravy is in the fridge", 17)
+print(f"Intercepted: {intercepted}")
+for guess in range(26)
+    let attempt = decode(intercepted, guess)
+    if "gravy" in attempt
+        print(f"Cracked it! The key was {guess}: {attempt}")
+        break
+    end
+end
+
+# list() and strip() are handy for counting the letters in a message.
+var letters = 0
+for ch in list(secret.strip(" .,!?"))
+    if alphabet.find(ch.lower()) != -1
+        letters += 1
+    end
+end
+print(f"The secret has {letters} letters in it.")

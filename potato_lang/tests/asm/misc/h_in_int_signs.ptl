@@ -1,0 +1,5 @@
+# Whole numbers typed with signs, spaces and leading zeros.
+for i in 1..7
+    let n = int(ask("Enter input: \n"))
+    say n
+end

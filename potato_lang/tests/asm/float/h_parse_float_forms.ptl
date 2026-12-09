@@ -1,0 +1,6 @@
+# The float grammar: digits with a point on either side, signs, and exponents.
+say number("5."), number(".5"), number("+.5e+3"), number("1.5E3"), number("00.25")
+say number("1e0000000000000000000000000000002"), number("1e-0"), number("-0.0"), number("-.0e5")
+say float("1e-400"), number("2.5e-324"), number("4.9e-324"), number("1.7976931348623157e308")
+say number("0.1") + number("0.2"), number("1.0000000000000002") * 1.0
+say number("0.30000000000000004") * 3.0, number("1" + "0" * 22 + ".0")

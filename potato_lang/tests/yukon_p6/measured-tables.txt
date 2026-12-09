@@ -1,0 +1,95 @@
+bench/perf: BEFORE (best/median ms)
+workload       CPython             default             VM                  JIT                default speedup vs CPython
+fib            608.207/688.275     37.975/44.044       1316.590/1534.216   35.470/54.109       16.02x
+loop3m         998.776/1151.126    29.421/39.146       1206.648/1317.280   28.672/38.577       33.95x
+startup        22.929/26.994       7.016/8.381         7.471/9.563         6.737/12.299        3.27x
+
+bench/perf: AFTER (best/median ms)
+workload       CPython             default             VM                  JIT                default speedup vs CPython
+fib            702.790/718.648     37.843/56.793       1549.331/1793.749   33.195/59.227       18.57x
+loop3m         890.544/1067.464    35.932/58.013       1137.211/1293.388   30.581/55.908       24.78x
+startup        24.148/29.675       7.897/8.746         7.622/8.155         7.633/8.253         3.06x
+
+Existing C references use the P5 runner gcc -O3 settings (not the P6 -O2 gate).
+workload       C before            C after
+fib            9.196/10.086        8.033/11.489
+loop3m         18.492/23.111       17.065/17.452
+startup        2.813/3.660         3.350/4.228
+
+Before load: [10.671875, 10.232421875, 9.62744140625]; after load: [9.9990234375, 10.486328125, 10.43212890625]
+
+bench/speed: BEFORE (best/median ms)
+workload       CPython             default             VM                  JIT                default speedup vs CPython
+fib            248.884/287.015     18.074/21.432       471.497/580.061     18.596/23.230       13.77x
+loops          3223.955/3691.294   302.306/324.403     6284.214/7634.777   289.994/310.794     10.66x
+strings        4112.903/4626.625   497.536/551.702     496.591/560.079     513.357/611.473     8.27x
+lists          372.118/795.591     >60 s timeout       >60 s timeout       >60 s timeout       unavailable
+
+bench/speed: AFTER (best/median ms)
+workload       CPython             default             VM                  JIT                default speedup vs CPython
+fib            263.682/295.413     17.746/23.094       589.913/705.594     19.155/24.114       14.86x
+loops          2742.561/3270.338   127.081/142.600     6234.031/7026.979   118.479/169.794     21.58x
+strings        3319.574/3620.957   464.454/538.996     398.514/484.924     489.220/520.845     7.15x
+lists          247.420/312.019     29.898/40.057       500.267/589.315     30.349/41.315       8.28x
+
+Before load: [11.29931640625, 10.29345703125, 9.7802734375]; after load: [9.2841796875, 10.2275390625, 10.35498046875]
+
+P6 typed optimization probes: BEFORE and AFTER in the same rotated batch.
+gcc -O2 -ffp-contract=off; best/median ms; CPython speedup uses after default best.
+workload       CPython             gcc -O2             before default      after default       before JIT          after JIT           CPython speedup / default:C
+points         3718.570/4098.220   6.223/7.270         33.186/54.463       24.840/29.317       32.850/37.886       24.108/36.478       149.70x / 3.99x
+sum_floats     713.586/881.195     13.694/15.509       49.348/57.393       30.960/33.641       53.293/58.261       29.782/34.756       23.05x / 2.26x
+bounds         606.677/694.509     7.406/9.154         43.996/53.857       49.945/57.055       42.438/51.620       51.434/52.456       12.15x / 6.74x
+inline         1646.479/1808.633   5.663/7.358         51.730/60.417       43.203/48.325       46.472/54.302       38.515/49.899       38.11x / 7.63x
+
+Typed probe geomean default/C = 4.642x; explicit JIT/C = 4.466x.
+P6 <=1.5x gcc -O2 acceptance gate: NOT MET.
+These four probes are an optimization diagnostic subset, not the complete E1 release manifest.
+Numeric load: [8.3388671875, 9.70751953125, 10.16162109375]
+
+Binaries (SHA256):
+before: 943caf95e4b5431c8fe5621aeec1b2ba7e08e364d8c28f2a7412b66615c11e6f
+after:  3fe16870d58229b58054ae6e0bbc0c5d5f738d69af2772eb0a3b860f2557db04
+
+Warm calls (same process, seven calls after first native entry):
+fib: frontend_ms=1.520028 bytecode_ms=0.063041 first_ms=63.337354 warm_best_ms=23.969403 warm_median_ms=28.646823 raw_ms=[28.646822999999998, 23.969403, 52.404299, 37.222913000000005, 60.485637000000004, 26.632937, 24.586158] stats=Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 8, osr_transfers: 0, fallback: [], compile_time: 7.110141ms }
+loop3m: frontend_ms=0.340093 bytecode_ms=0.036700 first_ms=22.791932 warm_best_ms=20.696069 warm_median_ms=21.164367 raw_ms=[42.877076, 21.035580000000003, 20.696069, 44.04459, 21.164367, 21.286121, 21.040529] stats=Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 8, osr_transfers: 1, fallback: [], compile_time: 1.669756ms }
+points: frontend_ms=1.287673 bytecode_ms=0.036680 first_ms=44.017778 warm_best_ms=17.724382 warm_median_ms=23.636403 raw_ms=[18.042994, 17.724382000000002, 18.369370999999997, 43.741027, 25.505893, 23.636403, 48.321081] stats=Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 8, osr_transfers: 1, fallback: [], compile_time: 1.834612ms }
+sum_floats: frontend_ms=0.337638 bytecode_ms=0.033054 first_ms=26.590496 warm_best_ms=22.451310 warm_median_ms=25.188343 raw_ms=[25.188343, 45.27346, 23.960974999999998, 26.258136, 47.817842999999996, 22.45131, 23.277605] stats=Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 8, osr_transfers: 1, fallback: [], compile_time: 1.878917ms }
+scan: frontend_ms=0.346646 bytecode_ms=0.038403 first_ms=67.906975 warm_best_ms=40.098372 warm_median_ms=66.593786 raw_ms=[54.411265, 76.052227, 112.455394, 66.59378600000001, 40.098372, 62.359947, 67.57094199999999] stats=Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 8, osr_transfers: 1, fallback: [], compile_time: 2.793663ms }
+inline_loop: frontend_ms=0.314263 bytecode_ms=0.034267 first_ms=31.149168 warm_best_ms=27.934927 warm_median_ms=49.650263 raw_ms=[27.934927, 51.950990000000004, 51.046653, 53.629413, 38.303766, 49.650263, 31.343701000000003] stats=Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 8, osr_transfers: 1, fallback: [], compile_time: 2.440664ms }
+
+Actual public-runner native coverage (includes module loop lifting):
+bench/perf/p5/fib.ptl:
+JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.143074ms }
+bench/perf/p5/fib.ptl: stdout="2178309\n"
+bench/perf/p5/loop3m.ptl:
+JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.648857ms }
+bench/perf/p5/loop3m.ptl: stdout="315\n"
+bench/perf/p5/startup.ptl:
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }
+bench/perf/p5/startup.ptl: stdout="Hello, World\n"
+bench/speed/p5/fib.ptl:
+JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.414267ms }
+bench/speed/p5/fib.ptl: stdout="832040\n"
+bench/speed/p5/loops.ptl:
+JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 2, fallback: [], compile_time: 4.824763ms }
+bench/speed/p5/loops.ptl: stdout="10753712\n315\n"
+bench/speed/p5/strings.ptl:
+JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 16.029779ms }
+bench/speed/p5/strings.ptl: stdout="300300\n188890 20000 true\n"
+bench/speed/p5/lists.ptl:
+JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 13.70785ms }
+bench/speed/p5/lists.ptl: stdout="15000206337 150000 0 100002 1000 20813 87299\n"
+
+Verification counts:
+release-final.log: 382 passed, 2 ignored across 35 suites.
+release.log: 381 passed, 2 ignored across 35 suites.
+final-targeted.log: 77 passed, 0 ignored across 5 suites.
+jit-release.log: 32 passed, 0 ignored across 7 suites.
+vm-release.log: 13 passed, 0 ignored across 4 suites.
+no-feature.log: 27 passed, 0 ignored across 4 suites.
+Public interpreter/VM/JIT parity: 678/678 identical stdout, exit and full detailed diagnostic JSON.
+Final differential fuzz (fresh checked source and native compilation for every program):
+{"schema":"ptl.p5-fuzz/1","programs":100000,"seed":20533,"divergences":0,"native_calls":83244,"faults":11751,"speed_compiles":4,"seconds":107.026}
+{"schema": "ptl.p5-fuzz-resources/1", "exit": 0, "wall_s": 107.0294062490575, "peak_rss_kb": 12700}

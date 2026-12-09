@@ -1,0 +1,7 @@
+# split with no separator: every White_Space character cuts; look-alikes do not
+say split("ab c d e f g h　i j")
+say split("a​b﻿c᠎d‌e­f")
+say split("\t x  y　 ")
+say split("　")
+say split("")
+say split("日 本 語")

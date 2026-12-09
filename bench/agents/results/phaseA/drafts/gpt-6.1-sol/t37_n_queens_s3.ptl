@@ -1,0 +1,35 @@
+fn search(mask, columns, left_diagonals, right_diagonals, path)
+    if columns == mask
+        return (1, path)
+    end
+
+    var available = mask & ~(columns | left_diagonals | right_diagonals)
+    var count = 0
+    var first = []
+
+    while available != 0
+        let bit = available & -available
+        available = available - bit
+        let result = search(mask, columns | bit, ((left_diagonals | bit) << 1) & mask, (right_diagonals | bit) >> 1, path + [bit.bit_length()])
+        count = count + result[0]
+        if len(first) == 0 and result[0] > 0
+            first = result[1]
+        end
+    end
+
+    return (count, first)
+end
+
+let t = int(input())
+let cache = {}
+var i = 0
+while i < t
+    let n = int(input())
+    if n not in cache
+        cache[n] = search((1 << n) - 1, 0, 0, 0, [])
+    end
+    let answer = cache[n]
+    let values = [answer[0]] + answer[1]
+    print(" ".join(map(str, values)))
+    i = i + 1
+end

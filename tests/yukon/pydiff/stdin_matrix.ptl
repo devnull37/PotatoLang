@@ -1,0 +1,9 @@
+let dims = input().split()
+let r = int(dims[0])
+let c = int(dims[1])
+var m = []
+for _ in range(r)
+    m.append([int(v) for v in input().split()])
+end
+print([sum(row) for row in m])
+print([sum(m[i][j] for i in range(r)) for j in range(c)])

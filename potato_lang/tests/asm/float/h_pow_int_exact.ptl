@@ -1,0 +1,4 @@
+# Integer-valued powers whose results are exact doubles: they must match to the last bit.
+say 2.0 ^ 53, 3.0 ^ 33, 10.0 ^ 22, 7.0 ^ 18, 2.0 ^ 1023
+say (-3.0) ^ 33, (-2.0) ^ 63, 5.0 ^ 22, 1.5 ^ 40, 0.5 ^ 60
+say 2 ^ 62, 3 ^ 39, 2.5 ^ 2, 0.125 ^ 3

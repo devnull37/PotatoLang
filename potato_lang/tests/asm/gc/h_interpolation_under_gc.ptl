@@ -1,0 +1,20 @@
+# Interpolation keeps the parts it has already made while a later part runs a function that makes
+# a lot of garbage. Every finished line must be exactly right.
+fn noisy(k)
+    var junk = []
+    for i in 1..41
+        junk += "noise {k}.{i}" * 2
+    end
+    ret len(junk)
+end
+
+fn label_for(k)
+    let parts = [k, "part {k}"]
+    ret "label {parts[1]} with {len(parts)} items"
+end
+
+let base = "alpha"
+let numbers = [1, 2.5, "three", [4]]
+for r in 1..31
+    say "{base} {noisy(r)} {numbers} {label_for(r)} {noisy(r + 1)}"
+end

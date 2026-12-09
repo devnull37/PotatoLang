@@ -1,0 +1,4 @@
+let keys = ["x", "y", "z"]
+let vals = [1, 2, 3]
+let d = dict(zip(keys, vals))
+print(d, dict([("a", 1), ("b", 2)]))

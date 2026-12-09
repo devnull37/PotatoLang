@@ -1,0 +1,1 @@
+print(round(3.7), round(3.7) + 1, int(-3.5), math.floor(3.7), math.ceil(3.2))

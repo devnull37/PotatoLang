@@ -1,0 +1,5 @@
+    Checking ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+    Checking ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+    Checking ptl_vm v0.1.0 (/root/PotatoLang/ptl_vm)
+    Checking potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.18s

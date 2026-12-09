@@ -1,0 +1,77 @@
+fn parse_csv(line)
+    let fields = []
+    var field = ""
+    var quoted = False
+    var i = 0
+    while i < len(line):
+        let ch = line[i]
+        if ch == '"':
+            if quoted and i + 1 < len(line) and line[i + 1] == '"':
+                field = field + '"'
+                i = i + 2
+            else:
+                quoted = not quoted
+                i = i + 1
+            end
+        elif ch == ',' and not quoted:
+            fields.append(field)
+            field = ""
+            i = i + 1
+        else:
+            field = field + ch
+            i = i + 1
+        end
+    end
+    fields.append(field)
+    return fields
+end
+
+fn format_average(total, count)
+    if count == 0:
+        return "-"
+    end
+    let scaled = abs(total) * 100
+    var cents = scaled // count
+    if (scaled % count) * 2 >= count:
+        cents = cents + 1
+    end
+    var sign = ""
+    if total < 0 and cents > 0:
+        sign = "-"
+    end
+    let whole = cents // 100
+    let fraction = cents % 100
+    return f"{sign}{whole}.{fraction:02d}"
+end
+
+let names = input().split()
+let n = int(input())
+let header = parse_csv(input())
+let group_index = header.index(names[0])
+let value_index = header.index(names[1])
+let groups = {}
+var row_number = 1
+
+while row_number < n:
+    let row = parse_csv(input())
+    let group = row[group_index]
+    let value = row[value_index]
+    if group not in groups:
+        groups[group] = (0, 0)
+    end
+    if value != "":
+        let previous = groups[group]
+        groups[group] = (previous[0] + 1, previous[1] + int(value))
+    end
+    row_number = row_number + 1
+end
+
+let keys = sorted(groups)
+var index = 0
+while index < len(keys):
+    let group = keys[index]
+    let stats = groups[group]
+    let average = format_average(stats[1], stats[0])
+    print(f"{group}|{stats[0]}|{average}")
+    index = index + 1
+end

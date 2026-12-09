@@ -1,0 +1,42 @@
+# Potato mad libs: answer a few questions and get a silly kitchen story (text tools galore)
+say "Let's write a potato story together! {spud()}"
+say "Answer each question. Press Enter on an empty line to let Spud choose."
+say ""
+
+# Ask for one word. If the answer is empty, Spud picks a word from the backup list.
+fn ask_word(question, backups)
+    let answer = ask(question)
+    var word = trim(answer)
+    if word == ""
+        word = pick(backups)
+        say "  (Spud picks: {word})"
+    end
+    ret lower(word)
+end
+
+let adjective = ask_word("An adjective (like crispy): ", ["fluffy", "golden", "lumpy"])
+let animal = ask_word("An animal: ", ["goose", "badger", "llama"])
+let verb = ask_word("A verb (like dance): ", ["wiggle", "juggle", "yodel"])
+let amount = ask_num("A number: ")
+let sauce = ask_word("A sauce: ", ["gravy", "ketchup", "garlic butter"])
+
+let variety = potato()
+var story = "Once upon a time, a {adjective} {variety} potato lived next to a {animal}. "
+story += "Every morning they would {verb} together in the vegetable patch. "
+story += "One day the {animal} found {amount} bottles of {sauce} and threw a big sauce party. "
+story += "And that is why, to this day, every {adjective} potato can {verb}."
+
+say ""
+say "=== Your story ==="
+# Print the story one sentence per line by splitting it at each '. '
+for sentence in split(story, ". ")
+    say "  " + peel(sentence) + "."
+end
+
+say ""
+say "Story stats:"
+let words = split(story)
+say "  {len(words)} words, {len(chars(story))} characters."
+say "  The word '{animal}' shows up {len(split(story, animal)) - 1} times."
+say "  Shouted version of the title: " + upper("the {adjective} {animal}")
+say "  Starring Spud: " + replace(split(story, ". ")[0], variety + " potato", "potato called Spud") + "."

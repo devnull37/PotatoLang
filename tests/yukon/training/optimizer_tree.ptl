@@ -1,0 +1,15 @@
+type P(w: tensor, b: float)
+let p = P(tensor([1.0, -2.0], dtype=f64), 3.0)
+let g = P(tensor([0.5, -1.0], dtype=f64), 1.5)
+let q = sgd(p, g, lr=0.1)
+assert q.w.tolist() == [0.95, -1.9]
+assert q.b == 2.85
+assert p.w.tolist() == [1.0, -2.0]
+let st = adam_state(p)
+let p1, st1 = adam(p, g, st)
+assert st.step == 0
+assert st1.step == 1
+assert p1.w.shape == p.w.shape
+let clipped = clip_grad_norm(g, 1.0)
+assert clipped.w.shape == g.w.shape
+print("optimizer tree ok")

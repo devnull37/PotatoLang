@@ -1,0 +1,5 @@
+var d = {i: str(i) for i in range(10)}
+for k in [1, 3, 5]
+    del d[k]
+end
+print(len(d), list(d)[:4], d.get(3, "gone"))

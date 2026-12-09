@@ -1,0 +1,45 @@
+# A table of slots. Random steps replace, drop and read them, and every slot is checked against
+# the id it was made from. A block that the collector freed too early shows up as a wrong text.
+var ids = []
+var texts = []
+for s in 1..49
+    ids += 0
+    texts += 0
+end
+fn text_for(id)
+    ret "slot {id} " * (id % 5)
+end
+var wrong = 0
+var made = 0
+for step in 1..2501
+    var s = random(1, 48)
+    let choice = random(1, 10)
+    if choice <= 6
+        ids[s - 1] = step
+        texts[s - 1] = text_for(step)
+        made += 1
+    elif choice <= 8
+        texts[s - 1] = [step, text_for(step)] # sometimes a list instead of a text
+        ids[s - 1] = step
+        made += 1
+    else
+        ids[s - 1] = 0
+        texts[s - 1] = 0
+    end
+    if ids[s - 1] > 0
+        let noise = "noise {step}" * 3
+        let now = texts[s - 1]
+        if type_of(now) == "text"
+            if now != text_for(ids[s - 1])
+                wrong += 1
+            end
+        end
+    end
+end
+var live = 0
+for s in 1..49
+    if ids[s - 1] > 0
+        live += 1
+    end
+end
+say "Made {made} texts, {live} slots still hold something, wrong texts: {wrong}."

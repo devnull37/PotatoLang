@@ -1,0 +1,7 @@
+fn pick(flag: bool)
+    if flag
+        return 1
+    end
+    return "one"
+end
+print(pick(True))

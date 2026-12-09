@@ -1,0 +1,3 @@
+print("ab".center(8, "*"), "ab".ljust(5, "-") + "|", "ab".rjust(5) + "|")
+print("42".zfill(5), "-42".zfill(5), "abc".center(2))
+print("abc".center(6), "[" + "x".center(4) + "]")

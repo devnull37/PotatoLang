@@ -1,0 +1,16 @@
+fn steps(start: int) -> int
+    var n = start
+    var k = 0
+    while n != 1
+        if n % 2 == 0
+            n //= 2
+        else
+            n = 3 * n + 1
+        end
+        k += 1
+    end
+    return k
+end
+let best = max(range(1, 30), key=steps)
+print(best, steps(best))
+print([steps(i) for i in range(1, 11)])

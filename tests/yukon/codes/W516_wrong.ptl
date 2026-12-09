@@ -1,0 +1,2 @@
+let a = ones(2, 3)
+print(sum(a, dim=1).shape)

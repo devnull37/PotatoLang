@@ -1,0 +1,60 @@
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.04s
+     Running tests/yukon_p5.rs (/root/.cache/ptl-targets/p7b/release/deps/yukon_p5-c92d2255e33e86cd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/yukon_p6.rs (/root/.cache/ptl-targets/p7b/release/deps/yukon_p6-b651a6232ebd975b)
+
+running 2 tests
+test annotated_list_growth_validates_only_new_elements ... ok
+test list_growth_is_linear_in_all_enabled_tiers ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+
+     Running tests/yukon_p7.rs (/root/.cache/ptl-targets/p7b/release/deps/yukon_p7-7c1d827c6401f0bf)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/yukon_r4.rs (/root/.cache/ptl-targets/p7b/release/deps/yukon_r4-ba7afdac01b7c956)
+
+running 14 tests
+test close_numbers_and_tensor_shape_and_tolerances ... ok
+test assert_close_keyword_failures_keep_sides_and_text_faults_keep_fixes ... ok
+test deadlines_kill_infinite_loops_and_sleep_within_100ms ... ok
+test equality_sides_are_evaluated_once ... ok
+test close_preserves_scalar_assertion_semantics_during_autodiff ... ok
+test fails_is_lazy_test_only_and_recovers_fault_context ... ok
+test output_is_bounded_at_unicode_boundaries ... ok
+test output_and_memory_caps_produce_limit_envelopes ... ok
+test rerun_selects_exact_failures_across_files_and_shell_quotes ... ok
+test seed_input_exit_and_stream_are_preserved ... ok
+test test_state_is_reproducible_and_fail_fast_counts_skips ... ok
+test setup_faults_and_test_exit_are_reported ... ok
+test warnings_are_attached_to_tests ... ok
+test thirty_golden_ndjson_files ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+
+     Running tests/yukon_vm.rs (/root/.cache/ptl-targets/p7b/release/deps/yukon_vm-1ceb01b9209a7490)
+
+running 13 tests
+test collections_and_closures ... ok
+test deep_calls_use_vm_frames ... ok
+test faults_retain_stack ... ok
+test formats_and_records ... ok
+test lazy_translation ... ok
+test loops_break_continue ... ok
+test method_receiver_faults_and_none_string_coercion_match_reference ... ok
+test read_only_methods_preserve_receiver_places_and_callback_changes ... ok
+test recursion ... ok
+test scalar_calls_and_globals ... ok
+test test_blocks_run_only_when_requested ... ok
+test typed_mutation_fault_preserves_previous_value ... ok
+test corpus_matches_reference ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+

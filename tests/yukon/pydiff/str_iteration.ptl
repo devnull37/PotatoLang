@@ -1,0 +1,8 @@
+var vowels = 0
+for ch in "Programming in Yukon"
+    if ch.lower() in "aeiou"
+        vowels += 1
+    end
+end
+print(vowels)
+print(list("abc"), sorted("banana"), "".join(sorted("banana")))

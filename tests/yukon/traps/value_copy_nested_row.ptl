@@ -1,0 +1,4 @@
+var grid = [[0, 0], [0, 0]]
+var row = grid[0]
+row[0] = 9
+print(grid, row)

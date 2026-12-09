@@ -1,0 +1,2 @@
+# Negative zero as the first bound: still a float, so the message shows -0.0.
+say random(-0.0, 1)

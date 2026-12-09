@@ -1,0 +1,2 @@
+let table = ones(2, 3)
+print(embedding(table, tensor([2])))

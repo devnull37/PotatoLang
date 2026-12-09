@@ -1,0 +1,2 @@
+say "bye"
+exit(4)

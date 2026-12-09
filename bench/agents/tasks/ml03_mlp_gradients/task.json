@@ -1,0 +1,7 @@
+{
+  "id": "ml03_mlp_gradients",
+  "category": "ml",
+  "compare": "float",
+  "tags": [],
+  "tol": 0.001
+}

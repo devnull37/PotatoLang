@@ -1,0 +1,39 @@
+let data = input()
+var rest = []
+var n = int(data.strip())
+for i in range(n):
+    rest.append(input())
+end
+var inv = {}
+for line in rest:
+    let parts = line.split()
+    if len(parts) == 0:
+        continue
+    end
+    let cmd = parts[0]
+    if cmd == "add":
+        let name = parts[1]
+        let q = int(parts[2])
+        inv[name] = inv.get(name, 0) + q
+    elif cmd == "remove":
+        let name = parts[1]
+        let q = int(parts[2])
+        let cur = inv.get(name, 0)
+        if cur < q:
+            print("ERROR not enough " + name)
+        elif cur == q:
+            inv.pop(name)
+        else:
+            inv[name] = cur - q
+        end
+    elif cmd == "query":
+        let name = parts[1]
+        print(name + " " + str(inv.get(name, 0)))
+    elif cmd == "count":
+        print(len(inv))
+    end
+end
+print("---")
+for k in sorted(inv.keys()):
+    print(k + " " + str(inv[k]))
+end

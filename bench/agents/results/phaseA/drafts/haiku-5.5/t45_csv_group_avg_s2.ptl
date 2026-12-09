@@ -1,0 +1,89 @@
+fn parse_line(line)
+  var fields = []
+  var cur = ""
+  var inq = False
+  var i = 0
+  var c = ""
+  let n2 = len(line)
+  while i < n2
+    c = line[i]
+    if inq
+      if c == '"'
+        if i + 1 < n2 and line[i + 1] == '"'
+          cur = cur + '"'
+          i = i + 1
+        else
+          inq = False
+        end
+      else
+        cur = cur + c
+      end
+    else
+      if c == '"'
+        inq = True
+      elif c == ","
+        fields.append(cur)
+        cur = ""
+      else
+        cur = cur + c
+      end
+    end
+    i = i + 1
+  end
+  fields.append(cur)
+  return fields
+end
+
+let parts = input().split()
+let gname = parts[0]
+let vname = parts[1]
+let n = int(input().strip())
+
+var rows = []
+var k = 0
+while k < n
+  rows.append(parse_line(input().rstrip("\r")))
+  k = k + 1
+end
+
+let header = rows[0]
+let gi = header.index(gname)
+let vi = header.index(vname)
+
+var cnt = {}
+var tot = {}
+
+for r in rows[1:]
+  let g = r[gi]
+  let v = r[vi]
+  if g not in cnt
+    cnt[g] = 0
+    tot[g] = 0
+  end
+  if v != ""
+    cnt[g] = cnt[g] + 1
+    tot[g] = tot[g] + int(v)
+  end
+end
+
+for g in sorted(list(cnt.keys()))
+  let c = cnt[g]
+  let s = tot[g]
+  if c == 0
+    print(g + "|0|-")
+  else
+    let a = abs(s)
+    let r2 = (200 * a + c) // (2 * c)
+    var sign = ""
+    if s < 0 and r2 != 0
+      sign = "-"
+    end
+    let ip = r2 // 100
+    let fp = r2 % 100
+    var fps = str(fp)
+    if fp < 10
+      fps = "0" + fps
+    end
+    print(f"{g}|{str(c)}|{sign}{str(ip)}.{fps}")
+  end
+end

@@ -1,0 +1,46 @@
+# The great potato quiz: multiple choice questions kept as lists inside a list
+# Each question is [question, [choices], number of the right choice].
+# A list must fit on one line, so we build the quiz one question at a time with add.
+var quiz = []
+quiz += ["Where were potatoes first grown?", ["Ireland", "The Andes in South America", "Idaho"], 2]
+quiz += ["Which family do potatoes belong to?", ["Nightshades", "Roses", "Grasses"], 1]
+quiz += ["What are the 'eyes' of a potato?", ["Seeds", "Bruises", "Buds that can grow new plants"], 3]
+quiz += ["Which dish is grated potato fried flat?", ["Rosti", "Gnocchi", "Vichyssoise"], 1]
+quiz += ["What colour is an Adirondack Blue inside?", ["White", "Blue-purple", "Green"], 2]
+
+var score = 0
+var question_number = 0
+say "Welcome to the Great Potato Quiz! {len(quiz)} questions. {spud()}"
+
+# shuffle() gives back a new list in a random order, so every game feels fresh.
+for item in shuffle(quiz)
+    question_number += 1
+    let question = item[0]
+    let choices = item[1]
+    let right = item[2]
+    say ""
+    say "Question {question_number}: {question}"
+    for c in 1..len(choices) + 1
+        say "  {c}) {choices[c - 1]}"
+    end
+    let answer = ask_num("Your answer (1-{len(choices)}): ")
+    if answer == right
+        score += 1
+        say "Correct! Have a chip."
+    else
+        say "Not quite. The answer was {right}) {choices[right - 1]}."
+    end
+end
+
+say ""
+let percent = score * 100 / len(quiz)
+say "You scored {score} out of {len(quiz)} ({percent}%)."
+if percent == 100
+    say upper("perfect score! you are the potato professor!")
+    draw potato
+elif percent >= 60
+    say "A fine harvest. Spud is proud of you."
+else
+    say "Back to the field to study, little sprout."
+end
+say "Bonus fact for the road: {potato_fact()}"

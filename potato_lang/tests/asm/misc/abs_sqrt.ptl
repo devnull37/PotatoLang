@@ -1,0 +1,8 @@
+# abs and sqrt on ints and floats. Float results are checked as whole numbers (int(x * k)).
+say int(abs(0.0 - 2.5) * 10.0), int(abs(2.5) * 10.0), int(abs(0.0) * 10.0)
+say int(abs(0.0 - 1000000.25) * 100.0), int(abs(0.0 - 0.0) + 7.0)
+say abs(0 - 1), abs(0 - 1000000000000)
+say int(sqrt(16)), int(sqrt(1)), int(sqrt(0)), int(sqrt(2.25) * 100.0)
+say int(sqrt(2.0) * 1000000.0), int(sqrt(0.0 - 0.0) * 10.0)
+say int(sqrt(10) * 1000.0), int(sqrt(9223372036854776000.0) / 1000.0)
+say int(sqrt(0.5) * 1000000.0)

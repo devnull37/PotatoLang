@@ -1,0 +1,18 @@
+fn shift(text: str, k: int) -> str
+    var out = ""
+    for ch in text
+        if ch.isalpha() and ch.islower()
+            out += chr((ord(ch) - ord("a") + k) % 26 + ord("a"))
+        elif ch.isalpha() and ch.isupper()
+            out += chr((ord(ch) - ord("A") + k) % 26 + ord("A"))
+        else
+            out += ch
+        end
+    end
+    return out
+end
+let msg = "Meet me at the Potato Patch!"
+let enc = shift(msg, 3)
+print(enc)
+print(shift(enc, -3))
+print(shift("abc xyz", 13), shift(shift("abc xyz", 13), 13))

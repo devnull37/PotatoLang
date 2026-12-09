@@ -1,0 +1,6 @@
+# The very top of the i64 range, counting up and down.
+let hi = 9223372036854775807
+say range(hi - 2, hi + 1)
+say range(hi, hi - 2 + 1)
+say range(hi - 1, hi - 1 + 1)
+say range(hi - 3, hi - 3 + 1)

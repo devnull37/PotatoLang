@@ -1,0 +1,7 @@
+fn double(x: int) -> int
+    return x * 2
+end
+test "double"
+    assert double(2) == 4
+end
+print(double(3))

@@ -1,0 +1,3 @@
+test "wrongcode"
+    assert fails(1 / 0, "R214")
+end

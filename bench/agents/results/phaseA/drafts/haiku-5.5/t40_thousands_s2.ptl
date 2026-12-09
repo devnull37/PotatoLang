@@ -1,0 +1,38 @@
+let count = int(input())
+for k in range(count)
+  let line = input().strip()
+  let neg = line[0] == "-"
+  var body = line
+  if neg
+    body = line[1:]
+  end
+  let parts = body.split(".")
+  let ip = parts[0]
+  var fp = ""
+  if len(parts) > 1
+    fp = parts[1]
+  end
+  let fp2 = (fp + "00")[:2]
+  let d3 = (fp + "000")[2]
+  var n = int(ip + fp2)
+  if d3 >= "5"
+    n = n + 1
+  end
+  let whole = n // 100
+  let cents = n % 100
+  let w = str(whole)
+  let L = len(w)
+  var out = ""
+  var i = 0
+  while i < L
+    if i > 0 and (L - i) % 3 == 0
+      out = out + ","
+    end
+    out = out + w[i]
+    i = i + 1
+  end
+  if neg and n != 0
+    out = "-" + out
+  end
+  print(out + "." + ("0" + str(cents))[-2:])
+end

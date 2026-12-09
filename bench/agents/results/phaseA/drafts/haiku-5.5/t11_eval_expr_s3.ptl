@@ -1,0 +1,117 @@
+fn tdiv(a, b)
+  let q = abs(a) // abs(b)
+  return -q if (a < 0) != (b < 0) else q
+end
+
+fn prec(op)
+  if op == "+" or op == "-"
+    return 1
+  end
+  if op == "*" or op == "/"
+    return 2
+  end
+  return 3
+end
+
+fn apply_op(op, vals)
+  if op == "u"
+    let a = vals.pop()
+    vals.append(-a)
+    return True
+  end
+  let b = vals.pop()
+  let a = vals.pop()
+  if op == "+"
+    vals.append(a + b)
+  end
+  if op == "-"
+    vals.append(a - b)
+  end
+  if op == "*"
+    vals.append(a * b)
+  end
+  if op == "/"
+    if b == 0
+      return False
+    end
+    vals.append(tdiv(a, b))
+  end
+  return True
+end
+
+fn tokenize(s)
+  let toks = []
+  var i = 0
+  while i < len(s)
+    let c = s[i]
+    if c.isdigit()
+      var j = i
+      while j < len(s) and s[j].isdigit()
+        j = j + 1
+      end
+      toks.append(s[i:j])
+      i = j
+    else
+      if not c.isspace()
+        toks.append(c)
+      end
+      i = i + 1
+    end
+  end
+  return toks
+end
+
+fn evaluate(toks)
+  let vals = []
+  let ops = []
+  var expect = True
+  for t in toks
+    if t.isdigit()
+      vals.append(int(t))
+      expect = False
+    else
+      if t == "("
+        ops.append(t)
+        expect = True
+      else
+        if t == ")"
+          while ops[-1] != "("
+            if not apply_op(ops.pop(), vals)
+              return None
+            end
+          end
+          ops.pop()
+          expect = False
+        else
+          if expect
+            ops.append("u")
+          else
+            while len(ops) > 0 and ops[-1] != "(" and prec(ops[-1]) >= prec(t)
+              if not apply_op(ops.pop(), vals)
+                return None
+              end
+            end
+            ops.append(t)
+            expect = True
+          end
+        end
+      end
+    end
+  end
+  while len(ops) > 0
+    if not apply_op(ops.pop(), vals)
+      return None
+    end
+  end
+  return vals[-1]
+end
+
+let n = int(input())
+for k in range(n)
+  let r = evaluate(tokenize(input()))
+  if r is None
+    print("DIV0")
+  else
+    print(r)
+  end
+end

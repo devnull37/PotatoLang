@@ -1,0 +1,45 @@
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+    Finished `release` profile [optimized] target(s) in 1m 13s
+     Running tests/fused.rs (ptl_tensor/target/release/deps/fused-ab2059ce557c7c39)
+
+running 10 tests
+test safe_gemm_wrapper_validates_and_does_not_touch_padding ... ok
+test tracked_tile_and_gemm_inputs_keep_gradients ... ok
+test signed_zero_and_nonfinite_values ... ok
+test strides_bias_broadcast_scalar_and_shape_checks ... ok
+test validation_and_fallbacks ... ok
+test reductions_match_m1_tree_order ... ok
+test relu_mul_add_scalar_order_and_no_contraction ... ok
+test gemm_epilogues_edges_k_panels_strides_and_batches ... ok
+test all_float_ops_and_random_long_chains ... ok
+test streaming_stores_preserve_rounding_and_are_visible_after_join ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+
+     Running tests/gradcheck.rs (ptl_tensor/target/release/deps/gradcheck-157e5c578b046c80)
+
+running 8 tests
+test grad_api_behaviour ... ok
+test grad_unary_ops ... ok
+test grad_softmax_family ... ok
+test grad_binary_ops_with_broadcasting ... ok
+test grad_composite_mlp_and_reuse ... ok
+test grad_matmul ... ok
+test grad_shape_ops ... ok
+test grad_reductions ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/m5_training.rs (ptl_tensor/target/release/deps/m5_training-56e5b693fec9d857)
+
+running 7 tests
+test global_norm_is_stable_and_clipping_is_functional ... ok
+test adam_matches_scalar_bias_correction_and_keeps_snapshots ... ok
+test nonfinite_faults_at_first_primitive_and_scoped_override_restores ... ok
+test stable_losses_large_logits_and_dense_label_gradients ... ok
+test minibatches_shuffle_samples_include_tail_and_preserve_alignment ... ok
+test nonfinite_rows_do_not_hide_finite_row_overflow ... ok
+test fused_relu_cannot_hide_negative_overflow_even_in_parallel_tiles ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+

@@ -1,0 +1,7 @@
+# The whole i64 range: lo is the smallest int, hi the largest.
+let lo = 0 - 9223372036854775807 - 1
+let hi = 9223372036854775807
+for i in 1..41
+    say random(lo, hi)
+end
+say random(lo, lo), random(hi, hi)

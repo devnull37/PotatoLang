@@ -1,0 +1,23 @@
+let data = input().split()
+let A = int(data[1])
+let coins = [int(x) for x in input().split()]
+let MOD = 1000000007
+let INF = 1000000000000
+let ways = [0] * (A + 1)
+let best = [INF] * (A + 1)
+ways[0] = 1
+best[0] = 0
+for c in coins
+    for a in range(c, A + 1)
+        ways[a] = (ways[a] + ways[a - c]) % MOD
+        if best[a - c] + 1 < best[a]
+            best[a] = best[a - c] + 1
+        end
+    end
+end
+var mn = best[A]
+if mn >= INF
+    mn = -1
+end
+print(f"ways {ways[A]}")
+print(f"min {mn}")

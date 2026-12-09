@@ -1,0 +1,2 @@
+let x = tensor([[4.0, 4.0], [8.0, 8.0]])
+print(layer_norm(x, bias=tensor([2.0, 3.0])))

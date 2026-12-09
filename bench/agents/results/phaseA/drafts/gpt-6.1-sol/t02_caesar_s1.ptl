@@ -1,0 +1,28 @@
+let shift = int(input()) % 26
+let n = int(input())
+var i = 0
+var line = ""
+var result = ""
+var j = 0
+var c = ""
+var code = 0
+
+while i < n:
+    line = input()
+    result = ""
+    j = 0
+    while j < len(line):
+        c = line[j]
+        code = ord(c)
+        if 65 <= code <= 90:
+            result += chr(65 + (code - 65 + shift) % 26)
+        elif 97 <= code <= 122:
+            result += chr(97 + (code - 97 + shift) % 26)
+        else:
+            result += c
+        end
+        j += 1
+    end
+    print(result)
+    i += 1
+end

@@ -1,0 +1,72 @@
+fn queens(n)
+    var count = 0
+    var first = []
+    var cols = []
+    var nextc = [1]
+    var r = 0
+    var c = 0
+    var ok = false
+    var i = 0
+    var pc = 0
+    while len(nextc) > 0
+        r = len(cols)
+        c = nextc[len(nextc) - 1]
+        nextc[len(nextc) - 1] = c + 1
+        if c <= n
+            ok = true
+            i = 0
+            while i < r
+                pc = cols[i]
+                if pc == c or c - r == pc - i or c + r == pc + i
+                    ok = false
+                end
+                i = i + 1
+            end
+            if ok
+                cols.append(c)
+                if len(cols) == n
+                    count = count + 1
+                    if len(first) == 0
+                        first = list(cols)
+                    end
+                    cols.pop()
+                else
+                    nextc.append(1)
+                end
+            end
+        else
+            nextc.pop()
+            if len(cols) > 0
+                cols.pop()
+            end
+        end
+    end
+    return [count, first]
+end
+
+var t = int(input())
+var case_i = 0
+var n = 0
+var res = []
+var count = 0
+var first = []
+var parts = []
+var j = 0
+while case_i < t
+    n = int(input())
+    res = queens(n)
+    count = res[0]
+    first = res[1]
+    if count == 0
+        print(0)
+    else
+        parts = [str(count)]
+        j = 0
+        while j < len(first)
+            parts.append(str(first[j]))
+            j = j + 1
+        end
+        print(" ".join(parts))
+    end
+    case_i = case_i + 1
+end

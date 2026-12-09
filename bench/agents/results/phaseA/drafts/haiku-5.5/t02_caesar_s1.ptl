@@ -1,0 +1,22 @@
+fn shift_char(c, k)
+    if "a" <= c and c <= "z"
+        return chr((ord(c) - 97 + k) % 26 + 97)
+    end
+    if "A" <= c and c <= "Z"
+        return chr((ord(c) - 65 + k) % 26 + 65)
+    end
+    return c
+end
+
+let s = int(input())
+let k = s % 26
+let n = int(input())
+
+for i in range(n)
+    let line = input()
+    var result = ""
+    for ch in line
+        result = result + shift_char(ch, k)
+    end
+    print(result)
+end

@@ -1,0 +1,39 @@
+fn is_leap(y)
+    return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+end
+
+fn days_from_epoch(y, m, d)
+    let yy = y - 1
+    var total = yy * 365 + yy // 4 - yy // 100 + yy // 400
+    let mdays = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    var i = 0
+    while i < m - 1
+        total = total + mdays[i]
+        i = i + 1
+    end
+    if m > 2 and is_leap(y)
+        total = total + 1
+    end
+    return total + d
+end
+
+fn parse_date(s)
+    let parts = s.split("-")
+    return [int(parts[0]), int(parts[1]), int(parts[2])]
+end
+
+let weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+let epoch = days_from_epoch(2000, 1, 1)
+let n = int(input())
+var k = 0
+while k < n
+    let two = input().split(" ")
+    let a = parse_date(two[0])
+    let b = parse_date(two[1])
+    let da = days_from_epoch(a[0], a[1], a[2])
+    let db = days_from_epoch(b[0], b[1], b[2])
+    let diff = db - da
+    let wd = weekdays[(db - epoch + 5) % 7]
+    print(f"{diff} {wd}")
+    k = k + 1
+end

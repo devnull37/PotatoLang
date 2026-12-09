@@ -1,0 +1,5 @@
+# Empty answers are fine for text (and they stay empty).
+let a = ask("Enter input: \n")
+let b = ask("Enter input: \n")
+let c = ask("Enter input: \n")
+say "[{a}][{b}][{c}]", len(c)

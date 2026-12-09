@@ -1,0 +1,1 @@
+fn main(){let n=std::hint::black_box(150000i64);let mut xs:Vec<i64>=(0..n).map(|i|(i*7919)%1000003).collect();xs.sort_unstable();let total:i64=xs.iter().sum();println!("{}",total+xs[0]+xs[xs.len()-1]);}

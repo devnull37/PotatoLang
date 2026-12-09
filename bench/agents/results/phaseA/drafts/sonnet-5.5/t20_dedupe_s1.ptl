@@ -1,0 +1,15 @@
+let n = int(input())
+var counts = {}
+var order = []
+for i in range(n)
+    let w = input().strip()
+    if w in counts
+        counts[w] = counts[w] + 1
+    else
+        counts[w] = 1
+        order.append(w)
+    end
+end
+for w in order
+    print(f"{w} {counts[w]}")
+end

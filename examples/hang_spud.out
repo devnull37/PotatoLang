@@ -1,0 +1,56 @@
+Welcome to Hang Spud! Guess the potato dish, one letter at a time. 🥔
+
+  Spud: (######)  misses: 0/6
+  Word: _ _ _ _ _ _   _ _ _ _ _ _ _ _
+Pick a letter: Yes! 'e' is in there.
+
+  Spud: (######)  misses: 0/6
+  Word: _ _ _ _ e _   _ _ _ _ _ _ e _
+Pick a letter: Just one letter please, like a single chip.
+
+  Spud: (######)  misses: 0/6
+  Word: _ _ _ _ e _   _ _ _ _ _ _ e _
+Pick a letter: No 'z'. Spud loses some skin!
+
+  Spud: (#####.)  misses: 1/6
+  Word: _ _ _ _ e _   _ _ _ _ _ _ e _
+Pick a letter: Yes! 'a' is in there.
+
+  Spud: (#####.)  misses: 1/6
+  Word: _ a _ _ e _   _ _ _ a _ _ e _
+Pick a letter: You already tried 'e'. Spud remembers.
+
+  Spud: (#####.)  misses: 1/6
+  Word: _ a _ _ e _   _ _ _ a _ _ e _
+Pick a letter: Yes! 's' is in there.
+
+  Spud: (#####.)  misses: 1/6
+  Word: _ a s _ e _   _ _ _ a _ _ e s
+Pick a letter: Yes! 't' is in there.
+
+  Spud: (#####.)  misses: 1/6
+  Word: _ a s _ e _   _ _ t a t _ e s
+Pick a letter: No 'x'. Spud loses some skin!
+
+  Spud: (####..)  misses: 2/6
+  Word: _ a s _ e _   _ _ t a t _ e s
+Pick a letter: Yes! 'm' is in there.
+
+  Spud: (####..)  misses: 2/6
+  Word: m a s _ e _   _ _ t a t _ e s
+Pick a letter: Yes! 'h' is in there.
+
+  Spud: (####..)  misses: 2/6
+  Word: m a s h e _   _ _ t a t _ e s
+Pick a letter: Yes! 'd' is in there.
+
+  Spud: (####..)  misses: 2/6
+  Word: m a s h e d   _ _ t a t _ e s
+Pick a letter: Yes! 'p' is in there.
+
+  Spud: (####..)  misses: 2/6
+  Word: m a s h e d   p _ t a t _ e s
+Pick a letter: Yes! 'o' is in there.
+
+You got it: mashed potatoes! Spud is safe and delicious.
+Letters tried: a, d, e, h, m, o, p, s, t, x, z

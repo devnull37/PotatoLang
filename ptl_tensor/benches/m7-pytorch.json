@@ -1,0 +1,83 @@
+{
+  "oracle": {
+    "torch": "2.14.1+cpu",
+    "cases": 38,
+    "compared_elements": 3542,
+    "max_abs_error": 2.0260922610759735e-06,
+    "errors": []
+  },
+  "benchmarks": [
+    {
+      "torch": "2.14.1+cpu",
+      "threads": 1,
+      "ptl": {
+        "op": "conv2d",
+        "shape": "NHWC 1x56x56x64, HWIO 3x3x64x64, stride=1 padding=1",
+        "kernel": "avx2+fma",
+        "threads": 1,
+        "samples_ms": [
+          23.970851,
+          50.670862,
+          15.793086,
+          26.407209,
+          46.244532,
+          15.1486,
+          16.032727
+        ],
+        "best_ms": 15.1486,
+        "median_ms": 23.970851,
+        "gflops": 15.26286310286099
+      },
+      "torch_samples_ms": [
+        8.100015111267567,
+        8.06222204118967,
+        12.752397917211056,
+        45.02420104108751,
+        8.847719989717007,
+        8.180998964235187,
+        8.398236008360982
+      ],
+      "torch_best_ms": 8.06222204118967,
+      "torch_median_ms": 8.398236008360982,
+      "ptl_fraction_of_torch_throughput": 0.532209051740073,
+      "gate_pass": true,
+      "max_output_abs_error": 4.0531158447265625e-06
+    },
+    {
+      "torch": "2.14.1+cpu",
+      "threads": 8,
+      "ptl": {
+        "op": "conv2d",
+        "shape": "NHWC 1x56x56x64, HWIO 3x3x64x64, stride=1 padding=1",
+        "kernel": "avx2+fma",
+        "threads": 8,
+        "samples_ms": [
+          4.067399999999999,
+          15.536644,
+          35.348898,
+          9.304408,
+          15.45082,
+          3.245332,
+          13.377969
+        ],
+        "best_ms": 3.245332,
+        "median_ms": 13.377969,
+        "gflops": 71.24417717509334
+      },
+      "torch_samples_ms": [
+        195.9851540159434,
+        169.10345409996808,
+        162.94189193286002,
+        58.91985213384032,
+        169.09254295751452,
+        171.87330196611583,
+        232.06377611495554
+      ],
+      "torch_best_ms": 58.91985213384032,
+      "torch_median_ms": 169.10345409996808,
+      "ptl_fraction_of_torch_throughput": 18.155261814150393,
+      "gate_pass": true,
+      "max_output_abs_error": 4.0531158447265625e-06
+    }
+  ]
+}

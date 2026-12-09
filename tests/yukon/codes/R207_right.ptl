@@ -1,0 +1,4 @@
+let flag = json.loads("true")
+if flag
+    print("yes")
+end

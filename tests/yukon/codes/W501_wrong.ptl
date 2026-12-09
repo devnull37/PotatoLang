@@ -1,0 +1,5 @@
+fn f() -> int
+    return 1
+    print("never")
+end
+print(f())

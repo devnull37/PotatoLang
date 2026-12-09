@@ -1,0 +1,5 @@
+var xs: list[int] = []
+let d: dict[str, int] = {"a": 1}
+let pair: tuple[int, str] = (1, "a")
+xs.append(d["a"])
+print(xs, pair)

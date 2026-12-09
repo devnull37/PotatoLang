@@ -1,0 +1,2 @@
+# Hardening error case: repeat one past the limit (3 * 33333334). One problem, and it must print the same message and hint.
+say "abc" * 33333334

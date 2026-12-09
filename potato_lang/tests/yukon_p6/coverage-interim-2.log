@@ -1,0 +1,21 @@
+bench/perf/p5/fib.ptl:
+JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.355682ms }
+bench/perf/p5/fib.ptl: stdout="2178309\n"
+bench/perf/p5/loop3m.ptl:
+JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.673232ms }
+bench/perf/p5/loop3m.ptl: stdout="315\n"
+bench/perf/p5/startup.ptl:
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }
+bench/perf/p5/startup.ptl: stdout="Hello, World\n"
+bench/speed/p5/fib.ptl:
+JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.689073ms }
+bench/speed/p5/fib.ptl: stdout="832040\n"
+bench/speed/p5/loops.ptl:
+JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 2, fallback: [], compile_time: 4.24489ms }
+bench/speed/p5/loops.ptl: stdout="10753712\n315\n"
+bench/speed/p5/strings.ptl:
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }
+bench/speed/p5/strings.ptl: stdout="300300\n188890 20000 true\n"
+bench/speed/p5/lists.ptl:
+JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 10.880412ms }
+bench/speed/p5/lists.ptl: stdout="15000206337 150000 0 100002 1000 20813 87299\n"

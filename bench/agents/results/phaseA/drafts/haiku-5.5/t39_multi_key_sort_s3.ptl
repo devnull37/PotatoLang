@@ -1,0 +1,15 @@
+let n = int(input())
+let raw = [input().split() for k in range(n)]
+let recs = [(p[0], int(p[1]), int(p[2])) for p in raw]
+let rs = sorted(recs, key=lambda r: (-r[2], r[1]))
+var rank = 0
+var prev = None
+for i in range(n)
+    let r = rs[i]
+    let key = (r[1], r[2])
+    if key != prev
+        rank = i + 1
+    end
+    prev = key
+    print(f"{rank} {r[0]} {r[1]} {r[2]}")
+end

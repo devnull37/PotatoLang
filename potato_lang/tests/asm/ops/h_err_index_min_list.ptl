@@ -1,0 +1,2 @@
+# Hardening error case: read at MIN in a one-item list. One problem, and it must print the same message and hint.
+say [1][-9223372036854775807 - 1]

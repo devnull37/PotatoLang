@@ -1,0 +1,3 @@
+let a = int(ask("Enter input: \n"))
+let b = int(ask("Enter input: \n"))
+say a + b

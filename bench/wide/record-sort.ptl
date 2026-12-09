@@ -1,0 +1,52 @@
+# Common-algorithm benchmark; N and seed come from argv.
+fn next_seed(s: int) -> int
+    return (s * 3877 + 29573) % 139968
+end
+
+type Row(key: int, payload: int)
+
+fn work(n: int, seed: int) -> int
+    var rows: list[Row] = [Row(0, 0)] * n
+    var state = seed
+    for i in range(n)
+        state = next_seed(state)
+        rows[i] = Row(state * n + i, i)
+    end
+    # Bottom-up heapsort, same comparisons and swaps in all languages.
+    var start = n // 2 - 1
+    var stop = n - 1
+    while stop > 0
+        var root = 0
+        if start >= 0
+            root = start
+            start -= 1
+        else
+            let tmp = rows[stop]
+            rows[stop] = rows[0]
+            rows[0] = tmp
+            stop -= 1
+        end
+        while root * 2 + 1 <= stop
+            var child = root * 2 + 1
+            if child + 1 <= stop and rows[child].key < rows[child + 1].key
+                child += 1
+            end
+            if rows[root].key >= rows[child].key
+                break
+            end
+            let tmp = rows[root]
+            rows[root] = rows[child]
+            rows[child] = tmp
+            root = child
+        end
+    end
+    var checksum = 0
+    for i in range(n)
+        checksum = (checksum + rows[i].payload * (i + 1)) % 1000000007
+    end
+    return checksum
+end
+let n = int(sys.argv[1])
+let seed = int(sys.argv[2])
+assert n >= 1 and n <= 10000000 and seed >= 0 and seed < 139968
+print(work(n, seed))

@@ -1,0 +1,2 @@
+# The total goes below the smallest i64, so the + rule says too big.
+say sum([-9223372036854775807 - 1, -1])

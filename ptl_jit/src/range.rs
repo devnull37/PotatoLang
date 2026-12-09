@@ -1,0 +1,314 @@
+//! Conservative successful-path integer intervals, before CLIF lowering.
+//!
+//! A checked operation narrows its result only on the path where its check
+//! succeeds. Loop heads use widening, never the first iteration's values.
+//! OSR snapshots obey the same invariants: cold code executes the same guards.
+use crate::ir::*;
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Range { pub lo: i64, pub hi: i64 }
+impl Range {
+    pub const FULL: Self = Self { lo: i64::MIN, hi: i64::MAX };
+    fn point(n: i64) -> Self { Self { lo: n, hi: n } }
+    fn join(self, b: Self) -> Self { Self { lo: self.lo.min(b.lo), hi: self.hi.max(b.hi) } }
+    fn widen(self, b: Self) -> Self {
+        Self { lo: if b.lo < self.lo { i64::MIN } else { self.lo },
+               hi: if b.hi > self.hi { i64::MAX } else { self.hi } }
+    }
+    pub fn arithmetic(self, op: BinOp, b: Self) -> (i128, i128) {
+        let (a, z, b, y) = (self.lo as i128, self.hi as i128, b.lo as i128, b.hi as i128);
+        match op {
+            BinOp::Add => (a + b, z + y),
+            BinOp::Sub => (a - y, z - b),
+            BinOp::Mul => {
+                let xs = [a * b, a * y, z * b, z * y];
+                (*xs.iter().min().unwrap(), *xs.iter().max().unwrap())
+            }
+            _ => (i64::MIN as i128, i64::MAX as i128),
+        }
+    }
+    pub fn safe(self, op: BinOp, b: Self) -> bool {
+        let (lo, hi) = self.arithmetic(op, b);
+        lo >= i64::MIN as i128 && hi <= i64::MAX as i128
+    }
+    fn result(self, op: BinOp, b: Self) -> Self {
+        let (lo, hi) = self.arithmetic(op, b);
+        let (lo, hi) = (lo.max(i64::MIN as i128), hi.min(i64::MAX as i128));
+        if lo > hi { Self::FULL } else { Self { lo: lo as i64, hi: hi as i64 } }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Val { Int(Range), ListLen(Range), Fields(Vec<Val>), Other }
+impl Val {
+    fn range(&self) -> Range { if let Self::Int(r) = self { *r } else { Range::FULL } }
+    fn merge(&self, b: &Self, widen: bool) -> Self {
+        match (self, b) {
+            (Self::Int(a), Self::Int(b)) => Self::Int(if widen { a.widen(*b) } else { a.join(*b) }),
+            (Self::ListLen(a), Self::ListLen(b)) => Self::ListLen(if widen { a.widen(*b) } else { a.join(*b) }),
+            (Self::Fields(a), Self::Fields(b)) if a.len() == b.len() =>
+                Self::Fields(a.iter().zip(b).map(|(a, b)| a.merge(b, widen)).collect()),
+            _ => Self::Other,
+        }
+    }
+}
+#[derive(Clone)]
+struct Flow { vals: Vec<Val>, predicates: HashMap<LocalId, Expr>, aliases: HashMap<LocalId, LocalId> }
+impl Flow {
+    fn root(&self, mut l: LocalId) -> LocalId {
+        for _ in 0..32 { match self.aliases.get(&l) { Some(r)=>l=*r,None=>break } }
+        l
+    }
+    fn invalidate(&mut self, l: LocalId) {
+        self.predicates.retain(|_, e| !uses(e, l));
+        self.predicates.remove(&l);
+        self.aliases.retain(|a,b| *a!=l && *b!=l);
+    }
+    fn write(&mut self, l: LocalId, v: Val) {
+        self.vals[l.0 as usize] = v;
+        // A saved comparison cannot narrow a subsequently changed operand.
+        self.invalidate(l);
+    }
+    fn copy(&mut self, l: LocalId, e: &Expr) {
+        if let ExprKind::Local(r)=e.kind {
+            let r=self.root(r);
+            if l!=r { self.aliases.insert(l,r); }
+        }
+    }
+    fn merge(&self, b: &Self, widen: bool) -> Self {
+        Self { vals: self.vals.iter().zip(&b.vals).map(|(a,b)| a.merge(b, widen)).collect(),
+               predicates: HashMap::new(), aliases: HashMap::new() }
+    }
+}
+fn uses(e: &Expr, l: LocalId) -> bool {
+    match &e.kind {
+        ExprKind::Local(a) => *a == l,
+        ExprKind::Unary(_, a) => uses(a, l),
+        ExprKind::Binary(_, a, b) => uses(a, l) || uses(b, l),
+        _ => true, // Only retain simple comparisons and boolean predicates.
+    }
+}
+fn unknown(m: &Module, t: Ty, zero: bool) -> Val {
+    match t {
+        Ty::I64 => Val::Int(if zero { Range::point(0) } else { Range::FULL }),
+        Ty::Rec(r) => Val::Fields(m.record(r).fields.iter().map(|(_, t)| unknown(m, *t, zero)).collect()),
+        _ => Val::Other,
+    }
+}
+
+pub(crate) struct Facts { exprs: HashMap<usize, Range>, lengths: HashMap<usize, Range>, places: HashMap<usize, Range> }
+impl Facts {
+    pub fn empty() -> Self { Self { exprs: HashMap::new(), lengths: HashMap::new(), places: HashMap::new() } }
+    pub fn get(&self, e: &Expr) -> Range {
+        self.exprs.get(&(e as *const Expr as usize)).copied().unwrap_or(Range::FULL)
+    }
+    pub fn index_safe(&self, list: &Expr, index: &Expr) -> bool {
+        let r=self.get(index);
+        self.lengths.get(&(list as *const Expr as usize)).is_some_and(|n| r.lo>=0 && r.hi<n.lo)
+    }
+    pub fn place_index_safe(&self, p: &Place, index: &Expr) -> bool {
+        let r=self.get(index);
+        self.places.get(&(p as *const Place as usize)).is_some_and(|n| r.lo>=0 && r.hi<n.lo)
+    }
+    pub fn analyze(m: &Module, f: &Function) -> Self {
+        let mut a = Analysis { m, f, facts: Self::empty() };
+        let mut flow = Flow { vals: f.locals.iter().enumerate().map(|(k,l)| unknown(m,l.ty,k >= f.n_params)).collect(),
+                              predicates: HashMap::new(), aliases: HashMap::new() };
+        a.block(&f.body, &mut flow);
+        a.facts
+    }
+}
+struct Analysis<'a> { m: &'a Module, f: &'a Function, facts: Facts }
+impl Analysis<'_> {
+    fn expr(&mut self, e: &Expr, flow: &Flow) -> Val {
+        use ExprKind::*;
+        let v = match &e.kind {
+            I64(n) => Val::Int(Range::point(*n)),
+            Local(l) => flow.vals[l.0 as usize].clone(),
+            Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), a, b) => {
+                let a = self.expr(a, flow).range();
+                let b = self.expr(b, flow).range();
+                Val::Int(a.result(*op, b))
+            }
+            Binary(op @ (BinOp::And | BinOp::Or), a, b) => {
+                self.expr(a, flow);
+                let mut right = flow.clone();
+                self.refine(a, *op == BinOp::And, &mut right, 0);
+                self.expr(b, &right);
+                Val::Other
+            }
+            Binary(_, a, b) | Index(a, b) | TensorDim(a, b) => {
+                self.expr(a, flow); self.expr(b, flow); Val::Other
+            }
+            Unary(UnOp::Neg, a) => Val::Int(Range::point(0).result(BinOp::Sub, self.expr(a, flow).range())),
+            Unary(_, a) | Some(_, a) | IsNone(a) | Unwrap(a) => { self.expr(a, flow); Val::Other }
+            Len(a) => { let v=self.expr(a, flow); Val::Int(match v { Val::ListLen(n)=>n,_=>Range { lo:0,hi:i64::MAX } }) }
+            List(_, es) => { for e in es { self.expr(e,flow); } Val::ListLen(Range::point(es.len() as i64)) }
+            ListRepeat(_, a, b) => {
+                self.expr(a,flow);let n=self.expr(b,flow).range();
+                Val::ListLen(Range { lo:n.lo.max(0),hi:n.hi.max(0) })
+            }
+            Record(_, es) => Val::Fields(es.iter().map(|e| self.expr(e,flow)).collect()),
+            Field(a, k) => match self.expr(a, flow) {
+                Val::Fields(fs) => fs.get(*k as usize).cloned().unwrap_or(Val::Other),
+                _ => Val::Other,
+            },
+            Cond(c, yes, no) => {
+                self.expr(c, flow);
+                let mut y = flow.clone(); self.refine(c, true, &mut y, 0);
+                let mut n = flow.clone(); self.refine(c, false, &mut n, 0);
+                self.expr(yes, &y).merge(&self.expr(no, &n), false)
+            }
+            Call(_, es) | CallHost(_, es) => {
+                for e in es { self.expr(e, flow); } Val::Other
+            }
+            TensorGet(a, es) => { self.expr(a, flow); for e in es { self.expr(e, flow); } Val::Other }
+            F64(_) | Bool(_) | NoneOf(_) | Static(..) => Val::Other,
+        };
+        self.facts.exprs.insert(e as *const Expr as usize, v.range());
+        // Always overwrite, including unknowns: a preliminary loop iteration
+        // must never leave a length fact behind after widening forgets it.
+        if let Val::ListLen(n)=v { self.facts.lengths.insert(e as *const Expr as usize,n); }
+        else { self.facts.lengths.remove(&(e as *const Expr as usize)); }
+        v
+    }
+    fn refine(&self, e: &Expr, yes: bool, flow: &mut Flow, depth: usize) {
+        if depth >= 32 { return; }
+        use ExprKind::{Local, Unary, Binary, I64};
+        match &e.kind {
+            Local(l) => if let Some(e) = flow.predicates.get(l).cloned() { self.refine(&e,yes,flow,depth+1); },
+            Unary(UnOp::Not, a) => self.refine(a,!yes,flow,depth+1),
+            Binary(BinOp::And, a, b) if yes => { self.refine(a,yes,flow,depth+1); self.refine(b,yes,flow,depth+1); }
+            Binary(BinOp::Or, a, b) if !yes => { self.refine(a,yes,flow,depth+1); self.refine(b,yes,flow,depth+1); }
+            Binary(op, a, b) if op.is_compare() => {
+                let constant=|e:&Expr| match e.kind {
+                    I64(k)=>Some(k),
+                    Local(l) if self.f.local_ty(l)==Ty::I64=>{ let r=flow.vals[l.0 as usize].range();(r.lo==r.hi).then_some(r.lo) },
+                    _=>None,
+                };
+                let (l,k,op) = match (&a.kind,&b.kind) {
+                    (Local(l),_) if constant(b).is_some() => (*l,constant(b).unwrap(),*op),
+                    (_,Local(l)) if constant(a).is_some() => (*l,constant(a).unwrap(),match op { BinOp::Lt=>BinOp::Gt,BinOp::Le=>BinOp::Ge,
+                        BinOp::Gt=>BinOp::Lt,BinOp::Ge=>BinOp::Le,other=>*other }),
+                    _ => return,
+                };
+                if self.f.local_ty(l) != Ty::I64 { return; }
+                let op = if yes { op } else { match op { BinOp::Lt=>BinOp::Ge,BinOp::Le=>BinOp::Gt,
+                    BinOp::Gt=>BinOp::Le,BinOp::Ge=>BinOp::Lt,BinOp::Eq=>BinOp::Ne,_=>BinOp::Eq } };
+                let r = flow.vals[l.0 as usize].range();
+                let next = match op {
+                    BinOp::Lt => Range { hi: r.hi.min(k.saturating_sub(1)), ..r },
+                    BinOp::Le => Range { hi: r.hi.min(k), ..r },
+                    BinOp::Gt => Range { lo: r.lo.max(k.saturating_add(1)), ..r },
+                    BinOp::Ge => Range { lo: r.lo.max(k), ..r },
+                    BinOp::Eq => Range::point(k),
+                    _ => r,
+                };
+                // Unreachable paths stay conservative rather than inventing a value.
+                if next.lo <= next.hi {
+                    let root=flow.root(l);
+                    for k in 0..flow.vals.len() {
+                        let id=LocalId(k as u32);
+                        if flow.root(id)==root && self.f.local_ty(id)==Ty::I64 {
+                            let r=flow.vals[k].range();let (lo,hi)=(r.lo.max(next.lo),r.hi.min(next.hi));
+                            if lo<=hi { flow.vals[k]=Val::Int(Range { lo,hi }); }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn writes(&self, body: &[Stmt], out: &mut Vec<LocalId>) {
+        for s in body { match &s.kind {
+            StmtKind::Set(l,_) => out.push(*l),
+            StmtKind::Assign(p,_) | StmtKind::Push(p,_) => out.push(p.local),
+            StmtKind::Pop(p,d) => { out.push(p.local); out.extend(d); }
+            StmtKind::If(_,y,n) => { self.writes(y,out); self.writes(n,out); }
+            StmtKind::While(_,b) => self.writes(b,out),
+            StmtKind::ForRange { var,body,.. } => { out.push(*var); self.writes(body,out); }
+            _ => {}
+        } }
+    }
+    fn loop_body(&mut self, cond: Option<&Expr>, counter: Option<(LocalId, Range)>, body: &[Stmt], flow: &mut Flow) {
+        let seed = flow.clone();
+        let mut head = seed.clone();
+        let mut writes = vec![]; self.writes(body,&mut writes);
+        if let Some((l,_)) = counter { writes.push(l); }
+        for l in &writes { head.invalidate(*l); }
+        // Non-local exits need an exit environment; conservatively forget modified locals.
+        fn escapes(body: &[Stmt]) -> bool { body.iter().any(|s| match &s.kind {
+            StmtKind::Break | StmtKind::Continue | StmtKind::Return(_) => true,
+            StmtKind::If(_,y,n) => escapes(y) || escapes(n),
+            StmtKind::While(_,b) | StmtKind::ForRange { body:b,.. } => escapes(b),
+            _ => false,
+        }) }
+        if escapes(body) {
+            for l in &writes { head.write(*l,unknown(self.m,self.f.local_ty(*l),false)); }
+        }
+        // Widening gives every changing endpoint an unbounded side. Nested loops and
+        // record fields share the same lattice; a hard cap falls back to unknowns.
+        for round in 0..16 {
+            let mut iteration = head.clone();
+            if let Some(c) = cond { self.expr(c,&iteration); self.refine(c,true,&mut iteration,0); }
+            if let Some((l,r)) = counter { iteration.write(l,Val::Int(r)); }
+            self.block(body,&mut iteration);
+            let next = head.merge(&seed.merge(&iteration,false), round > 0);
+            if next.vals == head.vals || escapes(body) { break; }
+            head = next;
+            if round == 15 { for l in &writes { head.write(*l,unknown(self.m,self.f.local_ty(*l),false)); } }
+        }
+        // Only this final, conservative pass supplies expression facts to codegen.
+        if let Some(c) = cond { self.expr(c,&head); self.refine(c,true,&mut head,0); }
+        if let Some((l,r)) = counter { head.write(l,Val::Int(r)); }
+        self.block(body,&mut head);
+        for l in writes {
+            let v=match &head.vals[l.0 as usize] { Val::ListLen(n)=>Val::ListLen(*n),_=>unknown(self.m,self.f.local_ty(l),false) };
+            flow.write(l,v);
+        }
+    }
+    fn block(&mut self, body: &[Stmt], flow: &mut Flow) -> bool {
+        for s in body { match &s.kind {
+            StmtKind::Set(l,e) => {
+                let v = self.expr(e,flow); flow.write(*l,v);
+                flow.copy(*l,e);
+                if self.f.local_ty(*l) == Ty::Bool { flow.predicates.insert(*l,e.clone()); }
+            }
+            StmtKind::Assign(p,e) => {
+                let v = self.expr(e,flow);
+                let old=flow.vals[p.local.0 as usize].clone();
+                if let Val::ListLen(n)=old { self.facts.places.insert(p as *const Place as usize,n); }
+                else { self.facts.places.remove(&(p as *const Place as usize)); }
+                for el in &p.path { if let PlaceElem::Index(e) = el { self.expr(e,flow); } }
+                let next=if p.path.is_empty() { v }
+                    else if matches!(p.path.first(),Some(PlaceElem::Index(_))) && matches!(old,Val::ListLen(_)) { old }
+                    else { unknown(self.m,self.f.local_ty(p.local),false) };
+                flow.write(p.local,next);
+                if p.path.is_empty() { flow.copy(p.local,e); }
+            }
+            StmtKind::Push(p,e) => { self.expr(e,flow); flow.write(p.local,Val::Other); }
+            StmtKind::Pop(p,d) => { flow.write(p.local,Val::Other); if let Some(l)=d { flow.write(*l,unknown(self.m,self.f.local_ty(*l),false)); } }
+            StmtKind::Expr(e) => { self.expr(e,flow); }
+            StmtKind::Return(e) => { if let Some(e)=e { self.expr(e,flow); } return false; }
+            StmtKind::Break | StmtKind::Continue => return false,
+            StmtKind::If(c,y,n) => {
+                self.expr(c,flow);
+                let mut yes=flow.clone(); self.refine(c,true,&mut yes,0);
+                let mut no=flow.clone(); self.refine(c,false,&mut no,0);
+                let (yf,nf)=(self.block(y,&mut yes),self.block(n,&mut no));
+                *flow=match (yf,nf) { (true,true)=>yes.merge(&no,false),(true,false)=>yes,
+                    (false,true)=>no,(false,false)=>return false };
+            }
+            StmtKind::While(c,b) => self.loop_body(Some(c),None,b,flow),
+            StmtKind::ForRange { var,start,end,step,body } => {
+                let start=self.expr(start,flow).range(); let end=self.expr(end,flow).range();
+                let step=step.as_ref().map(|e| self.expr(e,flow).range()).unwrap_or(Range::point(1));
+                let r=if step.lo>0 { Range { lo:start.lo,hi:end.hi.saturating_sub(1) } }
+                    else if step.hi<0 { Range { lo:end.lo.saturating_add(1),hi:start.hi } } else { Range::FULL };
+                self.loop_body(None,Some((*var,if r.lo<=r.hi { r } else { Range::FULL })),body,flow);
+            }
+        } }
+        true
+    }
+}

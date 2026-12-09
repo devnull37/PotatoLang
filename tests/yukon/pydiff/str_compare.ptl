@@ -1,0 +1,4 @@
+print("apple" < "banana", "Zebra" < "apple", "abc" < "abd", "ab" < "abc")
+print(sorted(["pear", "Apple", "fig", "apple"]))
+print(max("hello"), min("hello"))
+print("a" == "a", "a" != "A")

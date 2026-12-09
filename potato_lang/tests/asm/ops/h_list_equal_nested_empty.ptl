@@ -1,0 +1,5 @@
+# Hardening: equality and "in" through nested lists with empty texts and empty lists.
+let e = "a" * 0
+say [[], [""]] == [[], [""]], [""] != [" "], ["", ""] == ["", ""], [[""]] in [[[""]]]
+say "" in [[""]], [] in [[]], [] in [[], 1], [[]] == [[]], [] == [[]], [e] == [e]
+say [e, [e]] == ["", [""]], e in ["", "a"], [[e]] == [[""]], [1] == [1.0], [1] != [1.0]

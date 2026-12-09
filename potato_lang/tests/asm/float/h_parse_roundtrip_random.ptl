@@ -1,0 +1,9 @@
+# Random doubles printed and read back: the text reads back as the same double, every time.
+var same = 0
+repeat 60
+    let r = random() * 10.0 ^ (random(0, 40) - 20.0)
+    if number(text(r)) == r
+        same += 1
+    end
+end
+say same, "of 60 came back the same"

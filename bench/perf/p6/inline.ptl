@@ -1,0 +1,11 @@
+fn blend(x: int, y: int) -> int
+    return x * 3 + y
+end
+fn inline_loop(n: int) -> int
+    var total = 0
+    for i in range(n)
+        total += blend(i, 7)
+    end
+    return total
+end
+print(inline_loop(10000000))

@@ -1,0 +1,82 @@
+{
+  "schema": "ptl.p5-no-feature/1",
+  "passed_tests": 25,
+  "default": {
+    "status": 0,
+    "tier": "vm",
+    "stdout": "Hello, World\n"
+  },
+  "explicit_jit": {
+    "status": 2,
+    "response": {
+      "schema": "ptl.usage/2",
+      "msg": "this build has no JIT support; use --tier vm",
+      "hint": "potato run FILE [--json] [--tier vm|jit|interp] [--timeout S] [--output-cap BYTES] [--memory-cap BYTES]; potato test [paths] [--filter TEXT] [--json]"
+    }
+  },
+  "inline_jit_status": 2,
+  "race": {
+    "schema": "ptl.race/2",
+    "program": "bench/perf/p5/startup.ptl",
+    "seed": 0,
+    "ok": true,
+    "results": [
+      {
+        "tier": "jit",
+        "available": false,
+        "reason": "this build has no JIT support"
+      },
+      {
+        "tier": "interp",
+        "available": true,
+        "same_output": true,
+        "exit": 0,
+        "best_ms": 4.787982,
+        "median_ms": 4.936988,
+        "samples_ms": [
+          23.728658,
+          8.104791,
+          4.7879819999999995,
+          4.9369879999999995,
+          5.745852,
+          4.8940470000000005,
+          4.798272
+        ]
+      },
+      {
+        "tier": "vm",
+        "available": true,
+        "same_output": true,
+        "exit": 0,
+        "best_ms": 3.983057,
+        "median_ms": 4.679925,
+        "samples_ms": [
+          5.228228,
+          4.810986,
+          3.983057,
+          4.217568,
+          4.297470000000001,
+          5.722457,
+          4.679925
+        ]
+      },
+      {
+        "tier": "asm",
+        "available": true,
+        "same_output": true,
+        "exit": 0,
+        "best_ms": 0.774326,
+        "median_ms": 0.872916,
+        "samples_ms": [
+          1.860863,
+          0.908405,
+          0.8729159999999999,
+          0.9122709999999999,
+          0.777203,
+          0.853619,
+          0.774326
+        ]
+      }
+    ]
+  }
+}

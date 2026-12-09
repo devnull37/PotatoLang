@@ -1,0 +1,11 @@
+# Reading one position with [ ]: lists, text, negative positions, and characters (not bytes).
+let xs = [10, 20, 30]
+say xs[0], xs[1], xs[2], xs[-1], xs[-2], xs[-3]
+say "spud"[0], "spud"[3], "spud"[-1]
+say "a🥔b"[1] == "🥔", "a🥔b"[-1], "a🥔b"[0], "a🥔b"[2]
+say "héllo"[1], "日本語"[2], "日本語"[-3]
+let grid = [[1, 2], [3, [4, 5]]]
+say grid[0][1], grid[1][1][0], grid[-1][-1][-1]
+let words = ["x", "yy"]
+say words[1][0], words[-1], words[0] == "x"
+say "🥔🥔🥔"[-1] == "🥔", "é"[0] == "é"

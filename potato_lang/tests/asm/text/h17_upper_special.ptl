@@ -1,0 +1,9 @@
+# upper: multi-character results and odd letters
+say upper("ǰﬁŉΐßẞǅﬀᾳıſς")
+say upper("straße")
+say upper("ǆ ǅ Ǆ")
+say upper("ﬅﬆ")
+say upper("ɐ ɑ ɒ ǈ ǋ")
+say upper("é́ß")
+say upper("ΑΣ ΟΔΟΣ ς")
+say upper("🥔ßİ")

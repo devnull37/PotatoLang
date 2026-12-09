@@ -1,0 +1,2 @@
+# Hardening error case: (-2) ^ 64 overflows in the squaring. One problem, and it must print the same message and hint.
+say (-2) ^ 64

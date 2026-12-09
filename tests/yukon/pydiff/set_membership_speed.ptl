@@ -1,0 +1,8 @@
+let allowed = set(range(0, 1000, 7))
+var hits = 0
+for n in range(1000)
+    if n in allowed
+        hits += 1
+    end
+end
+print(hits, 994 in allowed, 995 in allowed)

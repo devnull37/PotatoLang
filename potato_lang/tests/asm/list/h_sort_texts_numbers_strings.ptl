@@ -1,0 +1,6 @@
+# Numbers written as text sort as text, so "10" comes before "9". Sorted ranges are the ranges.
+say sort(["10", "9", "100", "1"])
+say sort([10, 9, 100, 1])
+say sort(["-1", "+1", " 1"])
+say sort(range(-3, 4)) == range(-3, 4)
+say sort(range(3, -4, -1)) == range(-3, 4)

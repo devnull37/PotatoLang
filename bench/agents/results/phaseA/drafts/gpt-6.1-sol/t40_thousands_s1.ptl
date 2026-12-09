@@ -1,0 +1,28 @@
+let n = int(input())
+var i = 0
+while i < n:
+    let s = input().strip()
+    let negative = s.startswith("-")
+    let unsigned = s[1:] if negative else s
+    let parts = unsigned.split(".")
+    let fraction = parts[1] if len(parts) == 2 else ""
+    let padded = fraction + "000"
+    var cents = int(parts[0]) * 100 + int(padded[:2])
+    if padded[2] >= "5":
+        cents = cents + 1
+    end
+
+    let integer = str(cents // 100)
+    var remaining = integer
+    var grouped = ""
+    while len(remaining) > 3:
+        grouped = "," + remaining[-3:] + grouped
+        remaining = remaining[:-3]
+    end
+    grouped = remaining + grouped
+
+    let sign = "-" if negative and cents != 0 else ""
+    let decimals = str(cents % 100).zfill(2)
+    print(sign + grouped + "." + decimals)
+    i = i + 1
+end

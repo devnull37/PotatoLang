@@ -1,0 +1,4 @@
+fn show(x: int | None) -> str
+    return str(x)
+end
+print(show(1), show(None))

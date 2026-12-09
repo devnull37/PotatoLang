@@ -1,0 +1,2147 @@
+=== integer-1
+let result = 1
+print(result)
+--- types
+top result: int
+
+=== float-1
+let result = 1.5
+print(result)
+--- types
+top result: float
+
+=== bool-1
+let result = 1 > 0
+print(result)
+--- types
+top result: bool
+
+=== string-1
+let result = "1"
+print(result)
+--- types
+top result: str
+
+=== none-1
+let result = None
+print(result)
+--- types
+top result: None
+
+=== division-1
+let result = 1 / 2
+print(result)
+--- types
+top result: float
+
+=== floor-1
+let result = -1 // 2
+print(result)
+--- types
+top result: int
+
+=== power-1
+let result = 1 ** -2
+print(result)
+--- types
+top result: float
+
+=== bitwise-1
+let result = 1 ^ 2
+print(result)
+--- types
+top result: int
+
+=== promotion-1
+let result = 1 + 2.5
+print(result)
+--- types
+top result: float
+
+=== coercion-1
+let result = "n=" + 1
+print(result)
+--- types
+top result: str
+
+=== fstring-1
+let result = f"n={1}"
+print(result)
+--- types
+top result: str
+
+=== slice-1
+let result = "1abc"[::-1]
+print(result)
+--- types
+top result: str
+
+=== split-1
+let result = "1 a".split()
+print(result)
+--- types
+top result: list[str]
+
+=== partition-1
+let result = "1 a".partition(" ")
+print(result)
+--- types
+top result: tuple[str, str, str]
+
+=== list-1
+let result = [1, 2]
+print(result)
+--- types
+top result: list[int]
+
+=== mixed-list-1
+let result = [1, "a"]
+print(result)
+--- types
+top result: list[Any]
+
+=== tuple-1
+let result = (1, "a", True)
+print(result)
+--- types
+top result: tuple[int, str, bool]
+
+=== dict-1
+let result = {"a": 1}
+print(result)
+--- types
+top result: dict[str, int]
+
+=== set-1
+let result = {1, 2}
+print(result)
+--- types
+top result: set[int]
+
+=== range-1
+let result = range(1)
+print(list(result))
+--- types
+top result: range
+
+=== enumerate-1
+let result = enumerate([1])
+print(result)
+--- types
+top result: list[tuple[int, int]]
+
+=== zip-1
+let result = zip([1], ["a"])
+print(result)
+--- types
+top result: list[tuple[int, str]]
+
+=== divmod-1
+let result = divmod(1, 2)
+print(result)
+--- types
+top result: tuple[int, int]
+
+=== round-1
+let result = round(1.5)
+print(result)
+--- types
+top result: int
+
+=== precision-1
+let result = round(1.5, 2)
+print(result)
+--- types
+top result: float
+
+=== sum-1
+let result = sum([1, 2])
+print(result)
+--- types
+top result: int
+
+=== math-1
+let result = math.sqrt(1)
+print(result)
+--- types
+top result: float
+
+=== parse-1
+let result = parse_int("1")
+print(result)
+--- types
+top result: int | None
+
+=== list-infer-1
+var result = []
+result.append(1)
+print(result)
+--- types
+top result: list[int]
+
+=== set-infer-1
+var result = set()
+result.add(1)
+print(result)
+--- types
+top result: set[int]
+
+=== dict-infer-1
+var result = {}
+result["a"] = 1
+print(result)
+--- types
+top result: dict[str, int]
+
+=== list-annotate-1
+let result: list[int] = []
+print(1, result)
+--- types
+top result: list[int]
+
+=== dict-annotate-1
+let result: dict[str, int] = {}
+print(1, result)
+--- types
+top result: dict[str, int]
+
+=== comprehension-1
+let result = [x * 1 for x in [1, 2]]
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== dict-comp-1
+let result = {str(x): x * 1 for x in [1, 2]}
+print(result)
+--- types
+top result: dict[str, int]
+top x: int
+
+=== set-comp-1
+let result = {x * 1 for x in [1, 2]}
+print(result)
+--- types
+top result: set[int]
+top x: int
+
+=== unpack-1
+let a, result = (1, "a")
+print(a, result)
+--- types
+top a: int
+top result: str
+
+=== record-1
+type P(x: int)
+let result = P(1)
+print(result.x)
+--- types
+top P: type
+top result: P
+
+=== function-1
+fn f(x)
+    return x * 2
+end
+let result = f(1)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== typed-function-1
+fn f(x: int) -> int
+    return x * 2
+end
+let result = f(1)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== default-1
+fn f(x=1)
+    return x * 2
+end
+let result = f()
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== keyword-1
+fn f(x)
+    return x * 2
+end
+let result = f(x=1)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== lambda-1
+let f = lambda x: x * 2
+let result = f(1)
+print(result)
+--- types
+top f: fn(int) -> int
+top x: int
+top result: int
+
+=== key-lambda-1
+let result = sorted([1], key=lambda x: -x)
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== map-lambda-1
+let result = map(lambda x: x * 2, [1])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== filter-lambda-1
+let result = filter(lambda x: x > 0, [1])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== optional-guard-1
+fn f(x: int | None) -> int
+    if x is None
+        return 0
+    end
+    return x + 1
+end
+let result = f(1)
+print(result)
+--- types
+top f: fn(int | None) -> int
+fn f x: int | None
+top result: int
+
+=== recursion-1
+fn f(x)
+    if x == 0
+        return 1
+    end
+    return x * f(x - 1)
+end
+let result = f(1)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== function-value-1
+fn f(x)
+    return x + 1
+end
+let g = f
+let result = g(1)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top g: fn(int) -> int
+top result: int
+
+=== integer-2
+let result = 2
+print(result)
+--- types
+top result: int
+
+=== float-2
+let result = 2.5
+print(result)
+--- types
+top result: float
+
+=== bool-2
+let result = 2 > 0
+print(result)
+--- types
+top result: bool
+
+=== string-2
+let result = "2"
+print(result)
+--- types
+top result: str
+
+=== none-2
+let result = None
+print(result)
+--- types
+top result: None
+
+=== division-2
+let result = 2 / 2
+print(result)
+--- types
+top result: float
+
+=== floor-2
+let result = -2 // 2
+print(result)
+--- types
+top result: int
+
+=== power-2
+let result = 2 ** -2
+print(result)
+--- types
+top result: float
+
+=== bitwise-2
+let result = 2 ^ 2
+print(result)
+--- types
+top result: int
+
+=== promotion-2
+let result = 2 + 2.5
+print(result)
+--- types
+top result: float
+
+=== coercion-2
+let result = "n=" + 2
+print(result)
+--- types
+top result: str
+
+=== fstring-2
+let result = f"n={2}"
+print(result)
+--- types
+top result: str
+
+=== slice-2
+let result = "2abc"[::-1]
+print(result)
+--- types
+top result: str
+
+=== split-2
+let result = "2 a".split()
+print(result)
+--- types
+top result: list[str]
+
+=== partition-2
+let result = "2 a".partition(" ")
+print(result)
+--- types
+top result: tuple[str, str, str]
+
+=== list-2
+let result = [2, 2]
+print(result)
+--- types
+top result: list[int]
+
+=== mixed-list-2
+let result = [2, "a"]
+print(result)
+--- types
+top result: list[Any]
+
+=== tuple-2
+let result = (2, "a", True)
+print(result)
+--- types
+top result: tuple[int, str, bool]
+
+=== dict-2
+let result = {"a": 2}
+print(result)
+--- types
+top result: dict[str, int]
+
+=== set-2
+let result = {2, 2}
+print(result)
+--- types
+top result: set[int]
+
+=== range-2
+let result = range(2)
+print(list(result))
+--- types
+top result: range
+
+=== enumerate-2
+let result = enumerate([2])
+print(result)
+--- types
+top result: list[tuple[int, int]]
+
+=== zip-2
+let result = zip([2], ["a"])
+print(result)
+--- types
+top result: list[tuple[int, str]]
+
+=== divmod-2
+let result = divmod(2, 2)
+print(result)
+--- types
+top result: tuple[int, int]
+
+=== round-2
+let result = round(2.5)
+print(result)
+--- types
+top result: int
+
+=== precision-2
+let result = round(2.5, 2)
+print(result)
+--- types
+top result: float
+
+=== sum-2
+let result = sum([2, 2])
+print(result)
+--- types
+top result: int
+
+=== math-2
+let result = math.sqrt(2)
+print(result)
+--- types
+top result: float
+
+=== parse-2
+let result = parse_int("2")
+print(result)
+--- types
+top result: int | None
+
+=== list-infer-2
+var result = []
+result.append(2)
+print(result)
+--- types
+top result: list[int]
+
+=== set-infer-2
+var result = set()
+result.add(2)
+print(result)
+--- types
+top result: set[int]
+
+=== dict-infer-2
+var result = {}
+result["a"] = 2
+print(result)
+--- types
+top result: dict[str, int]
+
+=== list-annotate-2
+let result: list[int] = []
+print(2, result)
+--- types
+top result: list[int]
+
+=== dict-annotate-2
+let result: dict[str, int] = {}
+print(2, result)
+--- types
+top result: dict[str, int]
+
+=== comprehension-2
+let result = [x * 2 for x in [1, 2]]
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== dict-comp-2
+let result = {str(x): x * 2 for x in [1, 2]}
+print(result)
+--- types
+top result: dict[str, int]
+top x: int
+
+=== set-comp-2
+let result = {x * 2 for x in [1, 2]}
+print(result)
+--- types
+top result: set[int]
+top x: int
+
+=== unpack-2
+let a, result = (2, "a")
+print(a, result)
+--- types
+top a: int
+top result: str
+
+=== record-2
+type P(x: int)
+let result = P(2)
+print(result.x)
+--- types
+top P: type
+top result: P
+
+=== function-2
+fn f(x)
+    return x * 2
+end
+let result = f(2)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== typed-function-2
+fn f(x: int) -> int
+    return x * 2
+end
+let result = f(2)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== default-2
+fn f(x=2)
+    return x * 2
+end
+let result = f()
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== keyword-2
+fn f(x)
+    return x * 2
+end
+let result = f(x=2)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== lambda-2
+let f = lambda x: x * 2
+let result = f(2)
+print(result)
+--- types
+top f: fn(int) -> int
+top x: int
+top result: int
+
+=== key-lambda-2
+let result = sorted([2], key=lambda x: -x)
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== map-lambda-2
+let result = map(lambda x: x * 2, [2])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== filter-lambda-2
+let result = filter(lambda x: x > 0, [2])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== optional-guard-2
+fn f(x: int | None) -> int
+    if x is None
+        return 0
+    end
+    return x + 1
+end
+let result = f(2)
+print(result)
+--- types
+top f: fn(int | None) -> int
+fn f x: int | None
+top result: int
+
+=== recursion-2
+fn f(x)
+    if x == 0
+        return 1
+    end
+    return x * f(x - 1)
+end
+let result = f(2)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== function-value-2
+fn f(x)
+    return x + 1
+end
+let g = f
+let result = g(2)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top g: fn(int) -> int
+top result: int
+
+=== integer-3
+let result = 3
+print(result)
+--- types
+top result: int
+
+=== float-3
+let result = 3.5
+print(result)
+--- types
+top result: float
+
+=== bool-3
+let result = 3 > 0
+print(result)
+--- types
+top result: bool
+
+=== string-3
+let result = "3"
+print(result)
+--- types
+top result: str
+
+=== none-3
+let result = None
+print(result)
+--- types
+top result: None
+
+=== division-3
+let result = 3 / 2
+print(result)
+--- types
+top result: float
+
+=== floor-3
+let result = -3 // 2
+print(result)
+--- types
+top result: int
+
+=== power-3
+let result = 3 ** -2
+print(result)
+--- types
+top result: float
+
+=== bitwise-3
+let result = 3 ^ 2
+print(result)
+--- types
+top result: int
+
+=== promotion-3
+let result = 3 + 2.5
+print(result)
+--- types
+top result: float
+
+=== coercion-3
+let result = "n=" + 3
+print(result)
+--- types
+top result: str
+
+=== fstring-3
+let result = f"n={3}"
+print(result)
+--- types
+top result: str
+
+=== slice-3
+let result = "3abc"[::-1]
+print(result)
+--- types
+top result: str
+
+=== split-3
+let result = "3 a".split()
+print(result)
+--- types
+top result: list[str]
+
+=== partition-3
+let result = "3 a".partition(" ")
+print(result)
+--- types
+top result: tuple[str, str, str]
+
+=== list-3
+let result = [3, 2]
+print(result)
+--- types
+top result: list[int]
+
+=== mixed-list-3
+let result = [3, "a"]
+print(result)
+--- types
+top result: list[Any]
+
+=== tuple-3
+let result = (3, "a", True)
+print(result)
+--- types
+top result: tuple[int, str, bool]
+
+=== dict-3
+let result = {"a": 3}
+print(result)
+--- types
+top result: dict[str, int]
+
+=== set-3
+let result = {3, 2}
+print(result)
+--- types
+top result: set[int]
+
+=== range-3
+let result = range(3)
+print(list(result))
+--- types
+top result: range
+
+=== enumerate-3
+let result = enumerate([3])
+print(result)
+--- types
+top result: list[tuple[int, int]]
+
+=== zip-3
+let result = zip([3], ["a"])
+print(result)
+--- types
+top result: list[tuple[int, str]]
+
+=== divmod-3
+let result = divmod(3, 2)
+print(result)
+--- types
+top result: tuple[int, int]
+
+=== round-3
+let result = round(3.5)
+print(result)
+--- types
+top result: int
+
+=== precision-3
+let result = round(3.5, 2)
+print(result)
+--- types
+top result: float
+
+=== sum-3
+let result = sum([3, 2])
+print(result)
+--- types
+top result: int
+
+=== math-3
+let result = math.sqrt(3)
+print(result)
+--- types
+top result: float
+
+=== parse-3
+let result = parse_int("3")
+print(result)
+--- types
+top result: int | None
+
+=== list-infer-3
+var result = []
+result.append(3)
+print(result)
+--- types
+top result: list[int]
+
+=== set-infer-3
+var result = set()
+result.add(3)
+print(result)
+--- types
+top result: set[int]
+
+=== dict-infer-3
+var result = {}
+result["a"] = 3
+print(result)
+--- types
+top result: dict[str, int]
+
+=== list-annotate-3
+let result: list[int] = []
+print(3, result)
+--- types
+top result: list[int]
+
+=== dict-annotate-3
+let result: dict[str, int] = {}
+print(3, result)
+--- types
+top result: dict[str, int]
+
+=== comprehension-3
+let result = [x * 3 for x in [1, 2]]
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== dict-comp-3
+let result = {str(x): x * 3 for x in [1, 2]}
+print(result)
+--- types
+top result: dict[str, int]
+top x: int
+
+=== set-comp-3
+let result = {x * 3 for x in [1, 2]}
+print(result)
+--- types
+top result: set[int]
+top x: int
+
+=== unpack-3
+let a, result = (3, "a")
+print(a, result)
+--- types
+top a: int
+top result: str
+
+=== record-3
+type P(x: int)
+let result = P(3)
+print(result.x)
+--- types
+top P: type
+top result: P
+
+=== function-3
+fn f(x)
+    return x * 2
+end
+let result = f(3)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== typed-function-3
+fn f(x: int) -> int
+    return x * 2
+end
+let result = f(3)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== default-3
+fn f(x=3)
+    return x * 2
+end
+let result = f()
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== keyword-3
+fn f(x)
+    return x * 2
+end
+let result = f(x=3)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== lambda-3
+let f = lambda x: x * 2
+let result = f(3)
+print(result)
+--- types
+top f: fn(int) -> int
+top x: int
+top result: int
+
+=== key-lambda-3
+let result = sorted([3], key=lambda x: -x)
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== map-lambda-3
+let result = map(lambda x: x * 2, [3])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== filter-lambda-3
+let result = filter(lambda x: x > 0, [3])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== optional-guard-3
+fn f(x: int | None) -> int
+    if x is None
+        return 0
+    end
+    return x + 1
+end
+let result = f(3)
+print(result)
+--- types
+top f: fn(int | None) -> int
+fn f x: int | None
+top result: int
+
+=== recursion-3
+fn f(x)
+    if x == 0
+        return 1
+    end
+    return x * f(x - 1)
+end
+let result = f(3)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== function-value-3
+fn f(x)
+    return x + 1
+end
+let g = f
+let result = g(3)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top g: fn(int) -> int
+top result: int
+
+=== integer-4
+let result = 4
+print(result)
+--- types
+top result: int
+
+=== float-4
+let result = 4.5
+print(result)
+--- types
+top result: float
+
+=== bool-4
+let result = 4 > 0
+print(result)
+--- types
+top result: bool
+
+=== string-4
+let result = "4"
+print(result)
+--- types
+top result: str
+
+=== none-4
+let result = None
+print(result)
+--- types
+top result: None
+
+=== division-4
+let result = 4 / 2
+print(result)
+--- types
+top result: float
+
+=== floor-4
+let result = -4 // 2
+print(result)
+--- types
+top result: int
+
+=== power-4
+let result = 4 ** -2
+print(result)
+--- types
+top result: float
+
+=== bitwise-4
+let result = 4 ^ 2
+print(result)
+--- types
+top result: int
+
+=== promotion-4
+let result = 4 + 2.5
+print(result)
+--- types
+top result: float
+
+=== coercion-4
+let result = "n=" + 4
+print(result)
+--- types
+top result: str
+
+=== fstring-4
+let result = f"n={4}"
+print(result)
+--- types
+top result: str
+
+=== slice-4
+let result = "4abc"[::-1]
+print(result)
+--- types
+top result: str
+
+=== split-4
+let result = "4 a".split()
+print(result)
+--- types
+top result: list[str]
+
+=== partition-4
+let result = "4 a".partition(" ")
+print(result)
+--- types
+top result: tuple[str, str, str]
+
+=== list-4
+let result = [4, 2]
+print(result)
+--- types
+top result: list[int]
+
+=== mixed-list-4
+let result = [4, "a"]
+print(result)
+--- types
+top result: list[Any]
+
+=== tuple-4
+let result = (4, "a", True)
+print(result)
+--- types
+top result: tuple[int, str, bool]
+
+=== dict-4
+let result = {"a": 4}
+print(result)
+--- types
+top result: dict[str, int]
+
+=== set-4
+let result = {4, 2}
+print(result)
+--- types
+top result: set[int]
+
+=== range-4
+let result = range(4)
+print(list(result))
+--- types
+top result: range
+
+=== enumerate-4
+let result = enumerate([4])
+print(result)
+--- types
+top result: list[tuple[int, int]]
+
+=== zip-4
+let result = zip([4], ["a"])
+print(result)
+--- types
+top result: list[tuple[int, str]]
+
+=== divmod-4
+let result = divmod(4, 2)
+print(result)
+--- types
+top result: tuple[int, int]
+
+=== round-4
+let result = round(4.5)
+print(result)
+--- types
+top result: int
+
+=== precision-4
+let result = round(4.5, 2)
+print(result)
+--- types
+top result: float
+
+=== sum-4
+let result = sum([4, 2])
+print(result)
+--- types
+top result: int
+
+=== math-4
+let result = math.sqrt(4)
+print(result)
+--- types
+top result: float
+
+=== parse-4
+let result = parse_int("4")
+print(result)
+--- types
+top result: int | None
+
+=== list-infer-4
+var result = []
+result.append(4)
+print(result)
+--- types
+top result: list[int]
+
+=== set-infer-4
+var result = set()
+result.add(4)
+print(result)
+--- types
+top result: set[int]
+
+=== dict-infer-4
+var result = {}
+result["a"] = 4
+print(result)
+--- types
+top result: dict[str, int]
+
+=== list-annotate-4
+let result: list[int] = []
+print(4, result)
+--- types
+top result: list[int]
+
+=== dict-annotate-4
+let result: dict[str, int] = {}
+print(4, result)
+--- types
+top result: dict[str, int]
+
+=== comprehension-4
+let result = [x * 4 for x in [1, 2]]
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== dict-comp-4
+let result = {str(x): x * 4 for x in [1, 2]}
+print(result)
+--- types
+top result: dict[str, int]
+top x: int
+
+=== set-comp-4
+let result = {x * 4 for x in [1, 2]}
+print(result)
+--- types
+top result: set[int]
+top x: int
+
+=== unpack-4
+let a, result = (4, "a")
+print(a, result)
+--- types
+top a: int
+top result: str
+
+=== record-4
+type P(x: int)
+let result = P(4)
+print(result.x)
+--- types
+top P: type
+top result: P
+
+=== function-4
+fn f(x)
+    return x * 2
+end
+let result = f(4)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== typed-function-4
+fn f(x: int) -> int
+    return x * 2
+end
+let result = f(4)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== default-4
+fn f(x=4)
+    return x * 2
+end
+let result = f()
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== keyword-4
+fn f(x)
+    return x * 2
+end
+let result = f(x=4)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== lambda-4
+let f = lambda x: x * 2
+let result = f(4)
+print(result)
+--- types
+top f: fn(int) -> int
+top x: int
+top result: int
+
+=== key-lambda-4
+let result = sorted([4], key=lambda x: -x)
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== map-lambda-4
+let result = map(lambda x: x * 2, [4])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== filter-lambda-4
+let result = filter(lambda x: x > 0, [4])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== optional-guard-4
+fn f(x: int | None) -> int
+    if x is None
+        return 0
+    end
+    return x + 1
+end
+let result = f(4)
+print(result)
+--- types
+top f: fn(int | None) -> int
+fn f x: int | None
+top result: int
+
+=== recursion-4
+fn f(x)
+    if x == 0
+        return 1
+    end
+    return x * f(x - 1)
+end
+let result = f(4)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== function-value-4
+fn f(x)
+    return x + 1
+end
+let g = f
+let result = g(4)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top g: fn(int) -> int
+top result: int
+
+=== integer-5
+let result = 5
+print(result)
+--- types
+top result: int
+
+=== float-5
+let result = 5.5
+print(result)
+--- types
+top result: float
+
+=== bool-5
+let result = 5 > 0
+print(result)
+--- types
+top result: bool
+
+=== string-5
+let result = "5"
+print(result)
+--- types
+top result: str
+
+=== none-5
+let result = None
+print(result)
+--- types
+top result: None
+
+=== division-5
+let result = 5 / 2
+print(result)
+--- types
+top result: float
+
+=== floor-5
+let result = -5 // 2
+print(result)
+--- types
+top result: int
+
+=== power-5
+let result = 5 ** -2
+print(result)
+--- types
+top result: float
+
+=== bitwise-5
+let result = 5 ^ 2
+print(result)
+--- types
+top result: int
+
+=== promotion-5
+let result = 5 + 2.5
+print(result)
+--- types
+top result: float
+
+=== coercion-5
+let result = "n=" + 5
+print(result)
+--- types
+top result: str
+
+=== fstring-5
+let result = f"n={5}"
+print(result)
+--- types
+top result: str
+
+=== slice-5
+let result = "5abc"[::-1]
+print(result)
+--- types
+top result: str
+
+=== split-5
+let result = "5 a".split()
+print(result)
+--- types
+top result: list[str]
+
+=== partition-5
+let result = "5 a".partition(" ")
+print(result)
+--- types
+top result: tuple[str, str, str]
+
+=== list-5
+let result = [5, 2]
+print(result)
+--- types
+top result: list[int]
+
+=== mixed-list-5
+let result = [5, "a"]
+print(result)
+--- types
+top result: list[Any]
+
+=== tuple-5
+let result = (5, "a", True)
+print(result)
+--- types
+top result: tuple[int, str, bool]
+
+=== dict-5
+let result = {"a": 5}
+print(result)
+--- types
+top result: dict[str, int]
+
+=== set-5
+let result = {5, 2}
+print(result)
+--- types
+top result: set[int]
+
+=== range-5
+let result = range(5)
+print(list(result))
+--- types
+top result: range
+
+=== enumerate-5
+let result = enumerate([5])
+print(result)
+--- types
+top result: list[tuple[int, int]]
+
+=== zip-5
+let result = zip([5], ["a"])
+print(result)
+--- types
+top result: list[tuple[int, str]]
+
+=== divmod-5
+let result = divmod(5, 2)
+print(result)
+--- types
+top result: tuple[int, int]
+
+=== round-5
+let result = round(5.5)
+print(result)
+--- types
+top result: int
+
+=== precision-5
+let result = round(5.5, 2)
+print(result)
+--- types
+top result: float
+
+=== sum-5
+let result = sum([5, 2])
+print(result)
+--- types
+top result: int
+
+=== math-5
+let result = math.sqrt(5)
+print(result)
+--- types
+top result: float
+
+=== parse-5
+let result = parse_int("5")
+print(result)
+--- types
+top result: int | None
+
+=== list-infer-5
+var result = []
+result.append(5)
+print(result)
+--- types
+top result: list[int]
+
+=== set-infer-5
+var result = set()
+result.add(5)
+print(result)
+--- types
+top result: set[int]
+
+=== dict-infer-5
+var result = {}
+result["a"] = 5
+print(result)
+--- types
+top result: dict[str, int]
+
+=== list-annotate-5
+let result: list[int] = []
+print(5, result)
+--- types
+top result: list[int]
+
+=== dict-annotate-5
+let result: dict[str, int] = {}
+print(5, result)
+--- types
+top result: dict[str, int]
+
+=== comprehension-5
+let result = [x * 5 for x in [1, 2]]
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== dict-comp-5
+let result = {str(x): x * 5 for x in [1, 2]}
+print(result)
+--- types
+top result: dict[str, int]
+top x: int
+
+=== set-comp-5
+let result = {x * 5 for x in [1, 2]}
+print(result)
+--- types
+top result: set[int]
+top x: int
+
+=== unpack-5
+let a, result = (5, "a")
+print(a, result)
+--- types
+top a: int
+top result: str
+
+=== record-5
+type P(x: int)
+let result = P(5)
+print(result.x)
+--- types
+top P: type
+top result: P
+
+=== function-5
+fn f(x)
+    return x * 2
+end
+let result = f(5)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== typed-function-5
+fn f(x: int) -> int
+    return x * 2
+end
+let result = f(5)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== default-5
+fn f(x=5)
+    return x * 2
+end
+let result = f()
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== keyword-5
+fn f(x)
+    return x * 2
+end
+let result = f(x=5)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== lambda-5
+let f = lambda x: x * 2
+let result = f(5)
+print(result)
+--- types
+top f: fn(int) -> int
+top x: int
+top result: int
+
+=== key-lambda-5
+let result = sorted([5], key=lambda x: -x)
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== map-lambda-5
+let result = map(lambda x: x * 2, [5])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== filter-lambda-5
+let result = filter(lambda x: x > 0, [5])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== optional-guard-5
+fn f(x: int | None) -> int
+    if x is None
+        return 0
+    end
+    return x + 1
+end
+let result = f(5)
+print(result)
+--- types
+top f: fn(int | None) -> int
+fn f x: int | None
+top result: int
+
+=== recursion-5
+fn f(x)
+    if x == 0
+        return 1
+    end
+    return x * f(x - 1)
+end
+let result = f(5)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== function-value-5
+fn f(x)
+    return x + 1
+end
+let g = f
+let result = g(5)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top g: fn(int) -> int
+top result: int
+
+=== integer-6
+let result = 6
+print(result)
+--- types
+top result: int
+
+=== float-6
+let result = 6.5
+print(result)
+--- types
+top result: float
+
+=== bool-6
+let result = 6 > 0
+print(result)
+--- types
+top result: bool
+
+=== string-6
+let result = "6"
+print(result)
+--- types
+top result: str
+
+=== none-6
+let result = None
+print(result)
+--- types
+top result: None
+
+=== division-6
+let result = 6 / 2
+print(result)
+--- types
+top result: float
+
+=== floor-6
+let result = -6 // 2
+print(result)
+--- types
+top result: int
+
+=== power-6
+let result = 6 ** -2
+print(result)
+--- types
+top result: float
+
+=== bitwise-6
+let result = 6 ^ 2
+print(result)
+--- types
+top result: int
+
+=== promotion-6
+let result = 6 + 2.5
+print(result)
+--- types
+top result: float
+
+=== coercion-6
+let result = "n=" + 6
+print(result)
+--- types
+top result: str
+
+=== fstring-6
+let result = f"n={6}"
+print(result)
+--- types
+top result: str
+
+=== slice-6
+let result = "6abc"[::-1]
+print(result)
+--- types
+top result: str
+
+=== split-6
+let result = "6 a".split()
+print(result)
+--- types
+top result: list[str]
+
+=== partition-6
+let result = "6 a".partition(" ")
+print(result)
+--- types
+top result: tuple[str, str, str]
+
+=== list-6
+let result = [6, 2]
+print(result)
+--- types
+top result: list[int]
+
+=== mixed-list-6
+let result = [6, "a"]
+print(result)
+--- types
+top result: list[Any]
+
+=== tuple-6
+let result = (6, "a", True)
+print(result)
+--- types
+top result: tuple[int, str, bool]
+
+=== dict-6
+let result = {"a": 6}
+print(result)
+--- types
+top result: dict[str, int]
+
+=== set-6
+let result = {6, 2}
+print(result)
+--- types
+top result: set[int]
+
+=== range-6
+let result = range(6)
+print(list(result))
+--- types
+top result: range
+
+=== enumerate-6
+let result = enumerate([6])
+print(result)
+--- types
+top result: list[tuple[int, int]]
+
+=== zip-6
+let result = zip([6], ["a"])
+print(result)
+--- types
+top result: list[tuple[int, str]]
+
+=== divmod-6
+let result = divmod(6, 2)
+print(result)
+--- types
+top result: tuple[int, int]
+
+=== round-6
+let result = round(6.5)
+print(result)
+--- types
+top result: int
+
+=== precision-6
+let result = round(6.5, 2)
+print(result)
+--- types
+top result: float
+
+=== sum-6
+let result = sum([6, 2])
+print(result)
+--- types
+top result: int
+
+=== math-6
+let result = math.sqrt(6)
+print(result)
+--- types
+top result: float
+
+=== parse-6
+let result = parse_int("6")
+print(result)
+--- types
+top result: int | None
+
+=== list-infer-6
+var result = []
+result.append(6)
+print(result)
+--- types
+top result: list[int]
+
+=== set-infer-6
+var result = set()
+result.add(6)
+print(result)
+--- types
+top result: set[int]
+
+=== dict-infer-6
+var result = {}
+result["a"] = 6
+print(result)
+--- types
+top result: dict[str, int]
+
+=== list-annotate-6
+let result: list[int] = []
+print(6, result)
+--- types
+top result: list[int]
+
+=== dict-annotate-6
+let result: dict[str, int] = {}
+print(6, result)
+--- types
+top result: dict[str, int]
+
+=== comprehension-6
+let result = [x * 6 for x in [1, 2]]
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== dict-comp-6
+let result = {str(x): x * 6 for x in [1, 2]}
+print(result)
+--- types
+top result: dict[str, int]
+top x: int
+
+=== set-comp-6
+let result = {x * 6 for x in [1, 2]}
+print(result)
+--- types
+top result: set[int]
+top x: int
+
+=== unpack-6
+let a, result = (6, "a")
+print(a, result)
+--- types
+top a: int
+top result: str
+
+=== record-6
+type P(x: int)
+let result = P(6)
+print(result.x)
+--- types
+top P: type
+top result: P
+
+=== function-6
+fn f(x)
+    return x * 2
+end
+let result = f(6)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== typed-function-6
+fn f(x: int) -> int
+    return x * 2
+end
+let result = f(6)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== default-6
+fn f(x=6)
+    return x * 2
+end
+let result = f()
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== keyword-6
+fn f(x)
+    return x * 2
+end
+let result = f(x=6)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== lambda-6
+let f = lambda x: x * 2
+let result = f(6)
+print(result)
+--- types
+top f: fn(int) -> int
+top x: int
+top result: int
+
+=== key-lambda-6
+let result = sorted([6], key=lambda x: -x)
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== map-lambda-6
+let result = map(lambda x: x * 2, [6])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== filter-lambda-6
+let result = filter(lambda x: x > 0, [6])
+print(result)
+--- types
+top result: list[int]
+top x: int
+
+=== optional-guard-6
+fn f(x: int | None) -> int
+    if x is None
+        return 0
+    end
+    return x + 1
+end
+let result = f(6)
+print(result)
+--- types
+top f: fn(int | None) -> int
+fn f x: int | None
+top result: int
+
+=== recursion-6
+fn f(x)
+    if x == 0
+        return 1
+    end
+    return x * f(x - 1)
+end
+let result = f(6)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top result: int
+
+=== function-value-6
+fn f(x)
+    return x + 1
+end
+let g = f
+let result = g(6)
+print(result)
+--- types
+top f: fn(int) -> int
+fn f x: int
+top g: fn(int) -> int
+top result: int

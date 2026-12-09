@@ -1,0 +1,36 @@
+# Text and list edge cases that every backend must agree on.
+let s = "Pötato 🥔 pie"
+say len(s), s[1], s[-1], upper(s), lower(s), reverse(s)
+say chars("añb"), index_of(s, "🥔"), slice(s, 0, 6), slice(s, -3), slice(s, 5, 2)
+say split("  a  b c "), split("a,,b", ","), split("abc", ""), join(["x", 1, 2.5], "+")
+say replace("banana", "a", "o"), replace("abc", "", "-"), starts_with("spud", "sp"), ends_with("spud", "ud")
+say peel("¡¿ hi! "), peel("...wow..."), trim("\t x \n"), contains([1, 2], 2), contains("abc", "d")
+say "tab\there", "quote\"s", "brace \{x\} \{y\}", "raw \{not\} \\n"
+let a = [3, 1, 2]
+var b = a
+b += 4
+say a, copy(a) == a, sort(a), a, reverse(a), pop(a), a
+remove(a, 1)
+say a, a + [9], [] + [], sum([1, 2.5, 3]), sort(["pear", "Apple", "fig"])
+let grid = [[0, 0], [0, 0]]
+grid[0][1] = 5
+grid[1][0] += 2
+grid[1] += "x"
+say grid, len(grid[1])
+var word = "spud"
+word += "s"
+word += "!"
+say word, "ha" * 0, 3 * "ab"
+say mash(["a", "b"]), chars("hi"), spud()
+for c in "ab"
+    write c + "."
+end
+say ""
+for i in range(10, 0, -3)
+    write i, ""
+end
+say ""
+for i in range(1, 11, 4)
+    write i
+end
+say ""

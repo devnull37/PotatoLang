@@ -1,0 +1,14 @@
+# A function changes a global. A new var inside a function makes a local that hides the global
+# name only inside that call: the global total is 15 after both calls.
+var total = 10
+fn bump(n)
+    total = total + n
+    let copy_of = total
+    ret copy_of
+end
+fn hide(n)
+    let total = n * 2
+    ret total
+end
+say bump(5), total
+say hide(4), total

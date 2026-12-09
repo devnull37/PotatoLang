@@ -1,0 +1,38 @@
+fn solve(n, row, cols, first)
+    if row == n
+        if len(first) == 0
+            for c in cols
+                first.append(c + 1)
+            end
+        end
+        return 1
+    end
+    var total = 0
+    for c in range(n)
+        var ok = true
+        for r in range(row)
+            if cols[r] == c or abs(cols[r] - c) == row - r
+                ok = false
+            end
+        end
+        if ok
+            cols.append(c)
+            total += solve(n, row + 1, cols, first)
+            cols.pop()
+        end
+    end
+    return total
+end
+
+let t = int(input())
+for i in range(t)
+    let n = int(input())
+    let first = []
+    let cols = []
+    let cnt = solve(n, 0, cols, first)
+    if cnt == 0
+        print(0)
+    else
+        print(cnt, *first)
+    end
+end

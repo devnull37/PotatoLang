@@ -1,0 +1,11 @@
+# copy() makes a separate list. Changing the copy leaves the original alone.
+let a = [1, "two", 3]
+let b = copy(a)
+let last = pop(b)
+say a
+say b
+say last
+say copy(5)
+say copy("hello")
+say copy(true)
+say copy([])

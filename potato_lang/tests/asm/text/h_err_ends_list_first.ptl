@@ -1,0 +1,1 @@
+say ends_with([], "a")

@@ -1,0 +1,7 @@
+fn check_age(n: int)
+    if n < 0
+        fail("age must not be negative")
+    end
+end
+print("checking")
+check_age(-1)

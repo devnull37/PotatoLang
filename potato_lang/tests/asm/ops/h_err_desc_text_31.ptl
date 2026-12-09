@@ -1,0 +1,2 @@
+# Hardening error case: a text of 31 characters is cut to its first 30 in the message.
+say "abcdefghijklmnopqrstuvwxyz12345" - 1

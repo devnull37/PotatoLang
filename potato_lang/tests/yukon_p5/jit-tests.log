@@ -1,0 +1,67 @@
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+    Finished `release` profile [optimized] target(s) in 21.07s
+     Running unittests src/lib.rs (/root/.cache/ptl-targets/p5/release/deps/ptl_jit-aaac09a13470841d)
+
+running 3 tests
+test num::tests::pow_and_shift ... ok
+test num::tests::repr_matches_python ... ok
+test num::tests::truediv_large ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/basic.rs (/root/.cache/ptl-targets/p5/release/deps/basic-c6cbc07cdfbd4c8d)
+
+running 12 tests
+test call_api_checks_arguments ... ok
+test deep_recursion_is_an_error_not_a_crash ... ok
+test division_semantics ... ok
+test exact_call_depth_limit_matches_reference ... ok
+test float_math ... ok
+test host_functions_and_errors ... ok
+test fib_recursion ... ok
+test overflow_reports_line_and_function ... ok
+test nested_calls_and_bools ... ok
+test verifier_rejects_bad_ir ... ok
+test print_capture_and_order ... ok
+test while_and_for_loops ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/compound.rs (/root/.cache/ptl-targets/p5/release/deps/compound-22af151014361252)
+
+running 10 tests
+test handles_are_reference_counted ... ok
+test index_errors_name_index_and_length ... ok
+test lists_copy_on_write ... ok
+test nested_places_push_pop ... ok
+test print_is_python_repr ... ok
+test optionals ... ok
+test records_inline ... ok
+test structural_equality ... ok
+test tensor_descriptors ... ok
+test verifier_rules ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/differential.rs (/root/.cache/ptl-targets/p5/release/deps/differential-0bf7d56916e83ca8)
+
+running 2 tests
+test jit_opt_levels_agree ... ok
+test jit_matches_reference_interpreter ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.20s
+
+     Running tests/numerics.rs (/root/.cache/ptl-targets/p5/release/deps/numerics-f4f70590e5e8e34b)
+
+running 1 test
+test numerics_match_cpython ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.12s
+
+   Doc-tests ptl_jit
+
+running 1 test
+test src/lib.rs - (line 7) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+

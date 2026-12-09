@@ -1,0 +1,6 @@
+let n = int(input())
+var line = ""
+for i in range(n):
+    line = input()
+    print(f"{len(line)} {line[::-1]}")
+end

@@ -1,0 +1,14 @@
+# lists with thousands of items, made from a big text
+var big = ""
+for i in 1..1501
+    big = "{big}xyz🥔é"
+end
+let letters = chars(big)
+say len(letters)
+say index_of(letters, "é")
+say index_of(letters, "q")
+say slice(letters, 3000, 3005)
+say len(reverse(letters))
+say slice(reverse(letters), 0, 4)
+say join(slice(letters, 0, 8), "")
+say len(split(join(letters, ""), "🥔"))

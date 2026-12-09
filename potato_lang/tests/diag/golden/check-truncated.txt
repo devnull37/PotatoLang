@@ -1,0 +1,6 @@
+src/f0.ptl:4:9-14 E107 `total` is a let, it cannot change; fix(machine) 2:5-8 => var
+src/f1.ptl:1:1-6 E109 `count` is assigned but never made; fix(machine) 1:1-1 => "var "
+src/f2.ptl:1:1-14 E103 `fn area` has no `end`; fix(machine) 3:1-1 => "end\n"
+src/f3.ptl:2:7-11 E123 unknown name `totl`; fix(machine) 2:7-11 => total
+... 6 more not shown; fix these first, or pass --max-diagnostics 10
+9 errors, 1 warning in 10 files

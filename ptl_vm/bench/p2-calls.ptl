@@ -1,0 +1,13 @@
+fn identity(x)
+    return x
+end
+fn apply(f, x)
+    return f(x)
+end
+var i = 0
+var total = 0
+while i < 200000
+    total += apply(identity, i)
+    i += 1
+end
+print(total)

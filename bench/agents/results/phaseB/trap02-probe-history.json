@@ -1,0 +1,46 @@
+{
+  "task": "trap02_group_log",
+  "expected": "static",
+  "outcome": "unrelated-compile-error",
+  "codes": [
+    "T307"
+  ],
+  "code": "var groups = {}\ngroups.setdefault(\"u\", []).append(\"a\")\nprint(groups)\n",
+  "check": {
+    "schema": "ptl.check/2",
+    "ok": false,
+    "files": 1,
+    "counts": {
+      "error": 1,
+      "warning": 0,
+      "info": 0
+    },
+    "diags": [
+      {
+        "code": "T307",
+        "sev": "error",
+        "at": "/root/.cache/ptl-targets/e5/verify-9vq_05t5/main.ptl:1:14-16",
+        "msg": "cannot infer the element type of this empty literal",
+        "hint": "add an annotation or insert a typed element",
+        "expected": "an element type",
+        "found": "dict[str, list[Any]]",
+        "src": "var groups = {}",
+        "fixes": [
+          {
+            "id": "T307.annotate",
+            "app": "machine",
+            "title": "annotate the empty container",
+            "edits": [
+              {
+                "at": "/root/.cache/ptl-targets/e5/verify-9vq_05t5/main.ptl:1:11-11",
+                "new": ": dict[str, Any]"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "truncated": null
+  },
+  "runs": []
+}

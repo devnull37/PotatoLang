@@ -1,0 +1,5 @@
+# Hardening: repeating texts with 2-, 3- and 4-byte characters, and with counts that are not
+# powers of two. Positions count characters, so the answers are easy to check by eye.
+say ("🥔é" * 3)[5], ("🥔é" * 3)[-2], "🥔é" * 2 == "🥔é🥔é", ("日本" * 2)[2], "日本" * 0 == ""
+say "é" * 3 == "ééé", 3 * "🥔" == "🥔🥔🥔", "🥔" * 3 == "🥔🥔🥔", 7 * "ab" == "ab" * 7
+say ("🥔" * 5)[4], (5 * "🥔")[0] == "🥔", ("ab🥔" * 7)[20], ("ab🥔" * 7)[-1]

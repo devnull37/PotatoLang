@@ -1,0 +1,11 @@
+fn apply_twice(f, x: int) -> int
+    return f(f(x))
+end
+fn inc(x: int) -> int
+    return x + 1
+end
+print(apply_twice(inc, 5), apply_twice(lambda v: v * 3, 2))
+let ops = [lambda a, b: a + b, lambda a, b: a * b, lambda a, b: a - b]
+print([op(6, 3) for op in ops])
+let square = lambda n: n * n
+print(square(9), list(map(square, [1, 2, 3])))

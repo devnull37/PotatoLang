@@ -1,0 +1,12 @@
+for raw in ["12", "x", "-4"]
+    let v = parse_int(raw)
+    if v is None
+        print(raw, "is not a number")
+    else
+        print(raw, "->", v * 2)
+    end
+end
+let f = parse_float("2.5")
+if f is not None
+    print(f * 2)
+end

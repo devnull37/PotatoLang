@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Spud the potato">
+  <title>Spud the potato</title>
+  <g class="spud-leaf" opacity="0">
+    <path d="M32 21 C32 16 32 13 33 9" fill="none" stroke="#4E7F2E" stroke-width="2" stroke-linecap="round"/>
+    <path d="M33 11 C36 5 43 4 47 7 C44 12 37 14 33 11 Z" fill="#7DBA4A" stroke="#4E7F2E" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M32.5 13 C28 9 22 9 19 11 C22 16 29 16 32.5 13 Z" fill="#8FCB5A" stroke="#4E7F2E" stroke-width="1.2" stroke-linejoin="round"/>
+  </g>
+  <g class="spud-body">
+    <path d="M9 37 C7 25 19 17 33 17.5 C47 18 56.5 26 55.5 37.5 C54.5 49 43.5 56 31 55.5 C18 55 10.5 47.5 9 37 Z" fill="#D9A55B" stroke="#7A4E24" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M15 31 C17 25 23 21.5 30 21" fill="none" stroke="#F0CB8A" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+    <ellipse cx="17" cy="38" rx="1.8" ry="1.2" fill="#A8703A"/>
+    <ellipse cx="47" cy="27.5" rx="1.6" ry="1.1" fill="#A8703A"/>
+    <ellipse cx="45" cy="47" rx="2.2" ry="1.4" fill="#A8703A"/>
+    <ellipse cx="22" cy="48.5" rx="1.4" ry="1" fill="#A8703A"/>
+    <ellipse cx="38" cy="23" rx="1.1" ry="0.8" fill="#A8703A"/>
+    <circle cx="25.5" cy="34" r="3.1" fill="#3B2A1A"/>
+    <circle cx="26.6" cy="32.9" r="1.1" fill="#FFFFFF"/>
+    <circle cx="39.5" cy="34" r="3.1" fill="#3B2A1A"/>
+    <circle cx="40.6" cy="32.9" r="1.1" fill="#FFFFFF"/>
+    <ellipse cx="20.5" cy="40.5" rx="3" ry="1.8" fill="#E98A6B" opacity="0.55"/>
+    <ellipse cx="44.5" cy="40.5" rx="3" ry="1.8" fill="#E98A6B" opacity="0.55"/>
+    <path d="M28 41 Q32.5 46 37 41" fill="none" stroke="#3B2A1A" stroke-width="2" stroke-linecap="round"/>
+  </g>
+</svg>

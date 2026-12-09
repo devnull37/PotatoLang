@@ -1,0 +1,7 @@
+let a = ask("Enter input: \n")
+let b = ask("Enter input: \n")
+let c = ask("Enter input: \n")
+say "[", a, "]", len(a), "[", b, "]", len(b), "[", c, "]", len(c)
+say upper(a), lower(b), reverse(c)
+let d = ask("Enter input: \n")
+say "[", d, "]"

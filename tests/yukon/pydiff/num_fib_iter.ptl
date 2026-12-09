@@ -1,0 +1,7 @@
+var a = 0
+var b = 1
+for _ in range(90)
+    a, b = b, a + b
+end
+print(a)
+print(len(str(a)))

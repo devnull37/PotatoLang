@@ -1,0 +1,24 @@
+fn next_seed(s: int) -> int
+    return (s * 3877 + 29573) % 139968
+end
+
+fn work(n: int, seed: int) -> int
+    var counts: dict[int, int] = {}
+    var state = seed
+    for i in range(n)
+        state = next_seed(state)
+        let key = state % 16384
+        counts[key] = counts.get(key, 0) + 1
+    end
+    var checksum = 0
+    state = seed
+    for i in range(n)
+        state = next_seed(state)
+        let key = state % 16384
+        checksum = (checksum + counts[key] * (key + 1)) % 1000000007
+    end
+    return checksum
+end
+let n = int(sys.argv[1])
+let seed = int(sys.argv[2])
+print(work(n, seed))

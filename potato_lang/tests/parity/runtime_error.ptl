@@ -1,0 +1,5 @@
+# A runtime error after some output: every backend must print the output, then stop with exit code 1.
+say "before"
+let sack = [1, 2, 3]
+say sack[10]
+say "after"

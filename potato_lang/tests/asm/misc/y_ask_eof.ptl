@@ -1,0 +1,4 @@
+# Input runs out.
+let a = ask("first? ")
+let b = ask_num("second? ")
+say a, b

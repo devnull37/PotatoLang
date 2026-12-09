@@ -1,0 +1,4 @@
+let s = "Hello, World"
+print(s.upper(), s.lower(), s.title(), "hello world".capitalize())
+print("ABC".isupper(), "abc".islower(), "Abc".isupper(), "123".isdigit(), "ab1".isalnum(), "ab".isalpha(), "  ".isspace())
+print("straße".upper(), "ÉCOLE".lower())

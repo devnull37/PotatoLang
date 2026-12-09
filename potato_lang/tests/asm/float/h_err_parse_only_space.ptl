@@ -1,0 +1,2 @@
+# Only white space is an empty text: not a number, even with ideographic or no-break spaces.
+say number("　　　")

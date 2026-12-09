@@ -1,0 +1,22 @@
+let n = int(input())
+var counts = {}
+var order = []
+var i = 0
+var word = ""
+
+while i < n:
+    word = input()
+    if word not in counts:
+        counts[word] = 0
+        order.append(word)
+    end
+    counts[word] += 1
+    i += 1
+end
+
+i = 0
+while i < len(order):
+    word = order[i]
+    print(f"{word} {counts[word]}")
+    i += 1
+end

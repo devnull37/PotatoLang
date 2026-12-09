@@ -1,0 +1,17 @@
+let s = int(input().strip()) % 26
+let n = int(input().strip())
+for i in range(n):
+    let line = input()
+    var parts = []
+    for ch in line:
+        let o = ord(ch)
+        if 65 <= o and o <= 90:
+            parts.append(chr((o - 65 + s) % 26 + 65))
+        elif 97 <= o and o <= 122:
+            parts.append(chr((o - 97 + s) % 26 + 97))
+        else:
+            parts.append(ch)
+        end
+    end
+    print("".join(parts))
+end

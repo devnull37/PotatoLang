@@ -1,0 +1,31 @@
+{
+  "id": "mut01_linear_layout",
+  "category": "ml",
+  "compare": "float",
+  "tags": [
+    "mutation"
+  ],
+  "tol": 0.001,
+  "mutation": {
+    "kind": "transposed weight",
+    "bug": "`x @ w` with w stored as (Out, In); the fix is `x @ w.T`",
+    "yukon": "static",
+    "codes": [
+      "X401"
+    ],
+    "numpy": [
+      "crash",
+      "silent",
+      "crash",
+      "pass",
+      "silent"
+    ],
+    "files": {
+      "mutant": "mutant.ptl",
+      "fixed": "fixed.ptl",
+      "mutant_py": "mutant_np.py",
+      "fixed_py": "fixed_np.py"
+    },
+    "note": "NumPy crashes only when In != Out; with In == Out (> 1) the result is silently wrong. Yukon must report X401 from the annotations (In and Out are different dim names) at any size"
+  }
+}

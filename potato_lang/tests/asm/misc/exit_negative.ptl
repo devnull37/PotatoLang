@@ -1,0 +1,2 @@
+say "neg"
+exit(0 - 1)

@@ -1,0 +1,7 @@
+{
+  "id": "t50_describe",
+  "category": "numeric",
+  "compare": "float",
+  "tags": [],
+  "tol": 0.0001
+}

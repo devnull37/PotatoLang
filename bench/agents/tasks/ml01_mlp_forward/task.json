@@ -1,0 +1,7 @@
+{
+  "id": "ml01_mlp_forward",
+  "category": "ml",
+  "compare": "float",
+  "tags": [],
+  "tol": 0.001
+}

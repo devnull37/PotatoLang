@@ -1,0 +1,5 @@
+# Exactly ten million apart, at the very bottom of the i64 range. The gap check must allow it.
+let lo = -9223372036854775807 - 1
+let up = range(lo, lo + 10000000 + 1)
+say len(up), up[0], up[-1]
+say up[5000000]

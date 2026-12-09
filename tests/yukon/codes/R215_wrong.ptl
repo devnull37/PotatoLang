@@ -1,0 +1,2 @@
+let v = json.loads("null")
+print(v + 1)

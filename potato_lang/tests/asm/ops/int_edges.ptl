@@ -1,0 +1,8 @@
+# More edges of 64-bit division and remainder: the very smallest and largest whole numbers.
+let low = -9223372036854775807 - 1
+let high = 9223372036854775807
+say low / 2, low / -2, low % 7, low % -2, low % 2
+say high / -1, high % -1, high % 2, high / 2, high / -2
+say -high, -high - 1 == low, 0 - 0, 0, 0
+say low / high, high / low, high % low, low % high
+say 1 / 2, -1 / 2, 1 / -2, -1 % 2, 1 % -2, 0 % -3

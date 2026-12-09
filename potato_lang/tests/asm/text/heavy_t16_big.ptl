@@ -1,0 +1,17 @@
+# a big text (about 200 KB): every text built-in on it, and printing it all
+var big = ""
+for i in 1..2001
+    big = "{big}abcdéfghij🥔klmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789ΣΑΣ🥔ßİ"
+end
+say len(big)
+say len(upper(big))
+say len(lower(big))
+say len(reverse(big))
+say len(split(big, "🥔"))
+say len(replace(big, "é", "eh"))
+say index_of(big, "ZZ")
+say index_of(big, "ΣΑΣ🥔ßİ")
+say slice(big, -20)
+say len(join(chars(big), "-"))
+say upper(slice(big, 0, 30))
+say big

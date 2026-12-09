@@ -1,0 +1,5 @@
+print("a\tb")
+print("line1\nline2")
+print("quote: \" and \\ and \x41 and é")
+print('single \'quoted\'')
+print(len("\n\t\\"))

@@ -1,0 +1,14 @@
+# stdin: "name score" lines. Prints who passed, sorted by name.
+type Result(name: str, score: int)
+
+fn parse(line: str) -> Result
+    let name, score = line.split()
+    return Result(name, int(score))
+end
+
+let results = [parse(line) for line in read_lines() if line.strip() != ""]
+let passed = sorted([r.name for r in results if r.score >= 50])
+print(f"{len(passed)} of {len(results)} passed")
+for name in passed
+    print(f"- {name}")
+end

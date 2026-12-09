@@ -1,0 +1,5 @@
+fn area(w: float, h: float = 1.0) -> float
+    return w * h
+end
+
+print(area(2.0), area(2.0, h=3.0), sorted(["bb", "a", "ccc"], key=lambda t: len(t)))

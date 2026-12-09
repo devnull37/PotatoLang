@@ -1,0 +1,60 @@
+# E6: a name made inside a block ends with the block; sibling blocks may reuse it.
+let rows = [[1, 2], [3, 4]]
+var total = 0
+for row in rows
+    var acc = 0
+    for x in row
+        let sq = x * x
+        acc += sq
+    end
+    total += acc
+end
+for row in rows
+    var acc = 1
+    for x in row
+        let sq = x + 10
+        acc *= sq
+    end
+    print(row, acc)
+end
+var i = 0
+while i < 2
+    let step = i * 2
+    total += step
+    i += 1
+end
+if total > 10
+    let msg = "big"
+    print(msg, total)
+else
+    let msg = "small"
+    print(msg, total)
+end
+fn f(n: int) -> int
+    var s = 0
+    for k in range(n)
+        let d = k + 1
+        s += d
+    end
+    for k in range(n, 0, -1)
+        let d = k * 2
+        s += d
+    end
+    return s
+end
+print(f(3), f(0))
+fn g(n: int) -> int
+    for k in range(n)
+        print(k)
+    end
+    var k = 10
+    k += n
+    return k
+end
+print(g(2))
+for t in range(2)
+    print(t)
+end
+var t = 5
+t += 1
+print(t)

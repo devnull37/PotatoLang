@@ -1,0 +1,23 @@
+fn work(n: int) -> int
+    var checksum = 0
+    for y in range(n)
+        let ci = 2.0 * y / n - 1.0
+        for x in range(n)
+            let cr = 2.0 * x / n - 1.5
+            var zr = 0.0
+            var zi = 0.0
+            var k = 0
+            while k < 50 and zr * zr + zi * zi <= 4.0
+                let next_r = zr * zr - zi * zi + cr
+                zi = 2.0 * zr * zi + ci
+                zr = next_r
+                k += 1
+            end
+            if k == 50
+                checksum += 1
+            end
+        end
+    end
+    return checksum
+end
+print(work(int(input())))

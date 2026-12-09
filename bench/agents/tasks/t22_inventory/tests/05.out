@@ -1,0 +1,62 @@
+1
+f 0
+2
+ERROR not enough b
+ERROR not enough c
+ERROR not enough a
+ERROR not enough b
+3
+3
+3
+f 0
+c 0
+3
+f 0
+3
+3
+ERROR not enough c
+2
+2
+ERROR not enough d
+2
+ERROR not enough a
+2
+f 0
+f 0
+2
+2
+2
+d 0
+ERROR not enough e
+b 11
+4
+3
+c 4
+f 0
+3
+ERROR not enough d
+ERROR not enough e
+3
+3
+e 0
+3
+e 0
+3
+3
+ERROR not enough d
+3
+c 6
+3
+ERROR not enough a
+ERROR not enough c
+c 2
+4
+a 3
+ERROR not enough c
+d 5
+ERROR not enough c
+---
+a 3
+b 17
+c 2
+d 5

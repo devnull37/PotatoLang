@@ -1,0 +1,34 @@
+let n = int(input().strip())
+var section = "global"
+var data = {}
+var malformed = 0
+
+for i in range(n)
+    let line = input().strip()
+    let skip = line == "" or line[0] == "#" or line[0] == ";"
+    let header = len(line) >= 2 and line[0] == "[" and line[-1] == "]"
+    let has_eq = "=" in line
+    if not skip and header
+        section = line[1:-1].strip()
+    end
+    if not skip and not header and has_eq
+        let pos = line.index("=")
+        let key = line[:pos].strip()
+        let value = line[pos + 1:].strip()
+        if section not in data
+            data[section] = {}
+        end
+        data[section][key] = value
+    end
+    if not skip and not header and not has_eq
+        malformed = malformed + 1
+    end
+end
+
+for s in sorted(data.keys())
+    let inner = data[s]
+    for k in sorted(inner.keys())
+        print(f"{s}.{k}={inner[k]}")
+    end
+end
+print(f"malformed {malformed}")

@@ -1,0 +1,13 @@
+# Huge sleeps: the amount is checked, and with POTATO_NO_SLEEP=1 nothing waits.
+var big = 1.0
+for i in 1..301
+    big = big * 10.0
+end
+say "big is large:", big > 1000000.0
+sleep(big)
+say "after the big sleep"
+sleep(big * 1000)
+sleep(big * 60000)
+say "still here"
+sleep(9223372036854775807 * 60000)
+say "huge int sleep done"

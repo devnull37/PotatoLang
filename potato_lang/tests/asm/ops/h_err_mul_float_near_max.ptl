@@ -1,0 +1,2 @@
+# Hardening error case: 1.8e308 is just past the largest double (about 1.797e308): "too big".
+say 10.0 ^ 308 * 1.8

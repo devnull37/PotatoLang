@@ -1,0 +1,8 @@
+let names = ["ann", "bob"]
+let ages = [31, 25]
+for i, name in enumerate(names)
+    print(i, name)
+end
+for name, age in zip(names, ages)
+    print(name, age)
+end

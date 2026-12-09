@@ -1,0 +1,14 @@
+var x = 1
+var y = 2
+x, y = y, x
+print(x, y)
+var lo, hi = 0, 10
+while hi - lo > 1
+    let mid = (lo + hi) // 2
+    if mid * mid <= 50
+        lo = mid
+    else
+        hi = mid
+    end
+end
+print(lo, hi)

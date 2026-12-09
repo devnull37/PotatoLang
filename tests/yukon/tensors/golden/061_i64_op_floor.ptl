@@ -1,0 +1,6 @@
+let a = tensor([[-7, 2, 9], [4, -5, 6]], dtype=i64)
+let b = tensor([[2, 3, 2], [3, 2, 4]], dtype=i64)
+let result = a // b
+print(result.shape)
+print(result.dtype)
+print(result.tolist())

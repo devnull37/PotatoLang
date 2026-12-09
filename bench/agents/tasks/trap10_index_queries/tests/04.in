@@ -1,0 +1,9 @@
+5
+1 2 3 4 5
+6
+LAST 0
+LAST 5
+LAST 99
+GET -5
+GET 4
+GET 5

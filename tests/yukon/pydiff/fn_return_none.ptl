@@ -1,0 +1,14 @@
+fn shout(msg: str)
+    print(msg.upper())
+end
+fn early(n: int)
+    if n > 0
+        return
+    end
+    print("non-positive")
+end
+let r = shout("hi")
+print(r)
+early(1)
+early(0)
+print(early(5) is None)

@@ -1,0 +1,7 @@
+# Eighty potato varieties and forty facts: the index must stay inside the tables.
+for i in 1..81
+    say potato()
+end
+for i in 1..41
+    say potato_fact()
+end

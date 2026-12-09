@@ -1,0 +1,2 @@
+Point(x=2.0, y=2.0) Point(x=0.5, y=1.5) True
+Cfg(lr=0.1, steps=100) Cfg(lr=0.1, steps=5)

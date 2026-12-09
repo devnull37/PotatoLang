@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PotatoLang Playground</title>
+<meta name="description" content="Write and run PotatoLang, the chatty potato-themed programming language, right in your browser.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="spud.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script>
+  // Apply a saved theme before first paint so there is no flash.
+  try {
+    var t = localStorage.getItem('potato-theme');
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  } catch (e) {}
+</script>
+</head>
+<body>
+<header class="topbar">
+  <button id="spud" class="spud-btn" type="button" title="Hi, I am Spud!" aria-label="Spud the potato">
+    <svg class="spud" viewBox="0 0 64 64" width="44" height="44" aria-hidden="true" focusable="false">
+      <g class="spud-leaf">
+        <path d="M32 21 C32 16 32 13 33 9" fill="none" stroke="#4E7F2E" stroke-width="2" stroke-linecap="round"/>
+        <path d="M33 11 C36 5 43 4 47 7 C44 12 37 14 33 11 Z" fill="#7DBA4A" stroke="#4E7F2E" stroke-width="1.2" stroke-linejoin="round"/>
+        <path d="M32.5 13 C28 9 22 9 19 11 C22 16 29 16 32.5 13 Z" fill="#8FCB5A" stroke="#4E7F2E" stroke-width="1.2" stroke-linejoin="round"/>
+      </g>
+      <g class="spud-body">
+        <path d="M9 37 C7 25 19 17 33 17.5 C47 18 56.5 26 55.5 37.5 C54.5 49 43.5 56 31 55.5 C18 55 10.5 47.5 9 37 Z" fill="#D9A55B" stroke="#7A4E24" stroke-width="2" stroke-linejoin="round"/>
+        <path d="M15 31 C17 25 23 21.5 30 21" fill="none" stroke="#F0CB8A" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+        <ellipse cx="17" cy="38" rx="1.8" ry="1.2" fill="#A8703A"/>
+        <ellipse cx="47" cy="27.5" rx="1.6" ry="1.1" fill="#A8703A"/>
+        <ellipse cx="45" cy="47" rx="2.2" ry="1.4" fill="#A8703A"/>
+        <ellipse cx="22" cy="48.5" rx="1.4" ry="1" fill="#A8703A"/>
+        <ellipse cx="38" cy="23" rx="1.1" ry="0.8" fill="#A8703A"/>
+        <circle cx="25.5" cy="34" r="3.1" fill="#3B2A1A"/>
+        <circle cx="26.6" cy="32.9" r="1.1" fill="#FFFFFF"/>
+        <circle cx="39.5" cy="34" r="3.1" fill="#3B2A1A"/>
+        <circle cx="40.6" cy="32.9" r="1.1" fill="#FFFFFF"/>
+        <ellipse cx="20.5" cy="40.5" rx="3" ry="1.8" fill="#E98A6B" opacity="0.55"/>
+        <ellipse cx="44.5" cy="40.5" rx="3" ry="1.8" fill="#E98A6B" opacity="0.55"/>
+        <path d="M28 41 Q32.5 46 37 41" fill="none" stroke="#3B2A1A" stroke-width="2" stroke-linecap="round"/>
+      </g>
+    </svg>
+  </button>
+  <h1>PotatoLang Playground</h1>
+  <span id="version" class="chip" title="Interpreter version">warming up&hellip;</span>
+  <span class="spacer"></span>
+  <button id="theme" class="btn ghost" type="button" aria-label="Toggle dark mode">Dark</button>
+</header>
+
+<nav class="toolbar" aria-label="Playground actions">
+  <select id="examples" class="select" aria-label="Load an example">
+    <option value="">Examples&hellip;</option>
+  </select>
+  <button id="run" class="btn primary" type="button" title="Run the program (Ctrl+Enter)">&#9654; Cook it</button>
+  <button id="stop" class="btn" type="button" disabled title="Stop the running program">&#9632; Stop</button>
+  <span class="group" role="group" aria-label="Bake (transpile)">
+    <span class="group-label">Bake:</span>
+    <button class="btn" type="button" data-bake="rust" title="Transpile to Rust">Rust</button>
+    <button class="btn" type="button" data-bake="javascript" title="Transpile to JavaScript">JavaScript</button>
+    <button class="btn" type="button" data-bake="python" title="Transpile to Python">Python</button>
+    <button class="btn" type="button" data-bake="asm" title="Compile to x86-64 assembly (Linux, no libc)">x86-64</button>
+  </span>
+  <button id="tidy" class="btn" type="button" title="Format the code (potato fmt)">Fmt</button>
+  <button id="share" class="btn" type="button" title="Copy a link to this program">Share</button>
+  <span class="hint">Ctrl+Enter to cook</span>
+</nav>
+
+<main class="layout">
+  <section class="left" aria-label="Editor">
+    <div class="editor" id="editor">
+      <div class="gutter" aria-hidden="true"><div id="gutter-lines" class="gutter-lines">1</div></div>
+      <div class="code">
+        <pre class="highlight" aria-hidden="true"><code id="highlight"></code></pre>
+        <textarea id="source" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off"
+          autocapitalize="off" aria-label="PotatoLang source code"></textarea>
+      </div>
+    </div>
+    <details class="stdin" id="stdin-box">
+      <summary>Input for <code>in con</code> / <code>ask</code> (one answer per line)</summary>
+      <textarea id="stdin" rows="4" wrap="off" spellcheck="false" autocomplete="off"
+        placeholder="42&#10;Spud" aria-label="Program input, one answer per line"></textarea>
+    </details>
+  </section>
+
+  <section class="right" aria-label="Results">
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" type="button" data-tab="output" aria-selected="true">Output</button>
+      <button class="tab" role="tab" type="button" data-tab="rust" aria-selected="false">Rust</button>
+      <button class="tab" role="tab" type="button" data-tab="javascript" aria-selected="false">JavaScript</button>
+      <button class="tab" role="tab" type="button" data-tab="python" aria-selected="false">Python</button>
+      <button class="tab" role="tab" type="button" data-tab="asm" aria-selected="false">x86-64</button>
+    </div>
+    <div class="panels">
+      <div class="panel" data-panel="output" role="tabpanel">
+        <pre id="output" class="terminal" tabindex="0" aria-live="polite"></pre>
+      </div>
+      <div class="panel" data-panel="rust" role="tabpanel" hidden>
+        <button class="btn small copy" type="button" data-copy="rust">Copy</button>
+        <pre class="baked" tabindex="0"><code></code></pre>
+      </div>
+      <div class="panel" data-panel="javascript" role="tabpanel" hidden>
+        <button class="btn small copy" type="button" data-copy="javascript">Copy</button>
+        <pre class="baked" tabindex="0"><code></code></pre>
+      </div>
+      <div class="panel" data-panel="python" role="tabpanel" hidden>
+        <button class="btn small copy" type="button" data-copy="python">Copy</button>
+        <pre class="baked" tabindex="0"><code></code></pre>
+      </div>
+      <div class="panel" data-panel="asm" role="tabpanel" hidden>
+        <button class="btn small copy" type="button" data-copy="asm">Copy</button>
+        <pre class="baked" tabindex="0"><code></code></pre>
+      </div>
+    </div>
+    <div id="status" class="status" role="status">Ready to cook.</div>
+  </section>
+</main>
+
+<footer class="footer">
+  <a href="https://github.com/devnull37/PotatoLang">PotatoLang on GitHub</a>
+  <span aria-hidden="true">&middot;</span>
+  <a href="https://github.com/devnull37/PotatoLang/blob/main/LANGUAGE.md">Language reference</a>
+  <span aria-hidden="true">&middot;</span>
+  <button id="fact" class="fact" type="button" title="Another potato fact, please"></button>
+</footer>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="examples.js"></script>
+<script src="potato-host.js"></script>
+<script src="playground.js"></script>
+</body>
+</html>

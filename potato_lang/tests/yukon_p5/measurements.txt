@@ -1,0 +1,166 @@
+P5 — Tiered JIT in potato run (Yukon)
+
+Scope
+Default-feature potato run uses inferred types and lazy native entries. Explicit
+--tier interp/vm/jit is retained, including structured/limited runs. The new
+Native bytecode seam follows argument binding, defaults and annotation guards.
+No-feature builds keep the VM default and reject explicit jit with usage exit 2.
+
+Compilation
+Only a reached function and its native callees are compiled, at opt none.
+Per-function countdowns trigger synchronous opt speed compilation after 1,000
+calls or 10,000 loop back-edges. Cold call sites load the current function table,
+so recursive calls switch during the first invocation. Cold code stays alive
+until all its frames return. An already active loop does not change machine code;
+subsequent entries use speed code. There is no OSR, disk cache or background job.
+
+Boundary and semantics
+P4 entry stubs own native arguments and results; runtime imports use the same
+live host and RNG. F9 symbolic shape guards run once at each native function
+entry, including direct native calls, with fresh bindings. Tracked AD tensors,
+imported functions, dynamic/unsupported signatures, mutable host write-back,
+permissive nonfinite mode and custom VM depth limits use VM execution. Integer
+values accepted by float annotations stay in bytecode when native boundary
+encoding, returns, containers, calls or record defaults would change their
+observable representation. Runtime imports that may return an integer under a
+float signature also fall back conservatively.
+On a native fault, isolated bytecode replay restores exact spans, stacks and
+locals; recorded host responses suppress repeated output/RNG/files/input.
+Directly lowered pure builtins and private list push/pop are replayed locally.
+Closed top-level loops can become a synthetic native module body; diagnostics
+map back to the original module. Captured globals, imports/tests, list destructuring and unsupported
+module bodies retain their normal VM path.
+
+Race
+potato race FILE [--seed N] [--json] preflights interp/VM/JIT/asm for equal output
+and exit before timing seven fresh processes. Unavailable asm/JIT is explicitly
+reported; divergent observations have no timing. Yukon assembly emission/as/ld precede the
+samples. The native samples include startup, checking and both compilation tiers.
+
+Measurement method
+bench/perf/p5.py and bench/speed/p5.py adapt the existing bench/perf sampling,
+RSS (when /usr/bin/time exists), affinity and instruction-count helpers. The canonical p5 fixtures preserve
+the work and outputs of the original Python references. Existing legacy-syntax
+fixtures and E1 runner files are untouched. Record seven fresh processes, best
+and median, rotated engine order, CPU 7, one tensor thread, CPython version and
+binary SHA. Timed CLI executions include all frontend/native compilation.
+p5_measure separately reports frontend, bytecode preparation, first call, seven
+warm calls and compile-time totals. C references use the existing -O3 helper;
+compilation is reported separately. perf counters may be unavailable on this VPS.
+Allocation instrumentation is unavailable. This is the runnable perf subset and
+four speed workloads, not the complete E1 release manifest.
+
+Machine rules
+PATH includes $HOME/.cargo/bin. Every cargo build/test uses nice -n 10 and -j 2;
+all tests use -- --test-threads=2. Builds/tests/benchmarks/fuzzing are serialized
+with other cargo/rustc activity. Targets and TMPDIR are exclusively
+/root/.cache/ptl-targets/p5{,/scratch}; they are removed after durable results are
+saved. Root package release.codegen-units=16 is overridden on the command line
+for this shared-host verification; dependency release settings are unchanged.
+No git write commands or commits. A4 MCP implementation files are untouched.
+
+Measured results (2026-10-10, Rust 1.99.0, CPython 3.13.5)
+Best / median milliseconds; CPython speedup uses best/best. All CLI times include
+startup, checking, bytecode/lowering, cold native compilation and speed tier-up.
+Final binary SHA256: ff887e94eb7dbecc21c01ee8cc2890871cdb53f12605b977a47d51658952aa43
+Seven samples per completed engine; CPU 7, one tensor thread, nice -n 10.
+Observed load averages: perf [9.4375, 9.337890625, 9.38916015625]; speed [8.17724609375, 8.31982421875, 8.90478515625].
+
+bench/perf       CPython         default          explicit jit      default speedup
+fib             647.009/692.473   41.117/55.130     37.012/41.996     15.74x
+loop3m          851.487/981.136   31.022/34.494     30.296/31.638     27.45x
+startup         17.461/21.468     5.792/7.470       6.725/7.428       3.01x
+
+bench/speed       CPython         default          explicit jit      default speedup
+fib             269.726/329.872   22.163/44.469     20.044/42.730     12.17x
+loops           2400.393/2823.032 252.926/292.767   256.416/295.092   9.49x
+strings         3899.376/4252.442 526.200/598.127   495.582/580.563   7.41x
+lists           273.412/328.039   timeout 60s       timeout 60s       not measured
+
+Only completed samples have confirmed output parity and timing. Lists has seven
+CPython samples but default/VM/jit each timed out at the 60-second preflight;
+there is no confirmed Potato output or completed Potato timing. No list speedup,
+or complete speed-suite geomean, is claimed. The three completed speed workloads
+have default best-time geomean 9.49x. Default and explicit jit execute the
+same dispatch path; independent sample sets vary on this shared eight-CPU host.
+The strings workload falls back to VM because of f-strings and membership.
+perf is not installed; /usr/bin/time is unavailable to the existing runner, so
+instruction counters, allocation counts and benchmark peak RSS are unavailable.
+
+C -O3 references (process included, compilation separate): fib best 9.081 ms,
+loop best 17.640 ms, hello best 2.418 ms. C build times are in the perf JSON.
+
+Warm native function example, best / median of seven (separate from CLI samples):
+  frontend first initialization 2.419 ms; bytecode preparation 0.062 ms
+  fib32 first invocation 31.425 ms; warm 27.570 / 31.689 ms
+  loop3m first invocation 39.072 ms; warm 21.063 / 21.489 ms
+  two cold groups + two speed groups; combined compile time 17.978 ms
+
+Acceptance
+  lazy opt none -> speed, VM fallback, --tier jit, four-tier race: implemented;
+    final Hello World and fib32 races PASS all four tiers, seven samples each;
+  17 targeted release regressions PASS, including exact 1,000-call boundary and
+    fourteen permissive numeric annotation/representation scenarios;
+  final complete cargo test --release: PASS, 373 passed, 2 ignored, 34 suites;
+  dependency release suites: PASS, JIT 29 tests and VM 13 tests;
+  final 678/678 public interp/VM/JIT corpus programs have identical output, exit
+    and detailed diagnostics;
+  1,000 expanded generator smoke programs: PASS, zero divergence;
+  final 1,000,000-program differential campaign: PASS, zero divergence;
+    seed 20533; 665,961 native entry calls, 116,564 fault cases, 52 speed compiles;
+    1,042.904 seconds (17.4 minutes); peak child RSS 23,592 KiB; generator is
+    scripts/p5-fuzz.rs (included by p5_fuzz Cargo example), with 18 source recipes
+    covering inference, arithmetic/faults, optionals, COW lists, records,
+    strings/RNG, control flow, recursion/tier-up, numeric representations and
+    explicit VM fallbacks;
+  no-default-feature checks: PASS, 25 R4/VM tests; default CLI reports VM,
+    explicit --tier jit and --tier=jit return usage exit 2; race marks JIT
+    unavailable and the other three tiers have matching output/exit;
+  fib32 <=14 ms: FAIL (explicit jit 37.012 ms, warm 27.570 ms);
+  loop3m <=8 ms: FAIL (explicit jit 30.296 ms, warm 21.063 ms);
+  JIT Hello World <=3 ms: FAIL (explicit jit 6.725 ms);
+  requested >=20x CPython on all plain code: NOT MET.
+
+Open issues
+P5 is functionally integrated but is not performance-accepted. Active cold loops
+finish in cold machine code after tier-up; OSR or another loop continuation path
+is needed to remove that first-call penalty. Existing checked native code remains
+above the numeric gates even when warm; the P6 optimizations are still needed.
+P4 numeric representation assumes homogeneous native float values, while the
+reference permits stored integers in float annotations; conservative fallback
+preserves semantics but limits native coverage. P4 does not lower f-strings,
+membership, comprehensions, list destructuring, dynamic
+signatures or mutable host write-back. Unsupported module bodies run in the VM;
+the strings workload stays in bytecode due to f-strings/membership, and the
+list-growth workload demonstrates a serious slow fallback. VM container
+growth and broader native lowering need work before the all-code 20x claim.
+The VM-only feature path is verified separately. No disk code cache or
+background compilation was added; those belong to P7.
+
+Reproduction
+Export PATH="$HOME/.cargo/bin:$PATH", CARGO_TARGET_DIR=/root/.cache/ptl-targets/p5,
+TMPDIR=/root/.cache/ptl-targets/p5/scratch, PTL_THREADS=1 and
+PYTHONDONTWRITEBYTECODE=1; create target/scratch first. Use no concurrent cargo/rustc.
+Root cargo commands use --manifest-path potato_lang/Cargo.toml and
+--config 'profile.release.package.potatolang.codegen-units=16'. Build with
+nice -n 10 cargo build --release --offline -j 2 --bin potato --example p5_fuzz
+--example p5_measure plus the manifest/config above. Test with
+nice -n 10 cargo test --release --offline -j 2 plus that manifest/config and
+-- --test-threads=2. Dependency tests use their own manifests with
+--config profile.release.codegen-units=1 --config profile.release.strip=true.
+The no-feature command adds --no-default-features --test yukon_vm
+--test yukon_r4 --test yukon_p5 to the root test command.
+Run nice -n 10 python3 scripts/fuzz-yukon-jit.py --count 1000000 --seed 20533.
+Run nice -n 10 python3 bench/perf/p5.py --runs 7 --cpu 7 --timeout 60 --json PATH,
+and the same flags for bench/speed/p5.py. These helpers do not build with cargo.
+
+Raw artifacts
+  bench/perf/results/p5-20261010.json
+  bench/speed/p5/results-20261010.json (including bounded list failures)
+  potato_lang/tests/yukon_p5/parity-results.json, fuzz-results.json,
+    release-results.json, dependency-results.json and race-*.json
+  potato_lang/tests/yukon_p5/*.log contain release, fuzz, parity and benchmark logs.
+  Earlier 20261009 benchmark artifacts are preserved as historical observations;
+    the final measurements and acceptance above use the 20261010 final binary.
+  /root/.cache/ptl-targets/p5 and its scratch directory were deleted after
+    all final checks and durable artifact verification. No commits were made.

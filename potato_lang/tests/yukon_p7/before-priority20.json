@@ -1,0 +1,934 @@
+{
+  "schema": "ptl.p7-measure/1",
+  "label": "before",
+  "binary_sha256": "d1389349931a0f486470bac7e33fca90b5fda455aae793ddda92460e2cf9fc84",
+  "load": [
+    9.43408203125,
+    9.65185546875,
+    9.9111328125
+  ],
+  "cpu": 7,
+  "runs": 7,
+  "benchmarks": {
+    "startup": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 31.234868,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 54.584164,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 51.057855,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 42.335659,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 29.977584,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 55.967219,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 50.783017,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          }
+        ],
+        "best_ms": 29.977584,
+        "median_ms": 50.783017,
+        "jit_best_ms": 0.0
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 53.677894,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 45.143379,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 38.729675,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 55.235656,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 69.207961,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 60.7177,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          },
+          {
+            "wall_ms": 52.901875,
+            "jit_ms": 0.0,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns }"
+          }
+        ],
+        "best_ms": 38.729675,
+        "median_ms": 53.677894,
+        "jit_best_ms": 0.0
+      },
+      "stdout_sha256": "8663bab6d124806b9727f89bb4ab9db4cbcc3862f6bbf22024dfa7212aa4ab7d"
+    },
+    "fib": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 88.823069,
+            "jit_ms": 2.632635,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.632635ms }"
+          },
+          {
+            "wall_ms": 31.671586,
+            "jit_ms": 2.47395,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.47395ms }"
+          },
+          {
+            "wall_ms": 54.245215,
+            "jit_ms": 2.027823,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.027823ms }"
+          },
+          {
+            "wall_ms": 68.140612,
+            "jit_ms": 2.084352,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.084352ms }"
+          },
+          {
+            "wall_ms": 37.780103,
+            "jit_ms": 1.979271,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 1.979271ms }"
+          },
+          {
+            "wall_ms": 35.271386,
+            "jit_ms": 2.538564,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.538564ms }"
+          },
+          {
+            "wall_ms": 32.803338,
+            "jit_ms": 2.168625,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.168625ms }"
+          }
+        ],
+        "best_ms": 31.671586,
+        "median_ms": 37.780103,
+        "jit_best_ms": 1.979271
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 191.930108,
+            "jit_ms": 2.613288,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.613288ms }"
+          },
+          {
+            "wall_ms": 30.313688,
+            "jit_ms": 2.039034,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.039034ms }"
+          },
+          {
+            "wall_ms": 31.620929,
+            "jit_ms": 2.001922,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.001922ms }"
+          },
+          {
+            "wall_ms": 108.095179,
+            "jit_ms": 25.258102,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 25.258102ms }"
+          },
+          {
+            "wall_ms": 56.386596,
+            "jit_ms": 2.326406,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.326406ms }"
+          },
+          {
+            "wall_ms": 54.059508,
+            "jit_ms": 2.099983,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.099983ms }"
+          },
+          {
+            "wall_ms": 57.789909,
+            "jit_ms": 2.570967,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.570967ms }"
+          }
+        ],
+        "best_ms": 30.313688,
+        "median_ms": 56.386596,
+        "jit_best_ms": 2.001922
+      },
+      "stdout_sha256": "c57b376ca4883de409932a8847c48e75c39e0c17ffe579e7b01cae10348fc264"
+    },
+    "loop3m": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 30.515355,
+            "jit_ms": 2.113017,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.113017ms }"
+          },
+          {
+            "wall_ms": 51.043396,
+            "jit_ms": 1.891161,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.891161ms }"
+          },
+          {
+            "wall_ms": 470.138997,
+            "jit_ms": 30.66384,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 30.66384ms }"
+          },
+          {
+            "wall_ms": 257.685212,
+            "jit_ms": 2.367446,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.367446ms }"
+          },
+          {
+            "wall_ms": 273.494556,
+            "jit_ms": 2.171989,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.171989ms }"
+          },
+          {
+            "wall_ms": 301.254473,
+            "jit_ms": 2.603288,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.603288ms }"
+          },
+          {
+            "wall_ms": 121.926924,
+            "jit_ms": 1.993716,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.993716ms }"
+          }
+        ],
+        "best_ms": 30.515355,
+        "median_ms": 257.685212,
+        "jit_best_ms": 1.891161
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 133.140763,
+            "jit_ms": 50.155061,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 50.155061ms }"
+          },
+          {
+            "wall_ms": 39.234355,
+            "jit_ms": 2.262584,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.262584ms }"
+          },
+          {
+            "wall_ms": 494.109727,
+            "jit_ms": 9.448089,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 9.448089ms }"
+          },
+          {
+            "wall_ms": 258.348434,
+            "jit_ms": 16.65737,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 16.65737ms }"
+          },
+          {
+            "wall_ms": 314.859007,
+            "jit_ms": 2.310747,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.310747ms }"
+          },
+          {
+            "wall_ms": 114.478854,
+            "jit_ms": 3.660037,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.660037ms }"
+          },
+          {
+            "wall_ms": 56.241825,
+            "jit_ms": 1.959963,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.959963ms }"
+          }
+        ],
+        "best_ms": 39.234355,
+        "median_ms": 133.140763,
+        "jit_best_ms": 1.959963
+      },
+      "stdout_sha256": "2f7b41c34cd42b7beb8865fca85ef9d67d5993725d8a8e94579a45e40eaa911d"
+    },
+    "points": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 36.271237,
+            "jit_ms": 4.434785,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 4.434785ms }"
+          },
+          {
+            "wall_ms": 51.526575,
+            "jit_ms": 2.190184,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.190184ms }"
+          },
+          {
+            "wall_ms": 331.568239,
+            "jit_ms": 1.809093,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.809093ms }"
+          },
+          {
+            "wall_ms": 24.590931,
+            "jit_ms": 1.849379,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.849379ms }"
+          },
+          {
+            "wall_ms": 26.787068,
+            "jit_ms": 2.043654,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.043654ms }"
+          },
+          {
+            "wall_ms": 46.087512,
+            "jit_ms": 1.777534,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.777534ms }"
+          },
+          {
+            "wall_ms": 24.535956,
+            "jit_ms": 1.70431,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.70431ms }"
+          }
+        ],
+        "best_ms": 24.535956,
+        "median_ms": 36.271237,
+        "jit_best_ms": 1.70431
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 89.466365,
+            "jit_ms": 3.330174,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.330174ms }"
+          },
+          {
+            "wall_ms": 72.277615,
+            "jit_ms": 1.885019,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.885019ms }"
+          },
+          {
+            "wall_ms": 241.071787,
+            "jit_ms": 2.151249,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.151249ms }"
+          },
+          {
+            "wall_ms": 50.023699,
+            "jit_ms": 24.893833,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 24.893833ms }"
+          },
+          {
+            "wall_ms": 26.909372,
+            "jit_ms": 1.97899,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.97899ms }"
+          },
+          {
+            "wall_ms": 25.668682,
+            "jit_ms": 1.992456,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.992456ms }"
+          },
+          {
+            "wall_ms": 47.730216,
+            "jit_ms": 23.994186,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 23.994186ms }"
+          }
+        ],
+        "best_ms": 25.668682,
+        "median_ms": 50.023699,
+        "jit_best_ms": 1.885019
+      },
+      "stdout_sha256": "dc5753bf70687e5b6871810ad3a50d3332245680c2ebf1520ffd7ed9249ba801"
+    },
+    "sum_floats": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 37.69537,
+            "jit_ms": 2.617024,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.617024ms }"
+          },
+          {
+            "wall_ms": 39.613884,
+            "jit_ms": 1.972557,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 1.972557ms }"
+          },
+          {
+            "wall_ms": 35.822355,
+            "jit_ms": 2.444784,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.444784ms }"
+          },
+          {
+            "wall_ms": 37.212063,
+            "jit_ms": 2.09414,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.09414ms }"
+          },
+          {
+            "wall_ms": 34.652357,
+            "jit_ms": 2.011191,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.011191ms }"
+          },
+          {
+            "wall_ms": 35.008152,
+            "jit_ms": 2.059094,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.059094ms }"
+          },
+          {
+            "wall_ms": 36.189479,
+            "jit_ms": 2.254307,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.254307ms }"
+          }
+        ],
+        "best_ms": 34.652357,
+        "median_ms": 36.189479,
+        "jit_best_ms": 1.972557
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 57.455888,
+            "jit_ms": 2.339101,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.339101ms }"
+          },
+          {
+            "wall_ms": 59.716849,
+            "jit_ms": 2.419245,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.419245ms }"
+          },
+          {
+            "wall_ms": 60.774099,
+            "jit_ms": 2.248828,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.248828ms }"
+          },
+          {
+            "wall_ms": 62.078964,
+            "jit_ms": 2.160858,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.160858ms }"
+          },
+          {
+            "wall_ms": 60.666733,
+            "jit_ms": 2.134057,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.134057ms }"
+          },
+          {
+            "wall_ms": 60.137476,
+            "jit_ms": 2.294665,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.294665ms }"
+          },
+          {
+            "wall_ms": 34.094957,
+            "jit_ms": 2.093349,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.093349ms }"
+          }
+        ],
+        "best_ms": 34.094957,
+        "median_ms": 60.137476,
+        "jit_best_ms": 2.093349
+      },
+      "stdout_sha256": "cf113a571d0dff3f7029e858d31d43cda6601fb06c4e2dd7ef7c650f98340e01"
+    },
+    "bounds": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 75.226835,
+            "jit_ms": 3.203621,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.203621ms }"
+          },
+          {
+            "wall_ms": 418.010338,
+            "jit_ms": 43.105067,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 43.105067ms }"
+          },
+          {
+            "wall_ms": 1535.082172,
+            "jit_ms": 201.412087,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 201.412087ms }"
+          },
+          {
+            "wall_ms": 389.145476,
+            "jit_ms": 42.837644,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 42.837644ms }"
+          },
+          {
+            "wall_ms": 411.934531,
+            "jit_ms": 39.040212,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 39.040212ms }"
+          },
+          {
+            "wall_ms": 399.771971,
+            "jit_ms": 3.189604,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.189604ms }"
+          },
+          {
+            "wall_ms": 100.539521,
+            "jit_ms": 3.575776,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.575776ms }"
+          }
+        ],
+        "best_ms": 75.226835,
+        "median_ms": 399.771971,
+        "jit_best_ms": 3.189604
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 353.761454,
+            "jit_ms": 39.390695,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 39.390695ms }"
+          },
+          {
+            "wall_ms": 1081.885808,
+            "jit_ms": 280.916873,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 280.916873ms }"
+          },
+          {
+            "wall_ms": 390.726514,
+            "jit_ms": 43.214677,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 43.214677ms }"
+          },
+          {
+            "wall_ms": 883.686816,
+            "jit_ms": 39.384603,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 39.384603ms }"
+          },
+          {
+            "wall_ms": 987.708614,
+            "jit_ms": 266.032668,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 266.032668ms }"
+          },
+          {
+            "wall_ms": 69.78085,
+            "jit_ms": 3.084181,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.084181ms }"
+          },
+          {
+            "wall_ms": 78.870492,
+            "jit_ms": 20.40272,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 20.40272ms }"
+          }
+        ],
+        "best_ms": 69.78085,
+        "median_ms": 390.726514,
+        "jit_best_ms": 3.084181
+      },
+      "stdout_sha256": "de6aeb89b0d91519a443ac503ea9e652f130752e5ecc78cbcffc3e0f04e4bbf0"
+    },
+    "inline": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 152.771853,
+            "jit_ms": 5.250089,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 5.250089ms }"
+          },
+          {
+            "wall_ms": 107.36676,
+            "jit_ms": 11.016691,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 11.016691ms }"
+          },
+          {
+            "wall_ms": 149.070515,
+            "jit_ms": 2.653395,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.653395ms }"
+          },
+          {
+            "wall_ms": 40.257379,
+            "jit_ms": 2.783644,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.783644ms }"
+          },
+          {
+            "wall_ms": 234.600232,
+            "jit_ms": 25.240499,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 25.240499ms }"
+          },
+          {
+            "wall_ms": 40.614305,
+            "jit_ms": 2.414163,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.414163ms }"
+          },
+          {
+            "wall_ms": 79.085684,
+            "jit_ms": 2.572118,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.572118ms }"
+          }
+        ],
+        "best_ms": 40.257379,
+        "median_ms": 107.36676,
+        "jit_best_ms": 2.414163
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 123.109805,
+            "jit_ms": 2.460814,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.460814ms }"
+          },
+          {
+            "wall_ms": 366.361346,
+            "jit_ms": 2.368387,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.368387ms }"
+          },
+          {
+            "wall_ms": 64.153777,
+            "jit_ms": 3.085182,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.085182ms }"
+          },
+          {
+            "wall_ms": 246.163162,
+            "jit_ms": 2.914145,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.914145ms }"
+          },
+          {
+            "wall_ms": 89.165477,
+            "jit_ms": 2.622526,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.622526ms }"
+          },
+          {
+            "wall_ms": 68.59369,
+            "jit_ms": 28.523843,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 28.523843ms }"
+          },
+          {
+            "wall_ms": 352.85257,
+            "jit_ms": 32.296184,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 32.296184ms }"
+          }
+        ],
+        "best_ms": 64.153777,
+        "median_ms": 123.109805,
+        "jit_best_ms": 2.368387
+      },
+      "stdout_sha256": "cf35e7b9ddcd51fb5d2b36df379ebd6dc8af24e45a4f3a3d58791059fc1eeca3"
+    },
+    "compile_big": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 1879.730903,
+            "jit_ms": 719.004828,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 719.004828ms }"
+          },
+          {
+            "wall_ms": 1977.885157,
+            "jit_ms": 354.902991,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 354.902991ms }"
+          },
+          {
+            "wall_ms": 1678.927326,
+            "jit_ms": 563.212176,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 563.212176ms }"
+          },
+          {
+            "wall_ms": 2880.470475,
+            "jit_ms": 1287.446283,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 1.287446283s }"
+          },
+          {
+            "wall_ms": 1118.935333,
+            "jit_ms": 379.782785,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 379.782785ms }"
+          },
+          {
+            "wall_ms": 1292.800754,
+            "jit_ms": 678.811742,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 678.811742ms }"
+          },
+          {
+            "wall_ms": 985.777076,
+            "jit_ms": 463.297491,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 463.297491ms }"
+          }
+        ],
+        "best_ms": 985.777076,
+        "median_ms": 1678.927326,
+        "jit_best_ms": 354.902991
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 5481.362592,
+            "jit_ms": 2455.9247100000002,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.45592471s }"
+          },
+          {
+            "wall_ms": 1956.607655,
+            "jit_ms": 608.46789,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 608.46789ms }"
+          },
+          {
+            "wall_ms": 1422.838758,
+            "jit_ms": 875.671125,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 875.671125ms }"
+          },
+          {
+            "wall_ms": 1081.219164,
+            "jit_ms": 424.970109,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 424.970109ms }"
+          },
+          {
+            "wall_ms": 2916.223897,
+            "jit_ms": 1918.824447,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 1.918824447s }"
+          },
+          {
+            "wall_ms": 1197.846954,
+            "jit_ms": 480.913072,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 480.913072ms }"
+          },
+          {
+            "wall_ms": 2718.570519,
+            "jit_ms": 471.928041,
+            "cache_load_ms": null,
+            "background_ms": null,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 471.928041ms }"
+          }
+        ],
+        "best_ms": 1081.219164,
+        "median_ms": 1956.607655,
+        "jit_best_ms": 424.970109
+      },
+      "stdout_sha256": "677bc453702f8cd4f645afd24d1b3ca28436bb45d5d9ddff189ed6c6a7df020d"
+    }
+  }
+}

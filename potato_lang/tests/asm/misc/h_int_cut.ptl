@@ -1,0 +1,6 @@
+# int() cuts toward zero, for floats and for text.
+say int(0.0 - 0.5), int(0.5), int(0.0 - 1.9999), int(1.9999), int(0.0 - 2.5), int(2.5)
+say int("-0.5"), int("0.999"), int("-7.9"), int("  +3.5  "), int("-1.0e-3"), int("1e3")
+say int(0.0 - 9223372036854776000.0), int(9223372036854775000.0), int(0.0 - 9223372036854775000.0)
+say int("-9223372036854775808.5")
+say int(-0.0), int(10), int("-0")

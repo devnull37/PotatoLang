@@ -1,0 +1,9 @@
+fn find(xs: list[int], v: int) -> int | None
+    for x in xs
+        if x == v
+            return x
+        end
+    end
+    return None
+end
+print(find([1, 2], 3) * 2)

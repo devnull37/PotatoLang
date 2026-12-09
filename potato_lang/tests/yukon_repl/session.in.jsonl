@@ -1,0 +1,10 @@
+{"id":1,"eval":"var x = 2"}
+{"id":2,"eval":"x += 3"}
+{"id":3,"eval":"x * 2"}
+{"id":4,"eval":"print(x, end=\"!\")"}
+{"id":5,"cmd":"bindings"}
+{"id":6,"eval":"x = 99\nfail(\"rollback\")"}
+{"id":7,"cmd":"bindings"}
+{"id":8,"cmd":"export"}
+{"id":9,"cmd":"reset"}
+{"id":10,"cmd":"bindings"}

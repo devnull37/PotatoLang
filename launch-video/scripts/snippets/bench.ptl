@@ -1,0 +1,14 @@
+# Benchmark: recursive fib(27), then a loop that adds up the numbers 1 to 1,000,000
+func fib(n)
+    if n < 2
+        give back n
+    end
+    give back fib(n - 1) + fib(n - 2)
+end
+
+say "fib(27) = {fib(27)}"
+new var total = 0
+count i from 1 to 1000000
+    add i to total
+end
+say "sum of 1 to 1000000 = {total}"

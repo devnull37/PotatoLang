@@ -1,0 +1,54 @@
+fn ensure(toks, k)
+    while len(toks) <= k
+        toks.extend(input().split())
+    end
+end
+
+fn lower_bound(arr, x)
+    var lo = 0
+    var hi = len(arr)
+    while lo < hi
+        var mid = (lo + hi) // 2
+        if arr[mid] < x
+            lo = mid + 1
+        else
+            hi = mid
+        end
+    end
+    return lo
+end
+
+fn upper_bound(arr, x)
+    var lo = 0
+    var hi = len(arr)
+    while lo < hi
+        var mid = (lo + hi) // 2
+        if arr[mid] <= x
+            lo = mid + 1
+        else
+            hi = mid
+        end
+    end
+    return lo
+end
+
+var toks = []
+ensure(toks, 0)
+let n = int(toks[0])
+ensure(toks, n)
+let arr = [int(t) for t in toks[1:n + 1]]
+ensure(toks, n + 1)
+let q = int(toks[n + 1])
+ensure(toks, n + 1 + q)
+
+var out = []
+var k = 0
+while k < q
+    let x = int(toks[n + 2 + k])
+    let lo = lower_bound(arr, x)
+    let hi = upper_bound(arr, x)
+    out.append(f"{lo} {hi} {hi - lo}")
+    k = k + 1
+end
+
+print("\n".join(out))

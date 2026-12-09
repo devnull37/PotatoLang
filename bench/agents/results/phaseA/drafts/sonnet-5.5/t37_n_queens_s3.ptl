@@ -1,0 +1,37 @@
+fn solve(n, row, cols, d1, d2, cur, res)
+    if row == n:
+        if res[0] == 0:
+            res[1] = list(cur)
+        end
+        res[0] += 1
+    else:
+        for c in range(n):
+            if not cols[c] and not d1[row + c] and not d2[row - c + n]:
+                cols[c] = True
+                d1[row + c] = True
+                d2[row - c + n] = True
+                cur[row] = c + 1
+                solve(n, row + 1, cols, d1, d2, cur, res)
+                cols[c] = False
+                d1[row + c] = False
+                d2[row - c + n] = False
+            end
+        end
+    end
+end
+
+let t = int(input())
+for _ in range(t):
+    let n = int(input())
+    let cols = [False] * n
+    let d1 = [False] * (2 * n + 1)
+    let d2 = [False] * (2 * n + 2)
+    let cur = [0] * n
+    let res = [0, []]
+    solve(n, 0, cols, d1, d2, cur, res)
+    if res[0] == 0:
+        print(0)
+    else:
+        print(str(res[0]) + " " + " ".join([str(x) for x in res[1]]))
+    end
+end

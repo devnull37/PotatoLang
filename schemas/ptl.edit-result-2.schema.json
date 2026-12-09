@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.edit-result-2.schema.json",
+  "type": "object",
+  "required": ["schema", "ok", "changed", "hashes", "diags"],
+  "properties": {
+    "schema": {"const": "ptl.edit-result/2"},
+    "ok": {"type": "boolean"},
+    "changed": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "hashes": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{6}$"}},
+    "diags": {"type": "array", "items": {"$ref": "ptl.diag-2.schema.json"}}
+  }
+}

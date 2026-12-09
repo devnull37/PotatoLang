@@ -1,0 +1,2 @@
+# Two floats that add up to more than a double can hold: too big, as with +.
+say sum([10.0 ^ 308, 10.0 ^ 308])

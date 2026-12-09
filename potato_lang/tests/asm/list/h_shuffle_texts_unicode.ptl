@@ -1,0 +1,5 @@
+# Shuffles of texts (some unicode), one after the other, then the original.
+let names = ["Spud", "Ünde", "日本", "a", "", "Zed", "😀"]
+say shuffle(names)
+say shuffle(names)
+say names

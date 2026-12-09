@@ -1,0 +1,7 @@
+{
+  "id": "ml06_causal_attention",
+  "category": "ml",
+  "compare": "float",
+  "tags": [],
+  "tol": 0.001
+}

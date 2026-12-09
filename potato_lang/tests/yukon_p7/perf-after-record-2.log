@@ -1,0 +1,4 @@
+19198
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 1.22993ms, cache_hits: 1, cache_load_time: 1.22993ms, background_submitted: 0, background_pending: 0, background_time: 0ns }
+[ perf record: Woken up 16 times to write data ]
+[ perf record: Captured and wrote 3.797 MB /root/.cache/ptl-targets/p7b/scratch/perf-after.data (469 samples) ]

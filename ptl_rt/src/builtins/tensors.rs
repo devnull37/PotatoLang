@@ -1,0 +1,511 @@
+//! M3 NumPy-named tensor builtins. All effects use the owning Runtime.
+use super::{Args, Keywords, Runtime, host::Host, integer, text};
+use crate::{
+    Fault, RtResult, Value,
+    tensor::{self, Tensor},
+};
+use ptl_tensor::{DType, Tensor as K};
+
+/// F9 interprets these rules over symbolic dims and emits entry guards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeRule {
+    Construct,
+    Preserve,
+    Broadcast,
+    Reduce,
+    Reshape,
+    Transpose,
+    Concatenate,
+    Stack,
+    Squeeze,
+    ExpandDims,
+    Rearrange,
+    Scalar,
+    OneHot,
+    Cast,
+    Matmul,
+    Load,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultKind {
+    Tensor,
+    Scalar,
+    ScalarIfFull,
+    Any,
+    None,
+}
+#[derive(Debug)]
+pub struct OpSignature {
+    pub name: &'static str,
+    /// Canonical function parameter order (method form removes the first `x`).
+    pub params: &'static [&'static str],
+    pub required: usize,
+    pub signature: &'static str,
+    pub shape: ShapeRule,
+    pub result: ResultKind,
+    pub method: bool,
+}
+include!("tensor_signatures.rs");
+pub fn signature(name: &str) -> Option<&'static OpSignature> {
+    OP_SIGNATURES.iter().find(|s| s.name == name)
+}
+pub fn handles(name: &str, args: &[Value], kwargs: &Keywords) -> bool {
+    signature(name).is_some()
+        && (!matches!(name, "sum" | "max" | "min" | "abs")
+            || args
+                .first()
+                .or_else(|| kwargs.iter().find(|(k, _)| k == "x").map(|(_, v)| v))
+                .is_some_and(|v| matches!(v, Value::Tensor(_))))
+}
+fn checked_args<'a>(
+    s: &OpSignature,
+    args: &'a [Value],
+    kwargs: &'a Keywords,
+) -> RtResult<Args<'a>> {
+    let variadic = matches!(s.name, "zeros" | "ones" | "rand" | "randn");
+    if !variadic && args.len() > s.params.len() {
+        return Err(Fault::wrong_type(format!(
+            "{} has too many arguments",
+            s.name
+        )));
+    }
+    for (i, (key, _)) in kwargs.iter().enumerate() {
+        if !s.params.contains(&key.as_str()) && s.name != "rearrange" {
+            return Err(Fault::wrong_type(format!(
+                "{} got unexpected keyword {key}",
+                s.name
+            )));
+        }
+        if kwargs[..i].iter().any(|(k, _)| k == key)
+            || (!variadic && s.params.iter().take(args.len()).any(|p| p == key))
+        {
+            return Err(Fault::wrong_type(format!("multiple values for {key}")));
+        }
+    }
+    let a = Args { args, kwargs };
+    if !variadic {
+        for (i, p) in s.params.iter().take(s.required).enumerate() {
+            a.req(i, p)?;
+        }
+    }
+    Ok(a)
+}
+fn dt(a: &Args, pos: usize, default: DType) -> RtResult<DType> {
+    a.opt(pos, "dtype")
+        .filter(|v| !v.is_none())
+        .map(tensor::dtype)
+        .transpose()
+        .map(|d| d.unwrap_or(default))
+}
+fn dims(v: &Value) -> RtResult<Vec<isize>> {
+    match v {
+        Value::Int(i) => Ok(vec![*i as isize]),
+        Value::List(_) | Value::Tuple(_) => {
+            v.iter()?.map(|v| integer(&v).map(|n| n as isize)).collect()
+        }
+        _ => Err(Fault::wrong_type(
+            "shape/axes must be an int or tuple/list of ints",
+        )),
+    }
+}
+fn shape(v: &Value, dtype: DType) -> RtResult<Vec<usize>> {
+    let d = dims(v)?;
+    let out = d
+        .into_iter()
+        .map(|n| {
+            usize::try_from(n)
+                .map_err(|_| Fault::new("X400", "shape dimensions must be nonnegative"))
+        })
+        .collect::<RtResult<Vec<_>>>()?;
+    let n = out
+        .iter()
+        .try_fold(1usize, |acc, &n| acc.checked_mul(n))
+        .ok_or_else(|| Fault::out_of_range("tensor size overflow"))?;
+    if n > isize::MAX as usize / dtype.size_of() {
+        return Err(Fault::out_of_range("tensor byte size overflow"));
+    }
+    Ok(out)
+}
+fn constructor_shape(a: &Args, dtype: DType) -> RtResult<Vec<usize>> {
+    if let Some(v) = a.kw("shape") {
+        if !a.args.is_empty() {
+            return Err(Fault::wrong_type("multiple values for shape"));
+        }
+        return shape(v, dtype);
+    }
+    if a.args.len() == 1 && matches!(a.args[0], Value::Tuple(_) | Value::List(_)) {
+        return shape(&a.args[0], dtype);
+    }
+    if a.kw("dtype").is_some() && a.args.iter().any(|v| !matches!(v, Value::Int(_))) {
+        return Err(Fault::wrong_type("shape dimensions must be int"));
+    }
+    shape(&Value::tuple(a.args.to_vec()), dtype)
+}
+fn axis(v: Option<&Value>) -> RtResult<Option<isize>> {
+    match v {
+        None | Some(Value::None) => Ok(None),
+        Some(Value::Int(n)) => Ok(Some(*n as isize)),
+        Some(Value::Str(_)) => Err(Fault::new(
+            "X404",
+            "named axis must be resolved by the shape checker",
+        )
+        .with_hint("use the integer axis when no shape annotation is available")),
+        _ => Err(Fault::new(
+            "X404",
+            "axis must be int or a bound symbolic dimension",
+        )),
+    }
+}
+fn positive(v: i64, name: &str) -> RtResult<usize> {
+    usize::try_from(v).map_err(|_| Fault::wrong_type(format!("{name} must be nonnegative")))
+}
+
+pub(super) fn call<H: Host>(
+    rt: &mut Runtime<H>,
+    name: &str,
+    args: &[Value],
+    kwargs: &Keywords,
+) -> RtResult<Value> {
+    let s = signature(name).ok_or_else(|| Fault::wrong_type("unknown tensor builtin"))?;
+    let a = checked_args(s, args, kwargs)?;
+    if name == "tensor" {
+        return Ok(Value::Tensor(Tensor::from_value(
+            a.req(0, "data")?,
+            a.opt(1, "dtype")
+                .filter(|v| !v.is_none())
+                .map(tensor::dtype)
+                .transpose()?,
+        )?));
+    }
+    let out = match name {
+        "zeros" | "ones" | "rand" | "randn" => {
+            let d = dt(&Args { args: &[], kwargs }, 0, DType::F32)?;
+            let sh = constructor_shape(&a, d)?;
+            match name {
+                "zeros" => K::zeros_dtype(&sh, d),
+                "ones" => K::ones_dtype(&sh, d),
+                _ => {
+                    if !matches!(d, DType::F32 | DType::F64) {
+                        return Err(Fault::new("X403", "rand/randn require a float dtype"));
+                    }
+                    let n = sh.iter().product();
+                    let mut data = Vec::with_capacity(n);
+                    for _ in 0..n {
+                        data.push(if name == "rand" {
+                            rt.rng.random()?
+                        } else {
+                            rt.rng.gauss(0.0, 1.0)?
+                        });
+                    }
+                    K::from_f64s(&data, &sh, d)?
+                }
+            }
+        }
+        "full" => {
+            let d = dt(&a, 2, DType::F32)?;
+            let sh = shape(a.req(0, "shape")?, d)?;
+            let v = Tensor::from_value(a.req(1, "fill_value")?, Some(d))?;
+            let mut t = K::zeros_dtype(&sh, d);
+            t.assign(&[], v.raw())?;
+            t
+        }
+        "arange" => {
+            let start = a.req(0, "start")?;
+            let stop = a.opt(1, "stop").filter(|v| !v.is_none());
+            let (lo, hi) = match stop {
+                Some(v) => (tensor::scalar_number(start)?, tensor::scalar_number(v)?),
+                None => (0.0, tensor::scalar_number(start)?),
+            };
+            let step = a.float_opt(2, "step", 1.0)?;
+            let inferred = if [Some(start), stop, a.opt(2, "step")]
+                .iter()
+                .flatten()
+                .any(|v| matches!(v, Value::Float(_)))
+            {
+                DType::F32
+            } else {
+                DType::I64
+            };
+            let d = dt(&a, 3, inferred)?;
+            if matches!(d, DType::I32 | DType::I64)
+                && [Some(start), stop, a.opt(2, "step")]
+                    .iter()
+                    .flatten()
+                    .all(|v| matches!(v, Value::Int(_) | Value::Bool(_)))
+            {
+                let (s, e) = match stop {
+                    Some(v) => (integer(start)?, integer(v)?),
+                    None => (0, integer(start)?),
+                };
+                let step = a.int_opt(2, "step", 1)?;
+                if step == 0 {
+                    return Err(Fault::wrong_type("arange step must not be zero"));
+                }
+                let (s, e, st) = (s as i128, e as i128, step as i128);
+                let n = if st > 0 && s < e {
+                    (e - s - 1) / st + 1
+                } else if st < 0 && s > e {
+                    (s - e - 1) / (-st) + 1
+                } else {
+                    0
+                };
+                let n =
+                    i64::try_from(n).map_err(|_| Fault::out_of_range("arange size overflow"))?;
+                shape(&Value::Int(n), d)?;
+                let data = (0..n)
+                    .map(|i| (s + i as i128 * st) as i64)
+                    .collect::<Vec<_>>();
+                if d == DType::I64 {
+                    K::from_vec(data, &[n as usize])?
+                } else {
+                    K::from_vec(data.into_iter().map(|i| i as i32).collect(), &[n as usize])?
+                }
+            } else {
+                K::arange_dtype(lo, hi, step, d)?
+            }
+        }
+        "linspace" => K::linspace(
+            a.float_opt(0, "start", 0.0)?,
+            a.float_opt(1, "stop", 1.0)?,
+            positive(a.int_opt(2, "num", 50)?, "num")?,
+            dt(&a, 3, DType::F32)?,
+        )?,
+        "randint" => {
+            let d = dt(&a, 3, DType::I64)?;
+            if !matches!(d, DType::I32 | DType::I64) {
+                return Err(Fault::new("X403", "randint requires an integer dtype"));
+            }
+            let (lo, hi) = (integer(a.req(0, "low")?)?, integer(a.req(1, "high")?)?);
+            if hi <= lo {
+                return Err(Fault::wrong_type(
+                    "randint high must be greater than low (exclusive)",
+                ));
+            }
+            let sh = shape(a.req(2, "shape")?, d)?;
+            let n = sh.iter().product();
+            let data = (0..n)
+                .map(|_| rt.rng.randint(lo, hi - 1))
+                .collect::<RtResult<Vec<_>>>()?;
+            K::from_vec(data, &sh)?.astype(d)?
+        }
+        "eye" => {
+            let d = dt(&a, 2, DType::F32)?;
+            let n = positive(integer(a.req(0, "n")?)?, "n")?;
+            let m = a
+                .opt(1, "m")
+                .filter(|v| !v.is_none())
+                .map(|v| integer(v).and_then(|n| positive(n, "m")))
+                .transpose()?;
+            shape(
+                &Value::tuple(vec![
+                    Value::Int(n as i64),
+                    Value::Int(m.unwrap_or(n) as i64),
+                ]),
+                d,
+            )?;
+            K::eye(n, m, d)
+        }
+        "load_npy" => ptl_tensor::read_npy(&rt.host.read_bytes(text(a.req(0, "path")?)?)?)?,
+        "save_npy" => {
+            rt.host.write_bytes(
+                text(a.req(0, "path")?)?,
+                &ptl_tensor::write_npy(tensor::expect(a.req(1, "x")?)?),
+            )?;
+            return Ok(Value::None);
+        }
+        "load_csv" => ptl_tensor::parse_csv(
+            &rt.host.read_file(text(a.req(0, "path")?)?)?,
+            &ptl_tensor::CsvOptions {
+                dtype: dt(&a, 1, DType::F32)?,
+                ..Default::default()
+            },
+        )?,
+        "load_json" => return super::json::loads(&rt.host.read_file(text(a.req(0, "path")?)?)?),
+        "concatenate" | "stack" => {
+            let xs = a.req(0, "xs")?.iter()?.collect::<Vec<_>>();
+            let refs = xs
+                .iter()
+                .map(tensor::expect)
+                .collect::<RtResult<Vec<_>>>()?;
+            let ax = a.int_opt(1, "axis", 0)? as isize;
+            if name == "stack" {
+                ptl_tensor::stack(&refs, ax)?
+            } else {
+                ptl_tensor::concatenate(&refs, ax)?
+            }
+        }
+        "cross_entropy" => tensor::expect(a.req(0, "logits")?)?
+            .cross_entropy(tensor::expect(a.req(1, "labels")?)?)?,
+        "mse" => ptl_tensor::mse(
+            tensor::expect(a.req(0, "pred")?)?,
+            tensor::expect(a.req(1, "target")?)?,
+        )?,
+        "maximum" | "minimum" | "matmul" => {
+            return tensor::binary(
+                if name == "matmul" { "@" } else { name },
+                a.req(0, "x")?,
+                a.req(1, "y")?,
+            );
+        }
+        "where" => {
+            let x = a.req(1, "x")?;
+            let y = a.req(2, "y")?;
+            let d = match (x, y) {
+                (Value::Tensor(t), _) | (_, Value::Tensor(t)) => t.raw().dtype(),
+                _ => return Err(Fault::wrong_type("where needs tensor branches")),
+            };
+            let xt = tensor::operand(x, d)?;
+            let yt = tensor::operand(y, d)?;
+            ptl_tensor::where_(tensor::expect(a.req(0, "condition")?)?, &xt, &yt)?
+        }
+        _ => {
+            let xv = a.req(0, "x")?;
+            let x = tensor::expect(xv)?;
+            match name {
+                "exp" => x.exp()?,
+                "log" => x.log()?,
+                "sqrt" => x.sqrt()?,
+                "tanh" => x.tanh()?,
+                "sigmoid" => x.sigmoid()?,
+                "relu" => x.relu()?,
+                "gelu" => x.gelu()?,
+                "abs" => x.abs()?,
+                "sum" | "mean" | "max" | "min" | "argmax" | "argmin" | "prod" | "std" | "var"
+                | "logsumexp" => {
+                    let ax = axis(a.opt(1, "axis"))?;
+                    let keep = a
+                        .opt(2, "keepdims")
+                        .map(Value::as_bool)
+                        .transpose()?
+                        .unwrap_or(false);
+                    let ddof = positive(a.int_opt(3, "ddof", 0)?, "ddof")?;
+                    match name {
+                        "sum" => x.sum_opt(ax, keep)?,
+                        "mean" => x.mean_opt(ax, keep)?,
+                        "max" => x.max_opt(ax, keep)?,
+                        "min" => x.min_opt(ax, keep)?,
+                        "argmax" => x.argmax_opt(ax, keep)?,
+                        "argmin" => x.argmin_opt(ax, keep)?,
+                        "prod" => x.prod_opt(ax, keep)?,
+                        "std" => x.std_opt(ax, keep, ddof)?,
+                        "var" => x.var_opt(ax, keep, ddof)?,
+                        _ => x.logsumexp_opt(ax, keep)?,
+                    }
+                }
+                "softmax" => x.softmax(axis(a.opt(1, "axis"))?.unwrap_or(-1))?,
+                "log_softmax" => x.log_softmax(axis(a.opt(1, "axis"))?.unwrap_or(-1))?,
+                "clip" => x.clip(
+                    a.opt(1, "lo")
+                        .filter(|v| !v.is_none())
+                        .map(tensor::scalar_number)
+                        .transpose()?,
+                    a.opt(2, "hi")
+                        .filter(|v| !v.is_none())
+                        .map(tensor::scalar_number)
+                        .transpose()?,
+                )?,
+                "reshape" => x.reshape(&dims(a.req(1, "shape")?)?)?,
+                "transpose" => match a.opt(1, "axes").filter(|v| !v.is_none()) {
+                    None => x.transpose_all()?,
+                    Some(v) => {
+                        let axes = dims(v)?
+                            .iter()
+                            .map(|&n| ptl_tensor::shape::norm_axis(n, x.ndim()))
+                            .collect::<ptl_tensor::Result<Vec<_>>>()?;
+                        x.permute(&axes)?
+                    }
+                },
+                "squeeze" => match axis(a.opt(1, "axis"))? {
+                    None => x.squeeze_all()?,
+                    Some(ax) => x.squeeze(ax)?,
+                },
+                "expand_dims" => x.expand_dims(
+                    axis(Some(a.req(1, "axis")?))?
+                        .ok_or_else(|| Fault::new("X404", "expand_dims needs axis"))?,
+                )?,
+                "rearrange" => {
+                    let sizes = kwargs
+                        .iter()
+                        .filter(|(k, _)| !s.params.contains(&k.as_str()))
+                        .map(|(k, v)| Ok((k.as_str(), positive(integer(v)?, k)?)))
+                        .collect::<RtResult<Vec<_>>>()?;
+                    x.rearrange(text(a.req(1, "pattern")?)?, &sizes)?
+                }
+                "one_hot" => x.one_hot(positive(integer(a.req(1, "classes")?)?, "classes")?)?,
+                "astype" => x.astype(tensor::dtype(a.req(1, "dtype")?)?)?,
+                "copy" => x.contiguous_copy(),
+                "item" => {
+                    return if let Value::Tensor(t) = xv {
+                        t.scalar_value()
+                    } else {
+                        unreachable!()
+                    };
+                }
+                "tolist" => {
+                    return if let Value::Tensor(t) = xv {
+                        t.tolist()
+                    } else {
+                        unreachable!()
+                    };
+                }
+                _ => {
+                    return Err(Fault::wrong_type(format!(
+                        "unimplemented tensor builtin {name}"
+                    )));
+                }
+            }
+        }
+    };
+    let full_reduction = matches!(
+        name,
+        "sum" | "mean" | "max" | "min" | "argmax" | "argmin" | "prod" | "std" | "var" | "logsumexp"
+    ) && axis(a.opt(1, "axis"))?.is_none()
+        && !a
+            .opt(2, "keepdims")
+            .map(Value::as_bool)
+            .transpose()?
+            .unwrap_or(false);
+    if full_reduction || matches!(name, "cross_entropy" | "mse") {
+        Tensor::new(out).scalar_value()
+    } else {
+        Ok(tensor::wrap(out))
+    }
+}
+pub(super) fn method<H: Host>(
+    rt: &mut Runtime<H>,
+    receiver: &Value,
+    name: &str,
+    args: &[Value],
+    kwargs: &Keywords,
+) -> RtResult<Value> {
+    if !signature(name).is_some_and(|s| s.method) {
+        return Err(Fault::wrong_type(format!("tensor has no method {name}")));
+    }
+    let mut supplied = vec![receiver.clone()];
+    if matches!(name, "reshape" | "transpose") && args.len() > 1 {
+        supplied.push(Value::tuple(args.to_vec()));
+    } else {
+        supplied.extend_from_slice(args);
+    }
+    call(rt, name, &supplied, kwargs)
+}
+
+/// Shape/dtype semantics of language operators for F9 and HIR lowering.
+pub fn operator_shape(op: &str) -> Option<ShapeRule> {
+    match op {
+        "@" => Some(ShapeRule::Matmul),
+        "+" | "-" | "*" | "/" | "//" | "%" | "**" | "==" | "!=" | "<" | "<=" | ">" | ">=" => {
+            Some(ShapeRule::Broadcast)
+        }
+        _ => None,
+    }
+}
+pub fn output_dtype(name: &str, input: DType) -> DType {
+    match name {
+        "==" | "!=" | "<" | "<=" | ">" | ">=" => DType::Bool,
+        "argmax" | "argmin" => DType::I64,
+        "/" if matches!(input, DType::I32 | DType::I64) => DType::F64,
+        "one_hot" => DType::F32,
+        _ => input,
+    }
+}

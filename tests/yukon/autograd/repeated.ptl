@@ -1,0 +1,12 @@
+fn loss(p)
+    let a, b = p
+    return (a * a + a * b + a).sum()
+end
+
+let p = (tensor([1.0, 2.0], dtype=f64), tensor([3.0, 4.0], dtype=f64))
+let l, g = value_and_grad(loss)(p)
+assert l == 19.0
+assert g[0].tolist() == [6.0, 9.0]
+assert g[1].tolist() == p[0].tolist()
+assert_grad_close(loss, p)
+print("repeated gradients ok")

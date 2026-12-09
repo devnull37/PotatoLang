@@ -1,0 +1,38 @@
+fn group(s)
+    var out = ""
+    var cnt = 0
+    var i = len(s) - 1
+    while i >= 0
+        if cnt > 0 and cnt % 3 == 0
+            out = "," + out
+        end
+        out = s[i] + out
+        cnt = cnt + 1
+        i = i - 1
+    end
+    return out
+end
+
+fn fmt(line)
+    let s = line.strip()
+    let neg = s.startswith("-")
+    let body = s[1:] if neg else s
+    let parts = body.split(".")
+    let ip = parts[0]
+    let fr = (parts[1] if len(parts) > 1 else "") + "000"
+    var total = int(ip + fr[:2])
+    if fr[2] >= "5"
+        total = total + 1
+    end
+    let t = str(total).zfill(3)
+    let res = group(t[:-2]) + "." + t[-2:]
+    if neg and total != 0
+        return "-" + res
+    end
+    return res
+end
+
+let n = int(input())
+for _ in range(n)
+    print(fmt(input()))
+end

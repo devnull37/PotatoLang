@@ -1,0 +1,23 @@
+let n = int(input())
+let records = []
+for i in range(n):
+    let parts = input().split()
+    let name = parts[0]
+    let age = int(parts[1])
+    let score = int(parts[2])
+    records.append((name, age, score))
+end
+
+let ordered = sorted(records, key=lambda record: (-record[2], record[1]))
+var rank = 0
+var previous = None
+
+for i in range(n):
+    let record = ordered[i]
+    let key = (record[2], record[1])
+    if key != previous:
+        rank = i + 1
+        previous = key
+    end
+    print(rank, record[0], record[1], record[2])
+end

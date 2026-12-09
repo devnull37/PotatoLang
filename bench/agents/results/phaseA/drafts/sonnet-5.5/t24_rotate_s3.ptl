@@ -1,0 +1,12 @@
+let first = input().split()
+let n = int(first[0])
+let k = int(first[1])
+if n == 0:
+    print("")
+else:
+    let a = list(map(int, input().split()))
+    let m = len(a)
+    let s = k % m
+    let r = a[m - s:] + a[:m - s]
+    print(" ".join(str(x) for x in r))
+end

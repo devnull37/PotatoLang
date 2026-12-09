@@ -1,0 +1,8 @@
+# The same name read on the first pass, before the new var that makes it has run: an error on
+# the line of the say (line 5), with the hint that suggests the loop counter i.
+for i in 2..4
+    if i == 2
+        say v
+    end
+    let v = i
+end

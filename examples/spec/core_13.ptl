@@ -1,0 +1,8 @@
+fn double(x: int) -> int
+    return x * 2
+end
+
+test "double"
+    assert double(4) == 8, "4 doubles to 8"
+    assert fails(double(2 ** 62), "R202")
+end

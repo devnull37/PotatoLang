@@ -1,0 +1,4 @@
+# Unicode White_Space around a number is trimmed (like Rust's trim); the others are not.
+say number("5"), number(" -2.5　"), int(" 42 ")
+say float(" 1e3 "), number(" 7 "), number("\t\n 3.5 \r\n")
+say float(" -0.0 "), number("　1　")

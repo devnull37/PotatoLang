@@ -1,0 +1,13 @@
+# Text and lists are built and thrown away, 300000 rounds. The memory use must stay flat (run
+# it with POTATO_GC_STATS=1 to see the collections), and the checksum at the end shows that
+# every value that was still needed survived all the collections.
+var checksum = 0
+var rows = []
+for round in 1..300001
+    let line = "=" * 50 # a line of 50 characters, thrown away next round
+    let tag = "round {round}"
+    rows = [tag, round] # the list is replaced every round
+    checksum = (checksum * 31 + len(line) + len(tag) + round) % 1000000007
+end
+say "Checksum: {checksum}"
+say "Last row: {rows[0]}, {rows[1]}"

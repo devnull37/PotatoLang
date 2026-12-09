@@ -1,0 +1,101 @@
+{
+  "schema": "ptl.profile/2",
+  "ms": 913,
+  "tier": "jit",
+  "hot": [
+    {
+      "sym": "fn grow",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/03_list_growth.ptl:1:1-2",
+      "self_pct": 99.9821323858992,
+      "total_pct": 99.9821323858992,
+      "calls": 1
+    },
+    {
+      "sym": "<module>",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/03_list_growth.ptl:8:7-8",
+      "self_pct": 0.01786761410080097,
+      "total_pct": 100,
+      "calls": 1
+    }
+  ],
+  "hot_lines": [
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/03_list_growth.ptl:4:14-15",
+      "src": "        xs = xs + [i]",
+      "pct": 99.98028401957711
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/03_list_growth.ptl:1:1-2",
+      "src": "fn grow(n: int)",
+      "pct": 0.014864333585043464
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/03_list_growth.ptl:8:7-8",
+      "src": "print(grow(9000))",
+      "pct": 0.004851646837846087
+    }
+  ],
+  "alloc": {
+    "bytes": 649375279,
+    "top": [
+      {
+        "sym": "fn grow",
+        "bytes": 649368540
+      },
+      {
+        "sym": "<startup>",
+        "bytes": 4864
+      },
+      {
+        "sym": "<module>",
+        "bytes": 1875
+      }
+    ]
+  },
+  "kernels": [],
+  "notes": [
+    {
+      "code": "P803",
+      "sev": "info",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/03_list_growth.ptl:4:14-15",
+      "sym": "fn grow",
+      "msg": "list growth in a hot loop: 9000 growth/copy requests (648072000 bytes); boxed lists prevent native array speed",
+      "hint": "fix: append/extend a unique list, or preallocate/build it once instead of repeated concatenation",
+      "src": "        xs = xs + [i]",
+      "fixes": [
+        {
+          "id": "P803.repair",
+          "app": "maybe",
+          "title": "append in place instead of concatenating the growing boxed list",
+          "edits": [
+            {
+              "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/03_list_growth.ptl:4:9-22",
+              "new": "xs.append(i)"
+            }
+          ]
+        }
+      ],
+      "snippet": "4 |         xs = xs + [i]\n  |              ^",
+      "docs": "potato explain P803"
+    },
+    {
+      "code": "P800",
+      "sev": "info",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/03_list_growth.ptl:1:1-2",
+      "sym": "fn grow",
+      "msg": "native lowering failed: compound arithmetic needs runtime lowering; hot code stays in tagged/boxed VM values",
+      "hint": "fix: rewrite the named unsupported operation using a supported typed operation; annotations alone cannot repair this lowering failure",
+      "src": "fn grow(n: int)",
+      "fixes": [
+        {
+          "id": "P800.repair",
+          "app": "placeholder",
+          "title": "rewrite the named unsupported operation using a supported typed operation; annotations alone cannot repair this lowering failure",
+          "edits": []
+        }
+      ],
+      "snippet": "1 | fn grow(n: int)\n  | ^",
+      "docs": "potato explain P800"
+    }
+  ]
+}

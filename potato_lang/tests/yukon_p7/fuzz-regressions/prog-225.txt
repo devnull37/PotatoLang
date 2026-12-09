@@ -1,0 +1,9 @@
+focus text
+--- tree exit 1
+
+/root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-225.ptl:2:12-33 R205 str index -1 is out of range (length 0); hint: valid indices are 0 to -1 or -0 to -1
+
+--- vm exit 1
+
+/root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-225.ptl:2:12-25 R205 str index -1 is out of range (length 0); hint: valid indices are 0 to -1 or -0 to -1
+

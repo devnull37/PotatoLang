@@ -1,0 +1,2 @@
+let w = ask_num("Weight? ")
+say int(w * 2.0), type_of(w)

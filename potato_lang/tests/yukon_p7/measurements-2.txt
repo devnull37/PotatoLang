@@ -1,0 +1,196 @@
+P7 follow-up — warm native-code cache loading (2026-10-10, Asia/Dubai)
+
+Result
+The measured warm compile_big JIT median fell from the original P7 report's
+36.320 ms to 1.571 ms (23.12x less time, 95.68% reduction); best is 1.196 ms.
+The <=1 ms gate STILL FAILS, including the best observation. All eight warm
+fixtures now spend <1% of wall time in JIT, including compile_big at 0.372%.
+The <=5% gate across both cold and warm fixtures STILL FAILS: cold numeric
+compilation and compile_big remain above 5%. Performance acceptance stays OPEN.
+Correctness verification passes with byte-identical output and diagnostics.
+
+Diagnosis: potato profile, perf, and stage tracing
+- Ran potato profile compile_big.ptl --tier jit --json on the original and final
+  binaries. profile-rebuilt-before-2.json reports 1169 ms; profile-after-2.json
+  reports 1335 ms. Both attribute approximately 94% self time to <module> and
+  the remainder to f0, with no diagnostic notes. This command constructs an
+  uncached instrumented Tiered::new, so these totals do NOT measure warm loading
+  and cannot establish a cache speedup. Source-line snapshots are also too
+  coarse to distinguish loading from the driver/callee. Full JSON is retained.
+- perf record -e cycles:u -F 999 -g --call-graph dwarf on a warm normal run:
+  perf-rebuilt-before-report-2.txt has 443 samples, zero lost, JIT 48.839 ms;
+  perf-after-report-2.txt has 469 samples, zero lost, JIT 1.230 ms. Reports use
+  --no-inline to avoid slow external addr2line symbolization. Before, Jit::compile
+  key closures account for 1.89% + 1.11% of whole-process samples, typed Stmt
+  cloning 1.20% + 0.46%, ExprKind cloning 0.72%, and verifier expr 0.91%.
+  After, JIT compile/key/load symbols fall below the 0.3% reporting threshold.
+  Frontend hashing dominates the remaining whole process: SipHash/AST positions
+  8.16% before, 9.32% after. Frontend/eligibility verification still appears;
+  the cache-hit path itself no longer repeats full body verification.
+- perf stat -r 7 (whole fresh process, NOT just JIT):
+                    task-clock       cycles              instructions       elapsed
+  original P7       514.03 ms         1,175,958,044       1,788,306,459      0.5260 s
+  optimized P7      464.92 ms         1,065,401,845       1,591,532,924      0.4817 s
+  Instructions fall 11.00%. Timings/counters include frontend parsing/checking,
+  lowering, VM setup and execution. Median JIT in these extra counter runs is
+  48.711 ms before / 1.602 ms after, consistent with the main improvement.
+- PTL_JIT_CACHE_TRACE=1 isolated the dominant cache cost: each preferred-tier
+  probe cloned the entire IR into runtime type metadata, verified all bodies,
+  constructed a large key, and repeated most of that on the cold-tier fallback.
+  The original complete key was 2,088,607 bytes and artifact 2,800,078 bytes.
+  Per-byte FNV checksumming, another code copy, per-function Cranelift declarations
+  and ordinary module finalization added more work even on a valid cache hit.
+  trace-before-warm-2.log retains an instrumented diagnostic observation under
+  heavy shared-VPS contention (145 ms total); its individual times identify
+  stages but are NOT a stable before/after benchmark. The separately rebuilt,
+  uninstrumented original binary reports 46.556 ms in trace-rebuilt-before-warm-2.log.
+- Final trace-after-warm-2.log (instrumentation overhead included):
+  structural IR key 253.849 us; preferred ISA/symbols 85.174 us + key 33.734 us;
+  fallback ISA/symbols 9.378 us + key 17.063 us; read/private mmap 370.401 us;
+  checksum 100.203 us; decode 55.266 us; batch relocation/finalization 56.858 us;
+  total 1.181 ms. Type tables/binding metadata are single-digit microseconds.
+  The remaining budget is mostly reading/validating the artifact and walking IR,
+  not code generation. A retained baseline-stage trace is diagnostic only.
+
+Implementation
+- Borrow the original IR for lowering and build runtime Types from type/host/
+  record/handle tables only. Share immutable group/hot module ownership with Arc;
+  deep-copy IR only when actually submitting background optimization. Walk
+  reachability through an immutable visitor instead of cloning every body.
+- Serialize structural IR once for the preferred speed probe and fallback.
+  Varints, exact source-line deltas, scalar-update tuples and exact consecutive
+  scalar-update runs replace verbose Debug/fixed-width body keys. Every operand,
+  local name/type, source line and float bit remains part of identity. Editing
+  any middle statement splits a run and changes the key. Unkeyed statics retain
+  the ordinary non-cached path. Complete key comparison remains mandatory.
+- Store CPU/shared flags as framed raw settings instead of separately formatting
+  all flags. Retain compiler/lock/ABI fingerprints, target and every relevant
+  option/callback/static identity. Use a deterministic word-wide 128-bit mixed
+  filename hint/corruption checksum; this is non-cryptographic, and does not
+  replace exact compatibility checks or promise authentication.
+- Artifact version PTL-CODE-3 pads each function to its required alignment. The
+  final complete key is 14,778 bytes; complete artifact is 726,249 bytes (710 KiB).
+  Old artifacts miss automatically; the public code-v1 directory stays compatible.
+- Read once directly into a privately owned anonymous mmap. Decode code as ranges
+  in that same allocation. Bind current runtime/host/static/function addresses and
+  batch-patch supported x86_64 absolute/relative relocations, then make it RX.
+  A valid hit constructs no Cranelift module/context, avoids per-function code
+  copies/declarations and executes no code generator. Metadata, bounds, alignment,
+  checksum and complete key are validated first. Unsupported architectures,
+  GOT/LibCall relocations and relative-address range failures use the ordinary
+  Cranelift loader. Memory remains owned by CompiledModule through execution.
+  This is an anonymous mmap snapshot, not a live file-backed mapping: concurrent
+  truncation or overwriting of a cache file cannot alter executing code or cause
+  SIGBUS after the load. Cranelift contexts remain on the cache-miss path only.
+- A published artifact proves successful body verification for that exact key
+  and compiler build. Check type tables and mutable host/handle registrations on
+  every hit; full statement verification runs on misses before publishing code.
+- Flatten parameter metadata and defer the standalone function-name index until
+  call-by-name is requested. CLI raw function entries avoid building that index.
+- compile_time includes structural-key construction, failed preferred-tier probe,
+  loading, verification/code generation on misses, relocation/finalization, cache
+  writes and completed background work. No key/probe work is excluded to meet
+  the target. cache_load_time/background_time remain subsets.
+
+Verification (all final optimized sources)
+- targeted-2.log: 56 passed in yukon_vm/r4/p5/p6/p7.
+- jit-release-2.log: all 45 standalone ptl_jit tests/doctests passed.
+- vm-release-2.log: all 13 standalone ptl_vm tests passed.
+- no-feature-2.log: 29 passed in the same five suites with --no-default-features.
+- ambient-cache-disabled-2.log: all 3 P7 tests pass even with ambient CACHE=0,
+  THREADS=0; child processes explicitly configure the tested cache/background path.
+- Added focused coverage for every compact scalar operand/line, middle run edits,
+  negative-zero bits, preferred-speed/fallback loading, total timing attribution,
+  checksum bit flips/tails, valid-checksum invalid relocation widths/offsets,
+  executable absolute/relative batch linking and fallback on unsupported/range
+  cases. Existing tests cover fresh-process rebinding, background ownership,
+  concurrent atomic publication, inlining/COW and compound returns.
+- parity-results-2.json and parity-warm-results-2.json: 678/678 corpus programs
+  identical in stdout bytes, process/JSON exit and full detailed diagnostic JSON,
+  on both passes over the same verification cache.
+- fuzz-2.log: 10,000 JIT fuzz programs, seed 20533, ZERO divergences; 8,330 native
+  calls, 1,166 expected faults, zero speed compiles; wall 10.288 s, peak RSS
+  12,504 KiB. Dedicated P7/P5/P6 checks cover background/speed-tier behavior.
+- fuzz-vm-2.log: 2,000 candidates, seed 20533, all focus, jobs=2, timeout=10:
+  659 executed comparisons same, ZERO different, 1,341 skipped because of
+  migration/check/reference rejection or timeout.
+- fuzz-regressions-2.log: all nine retained failures match interp/VM/JIT stdout,
+  process/JSON exit and full detailed diagnostic JSON.
+- Every printed-output hash matches before-2.json/after-2.json across all eight
+  fixtures and all cold/warm observations. Every numeric warm sample has exactly
+  one hit and zero cold/speed compiles. compile_big prints exactly 19198\n.
+
+Measurement method and machine rules
+Seven paired fresh processes per fixture; cold starts with an empty native-code
+cache, not a flushed OS page cache; warm immediately reuses that cache. Both
+binaries are actual release CLI builds from this shared tree, with identical
+strip=false/debug=1 flags. before-2 is the original P7 implementation rebuilt
+before this follow-up, not the pre-P7 reconstruction in measurements.txt. The
+initial before batch competed with a Cranelift build: its 77.891 ms warm JIT
+median is higher than the original recorded 36.320 ms. The 23.12x comparison
+above uses the original P7 report; fresh before data remains fully disclosed.
+Non-interleaved wall timings on this shared VPS cannot establish causal frontend
+or cold regressions. The extra perf counters reduce, but do not remove, that noise.
+All substantial commands run at nice 10. Harness children/workers inherit nice
+10 and CPU 7 affinity; PTL_THREADS=1, PTL_JIT_THREADS=1. Cargo uses -j 2; tests
+use --test-threads=2. CARGO_TARGET_DIR=/root/.cache/ptl-targets/p7b exactly;
+TMPDIR, generated source, code caches, locally extracted perf packages and raw
+perf data stay under p7b/scratch. No scratch in /tmp. No system package install.
+Perf was obtained by downloading/extracting Debian linux-perf and its dependencies
+locally in p7b. Hardware counters are available despite perf_event_paranoid=3.
+Machine: Linux 6.12.107+deb13-amd64 x86_64, QEMU Virtual CPU version 2.5+;
+rustc 1.99.0 (b940084d7 2026-09-28), CPython 3.13.5.
+No commits or git write commands. P8 src/backends, src/jit/aot.rs and bench/native
+files were not edited. No dependency/manifest/lock changes were needed.
+
+Measured times (ms, best/median; JIT/wall is median of per-sample percentages)
+
+Original P7 rebuilt in this run (before-2.json)
+fixture        cold wall best/median   cold JIT best/median   warm wall best/median   warm JIT best/median   median JIT/wall cold,warm %
+-------------------------------------------------------------------------------------------------------------------------------------------
+startup           9.493/  15.715      0.000/   0.000     11.692/  21.577      0.000/   0.000      0.000,   0.000
+fib              68.505/  89.554      3.498/   3.701     63.877/  76.563      0.274/   0.340      4.466,   0.430
+loop3m           62.836/  70.867      2.991/   3.131     53.753/  65.444      0.293/   0.378      4.759,   0.502
+points           60.743/  73.744      3.160/   3.738     50.627/  69.664      0.274/   0.361      4.402,   0.582
+sum_floats       87.113/ 116.149      3.386/   7.401     66.563/  76.052      0.261/   0.335      5.956,   0.448
+bounds          104.332/ 149.024      3.697/   8.533     98.727/ 131.399      0.280/   0.392      5.636,   0.297
+inline          104.800/ 132.217      3.735/   7.780     92.951/ 139.016      0.285/   0.364      5.336,   0.322
+compile_big    1321.153/2214.357    652.429/1011.226    699.861/1398.804     47.908/  77.891     49.383,   6.052
+
+Final optimized P7 (after-2.json)
+fixture        cold wall best/median   cold JIT best/median   warm wall best/median   warm JIT best/median   median JIT/wall cold,warm %
+-------------------------------------------------------------------------------------------------------------------------------------------
+startup           4.789/   6.319      0.000/   0.000      4.855/   5.715      0.000/   0.000      0.000,   0.000
+fib              40.154/  45.416      3.437/   3.623     30.440/  39.683      0.179/   0.208      8.339,   0.603
+loop3m           35.562/  36.651      3.372/   3.496     29.280/  32.353      0.177/   0.238      9.503,   0.733
+points           27.106/  28.554      2.500/   2.758     21.041/  22.315      0.172/   0.204      9.221,   0.793
+sum_floats       34.497/  37.238      2.914/   3.172     30.103/  32.371      0.167/   0.220      8.311,   0.622
+bounds           57.134/  64.263      3.750/   4.533     49.034/  52.116      0.221/   0.242      7.162,   0.480
+inline           40.602/  47.853      3.212/   3.539     38.583/  38.839      0.171/   0.201      7.504,   0.480
+compile_big     714.565/ 779.711    325.419/ 356.118    381.396/ 406.034      1.196/   1.571     44.706,   0.372
+
+Before load averages: [10.1015625, 8.5869140625, 7.58349609375]
+After load averages:  [6.8564453125, 7.36474609375, 7.07568359375]
+Before binary SHA256: f2b86210517a2713112e5aacc5f31b4edb111ec551bd4894f4f5fa0d4b5e5e3f
+After binary SHA256:  1f633aa63d0c3cb7b56b4f82b10883dc0b236eb00f70b882c0f96d76609105b2
+
+Reproduction (repo root; run before removing the target)
+export PATH="$HOME/.cargo/bin:$PATH" CARGO_TARGET_DIR=/root/.cache/ptl-targets/p7b
+export TMPDIR="$CARGO_TARGET_DIR/scratch" PTL_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+mkdir -p "$TMPDIR"
+# Exact build/check/parity/fuzz commands (nice 10, -j 2, test-threads=2):
+bash potato_lang/tests/yukon_p7/verify-2.sh
+nice -n 10 python3 potato_lang/tests/yukon_p7/measure.py --binary "$CARGO_TARGET_DIR/release/potato" --label after-2 --out potato_lang/tests/yukon_p7/after-2.json
+export PTL_JIT_CACHE=1 PTL_JIT_THREADS=1 PTL_JIT_STATS=1
+export PTL_CODE_CACHE_DIR="$TMPDIR/perf-after-cache"
+nice -n 10 taskset -c 7 "$CARGO_TARGET_DIR/release/potato" run "$TMPDIR/compile_big.ptl"
+PTL_JIT_CACHE_TRACE=1 nice -n 10 taskset -c 7 "$CARGO_TARGET_DIR/release/potato" run "$TMPDIR/compile_big.ptl"
+nice -n 10 taskset -c 7 "$CARGO_TARGET_DIR/release/potato" profile "$TMPDIR/compile_big.ptl" --tier jit --json
+# After installing/extracting a perf compatible with the machine:
+nice -n 10 taskset -c 7 perf record -e cycles:u -F 999 -g --call-graph dwarf -o "$TMPDIR/perf-after.data" -- "$CARGO_TARGET_DIR/release/potato" run "$TMPDIR/compile_big.ptl"
+nice -n 10 perf report -i "$TMPDIR/perf-after.data" --stdio --no-children --no-inline --percent-limit 0.3
+nice -n 10 taskset -c 7 perf stat -r 7 -e task-clock,cycles,instructions -- "$CARGO_TARGET_DIR/release/potato" run "$TMPDIR/compile_big.ptl"
+rm -rf -- /root/.cache/ptl-targets/p7b
+
+Cleanup: p7b deletion is recorded in cleanup-2.log after all commands finish.
+Only source changes, test/check scripts, JSON observations and text logs remain.

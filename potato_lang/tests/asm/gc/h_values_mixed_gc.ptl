@@ -1,0 +1,46 @@
+# Lists of mixed values (whole numbers, decimals, truths, nothing, texts and lists) are copied,
+# sorted, summed and read back while garbage is made. Every value must come back unchanged.
+var mixed = []
+for i in 1..601
+    if i % 6 == 0
+        mixed += "text {i}"
+    elif i % 6 == 1
+        mixed += i * 3
+    elif i % 6 == 2
+        mixed += i / 4
+    elif i % 6 == 3
+        mixed += i % 2 == 0
+    elif i % 6 == 4
+        mixed += nothing
+    else
+        mixed += [i, "in list {i}"]
+    end
+    let junk = "junk {i}" * 2
+end
+say "Items: {len(mixed)}"
+let copied = copy(mixed)
+var numbers = []
+var texts = []
+for item in copied
+    if type_of(item) == "int"
+        numbers += item
+    elif type_of(item) == "text"
+        texts += item
+    end
+end
+say "Whole numbers: {len(numbers)}, their total: {sum(numbers)}"
+say "Texts: {len(texts)}, first: {texts[0]}, last: {texts[len(texts) - 1]}"
+say "Smallest number: {min(numbers)}, largest: {max(numbers)}"
+let sorted_texts = sort(texts)
+say "Sorted texts start: {sorted_texts[0]}, {sorted_texts[1]}"
+say "Item 2 is {mixed[2]}, item 3 is {mixed[3]}, item 599 is {mixed[598]}"
+let shuffled = shuffle(mixed) # a shuffled copy of the whole list
+var same_items = 0
+for item in shuffled
+    if contains(mixed, item)
+        same_items += 1
+    end
+end
+say "Shuffled: {len(shuffled)} items, all found in the original: {same_items == len(shuffled)}"
+let picked = pick(numbers)
+say "A random whole number from the list is in it: {contains(numbers, picked)}"

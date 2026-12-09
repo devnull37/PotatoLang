@@ -1,0 +1,28 @@
+fn main()
+    let n = int(input().strip())
+    var section = "global"
+    var data = {}
+    var bad = 0
+    for i in range(n):
+        let line = input().strip()
+        if line == "" or line[0] == "#" or line[0] == ";":
+            continue
+        end
+        if line[0] == "[" and line[-1] == "]":
+            section = line[1:len(line) - 1].strip()
+        elif "=" in line:
+            let p = line.index("=")
+            let k = line[:p].strip()
+            let v = line[p + 1:].strip()
+            data[(section, k)] = v
+        else:
+            bad += 1
+        end
+    end
+    for key in sorted(data.keys()):
+        print(key[0] + "." + key[1] + "=" + data[key])
+    end
+    print("malformed " + str(bad))
+end
+
+main()

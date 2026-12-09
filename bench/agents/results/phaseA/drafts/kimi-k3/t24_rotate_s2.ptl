@@ -1,0 +1,10 @@
+let parts = input().split()
+let n = int(parts[0])
+let k = int(parts[1])
+var result = []
+if n > 0
+    let a = [int(x) for x in input().split()]
+    let r = k % n
+    result = a[n - r:] + a[:n - r]
+end
+print(" ".join(map(str, result)))

@@ -1,0 +1,60 @@
+let first_line = input().split()
+let n = int(first_line[0])
+let w = int(first_line[1])
+
+var wt = [0]
+var val = [0]
+
+for i in range(n)
+  let parts = input().split()
+  wt.append(int(parts[0]))
+  val.append(int(parts[1]))
+end
+
+var best = []
+for i in range(n + 2)
+  var row = []
+  for c in range(w + 1)
+    row.append(0)
+  end
+  best.append(row)
+end
+
+for i in range(n, 0, -1)
+  for c in range(w + 1)
+    var take = best[i + 1][c]
+    if wt[i] <= c
+      var cand = val[i] + best[i + 1][c - wt[i]]
+      if cand > take
+        take = cand
+      end
+    end
+    best[i][c] = take
+  end
+end
+
+let v = best[1][w]
+print(v)
+
+var cap = w
+var chosen = []
+for i in range(1, n + 1)
+  if wt[i] <= cap
+    if best[i][cap] == val[i] + best[i + 1][cap - wt[i]]
+      chosen.append(i)
+      cap = cap - wt[i]
+    end
+  end
+end
+
+var out = ""
+var need_space = False
+for i in range(len(chosen))
+  if need_space
+    out = out + " " + str(chosen[i])
+  else
+    out = out + str(chosen[i])
+    need_space = True
+  end
+end
+print(out)

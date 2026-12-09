@@ -1,0 +1,15 @@
+fn fact(n: int) -> int
+    if n <= 1
+        return 1
+    end
+    return n * fact(n - 1)
+end
+fn fib(n: int) -> int
+    if n < 2
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+print([fact(i) for i in range(10)])
+print(fact(20))
+print([fib(i) for i in range(15)])

@@ -1,0 +1,2 @@
+# Hardening error case: the number 1 minus a text. One problem, and it must print the same message and hint.
+say 1 - "a"

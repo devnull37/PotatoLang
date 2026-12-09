@@ -1,0 +1,14 @@
+fn probs(z: tensor[f64, (B, C)]) -> tensor[f64, (B, C)]
+    let e = exp(z - z.max(axis=1))
+    return e / e.sum(axis=1)
+end
+
+let lines = read_lines()
+let head = [int(t) for t in lines[0].split()]
+let b = head[0]
+let c = head[1]
+let z = tensor([[float(t) for t in lines[1 + r].split()] for r in range(b)], dtype=f64)
+let p = probs(z)
+for i in range(b)
+    print(" ".join(f"{float(p[i, j]):.4f}" for j in range(c)))
+end

@@ -1,0 +1,43 @@
+fn main()
+    let first = input().split()
+    let n = int(first[0])
+    let cap = int(first[1])
+    var wt = []
+    var vl = []
+    var parts = []
+    for i in range(n)
+        parts = input().split()
+        wt.append(int(parts[0]))
+        vl.append(int(parts[1]))
+    end
+    var f = []
+    for i in range(n + 1)
+        f.append([0] * (cap + 1))
+    end
+    var cand = 0
+    for i in range(n - 1, -1, -1)
+        for w in range(cap + 1)
+            f[i][w] = f[i + 1][w]
+            if wt[i] <= w
+                cand = vl[i] + f[i + 1][w - wt[i]]
+                if cand > f[i][w]
+                    f[i][w] = cand
+                end
+            end
+        end
+    end
+    print(f[0][cap])
+    var taken = []
+    var rem = cap
+    for i in range(n)
+        if wt[i] <= rem
+            if vl[i] + f[i + 1][rem - wt[i]] == f[i][rem]
+                taken.append(str(i + 1))
+                rem = rem - wt[i]
+            end
+        end
+    end
+    print(" ".join(taken))
+end
+
+main()

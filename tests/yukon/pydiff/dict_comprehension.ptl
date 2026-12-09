@@ -1,0 +1,6 @@
+let words = ["apple", "bob", "kayak", "tree"]
+print({w: len(w) for w in words})
+print({w: w[::-1] for w in words if w == w[::-1]})
+print({i: i * i for i in range(5)})
+let inv = {v: k for k, v in {"a": 1, "b": 2}.items()}
+print(inv)

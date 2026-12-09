@@ -1,0 +1,11 @@
+export fn ptl_add(a: int, b: int) -> int
+    return a + b
+end
+
+export fn ptl_scale(x: float, scale: float) -> float
+    return x * scale
+end
+
+export fn ptl_greet(name: str) -> str
+    return "hello " + name
+end

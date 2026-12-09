@@ -1,0 +1,3 @@
+{"schema":"ptl.test/2","type":"start","files":1,"tests":1}
+{"type":"fail","test":"helper","file":"case15.ptl","ms":0,"failure":{"code":"R209","sev":"error","at":"case15.ptl:2:5-27","sym":"fn check","msg":"helper","src":"    assert False, \"helper\"","fixes":[],"output":""}}
+{"type":"summary","ok":false,"passed":0,"failed":1,"skipped":0,"ms":0,"rerun":"potato test 'case15.ptl' --only 'case15.ptl' 'helper' --seed 0 --json"}

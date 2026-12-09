@@ -1,0 +1,5 @@
+let t = True
+let f = False
+print(t and f, t or f, not t, not f, t and not f)
+print(1 < 2 and 2 < 3, 1 > 2 or 3 > 2, not (1 == 1))
+print(f or (1 == 1), t and (2 > 5))

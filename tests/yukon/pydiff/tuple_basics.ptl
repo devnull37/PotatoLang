@@ -1,0 +1,7 @@
+let t = (1, "two", 3.0)
+print(t, t[0], t[-1], len(t), t[1:])
+print((5,), (), tuple([1, 2]), tuple("ab"))
+let a, b, c = t
+print(a, b, c)
+print(t + (4,), t * 2)
+print(t.count(1), t.index("two"))

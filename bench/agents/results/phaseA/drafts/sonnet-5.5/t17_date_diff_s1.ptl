@@ -1,0 +1,30 @@
+fn days(y0: int, m: int, d: int) -> int:
+    var y = y0
+    var mm = 9
+    if m <= 2:
+        y = y - 1
+        mm = m + 9
+    else:
+        mm = m - 3
+    end
+    let era = y // 400
+    let yoe = y - era * 400
+    let doy = (153 * mm + 2) // 5 + d - 1
+    let doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    return era * 146097 + doe
+end
+
+fn parse(s: str) -> int:
+    let p = s.split("-")
+    return days(int(p[0]), int(p[1]), int(p[2]))
+end
+
+let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+let base = days(2000, 1, 1)
+let n = int(input())
+for i in range(n):
+    let parts = input().split()
+    let a = parse(parts[0])
+    let b = parse(parts[1])
+    print(f"{b - a} {names[(b - base + 5) % 7]}")
+end

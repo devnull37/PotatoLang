@@ -1,0 +1,17 @@
+jit-cache verify: 1.005942ms
+jit-cache runtime types: 18.92014ms
+jit-cache isa/symbols: 175.196µs
+jit-cache key: 15.449626ms
+jit-cache declarations/load: 1.203381ms
+jit-cache verify: 2.231935ms
+jit-cache runtime types: 57.119881ms
+jit-cache isa/symbols: 77.458µs
+jit-cache key: 13.506014ms
+jit-cache read: 13.787244ms
+jit-cache checksum: 8.713842ms
+jit-cache decode: 575.947µs
+jit-cache declarations/load: 24.494173ms
+jit-cache install: 1.269377ms
+jit-cache codegen/finalize: 4.582669ms
+19198
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 145.473242ms, cache_hits: 1, cache_load_time: 145.473242ms, background_submitted: 0, background_pending: 0, background_time: 0ns }

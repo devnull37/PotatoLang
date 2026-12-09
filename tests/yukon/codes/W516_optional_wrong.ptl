@@ -1,0 +1,7 @@
+fn first(xs: list[int]) -> Optional[int]
+    if len(xs) == 0
+        return None
+    end
+    return xs[0]
+end
+print(first([]))

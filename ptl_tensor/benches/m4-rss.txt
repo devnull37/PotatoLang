@@ -1,0 +1,17 @@
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+   Compiling ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+    Finished `release` profile [optimized] target(s) in 1m 07s
+     Running `/tmp/ptl-m4-rt-target/release/examples/m4_memory`
+step,rss_kib
+0,3380
+1000,3384
+2000,3384
+3000,3384
+4000,3384
+5000,3384
+6000,3384
+7000,3384
+8000,3384
+9000,3388
+10000,3388
+elapsed_ms=19690.324,rss_spread_kib=8

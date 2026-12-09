@@ -1,0 +1,4 @@
+let n = 2
+if n > 1:
+    print("big")
+end

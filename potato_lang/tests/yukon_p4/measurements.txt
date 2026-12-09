@@ -1,0 +1,81 @@
+P4 measurement and verification record — 2026-10-09
+
+Implementation: potato_lang/src/jit/{lower,boundary}.rs
+API and ownership contract: potato_lang/src/jit/README.md
+
+Release profile: opt-level=3; root package codegen-units=16 override to keep
+rebuilds practical on the shared VPS. Dependency release settings unchanged.
+JIT optimization: Speed. Seven warm trials, reporting best and median.
+Frontend, lowering including P3 verification, compilation and execution timed
+separately. Native execution uses direct typed calls; dynamic entry conversion
+is tested separately and is not included in these execution measurements.
+Every final build/test uses nice 10 and at most two jobs/test threads; one heavy
+job at a time. Targets and scratch: /root/.cache/ptl-targets/p4 (removed at end).
+
+Final P4 library measurements:
+  coverage: 18 / 18 typed/inferred local kernel functions (100%; target >=90%)
+  frontend: 4.822 ms
+  lowering + verification: best 0.149 ms; median 0.193 ms
+  JIT compilation: 10.538 ms; native code: 10024 bytes
+  20000 lines, one function: best 8.808 ms; median 9.744 ms
+  20000 lines, 4000 functions: best 14.208 ms; median 18.079 ms
+  Both explicit <=20 ms benchmark assertions passed.
+
+CPython 3.13.5 comparison:
+  fib(32), output 2178309:
+    native best 23.827 ms; median 26.192 ms
+    CPython best 648.222 ms; median 669.438 ms
+    best-time speedup 27.21x
+  loop3m(3000000), output 315:
+    native best 20.949 ms; median 23.384 ms
+    CPython best 404.217 ms; median 424.750 ms
+    best-time speedup 19.30x
+Shared-machine contention materially changes results. A preceding run measured
+26.39x / 17.59x and 10.125 / 20.148 ms for the two large-file cases; it failed
+the supplemental many-function gate. The final run follows allocation tuning.
+These two kernels do not establish the complete perf-suite geometric mean or
+the language-wide 20x claim. CPython 3.12 is not installed here.
+
+Reproduction (cargo is $HOME/.cargo/bin/cargo):
+  CARGO_TARGET_DIR=/root/.cache/ptl-targets/p4
+  TMPDIR=/root/.cache/ptl-targets/p4/scratch
+  nice -n 10 cargo test --release --offline --manifest-path potato_lang/Cargo.toml 
+    --config 'profile.release.package.potatolang.codegen-units=16' -j 2 
+    --test yukon_p4 -- --nocapture --test-threads=2
+  nice -n 10 cargo run --release --offline --manifest-path potato_lang/Cargo.toml 
+    --config 'profile.release.package.potatolang.codegen-units=16' -j 2 
+    --example p4_measure
+The final allocation build produced the current P4 library and 26-test binary,
+but the CLI compilation encountered a concurrent MCP source/library mismatch.
+All 26 tests passed when that binary was run directly with two threads. The
+final measurement example was linked with rustc (nice 10, two codegen units)
+against that same current P4 library and its matching cached JIT dependency,
+so the still-incomplete MCP module did not affect P4 measurement.
+
+Verification:
+  Current P4 source: 26 release tests passed, including 256 generated Yukon
+    programs versus the R3 reference interpreter, P3 native/reference parity,
+    fallback propagation, evaluation order, RC ownership, and F9 shape guards.
+  Previous complete main release suite: 343 passed, 0 failed, 2 ignored across
+    32 groups. Predates the final private allocation and power-fallback changes.
+  P3 standalone release suite: 29 passed (including differential and numerics).
+  --no-default-features release check: passed before the last jit-only edits.
+  Final complete main release retry: blocked before launch by the concurrent
+    incomplete MCP module entry (lib.rs declares mcp; src/mcp/mod.rs absent).
+    The targeted Cargo build encountered an earlier MCP library/CLI snapshot
+    mismatch. P4's current library and test binary built successfully.
+  Formatting: rustfmt --check passed for all five P4 Rust files.
+  Raw final results: benchmark.log and release-tests.log in this directory.
+
+Open integration issues:
+  E1's complete perf manifest has unfinished Yukon benchmarks; 18/18 is local
+    kernel coverage, not acceptance against every eventual E1 workload.
+  F8 presently diagnoses scalar tensor indexing as T300 before F9 refinement;
+    P4 tensor indexing is verified using explicitly valid typed HIR.
+  F9 can erase an annotated empty list's element type; the perf fixture uses
+    a concretely typed preallocated list instead.
+  P5 owns CLI tiering/fallback binding; P5/M6 own typed runtime host adapters.
+    Host signatures and semantic operation names are emitted, not implemented.
+  Recursive inline records, closures/comprehensions, variable tuples, slices,
+    unknown tensor rank/dtype and unsupported host ABIs explicitly fall back.
+  No commits or git write commands were performed.

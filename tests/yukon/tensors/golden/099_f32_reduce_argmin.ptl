@@ -1,0 +1,5 @@
+let x = tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=f32)
+let result = argmin(x, axis=1, keepdims=True)
+print(result.shape)
+print(result.dtype)
+print(result.tolist())

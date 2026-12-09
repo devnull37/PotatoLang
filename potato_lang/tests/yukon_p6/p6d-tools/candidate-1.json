@@ -1,0 +1,3689 @@
+{
+  "runs": 7,
+  "cpu": 7,
+  "load": [
+    7.5888671875,
+    8.02490234375,
+    10.7734375
+  ],
+  "binaries": {
+    "before": "/root/.cache/ptl-targets/p6d-scratch/potato-candidate@warm+integer+ranges+bounds",
+    "after": "/root/.cache/ptl-targets/p6d-scratch/potato-candidate",
+    "no-warm": "/root/.cache/ptl-targets/p6d-scratch/potato-candidate@warm",
+    "no-ranges": "/root/.cache/ptl-targets/p6d-scratch/potato-candidate@ranges",
+    "no-bounds": "/root/.cache/ptl-targets/p6d-scratch/potato-candidate@bounds",
+    "no-compare": "/root/.cache/ptl-targets/p6d-scratch/potato-candidate@compare",
+    "no-multiply": "/root/.cache/ptl-targets/p6d-scratch/potato-candidate@multiply"
+  },
+  "rows": [
+    {
+      "task": "fib",
+      "best": {
+        "gcc": {
+          "instructions": 2043536833,
+          "cycles": 522961723,
+          "wall_ms": 243.27302887104452
+        },
+        "before": {
+          "instructions": 7057867101,
+          "cycles": 1609272574,
+          "wall_ms": 715.7037940341979
+        },
+        "after": {
+          "instructions": 7057866774,
+          "cycles": 1631923799,
+          "wall_ms": 736.3115199841559
+        },
+        "no-warm": {
+          "instructions": 7057866678,
+          "cycles": 1619975638,
+          "wall_ms": 722.3677199799567
+        },
+        "no-ranges": {
+          "instructions": 7057866535,
+          "cycles": 1653417817,
+          "wall_ms": 776.5905649866909
+        },
+        "no-bounds": {
+          "instructions": 7057866274,
+          "cycles": 1597884768,
+          "wall_ms": 717.4461190588772
+        },
+        "no-compare": {
+          "instructions": 7057866539,
+          "cycles": 1660197869,
+          "wall_ms": 763.7497000396252
+        },
+        "no-multiply": {
+          "instructions": 7057867119,
+          "cycles": 1600135066,
+          "wall_ms": 730.716397985816
+        }
+      },
+      "ratios": {
+        "before": 3.0772282238331234,
+        "after": 3.1205415754682297,
+        "no-warm": 3.0976944712261476,
+        "no-ranges": 3.161642132267489,
+        "no-bounds": 3.055452622485719,
+        "no-compare": 3.174606851675835,
+        "no-multiply": 3.059755610450289
+      },
+      "samples": {
+        "gcc": [
+          {
+            "instructions": 2043536887,
+            "cycles": 547475852,
+            "wall_ms": 243.27302887104452
+          },
+          {
+            "instructions": 2043536931,
+            "cycles": 602824449,
+            "wall_ms": 282.66098303720355
+          },
+          {
+            "instructions": 2043536875,
+            "cycles": 572104012,
+            "wall_ms": 278.4518110565841
+          },
+          {
+            "instructions": 2043536886,
+            "cycles": 604591068,
+            "wall_ms": 268.0166761856526
+          },
+          {
+            "instructions": 2043536833,
+            "cycles": 551843956,
+            "wall_ms": 246.25683692283928
+          },
+          {
+            "instructions": 2043536982,
+            "cycles": 522961723,
+            "wall_ms": 260.86485385894775
+          },
+          {
+            "instructions": 2043537431,
+            "cycles": 753857339,
+            "wall_ms": 364.13156311027706
+          }
+        ],
+        "before": [
+          {
+            "instructions": 7057867191,
+            "cycles": 1861760173,
+            "wall_ms": 839.5059509202838
+          },
+          {
+            "instructions": 7057867452,
+            "cycles": 1609272574,
+            "wall_ms": 715.7037940341979
+          },
+          {
+            "instructions": 7057868421,
+            "cycles": 1865112239,
+            "wall_ms": 1110.381233971566
+          },
+          {
+            "instructions": 7057867791,
+            "cycles": 1720519919,
+            "wall_ms": 873.3694681432098
+          },
+          {
+            "instructions": 7057867101,
+            "cycles": 1676297151,
+            "wall_ms": 907.7021959237754
+          },
+          {
+            "instructions": 7057867882,
+            "cycles": 2096536889,
+            "wall_ms": 1064.3771700561047
+          },
+          {
+            "instructions": 7057867619,
+            "cycles": 1690848023,
+            "wall_ms": 826.3274689670652
+          }
+        ],
+        "after": [
+          {
+            "instructions": 7057866944,
+            "cycles": 1631923799,
+            "wall_ms": 736.3115199841559
+          },
+          {
+            "instructions": 7057866774,
+            "cycles": 1708632036,
+            "wall_ms": 785.0457190070301
+          },
+          {
+            "instructions": 7057866940,
+            "cycles": 1808156276,
+            "wall_ms": 849.3154249154031
+          },
+          {
+            "instructions": 7057867034,
+            "cycles": 1671848796,
+            "wall_ms": 948.4693401027471
+          },
+          {
+            "instructions": 7057867991,
+            "cycles": 1969054023,
+            "wall_ms": 1039.8683920502663
+          },
+          {
+            "instructions": 7057867325,
+            "cycles": 1968745874,
+            "wall_ms": 919.6326129604131
+          },
+          {
+            "instructions": 7057866795,
+            "cycles": 1716724478,
+            "wall_ms": 797.9434919543564
+          }
+        ],
+        "no-warm": [
+          {
+            "instructions": 7057866678,
+            "cycles": 1619975638,
+            "wall_ms": 722.3677199799567
+          },
+          {
+            "instructions": 7057867560,
+            "cycles": 1838839351,
+            "wall_ms": 854.581335093826
+          },
+          {
+            "instructions": 7057867596,
+            "cycles": 1712451265,
+            "wall_ms": 795.6311230082065
+          },
+          {
+            "instructions": 7057868139,
+            "cycles": 1885034893,
+            "wall_ms": 997.8014340158552
+          },
+          {
+            "instructions": 7057867661,
+            "cycles": 1891321855,
+            "wall_ms": 863.3528070058674
+          },
+          {
+            "instructions": 7057868207,
+            "cycles": 2009615503,
+            "wall_ms": 960.4171079117805
+          },
+          {
+            "instructions": 7057867504,
+            "cycles": 1994398106,
+            "wall_ms": 941.2335241213441
+          }
+        ],
+        "no-ranges": [
+          {
+            "instructions": 7057867133,
+            "cycles": 1722334111,
+            "wall_ms": 776.5905649866909
+          },
+          {
+            "instructions": 7057866721,
+            "cycles": 1653417817,
+            "wall_ms": 941.6812648996711
+          },
+          {
+            "instructions": 7057867069,
+            "cycles": 1876996732,
+            "wall_ms": 881.4013600349426
+          },
+          {
+            "instructions": 7057866757,
+            "cycles": 1813630765,
+            "wall_ms": 901.3319960795343
+          },
+          {
+            "instructions": 7057866655,
+            "cycles": 1826354667,
+            "wall_ms": 810.6952859088778
+          },
+          {
+            "instructions": 7057866535,
+            "cycles": 1817414783,
+            "wall_ms": 885.9935759101063
+          },
+          {
+            "instructions": 7057867303,
+            "cycles": 1731612286,
+            "wall_ms": 793.1155720725656
+          }
+        ],
+        "no-bounds": [
+          {
+            "instructions": 7057866371,
+            "cycles": 1597884768,
+            "wall_ms": 717.4461190588772
+          },
+          {
+            "instructions": 7057867110,
+            "cycles": 1704078778,
+            "wall_ms": 908.4446320775896
+          },
+          {
+            "instructions": 7057866768,
+            "cycles": 1797670611,
+            "wall_ms": 832.979409955442
+          },
+          {
+            "instructions": 7057867550,
+            "cycles": 1670344871,
+            "wall_ms": 855.0622491165996
+          },
+          {
+            "instructions": 7057866274,
+            "cycles": 1858870028,
+            "wall_ms": 874.5551840402186
+          },
+          {
+            "instructions": 7057867648,
+            "cycles": 1978391401,
+            "wall_ms": 965.0124008767307
+          },
+          {
+            "instructions": 7057867534,
+            "cycles": 1647469611,
+            "wall_ms": 782.6563809067011
+          }
+        ],
+        "no-compare": [
+          {
+            "instructions": 7057867351,
+            "cycles": 1774078364,
+            "wall_ms": 801.1573429685086
+          },
+          {
+            "instructions": 7057866539,
+            "cycles": 1755382519,
+            "wall_ms": 864.8141610901803
+          },
+          {
+            "instructions": 7057866819,
+            "cycles": 1730396459,
+            "wall_ms": 810.0642040371895
+          },
+          {
+            "instructions": 7057868334,
+            "cycles": 1660197869,
+            "wall_ms": 763.7497000396252
+          },
+          {
+            "instructions": 7057867672,
+            "cycles": 1672502867,
+            "wall_ms": 768.5680431313813
+          },
+          {
+            "instructions": 7057868294,
+            "cycles": 1967925100,
+            "wall_ms": 1298.8286290783435
+          },
+          {
+            "instructions": 7057867913,
+            "cycles": 1847317694,
+            "wall_ms": 945.8948059473187
+          }
+        ],
+        "no-multiply": [
+          {
+            "instructions": 7057867119,
+            "cycles": 1666886029,
+            "wall_ms": 730.716397985816
+          },
+          {
+            "instructions": 7057867547,
+            "cycles": 1720392065,
+            "wall_ms": 792.0416300185025
+          },
+          {
+            "instructions": 7057867581,
+            "cycles": 1869172858,
+            "wall_ms": 1141.0778420977294
+          },
+          {
+            "instructions": 7057867993,
+            "cycles": 1804919525,
+            "wall_ms": 875.539975007996
+          },
+          {
+            "instructions": 7057867202,
+            "cycles": 1661518610,
+            "wall_ms": 832.1702058892697
+          },
+          {
+            "instructions": 7057867787,
+            "cycles": 1600135066,
+            "wall_ms": 798.7613519653678
+          },
+          {
+            "instructions": 7057867990,
+            "cycles": 2023433837,
+            "wall_ms": 975.6125221028924
+          }
+        ]
+      },
+      "stdout": {
+        "gcc": "63245986\n",
+        "before": "63245986\n",
+        "after": "63245986\n",
+        "no-warm": "63245986\n",
+        "no-ranges": "63245986\n",
+        "no-bounds": "63245986\n",
+        "no-compare": "63245986\n",
+        "no-multiply": "63245986\n"
+      },
+      "source_sha256": {
+        ".c": "2c34de50bca0ff9f55e193ee037a5c7346e9511b4994688a06a3f0c8f541f0d6",
+        ".ptl": "9eccbce89ab9e944d4393997ddd3d3d065d5a549648251b181dace5fbc07a20e"
+      }
+    },
+    {
+      "task": "loop3m",
+      "best": {
+        "gcc": {
+          "instructions": 840117784,
+          "cycles": 722928389,
+          "wall_ms": 320.72141813114285
+        },
+        "before": {
+          "instructions": 1921386764,
+          "cycles": 1009851333,
+          "wall_ms": 449.02940397150815
+        },
+        "after": {
+          "instructions": 1681385507,
+          "cycles": 983299273,
+          "wall_ms": 436.6621000226587
+        },
+        "no-warm": {
+          "instructions": 1801386308,
+          "cycles": 992082282,
+          "wall_ms": 448.35958909243345
+        },
+        "no-ranges": {
+          "instructions": 1921386391,
+          "cycles": 980863318,
+          "wall_ms": 441.56905193813145
+        },
+        "no-bounds": {
+          "instructions": 1681386118,
+          "cycles": 984556068,
+          "wall_ms": 435.4077910538763
+        },
+        "no-compare": {
+          "instructions": 1801385902,
+          "cycles": 996358573,
+          "wall_ms": 435.755318030715
+        },
+        "no-multiply": {
+          "instructions": 1801386429,
+          "cycles": 999580260,
+          "wall_ms": 454.1530329734087
+        }
+      },
+      "ratios": {
+        "before": 1.3968898557115592,
+        "after": 1.36016137692443,
+        "no-warm": 1.372310587183207,
+        "no-ranges": 1.3567918108137818,
+        "no-bounds": 1.3618998547863086,
+        "no-compare": 1.3782258217556318,
+        "no-multiply": 1.382682261769637
+      },
+      "samples": {
+        "gcc": [
+          {
+            "instructions": 840117927,
+            "cycles": 723414947,
+            "wall_ms": 335.5142390355468
+          },
+          {
+            "instructions": 840117847,
+            "cycles": 724548471,
+            "wall_ms": 326.67297404259443
+          },
+          {
+            "instructions": 840117784,
+            "cycles": 724325314,
+            "wall_ms": 320.72141813114285
+          },
+          {
+            "instructions": 840117894,
+            "cycles": 728512551,
+            "wall_ms": 333.20457488298416
+          },
+          {
+            "instructions": 840117865,
+            "cycles": 723304198,
+            "wall_ms": 335.98732692189515
+          },
+          {
+            "instructions": 840117848,
+            "cycles": 724278854,
+            "wall_ms": 364.1132691409439
+          },
+          {
+            "instructions": 840118033,
+            "cycles": 722928389,
+            "wall_ms": 337.57360302843153
+          }
+        ],
+        "before": [
+          {
+            "instructions": 1921387071,
+            "cycles": 1013749380,
+            "wall_ms": 561.7019238416106
+          },
+          {
+            "instructions": 1921387023,
+            "cycles": 1015401344,
+            "wall_ms": 470.3532860148698
+          },
+          {
+            "instructions": 1921387230,
+            "cycles": 1009851333,
+            "wall_ms": 458.096866030246
+          },
+          {
+            "instructions": 1921386764,
+            "cycles": 1010840945,
+            "wall_ms": 489.4172069616616
+          },
+          {
+            "instructions": 1921387560,
+            "cycles": 1011581936,
+            "wall_ms": 449.02940397150815
+          },
+          {
+            "instructions": 1921387120,
+            "cycles": 1016041286,
+            "wall_ms": 543.5374570079148
+          },
+          {
+            "instructions": 1921386822,
+            "cycles": 1012905395,
+            "wall_ms": 475.90175783261657
+          }
+        ],
+        "after": [
+          {
+            "instructions": 1681386129,
+            "cycles": 984492273,
+            "wall_ms": 445.2787840273231
+          },
+          {
+            "instructions": 1681385671,
+            "cycles": 988715442,
+            "wall_ms": 465.6407490838319
+          },
+          {
+            "instructions": 1681385507,
+            "cycles": 989431412,
+            "wall_ms": 472.97878796234727
+          },
+          {
+            "instructions": 1681386520,
+            "cycles": 984018177,
+            "wall_ms": 436.6621000226587
+          },
+          {
+            "instructions": 1681386316,
+            "cycles": 995156954,
+            "wall_ms": 477.7567598503083
+          },
+          {
+            "instructions": 1681385651,
+            "cycles": 983299273,
+            "wall_ms": 470.07043403573334
+          },
+          {
+            "instructions": 1681386316,
+            "cycles": 989609131,
+            "wall_ms": 464.2618808429688
+          }
+        ],
+        "no-warm": [
+          {
+            "instructions": 1801386683,
+            "cycles": 993251879,
+            "wall_ms": 498.482143972069
+          },
+          {
+            "instructions": 1801386506,
+            "cycles": 997025006,
+            "wall_ms": 486.13635008223355
+          },
+          {
+            "instructions": 1801387525,
+            "cycles": 998798722,
+            "wall_ms": 448.35958909243345
+          },
+          {
+            "instructions": 1801386308,
+            "cycles": 993732217,
+            "wall_ms": 524.5314580388367
+          },
+          {
+            "instructions": 1801387655,
+            "cycles": 994706867,
+            "wall_ms": 487.4175898730755
+          },
+          {
+            "instructions": 1801386443,
+            "cycles": 995371263,
+            "wall_ms": 455.0584489479661
+          },
+          {
+            "instructions": 1801387122,
+            "cycles": 992082282,
+            "wall_ms": 462.74011000059545
+          }
+        ],
+        "no-ranges": [
+          {
+            "instructions": 1921386545,
+            "cycles": 990764020,
+            "wall_ms": 457.0964239537716
+          },
+          {
+            "instructions": 1921387394,
+            "cycles": 983318120,
+            "wall_ms": 452.30259001255035
+          },
+          {
+            "instructions": 1921386693,
+            "cycles": 986070105,
+            "wall_ms": 446.1482639890164
+          },
+          {
+            "instructions": 1921386391,
+            "cycles": 985399774,
+            "wall_ms": 463.20452890358865
+          },
+          {
+            "instructions": 1921386450,
+            "cycles": 983712034,
+            "wall_ms": 450.4364849999547
+          },
+          {
+            "instructions": 1921388147,
+            "cycles": 980863318,
+            "wall_ms": 441.56905193813145
+          },
+          {
+            "instructions": 1921386504,
+            "cycles": 988752434,
+            "wall_ms": 467.20008202828467
+          }
+        ],
+        "no-bounds": [
+          {
+            "instructions": 1681386944,
+            "cycles": 990339172,
+            "wall_ms": 435.4077910538763
+          },
+          {
+            "instructions": 1681386623,
+            "cycles": 984556068,
+            "wall_ms": 438.0360380746424
+          },
+          {
+            "instructions": 1681386118,
+            "cycles": 988466091,
+            "wall_ms": 436.78967491723597
+          },
+          {
+            "instructions": 1681386918,
+            "cycles": 986883238,
+            "wall_ms": 449.64693090878427
+          },
+          {
+            "instructions": 1681387731,
+            "cycles": 988095396,
+            "wall_ms": 499.99700114130974
+          },
+          {
+            "instructions": 1681386234,
+            "cycles": 990839471,
+            "wall_ms": 493.23634011670947
+          },
+          {
+            "instructions": 1681386663,
+            "cycles": 988037449,
+            "wall_ms": 458.19150609895587
+          }
+        ],
+        "no-compare": [
+          {
+            "instructions": 1801386035,
+            "cycles": 1004207276,
+            "wall_ms": 484.9764620885253
+          },
+          {
+            "instructions": 1801385902,
+            "cycles": 999765935,
+            "wall_ms": 492.46896896511316
+          },
+          {
+            "instructions": 1801386106,
+            "cycles": 1000719417,
+            "wall_ms": 469.65899295173585
+          },
+          {
+            "instructions": 1801387695,
+            "cycles": 1000562477,
+            "wall_ms": 464.04544403776526
+          },
+          {
+            "instructions": 1801387345,
+            "cycles": 997859354,
+            "wall_ms": 503.0081230215728
+          },
+          {
+            "instructions": 1801387182,
+            "cycles": 1003202466,
+            "wall_ms": 478.872403036803
+          },
+          {
+            "instructions": 1801387534,
+            "cycles": 996358573,
+            "wall_ms": 435.755318030715
+          }
+        ],
+        "no-multiply": [
+          {
+            "instructions": 1801386429,
+            "cycles": 1001296189,
+            "wall_ms": 501.2993721757084
+          },
+          {
+            "instructions": 1801386839,
+            "cycles": 999580260,
+            "wall_ms": 461.7216831538826
+          },
+          {
+            "instructions": 1801388374,
+            "cycles": 1008709647,
+            "wall_ms": 454.1530329734087
+          },
+          {
+            "instructions": 1801386846,
+            "cycles": 1001039410,
+            "wall_ms": 458.5941592231393
+          },
+          {
+            "instructions": 1801387620,
+            "cycles": 1004398330,
+            "wall_ms": 470.812208019197
+          },
+          {
+            "instructions": 1801387224,
+            "cycles": 1002666821,
+            "wall_ms": 525.028171017766
+          },
+          {
+            "instructions": 1801387616,
+            "cycles": 1001415221,
+            "wall_ms": 457.9688780941069
+          }
+        ]
+      },
+      "stdout": {
+        "gcc": "114030\n",
+        "before": "114030\n",
+        "after": "114030\n",
+        "no-warm": "114030\n",
+        "no-ranges": "114030\n",
+        "no-bounds": "114030\n",
+        "no-compare": "114030\n",
+        "no-multiply": "114030\n"
+      },
+      "source_sha256": {
+        ".c": "d718deca2c64c01c57e7d0b279f49090b578d1d5fe56ae6f5d021e00682d8637",
+        ".ptl": "111de72b1d7df238791efa085b49242f94eeaf9181aad8988ae357c6636c52a7"
+      }
+    },
+    {
+      "task": "nbody",
+      "best": {
+        "gcc": {
+          "instructions": 157320347,
+          "cycles": 101021382,
+          "wall_ms": 45.903692953288555
+        },
+        "before": {
+          "instructions": 723992594,
+          "cycles": 235020709,
+          "wall_ms": 110.31521297991276
+        },
+        "after": {
+          "instructions": 409978674,
+          "cycles": 185740194,
+          "wall_ms": 90.24868695996702
+        },
+        "no-warm": {
+          "instructions": 442387722,
+          "cycles": 198519553,
+          "wall_ms": 92.79370121657848
+        },
+        "no-ranges": {
+          "instructions": 697995917,
+          "cycles": 212930224,
+          "wall_ms": 99.4179998524487
+        },
+        "no-bounds": {
+          "instructions": 691990062,
+          "cycles": 241821103,
+          "wall_ms": 116.74788291566074
+        },
+        "no-compare": {
+          "instructions": 409989121,
+          "cycles": 189321803,
+          "wall_ms": 93.08594302274287
+        },
+        "no-multiply": {
+          "instructions": 409987315,
+          "cycles": 188156277,
+          "wall_ms": 92.48883579857647
+        }
+      },
+      "ratios": {
+        "before": 2.3264451975127405,
+        "after": 1.8386225799207538,
+        "no-warm": 1.965124106102607,
+        "no-ranges": 2.1077738176260548,
+        "no-bounds": 2.393761580097964,
+        "no-compare": 1.8740765494576188,
+        "no-multiply": 1.8625391305773267
+      },
+      "samples": {
+        "gcc": [
+          {
+            "instructions": 157320388,
+            "cycles": 112745045,
+            "wall_ms": 132.2613290976733
+          },
+          {
+            "instructions": 157320386,
+            "cycles": 101021382,
+            "wall_ms": 71.41264900565147
+          },
+          {
+            "instructions": 157320373,
+            "cycles": 113258242,
+            "wall_ms": 50.741955172270536
+          },
+          {
+            "instructions": 157320347,
+            "cycles": 104553492,
+            "wall_ms": 49.65060786344111
+          },
+          {
+            "instructions": 157320359,
+            "cycles": 104966419,
+            "wall_ms": 46.642741886898875
+          },
+          {
+            "instructions": 157320355,
+            "cycles": 103611126,
+            "wall_ms": 55.814863881096244
+          },
+          {
+            "instructions": 157320354,
+            "cycles": 106379465,
+            "wall_ms": 45.903692953288555
+          }
+        ],
+        "before": [
+          {
+            "instructions": 723992594,
+            "cycles": 331591202,
+            "wall_ms": 158.40967209078372
+          },
+          {
+            "instructions": 723998080,
+            "cycles": 235020709,
+            "wall_ms": 110.31521297991276
+          },
+          {
+            "instructions": 723999507,
+            "cycles": 324823644,
+            "wall_ms": 159.4104638788849
+          },
+          {
+            "instructions": 723994974,
+            "cycles": 288181318,
+            "wall_ms": 150.49397409893572
+          },
+          {
+            "instructions": 723996183,
+            "cycles": 313428420,
+            "wall_ms": 159.21755391173065
+          },
+          {
+            "instructions": 724000250,
+            "cycles": 331217514,
+            "wall_ms": 148.67429994046688
+          },
+          {
+            "instructions": 724001829,
+            "cycles": 334839250,
+            "wall_ms": 158.41370006091893
+          }
+        ],
+        "after": [
+          {
+            "instructions": 409988529,
+            "cycles": 242556046,
+            "wall_ms": 301.78800504654646
+          },
+          {
+            "instructions": 409978674,
+            "cycles": 248507354,
+            "wall_ms": 119.12217107601464
+          },
+          {
+            "instructions": 409991621,
+            "cycles": 185740194,
+            "wall_ms": 90.24868695996702
+          },
+          {
+            "instructions": 409982649,
+            "cycles": 198221749,
+            "wall_ms": 104.38354406505823
+          },
+          {
+            "instructions": 409991635,
+            "cycles": 218209210,
+            "wall_ms": 107.48821496963501
+          },
+          {
+            "instructions": 409987928,
+            "cycles": 242993301,
+            "wall_ms": 131.10624090768397
+          },
+          {
+            "instructions": 409996160,
+            "cycles": 217156702,
+            "wall_ms": 100.71902791969478
+          }
+        ],
+        "no-warm": [
+          {
+            "instructions": 442396447,
+            "cycles": 253485093,
+            "wall_ms": 128.9756391197443
+          },
+          {
+            "instructions": 442395124,
+            "cycles": 247410860,
+            "wall_ms": 117.50970594584942
+          },
+          {
+            "instructions": 442387722,
+            "cycles": 210439212,
+            "wall_ms": 92.79370121657848
+          },
+          {
+            "instructions": 442391036,
+            "cycles": 224549671,
+            "wall_ms": 177.69774491898715
+          },
+          {
+            "instructions": 442395381,
+            "cycles": 248986213,
+            "wall_ms": 192.16545205563307
+          },
+          {
+            "instructions": 442391656,
+            "cycles": 255281668,
+            "wall_ms": 122.63581808656454
+          },
+          {
+            "instructions": 442391477,
+            "cycles": 198519553,
+            "wall_ms": 103.40096685104072
+          }
+        ],
+        "no-ranges": [
+          {
+            "instructions": 697996599,
+            "cycles": 212930224,
+            "wall_ms": 99.4179998524487
+          },
+          {
+            "instructions": 697996975,
+            "cycles": 285755227,
+            "wall_ms": 140.35287499427795
+          },
+          {
+            "instructions": 697999474,
+            "cycles": 270039283,
+            "wall_ms": 125.61408686451614
+          },
+          {
+            "instructions": 697995917,
+            "cycles": 313510307,
+            "wall_ms": 193.996257847175
+          },
+          {
+            "instructions": 698000930,
+            "cycles": 260978599,
+            "wall_ms": 122.2600070759654
+          },
+          {
+            "instructions": 697998860,
+            "cycles": 315126139,
+            "wall_ms": 141.29726705141366
+          },
+          {
+            "instructions": 697997609,
+            "cycles": 234361030,
+            "wall_ms": 109.07268710434437
+          }
+        ],
+        "no-bounds": [
+          {
+            "instructions": 691998362,
+            "cycles": 295125805,
+            "wall_ms": 131.77008600905538
+          },
+          {
+            "instructions": 691997410,
+            "cycles": 295645488,
+            "wall_ms": 135.39874204434454
+          },
+          {
+            "instructions": 691993258,
+            "cycles": 266070111,
+            "wall_ms": 132.0238821208477
+          },
+          {
+            "instructions": 691998815,
+            "cycles": 335205827,
+            "wall_ms": 201.0268869344145
+          },
+          {
+            "instructions": 691990062,
+            "cycles": 241880424,
+            "wall_ms": 124.31738711893559
+          },
+          {
+            "instructions": 691997991,
+            "cycles": 308980042,
+            "wall_ms": 141.13369421102107
+          },
+          {
+            "instructions": 691994894,
+            "cycles": 241821103,
+            "wall_ms": 116.74788291566074
+          }
+        ],
+        "no-compare": [
+          {
+            "instructions": 409989121,
+            "cycles": 196870617,
+            "wall_ms": 94.84876599162817
+          },
+          {
+            "instructions": 409993238,
+            "cycles": 196115056,
+            "wall_ms": 93.18044409155846
+          },
+          {
+            "instructions": 409992953,
+            "cycles": 189321803,
+            "wall_ms": 93.08594302274287
+          },
+          {
+            "instructions": 409990709,
+            "cycles": 214621766,
+            "wall_ms": 126.8847759347409
+          },
+          {
+            "instructions": 409994840,
+            "cycles": 234406047,
+            "wall_ms": 112.6572301145643
+          },
+          {
+            "instructions": 409990471,
+            "cycles": 195465733,
+            "wall_ms": 96.1476000957191
+          },
+          {
+            "instructions": 409990242,
+            "cycles": 239122481,
+            "wall_ms": 111.06786713935435
+          }
+        ],
+        "no-multiply": [
+          {
+            "instructions": 409989766,
+            "cycles": 188156277,
+            "wall_ms": 92.48883579857647
+          },
+          {
+            "instructions": 409996396,
+            "cycles": 188174540,
+            "wall_ms": 150.84545989520848
+          },
+          {
+            "instructions": 409994038,
+            "cycles": 211854030,
+            "wall_ms": 107.07735503092408
+          },
+          {
+            "instructions": 409989910,
+            "cycles": 200542846,
+            "wall_ms": 101.79322003386915
+          },
+          {
+            "instructions": 409993975,
+            "cycles": 195905142,
+            "wall_ms": 95.69498198106885
+          },
+          {
+            "instructions": 409987315,
+            "cycles": 212493736,
+            "wall_ms": 99.89550593309104
+          },
+          {
+            "instructions": 409991638,
+            "cycles": 236115275,
+            "wall_ms": 118.67327988147736
+          }
+        ]
+      },
+      "stdout": {
+        "gcc": "444602.005671900\n",
+        "before": "444602.005671900\n",
+        "after": "444602.005671900\n",
+        "no-warm": "444602.005671900\n",
+        "no-ranges": "444602.005671900\n",
+        "no-bounds": "444602.005671900\n",
+        "no-compare": "444602.005671900\n",
+        "no-multiply": "444602.005671900\n"
+      },
+      "source_sha256": {
+        ".c": "3b9a43473a158e95c62aee9b5ec06412e6fd6e0a404477a0a6c8eb5da1ba0513",
+        ".ptl": "045f0d32a17c64dc0d7ca08b3195bd716dbef6fd706c45e33ab3ff6cff679c19"
+      }
+    },
+    {
+      "task": "spectral-norm",
+      "best": {
+        "gcc": {
+          "instructions": 807119290,
+          "cycles": 297851847,
+          "wall_ms": 138.39150895364583
+        },
+        "before": {
+          "instructions": 3584880022,
+          "cycles": 1051752614,
+          "wall_ms": 477.16389293782413
+        },
+        "after": {
+          "instructions": 3469189169,
+          "cycles": 1006002325,
+          "wall_ms": 481.1960149090737
+        },
+        "no-warm": {
+          "instructions": 3584879444,
+          "cycles": 961760137,
+          "wall_ms": 443.2146509643644
+        },
+        "no-ranges": {
+          "instructions": 3469192048,
+          "cycles": 962918348,
+          "wall_ms": 449.7874698136002
+        },
+        "no-bounds": {
+          "instructions": 3469191966,
+          "cycles": 1009332298,
+          "wall_ms": 463.8720918446779
+        },
+        "no-compare": {
+          "instructions": 3469194386,
+          "cycles": 908300692,
+          "wall_ms": 429.4316968880594
+        },
+        "no-multiply": {
+          "instructions": 3469193562,
+          "cycles": 953852864,
+          "wall_ms": 438.13360505737364
+        }
+      },
+      "ratios": {
+        "before": 3.5311267148193983,
+        "after": 3.3775258912529087,
+        "no-warm": 3.228988326535373,
+        "no-ranges": 3.232876873850643,
+        "no-bounds": 3.3887058554986904,
+        "no-compare": 3.049504984268236,
+        "no-multiply": 3.2024406550012094
+      },
+      "samples": {
+        "gcc": [
+          {
+            "instructions": 807119320,
+            "cycles": 330952543,
+            "wall_ms": 167.010135948658
+          },
+          {
+            "instructions": 807119386,
+            "cycles": 297851847,
+            "wall_ms": 213.2895509712398
+          },
+          {
+            "instructions": 807119300,
+            "cycles": 305063808,
+            "wall_ms": 138.39150895364583
+          },
+          {
+            "instructions": 807119324,
+            "cycles": 317036910,
+            "wall_ms": 143.11717101372778
+          },
+          {
+            "instructions": 807119333,
+            "cycles": 308275777,
+            "wall_ms": 154.02107685804367
+          },
+          {
+            "instructions": 807119293,
+            "cycles": 333654167,
+            "wall_ms": 152.61859400197864
+          },
+          {
+            "instructions": 807119290,
+            "cycles": 309050710,
+            "wall_ms": 150.1418969128281
+          }
+        ],
+        "before": [
+          {
+            "instructions": 3584881294,
+            "cycles": 1112904511,
+            "wall_ms": 500.58371806517243
+          },
+          {
+            "instructions": 3584885159,
+            "cycles": 1271668849,
+            "wall_ms": 609.3753939494491
+          },
+          {
+            "instructions": 3584887161,
+            "cycles": 1051752614,
+            "wall_ms": 477.16389293782413
+          },
+          {
+            "instructions": 3584887663,
+            "cycles": 1167910438,
+            "wall_ms": 533.9624548796564
+          },
+          {
+            "instructions": 3584881523,
+            "cycles": 1094229029,
+            "wall_ms": 531.3581330701709
+          },
+          {
+            "instructions": 3584885516,
+            "cycles": 1278089902,
+            "wall_ms": 557.5497399549931
+          },
+          {
+            "instructions": 3584880022,
+            "cycles": 1085708277,
+            "wall_ms": 513.5808030609041
+          }
+        ],
+        "after": [
+          {
+            "instructions": 3469190701,
+            "cycles": 1078803537,
+            "wall_ms": 507.45173497125506
+          },
+          {
+            "instructions": 3469193361,
+            "cycles": 1182417343,
+            "wall_ms": 571.8570819590241
+          },
+          {
+            "instructions": 3469193881,
+            "cycles": 1006002325,
+            "wall_ms": 690.1422559749335
+          },
+          {
+            "instructions": 3469198401,
+            "cycles": 1044814907,
+            "wall_ms": 481.1960149090737
+          },
+          {
+            "instructions": 3469189169,
+            "cycles": 1033743877,
+            "wall_ms": 482.0105389226228
+          },
+          {
+            "instructions": 3469193858,
+            "cycles": 1073398819,
+            "wall_ms": 487.8056750167161
+          },
+          {
+            "instructions": 3469191863,
+            "cycles": 1011227297,
+            "wall_ms": 483.76219091005623
+          }
+        ],
+        "no-warm": [
+          {
+            "instructions": 3584882385,
+            "cycles": 1119423022,
+            "wall_ms": 518.7928990926594
+          },
+          {
+            "instructions": 3584884566,
+            "cycles": 1082905533,
+            "wall_ms": 507.35985883511603
+          },
+          {
+            "instructions": 3584880628,
+            "cycles": 1063162945,
+            "wall_ms": 486.79239908233285
+          },
+          {
+            "instructions": 3584883390,
+            "cycles": 1130015436,
+            "wall_ms": 506.6634910181165
+          },
+          {
+            "instructions": 3584883014,
+            "cycles": 1008498586,
+            "wall_ms": 447.5206099450588
+          },
+          {
+            "instructions": 3584883991,
+            "cycles": 961760137,
+            "wall_ms": 443.2146509643644
+          },
+          {
+            "instructions": 3584879444,
+            "cycles": 1074760353,
+            "wall_ms": 497.6120328065008
+          }
+        ],
+        "no-ranges": [
+          {
+            "instructions": 3469196825,
+            "cycles": 1036080853,
+            "wall_ms": 485.79929303377867
+          },
+          {
+            "instructions": 3469195899,
+            "cycles": 1237704366,
+            "wall_ms": 576.1667061597109
+          },
+          {
+            "instructions": 3469193343,
+            "cycles": 962918348,
+            "wall_ms": 492.16479482129216
+          },
+          {
+            "instructions": 3469199852,
+            "cycles": 1024529016,
+            "wall_ms": 462.4776460696012
+          },
+          {
+            "instructions": 3469194032,
+            "cycles": 1006881499,
+            "wall_ms": 452.5807339232415
+          },
+          {
+            "instructions": 3469192048,
+            "cycles": 1012879457,
+            "wall_ms": 449.7874698136002
+          },
+          {
+            "instructions": 3469204436,
+            "cycles": 1062054224,
+            "wall_ms": 560.6855831574649
+          }
+        ],
+        "no-bounds": [
+          {
+            "instructions": 3469193564,
+            "cycles": 1068286587,
+            "wall_ms": 496.21387920342386
+          },
+          {
+            "instructions": 3469192596,
+            "cycles": 1027966267,
+            "wall_ms": 463.8720918446779
+          },
+          {
+            "instructions": 3469195755,
+            "cycles": 1012588827,
+            "wall_ms": 476.31896985694766
+          },
+          {
+            "instructions": 3469193866,
+            "cycles": 1009332298,
+            "wall_ms": 472.287611104548
+          },
+          {
+            "instructions": 3469191966,
+            "cycles": 1039739596,
+            "wall_ms": 480.0618258304894
+          },
+          {
+            "instructions": 3469199793,
+            "cycles": 1100533379,
+            "wall_ms": 511.75111811608076
+          },
+          {
+            "instructions": 3469202149,
+            "cycles": 1219967891,
+            "wall_ms": 563.4375452063978
+          }
+        ],
+        "no-compare": [
+          {
+            "instructions": 3469195519,
+            "cycles": 1004069786,
+            "wall_ms": 475.19768704660237
+          },
+          {
+            "instructions": 3469205451,
+            "cycles": 908300692,
+            "wall_ms": 429.4316968880594
+          },
+          {
+            "instructions": 3469196548,
+            "cycles": 1070296936,
+            "wall_ms": 523.559691151604
+          },
+          {
+            "instructions": 3469201295,
+            "cycles": 1002126785,
+            "wall_ms": 451.63608086295426
+          },
+          {
+            "instructions": 3469194386,
+            "cycles": 950206590,
+            "wall_ms": 434.56719699315727
+          },
+          {
+            "instructions": 3469195834,
+            "cycles": 1090208276,
+            "wall_ms": 503.6836189683527
+          },
+          {
+            "instructions": 3469195290,
+            "cycles": 1023301867,
+            "wall_ms": 740.684807067737
+          }
+        ],
+        "no-multiply": [
+          {
+            "instructions": 3469196526,
+            "cycles": 1128269633,
+            "wall_ms": 534.4977308996022
+          },
+          {
+            "instructions": 3469193562,
+            "cycles": 968118386,
+            "wall_ms": 438.13360505737364
+          },
+          {
+            "instructions": 3469194751,
+            "cycles": 1131193732,
+            "wall_ms": 517.0575769152492
+          },
+          {
+            "instructions": 3469195985,
+            "cycles": 971330894,
+            "wall_ms": 480.7769791223109
+          },
+          {
+            "instructions": 3469194142,
+            "cycles": 953852864,
+            "wall_ms": 450.33317781053483
+          },
+          {
+            "instructions": 3469197281,
+            "cycles": 1064129840,
+            "wall_ms": 485.9175099991262
+          },
+          {
+            "instructions": 3469196770,
+            "cycles": 960796729,
+            "wall_ms": 443.2034590281546
+          }
+        ]
+      },
+      "stdout": {
+        "gcc": "1.274224150\n",
+        "before": "1.274224150\n",
+        "after": "1.274224150\n",
+        "no-warm": "1.274224150\n",
+        "no-ranges": "1.274224150\n",
+        "no-bounds": "1.274224150\n",
+        "no-compare": "1.274224150\n",
+        "no-multiply": "1.274224150\n"
+      },
+      "source_sha256": {
+        ".c": "fad6e74ebca24d93ec5601350cfa73216fd2cb7130a3a6b313d71050ee3260e4",
+        ".ptl": "2dfa4571431fe607d977ee34a5fcc2b1157d9e8f988540a66853ce157facb9f4"
+      }
+    },
+    {
+      "task": "mandelbrot",
+      "best": {
+        "gcc": {
+          "instructions": 1153490723,
+          "cycles": 925152515,
+          "wall_ms": 409.37610110267997
+        },
+        "before": {
+          "instructions": 2932780993,
+          "cycles": 1051919537,
+          "wall_ms": 476.2481029611081
+        },
+        "after": {
+          "instructions": 2918432647,
+          "cycles": 1052744870,
+          "wall_ms": 485.09047203697264
+        },
+        "no-warm": {
+          "instructions": 2932780930,
+          "cycles": 1047646381,
+          "wall_ms": 487.1238451451063
+        },
+        "no-ranges": {
+          "instructions": 2918433461,
+          "cycles": 1030950642,
+          "wall_ms": 492.35146306455135
+        },
+        "no-bounds": {
+          "instructions": 2918432448,
+          "cycles": 1057123427,
+          "wall_ms": 489.79643592610955
+        },
+        "no-compare": {
+          "instructions": 2918433310,
+          "cycles": 1038025042,
+          "wall_ms": 473.1240749824792
+        },
+        "no-multiply": {
+          "instructions": 2918433082,
+          "cycles": 1039816215,
+          "wall_ms": 465.9201230388135
+        }
+      },
+      "ratios": {
+        "before": 1.1370228367157387,
+        "after": 1.1379149415164267,
+        "no-warm": 1.1324039701713398,
+        "no-ranges": 1.1143574981255928,
+        "no-bounds": 1.1426477363032408,
+        "no-compare": 1.1220042373229673,
+        "no-multiply": 1.1239403213425843
+      },
+      "samples": {
+        "gcc": [
+          {
+            "instructions": 1153491126,
+            "cycles": 929319010,
+            "wall_ms": 508.2286950200796
+          },
+          {
+            "instructions": 1153490822,
+            "cycles": 930064464,
+            "wall_ms": 443.1834309361875
+          },
+          {
+            "instructions": 1153490723,
+            "cycles": 929179022,
+            "wall_ms": 423.5922461375594
+          },
+          {
+            "instructions": 1153490727,
+            "cycles": 925152515,
+            "wall_ms": 409.37610110267997
+          },
+          {
+            "instructions": 1153490932,
+            "cycles": 934752217,
+            "wall_ms": 534.0715150814503
+          },
+          {
+            "instructions": 1153490729,
+            "cycles": 932064285,
+            "wall_ms": 417.54001611843705
+          },
+          {
+            "instructions": 1153490750,
+            "cycles": 929419009,
+            "wall_ms": 425.9942281059921
+          }
+        ],
+        "before": [
+          {
+            "instructions": 2932782638,
+            "cycles": 1092394865,
+            "wall_ms": 531.4128301106393
+          },
+          {
+            "instructions": 2932781795,
+            "cycles": 1079985194,
+            "wall_ms": 548.5921120271087
+          },
+          {
+            "instructions": 2932780995,
+            "cycles": 1072553167,
+            "wall_ms": 500.42745703831315
+          },
+          {
+            "instructions": 2932780993,
+            "cycles": 1087859535,
+            "wall_ms": 538.723535137251
+          },
+          {
+            "instructions": 2932781859,
+            "cycles": 1051988112,
+            "wall_ms": 515.1375408750027
+          },
+          {
+            "instructions": 2932781273,
+            "cycles": 1074344148,
+            "wall_ms": 494.4589070510119
+          },
+          {
+            "instructions": 2932782959,
+            "cycles": 1051919537,
+            "wall_ms": 476.2481029611081
+          }
+        ],
+        "after": [
+          {
+            "instructions": 2918434966,
+            "cycles": 1097039629,
+            "wall_ms": 602.876627119258
+          },
+          {
+            "instructions": 2918432647,
+            "cycles": 1101831416,
+            "wall_ms": 549.0875218529254
+          },
+          {
+            "instructions": 2918434663,
+            "cycles": 1093484232,
+            "wall_ms": 555.6344238575548
+          },
+          {
+            "instructions": 2918433265,
+            "cycles": 1072625417,
+            "wall_ms": 541.6470388881862
+          },
+          {
+            "instructions": 2918433336,
+            "cycles": 1089380072,
+            "wall_ms": 541.4768008049577
+          },
+          {
+            "instructions": 2918433925,
+            "cycles": 1052744870,
+            "wall_ms": 485.09047203697264
+          },
+          {
+            "instructions": 2918433656,
+            "cycles": 1066254273,
+            "wall_ms": 488.56799700297415
+          }
+        ],
+        "no-warm": [
+          {
+            "instructions": 2932782586,
+            "cycles": 1056295055,
+            "wall_ms": 496.12051784060895
+          },
+          {
+            "instructions": 2932781937,
+            "cycles": 1089792050,
+            "wall_ms": 547.3081399686635
+          },
+          {
+            "instructions": 2932781165,
+            "cycles": 1104740812,
+            "wall_ms": 539.8866271134466
+          },
+          {
+            "instructions": 2932780930,
+            "cycles": 1076753258,
+            "wall_ms": 523.4979530796409
+          },
+          {
+            "instructions": 2932782352,
+            "cycles": 1047646381,
+            "wall_ms": 632.2463860269636
+          },
+          {
+            "instructions": 2932781989,
+            "cycles": 1144736502,
+            "wall_ms": 601.3007319997996
+          },
+          {
+            "instructions": 2932781784,
+            "cycles": 1058274635,
+            "wall_ms": 487.1238451451063
+          }
+        ],
+        "no-ranges": [
+          {
+            "instructions": 2918435353,
+            "cycles": 1030950642,
+            "wall_ms": 502.56586191244423
+          },
+          {
+            "instructions": 2918434646,
+            "cycles": 1069606464,
+            "wall_ms": 644.8136649560183
+          },
+          {
+            "instructions": 2918434548,
+            "cycles": 1072177380,
+            "wall_ms": 517.6379920449108
+          },
+          {
+            "instructions": 2918434343,
+            "cycles": 1056459978,
+            "wall_ms": 492.35146306455135
+          },
+          {
+            "instructions": 2918433829,
+            "cycles": 1128008126,
+            "wall_ms": 633.7333500850946
+          },
+          {
+            "instructions": 2918433461,
+            "cycles": 1146122711,
+            "wall_ms": 507.6004178263247
+          },
+          {
+            "instructions": 2918434666,
+            "cycles": 1136992505,
+            "wall_ms": 520.6268299371004
+          }
+        ],
+        "no-bounds": [
+          {
+            "instructions": 2918434462,
+            "cycles": 1077106856,
+            "wall_ms": 542.3310410697013
+          },
+          {
+            "instructions": 2918434915,
+            "cycles": 1126753577,
+            "wall_ms": 536.6234630346298
+          },
+          {
+            "instructions": 2918435495,
+            "cycles": 1077939214,
+            "wall_ms": 521.0553321521729
+          },
+          {
+            "instructions": 2918433999,
+            "cycles": 1057123427,
+            "wall_ms": 493.26081690378487
+          },
+          {
+            "instructions": 2918433736,
+            "cycles": 1117668026,
+            "wall_ms": 553.3846539910883
+          },
+          {
+            "instructions": 2918434349,
+            "cycles": 1128778620,
+            "wall_ms": 526.9307519774884
+          },
+          {
+            "instructions": 2918432448,
+            "cycles": 1065687324,
+            "wall_ms": 489.79643592610955
+          }
+        ],
+        "no-compare": [
+          {
+            "instructions": 2918435298,
+            "cycles": 1098352076,
+            "wall_ms": 519.7290549986064
+          },
+          {
+            "instructions": 2918435967,
+            "cycles": 1103675804,
+            "wall_ms": 506.78181694820523
+          },
+          {
+            "instructions": 2918435481,
+            "cycles": 1061642781,
+            "wall_ms": 488.17728692665696
+          },
+          {
+            "instructions": 2918434991,
+            "cycles": 1070656232,
+            "wall_ms": 488.05427202023566
+          },
+          {
+            "instructions": 2918435725,
+            "cycles": 1094279236,
+            "wall_ms": 541.9388280715793
+          },
+          {
+            "instructions": 2918436310,
+            "cycles": 1053525942,
+            "wall_ms": 489.8144609760493
+          },
+          {
+            "instructions": 2918433310,
+            "cycles": 1038025042,
+            "wall_ms": 473.1240749824792
+          }
+        ],
+        "no-multiply": [
+          {
+            "instructions": 2918433082,
+            "cycles": 1180646564,
+            "wall_ms": 563.5718230623752
+          },
+          {
+            "instructions": 2918434068,
+            "cycles": 1087995967,
+            "wall_ms": 514.1716569196433
+          },
+          {
+            "instructions": 2918435111,
+            "cycles": 1063096372,
+            "wall_ms": 465.9201230388135
+          },
+          {
+            "instructions": 2918434589,
+            "cycles": 1065108443,
+            "wall_ms": 473.64719887264073
+          },
+          {
+            "instructions": 2918436181,
+            "cycles": 1070100611,
+            "wall_ms": 722.959493054077
+          },
+          {
+            "instructions": 2918435710,
+            "cycles": 1059649489,
+            "wall_ms": 523.0979339685291
+          },
+          {
+            "instructions": 2918434004,
+            "cycles": 1039816215,
+            "wall_ms": 491.46584095433354
+          }
+        ]
+      },
+      "stdout": {
+        "gcc": "1017200\n",
+        "before": "1017200\n",
+        "after": "1017200\n",
+        "no-warm": "1017200\n",
+        "no-ranges": "1017200\n",
+        "no-bounds": "1017200\n",
+        "no-compare": "1017200\n",
+        "no-multiply": "1017200\n"
+      },
+      "source_sha256": {
+        ".c": "5806a08232448620306bdeb49326d01fb5cc797ee39a6bbcf2fe0a24b96cc8c6",
+        ".ptl": "b95e9f0b8455f3e1d08ecd66aed5a315f5908b1d07de6295758794e93e7cf683"
+      }
+    },
+    {
+      "task": "points",
+      "best": {
+        "gcc": {
+          "instructions": 400117695,
+          "cycles": 201637257,
+          "wall_ms": 96.92008513957262
+        },
+        "before": {
+          "instructions": 4001979318,
+          "cycles": 972701836,
+          "wall_ms": 505.44142397120595
+        },
+        "after": {
+          "instructions": 2801978018,
+          "cycles": 633499410,
+          "wall_ms": 307.07275099121034
+        },
+        "no-warm": {
+          "instructions": 3001979793,
+          "cycles": 581350554,
+          "wall_ms": 263.525360962376
+        },
+        "no-ranges": {
+          "instructions": 3401979453,
+          "cycles": 882995722,
+          "wall_ms": 406.86481911689043
+        },
+        "no-bounds": {
+          "instructions": 2801978940,
+          "cycles": 632672408,
+          "wall_ms": 302.70976503379643
+        },
+        "no-compare": {
+          "instructions": 3001979376,
+          "cycles": 714928664,
+          "wall_ms": 357.06291208043694
+        },
+        "no-multiply": {
+          "instructions": 3201978864,
+          "cycles": 710551959,
+          "wall_ms": 345.7276381086558
+        }
+      },
+      "ratios": {
+        "before": 4.824018390609232,
+        "after": 3.14177756345892,
+        "no-warm": 2.8831504784852333,
+        "no-ranges": 4.379129805361318,
+        "no-bounds": 3.13767612897055,
+        "no-compare": 3.5456178815207746,
+        "no-multiply": 3.523912046671018
+      },
+      "samples": {
+        "gcc": [
+          {
+            "instructions": 400117695,
+            "cycles": 201889614,
+            "wall_ms": 99.91998295299709
+          },
+          {
+            "instructions": 400117739,
+            "cycles": 201869645,
+            "wall_ms": 153.1846011057496
+          },
+          {
+            "instructions": 400117708,
+            "cycles": 202503166,
+            "wall_ms": 146.21511986479163
+          },
+          {
+            "instructions": 400117763,
+            "cycles": 214819039,
+            "wall_ms": 107.86011884920299
+          },
+          {
+            "instructions": 400117696,
+            "cycles": 208023617,
+            "wall_ms": 96.92008513957262
+          },
+          {
+            "instructions": 400117760,
+            "cycles": 202286730,
+            "wall_ms": 239.05307613313198
+          },
+          {
+            "instructions": 400117723,
+            "cycles": 201637257,
+            "wall_ms": 120.1545421499759
+          }
+        ],
+        "before": [
+          {
+            "instructions": 4001980862,
+            "cycles": 1029872079,
+            "wall_ms": 677.8120719827712
+          },
+          {
+            "instructions": 4001979829,
+            "cycles": 994923575,
+            "wall_ms": 505.44142397120595
+          },
+          {
+            "instructions": 4001979979,
+            "cycles": 972701836,
+            "wall_ms": 659.6476561389863
+          },
+          {
+            "instructions": 4001979318,
+            "cycles": 1178925892,
+            "wall_ms": 558.8812371715903
+          },
+          {
+            "instructions": 4001979834,
+            "cycles": 1187075792,
+            "wall_ms": 543.5220578219742
+          },
+          {
+            "instructions": 4001980252,
+            "cycles": 1105952549,
+            "wall_ms": 536.5657219663262
+          },
+          {
+            "instructions": 4001981440,
+            "cycles": 1027386618,
+            "wall_ms": 547.4464430008084
+          }
+        ],
+        "after": [
+          {
+            "instructions": 2801978872,
+            "cycles": 703108761,
+            "wall_ms": 408.8807899970561
+          },
+          {
+            "instructions": 2801979040,
+            "cycles": 658310421,
+            "wall_ms": 307.07275099121034
+          },
+          {
+            "instructions": 2801979061,
+            "cycles": 633499410,
+            "wall_ms": 361.1692660488188
+          },
+          {
+            "instructions": 2801978018,
+            "cycles": 699086340,
+            "wall_ms": 340.01941909082234
+          },
+          {
+            "instructions": 2801978801,
+            "cycles": 726219578,
+            "wall_ms": 344.78535898961127
+          },
+          {
+            "instructions": 2801978490,
+            "cycles": 798360944,
+            "wall_ms": 361.90239409916103
+          },
+          {
+            "instructions": 2801978491,
+            "cycles": 639374288,
+            "wall_ms": 359.2392490245402
+          }
+        ],
+        "no-warm": [
+          {
+            "instructions": 3001980108,
+            "cycles": 705902110,
+            "wall_ms": 364.2837549559772
+          },
+          {
+            "instructions": 3001980678,
+            "cycles": 617103888,
+            "wall_ms": 294.1756600048393
+          },
+          {
+            "instructions": 3001979793,
+            "cycles": 647215645,
+            "wall_ms": 366.69995496049523
+          },
+          {
+            "instructions": 3001980266,
+            "cycles": 689458453,
+            "wall_ms": 475.657929899171
+          },
+          {
+            "instructions": 3001980518,
+            "cycles": 735599487,
+            "wall_ms": 353.3156360499561
+          },
+          {
+            "instructions": 3001980154,
+            "cycles": 581350554,
+            "wall_ms": 263.525360962376
+          },
+          {
+            "instructions": 3001980777,
+            "cycles": 642938979,
+            "wall_ms": 399.48284602724016
+          }
+        ],
+        "no-ranges": [
+          {
+            "instructions": 3401980431,
+            "cycles": 988655319,
+            "wall_ms": 501.5570460818708
+          },
+          {
+            "instructions": 3401979453,
+            "cycles": 886475883,
+            "wall_ms": 795.3522650059313
+          },
+          {
+            "instructions": 3401979651,
+            "cycles": 910663090,
+            "wall_ms": 472.7779310196638
+          },
+          {
+            "instructions": 3401979661,
+            "cycles": 964887007,
+            "wall_ms": 648.0905869975686
+          },
+          {
+            "instructions": 3401980761,
+            "cycles": 905429556,
+            "wall_ms": 438.407429959625
+          },
+          {
+            "instructions": 3401979753,
+            "cycles": 882995722,
+            "wall_ms": 406.86481911689043
+          },
+          {
+            "instructions": 3401980632,
+            "cycles": 921616359,
+            "wall_ms": 725.3805310465395
+          }
+        ],
+        "no-bounds": [
+          {
+            "instructions": 2801979950,
+            "cycles": 658391190,
+            "wall_ms": 388.2660800591111
+          },
+          {
+            "instructions": 2801980167,
+            "cycles": 773951939,
+            "wall_ms": 438.9460040256381
+          },
+          {
+            "instructions": 2801978940,
+            "cycles": 687750741,
+            "wall_ms": 416.4017599541694
+          },
+          {
+            "instructions": 2801979409,
+            "cycles": 695757844,
+            "wall_ms": 343.1258329655975
+          },
+          {
+            "instructions": 2801979894,
+            "cycles": 632672408,
+            "wall_ms": 302.70976503379643
+          },
+          {
+            "instructions": 2801980104,
+            "cycles": 663165468,
+            "wall_ms": 315.043605864048
+          },
+          {
+            "instructions": 2801980266,
+            "cycles": 765466914,
+            "wall_ms": 520.9675831720233
+          }
+        ],
+        "no-compare": [
+          {
+            "instructions": 3001980399,
+            "cycles": 714928664,
+            "wall_ms": 365.6453799922019
+          },
+          {
+            "instructions": 3001980274,
+            "cycles": 769503850,
+            "wall_ms": 380.23429992608726
+          },
+          {
+            "instructions": 3001980164,
+            "cycles": 797313669,
+            "wall_ms": 443.20097379386425
+          },
+          {
+            "instructions": 3001979381,
+            "cycles": 754193279,
+            "wall_ms": 357.06291208043694
+          },
+          {
+            "instructions": 3001979376,
+            "cycles": 732217400,
+            "wall_ms": 361.80873308330774
+          },
+          {
+            "instructions": 3001979405,
+            "cycles": 770019921,
+            "wall_ms": 379.9211489968002
+          },
+          {
+            "instructions": 3001979792,
+            "cycles": 733931191,
+            "wall_ms": 367.09512304514647
+          }
+        ],
+        "no-multiply": [
+          {
+            "instructions": 3201979861,
+            "cycles": 751141535,
+            "wall_ms": 429.5614471193403
+          },
+          {
+            "instructions": 3201980792,
+            "cycles": 725982943,
+            "wall_ms": 345.7276381086558
+          },
+          {
+            "instructions": 3201978947,
+            "cycles": 841409800,
+            "wall_ms": 525.9086689911783
+          },
+          {
+            "instructions": 3201979936,
+            "cycles": 797257076,
+            "wall_ms": 408.0885900184512
+          },
+          {
+            "instructions": 3201979885,
+            "cycles": 755285104,
+            "wall_ms": 416.751362150535
+          },
+          {
+            "instructions": 3201978864,
+            "cycles": 771504914,
+            "wall_ms": 403.22014200501144
+          },
+          {
+            "instructions": 3201979555,
+            "cycles": 710551959,
+            "wall_ms": 361.38940788805485
+          }
+        ]
+      },
+      "stdout": {
+        "gcc": "59999999700000000\n",
+        "before": "59999999700000000\n",
+        "after": "59999999700000000\n",
+        "no-warm": "59999999700000000\n",
+        "no-ranges": "59999999700000000\n",
+        "no-bounds": "59999999700000000\n",
+        "no-compare": "59999999700000000\n",
+        "no-multiply": "59999999700000000\n"
+      },
+      "source_sha256": {
+        ".c": "34807fa6271644ee8dc0414150517614a1a64759e8af11a6d877527c64d7fd92",
+        ".ptl": "43fa79290177fec6c7528b1ce9a77f05a2b3113439fbe6695afd27a5a1ec533e"
+      }
+    },
+    {
+      "task": "probe-points",
+      "best": {
+        "gcc": {
+          "instructions": 20117408,
+          "cycles": 10316715,
+          "wall_ms": 6.630580872297287
+        },
+        "before": {
+          "instructions": 201978402,
+          "cycles": 45687600,
+          "wall_ms": 23.68347207084298
+        },
+        "after": {
+          "instructions": 141977693,
+          "cycles": 31458750,
+          "wall_ms": 17.675776965916157
+        },
+        "no-warm": {
+          "instructions": 151979070,
+          "cycles": 32797695,
+          "wall_ms": 19.062980078160763
+        },
+        "no-ranges": {
+          "instructions": 171978667,
+          "cycles": 44560381,
+          "wall_ms": 22.88980782032013
+        },
+        "no-bounds": {
+          "instructions": 141978638,
+          "cycles": 33475680,
+          "wall_ms": 18.941807094961405
+        },
+        "no-compare": {
+          "instructions": 151978698,
+          "cycles": 35821145,
+          "wall_ms": 19.360341830179095
+        },
+        "no-multiply": {
+          "instructions": 161978551,
+          "cycles": 34661276,
+          "wall_ms": 18.233577022328973
+        }
+      },
+      "ratios": {
+        "before": 4.428502677451108,
+        "after": 3.04929912283125,
+        "no-warm": 3.1790831674617355,
+        "no-ranges": 4.319241250727582,
+        "no-bounds": 3.2448003070744904,
+        "no-compare": 3.4721464148229355,
+        "no-multiply": 3.359720221019966
+      },
+      "samples": {
+        "gcc": [
+          {
+            "instructions": 20117411,
+            "cycles": 10603601,
+            "wall_ms": 25.46341996639967
+          },
+          {
+            "instructions": 20117409,
+            "cycles": 10431291,
+            "wall_ms": 7.329773856326938
+          },
+          {
+            "instructions": 20117430,
+            "cycles": 10556492,
+            "wall_ms": 8.683532010763884
+          },
+          {
+            "instructions": 20117410,
+            "cycles": 10316715,
+            "wall_ms": 6.630580872297287
+          },
+          {
+            "instructions": 20117408,
+            "cycles": 10546780,
+            "wall_ms": 7.603076985105872
+          },
+          {
+            "instructions": 20117410,
+            "cycles": 10397622,
+            "wall_ms": 7.413001963868737
+          },
+          {
+            "instructions": 20117411,
+            "cycles": 10517717,
+            "wall_ms": 7.81060685403645
+          }
+        ],
+        "before": [
+          {
+            "instructions": 201978763,
+            "cycles": 57029443,
+            "wall_ms": 30.491513898596168
+          },
+          {
+            "instructions": 201978402,
+            "cycles": 63745625,
+            "wall_ms": 32.583218067884445
+          },
+          {
+            "instructions": 201978473,
+            "cycles": 48245370,
+            "wall_ms": 26.25888609327376
+          },
+          {
+            "instructions": 201979075,
+            "cycles": 50553688,
+            "wall_ms": 38.26090111397207
+          },
+          {
+            "instructions": 201979184,
+            "cycles": 52140947,
+            "wall_ms": 32.1370919700712
+          },
+          {
+            "instructions": 201979431,
+            "cycles": 45687600,
+            "wall_ms": 23.68347207084298
+          },
+          {
+            "instructions": 201979984,
+            "cycles": 49823256,
+            "wall_ms": 37.81860088929534
+          }
+        ],
+        "after": [
+          {
+            "instructions": 141978150,
+            "cycles": 38084498,
+            "wall_ms": 20.98833699710667
+          },
+          {
+            "instructions": 141977877,
+            "cycles": 42561321,
+            "wall_ms": 35.079451045021415
+          },
+          {
+            "instructions": 141979561,
+            "cycles": 32437242,
+            "wall_ms": 18.781180027872324
+          },
+          {
+            "instructions": 141977693,
+            "cycles": 31458750,
+            "wall_ms": 17.675776965916157
+          },
+          {
+            "instructions": 141978132,
+            "cycles": 35559575,
+            "wall_ms": 32.13272406719625
+          },
+          {
+            "instructions": 141977876,
+            "cycles": 34884195,
+            "wall_ms": 19.050176022574306
+          },
+          {
+            "instructions": 141978708,
+            "cycles": 35643553,
+            "wall_ms": 19.686538027599454
+          }
+        ],
+        "no-warm": [
+          {
+            "instructions": 151979517,
+            "cycles": 39805326,
+            "wall_ms": 23.658144054934382
+          },
+          {
+            "instructions": 151979558,
+            "cycles": 45148849,
+            "wall_ms": 25.604990078136325
+          },
+          {
+            "instructions": 151979070,
+            "cycles": 32797695,
+            "wall_ms": 29.273624997586012
+          },
+          {
+            "instructions": 151979670,
+            "cycles": 34280972,
+            "wall_ms": 20.1725410297513
+          },
+          {
+            "instructions": 151980054,
+            "cycles": 36838600,
+            "wall_ms": 21.625281078740954
+          },
+          {
+            "instructions": 151979688,
+            "cycles": 36980890,
+            "wall_ms": 29.488637810572982
+          },
+          {
+            "instructions": 151979650,
+            "cycles": 33777448,
+            "wall_ms": 19.062980078160763
+          }
+        ],
+        "no-ranges": [
+          {
+            "instructions": 171978762,
+            "cycles": 46295955,
+            "wall_ms": 25.62500908970833
+          },
+          {
+            "instructions": 171979868,
+            "cycles": 51597763,
+            "wall_ms": 28.320725075900555
+          },
+          {
+            "instructions": 171978807,
+            "cycles": 45289381,
+            "wall_ms": 24.307509884238243
+          },
+          {
+            "instructions": 171980016,
+            "cycles": 46943888,
+            "wall_ms": 36.682249046862125
+          },
+          {
+            "instructions": 171978667,
+            "cycles": 44560381,
+            "wall_ms": 22.88980782032013
+          },
+          {
+            "instructions": 171979000,
+            "cycles": 46930328,
+            "wall_ms": 23.87217408977449
+          },
+          {
+            "instructions": 171978866,
+            "cycles": 45995298,
+            "wall_ms": 24.229811038821936
+          }
+        ],
+        "no-bounds": [
+          {
+            "instructions": 141980586,
+            "cycles": 40955255,
+            "wall_ms": 24.50063987635076
+          },
+          {
+            "instructions": 141979464,
+            "cycles": 34582188,
+            "wall_ms": 32.492705853655934
+          },
+          {
+            "instructions": 141980085,
+            "cycles": 35835254,
+            "wall_ms": 21.564885042607784
+          },
+          {
+            "instructions": 141979196,
+            "cycles": 33475680,
+            "wall_ms": 18.941807094961405
+          },
+          {
+            "instructions": 141979357,
+            "cycles": 35907513,
+            "wall_ms": 20.05998487584293
+          },
+          {
+            "instructions": 141978638,
+            "cycles": 45555388,
+            "wall_ms": 25.121823884546757
+          },
+          {
+            "instructions": 141978849,
+            "cycles": 33664946,
+            "wall_ms": 30.630159890279174
+          }
+        ],
+        "no-compare": [
+          {
+            "instructions": 151979177,
+            "cycles": 41208931,
+            "wall_ms": 28.332466958090663
+          },
+          {
+            "instructions": 151978891,
+            "cycles": 37605283,
+            "wall_ms": 21.192949963733554
+          },
+          {
+            "instructions": 151979260,
+            "cycles": 45619577,
+            "wall_ms": 24.60743603296578
+          },
+          {
+            "instructions": 151978698,
+            "cycles": 36449075,
+            "wall_ms": 20.03713115118444
+          },
+          {
+            "instructions": 151978798,
+            "cycles": 39498093,
+            "wall_ms": 36.660437006503344
+          },
+          {
+            "instructions": 151978806,
+            "cycles": 35821145,
+            "wall_ms": 19.360341830179095
+          },
+          {
+            "instructions": 151979889,
+            "cycles": 38366980,
+            "wall_ms": 21.218318957835436
+          }
+        ],
+        "no-multiply": [
+          {
+            "instructions": 161978901,
+            "cycles": 40640018,
+            "wall_ms": 23.269596975296736
+          },
+          {
+            "instructions": 161978551,
+            "cycles": 35953490,
+            "wall_ms": 20.33762796781957
+          },
+          {
+            "instructions": 161978981,
+            "cycles": 38074652,
+            "wall_ms": 33.02006796002388
+          },
+          {
+            "instructions": 161978829,
+            "cycles": 36066035,
+            "wall_ms": 20.836554933339357
+          },
+          {
+            "instructions": 161980064,
+            "cycles": 35589488,
+            "wall_ms": 20.586966071277857
+          },
+          {
+            "instructions": 161978737,
+            "cycles": 34661276,
+            "wall_ms": 18.233577022328973
+          },
+          {
+            "instructions": 161979525,
+            "cycles": 38265908,
+            "wall_ms": 21.371172973886132
+          }
+        ]
+      },
+      "stdout": {
+        "gcc": "149999985000000\n",
+        "before": "149999985000000\n",
+        "after": "149999985000000\n",
+        "no-warm": "149999985000000\n",
+        "no-ranges": "149999985000000\n",
+        "no-bounds": "149999985000000\n",
+        "no-compare": "149999985000000\n",
+        "no-multiply": "149999985000000\n"
+      },
+      "source_sha256": {
+        ".c": "2eb63d71505aa0d87ccd5134a7cf47644b94f31b9bd6ba6d5215f57767975850",
+        ".ptl": "16bfb4440fd7fd622c8c5887c0cd0fc08a399b4f14cabada8e05b28d647b0e3d"
+      }
+    },
+    {
+      "task": "probe-sum_floats",
+      "best": {
+        "gcc": {
+          "instructions": 80119892,
+          "cycles": 30705812,
+          "wall_ms": 15.839542029425502
+        },
+        "before": {
+          "instructions": 131894611,
+          "cycles": 63660471,
+          "wall_ms": 30.570826027542353
+        },
+        "after": {
+          "instructions": 131893809,
+          "cycles": 63763866,
+          "wall_ms": 30.3131309337914
+        },
+        "no-warm": {
+          "instructions": 131895187,
+          "cycles": 63453978,
+          "wall_ms": 30.58370901271701
+        },
+        "no-ranges": {
+          "instructions": 131894922,
+          "cycles": 63712020,
+          "wall_ms": 32.62437810190022
+        },
+        "no-bounds": {
+          "instructions": 131894750,
+          "cycles": 64191968,
+          "wall_ms": 32.0819360204041
+        },
+        "no-compare": {
+          "instructions": 131894658,
+          "cycles": 63763384,
+          "wall_ms": 31.381851993501186
+        },
+        "no-multiply": {
+          "instructions": 131894779,
+          "cycles": 63655289,
+          "wall_ms": 31.323109986260533
+        }
+      },
+      "ratios": {
+        "before": 2.073238480063644,
+        "after": 2.076605757893652,
+        "no-warm": 2.0665135968395822,
+        "no-ranges": 2.074917282760671,
+        "no-bounds": 2.090547808994597,
+        "no-compare": 2.076590060539679,
+        "no-multiply": 2.0730697172248695
+      },
+      "samples": {
+        "gcc": [
+          {
+            "instructions": 80119892,
+            "cycles": 31078793,
+            "wall_ms": 27.339830994606018
+          },
+          {
+            "instructions": 80119907,
+            "cycles": 30881260,
+            "wall_ms": 16.563331009820104
+          },
+          {
+            "instructions": 80119894,
+            "cycles": 30705812,
+            "wall_ms": 16.300265910103917
+          },
+          {
+            "instructions": 80119892,
+            "cycles": 30752513,
+            "wall_ms": 16.1199108697474
+          },
+          {
+            "instructions": 80119897,
+            "cycles": 31153874,
+            "wall_ms": 16.962176887318492
+          },
+          {
+            "instructions": 80119898,
+            "cycles": 30798652,
+            "wall_ms": 16.258264891803265
+          },
+          {
+            "instructions": 80119912,
+            "cycles": 30711679,
+            "wall_ms": 15.839542029425502
+          }
+        ],
+        "before": [
+          {
+            "instructions": 131895095,
+            "cycles": 65902399,
+            "wall_ms": 32.83022390678525
+          },
+          {
+            "instructions": 131895555,
+            "cycles": 64706674,
+            "wall_ms": 44.11979787983
+          },
+          {
+            "instructions": 131895580,
+            "cycles": 64574193,
+            "wall_ms": 45.23587319999933
+          },
+          {
+            "instructions": 131894764,
+            "cycles": 63760178,
+            "wall_ms": 30.570826027542353
+          },
+          {
+            "instructions": 131894611,
+            "cycles": 65199750,
+            "wall_ms": 52.4282508995384
+          },
+          {
+            "instructions": 131895712,
+            "cycles": 64918731,
+            "wall_ms": 32.31549495831132
+          },
+          {
+            "instructions": 131896072,
+            "cycles": 63660471,
+            "wall_ms": 43.701526010409
+          }
+        ],
+        "after": [
+          {
+            "instructions": 131894898,
+            "cycles": 65673105,
+            "wall_ms": 35.487114917486906
+          },
+          {
+            "instructions": 131893840,
+            "cycles": 64310845,
+            "wall_ms": 32.483068061992526
+          },
+          {
+            "instructions": 131894720,
+            "cycles": 63858144,
+            "wall_ms": 31.443340005353093
+          },
+          {
+            "instructions": 131893809,
+            "cycles": 63953176,
+            "wall_ms": 30.3131309337914
+          },
+          {
+            "instructions": 131894947,
+            "cycles": 65683289,
+            "wall_ms": 32.02160121873021
+          },
+          {
+            "instructions": 131894425,
+            "cycles": 63763866,
+            "wall_ms": 32.53054688684642
+          },
+          {
+            "instructions": 131894303,
+            "cycles": 64093607,
+            "wall_ms": 32.12432796135545
+          }
+        ],
+        "no-warm": [
+          {
+            "instructions": 131895654,
+            "cycles": 65931142,
+            "wall_ms": 42.87834605202079
+          },
+          {
+            "instructions": 131895650,
+            "cycles": 63588502,
+            "wall_ms": 32.390238950029016
+          },
+          {
+            "instructions": 131895629,
+            "cycles": 64217748,
+            "wall_ms": 42.94035490602255
+          },
+          {
+            "instructions": 131895342,
+            "cycles": 64239699,
+            "wall_ms": 32.38916606642306
+          },
+          {
+            "instructions": 131895187,
+            "cycles": 64752349,
+            "wall_ms": 38.743515964597464
+          },
+          {
+            "instructions": 131896425,
+            "cycles": 64004793,
+            "wall_ms": 42.140288976952434
+          },
+          {
+            "instructions": 131895688,
+            "cycles": 63453978,
+            "wall_ms": 30.58370901271701
+          }
+        ],
+        "no-ranges": [
+          {
+            "instructions": 131895385,
+            "cycles": 63929693,
+            "wall_ms": 32.62437810190022
+          },
+          {
+            "instructions": 131894922,
+            "cycles": 64133672,
+            "wall_ms": 42.027062037959695
+          },
+          {
+            "instructions": 131895189,
+            "cycles": 64330978,
+            "wall_ms": 43.440152890980244
+          },
+          {
+            "instructions": 131895541,
+            "cycles": 63712020,
+            "wall_ms": 32.83536317758262
+          },
+          {
+            "instructions": 131895409,
+            "cycles": 64604385,
+            "wall_ms": 54.62846509180963
+          },
+          {
+            "instructions": 131895328,
+            "cycles": 64724414,
+            "wall_ms": 33.847596030682325
+          },
+          {
+            "instructions": 131895773,
+            "cycles": 63764158,
+            "wall_ms": 41.10572300851345
+          }
+        ],
+        "no-bounds": [
+          {
+            "instructions": 131894763,
+            "cycles": 64544071,
+            "wall_ms": 47.619126038625836
+          },
+          {
+            "instructions": 131895829,
+            "cycles": 64611185,
+            "wall_ms": 34.02579901739955
+          },
+          {
+            "instructions": 131896450,
+            "cycles": 64197711,
+            "wall_ms": 43.029966996982694
+          },
+          {
+            "instructions": 131895193,
+            "cycles": 64665252,
+            "wall_ms": 48.838308081030846
+          },
+          {
+            "instructions": 131894948,
+            "cycles": 66069693,
+            "wall_ms": 36.11890715546906
+          },
+          {
+            "instructions": 131895746,
+            "cycles": 64256024,
+            "wall_ms": 37.284966092556715
+          },
+          {
+            "instructions": 131894750,
+            "cycles": 64191968,
+            "wall_ms": 32.0819360204041
+          }
+        ],
+        "no-compare": [
+          {
+            "instructions": 131895440,
+            "cycles": 64966375,
+            "wall_ms": 44.0066521987319
+          },
+          {
+            "instructions": 131894937,
+            "cycles": 63763384,
+            "wall_ms": 31.381851993501186
+          },
+          {
+            "instructions": 131895616,
+            "cycles": 64132317,
+            "wall_ms": 55.32713606953621
+          },
+          {
+            "instructions": 131894658,
+            "cycles": 64240430,
+            "wall_ms": 32.61748515069485
+          },
+          {
+            "instructions": 131895757,
+            "cycles": 63815925,
+            "wall_ms": 52.15809214860201
+          },
+          {
+            "instructions": 131895210,
+            "cycles": 64540050,
+            "wall_ms": 32.50062093138695
+          },
+          {
+            "instructions": 131895322,
+            "cycles": 64342716,
+            "wall_ms": 46.864528907462955
+          }
+        ],
+        "no-multiply": [
+          {
+            "instructions": 131895938,
+            "cycles": 64384652,
+            "wall_ms": 34.087165957316756
+          },
+          {
+            "instructions": 131895067,
+            "cycles": 64311831,
+            "wall_ms": 43.75369590707123
+          },
+          {
+            "instructions": 131896488,
+            "cycles": 63788864,
+            "wall_ms": 31.997374026104808
+          },
+          {
+            "instructions": 131895692,
+            "cycles": 63655289,
+            "wall_ms": 32.11416816338897
+          },
+          {
+            "instructions": 131895880,
+            "cycles": 63844609,
+            "wall_ms": 31.323109986260533
+          },
+          {
+            "instructions": 131894779,
+            "cycles": 64021331,
+            "wall_ms": 32.11055207066238
+          },
+          {
+            "instructions": 131895728,
+            "cycles": 64222295,
+            "wall_ms": 32.27704204618931
+          }
+        ]
+      },
+      "stdout": {
+        "gcc": "6250004375000.0\n",
+        "before": "6250004375000.0\n",
+        "after": "6250004375000.0\n",
+        "no-warm": "6250004375000.0\n",
+        "no-ranges": "6250004375000.0\n",
+        "no-bounds": "6250004375000.0\n",
+        "no-compare": "6250004375000.0\n",
+        "no-multiply": "6250004375000.0\n"
+      },
+      "source_sha256": {
+        ".c": "3a3d0ebafe8812a1ddc512e533476cc7593e69f44d8408ba1b4814f8b8bfd32a",
+        ".ptl": "d9d86c588f794fc3fcd673b37292971ada33f8ef29fc9109c74a0c6de514b33e"
+      }
+    },
+    {
+      "task": "probe-bounds",
+      "best": {
+        "gcc": {
+          "instructions": 40245001,
+          "cycles": 15656657,
+          "wall_ms": 9.333038935437799
+        },
+        "before": {
+          "instructions": 174299823,
+          "cycles": 53305083,
+          "wall_ms": 29.1624809615314
+        },
+        "after": {
+          "instructions": 174298205,
+          "cycles": 64202483,
+          "wall_ms": 35.888524958863854
+        },
+        "no-warm": {
+          "instructions": 174300410,
+          "cycles": 54323149,
+          "wall_ms": 31.949532218277454
+        },
+        "no-ranges": {
+          "instructions": 174299307,
+          "cycles": 72987597,
+          "wall_ms": 40.920977015048265
+        },
+        "no-bounds": {
+          "instructions": 174299226,
+          "cycles": 65218587,
+          "wall_ms": 50.5995899438858
+        },
+        "no-compare": {
+          "instructions": 174299227,
+          "cycles": 63497702,
+          "wall_ms": 42.49559994786978
+        },
+        "no-multiply": {
+          "instructions": 174299524,
+          "cycles": 67456850,
+          "wall_ms": 43.03150996565819
+        }
+      },
+      "ratios": {
+        "before": 3.404627373519136,
+        "after": 4.100650796654739,
+        "no-warm": 3.4696518547988884,
+        "no-ranges": 4.661761255930943,
+        "no-bounds": 4.165549963826888,
+        "no-compare": 4.05563601476356,
+        "no-multiply": 4.308509153646273
+      },
+      "samples": {
+        "gcc": [
+          {
+            "instructions": 40245014,
+            "cycles": 18685031,
+            "wall_ms": 30.65701015293598
+          },
+          {
+            "instructions": 40245001,
+            "cycles": 15842933,
+            "wall_ms": 10.371472919359803
+          },
+          {
+            "instructions": 40245003,
+            "cycles": 16459356,
+            "wall_ms": 9.79629810899496
+          },
+          {
+            "instructions": 40245002,
+            "cycles": 18644390,
+            "wall_ms": 11.757014086470008
+          },
+          {
+            "instructions": 40245026,
+            "cycles": 19937953,
+            "wall_ms": 13.430807972326875
+          },
+          {
+            "instructions": 40245013,
+            "cycles": 15656657,
+            "wall_ms": 9.92274098098278
+          },
+          {
+            "instructions": 40245005,
+            "cycles": 15762481,
+            "wall_ms": 9.333038935437799
+          }
+        ],
+        "before": [
+          {
+            "instructions": 174300117,
+            "cycles": 75296427,
+            "wall_ms": 45.25542911142111
+          },
+          {
+            "instructions": 174300252,
+            "cycles": 56254457,
+            "wall_ms": 42.48422896489501
+          },
+          {
+            "instructions": 174299823,
+            "cycles": 53305083,
+            "wall_ms": 29.1624809615314
+          },
+          {
+            "instructions": 174300021,
+            "cycles": 72240380,
+            "wall_ms": 79.58551193587482
+          },
+          {
+            "instructions": 174300116,
+            "cycles": 74300592,
+            "wall_ms": 49.74947799928486
+          },
+          {
+            "instructions": 174300849,
+            "cycles": 55715439,
+            "wall_ms": 32.22380904480815
+          },
+          {
+            "instructions": 174300187,
+            "cycles": 57205740,
+            "wall_ms": 48.96868811920285
+          }
+        ],
+        "after": [
+          {
+            "instructions": 174298261,
+            "cycles": 76822065,
+            "wall_ms": 42.52228210680187
+          },
+          {
+            "instructions": 174299096,
+            "cycles": 84322938,
+            "wall_ms": 44.144276063889265
+          },
+          {
+            "instructions": 174299717,
+            "cycles": 65389544,
+            "wall_ms": 35.888524958863854
+          },
+          {
+            "instructions": 174299206,
+            "cycles": 79585979,
+            "wall_ms": 63.51653998717666
+          },
+          {
+            "instructions": 174299252,
+            "cycles": 98030720,
+            "wall_ms": 96.1095979437232
+          },
+          {
+            "instructions": 174298742,
+            "cycles": 67901667,
+            "wall_ms": 52.96128406189382
+          },
+          {
+            "instructions": 174298205,
+            "cycles": 64202483,
+            "wall_ms": 39.34329794719815
+          }
+        ],
+        "no-warm": [
+          {
+            "instructions": 174300410,
+            "cycles": 74881540,
+            "wall_ms": 46.73448810353875
+          },
+          {
+            "instructions": 174300687,
+            "cycles": 55164841,
+            "wall_ms": 31.949532218277454
+          },
+          {
+            "instructions": 174301483,
+            "cycles": 54323149,
+            "wall_ms": 42.25109191611409
+          },
+          {
+            "instructions": 174301930,
+            "cycles": 73582312,
+            "wall_ms": 50.23240391165018
+          },
+          {
+            "instructions": 174301411,
+            "cycles": 74657691,
+            "wall_ms": 101.096220780164
+          },
+          {
+            "instructions": 174300612,
+            "cycles": 73338731,
+            "wall_ms": 40.079341968521476
+          },
+          {
+            "instructions": 174300821,
+            "cycles": 55535172,
+            "wall_ms": 62.419414054602385
+          }
+        ],
+        "no-ranges": [
+          {
+            "instructions": 174299621,
+            "cycles": 102178564,
+            "wall_ms": 66.12713192589581
+          },
+          {
+            "instructions": 174300187,
+            "cycles": 91880586,
+            "wall_ms": 58.340701973065734
+          },
+          {
+            "instructions": 174299465,
+            "cycles": 77878770,
+            "wall_ms": 43.56662696227431
+          },
+          {
+            "instructions": 174299854,
+            "cycles": 76727230,
+            "wall_ms": 40.920977015048265
+          },
+          {
+            "instructions": 174299433,
+            "cycles": 96196568,
+            "wall_ms": 54.08086394891143
+          },
+          {
+            "instructions": 174299556,
+            "cycles": 72987597,
+            "wall_ms": 48.92550501972437
+          },
+          {
+            "instructions": 174299307,
+            "cycles": 78783041,
+            "wall_ms": 44.270386919379234
+          }
+        ],
+        "no-bounds": [
+          {
+            "instructions": 174299622,
+            "cycles": 102796354,
+            "wall_ms": 50.5995899438858
+          },
+          {
+            "instructions": 174299923,
+            "cycles": 68549627,
+            "wall_ms": 55.505177937448025
+          },
+          {
+            "instructions": 174300633,
+            "cycles": 109034550,
+            "wall_ms": 63.16446280106902
+          },
+          {
+            "instructions": 174299313,
+            "cycles": 70176694,
+            "wall_ms": 50.87390705011785
+          },
+          {
+            "instructions": 174300064,
+            "cycles": 65218587,
+            "wall_ms": 164.04025279916823
+          },
+          {
+            "instructions": 174299226,
+            "cycles": 86740324,
+            "wall_ms": 89.19795812107623
+          },
+          {
+            "instructions": 174299369,
+            "cycles": 106968417,
+            "wall_ms": 82.76788191869855
+          }
+        ],
+        "no-compare": [
+          {
+            "instructions": 174299227,
+            "cycles": 92184861,
+            "wall_ms": 59.617624152451754
+          },
+          {
+            "instructions": 174300244,
+            "cycles": 111370332,
+            "wall_ms": 53.399426164105535
+          },
+          {
+            "instructions": 174299570,
+            "cycles": 108083401,
+            "wall_ms": 53.06687788106501
+          },
+          {
+            "instructions": 174299458,
+            "cycles": 77238543,
+            "wall_ms": 50.5743611138314
+          },
+          {
+            "instructions": 174299954,
+            "cycles": 108946555,
+            "wall_ms": 55.74290407821536
+          },
+          {
+            "instructions": 174299251,
+            "cycles": 113927798,
+            "wall_ms": 64.71497099846601
+          },
+          {
+            "instructions": 174300086,
+            "cycles": 63497702,
+            "wall_ms": 42.49559994786978
+          }
+        ],
+        "no-multiply": [
+          {
+            "instructions": 174300217,
+            "cycles": 103270311,
+            "wall_ms": 50.13136100023985
+          },
+          {
+            "instructions": 174300719,
+            "cycles": 67456850,
+            "wall_ms": 51.258624996989965
+          },
+          {
+            "instructions": 174300030,
+            "cycles": 111649951,
+            "wall_ms": 65.82602392882109
+          },
+          {
+            "instructions": 174300943,
+            "cycles": 82149177,
+            "wall_ms": 43.03150996565819
+          },
+          {
+            "instructions": 174299524,
+            "cycles": 119028480,
+            "wall_ms": 67.80098588205874
+          },
+          {
+            "instructions": 174299960,
+            "cycles": 78323821,
+            "wall_ms": 63.605552073568106
+          },
+          {
+            "instructions": 174299966,
+            "cycles": 79832142,
+            "wall_ms": 76.33532304316759
+          }
+        ]
+      },
+      "stdout": {
+        "gcc": "10000000\n",
+        "before": "10000000\n",
+        "after": "10000000\n",
+        "no-warm": "10000000\n",
+        "no-ranges": "10000000\n",
+        "no-bounds": "10000000\n",
+        "no-compare": "10000000\n",
+        "no-multiply": "10000000\n"
+      },
+      "source_sha256": {
+        ".c": "b76c62e326ffd813744869d22a9cff3004742e027fc86dd16543b8b2d4ff2302",
+        ".ptl": "79a088d478491ca448595ab338dd5782bfd7bcc8bce1b481b92af8145c311a9d"
+      }
+    },
+    {
+      "task": "probe-inline",
+      "best": {
+        "gcc": {
+          "instructions": 20117408,
+          "cycles": 10372467,
+          "wall_ms": 7.543533109128475
+        },
+        "before": {
+          "instructions": 271704957,
+          "cycles": 54466934,
+          "wall_ms": 28.398765018209815
+        },
+        "after": {
+          "instructions": 291703764,
+          "cycles": 58294125,
+          "wall_ms": 30.649957014247775
+        },
+        "no-warm": {
+          "instructions": 291705455,
+          "cycles": 58744213,
+          "wall_ms": 31.913393875584006
+        },
+        "no-ranges": {
+          "instructions": 291704670,
+          "cycles": 55699040,
+          "wall_ms": 28.483097907155752
+        },
+        "no-bounds": {
+          "instructions": 291704704,
+          "cycles": 54055693,
+          "wall_ms": 29.339069966226816
+        },
+        "no-compare": {
+          "instructions": 291704159,
+          "cycles": 56473080,
+          "wall_ms": 31.623376067727804
+        },
+        "no-multiply": {
+          "instructions": 271705161,
+          "cycles": 52274423,
+          "wall_ms": 29.094109078869224
+        }
+      },
+      "ratios": {
+        "before": 5.251106993157944,
+        "after": 5.62008295615691,
+        "no-warm": 5.66347552612122,
+        "no-ranges": 5.369893198985352,
+        "no-bounds": 5.211459626721396,
+        "no-compare": 5.444517683208826,
+        "no-multiply": 5.039729024927243
+      },
+      "samples": {
+        "gcc": [
+          {
+            "instructions": 20117410,
+            "cycles": 10457272,
+            "wall_ms": 26.936847949400544
+          },
+          {
+            "instructions": 20117417,
+            "cycles": 10478503,
+            "wall_ms": 7.73665402084589
+          },
+          {
+            "instructions": 20117419,
+            "cycles": 10434920,
+            "wall_ms": 9.292811155319214
+          },
+          {
+            "instructions": 20117411,
+            "cycles": 10372467,
+            "wall_ms": 7.704843999817967
+          },
+          {
+            "instructions": 20117426,
+            "cycles": 10520380,
+            "wall_ms": 9.0193971991539
+          },
+          {
+            "instructions": 20117414,
+            "cycles": 10408701,
+            "wall_ms": 8.291209116578102
+          },
+          {
+            "instructions": 20117408,
+            "cycles": 10500688,
+            "wall_ms": 7.543533109128475
+          }
+        ],
+        "before": [
+          {
+            "instructions": 271704994,
+            "cycles": 62285232,
+            "wall_ms": 47.33746591955423
+          },
+          {
+            "instructions": 271706412,
+            "cycles": 61895141,
+            "wall_ms": 59.04752993956208
+          },
+          {
+            "instructions": 271705387,
+            "cycles": 54652105,
+            "wall_ms": 28.398765018209815
+          },
+          {
+            "instructions": 271705721,
+            "cycles": 54466934,
+            "wall_ms": 44.330782955512404
+          },
+          {
+            "instructions": 271705573,
+            "cycles": 57326052,
+            "wall_ms": 77.56641483865678
+          },
+          {
+            "instructions": 271704957,
+            "cycles": 58385333,
+            "wall_ms": 30.807559844106436
+          },
+          {
+            "instructions": 271705141,
+            "cycles": 69004945,
+            "wall_ms": 35.58180597610772
+          }
+        ],
+        "after": [
+          {
+            "instructions": 291703930,
+            "cycles": 58294125,
+            "wall_ms": 30.649957014247775
+          },
+          {
+            "instructions": 291705167,
+            "cycles": 68620250,
+            "wall_ms": 48.40116901323199
+          },
+          {
+            "instructions": 291705570,
+            "cycles": 61740710,
+            "wall_ms": 66.30666786804795
+          },
+          {
+            "instructions": 291704929,
+            "cycles": 58929257,
+            "wall_ms": 31.685265013948083
+          },
+          {
+            "instructions": 291705363,
+            "cycles": 58989040,
+            "wall_ms": 134.53889195807278
+          },
+          {
+            "instructions": 291704231,
+            "cycles": 71413519,
+            "wall_ms": 52.71121393889189
+          },
+          {
+            "instructions": 291703764,
+            "cycles": 59289911,
+            "wall_ms": 48.20327996276319
+          }
+        ],
+        "no-warm": [
+          {
+            "instructions": 291705924,
+            "cycles": 83977856,
+            "wall_ms": 60.21253694780171
+          },
+          {
+            "instructions": 291705455,
+            "cycles": 67533478,
+            "wall_ms": 60.92097796499729
+          },
+          {
+            "instructions": 291706359,
+            "cycles": 82681998,
+            "wall_ms": 47.5918659940362
+          },
+          {
+            "instructions": 291705619,
+            "cycles": 58744213,
+            "wall_ms": 47.24391596391797
+          },
+          {
+            "instructions": 291705499,
+            "cycles": 60504542,
+            "wall_ms": 31.913393875584006
+          },
+          {
+            "instructions": 291706304,
+            "cycles": 75823920,
+            "wall_ms": 43.566546868532896
+          },
+          {
+            "instructions": 291706206,
+            "cycles": 68705035,
+            "wall_ms": 34.362305887043476
+          }
+        ],
+        "no-ranges": [
+          {
+            "instructions": 291704670,
+            "cycles": 59337362,
+            "wall_ms": 52.13887500576675
+          },
+          {
+            "instructions": 291705382,
+            "cycles": 61819181,
+            "wall_ms": 70.75215294025838
+          },
+          {
+            "instructions": 291705841,
+            "cycles": 62247897,
+            "wall_ms": 53.720292169600725
+          },
+          {
+            "instructions": 291705124,
+            "cycles": 55699040,
+            "wall_ms": 28.483097907155752
+          },
+          {
+            "instructions": 291705593,
+            "cycles": 55980100,
+            "wall_ms": 28.90340401791036
+          },
+          {
+            "instructions": 291705291,
+            "cycles": 73752581,
+            "wall_ms": 54.492294089868665
+          },
+          {
+            "instructions": 291704899,
+            "cycles": 59202974,
+            "wall_ms": 52.379244938492775
+          }
+        ],
+        "no-bounds": [
+          {
+            "instructions": 291704704,
+            "cycles": 58246239,
+            "wall_ms": 51.66935408487916
+          },
+          {
+            "instructions": 291705691,
+            "cycles": 58460308,
+            "wall_ms": 35.0206489674747
+          },
+          {
+            "instructions": 291705712,
+            "cycles": 54055693,
+            "wall_ms": 29.339069966226816
+          },
+          {
+            "instructions": 291705191,
+            "cycles": 56686013,
+            "wall_ms": 29.462176142260432
+          },
+          {
+            "instructions": 291705678,
+            "cycles": 67721602,
+            "wall_ms": 57.51379416324198
+          },
+          {
+            "instructions": 291705754,
+            "cycles": 55116127,
+            "wall_ms": 57.70169501192868
+          },
+          {
+            "instructions": 291705028,
+            "cycles": 57209396,
+            "wall_ms": 30.143644893541932
+          }
+        ],
+        "no-compare": [
+          {
+            "instructions": 291705495,
+            "cycles": 66302536,
+            "wall_ms": 206.08683093450963
+          },
+          {
+            "instructions": 291705233,
+            "cycles": 57426445,
+            "wall_ms": 34.3727741856128
+          },
+          {
+            "instructions": 291705231,
+            "cycles": 58827176,
+            "wall_ms": 31.623376067727804
+          },
+          {
+            "instructions": 291704983,
+            "cycles": 65818814,
+            "wall_ms": 52.52626887522638
+          },
+          {
+            "instructions": 291705689,
+            "cycles": 63333252,
+            "wall_ms": 36.713429959490895
+          },
+          {
+            "instructions": 291704159,
+            "cycles": 56473080,
+            "wall_ms": 66.80090678855777
+          },
+          {
+            "instructions": 291705457,
+            "cycles": 73300626,
+            "wall_ms": 37.961915135383606
+          }
+        ],
+        "no-multiply": [
+          {
+            "instructions": 271705213,
+            "cycles": 66648349,
+            "wall_ms": 36.87690291553736
+          },
+          {
+            "instructions": 271705499,
+            "cycles": 53755672,
+            "wall_ms": 54.76488592103124
+          },
+          {
+            "instructions": 271705300,
+            "cycles": 52274423,
+            "wall_ms": 40.435895789414644
+          },
+          {
+            "instructions": 271706054,
+            "cycles": 59820116,
+            "wall_ms": 31.466927146539092
+          },
+          {
+            "instructions": 271705161,
+            "cycles": 62393236,
+            "wall_ms": 56.55919201672077
+          },
+          {
+            "instructions": 271705222,
+            "cycles": 56109489,
+            "wall_ms": 29.094109078869224
+          },
+          {
+            "instructions": 271705192,
+            "cycles": 68434093,
+            "wall_ms": 61.554672894999385
+          }
+        ]
+      },
+      "stdout": {
+        "gcc": "150000055000000\n",
+        "before": "150000055000000\n",
+        "after": "150000055000000\n",
+        "no-warm": "150000055000000\n",
+        "no-ranges": "150000055000000\n",
+        "no-bounds": "150000055000000\n",
+        "no-compare": "150000055000000\n",
+        "no-multiply": "150000055000000\n"
+      },
+      "source_sha256": {
+        ".c": "822d06bda4fc67a5ed0d2876c894f64cae508e99f18836610bd262281ac9eac2",
+        ".ptl": "403b6fff609c2ecaaddf80632fbff7d6c6d1a332fae04172697328e19aa5a986"
+      }
+    }
+  ],
+  "binary_sha256": {
+    "before": "a9763d9bfe835cdd2f9597c3f5c51a4f072e2042b37d487aa9ce9715cb0842c7",
+    "after": "a9763d9bfe835cdd2f9597c3f5c51a4f072e2042b37d487aa9ce9715cb0842c7",
+    "no-warm": "a9763d9bfe835cdd2f9597c3f5c51a4f072e2042b37d487aa9ce9715cb0842c7",
+    "no-ranges": "a9763d9bfe835cdd2f9597c3f5c51a4f072e2042b37d487aa9ce9715cb0842c7",
+    "no-bounds": "a9763d9bfe835cdd2f9597c3f5c51a4f072e2042b37d487aa9ce9715cb0842c7",
+    "no-compare": "a9763d9bfe835cdd2f9597c3f5c51a4f072e2042b37d487aa9ce9715cb0842c7",
+    "no-multiply": "a9763d9bfe835cdd2f9597c3f5c51a4f072e2042b37d487aa9ce9715cb0842c7"
+  }
+}

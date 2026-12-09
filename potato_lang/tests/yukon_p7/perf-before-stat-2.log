@@ -1,0 +1,23 @@
+19198
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 52.340703ms, cache_hits: 1, cache_load_time: 52.340703ms, background_submitted: 0, background_pending: 0, background_time: 0ns }
+19198
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 53.24496ms, cache_hits: 1, cache_load_time: 53.24496ms, background_submitted: 0, background_pending: 0, background_time: 0ns }
+19198
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 36.841583ms, cache_hits: 1, cache_load_time: 36.841583ms, background_submitted: 0, background_pending: 0, background_time: 0ns }
+19198
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 48.711334ms, cache_hits: 1, cache_load_time: 48.711334ms, background_submitted: 0, background_pending: 0, background_time: 0ns }
+19198
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 41.065823ms, cache_hits: 1, cache_load_time: 41.065823ms, background_submitted: 0, background_pending: 0, background_time: 0ns }
+19198
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 34.588065ms, cache_hits: 1, cache_load_time: 34.588065ms, background_submitted: 0, background_pending: 0, background_time: 0ns }
+19198
+JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 70.801824ms, cache_hits: 1, cache_load_time: 70.801824ms, background_submitted: 0, background_pending: 0, background_time: 0ns }
+
+ Performance counter stats for '/root/.cache/ptl-targets/p7b/scratch/potato-before-2 run /root/.cache/ptl-targets/p7b/scratch/compile_big.ptl' (7 runs):
+
+            514.03 msec task-clock                       #    0.977 CPUs utilized               ( +-  2.39% )
+        1175958044      cycles                           #    2.288 GHz                         ( +-  1.95% )
+        1788306459      instructions                     #    1.52  insn per cycle              ( +-  0.04% )
+
+            0.5260 +- 0.0124 seconds time elapsed  ( +-  2.35% )
+

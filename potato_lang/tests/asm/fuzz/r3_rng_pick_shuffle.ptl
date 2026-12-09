@@ -1,0 +1,10 @@
+# Every random draw in list order: pick takes one draw even from a list of one, shuffle takes
+# len-1 draws (none for 0 or 1 items), and random(a, a) takes one. A single extra or missing
+# draw would move every value after it.
+say pick([5]), random(1, 10), random(), pick([1, 2]), random(3, 3)
+say shuffle([]), shuffle([9]), random(0, 100)
+say shuffle([1, 2]), shuffle([1, 2, 3]), shuffle(["a", "b", "c", "d"]), random(0, 1000)
+let deck = range(1, 21)
+say shuffle(deck), pick(deck), pick(shuffle(deck)), random(1, 6)
+say shuffle([[1, 2], [3], "x", nothing, true])
+say pick([[1, 2], [3]]), pick(["é", "ß"])

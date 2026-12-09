@@ -1,0 +1,15 @@
+fn check(tree, i: int) -> int
+    if i >= len(tree)
+        return 0
+    end
+    return tree[i] + check(tree, i * 2 + 1) + check(tree, i * 2 + 2)
+end
+fn work(depth: int, iterations: int) -> int
+    var total = 0
+    for k in range(iterations)
+        let tree = [1] * ((1 << (depth + 1)) - 1)
+        total += check(tree, 0)
+    end
+    return total
+end
+print(work(13, 128))

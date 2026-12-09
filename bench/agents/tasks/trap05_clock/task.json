@@ -1,0 +1,13 @@
+{
+  "id": "trap05_clock",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "numbers: negative `%` and `//`",
+    "python_reflex": "`t % 1440` and `t // 1440` on negative t (C/JS/Rust truncate toward zero)",
+    "yukon": "same",
+    "codes": [],
+    "note": "Yukon `%` and `//` floor like Python"
+  }
+}

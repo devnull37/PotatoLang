@@ -1,0 +1,6 @@
+# yell and whisper change the case of the printed text, including exponent markers.
+say upper("{1.5 / 10000000.0}")
+say lower("{2.5 * 10.0 ^ 20.0}")
+say upper("{-0.0}")
+write 3.25
+say " then " + text(1.0 / 100000.0)

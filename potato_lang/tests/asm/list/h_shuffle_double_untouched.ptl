@@ -1,0 +1,5 @@
+# Shuffling a shuffle. The list you give in is never changed.
+let once = shuffle(range(1, 61))
+say shuffle(once)
+say sort(shuffle(once))
+say once

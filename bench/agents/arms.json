@@ -1,0 +1,90 @@
+{
+  "schema": "ptl.agent-arm/1",
+  "default": "S1",
+  "arms": {
+    "S1": {
+      "description": "Full potato spec, one-shot task prompt.",
+      "include_spec": true
+    },
+    "A0": {
+      "description": "Phase A elicitation (E4): 5-line Yukon description, no spec, first draft only (run with --repairs 0).",
+      "include_spec": false,
+      "brief": [
+        "PotatoLang (ptl) 2.0 \"Yukon\" is a new programming language for AI agents.",
+        "Write Python 3: the same expressions, numbers, strings, f-strings, lists, dicts, sets, tuples, comprehensions, lambda and built-in functions, with Python's meanings.",
+        "Close every block with `end`; functions are `fn name(params)` ... `end`; records are `type Point(x: float, y: float)`.",
+        "Declare every name with `let` (cannot change) or `var` (can change) before its first use.",
+        "No classes, no try/except, no imports; `fail(\"msg\")` stops the program with an error."
+      ]
+    },
+    "S4": {
+      "description": "S1 plus the not-Python table from the Yukon spec.",
+      "include_spec": true,
+      "prompt_note": "Use the language reference exactly. Python spellings Yukon accepts have Python meaning; unsupported Python spellings are errors. In Yukon, / is true division, // is floor division, % follows the divisor, indexing is zero-based, strings are immutable, and let bindings are deeply immutable."
+    },
+    "S5-0.8k": {
+      "description": "Spec length ablation, approximately 0.8k characters.",
+      "include_spec": true,
+      "spec_max_chars": 800
+    },
+    "S5-1.5k": {
+      "description": "Spec length ablation, approximately 1.5k characters.",
+      "include_spec": true,
+      "spec_max_chars": 1500
+    },
+    "S5-2.5k": {
+      "description": "Spec length ablation, approximately 2.5k characters.",
+      "include_spec": true,
+      "spec_max_chars": 2500
+    },
+    "F0": {
+      "description": "No diagnostic hint or machine fix in repair feedback.",
+      "include_spec": true,
+      "feedback_mode": "diagnostic_only"
+    },
+    "F1": {
+      "description": "Diagnostic hint without machine fix in repair feedback.",
+      "include_spec": true,
+      "feedback_mode": "hint"
+    },
+    "F2": {
+      "description": "Diagnostic, hint, machine fix, and potato fix repair feedback.",
+      "include_spec": true,
+      "feedback_mode": "hint_and_fix"
+    },
+    "ED-text": {
+      "description": "Text replacement editing condition.",
+      "include_spec": true,
+      "edit_mode": "str_replace"
+    },
+    "ED-ptl": {
+      "description": "Symbol-level ptl_edit editing condition.",
+      "include_spec": true,
+      "edit_mode": "ptl_edit"
+    },
+    "DG-concise": {
+      "description": "Concise diagnostics condition.",
+      "include_spec": true,
+      "diagnostic_format": "concise"
+    },
+    "DG-detailed": {
+      "description": "Detailed diagnostics condition.",
+      "include_spec": true,
+      "diagnostic_format": "detailed"
+    },
+    "L-checked": {
+      "description": "End-closed blocks with checked indentation.",
+      "include_spec": true,
+      "block_mode": "end_and_checked_indent"
+    },
+    "L-indent": {
+      "description": "Indent-only front-end quantification condition.",
+      "include_spec": true,
+      "block_mode": "indent_only"
+    },
+    "P": {
+      "description": "Python reference condition; run with --lang python.",
+      "include_spec": false
+    }
+  }
+}

@@ -1,0 +1,1 @@
+fn work(n:i64)->i64 {let mut a=0;for i in 0..n {a=(a+i*7)%1000003;}a}fn rd()->i64{let mut s=String::new();std::io::stdin().read_line(&mut s).unwrap();s.trim().parse().unwrap()}fn main(){println!("{}",work(rd()));}

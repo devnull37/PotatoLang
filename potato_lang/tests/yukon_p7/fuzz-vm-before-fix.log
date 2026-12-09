@@ -1,0 +1,10 @@
+DIFF #225 (text): /root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-225.txt
+DIFF #505 (text): /root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-505.txt
+DIFF #645 (text): /root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-645.txt
+DIFF #890 (text): /root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-890.txt
+DIFF #1184 (text): /root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-1184.txt
+DIFF #1476 (vm): /root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-1476.txt
+DIFF #1534 (text): /root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-1534.txt
+DIFF #1632 (text): /root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-1632.txt
+DIFF #1947 (text): /root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-1947.txt
+fuzz-vm: 2000 programs: 650 same, 9 differ, 1341 skipped

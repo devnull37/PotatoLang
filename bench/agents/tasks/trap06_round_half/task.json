@@ -1,0 +1,13 @@
+{
+  "id": "trap06_round_half",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "numbers: `.5` rounding",
+    "python_reflex": "`round(x)` / `round(x, 1)` expecting Python's half-to-even (phase-1 ptl and JS round half up)",
+    "yukon": "same",
+    "codes": [],
+    "note": "Yukon `round` is half to even; `round(x)` returns int"
+  }
+}

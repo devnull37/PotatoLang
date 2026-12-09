@@ -1,0 +1,6 @@
+let name = "Spud"
+let n = 3
+print(f"{name} has {n} sacks, {n * 50} potatoes")
+print(f"{name!r} {n + 0.5} {[n, n]} {name.upper()}")
+print(f"{{literal}} {n}{{}}")
+print(f"{'nested'} {len(name)}")

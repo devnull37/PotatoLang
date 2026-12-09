@@ -1,0 +1,4 @@
+# Spans at the edges of the 32-bit dice: exactly 2^32 values, and one more or one less.
+for i in 1..31
+    say random(0, 4294967295), random(0 - 2147483648, 2147483647), random(0, 4294967296)
+end

@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  generated-and-editor-checks:
+    name: Generated files and editor checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Check generated diagnostics, docs and spec fixtures
+        run: |
+          python3 scripts/codes.py --check
+          python3 scripts/spec.py verify
+          uv run --no-project --with tiktoken==0.14.0 python3 scripts/docs.py verify
+
+      - name: Validate VS Code extension JSON
+        run: |
+          set -euo pipefail
+          find editors/vscode -name '*.json' -print0 | while IFS= read -r -d '' f; do
+            echo "checking $f"
+            python3 -m json.tool "$f" > /dev/null
+          done
+
+      - name: Check grammar regexes compile
+        run: |
+          python3 - <<'PY'
+          import json, re
+          path = "editors/vscode/syntaxes/potatolang.tmLanguage.json"
+          grammar = json.load(open(path, encoding="utf-8"))
+          count = 0
+          def walk(node):
+              global count
+              if isinstance(node, dict):
+                  for key in ("match", "begin", "end"):
+                      if key in node:
+                          re.compile(node[key])
+                          count += 1
+                  for value in node.values():
+                      walk(value)
+              elif isinstance(node, list):
+                  for value in node:
+                      walk(value)
+          walk(grammar)
+          print(f"{count} grammar regexes compiled fine")
+          PY
+
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            mode: test
+          - os: macos-latest
+            mode: check
+          - os: windows-latest
+            mode: check
+    defaults:
+      run:
+        working-directory: potato_lang
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: potato_lang
+
+      # The Linux suite also runs the optional backend parity checks. These use Node, Python,
+      # rustc and the preinstalled GCC/binutils when available.
+      - name: Set up Node.js (parity tests)
+        if: matrix.mode == 'test'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Python (parity tests)
+        if: matrix.mode == 'test'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run release test suite
+        if: matrix.mode == 'test'
+        run: cargo test --release --locked
+        env:
+          POTATO_SKIP_BACKENDS: '0'
+
+      # Keep cross-platform checks quick. Full backend tests and parity runs stay on Linux,
+      # where their native compilers and binutils are available.
+      - name: Check VM-only build
+        if: matrix.mode == 'check'
+        run: cargo check --locked --no-default-features --bin potato
+
+  wasm:
+    name: wasm build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: potato_lang
+
+      - name: Build the VM-only playground wasm
+        working-directory: potato_lang
+        run: cargo rustc --release --locked --lib --no-default-features --target wasm32-unknown-unknown --crate-type cdylib
+
+      - name: Copy wasm and refresh playground examples
+        run: |
+          cp potato_lang/target/wasm32-unknown-unknown/release/potatolang.wasm docs/potato.wasm
+          bash scripts/build-wasm.sh --examples-only
+          test -s docs/potato.wasm
+

@@ -1,0 +1,3 @@
+{"schema":"ptl.test/2","type":"start","files":1,"tests":1}
+{"type":"fail","test":"repr","file":"case20.ptl","ms":0,"failure":{"code":"R209","sev":"error","at":"case20.ptl:2:5-22","sym":"test \"repr\"","msg":"assertion failed","src":"    assert \"x\" == \"y\"","left":"'x'","right":"'y'","fixes":[],"output":""}}
+{"type":"summary","ok":false,"passed":0,"failed":1,"skipped":0,"ms":0,"rerun":"potato test 'case20.ptl' --only 'case20.ptl' 'repr' --seed 0 --json"}

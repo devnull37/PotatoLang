@@ -1,0 +1,5 @@
+# The smallest and largest whole numbers an int can hold.
+let lo = int(ask("Enter input: \n"))
+let hi = int(ask("Enter input: \n"))
+say lo, hi
+say lo, hi

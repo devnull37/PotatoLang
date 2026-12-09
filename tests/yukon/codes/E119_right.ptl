@@ -1,0 +1,4 @@
+test "adds up"
+    assert 1 + 1 == 2
+end
+print("ok")

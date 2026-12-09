@@ -1,0 +1,7 @@
+var stock = {"apple": 3}
+stock["pear"] = 0
+stock["apple"] += 2
+for k, v in stock.items()
+    print(k, v)
+end
+print(stock.get("kiwi", 0), "pear" in stock, {1, 2} | {3}, (1, "a"))

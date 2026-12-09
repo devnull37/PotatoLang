@@ -1,0 +1,59 @@
+DIFF #0 (mixed): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-0.txt
+DIFF #1 (text): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-1.txt
+DIFF #5 (errors): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-5.txt
+DIFF #9 (lists): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-9.txt
+DIFF #10 (control): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-10.txt
+DIFF #11 (numbers): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-11.txt
+DIFF #12 (errors): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-12.txt
+DIFF #14 (mixed): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-14.txt
+DIFF #18 (numbers): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-18.txt
+DIFF #25 (numbers): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-25.txt
+DIFF #26 (errors): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-26.txt
+DIFF #32 (numbers): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-32.txt
+DIFF #33 (errors): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-33.txt
+DIFF #35 (mixed): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-35.txt
+DIFF #39 (numbers): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-39.txt
+DIFF #40 (errors): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-40.txt
+DIFF #42 (mixed): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-42.txt
+DIFF #46 (numbers): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-46.txt
+DIFF #49 (mixed): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-49.txt
+DIFF #51 (lists): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-51.txt
+DIFF #53 (numbers): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-53.txt
+DIFF #59 (control): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-59.txt
+DIFF #60 (numbers): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-60.txt
+DIFF #61 (errors): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-61.txt
+DIFF #72 (lists): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-72.txt
+DIFF #75 (errors): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-75.txt
+DIFF #77 (mixed): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-77.txt
+DIFF #80 (control): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-80.txt
+DIFF #82 (errors): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-82.txt
+DIFF #84 (mixed): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-84.txt
+DIFF #85 (text): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-85.txt
+DIFF #96 (errors): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-96.txt
+DIFF #102 (numbers): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-102.txt
+DIFF #116 (numbers): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-116.txt
+DIFF #117 (errors): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-117.txt
+DIFF #123 (numbers): /root/.cache/ptl-targets/p7/scratch/fuzz-vm/prog-123.txt
+Traceback (most recent call last):
+  File "/root/PotatoLang/scripts/fuzz-vm.py", line 292, in <module>
+    main()
+    ~~~~^^
+  File "/root/PotatoLang/scripts/fuzz-vm.py", line 283, in main
+    for kind, i, focus, detail in ex.map(one, jobs, chunksize=4):
+                                  ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/concurrent/futures/process.py", line 617, in _chain_from_iterable_of_lists
+    for element in iterable:
+                   ^^^^^^^^
+  File "/usr/lib/python3.13/concurrent/futures/_base.py", line 619, in result_iterator
+    yield _result_or_cancel(fs.pop())
+          ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/usr/lib/python3.13/concurrent/futures/_base.py", line 317, in _result_or_cancel
+    return fut.result(timeout)
+           ~~~~~~~~~~^^^^^^^^^
+  File "/usr/lib/python3.13/concurrent/futures/_base.py", line 451, in result
+    self._condition.wait(timeout)
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^
+  File "/usr/lib/python3.13/threading.py", line 359, in wait
+    waiter.acquire()
+    ~~~~~~~~~~~~~~^^
+KeyboardInterrupt

@@ -1,0 +1,3 @@
+['fig', 'date', 'Apple', 'banana', 'cherry']
+['fig', 'date', 'cherry', 'banana', 'Apple']
+['Apple', 'banana', 'cherry', 'date', 'fig'] ['fig', 'date', 'Apple', 'banana', 'cherry']

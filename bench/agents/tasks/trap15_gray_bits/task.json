@@ -1,0 +1,13 @@
+{
+  "id": "trap15_gray_bits",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "operators: `^` is XOR, shifts, `x & -x`",
+    "python_reflex": "`x ^ (x >> 1)`, `bin(x).count('1')` (phase-1 ptl used `^` for power)",
+    "yukon": "same",
+    "codes": [],
+    "note": "Yukon `^` is XOR on int; `-x` of a value < 2^63 does not overflow"
+  }
+}

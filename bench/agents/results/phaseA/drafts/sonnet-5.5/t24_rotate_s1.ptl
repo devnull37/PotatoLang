@@ -1,0 +1,12 @@
+let data = input().split()
+let n = int(data[0])
+let k = int(data[1])
+let line = input() if n > 0 else ""
+let arr = [int(x) for x in line.split()]
+if n == 0
+    print("")
+else
+    let s = k % n
+    let res = arr[n - s:] + arr[:n - s]
+    print(" ".join([str(x) for x in res]))
+end

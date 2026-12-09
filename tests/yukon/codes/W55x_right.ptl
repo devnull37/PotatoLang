@@ -1,0 +1,4 @@
+let logits = randn(4, 3)
+let labels = tensor([0, 1, 2, 1])
+let loss = cross_entropy(logits, labels)
+print(loss > 0.0, log_softmax(logits, axis=1).shape)

@@ -1,0 +1,9 @@
+focus text
+--- tree exit 1
+
+/root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-1534.ptl:5:24-56 R202 repeated str is too long
+
+--- vm exit 1
+
+/root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-1534.ptl:5:24-33 R215 None used in an operation; hint: check `is None` before using the value
+

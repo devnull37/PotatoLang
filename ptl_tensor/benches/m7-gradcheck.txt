@@ -1,0 +1,16 @@
+    Finished `release` profile [optimized] target(s) in 0.09s
+     Running tests/m7_model.rs (ptl_tensor/target/release/deps/m7_model-455c3dc7055fff30)
+
+running 8 tests
+test arguments_nonfinite_and_snapshots ... ok
+test attention_masks_stability_and_repeated_use ... ok
+test convolution_matches_scalar_reference_strides_padding_views_and_empty ... ok
+test dropout_identity_mask_and_rng_consumption ... ok
+test finite_differences_all_m7_vjps ... M7 f64 finite differences: elements=1138, rtol=1e-6 atol=1e-9, max_abs_error=5.914e-10, max_relative_error=9.138e-8
+ok
+test nonfinite_in_other_rows_cannot_hide_new_model_faults ... ok
+test pool_ties_overlaps_and_embedding_accumulate ... ok
+test saved_model_values_are_immutable_under_cow_writes ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+

@@ -1,0 +1,4 @@
+for n in range(-2, 3)
+    let sign = "neg" if n < 0 else ("zero" if n == 0 else "pos")
+    print(n, sign, n if n >= 0 else -n)
+end

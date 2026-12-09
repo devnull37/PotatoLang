@@ -1,0 +1,14 @@
+var stack = []
+for ch in "([{}])"
+    if ch in "([{"
+        stack.append(ch)
+    else
+        let top = stack.pop()
+        print(top, ch)
+    end
+end
+print(len(stack))
+var queue = [1, 2, 3]
+queue.append(4)
+let first = queue.pop(0)
+print(first, queue)

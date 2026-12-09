@@ -1,0 +1,5 @@
+Get:1 http://debian.anexia.at/debian trixie/main amd64 libbabeltrace1 amd64 1.5.11-4+b2 [176 kB]
+Get:2 http://debian.anexia.at/debian trixie/main amd64 libopencsd1 amd64 1.5.5-1 [197 kB]
+Get:3 http://debian.anexia.at/debian trixie/main amd64 libtraceevent1 amd64 1:1.8.4-2 [57.3 kB]
+Fetched 430 kB in 0s (3710 kB/s)
+W: Download is performed unsandboxed as root as file '/root/.cache/ptl-targets/p7b/scratch/libbabeltrace1_1.5.11-4+b2_amd64.deb' couldn't be accessed by user '_apt'. - pkgAcquire::Run (13: Permission denied)

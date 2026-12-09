@@ -1,0 +1,2 @@
+# Exactly 30 characters: all of them are shown.
+say sum(["123456789012345678901234567890"])

@@ -1,0 +1,2 @@
+# Hardening error case: a product just past MIN. One problem, and it must print the same message and hint.
+say -4611686018427387905 * 2

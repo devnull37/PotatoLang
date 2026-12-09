@@ -1,0 +1,4 @@
+print(repr("plain"), repr("it's"), repr('say "hi"'), repr("both ' and \""))
+print(repr("tab\there"), repr("new\nline"), repr("back\\slash"))
+print(["a", "b'c", 'd"e'])
+print(str("x"), repr(5), repr(2.5), repr(None), repr(True))

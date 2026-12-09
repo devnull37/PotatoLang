@@ -1,0 +1,5 @@
+type Item(name: str, price: float)
+type Order(id: int, items: list[Item])
+let o = Order(7, [Item("chips", 2.5), Item("mash", 3.0)])
+print(o)
+print(sum(it.price for it in o.items), o.items[1].name)

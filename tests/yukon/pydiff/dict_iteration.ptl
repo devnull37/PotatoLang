@@ -1,0 +1,8 @@
+let prices = {"russet": 1.25, "gold": 2.5, "blue": 3.0}
+for k in prices
+    print(k, prices[k])
+end
+for k, v in prices.items()
+    print(f"{k:>8}: {v:5.2f}")
+end
+print(sum(prices.values()), max(prices, key=lambda k: prices[k]))

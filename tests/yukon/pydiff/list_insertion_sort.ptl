@@ -1,0 +1,15 @@
+fn insertion_sort(xs: list[int]) -> list[int]
+    var a = list(xs)
+    for i in range(1, len(a))
+        let key = a[i]
+        var j = i - 1
+        while j >= 0 and a[j] > key
+            a[j + 1] = a[j]
+            j -= 1
+        end
+        a[j + 1] = key
+    end
+    return a
+end
+let raw = [5, 2, 9, 1, 5, 6]
+print(insertion_sort(raw), raw)

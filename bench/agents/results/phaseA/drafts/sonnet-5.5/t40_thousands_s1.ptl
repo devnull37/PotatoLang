@@ -1,0 +1,40 @@
+let n = int(input())
+for _ in range(n):
+    let line = input().strip()
+    var neg = false
+    var t = line
+    if t.startswith("-"):
+        neg = true
+        t = t[1:]
+    end
+    var ipart = t
+    var frac = ""
+    if "." in t:
+        let pr = t.split(".")
+        ipart = pr[0]
+        frac = pr[1]
+    end
+    frac = frac + "000"
+    var v = int(ipart + frac[:2])
+    if frac[2] >= "5":
+        v = v + 1
+    end
+    var s = str(v)
+    while len(s) < 3:
+        s = "0" + s
+    end
+    let ip = s[:-2]
+    let fp = s[-2:]
+    var parts = []
+    var i = len(ip)
+    while i > 0:
+        parts.append(ip[max(0, i - 3):i])
+        i = i - 3
+    end
+    let body = ",".join(parts[::-1]) + "." + fp
+    if neg and v != 0:
+        print("-" + body)
+    else:
+        print(body)
+    end
+end

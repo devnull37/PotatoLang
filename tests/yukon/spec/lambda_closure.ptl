@@ -1,0 +1,4 @@
+let k = 3
+let times_k = lambda x: x * k
+let add = lambda a, b: a + b
+print(times_k(5), add(2, 3), sorted([3, 1, 2], key=lambda v: -v))

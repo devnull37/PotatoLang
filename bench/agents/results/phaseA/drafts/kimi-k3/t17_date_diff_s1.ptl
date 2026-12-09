@@ -1,0 +1,36 @@
+let month_days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+fn is_leap(y)
+    return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+end
+
+fn ordinal(y, m, d)
+    var total = (y - 1) * 365 + (y - 1) // 4 - (y - 1) // 100 + (y - 1) // 400
+    var i = 1
+    while i < m
+        total += month_days[i - 1]
+        i += 1
+    end
+    if m > 2 and is_leap(y)
+        total += 1
+    end
+    return total + d
+end
+
+fn parse(s)
+    let p = s.split("-")
+    return ordinal(int(p[0]), int(p[1]), int(p[2]))
+end
+
+let ref = ordinal(2000, 1, 1)
+let n = int(input())
+var k = 0
+while k < n
+    let parts = input().split(" ")
+    let o1 = parse(parts[0])
+    let o2 = parse(parts[1])
+    let w = (5 + (o2 - ref) % 7) % 7
+    print(f"{o2 - o1} {names[w]}")
+    k += 1
+end

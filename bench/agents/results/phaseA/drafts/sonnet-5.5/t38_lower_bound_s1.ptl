@@ -1,0 +1,54 @@
+let tokens = []
+fn fill(n)
+    while len(tokens) < n
+        let line = input()
+        for t in line.split()
+            tokens.append(t)
+        end
+    end
+end
+
+fn lower(a, x)
+    var lo = 0
+    var hi = len(a)
+    while lo < hi
+        let m = (lo + hi) // 2
+        if a[m] < x
+            lo = m + 1
+        else
+            hi = m
+        end
+    end
+    return lo
+end
+
+fn upper(a, x)
+    var lo = 0
+    var hi = len(a)
+    while lo < hi
+        let m = (lo + hi) // 2
+        if a[m] <= x
+            lo = m + 1
+        else
+            hi = m
+        end
+    end
+    return lo
+end
+
+fill(1)
+let n = int(tokens[0])
+fill(n + 2)
+let q = int(tokens[n + 1])
+fill(n + 2 + q)
+let arr = [int(tokens[1 + i]) for i in range(n)]
+let out = []
+for j in range(q)
+    let x = int(tokens[n + 2 + j])
+    let a = lower(arr, x)
+    let b = upper(arr, x)
+    out.append(f"{a} {b} {b - a}")
+end
+if len(out) > 0
+    print("\n".join(out))
+end

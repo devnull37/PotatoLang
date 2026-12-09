@@ -1,0 +1,5 @@
+let x = tensor([[1.5, 0.5, 1.5], [1.0, 2.0, 2.5]], dtype=f32)
+let result = x.log()
+print(result.shape)
+print(result.dtype)
+print(result.tolist())

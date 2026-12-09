@@ -1,0 +1,9 @@
+one warmed SGD step: P801 events=7 copied_bytes=664
+CopyEvent { code: "P801", operation: "to_f64_vec", reason: "owned host copy", bytes: 256 }
+CopyEvent { code: "P801", operation: "to_f64_vec", reason: "owned host copy", bytes: 128 }
+CopyEvent { code: "P801", operation: "to_vec", reason: "owned host copy", bytes: 4 }
+CopyEvent { code: "P801", operation: "to_f64_vec", reason: "owned host copy", bytes: 128 }
+CopyEvent { code: "P801", operation: "buffer import", reason: "copy from host slice", bytes: 128 }
+CopyEvent { code: "P801", operation: "to_vec", reason: "owned host copy", bytes: 4 }
+CopyEvent { code: "P801", operation: "to_vec", reason: "owned host copy", bytes: 16 }
+native_stats=Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 2, osr_transfers: 0, fallback: ["step: indirect function call requires VM dispatch"], compile_time: 1.965834ms, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }

@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;color:var(--foreground);font-family:var(--font-sans),sans-serif}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:9px 4px;text-align:right;border-bottom:1px solid var(--border,#ddd)}
+th:first-child,td:first-child{text-align:left}p{font-size:13px;color:var(--muted-foreground)}
+strong{color:var(--foreground)}button{font:inherit;font-size:12px;padding:5px 10px;border:1px solid var(--border);border-radius:var(--radius,4px);background:transparent;color:var(--foreground);cursor:pointer}
+button[aria-pressed=true]{background:var(--accent-surface);color:var(--accent-surface-foreground)}
+@media(max-width:440px){th,td{font-size:11px;padding:8px 2px}}
+</style></head><body><p><strong>P8b · median whole-process milliseconds</strong></p>
+<button id="long" aria-pressed="true" onclick="show('long')">Long workloads</button>
+<button id="short" aria-pressed="false" onclick="show('short')">Original sizes</button>
+<p id="method"></p><table><thead><tr><th>Task</th><th>ptl</th><th>C</th><th>Rust</th><th>ptl/C</th><th>ptl/Rust</th></tr></thead><tbody id="rows"></tbody></table>
+<p>Empty startup: ptl 1.713 ms · C 0.998 ms · eager ptl 3.084 ms.<br>
+678/678 corpus parity · 14 native tests pass · shared VPS.</p>
+<script>const cohorts={"long": {"rows": [{"task": "fib", "ptl": 34.240189, "c": 1041.26537, "rust": 1586.276431}, {"task": "loop3m", "ptl": 1424.158262, "c": 1046.928617, "rust": 969.663764}, {"task": "nbody", "ptl": 2128.615418, "c": 873.091567, "rust": 381.947383}, {"task": "spectral-norm", "ptl": 3481.800964, "c": 730.831962, "rust": 1232.914836}, {"task": "mandelbrot", "ptl": 926.5334, "c": 601.448486, "rust": 791.424378}, {"task": "binary-trees", "ptl": 3867.047379, "c": 852.722271, "rust": 2350.272797}, {"task": "list-sort", "ptl": 396.80744, "c": 954.945368, "rust": 321.223432}, {"task": "points", "ptl": 5.100533, "c": 607.178272, "rust": 2.991073}], "gates": 1, "geomean": 0.5792244155693098}, "short": {"rows": [{"task": "fib", "ptl": 5.420337, "c": 35.323416, "rust": 68.950948}, {"task": "loop3m", "ptl": 23.040285, "c": 17.995108, "rust": 17.074842}, {"task": "nbody", "ptl": 10.375499, "c": 5.109289, "rust": 4.377033}, {"task": "spectral-norm", "ptl": 33.360809, "c": 13.2666, "rust": 12.701937}, {"task": "mandelbrot", "ptl": 29.603987, "c": 23.714418, "rust": 23.010447}, {"task": "binary-trees", "ptl": 15.157432, "c": 4.995491, "rust": 13.091514}, {"task": "list-sort", "ptl": 11.74575, "c": 14.55772, "rust": 9.766741}, {"task": "points", "ptl": 3.694162, "c": 6.465272, "rust": 4.300737}], "gates": 2, "geomean": 1.0726067340867054}};
+function show(name){const c=cohorts[name];document.getElementById('rows').innerHTML=c.rows.map(r=>
+'<tr><td>'+r.task+'</td><td>'+r.ptl.toFixed(2)+'</td><td>'+r.c.toFixed(2)+'</td><td>'+r.rust.toFixed(2)+'</td><td>'+(r.ptl/r.c).toFixed(3)+'x</td><td>'+(r.ptl/r.rust).toFixed(3)+'x</td></tr>').join('');
+document.getElementById('method').textContent='7 rotated samples; '+(name==='long'?'every C sample ≥300 ms. ':'original workload sizes. ')+'Goal remains open: '+c.gates+'/8 meet both C and Rust. Geomean '+c.geomean.toFixed(3)+'x C.';
+for(const k of ['long','short'])document.getElementById(k).setAttribute('aria-pressed',k===name?'true':'false');}
+show('long');</script></body></html>

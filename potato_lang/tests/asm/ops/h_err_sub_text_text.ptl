@@ -1,0 +1,2 @@
+# Hardening error case: text minus text: the hint and 'take away'. One problem, and it must print the same message and hint.
+say "abc" - "b"

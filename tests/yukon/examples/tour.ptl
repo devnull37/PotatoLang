@@ -1,0 +1,36 @@
+# The 60-second tour of PotatoLang: variables, lists, loops, functions and spuds
+print(f"Welcome to the potato patch! {spud()}")
+
+# Variables and f-strings
+let farmer = "Faris"
+let sacks = 3
+print(f"{farmer} has {sacks} sacks, that is {sacks * 50} potatoes.")
+
+# Lists, and the methods that change them
+var basket = ["Russet", "Yukon Gold"]
+basket.append("Maris Piper")
+print("In the basket:", ", ".join(basket))
+
+# Loops that read like English
+for spud_name in basket
+    print(f"  - {spud_name.upper()} ({len(spud_name)} letters)")
+end
+
+# Functions give back values (and may call themselves)
+fn harvest(rows)
+    if rows <= 0
+        return 0
+    else
+        return 10 + harvest(rows - 1)
+    end
+end
+
+for row in range(1, 4)
+    print(f"Row {row}: {harvest(row)} potatoes")
+end
+
+for _ in range(2)
+    print("mash! ", end="")
+end
+print("")
+print("the end. now go plant something.".upper())

@@ -1,0 +1,6 @@
+let xs = [0, 1, 2, 3, 4, 5]
+let s = "potato"
+print(xs[1:4], xs[::2], xs[::-1], xs[-2:], s[:3], s[::-1], s[1:5:2])
+var ys = [0, 1, 2]
+ys[0:2] = [9]
+print(ys)

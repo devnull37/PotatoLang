@@ -1,0 +1,5 @@
+let e = "a" * 0
+say e == "", "" == e, e != ""
+let l1 = ["a" * 0]
+let l2 = [""]
+say l1 == l2

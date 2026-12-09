@@ -1,0 +1,2 @@
+# The two ends of the i64 range: the gap is about 2^64, which must not wrap around to a small number.
+say range(-9223372036854775807 - 1, 9223372036854775807 + 1)

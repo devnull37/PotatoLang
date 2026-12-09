@@ -1,0 +1,3 @@
+let a = zeros(4, 1)
+let b = zeros(4)
+print((a - b).shape)

@@ -1,0 +1,171 @@
+P7 — On-disk code cache and background compilation (Yukon)
+
+Implementation
+- CLI enables a relocatable, per-user native-code cache. Default path:
+  $XDG_CACHE_HOME/potato/yukon/code-v1, otherwise $HOME/.cache/potato/yukon/code-v1.
+  PTL_CODE_CACHE_DIR may select another absolute path below the user's cache.
+  PTL_JIT_CACHE=0 disables it. Standalone Jit defaults to no disk cache.
+- Keys cover structural IR (including float bits, source lines and string contents),
+  compiler/ABI source fingerprint, CLI and standalone dependency lockfiles,
+  target/CPU flags, optimization tier, OSR/depth options and callback signatures.
+  Runtime, host, handle, guard, element-info and static-string addresses are rebound
+  in each process; machine-code artifacts contain relocations rather than addresses.
+- Writes publish a complete artifact with an atomic rename. Size limits, checksum,
+  complete-key comparison and relocation validation turn corrupt/incomplete files
+  into misses. Unkeyed opaque statics and unsupported relocation kinds bypass caching.
+- First-call opt-none compilation remains synchronous per DESIGN-YUKON section 4.3.
+  The speed tier uses one process-wide worker and an eight-job nonblocking queue.
+  PTL_JIT_THREADS defaults to 1; 0 selects synchronous tier-up; larger values clamp
+  to one worker. Embedded Tiered::new retains synchronous, uncached defaults and
+  exposes explicit with_background/with_cache_dir configuration.
+- Only the calling thread installs code, updates tier tables and counters, and
+  accesses runtime values. Compiled memory remains owned while either tier executes.
+  A full/unavailable queue retains cold code. A short-lived process can exit with
+  an optimization still pending; background_pending makes this visible.
+- compile_time includes JIT verification, key construction, cache lookup/loading,
+  relocations/finalization, cache writing and completed worker elapsed time.
+  cache_load_time/background_time are subsets, not additional costs.
+- Relocation lowering reserves an identical imported-data name prefix in every
+  function. This preserves Symbol global names when Cranelift 0.136's inliner
+  copies them without remapping name-table indices. An inlined native-list/COW
+  regression tests ordinary compilation and cache reuse. The native non-PIC JIT
+  model uses absolute symbol relocations, rebound before execution on a cache hit.
+
+Ownership
+P7 edits: ptl_jit/build.rs; src/cache.rs, background.rs, lib.rs and cache/address
+sections of jit.rs; Constants::configure in potato_lang/src/jit/boundary.rs;
+cache/worker/tier-up sections of potato_lang/src/jit/tier.rs; new P7 tests and this
+artifact directory. M6 tensor/tracked-call seams in the shared files are preserved.
+No commits or git write commands were used.
+
+Measurement method
+measure.py uses seven paired fresh processes per fixture. Cold means an empty
+native-code cache, not a flushed OS page cache. Warm immediately reuses that cache
+in another process. Both best and median wall times and every raw JIT Stats record
+are retained in before-final.json/after.json (the earlier before.json is also retained). Printed output must agree across all runs
+and the before/after output hashes are compared. compile_big is exactly 20,000
+lines, with 200 reachable typed functions and 19,198 checked increments.
+The before binary is an isolated reconstruction of the pre-P7/P6 plain-code path;
+P7 additions and early M6 hooks were removed only in its scratch copy.
+The after binary includes the concurrent M6 work; these fixtures are scalar.
+The harness runs at nice 10, pinned to logical CPU 7, PTL_THREADS=1. Its compiler
+worker inherits the same affinity, so background compilation shares that CPU.
+An initial double-nice batch (priority 20) is retained as before-priority20.json
+and excluded from the final comparison. Shared VPS scheduling affects wall time.
+Builds/tests use nice 10, cargo -j 2 and test-threads=2. Initial resumed checks
+used the existing shared flock. Its unrelated long-running draft audit held the
+queue for over eight minutes, so subsequent P7 checks ran sequentially in their
+isolated target while other packages continued. This respects the per-command
+VPS limits; it does not claim exclusive machine use.
+CARGO_TARGET_DIR=/root/.cache/ptl-targets/p7 exactly. The previous agent
+used a nested target/; its artifacts were moved up before resuming checks.
+TMPDIR and generated programs/code caches stayed under that directory; no
+scratch was created in /tmp. The target directory was removed after verification.
+Machine: Linux 6.12.107+deb13-amd64 x86_64, QEMU Virtual CPU version 2.5+;
+rustc 1.99.0 (b940084d7 2026-09-28), CPython 3.13.5.
+
+Final status (2026-10-10, Asia/Dubai)
+Implementation and correctness verification DONE. Performance acceptance OPEN.
+No code-cache/background-worker rewrite or commit was made.
+
+Confirmed failures repaired during final verification
+- scripts/fuzz-vm.py used legacy --tree on migrated Yukon input, and skipped
+  migration for its legacy VM generator. It now migrates both generators and
+  explicitly selects --tier interp / --tier vm. The interrupted false-difference
+  batch is retained as fuzz-vm-legacy-harness.log and is excluded from results.
+- The corrected 2,000-program batch found nine actual divergences (saved in
+  fuzz-regressions/ and fuzz-vm-before-fix.log). VM read-only methods no longer
+  write their receiver snapshots back to indexed/sliced bindings or undo a
+  callback's root mutation. VM str + None now follows the specified str coercion.
+  Reference receiver faults use the receiver span, matching VM diagnostics.
+  Changes are limited to ptl_vm/src/{vm,ops}.rs, the method receiver branch of
+  potato_lang/src/interp/yukon.rs, and two focused Yukon VM regression tests.
+- The cache test inherited PTL_JIT_CACHE=0 from another package's suite, giving
+  an expected cache miss and a false test failure. P7 subprocesses now explicitly
+  enable their configured cache. The failing excerpt and successful rerun are
+  ambient-cache-disabled-before-fix.log / ambient-cache-disabled-final.log.
+- verify.sh now uses the exact required target path and includes VM fuzzing.
+
+Verification
+- Saved pre-resumption release-final.log: 392 passed, 2 ignored, 2 filtered.
+  Saved jit-release-final.log: 37 passed. These preceded the final VM repairs;
+  the affected checks below were rerun after the repairs.
+- fuzz-fix-targeted.log: 56 passed (yukon_vm/r4/p5/p6/p7, with JIT).
+- vm-release-final.log: all 13 standalone ptl_vm tests passed.
+- no-feature-final.log: 29 passed; --no-default-features, same five suites.
+  P5/P7 feature-gated suites contain zero VM-only tests, as expected.
+- ambient-cache-disabled-final.log: all 3 P7 tests passed with ambient
+  PTL_JIT_CACHE=0 and PTL_JIT_THREADS=0 (children configure their own cache/tier).
+- parity-results.json / parity.log: 678/678 interp/VM/JIT programs identical
+  in stdout, process/JSON exit and complete detailed diagnostic JSON.
+- fuzz.log: 10,000 source-generated interp/VM/JIT programs, seed 20533, zero
+  divergences; 8,330 native calls, 1,166 expected faults, zero speed compiles.
+  Wall 9.509 s; peak child RSS 12,464 KiB. Worker/speed coverage comes from the
+  dedicated P7/P5/P6 tests, not this mostly short-lived generator.
+- fuzz-vm.log: 2,000 candidates, seed 20533, --focus all --jobs 2 --timeout 10:
+  659 same, ZERO different, 1,341 skipped (migration/check/reference rejection
+  or timeout). This is 659 executed comparisons, not 2,000 executed programs.
+- fuzz-regressions-final.log: all nine retained failures now match interp/VM/JIT
+  in stdout, exit and full detailed diagnostic JSON.
+
+Final measurements (milliseconds; best / median; seven fresh processes per phase)
+Final baseline: before-final.json; final P7: after.json. Every output hash matches.
+Earlier batches remain in before.json / after-before-fuzz-fixes.json.
+Load averages at batch start: before=[7.1357421875, 7.568359375, 6.84814453125], after=[7.369140625, 7.59619140625, 6.87353515625].
+Before binary SHA256: d1389349931a0f486470bac7e33fca90b5fda455aae793ddda92460e2cf9fc84
+After binary SHA256:  fe8dd0c6a9fca7fb3973d9d10969eee96ff9d838e184ed59d671a21c8b78527b
+
+fixture        cold wall          cold JIT           warm wall          warm JIT          JIT/wall cold,warm median %
+-------------  -----------------  -----------------  -----------------  -----------------  --------------------------
+startup          7.910 /   9.366    0.000 /   0.000    8.069 /  10.698    0.000 /   0.000    0.000,   0.000
+fib             53.598 /  67.705    3.412 /  12.091   32.175 /  43.844    0.248 /   0.297   12.620,   0.762
+loop3m          32.346 /  32.934    2.532 /   2.915   28.379 /  42.552    0.238 /   0.333    8.224,   0.822
+points          32.019 /  52.770    2.401 /   3.253   26.079 /  35.198    0.268 /   0.307    6.603,   0.874
+sum_floats      41.460 /  56.459    2.668 /   3.660   33.600 /  34.738    0.247 /   0.303    7.130,   0.836
+bounds          54.783 /  68.320    3.661 /   4.001   41.668 /  53.304    0.237 /   0.309    6.415,   0.668
+inline          41.469 /  64.949    3.102 /   4.300   40.558 /  46.301    0.218 /   0.292    6.621,   0.602
+compile_big    768.811 / 815.324  332.291 / 373.770  427.616 / 468.719   31.155 /  36.320   45.077,   7.994
+
+Before/after median wall (ms; % change; negative is faster)
+fixture        before cold -> after cold (%)      before warm -> after warm (%)
+startup           6.978 ->    9.366 ( +34.2%)         7.270 ->   10.698 ( +47.2%)
+fib              46.766 ->   67.705 ( +44.8%)        65.607 ->   43.844 ( -33.2%)
+loop3m           40.775 ->   32.934 ( -19.2%)        53.550 ->   42.552 ( -20.5%)
+points           47.388 ->   52.770 ( +11.4%)        49.721 ->   35.198 ( -29.2%)
+sum_floats       58.859 ->   56.459 (  -4.1%)        34.449 ->   34.738 (  +0.8%)
+bounds           77.956 ->   68.320 ( -12.4%)        65.160 ->   53.304 ( -18.2%)
+inline           66.161 ->   64.949 (  -1.8%)        66.441 ->   46.301 ( -30.3%)
+compile_big     861.958 ->  815.324 (  -5.4%)       874.127 ->  468.719 ( -46.4%)
+
+Acceptance assessment
+- compile_big warm JIT: best 31.155 ms, median 36.320 ms
+  vs baseline median 389.365 ms (10.72x less JIT time). Every warm sample
+  has one cache hit and zero cold/speed compiles. The <=1 ms target FAILS.
+- <=5% JIT/wall on every measured perf fixture FAILS. Numeric warm medians are
+  below 1%, but cold numeric medians exceed 5%; compile_big also exceeds 5%
+  when warm. compile_time includes verification, structural key construction,
+  cache probe/load, relocations/finalization, writes and completed worker time.
+  Pending worker jobs are visible in raw Stats, not counted as completed time.
+- Shared scheduling creates substantial variation, including >10% median wall
+  regressions in several cold cases and startup. They are reported above, not
+  suppressed; these two non-interleaved batches do not prove a causal regression.
+- The eight available P5/P6 fixtures were measured. Unimplemented design-suite
+  rows were not measured and are not silently included in a pass claim.
+- Per-fixture peak RSS, process allocation counts and perf instruction counts
+  were not collected by this harness; /usr/bin/time and perf are unavailable.
+
+Reproduction (from repo root; after rebuilding, before deleting the target)
+export PATH="$HOME/.cargo/bin:$PATH" CARGO_TARGET_DIR=/root/.cache/ptl-targets/p7
+export TMPDIR="$CARGO_TARGET_DIR/scratch" PTL_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+export PTL_CODE_CACHE_DIR="$TMPDIR/verification-code-cache"
+mkdir -p "$TMPDIR"
+nice -n 10 cargo test --release --offline -j 2 --manifest-path potato_lang/Cargo.toml --config profile.release.package.potatolang.codegen-units=16 --test yukon_vm --test yukon_r4 --test yukon_p5 --test yukon_p6 --test yukon_p7 -- --test-threads=2
+nice -n 10 cargo test --release --offline -j 2 --manifest-path ptl_vm/Cargo.toml --config profile.release.strip=true -- --test-threads=2
+nice -n 10 cargo test --release --offline -j 2 --manifest-path potato_lang/Cargo.toml --config profile.release.package.potatolang.codegen-units=16 --no-default-features --test yukon_vm --test yukon_r4 --test yukon_p5 --test yukon_p6 --test yukon_p7 -- --test-threads=2
+nice -n 10 cargo build --release --offline -j 2 --manifest-path potato_lang/Cargo.toml --config profile.release.package.potatolang.codegen-units=16 --bin potato --example p5_fuzz
+PTL_JIT_CACHE=0 PTL_JIT_THREADS=0 nice -n 10 cargo test --release --offline -j 2 --manifest-path potato_lang/Cargo.toml --config profile.release.package.potatolang.codegen-units=16 --test yukon_p7 -- --test-threads=2
+nice -n 10 python3 potato_lang/tests/yukon_p7/measure.py --binary "$CARGO_TARGET_DIR/release/potato" --label after --out potato_lang/tests/yukon_p7/after.json
+nice -n 10 python3 scripts/p5-parity.py --binary "$CARGO_TARGET_DIR/release/potato" --output potato_lang/tests/yukon_p7/parity-results.json
+nice -n 10 python3 scripts/fuzz-yukon-jit.py --binary "$CARGO_TARGET_DIR/release/examples/p5_fuzz" --count 10000 --seed 20533
+POTATO_BIN="$CARGO_TARGET_DIR/release/potato" nice -n 10 python3 scripts/fuzz-vm.py --count 2000 --seed 20533 --focus all --jobs 2 --timeout 10 --out "$TMPDIR/fuzz-vm-final"
+rm -rf -- /root/.cache/ptl-targets/p7

@@ -1,0 +1,3 @@
+test "close"
+    assert_close(1.000001, 1.0)
+end

@@ -1,0 +1,4 @@
+# Hardening error case: output before the problem is flushed first. One problem, and it must print the same message and hint.
+say "first"
+say "second"
+say 1 / 0

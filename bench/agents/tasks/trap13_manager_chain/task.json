@@ -1,0 +1,15 @@
+{
+  "id": "trap13_manager_chain",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "`None` flow",
+    "python_reflex": "`m = boss.get(x)` then using m without a `None` check; functions that fall off the end and return None",
+    "yukon": "static",
+    "codes": [
+      "T301"
+    ],
+    "note": "a narrowing `if m is None` / `while cur is not None` must type-check clean"
+  }
+}

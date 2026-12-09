@@ -1,0 +1,41 @@
+40
+WARN m0
+trace x m1
+debug m2
+Warn m3
+ERROR m4
+error m5
+INFO m6
+ERROR m7
+ERROR m8
+ERROR m9
+error m10
+WARN m11
+Warn m12
+Warn m13
+INFO m14
+Warn m15
+trace x m16
+trace x m17
+ m18
+ERROR m19
+ m20
+debug m21
+WARN m22
+error m23
+debug m24
+WARN m25
+trace x m26
+error m27
+Warn m28
+WARN m29
+debug m30
+WARN m31
+ERROR m32
+ERROR m33
+debug m34
+ m35
+debug m36
+WARN m37
+trace x m38
+Warn m39

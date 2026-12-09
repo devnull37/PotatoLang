@@ -1,0 +1,5 @@
+# control characters (no newline or return, which end a line): Rust says \t \v \f and U+0085
+# are White_Space; the others are not
+for c in chars("\t")
+    say "{upper(c)}|{lower(c)}|{trim(c)}|{peel(c)}|{split(c)}"
+end

@@ -1,0 +1,22 @@
+fn dfc(y0: int, m: int, d: int)
+    let y = y0 - (1 if m <= 2 else 0)
+    let era = y // 400
+    let yoe = y - era * 400
+    let mm = m - 3 if m > 2 else m + 9
+    let doy = (153 * mm + 2) // 5 + d - 1
+    let doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    return era * 146097 + doe
+end
+
+let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+let base = dfc(2000, 1, 1)
+let n = int(input().strip())
+for i in range(n):
+    let parts = input().split()
+    let a = parts[0].split("-")
+    let b = parts[1].split("-")
+    let da = dfc(int(a[0]), int(a[1]), int(a[2]))
+    let db = dfc(int(b[0]), int(b[1]), int(b[2]))
+    let wd = (db - base + 5) % 7
+    print(str(db - da) + " " + names[wd])
+end

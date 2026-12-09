@@ -1,0 +1,11 @@
+# copy() is shallow: the lists INSIDE are shared, so popping from one of them shows
+# in the original as well.
+let inner = [1, 2, 3]
+let outer = [inner, [9]]
+let dup = copy(outer)
+for item in dup
+    let gone = pop(item)
+end
+say outer
+say dup
+say inner

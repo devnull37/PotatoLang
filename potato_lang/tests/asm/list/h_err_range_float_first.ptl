@@ -1,0 +1,2 @@
+# A float is not a whole number, so the first argument is wrong (and the float is shown).
+say range(1.0, 4)

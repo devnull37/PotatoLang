@@ -1,0 +1,6 @@
+# needs rt_float: floats inside join and mash
+say join([0.1, -0.0, 10000000000000000.0, 123456789.125], "|")
+say join([1.5, "x", [2.0]], "")
+say join([1, 2.5, true, nothing, "t"], "|")
+say join([[3.0]], " ")
+say mash([0.30000000000000004])

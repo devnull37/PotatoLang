@@ -1,0 +1,3 @@
+print(potato())
+print(potato_fact())
+draw potato

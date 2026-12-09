@@ -1,0 +1,29 @@
+let w = int(input())
+let n = int(input())
+var words = []
+for i in range(n)
+    let line = input()
+    for word in line.split()
+        words.append(word)
+    end
+end
+var lines = []
+var cur = ""
+for word in words
+    if cur == ""
+        cur = word
+    else
+        if len(cur) + 1 + len(word) <= w
+            cur = cur + " " + word
+        else
+            lines.append(cur)
+            cur = word
+        end
+    end
+end
+if cur != ""
+    lines.append(cur)
+end
+for line in lines
+    print(line)
+end

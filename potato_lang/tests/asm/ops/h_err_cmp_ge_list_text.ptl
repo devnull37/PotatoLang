@@ -1,0 +1,2 @@
+# Hardening error case: >= between list and text. One problem, and it must print the same message and hint.
+say [1] >= "a"

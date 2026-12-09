@@ -1,0 +1,7 @@
+# Hardening: division and remainder with the most negative whole number. The machine divide
+# instruction faults on the one overflow case (MIN / -1); the cases here must not fault.
+let hi = 9223372036854775807
+let lo = -9223372036854775807 - 1
+say lo / 1, lo / hi, hi / lo, lo / 2, lo / -2 == 4611686018427387904, hi / -2
+say lo % 1, lo % 2, lo % 3, lo % -2, lo % hi, hi % lo
+say lo % -1, hi % -1, lo % lo, lo / lo, hi / hi, 0 / lo, 0 % lo

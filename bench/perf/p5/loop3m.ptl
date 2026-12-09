@@ -1,0 +1,7 @@
+var i = 0
+var acc = 0
+while i < 3000000
+    acc = (acc + i * 7) % 1000003
+    i += 1
+end
+print(acc)

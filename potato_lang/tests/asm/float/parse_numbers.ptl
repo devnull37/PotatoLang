@@ -1,0 +1,5 @@
+# Reading numbers from text: number() and float() use the same grammar as the interpreter.
+say number("3.14"), float("1e3"), number("1e3"), number("  -0.0 ")
+say float("7"), number("+5"), number("-9223372036854775808"), number("007")
+say number("1.5E3"), number(".5"), number("5."), number("2.5e-324")
+say number("0.1") + number("0.2"), number("4.9406564584124654e-324") > 0.0

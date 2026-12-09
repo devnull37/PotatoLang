@@ -1,0 +1,11 @@
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `release` profile [optimized] target(s) in 4.64s
+     Running tests/yukon_p7.rs (/root/.cache/ptl-targets/p7/release/deps/yukon_p7-13611b212d6b9c00)
+
+running 3 tests
+test background_tier_up_installs_at_safepoints_and_preserves_cow_and_osr ... ok
+test fresh_process_cache_rebinds_strings_lists_calls_and_faults ... ok
+test asynchronous_osr_fault_replay_preserves_output_and_complete_diagnostics ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+

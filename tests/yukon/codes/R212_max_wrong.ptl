@@ -1,0 +1,2 @@
+let xs = [int(v) for v in "".split()]
+print(max(xs))

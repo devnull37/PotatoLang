@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.outline-2.schema.json",
+  "type": "object",
+  "required": ["schema", "file", "items"],
+  "properties": {
+    "schema": {"const": "ptl.outline/2"},
+    "file": {"type": "string"},
+    "items": {"type": "array", "items": {
+      "type": "object",
+      "required": ["sym", "kind", "at", "sig", "hash", "doc"],
+      "properties": {
+        "sym": {"type": "string"},
+        "kind": {"enum": ["fn", "test", "type", "let", "var"]},
+        "at": {"type": "string", "pattern": "^.+:[0-9]+:[0-9]+-(?:[0-9]+:)?[0-9]+$"},
+        "sig": {"type": "string"},
+        "hash": {"type": "string", "pattern": "^[0-9a-f]{6}$"},
+        "doc": {"type": ["string", "null"]}
+      }
+    }}
+  }
+}

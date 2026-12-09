@@ -1,0 +1,45 @@
+# Texts shared between lists: one text object sits in many lists at once. The texts must
+# stay alive after the variable that first made them lets go, and every list must still
+# see them unchanged.
+fn make_words(n)
+    var words = []
+    for i in 1..n + 1
+        let word = "spud {i}" * 2
+        words += word
+    end
+    ret words
+end
+
+# Make garbage: texts and lists that are thrown away at once.
+fn churn(rounds)
+    var total = 0
+    for r in 1..rounds + 1
+        let junk = upper("garbage " * 20)
+        let parts = split(junk, " ")
+        total += len(parts)
+    end
+    ret total
+end
+
+var lists = []
+var words = make_words(80)
+for round in 1..151
+    lists += copy(words) # 150 lists, all sharing the same 80 texts
+    let burned = churn(3)
+end
+words = [] # the variable lets go: the texts live on in the lists
+let churned = churn(40)
+say "Churn made {churned} parts."
+var total_chars = 0
+var total_words = 0
+for row in lists
+    for word in row
+        total_chars += len(word)
+        total_words += 1
+    end
+end
+say "{len(lists)} lists, {total_words} words, {total_chars} characters."
+let first_row = lists[0]
+let last_row = lists[149]
+say "The first list starts with {first_row[0]} and ends with {first_row[79]}."
+say "The last list starts with {last_row[0]} and ends with {last_row[79]}."

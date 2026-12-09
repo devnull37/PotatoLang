@@ -1,0 +1,7 @@
+{
+  "id": "ml04_layer_norm",
+  "category": "ml",
+  "compare": "float",
+  "tags": [],
+  "tol": 0.001
+}

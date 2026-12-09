@@ -1,0 +1,39 @@
+let buf = []
+
+fn tok()
+    while len(buf) == 0
+        buf.extend(input().split())
+    end
+    return buf.pop(0)
+end
+
+fn lower_bound(a, x)
+    var lo = 0
+    var hi = len(a)
+    while lo < hi
+        let mid = (lo + hi) // 2
+        if a[mid] < x
+            lo = mid + 1
+        else
+            hi = mid
+        end
+    end
+    return lo
+end
+
+let n = int(tok())
+let a = []
+for i in range(n)
+    a.append(int(tok()))
+end
+
+let q = int(tok())
+let out = []
+for i in range(q)
+    let x = int(tok())
+    let lo = lower_bound(a, x)
+    let hi = lower_bound(a, x + 1)
+    out.append(f"{lo} {hi} {hi - lo}")
+end
+
+print("\n".join(out))

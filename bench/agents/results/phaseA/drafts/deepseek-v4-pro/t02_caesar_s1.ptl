@@ -1,0 +1,28 @@
+let S = int(input())
+let N = int(input())
+
+fn shift(c):
+    if "A" <= c and c <= "Z":
+        return chr((ord(c) - 65 + S) % 26 + 65)
+    end
+    if "a" <= c and c <= "z":
+        return chr((ord(c) - 97 + S) % 26 + 97)
+    end
+    return c
+end
+
+var i = 0
+var line = ""
+var out = ""
+var j = 0
+while i < N:
+    line = input()
+    out = ""
+    j = 0
+    while j < len(line):
+        out = out + shift(line[j])
+        j = j + 1
+    end
+    print(out)
+    i = i + 1
+end

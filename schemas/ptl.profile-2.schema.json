@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.profile-2.schema.json",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "ptl.profile/2"
+    },
+    "ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tier": {
+      "type": "string"
+    },
+    "hot": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sym": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "self_pct": {
+            "type": "number"
+          },
+          "total_pct": {
+            "type": "number"
+          },
+          "calls": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "sym",
+          "at",
+          "self_pct",
+          "total_pct",
+          "calls"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "hot_lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "src": {
+            "type": "string"
+          },
+          "pct": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "src",
+          "pct"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "alloc": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "top": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sym": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "sym",
+              "bytes"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "bytes",
+        "top"
+      ],
+      "additionalProperties": false
+    },
+    "kernels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "ms": {
+            "type": "number"
+          },
+          "gflops": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "op",
+          "at",
+          "ms",
+          "gflops"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "$ref": "ptl.diag-2.schema.json"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "ms",
+    "tier",
+    "hot",
+    "hot_lines",
+    "alloc",
+    "kernels",
+    "notes"
+  ],
+  "additionalProperties": false
+}

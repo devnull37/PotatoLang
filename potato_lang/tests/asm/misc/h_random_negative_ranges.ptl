@@ -1,0 +1,4 @@
+# Ranges that are all negative, or that cross zero.
+for i in 1..51
+    say random(0 - 10, 0 - 5), random(0 - 3, 3), random(0 - 1000000000000, 0 - 999999999999)
+end

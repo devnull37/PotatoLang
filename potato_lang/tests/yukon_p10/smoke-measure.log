@@ -1,0 +1,15 @@
+01_dynamic_int: P800 507.305 -> 10.984 ms, 97.83% reduction
+02_dynamic_float: P800 475.501 -> 27.691 ms, 94.18% reduction
+03_list_growth: P803 3944.677 -> 41.406 ms, 98.95% reduction
+04_list_growth: P803 7114.177 -> 38.935 ms, 99.45% reduction
+05_shared_list: P801 484.380 -> 10.336 ms, 97.87% reduction
+Traceback (most recent call last):
+  File "/root/PotatoLang/potato_lang/tests/yukon_p10/measure.py", line 50, in <module>
+    prof = json.loads(call(['profile',path,'--tier',tier,'--seed','17','--json','--speedscope',root/(name+'.speedscope.json')]).stdout)
+                      ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/PotatoLang/potato_lang/tests/yukon_p10/measure.py", line 19, in call
+    raise RuntimeError(f'{argv}: exit {p.returncode}\n{p.stdout}\n{p.stderr}')
+RuntimeError: ['profile', PosixPath('/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl'), '--tier', 'vm', '--seed', '17', '--json', '--speedscope', PosixPath('/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.speedscope.json')]: exit 1
+{"code":"R206","sev":"error","at":"/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl:7:12-25","sym":"fn mutate","msg":"float is not iterable","src":"    return sum(xs[0, 0])","fixes":[],"snippet":"7 |     return sum(xs[0, 0])\n  |            ^^^^^^^^^^^^^","docs":"potato explain R206","stack":[{"sym":"fn mutate","at":"/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl:7:12-25"},{"sym":"<module>","at":"/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl:9:7-15"}],"locals":{"xs":"tensor([[1199.0, 0.0, 0.0, ..., 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, ..., 0.0, 0.0, …","i":"1199","snapshot":"tensor([[1198.0, 0.0, 0.0, ..., 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, ..., 0.0, 0.0, …"}}
+
+

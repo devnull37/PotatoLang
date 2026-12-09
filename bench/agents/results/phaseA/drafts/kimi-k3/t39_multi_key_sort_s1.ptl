@@ -1,0 +1,21 @@
+let n = int(input())
+var rows = []
+var k = 0
+for k in range(n):
+    let parts = input().split()
+    rows.append((parts[0], int(parts[1]), int(parts[2]), k))
+end
+rows.sort(key=lambda r: (-r[2], r[1], r[3]))
+var rank = 0
+var prev_age = -1
+var prev_score = -1
+var pos = 0
+for r in rows:
+    if pos == 0 or r[1] != prev_age or r[2] != prev_score:
+        rank = pos + 1
+        prev_age = r[1]
+        prev_score = r[2]
+    end
+    print(f"{rank} {r[0]} {r[1]} {r[2]}")
+    pos = pos + 1
+end

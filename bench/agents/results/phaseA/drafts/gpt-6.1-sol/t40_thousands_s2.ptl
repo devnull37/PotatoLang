@@ -1,0 +1,39 @@
+let n = int(input())
+var line_index = 0
+while line_index < n:
+    var text = input().strip()
+    let negative = text.startswith("-")
+    if negative:
+        text = text[1:]
+    end
+
+    let parts = text.split(".")
+    var fraction = ""
+    if len(parts) == 2:
+        fraction = parts[1]
+    end
+
+    let padded = fraction + "00"
+    var cents = int(parts[0]) * 100 + int(padded[:2])
+    if len(fraction) > 2:
+        if fraction[2] >= "5":
+            cents = cents + 1
+        end
+    end
+
+    let integer = str(cents // 100)
+    var grouped = ""
+    var position = len(integer)
+    while position > 3:
+        grouped = "," + integer[position - 3:position] + grouped
+        position = position - 3
+    end
+    grouped = integer[:position] + grouped
+
+    var sign = ""
+    if negative and cents != 0:
+        sign = "-"
+    end
+    print(f"{sign}{grouped}.{cents % 100:02d}")
+    line_index = line_index + 1
+end

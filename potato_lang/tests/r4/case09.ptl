@@ -1,0 +1,6 @@
+test "good"
+    assert True
+end
+test "bad"
+    assert False
+end

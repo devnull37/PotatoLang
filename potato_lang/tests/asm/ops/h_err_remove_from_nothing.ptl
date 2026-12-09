@@ -1,0 +1,3 @@
+# Hardening error case: remove from nothing. One problem, and it must print the same message and hint.
+let x = nothing
+remove(x, 1)

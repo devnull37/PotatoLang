@@ -1,0 +1,25 @@
+{
+  "schema": "ptl.perf-suite/1",
+  "benchmarks": [
+    {"name":"fib","stress":"calls, integer add/compare","size":"32","ptl":"fib.ptl","python":"fib.py","c":"fib.c"},
+    {"name":"loop3m","stress":"loop, integer modulo","size":"3 M steps","ptl":"loop3m.ptl","python":"loop3m.py","c":"loop3m.c"},
+    {"name":"sum_floats","stress":"float loop, finite checks","size":"10 M","status":"awaiting Yukon-compatible implementation"},
+    {"name":"sieve","stress":"list[bool], bounds checks","size":"10 M","status":"awaiting Yukon-compatible implementation"},
+    {"name":"nbody","stress":"float math, records","size":"1 M steps","status":"awaiting Yukon-compatible implementation"},
+    {"name":"spectral_norm","stress":"nested loops, float division","size":"n=1000","status":"awaiting Yukon-compatible implementation"},
+    {"name":"mandelbrot","stress":"float, branches","size":"1000x1000","status":"awaiting Yukon-compatible implementation"},
+    {"name":"binary_trees","stress":"allocation, RC","size":"depth 16 / 18","status":"awaiting Yukon-compatible implementation"},
+    {"name":"points","stress":"record create/use","size":"10 M","status":"awaiting Yukon-compatible implementation"},
+    {"name":"richards_deltablue","stress":"untyped records, calls, ICs","size":"classic (Richards + DeltaBlue)","status":"awaiting Yukon-compatible implementation"},
+    {"name":"text_build","stress":"string concatenation, f-strings","size":"10^5 / 10^6","status":"awaiting Yukon-compatible implementation"},
+    {"name":"word_count","stress":"dict, split, hashing","size":"10 MB","status":"awaiting Yukon-compatible implementation"},
+    {"name":"json_roundtrip","stress":"JSON parse/serialize","size":"5 MB","status":"awaiting Yukon-compatible implementation"},
+    {"name":"boundary","stress":"typed function called from untyped loop","size":"10 M calls","status":"awaiting F8/P4"},
+    {"name":"matmul","stress":"f32 matrix multiply","size":"32,128,512,1024","status":"awaiting M1/M3"},
+    {"name":"elementwise","stress":"fused relu(a+b*c)","size":"16 M f32","status":"awaiting M1/M2/M3"},
+    {"name":"reduce","stress":"sum/max/argmax with axis","size":"4096x4096","status":"awaiting M1/M3"},
+    {"name":"mlp_step","stress":"MNIST forward, grad, Adam","size":"batch 64","status":"awaiting M4/M5"},
+    {"name":"startup","stress":"Hello World wall","size":"one invocation","ptl":"startup.ptl","python":"startup.py","c":"startup.c"},
+    {"name":"compile_big","stress":"parse + check + JIT, generated file","size":"20k lines"}
+  ]
+}

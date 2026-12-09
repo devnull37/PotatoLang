@@ -1,0 +1,5 @@
+    Checking ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Checking ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+    Checking ptl_vm v0.1.0 (/root/PotatoLang/ptl_vm)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.04s

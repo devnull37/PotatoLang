@@ -1,0 +1,7 @@
+{
+  "id": "t49_kmeans",
+  "category": "numeric",
+  "compare": "float",
+  "tags": [],
+  "tol": 0.001
+}

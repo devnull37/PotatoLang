@@ -1,0 +1,4 @@
+let limit = 10
+var n = 0
+n += limit
+print(n)

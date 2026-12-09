@@ -1,0 +1,2 @@
+# Hardening error case: two lists minus each other. One problem, and it must print the same message and hint.
+say [1] - [1]

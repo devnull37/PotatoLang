@@ -1,0 +1,14 @@
+let lines = read_lines()
+let head = [int(t) for t in lines[0].split()]
+let b = head[0]
+let c = head[1]
+let z = tensor([[float(t) for t in lines[1 + r].split()] for r in range(b)], dtype=f64)
+let y = tensor([int(t) for t in lines[1 + b].split()])
+let lp = log_softmax(z, axis=1)
+var total = 0.0
+for r in range(b)
+    let v = float(lp[r, int(y[r])])
+    print(f"{v:.4f}")
+    total += v
+end
+print(f"total {total:.4f}")

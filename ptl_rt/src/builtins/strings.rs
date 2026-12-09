@@ -1,0 +1,359 @@
+use super::{Args, integer, text, unicode};
+use crate::{Fault, RtResult, Str, Value};
+fn is_space(c: char) -> bool {
+    unicode::flags(c) & 8 != 0
+}
+fn mapping(s: &str, kind: &str) -> String {
+    let cs = s.chars().collect::<Vec<_>>();
+    let mut out = String::new();
+    let mut previous = false;
+    for (i, &c) in cs.iter().enumerate() {
+        let f = unicode::flags(c);
+        let lower = || {
+            if c == 'Σ'
+                && cs[..i]
+                    .iter()
+                    .rev()
+                    .find(|&&p| unicode::flags(p) & 128 == 0)
+                    .is_some_and(|&p| unicode::flags(p) & 64 != 0)
+                && !cs[i + 1..]
+                    .iter()
+                    .find(|&&p| unicode::flags(p) & 128 == 0)
+                    .is_some_and(|&p| unicode::flags(p) & 64 != 0)
+            {
+                "ς".to_owned()
+            } else {
+                unicode::lower(c)
+            }
+        };
+        let mapped = if kind == "upper" {
+            unicode::upper(c)
+        } else if kind == "title" {
+            if previous { lower() } else { unicode::title(c) }
+        } else if kind == "capitalize" && i == 0 {
+            unicode::title(c)
+        } else {
+            lower()
+        };
+        out.push_str(&mapped);
+        previous = f & 64 != 0;
+    }
+    out
+}
+pub(super) fn call(s: &Str, name: &str, a: &Args) -> RtResult<Value> {
+    let t = s.as_str();
+    let v = match name {
+        "upper" | "lower" | "title" | "capitalize" => Value::str(&mapping(t, name)),
+        "strip" | "lstrip" | "rstrip" => {
+            let chars = a
+                .opt(0, "chars")
+                .filter(|v| !v.is_none())
+                .map(text)
+                .transpose()?;
+            let trim = |c: char| chars.map(|x| x.contains(c)).unwrap_or_else(|| is_space(c));
+            Value::str(match name {
+                "lstrip" => t.trim_start_matches(trim),
+                "rstrip" => t.trim_end_matches(trim),
+                _ => t.trim_matches(trim),
+            })
+        }
+        "split" => {
+            let sep = a
+                .opt(0, "sep")
+                .filter(|v| !v.is_none())
+                .map(text)
+                .transpose()?;
+            let n = a.int_opt(1, "maxsplit", -1)?;
+            let xs = if let Some(sep) = sep {
+                if sep.is_empty() {
+                    return Err(Fault::wrong_type("empty separator"));
+                }
+                if n < 0 {
+                    t.split(sep).map(str::to_owned).collect()
+                } else {
+                    t.splitn(n as usize + 1, sep).map(str::to_owned).collect()
+                }
+            } else {
+                whitespace_split(t, n)
+            };
+            Value::list(xs.iter().map(|x| Value::str(x)).collect())
+        }
+        "splitlines" => {
+            let keep = a
+                .opt(0, "keepends")
+                .map(Value::as_bool)
+                .transpose()?
+                .unwrap_or(false);
+            Value::list(splitlines(t, keep).iter().map(|x| Value::str(x)).collect())
+        }
+        "join" => {
+            let xs = a
+                .req(0, "xs")?
+                .iter()?
+                .map(|v| text(&v).map(str::to_owned))
+                .collect::<RtResult<Vec<_>>>()?;
+            Value::str(&xs.join(t))
+        }
+        "replace" => {
+            let old = text(a.req(0, "old")?)?;
+            let new = text(a.req(1, "new")?)?;
+            let count = a.int_opt(2, "count", -1)?;
+            let result = if count < 0 {
+                t.replace(old, new)
+            } else {
+                t.replacen(old, new, count as usize)
+            };
+            Value::str(&result)
+        }
+        "startswith" | "endswith" | "find" | "rfind" | "index" | "count" => {
+            let start = a.int_opt(1, "start", 0)?;
+            let end = a
+                .opt(2, "end")
+                .filter(|v| !v.is_none())
+                .map(integer)
+                .transpose()?
+                .unwrap_or(s.len() as i64);
+            let adjust = |n: i64| {
+                if n < 0 {
+                    (n + s.len() as i64).max(0)
+                } else {
+                    n.min(s.len() as i64)
+                }
+            };
+            let lo = adjust(start) as usize;
+            let hi = adjust(end) as usize;
+            let invalid = start > s.len() as i64 || hi < lo;
+            let part = if invalid {
+                ""
+            } else {
+                &t[s.byte_offset(lo)..s.byte_offset(hi)]
+            };
+            let needle = a.req(0, "sub")?;
+            if name == "startswith" || name == "endswith" {
+                let candidates = match needle {
+                    Value::Tuple(ts) => ts.as_slice().to_vec(),
+                    x => vec![x.clone()],
+                };
+                let mut found = false;
+                for x in candidates {
+                    let x = text(&x)?;
+                    if !invalid
+                        && (if name == "startswith" {
+                            part.starts_with(x)
+                        } else {
+                            part.ends_with(x)
+                        })
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                Value::Bool(found)
+            } else {
+                let sub = text(needle)?;
+                if name == "count" {
+                    Value::Int(if invalid {
+                        0
+                    } else if sub.is_empty() {
+                        part.chars().count() as i64 + 1
+                    } else {
+                        part.matches(sub).count() as i64
+                    })
+                } else {
+                    let pos = if invalid {
+                        None
+                    } else if name == "rfind" {
+                        part.rfind(sub)
+                    } else {
+                        part.find(sub)
+                    };
+                    let pos = pos
+                        .map(|p| (lo + part[..p].chars().count()) as i64)
+                        .unwrap_or(-1);
+                    if name == "index" && pos < 0 {
+                        return Err(Fault::not_in_list("str"));
+                    }
+                    Value::Int(pos)
+                }
+            }
+        }
+        "isdigit" | "isalpha" | "isalnum" | "isspace" => {
+            let bit = match name {
+                "isalpha" => 1,
+                "isdigit" => 2,
+                "isalnum" => 4,
+                _ => 8,
+            };
+            Value::Bool(!t.is_empty() && t.chars().all(|c| unicode::flags(c) & bit != 0))
+        }
+        "isupper" | "islower" => {
+            let bit = if name == "isupper" { 16 } else { 32 };
+            let mut cased = false;
+            let mut all = true;
+            for c in t.chars() {
+                let f = unicode::flags(c);
+                if f & 64 != 0 {
+                    cased = true;
+                    all &= f & bit != 0;
+                }
+            }
+            Value::Bool(cased && all)
+        }
+        "zfill" => {
+            let n = a.int_opt(0, "width", 0)?.max(0) as usize;
+            let pad = n.saturating_sub(s.len());
+            let z = padding("0", pad)?;
+            if let Some(sign) = t.chars().next().filter(|c| *c == '+' || *c == '-') {
+                Value::str(&format!("{sign}{z}{}", &t[1..]))
+            } else {
+                Value::str(&(z + t))
+            }
+        }
+        "center" | "ljust" | "rjust" => {
+            let width = a.int_opt(0, "width", 0)?;
+            let fill = a.text_opt(1, "fillchar", " ")?;
+            if fill.chars().count() != 1 {
+                return Err(Fault::wrong_type(
+                    "fill character must be exactly one scalar",
+                ));
+            }
+            let n = (width.max(0) as usize).saturating_sub(s.len());
+            let left = match name {
+                "ljust" => 0,
+                "rjust" => n,
+                _ => n / 2 + (n & width as usize & 1),
+            };
+            Value::str(&(padding(fill, left)? + t + &padding(fill, n - left)?))
+        }
+        "partition" => {
+            let sep = text(a.req(0, "sep")?)?;
+            if sep.is_empty() {
+                return Err(Fault::wrong_type("empty separator"));
+            }
+            let parts = if let Some((x, y)) = t.split_once(sep) {
+                [x, sep, y]
+            } else {
+                [t, "", ""]
+            };
+            Value::tuple(parts.into_iter().map(Value::str).collect())
+        }
+        _ => return Err(Fault::wrong_type("unknown str method")),
+    };
+    Ok(v)
+}
+pub(super) fn padding(fill: &str, n: usize) -> RtResult<String> {
+    let size = n
+        .checked_mul(fill.len())
+        .ok_or_else(|| Fault::out_of_range("string too large"))?;
+    let mut out = String::new();
+    out.try_reserve(size)
+        .map_err(|_| Fault::out_of_range("string too large"))?;
+    for _ in 0..n {
+        out.push_str(fill);
+    }
+    Ok(out)
+}
+fn whitespace_split(s: &str, max: i64) -> Vec<String> {
+    let mut rest = s.trim_start_matches(is_space);
+    let mut out = Vec::new();
+    let mut n = 0;
+    while !rest.is_empty() {
+        if max >= 0 && n == max {
+            out.push(rest.to_owned());
+            break;
+        }
+        if let Some(i) = rest.find(is_space) {
+            out.push(rest[..i].to_owned());
+            rest = rest[i..].trim_start_matches(is_space);
+        } else {
+            out.push(rest.to_owned());
+            break;
+        }
+        n += 1;
+    }
+    out
+}
+fn splitlines(s: &str, keep: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut iter = s.char_indices().peekable();
+    while let Some((i, c)) = iter.next() {
+        if matches!(
+            c,
+            '\n' | '\r'
+                | '\u{b}'
+                | '\u{c}'
+                | '\u{1c}'
+                | '\u{1d}'
+                | '\u{1e}'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        ) {
+            let mut end = i + c.len_utf8();
+            if c == '\r' && iter.peek().is_some_and(|(_, c)| *c == '\n') {
+                end = iter.next().unwrap().0 + 1;
+            }
+            out.push(s[start..if keep { end } else { i }].to_owned());
+            start = end;
+        }
+    }
+    if start < s.len() {
+        out.push(s[start..].to_owned());
+    }
+    out
+}
+pub(super) fn parse_integer(s: &str, base: i64) -> RtResult<i64> {
+    let bad = || Fault::new("R217", "invalid literal for int");
+    if base != 0 && !(2..=36).contains(&base) {
+        return Err(Fault::wrong_type("int base must be 0 or 2 through 36"));
+    }
+    let s = unicode::decimal_ascii(s);
+    let mut s = s.trim_matches(is_space);
+    let negative = s.starts_with('-');
+    if s.starts_with(['+', '-']) {
+        s = &s[1..];
+    }
+    let mut radix = base as u32;
+    let prefix = if s.starts_with("0x") || s.starts_with("0X") {
+        16
+    } else if s.starts_with("0o") || s.starts_with("0O") {
+        8
+    } else if s.starts_with("0b") || s.starts_with("0B") {
+        2
+    } else {
+        0
+    };
+    if radix == 0 {
+        radix = if prefix == 0 { 10 } else { prefix };
+    }
+    let prefixed = prefix == radix;
+    if prefixed {
+        s = &s[2..];
+        if let Some(rest) = s.strip_prefix('_') {
+            s = rest;
+        }
+    }
+    if s.is_empty() || s.starts_with('_') || s.ends_with('_') || s.contains("__") {
+        return Err(bad());
+    }
+    let mut result = 0u128;
+    for c in s.chars().filter(|&c| c != '_') {
+        let digit = c.to_digit(radix).ok_or_else(bad)?;
+        result = result
+            .checked_mul(radix as u128)
+            .and_then(|r| r.checked_add(digit as u128))
+            .ok_or_else(|| Fault::out_of_range("int exceeds i64"))?;
+    }
+    if base == 0 && !prefixed && s.starts_with('0') && result != 0 {
+        return Err(bad());
+    }
+    if negative {
+        if result > (1u128 << 63) {
+            return Err(Fault::out_of_range("int exceeds i64"));
+        }
+        Ok(-(result as i128) as i64)
+    } else {
+        i64::try_from(result).map_err(|_| Fault::out_of_range("int exceeds i64"))
+    }
+}

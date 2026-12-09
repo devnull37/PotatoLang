@@ -1,0 +1,7 @@
+{"code":"A600","sev":"error","sym":"fn doubl","msg":"target `fn doubl` not found","hint":"did you mean `fn double`?","fixes":[]}
+{"code":"A601","sev":"error","msg":"old_text matches 2 times in top-level code","hint":"narrow with an in selector, or set all to true","found":"2","fixes":[]}
+{"code":"A602","sev":"error","at":"f.ptl:2:1-4:4","sym":"fn double","msg":"stale hash for `fn double`; file unchanged","hint":"show the symbol again and retry with its current hash","expected":"d9cf3c","found":"000000","fixes":[]}
+{"code":"A603","sev":"error","msg":"result does not parse; file unchanged","fixes":[]}
+{"code":"A604","sev":"error","msg":"result introduces check errors; file unchanged","fixes":[]}
+{"code":"A605","sev":"error","msg":"edits overlap; file unchanged","fixes":[]}
+{"code":"A606","sev":"error","msg":"bad selector `function double`; use fn NAME, test \"NAME\", type NAME, let NAME or var NAME","fixes":[]}

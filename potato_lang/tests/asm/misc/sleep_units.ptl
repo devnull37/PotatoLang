@@ -1,0 +1,11 @@
+# Sleeps are skipped with POTATO_NO_SLEEP=1, but the amounts are still checked
+say "start"
+sleep(2 * 1000)
+sleep(5)
+sleep(1 * 60000)
+sleep(3)
+sleep(0.5 * 1000)
+sleep(0 - 5)
+sleep(2 * 1000)
+sleep(0 * 1000)
+say "done"

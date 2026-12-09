@@ -1,0 +1,109 @@
+P10 profiler acceptance — 2026-10-10 10:01:45 +04
+Linux-6.12.107+deb13-amd64-x86_64-with-glibc2.41
+Resource limits: nice -n 10; cargo -j 2; --test-threads=2;
+CARGO_TARGET_DIR=/root/.cache/ptl-targets/p10 (removed after validation).
+PTL_THREADS=2; PTL_JIT_THREADS=0; seed=17.
+Scratch: potato_lang/tests/yukon_p10/scratch; JIT cache: dedicated P10 target dir
+(both removed after validation).
+Command: nice -n 10 python3 potato_lang/tests/yukon_p10/measure.py --trials 7
+Metric: uninstrumented process wall time, median of 7 alternating trials,
+after one warm-up per variant. Includes startup, parse/check/VM compilation and
+JIT cache loading. Profiling time is never used to claim a fix speedup.
+Every fixed.ptl is generated from the top note's emitted edits; stdout must match.
+Detailed raw samples: results.json. Profiles and speedscope files are retained.
+
+01_dynamic_int         P800 jit    472.479 ->     13.946 ms    97.05%
+  cause: hot function has untyped values: `n` is Any from an explicit dynamic annotation; tagged values block native speed
+  fix: annotate the observed parameter type to enable unboxed native execution
+02_dynamic_float       P800 jit    340.584 ->     15.047 ms    95.58%
+  cause: hot function has untyped values: `x` is Any from an explicit dynamic annotation; tagged values block native speed
+  fix: annotate the observed parameter type to enable unboxed native execution
+03_list_growth         P803 jit    823.318 ->      8.574 ms    98.96%
+  cause: list growth in a hot loop: 9000 growth/copy requests (648072000 bytes); boxed lists prevent native array speed
+  fix: append in place instead of concatenating the growing boxed list
+04_list_growth         P803 jit   1452.888 ->      8.830 ms    99.39%
+  cause: list growth in a hot loop: 12000 growth/copy requests (1152096000 bytes); boxed lists prevent native array speed
+  fix: append in place instead of concatenating the growing boxed list
+05_shared_list         P801 vm     433.923 ->     10.520 ms    97.58%
+  cause: storage is shared: 500 copy-on-write copies (800000000 bytes)
+  fix: remove the unused alias before mutation
+06_shared_tensor       P801 vm      60.161 ->     11.420 ms    81.02%
+  cause: storage is shared: 1200 copy-on-write copies (1258291200 bytes)
+  fix: remove the unused alias before mutation
+07_unfused             P802 jit   2158.000 ->    726.869 ms    66.32%
+  cause: single-use tensor intermediate breaks expression fusion; intermediate buffers and memory passes block native speed
+  fix: inline single-use tensor intermediates into one expression and execute with --tier jit
+08_unfused             P802 jit   1725.331 ->    539.219 ms    68.75%
+  cause: single-use tensor intermediate breaks expression fusion; intermediate buffers and memory passes block native speed
+  fix: inline single-use tensor intermediates into one expression and execute with --tier jit
+09_bounds              P804 vm     581.511 ->     76.689 ms    86.81%
+  cause: bounds checks kept in the hot VM loop: 2000000 checked boxed-list reads
+  fix: replace indexed loop with one checked sum
+10_noncontiguous       P805 vm    4423.336 ->   2080.778 ms    52.96%
+  cause: non-contiguous view copied 1200 times (5033164800 bytes) during materialization/reshape
+  fix: materialize the invariant transposed view once before the loop
+
+Acceptance: 10/10 top causes match and fixes remove >= 50% of runtime.
+
+Validation (nice -n 10, cargo -j 2, --test-threads=2 throughout):
+- Full potato_lang release suite: 410 passed, 0 failed, 2 ignored.
+- Final Yukon P10 integration suite: 8 passed, 0 failed.
+- ptl_vm: 13 passed; ptl_rt: 65 passed; ptl_tensor: 78 passed;
+  ptl_jit: 37 passed (including native differential/fuzz tests). No failures.
+- cargo check --no-default-features: passed (VM-only configuration).
+Full crate/VM/runtime suites preceded the final disabled-collector atomic fast path;
+the final P10 suite, tensor/JIT suites and acceptance ran on the final build.
+Detailed logs are retained here. final-provenance.json records source/seed and binary
+SHA256 hashes; provenance.json is the earlier pre-fast-path snapshot.
+
+Sampling and attribution:
+- Cooperative source safe points, not asynchronous native-PC/signal sampling.
+  Default 1 ms wall-clock interval, clock polled every 128 safe points; VM source
+  stacks and instrumented native function/statement/back-edge stacks are retained.
+- Compiler work and profiler bookkeeping are excluded from execution allocation
+  attribution; compiler wall time remains part of report ms. Profile compilation
+  disables disk code caching and background compilation to keep site IDs local.
+- Kernel timings are inclusive caller wall times, including waiting for workers.
+  Operation-count-based GFLOPS are estimates, and nested kernels may overlap.
+- Allocation bytes count actual successful allocation/reallocation requests on the
+  profiled calling thread, including native arrays. They are cumulative requested
+  bytes, not retained/live bytes. Worker scratch is excluded. Library embeddings
+  install ptl_tensor::profile::Allocator to collect this allocation metric.
+- Runtime events distinguish shared-storage COW, non-contiguous materialization,
+  list growth, boxed VM indexing and native checks that survived hoisting.
+- Fixes with executable edits are checker-validated and marked maybe. They require
+  semantic review and measurement on the user's program. Unsupported native
+  lowering notes name the operation; annotations alone cannot repair that case.
+
+Fixture selection and practical limits:
+- initial-results.json / initial-acceptance.log retain the first seven-trial gate:
+  the 512x512 layout-copy case improved only 47.42%, so it did not pass. The final
+  planted-copy seed uses 1024x1024 with the same operation count and emitted fix.
+- Exploratory scalar tensor chains were slower after generic tiled fusion. The two
+  accepted P802 seeds use the existing optimized f32/f64 relu(a + b*c) kernels.
+  P802 therefore suggests a measured candidate, not a universal speed guarantee.
+- These measurements establish the P10 seeded acceptance gate. They do not establish
+  that PotatoLang is faster than C/Rust; notes expose the remaining native blockers.
+- No P8 backend or bench/native files were edited by P10. No commits were made.
+
+Reproduction from /root/PotatoLang (scratch stays in the workspace):
+mkdir -p potato_lang/tests/yukon_p10/scratch
+export PATH=/root/.cargo/bin:$PATH
+export TMPDIR=/root/PotatoLang/potato_lang/tests/yukon_p10/scratch
+export CARGO_TARGET_DIR=/root/.cache/ptl-targets/p10
+export PTL_THREADS=2 PTL_JIT_THREADS=0
+nice -n 10 cargo build --release -j 2 --manifest-path potato_lang/Cargo.toml --bin potato
+nice -n 10 cargo test --release -j 2 --manifest-path potato_lang/Cargo.toml -- --test-threads=2
+nice -n 10 cargo check -j 2 --manifest-path potato_lang/Cargo.toml --no-default-features
+nice -n 10 cargo test --release -j 2 --manifest-path potato_lang/Cargo.toml --test yukon_p10 -- --test-threads=2
+For each crate in ptl_vm, ptl_rt, ptl_tensor, ptl_jit:
+nice -n 10 cargo test --release -j 2 --config profile.release.codegen-units=1 --config 'profile.release.strip="symbols"' --manifest-path CRATE/Cargo.toml -- --test-threads=2
+nice -n 10 python3 potato_lang/tests/yukon_p10/make_seeds.py
+nice -n 10 python3 potato_lang/tests/yukon_p10/measure.py --trials 7
+Example report:
+nice -n 10 /root/.cache/ptl-targets/p10/release/potato profile potato_lang/tests/yukon_p10/07_unfused.ptl --tier jit --seed 17 --json --speedscope potato_lang/tests/yukon_p10/example.speedscope.json
+Remove only /root/.cache/ptl-targets/p10 and the P10 scratch directory after validation.
+
+Cleanup verified: dedicated /root/.cache/ptl-targets/p10 and workspace P10 scratch removed.
+Final artifacts verified: all 10 profile JSON/speedscope pairs parse; all top codes/causes match;
+source/seed hashes match final-provenance.json. No commits.

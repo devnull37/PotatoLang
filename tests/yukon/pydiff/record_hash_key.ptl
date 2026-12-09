@@ -1,0 +1,5 @@
+type Cell(r: int, c: int)
+var seen = {}
+seen[Cell(0, 1)] = "a"
+seen[Cell(2, 2)] = "b"
+print(seen[Cell(0, 1)], Cell(2, 2) in seen, Cell(1, 1) in seen, len(seen))

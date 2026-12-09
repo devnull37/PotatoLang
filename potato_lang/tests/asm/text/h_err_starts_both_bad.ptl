@@ -1,0 +1,1 @@
+say starts_with(5, 6)

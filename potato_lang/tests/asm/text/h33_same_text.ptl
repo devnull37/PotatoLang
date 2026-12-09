@@ -1,0 +1,12 @@
+# one text object used as both haystack and needle (no aliasing problems)
+let t = "aé🥔"
+say replace(t, t, "x")
+say split(t, t)
+say index_of(t, t)
+say starts_with(t, t)
+say ends_with(t, t)
+say slice(t, 0)
+say join(chars(t), t)
+say replace(t, "", t)
+say replace("", "", t)
+say split("", "")

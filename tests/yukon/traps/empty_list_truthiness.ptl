@@ -1,0 +1,4 @@
+let xs = [int(v) for v in "".split()]
+if not xs
+    print("empty")
+end

@@ -1,0 +1,14 @@
+let items = json.loads("[1, \"two\", 3.5, null, [4]]")
+for it in items
+    if it is None
+        print("none")
+    elif isinstance(it, int)
+        print("int", it + 1)
+    elif isinstance(it, str)
+        print("str", it.upper())
+    elif isinstance(it, float)
+        print("float", it * 2)
+    elif isinstance(it, list)
+        print("list", len(it))
+    end
+end

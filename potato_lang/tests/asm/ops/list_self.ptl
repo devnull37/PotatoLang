@@ -1,0 +1,7 @@
+# A list joined with itself, and joins that make new lists (the old ones do not change).
+var xs = [1, [2]]
+say xs + xs
+say [] + xs + []
+let ys = xs + [3]
+xs += 4
+say xs, ys

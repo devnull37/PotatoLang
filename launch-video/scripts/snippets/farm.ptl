@@ -1,0 +1,2 @@
+new var harvest = 42
+say "Harvest: " + harvets

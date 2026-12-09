@@ -1,0 +1,4 @@
+print("setup")
+test "setup"
+    assert True
+end

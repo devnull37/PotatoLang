@@ -1,0 +1,4 @@
+# text() on ints and floats, the way say shows them.
+say text(0), text(0 - 0), text(0.0 - 0.0), text(0.0 - 2.5), text(0.0)
+say text(10000000000000000.0), text(0.0001), text(0.00001), text(0 - 9223372036854775807 - 1)
+say text(2.0 * 1000000000000000.0), text(12345678912345678.0)

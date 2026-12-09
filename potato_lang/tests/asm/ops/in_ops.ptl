@@ -1,0 +1,6 @@
+# "in" and "not in" for lists and for text.
+say 2 in [1, 2, 3], 5 in [1, 2], 5 not in [1, 2], 2 not in [1, 2]
+say "ell" in "hello", "" in "abc", "x" in "abc", "abc" not in "xyz", "" in ""
+say 2.0 in [1, 2], [1] in [[1], 2], nothing in [nothing], "a" in ["a", "b"], 3 in []
+say "b" in ["a", ["b"]], [2] in [[2]], "hello" in "hello", "hello" in "hell"
+say "🥔" in "a🥔b", "b" in "a🥔b", "ab" not in "a🥔b"

@@ -1,0 +1,3 @@
+# ask ... as number keeps asking, but when the input ends it stops the program.
+let v = ask_num("value? ")
+say v

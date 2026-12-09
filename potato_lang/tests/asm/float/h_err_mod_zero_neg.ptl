@@ -1,0 +1,2 @@
+# Minus zero is still zero: no remainder.
+say 5.0 % (0.0 - 0.0)

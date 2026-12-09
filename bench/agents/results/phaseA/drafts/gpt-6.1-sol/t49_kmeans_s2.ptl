@@ -1,0 +1,79 @@
+let header = input().split()
+let n = int(header[0])
+let k = int(header[1])
+let points = []
+var i = 0
+while i < n:
+    let parts = input().split()
+    points.append((float(parts[0]), float(parts[1])))
+    i += 1
+end
+
+let centroids = points[:k]
+let assignments = [-1] * n
+var sizes = [0] * k
+var steps = 0
+var changed = False
+var sums_x = []
+var sums_y = []
+var j = 0
+var best = 0
+var best_distance = 0.0
+var dx = 0.0
+var dy = 0.0
+var distance = 0.0
+
+while steps < 100:
+    steps += 1
+    changed = False
+    sizes = [0] * k
+    sums_x = [0.0] * k
+    sums_y = [0.0] * k
+    i = 0
+
+    while i < n:
+        best = 0
+        dx = points[i][0] - centroids[0][0]
+        dy = points[i][1] - centroids[0][1]
+        best_distance = dx * dx + dy * dy
+        j = 1
+        while j < k:
+            dx = points[i][0] - centroids[j][0]
+            dy = points[i][1] - centroids[j][1]
+            distance = dx * dx + dy * dy
+            if distance < best_distance:
+                best_distance = distance
+                best = j
+            end
+            j += 1
+        end
+
+        if assignments[i] != best:
+            changed = True
+        end
+        assignments[i] = best
+        sizes[best] += 1
+        sums_x[best] += points[i][0]
+        sums_y[best] += points[i][1]
+        i += 1
+    end
+
+    if not changed:
+        break
+    end
+
+    j = 0
+    while j < k:
+        if sizes[j] > 0:
+            centroids[j] = (sums_x[j] / sizes[j], sums_y[j] / sizes[j])
+        end
+        j += 1
+    end
+end
+
+print(f"steps {steps}")
+j = 0
+while j < k:
+    print(f"{centroids[j][0]:.3f} {centroids[j][1]:.3f} {sizes[j]}")
+    j += 1
+end

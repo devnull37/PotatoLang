@@ -1,0 +1,77 @@
+{
+  "date": "2026-10-09",
+  "wp": "M4",
+  "finite_difference": {
+    "dtype": "f64",
+    "rtol": 1e-06,
+    "atol": 1e-09,
+    "configurations": 128,
+    "elements": 6292,
+    "max_absolute_error": 1.63e-09,
+    "max_relative_error": 2.722e-07
+  },
+  "rss": {
+    "steps": 10000,
+    "warmup": 200,
+    "threads": 1,
+    "buffer_cache_bytes": 0,
+    "min_kib": 3380,
+    "max_kib": 3388,
+    "spread_kib": 8,
+    "wall_ms": 19690.324
+  },
+  "regressions": {
+    "tensor_default_tests": 61,
+    "tensor_blas_tests": 62,
+    "rt_tests": 61,
+    "m3_goldens": 160,
+    "numpy_differential_cases": 1332
+  },
+  "language_smoke": {
+    "cases": 5,
+    "categories": {
+      "autograd": {
+        "check": 5,
+        "interp": 5,
+        "total": 5,
+        "vm": 5
+      }
+    },
+    "failures": [],
+    "potato": "/tmp/ptl-m4-cli-target/debug/potato",
+    "schema": "ptl.corpus-report/1",
+    "seconds": 0.3,
+    "tiers": {
+      "check": {
+        "available": true,
+        "fail": 0,
+        "pass": 5,
+        "pend": 0,
+        "rate": 100.0,
+        "skip": 0,
+        "total": 5,
+        "via": null
+      },
+      "interp": {
+        "available": true,
+        "fail": 0,
+        "pass": 5,
+        "pend": 0,
+        "rate": 100.0,
+        "skip": 0,
+        "total": 5,
+        "via": "cmd"
+      },
+      "vm": {
+        "available": true,
+        "fail": 0,
+        "pass": 5,
+        "pend": 0,
+        "rate": 100.0,
+        "skip": 0,
+        "total": 5,
+        "via": "cmd"
+      }
+    }
+  }
+}

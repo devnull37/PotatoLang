@@ -1,0 +1,2 @@
+# A byte order mark is not white space either.
+say float("﻿1.5")

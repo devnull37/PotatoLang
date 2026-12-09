@@ -1,0 +1,5 @@
+let s = "mississippi"
+print(s.find("ss"), s.rfind("ss"), s.index("pp"))
+print(s.count("s"), s.count("ss"), s.replace("ss", "SS"))
+print(s.split("s"), s.split("ss"))
+print(s.upper().lower() == s)

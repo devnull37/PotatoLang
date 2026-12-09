@@ -1,0 +1,39 @@
+   Compiling ptl_vm v0.1.0 (/root/PotatoLang/ptl_vm)
+    Finished `release` profile [optimized] target(s) in 12.17s
+     Running unittests src/lib.rs (/root/.cache/ptl-targets/m6/release/deps/ptl_vm-e37d00f43eb123d3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/frames.rs (/root/.cache/ptl-targets/m6/release/deps/frames-c88a8c8a9220204b)
+
+running 4 tests
+test exit_releases_frames_before_another_entry ... ok
+test fault_discards_frames_and_allows_another_entry ... ok
+test heap_return_remains_valid_after_frame_cleanup ... ok
+test deep_recursion_uses_no_native_call_stack ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/quickening.rs (/root/.cache/ptl-targets/m6/release/deps/quickening-1acc84ef4d3e11bc)
+
+running 9 tests
+test cached_fields_guard_declaration_identity_and_keep_cow ... ok
+test comparison_sites_guard_int_float_and_text ... ok
+test global_cache_never_keeps_a_value_or_an_initialization_assumption ... ok
+test indirect_call_cache_guards_target_and_current_captures ... ok
+test profiling_is_opt_in_and_pair_candidates_are_deterministic ... ok
+test quickened_faults_keep_exact_diagnostic_state ... ok
+test float_specialization_uses_shared_python_numeric_rules ... ok
+test specialize_deopt_and_respecialize_without_changing_bytecode ... ok
+test seeded_scalar_differential_cases ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+   Doc-tests ptl_vm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

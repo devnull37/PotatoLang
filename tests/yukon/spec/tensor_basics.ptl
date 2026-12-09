@@ -1,0 +1,4 @@
+let x = tensor([[1.0, 2.0], [3.0, 4.0]])
+print(x.shape, x.T.shape, len(x))
+print(x)
+print(zeros(2, 3).shape, ones(4).shape, eye(3).shape, arange(5).shape)

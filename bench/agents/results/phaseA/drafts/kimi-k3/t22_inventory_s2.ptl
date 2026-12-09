@@ -1,0 +1,47 @@
+var inv = {}
+let n = int(input())
+var i = 0
+var line = ""
+var parts = []
+var cmd = ""
+var name = ""
+var q = 0
+while i < n
+    line = input()
+    parts = line.split()
+    cmd = parts[0]
+    if cmd == "add"
+        name = parts[1]
+        q = int(parts[2])
+        if name in inv
+            inv[name] = inv[name] + q
+        else
+            inv[name] = q
+        end
+    elif cmd == "remove"
+        name = parts[1]
+        q = int(parts[2])
+        if name in inv and inv[name] >= q
+            inv[name] = inv[name] - q
+            if inv[name] == 0
+                del inv[name]
+            end
+        else
+            print(f"ERROR not enough {name}")
+        end
+    elif cmd == "query"
+        name = parts[1]
+        if name in inv
+            print(f"{name} {inv[name]}")
+        else
+            print(f"{name} 0")
+        end
+    elif cmd == "count"
+        print(len(inv))
+    end
+    i = i + 1
+end
+print("---")
+for key in sorted(inv)
+    print(f"{key} {inv[key]}")
+end

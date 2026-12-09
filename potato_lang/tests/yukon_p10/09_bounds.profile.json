@@ -1,0 +1,87 @@
+{
+  "schema": "ptl.profile/2",
+  "ms": 1898,
+  "tier": "vm",
+  "hot": [
+    {
+      "sym": "fn reduce",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/09_bounds.ptl:5:9-10",
+      "self_pct": 99.56695638855714,
+      "total_pct": 99.56695638855714,
+      "calls": 1
+    },
+    {
+      "sym": "<module>",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/09_bounds.ptl:9:7-8",
+      "self_pct": 0.4330436114428527,
+      "total_pct": 100,
+      "calls": 1
+    }
+  ],
+  "hot_lines": [
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/09_bounds.ptl:5:9-10",
+      "src": "        total += xs[i]",
+      "pct": 72.11780680521761
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/09_bounds.ptl:4:5-6",
+      "src": "    for i in range(len(xs))",
+      "pct": 27.449149583339537
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/09_bounds.ptl:1:1-2",
+      "src": "fn reduce()",
+      "pct": 0.4307581724144104
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/09_bounds.ptl:9:7-8",
+      "src": "print(reduce())",
+      "pct": 0.0022854390284422887
+    }
+  ],
+  "alloc": {
+    "bytes": 32007047,
+    "top": [
+      {
+        "sym": "fn reduce",
+        "bytes": 32000628
+      },
+      {
+        "sym": "<startup>",
+        "bytes": 4229
+      },
+      {
+        "sym": "<module>",
+        "bytes": 2190
+      }
+    ]
+  },
+  "kernels": [],
+  "notes": [
+    {
+      "code": "P804",
+      "sev": "info",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/09_bounds.ptl:5:18-19",
+      "sym": "fn reduce",
+      "msg": "bounds checks kept in the hot VM loop: 2000000 checked boxed-list reads",
+      "hint": "fix: use a bulk sum/reduction or a typed list and canonical range(len(xs)) loop so the JIT can hoist checks",
+      "src": "        total += xs[i]",
+      "fixes": [
+        {
+          "id": "P804.reduce",
+          "app": "maybe",
+          "title": "replace indexed loop with one checked sum",
+          "edits": [
+            {
+              "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/09_bounds.ptl:4:5-6:8",
+              "new": "total += sum(xs)"
+            }
+          ]
+        }
+      ],
+      "snippet": "5 |         total += xs[i]\n  |                  ^",
+      "docs": "potato explain P804"
+    }
+  ]
+}

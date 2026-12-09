@@ -1,0 +1,6 @@
+# Printing a float and reading the text back gives the same float again.
+let values = [0.1 + 0.2, 1.0 / 3.0, 2.0 ^ -1074, 10.0 ^ 16 + 2.0, -123.456]
+for v in values
+    say number(text(v)) == v, text(v)
+end
+say float(text(2.0 ^ 1023)) == 2.0 ^ 1023

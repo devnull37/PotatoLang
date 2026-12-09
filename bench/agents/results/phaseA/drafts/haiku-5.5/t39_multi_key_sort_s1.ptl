@@ -1,0 +1,5 @@
+let n = int(input())
+let recs = [(p[0], int(p[1]), int(p[2])) for p in [input().split() for _ in range(n)]]
+let s = sorted(recs, key=lambda r: (-r[2], r[1]))
+let lines = [f"{1 + min(j for j in range(len(s)) if s[j][1] == s[i][1] and s[j][2] == s[i][2])} {s[i][0]} {s[i][1]} {s[i][2]}" for i in range(len(s))]
+print("\n".join(lines))

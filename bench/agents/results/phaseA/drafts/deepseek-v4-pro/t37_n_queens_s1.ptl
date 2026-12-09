@@ -1,0 +1,52 @@
+fn search(row, n, cols, d1, d2, cur, res)
+    if row > n:
+        res[0] = res[0] + 1
+        if len(res[1]) == 0:
+            res[1] = cur[:]
+        end
+        return
+    end
+    var col = 1
+    while col <= n:
+        if not cols[col] and not d1[row + col] and not d2[row - col + n]:
+            cols[col] = True
+            d1[row + col] = True
+            d2[row - col + n] = True
+            cur.append(col)
+            search(row + 1, n, cols, d1, d2, cur, res)
+            cur.pop()
+            cols[col] = False
+            d1[row + col] = False
+            d2[row - col + n] = False
+        end
+        col = col + 1
+    end
+end
+
+fn nqueens(n)
+    let cols = [False] * (n + 1)
+    let d1 = [False] * (2 * n + 2)
+    let d2 = [False] * (2 * n + 2)
+    let res = [0, []]
+    search(1, n, cols, d1, d2, [], res)
+    return res
+end
+
+var t = int(input())
+var i = 0
+var n = 0
+var res = [0, []]
+var count = 0
+var first = []
+while i < t:
+    n = int(input())
+    res = nqueens(n)
+    count = res[0]
+    first = res[1]
+    if count == 0:
+        print("0")
+    else:
+        print(str(count) + " " + " ".join([str(x) for x in first]))
+    end
+    i = i + 1
+end

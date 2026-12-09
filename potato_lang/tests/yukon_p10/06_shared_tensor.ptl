@@ -1,0 +1,9 @@
+fn mutate()
+    var xs = zeros(512, 512)
+    for i in range(1200)
+        let snapshot = xs
+        xs[0, 0] = float(i)
+    end
+    return xs[0, 0]
+end
+print(mutate())

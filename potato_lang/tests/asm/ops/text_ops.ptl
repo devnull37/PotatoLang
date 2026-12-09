@@ -1,0 +1,14 @@
+# Text: joining with +, repeating with *, and comparing.
+say "ha" * 3, 3 * "ab", "x" * 0, "" * 1000000000000
+say "abc" + 1, 1 + "abc", "a" + nothing, "a" + true, "n" + false
+say "a" + [1, "two", [3]], [1] + "x"
+say "ab" + "cd", "Score: " + 5, "" + ""
+say "🥔" * 3 == "🥔🥔🥔", "é" * 3 == "ééé"
+say "abc" == "abc", "abc" != "abd", "" == ""
+say "apple" < "banana", "b" > "abc", "" < "a", "abc" <= "abc", "abc" >= "abd"
+say "a" * 0 == "", "x" * 1 == "x", "ab" * 5 == "ababababab"
+say "abc" * 2 == "abcabc", 4 * "ab" == "abababab"
+let big = "x" * 1000000
+say big == "x" * 1000000
+say "x" * 1000000 == big
+say "🥔ab" * 2 == "🥔ab🥔ab", "xyz" * 1 == "xyz"

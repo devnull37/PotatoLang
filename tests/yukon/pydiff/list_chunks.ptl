@@ -1,0 +1,4 @@
+let xs = list(range(1, 11))
+let size = 3
+print([xs[i:i + size] for i in range(0, len(xs), size)])
+print([xs[i] + xs[i + 1] for i in range(0, len(xs) - 1, 2)])

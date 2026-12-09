@@ -1,0 +1,77 @@
+fn parse(line)
+    let fields = []
+    var cur = ""
+    var inq = false
+    var i = 0
+    let n = len(line)
+    while i < n
+        let ch = line[i]
+        if inq
+            if ch == "\""
+                if i + 1 < n and line[i + 1] == "\""
+                    cur = cur + "\""
+                    i = i + 1
+                else
+                    inq = false
+                end
+            else
+                cur = cur + ch
+            end
+        else
+            if ch == "\""
+                inq = true
+            elif ch == ","
+                fields.append(cur)
+                cur = ""
+            else
+                cur = cur + ch
+            end
+        end
+        i = i + 1
+    end
+    fields.append(cur)
+    return fields
+end
+
+let names = input().split()
+let n = int(input().strip())
+let header = parse(input().rstrip("\r\n"))
+let gi = header.index(names[0])
+let vi = header.index(names[1])
+let sums = {}
+let counts = {}
+for _ in range(n - 1)
+    let f = parse(input().rstrip("\r\n"))
+    let g = f[gi]
+    if g not in counts
+        counts[g] = 0
+        sums[g] = 0
+    end
+    if vi < len(f)
+        let v = f[vi].strip()
+        if v != ""
+            counts[g] = counts[g] + 1
+            sums[g] = sums[g] + int(v)
+        end
+    end
+end
+for g in sorted(counts.keys())
+    let c = counts[g]
+    if c == 0
+        print(g + "|0|-")
+    else
+        let s = sums[g]
+        let num = abs(s) * 100
+        let q = (2 * num + c) // (2 * c)
+        var sign = ""
+        if s < 0 and q > 0
+            sign = "-"
+        end
+        let frac = q % 100
+        var fs = str(frac)
+        if frac < 10
+            fs = "0" + fs
+        end
+        print(g + "|" + str(c) + "|" + sign + str(q // 100) + "." + fs)
+    end
+end

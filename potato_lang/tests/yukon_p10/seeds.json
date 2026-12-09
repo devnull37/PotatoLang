@@ -1,0 +1,62 @@
+[
+  {
+    "name": "01_dynamic_int",
+    "code": "P800",
+    "tier": "jit",
+    "cause": "untyped values"
+  },
+  {
+    "name": "02_dynamic_float",
+    "code": "P800",
+    "tier": "jit",
+    "cause": "untyped values"
+  },
+  {
+    "name": "03_list_growth",
+    "code": "P803",
+    "tier": "jit",
+    "cause": "list growth"
+  },
+  {
+    "name": "04_list_growth",
+    "code": "P803",
+    "tier": "jit",
+    "cause": "list growth"
+  },
+  {
+    "name": "05_shared_list",
+    "code": "P801",
+    "tier": "vm",
+    "cause": "storage is shared"
+  },
+  {
+    "name": "06_shared_tensor",
+    "code": "P801",
+    "tier": "vm",
+    "cause": "storage is shared"
+  },
+  {
+    "name": "07_unfused",
+    "code": "P802",
+    "tier": "jit",
+    "cause": "breaks expression fusion"
+  },
+  {
+    "name": "08_unfused",
+    "code": "P802",
+    "tier": "jit",
+    "cause": "breaks expression fusion"
+  },
+  {
+    "name": "09_bounds",
+    "code": "P804",
+    "tier": "vm",
+    "cause": "bounds checks kept"
+  },
+  {
+    "name": "10_noncontiguous",
+    "code": "P805",
+    "tier": "vm",
+    "cause": "non-contiguous view"
+  }
+]

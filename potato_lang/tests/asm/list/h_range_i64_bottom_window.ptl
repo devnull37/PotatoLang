@@ -1,0 +1,7 @@
+# The very bottom of the i64 range. The gap is worked out without overflowing.
+let lo = -9223372036854775807 - 1
+say lo
+say range(lo, lo + 2 + 1)
+say range(lo + 2, lo + 1)
+say range(lo, lo + 1)
+say range(lo + 1, lo + 1 + 1)

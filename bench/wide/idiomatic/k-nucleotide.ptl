@@ -1,0 +1,33 @@
+fn next_seed(s: int) -> int
+    return (s * 3877 + 29573) % 139968
+end
+
+fn work(n: int, seed: int) -> int
+    let alphabet = "ACGT"
+    var chars: list[str] = []
+    var state = seed
+    for i in range(n)
+        state = next_seed(state)
+        chars.append(alphabet[(state // 97) % 4])
+    end
+    let sequence = "".join(chars)
+    var counts: dict[str, int] = {}
+    for k in [1, 2, 3, 4, 6]
+        for i in range(n - k + 1)
+            let key = sequence[i:i + k]
+            counts[key] = counts.get(key, 0) + 1
+        end
+    end
+    var checksum = 0
+    for key, count in counts.items()
+        var hash = 0
+        for ch in key
+            hash = (hash * 31 + ord(ch)) % 1000000007
+        end
+        checksum = (checksum + hash * count) % 1000000007
+    end
+    return checksum
+end
+let n = int(sys.argv[1])
+let seed = int(sys.argv[2])
+print(work(n, seed))

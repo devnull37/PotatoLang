@@ -1,0 +1,7 @@
+let n = int(input())
+var lengths = []
+for _ in range(n)
+    let w = input().strip()
+    lengths.append(len(w))
+end
+print(sorted(lengths), max(lengths), sum(lengths) / len(lengths))

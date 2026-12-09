@@ -1,0 +1,6 @@
+# One value (or one list of values) is fine for min and max.
+say min(5)
+say max("abc")
+say min([9])
+say max([[1, 2]])
+say min([7])

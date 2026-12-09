@@ -1,0 +1,1 @@
+say replace(5, "a", "b")

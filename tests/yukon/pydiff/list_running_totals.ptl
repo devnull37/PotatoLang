@@ -1,0 +1,9 @@
+let xs = [3, 1, 4, 1, 5, 9, 2, 6]
+var running = []
+var acc = 0
+for x in xs
+    acc += x
+    running.append(acc)
+end
+print(running)
+print([max(xs[:i + 1]) for i in range(len(xs))])

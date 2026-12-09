@@ -1,0 +1,27 @@
+let header = list(map(int, input().split()))
+let K = header[0]
+let A = header[1]
+let coins = list(map(int, input().split()))
+let MOD = 1000000007
+let INF = A + 1
+
+let ways = [0] * (A + 1)
+let minimum = [INF] * (A + 1)
+ways[0] = 1
+minimum[0] = 0
+
+var coin = 0
+var amount = 0
+for coin in coins
+    for amount in range(coin, A + 1)
+        ways[amount] = (ways[amount] + ways[amount - coin]) % MOD
+        minimum[amount] = min(minimum[amount], minimum[amount - coin] + 1)
+    end
+end
+
+print(f"ways {ways[A]}")
+if minimum[A] == INF
+    print("min -1")
+else
+    print(f"min {minimum[A]}")
+end

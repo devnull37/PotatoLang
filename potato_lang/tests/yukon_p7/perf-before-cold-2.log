@@ -1,0 +1,2 @@
+19198
+JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 482.278272ms, cache_hits: 0, cache_load_time: 33.503013ms, background_submitted: 0, background_pending: 0, background_time: 0ns }

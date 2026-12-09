@@ -1,0 +1,33 @@
+
+running 26 tests
+test boundaries_opaque_handles_and_result_ownership ... ok
+test builtin_aliases_and_immutable_globals ... ok
+test boundary_stubs_check_types_and_convert_values_once ... ok
+test dynamic_fallback_propagates_and_keeps_unrelated_native_ids_valid ... ok
+test dynamic_power_result_is_not_assumed_integer_from_its_operands ... ok
+test comparison_chain_single_evaluation_and_lazy_rhs ... ok
+test indexed_assignment_and_augassign_evaluation_order ... ok
+test inferred_functions_recursion_and_forward_calls ... ok
+test keyword_order_and_defaults_evaluated_per_call ... ok
+test lists_value_semantics_places_range_steps_and_snapshot_iteration ... ok
+test none_fields_are_distinct_from_empty_tuples ... ok
+test optional_guard_flow_merges_and_short_circuits ... ok
+test optionals_narrow_and_inject_at_typed_calls_and_returns ... ok
+test python_arithmetic_and_promotion ... ok
+test rc_bearing_comparison_chain_has_definite_assignment ... ok
+test records_tuples_destructuring_and_field_places ... ok
+test resolved_module_names_respect_local_shadowing ... ok
+test runtime_imports_have_concrete_signatures_and_semantic_names ... ok
+test shape_descriptors_products_paths_and_fresh_call_bindings ... ok
+test short_circuit_and_while_continue ... ok
+test source_spans_and_faults_match_p3 ... ok
+test tensor_entry_guards_and_strided_descriptor_reads ... ok
+test generated_yukon_programs_match_r3_reference ... ok
+P4 typed perf: 18/18 functions lowered
+test typed_perf_function_coverage ... ok
+test unsupported_callee_body_propagates_through_mutual_recursion ... ok
+P4 20k-line lowering (including IR verification): best 8.596 ms, median 10.140 ms
+test twenty_thousand_lines_lowering_acceptance ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+

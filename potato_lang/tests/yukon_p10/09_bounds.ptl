@@ -1,0 +1,9 @@
+fn reduce()
+    let xs = [3] * 2000000
+    var total = 0
+    for i in range(len(xs))
+        total += xs[i]
+    end
+    return total
+end
+print(reduce())

@@ -1,0 +1,5 @@
+# Text search edges: needle longer than the text, equal texts, empty needle.
+say "abc" in "ab", "ab" in "ab", "" in "", "abc" in "xabcx", "abc" in "xab"
+say "ab" in "abab", "b" in "ab", "ba" in "abab", "a" not in "bcd"
+# Text search edges, continued: an empty text cannot hold a non-empty needle.
+say "a" in "", "" in "a", "a" not in ""

@@ -1,0 +1,144 @@
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.53s
+     Running tests/gradcheck.rs (/tmp/ptl-m4-tensor-target/debug/deps/gradcheck-3479f4c2f6931e7f)
+
+running 8 tests
+test grad_api_behaviour ... ok
+test grad_binary_ops_with_broadcasting ... add: 20 elements, max_abs=1.196e-10, max_rel=7.257e-10
+sub: 20 elements, max_abs=1.738e-10, max_rel=7.505e-10
+mul: 20 elements, max_abs=8.217e-11, max_rel=1.157e-9
+div: 20 elements, max_abs=8.402e-11, max_rel=4.631e-10
+pow: 20 elements, max_abs=1.661e-10, max_rel=5.678e-10
+scalar-broadcast: 13 elements, max_abs=9.378e-11, max_rel=9.731e-11
+scalar helpers: 12 elements, max_abs=5.758e-11, max_rel=3.432e-11
+rdiv/pow_scalar: 8 elements, max_abs=1.478e-10, max_rel=1.097e-9
+bias add: 24 elements, max_abs=5.640e-11, max_rel=7.846e-10
+bias mul: 24 elements, max_abs=4.510e-11, max_rel=2.845e-10
+rem: 20 elements, max_abs=4.664e-11, max_rel=3.567e-10
+floor_div (zero grad): 20 elements, max_abs=1.116e-10, max_rel=7.505e-10
+maximum: 20 elements, max_abs=1.233e-10, max_rel=7.219e-10
+minimum: 20 elements, max_abs=6.337e-11, max_rel=2.185e-10
+clip: 20 elements, max_abs=2.512e-11, max_rel=6.887e-11
+ok
+test grad_composite_mlp_and_reuse ... mlp: 36 elements, max_abs=5.620e-11, max_rel=2.540e-9
+reuse: 3 elements, max_abs=7.909e-11, max_rel=8.229e-11
+ok
+test grad_matmul ... matmul 2d: 56 elements, max_abs=7.942e-10, max_rel=1.070e-8
+matmul mat@vec: 42 elements, max_abs=1.070e-10, max_rel=1.618e-9
+matmul vec@mat: 40 elements, max_abs=7.476e-11, max_rel=1.585e-10
+matmul dot: 14 elements, max_abs=6.015e-11, max_rel=2.996e-10
+matmul batched broadcast: 42 elements, max_abs=1.899e-10, max_rel=3.977e-10
+matmul a^T: 45 elements, max_abs=3.381e-10, max_rel=8.331e-10
+ok
+test grad_reductions ... sum all: 60 elements, max_abs=2.016e-10, max_rel=1.509e-10
+sum axis: 60 elements, max_abs=1.023e-10, max_rel=1.180e-9
+mean axis: 60 elements, max_abs=2.728e-11, max_rel=6.620e-10
+max axis: 60 elements, max_abs=9.850e-11, max_rel=1.180e-9
+min axis: 60 elements, max_abs=4.441e-11, max_rel=2.277e-10
+sum axis: 60 elements, max_abs=1.023e-10, max_rel=1.180e-9
+mean axis: 60 elements, max_abs=2.728e-11, max_rel=6.620e-10
+max axis: 60 elements, max_abs=9.850e-11, max_rel=1.180e-9
+min axis: 60 elements, max_abs=4.441e-11, max_rel=2.277e-10
+sum axis: 60 elements, max_abs=1.659e-10, max_rel=3.523e-10
+mean axis: 60 elements, max_abs=4.148e-11, max_rel=3.523e-10
+max axis: 60 elements, max_abs=8.728e-11, max_rel=2.588e-10
+min axis: 60 elements, max_abs=1.334e-10, max_rel=2.661e-10
+sum axis: 60 elements, max_abs=1.659e-10, max_rel=3.523e-10
+mean axis: 60 elements, max_abs=4.148e-11, max_rel=3.523e-10
+max axis: 60 elements, max_abs=8.728e-11, max_rel=2.588e-10
+min axis: 60 elements, max_abs=1.334e-10, max_rel=2.661e-10
+sum axis: 60 elements, max_abs=9.952e-11, max_rel=1.604e-10
+mean axis: 60 elements, max_abs=1.806e-11, max_rel=2.980e-10
+max axis: 60 elements, max_abs=4.715e-11, max_rel=1.604e-10
+min axis: 60 elements, max_abs=3.700e-11, max_rel=1.269e-10
+sum axis: 60 elements, max_abs=9.952e-11, max_rel=1.604e-10
+mean axis: 60 elements, max_abs=1.806e-11, max_rel=2.980e-10
+max axis: 60 elements, max_abs=4.715e-11, max_rel=1.604e-10
+min axis: 60 elements, max_abs=3.700e-11, max_rel=1.269e-10
+sum axis: 60 elements, max_abs=9.952e-11, max_rel=1.604e-10
+mean axis: 60 elements, max_abs=1.806e-11, max_rel=2.980e-10
+max axis: 60 elements, max_abs=4.715e-11, max_rel=1.604e-10
+min axis: 60 elements, max_abs=3.700e-11, max_rel=1.269e-10
+sum axis: 60 elements, max_abs=9.952e-11, max_rel=1.604e-10
+mean axis: 60 elements, max_abs=1.806e-11, max_rel=2.980e-10
+max axis: 60 elements, max_abs=4.715e-11, max_rel=1.604e-10
+min axis: 60 elements, max_abs=3.700e-11, max_rel=1.269e-10
+prod all: 60 elements, max_abs=2.587e-26, max_rel=3.069e-11
+min all: 60 elements, max_abs=1.030e-11, max_rel=7.714e-12
+prod axis: 60 elements, max_abs=7.175e-11, max_rel=3.424e-9
+var axis: 60 elements, max_abs=4.292e-11, max_rel=2.624e-9
+std axis: 60 elements, max_abs=6.267e-11, max_rel=4.078e-9
+prod axis: 60 elements, max_abs=7.175e-11, max_rel=3.424e-9
+var axis: 60 elements, max_abs=4.292e-11, max_rel=2.624e-9
+std axis: 60 elements, max_abs=6.267e-11, max_rel=4.078e-9
+prod axis: 60 elements, max_abs=2.154e-11, max_rel=8.580e-10
+var axis: 60 elements, max_abs=6.972e-11, max_rel=2.172e-9
+std axis: 60 elements, max_abs=1.257e-10, max_rel=1.893e-9
+prod axis: 60 elements, max_abs=2.154e-11, max_rel=8.580e-10
+var axis: 60 elements, max_abs=6.972e-11, max_rel=2.172e-9
+std axis: 60 elements, max_abs=1.257e-10, max_rel=1.893e-9
+prod axis: 60 elements, max_abs=7.727e-12, max_rel=1.956e-9
+var axis: 60 elements, max_abs=5.909e-11, max_rel=9.929e-8
+std axis: 60 elements, max_abs=3.085e-11, max_rel=3.273e-8
+prod axis: 60 elements, max_abs=7.727e-12, max_rel=1.956e-9
+var axis: 60 elements, max_abs=5.909e-11, max_rel=9.929e-8
+std axis: 60 elements, max_abs=3.085e-11, max_rel=3.273e-8
+prod axis: 60 elements, max_abs=7.727e-12, max_rel=1.956e-9
+var axis: 60 elements, max_abs=5.909e-11, max_rel=9.929e-8
+std axis: 60 elements, max_abs=3.085e-11, max_rel=3.273e-8
+prod axis: 60 elements, max_abs=7.727e-12, max_rel=1.956e-9
+var axis: 60 elements, max_abs=5.909e-11, max_rel=9.929e-8
+std axis: 60 elements, max_abs=3.085e-11, max_rel=3.273e-8
+mean all: 60 elements, max_abs=3.798e-12, max_rel=1.706e-10
+max all: 60 elements, max_abs=7.648e-12, max_rel=5.726e-12
+var all: 60 elements, max_abs=4.073e-11, max_rel=1.507e-8
+std axis: 60 elements, max_abs=1.257e-10, max_rel=1.893e-9
+var ddof: 60 elements, max_abs=7.554e-11, max_rel=2.722e-7
+logsumexp all: 60 elements, max_abs=1.545e-10, max_rel=2.602e-8
+logsumexp axis: 60 elements, max_abs=1.030e-10, max_rel=2.343e-9
+logsumexp keepdims: 60 elements, max_abs=4.194e-11, max_rel=9.070e-10
+ok
+test grad_shape_ops ... reshape: 60 elements, max_abs=1.630e-9, max_rel=4.217e-8
+flatten: 60 elements, max_abs=7.025e-11, max_rel=9.485e-9
+permute: 60 elements, max_abs=3.538e-10, max_rel=1.328e-8
+transpose+reshape(copy): 60 elements, max_abs=4.527e-11, max_rel=1.099e-9
+slice: 60 elements, max_abs=2.159e-11, max_rel=1.972e-11
+narrow: 60 elements, max_abs=1.016e-10, max_rel=6.151e-10
+broadcast_to: 4 elements, max_abs=1.401e-11, max_rel=7.026e-11
+unsqueeze/squeeze: 60 elements, max_abs=7.025e-11, max_rel=9.485e-9
+concat: 90 elements, max_abs=9.043e-11, max_rel=7.328e-10
+stack: 120 elements, max_abs=9.100e-11, max_rel=9.223e-9
+where: 65 elements, max_abs=1.994e-10, max_rel=3.408e-9
+copy: 60 elements, max_abs=1.194e-10, max_rel=4.025e-8
+astype f64: 60 elements, max_abs=7.025e-11, max_rel=9.485e-9
+contiguous: 60 elements, max_abs=1.194e-10, max_rel=4.025e-8
+slice neg step + newaxis: 60 elements, max_abs=4.821e-11, max_rel=1.912e-10
+take (repeated idx): 60 elements, max_abs=2.022e-10, max_rel=1.218e-8
+masked_select: 60 elements, max_abs=5.567e-11, max_rel=1.378e-9
+rearrange: 60 elements, max_abs=2.355e-10, max_rel=1.034e-8
+rearrange split: 60 elements, max_abs=2.169e-10, max_rel=5.299e-9
+transpose_all/expand_dims/squeeze_all: 60 elements, max_abs=4.527e-11, max_rel=1.099e-9
+ok
+test grad_softmax_family ... softmax -1: 24 elements, max_abs=1.702e-11, max_rel=4.494e-9
+softmax 0: 24 elements, max_abs=2.008e-11, max_rel=7.712e-10
+log_softmax -1: 24 elements, max_abs=1.174e-10, max_rel=3.791e-9
+log_softmax 0: 24 elements, max_abs=1.439e-10, max_rel=1.990e-9
+cross_entropy idx: 24 elements, max_abs=5.273e-11, max_rel=5.063e-9
+cross_entropy unnormalized dense: 48 elements, max_abs=5.664e-10, max_rel=4.916e-9
+mse: 48 elements, max_abs=3.364e-11, max_rel=1.792e-9
+cross_entropy dense (both): 48 elements, max_abs=6.431e-11, max_rel=3.703e-9
+cross_entropy 3d: 30 elements, max_abs=5.289e-11, max_rel=1.428e-8
+ok
+test grad_unary_ops ... exp: 20 elements, max_abs=1.212e-10, max_rel=1.257e-9
+log: 20 elements, max_abs=1.179e-10, max_rel=6.495e-11
+tanh: 20 elements, max_abs=6.422e-11, max_rel=1.216e-9
+sigmoid: 20 elements, max_abs=6.996e-11, max_rel=9.135e-10
+relu: 20 elements, max_abs=3.375e-11, max_rel=1.220e-10
+sqrt: 20 elements, max_abs=5.640e-11, max_rel=3.957e-10
+abs: 20 elements, max_abs=3.959e-11, max_rel=1.220e-10
+neg: 20 elements, max_abs=9.844e-11, max_rel=5.074e-10
+gelu: 20 elements, max_abs=5.388e-11, max_rel=2.711e-9
+ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s
+

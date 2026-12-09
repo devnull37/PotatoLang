@@ -1,0 +1,21 @@
+var i = 0
+while i < 10
+    i += 1
+    if i % 2 == 0
+        continue
+    end
+    if i > 7
+        break
+    end
+    print(i, end=" ")
+end
+print()
+for ch in "ab"
+    print(ch)
+end
+for t in (1, 2)
+    print(t)
+end
+for _ in range(2)
+    print("again")
+end

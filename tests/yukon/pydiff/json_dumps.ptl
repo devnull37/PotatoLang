@@ -1,0 +1,4 @@
+print(json.dumps({"name": "spud", "age": 3, "tags": ["a", "b"], "ok": True, "none": None, "w": 2.5}))
+print(json.dumps([1, "two", [3.0]]))
+print(json.dumps("quote\"d"), json.dumps(5), json.dumps(None))
+print(json.dumps({"b": 1, "a": 2}))

@@ -1,0 +1,5 @@
+say "neg"
+sleep((0.0 - 2.5) * 1000)
+sleep(0.0 - 0.001)
+sleep(0.5 * 60000)
+say "ok"

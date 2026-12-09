@@ -1,0 +1,49 @@
+   Compiling foldhash v0.2.0
+   Compiling libm v0.2.16
+   Compiling hashbrown v0.17.1
+   Compiling allocator-api2 v0.2.21
+   Compiling wasmtime-internal-core v49.0.2
+   Compiling cranelift-bitset v0.136.2
+   Compiling equivalent v1.0.2
+   Compiling indexmap v2.14.2
+   Compiling cranelift-entity v0.136.2
+   Compiling bumpalo v3.20.3
+   Compiling smallvec v1.16.2
+   Compiling rustc-hash v2.1.3
+   Compiling arbitrary v1.5.0
+   Compiling fnv v1.0.7
+   Compiling hashbrown v0.16.1
+   Compiling log v0.4.34
+   Compiling regalloc2 v0.15.2
+   Compiling cranelift-control v0.136.2
+   Compiling gimli v0.33.0
+   Compiling cranelift-assembler-x64 v0.136.2
+   Compiling cranelift-bforest v0.136.2
+   Compiling target-lexicon v0.13.5
+   Compiling cranelift-codegen-shared v0.136.2
+   Compiling libc v0.2.190
+   Compiling anyhow v1.0.104
+   Compiling bitflags v1.3.2
+   Compiling region v3.0.2
+   Compiling wasmtime-internal-jit-icache-coherence v49.0.2
+   Compiling memmap2 v0.9.11
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+   Compiling cranelift-codegen v0.136.2
+   Compiling cranelift-native v0.136.2
+   Compiling cranelift-module v0.136.2
+   Compiling cranelift-jit v0.136.2
+   Compiling cranelift-frontend v0.136.2
+    Finished `release` profile [optimized + debuginfo] target(s) in 3m 23s
+     Running tests/cache.rs (/root/.cache/ptl-targets/p7b/release/deps/cache-4d817aaaa4dcf70e)
+
+running 7 tests
+test background_compilation_returns_owned_code_without_executing_hosts ... ok
+test cached_compound_returns_preserve_list_ownership ... ok
+test concurrent_cache_writers_publish_complete_artifacts ... ok
+test compact_keys_preserve_float_bits_and_all_ir_operands ... ok
+test preferred_speed_probe_falls_back_and_then_reuses_speed_code ... ok
+test roundtrip_invalidation_and_corruption_are_safe_misses ... ok
+test runtime_addresses_are_rebound_for_the_current_registry ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

@@ -1,0 +1,30 @@
+fn is_leap(y)
+  return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+end
+
+fn ordinal(s)
+  let parts = s.split("-")
+  let y = int(parts[0])
+  let m = int(parts[1])
+  let d = int(parts[2])
+  let cum = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+  let py = y - 1
+  var total = 365 * py + py // 4 - py // 100 + py // 400 + cum[m - 1] + d
+  if m > 2 and is_leap(y)
+    total = total + 1
+  end
+  return total
+end
+
+let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+let base = ordinal("2000-01-01")
+let n = int(input())
+var k = 0
+while k < n
+  let parts = input().split()
+  let a = ordinal(parts[0])
+  let b = ordinal(parts[1])
+  let idx = (b - base + 5) % 7
+  print(f"{b - a} {names[idx]}")
+  k = k + 1
+end

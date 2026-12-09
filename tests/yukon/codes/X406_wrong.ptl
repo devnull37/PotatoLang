@@ -1,0 +1,3 @@
+let z = zeros(3)
+let l = log(z)
+print(l.shape)

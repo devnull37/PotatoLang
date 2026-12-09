@@ -1,0 +1,85 @@
+fn tokenize(s)
+    let out = []
+    var cur = ""
+    for ch in s:
+        if ch.isdigit():
+            cur = cur + ch
+        else:
+            if cur != "":
+                out.append(cur)
+                cur = ""
+            if ch != " ":
+                out.append(ch)
+        end
+    end
+    if cur != "":
+        out.append(cur)
+    end
+    return out
+end
+
+fn atom(t, st)
+    let c = t[st[0]]
+    st[0] = st[0] + 1
+    if c == "-":
+        return -atom(t, st)
+    end
+    if c == "(":
+        let v = expr(t, st)
+        st[0] = st[0] + 1
+        return v
+    end
+    return int(c)
+end
+
+fn term(t, st)
+    var v = atom(t, st)
+    while st[0] < len(t) and (t[st[0]] == "*" or t[st[0]] == "/"):
+        let op = t[st[0]]
+        st[0] = st[0] + 1
+        let r = atom(t, st)
+        if op == "*":
+            v = v * r
+        else:
+            if r == 0:
+                st[1] = 1
+                v = 0
+            else:
+                var q = abs(v) // abs(r)
+                if (v < 0) != (r < 0):
+                    q = -q
+                end
+                v = q
+            end
+        end
+    end
+    return v
+end
+
+fn expr(t, st)
+    var v = term(t, st)
+    while st[0] < len(t) and (t[st[0]] == "+" or t[st[0]] == "-"):
+        let op = t[st[0]]
+        st[0] = st[0] + 1
+        let r = term(t, st)
+        if op == "+":
+            v = v + r
+        else:
+            v = v - r
+        end
+    end
+    return v
+end
+
+let n = int(input())
+for i in range(n):
+    let line = input()
+    let t = tokenize(line)
+    let st = [0, 0]
+    let v = expr(t, st)
+    if st[1] == 1:
+        print("DIV0")
+    else:
+        print(v)
+    end
+end

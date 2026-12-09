@@ -1,0 +1,2 @@
+# Only one sign is allowed.
+say int("+-5")

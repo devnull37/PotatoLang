@@ -1,0 +1,7 @@
+fn double(x: int) -> int
+    return x * 2
+end
+let v = None
+if v is None and True
+    print("none", double(2), f"hi {'spud'}")
+end

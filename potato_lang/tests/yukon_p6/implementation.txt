@@ -1,0 +1,143 @@
+P6 — Yukon JIT optimizations and regression repair
+
+Scope and status
+Implemented the three requested priorities and P6's optimization mechanisms.
+The performance acceptance gate is still open: the typed probe geomean exceeds
+1.5x gcc -O2. Do not advertise an all-program >=20x CPython result. The user's
+>=20x target takes precedence over the older >=10x North star text. Exact results,
+including slower observations, follow in measurements.txt and the raw JSON.
+E5 evaluation files, legacy benchmark sources, and assembly implementation files
+were not edited. No git writes or commits were made.
+
+List regression: causes and fixes
+The bytecode method receiver and the source binding both owned the same list.
+Keeping the old binding during a callback-free mutation made RC/COW see sharing
+on every append. Index-read temporaries could also outlive their expression and
+leave another owner. Typed binding guards compounded the problem by rescanning
+the entire list after every mutation. Native compiler temporaries caused another
+COW cliff: swap RHS snapshots remained live across the next mutation.
+
+The VM moves a plain callback-free list receiver out of the binding while the
+method executes, then consumes its immediately following write-back. It moves
+unguarded or proven guard-preserving indexed writes as well. Captured temporary
+receivers, index sources, and non-scalar call arguments are cleared at last use.
+For list[T], append/insert check only the added value; extend checks only its new
+elements; deletion/reordering preserve the established element invariant.
+Native lowering releases single-definition compiler temporaries after their last
+structural use, zeroing the local so later cleanup and OSR do not release twice.
+Real source copies, argument copies, and iterator snapshots retain their owners.
+Invalid mutations and finite-pop faults preserve the old binding in diagnostics.
+Methods with callbacks, unsupported annotations and nested guarded places retain
+the conservative path. Only amortized append and scalar index updates are O(1);
+insert/remove/reverse/clear/extend retain their natural operation costs.
+
+Bounded regressions kill children and fail promptly: the entire speed/lists
+fixture has a 12-second bound in default/VM/JIT; 300,000 annotated appends and
+indexed writes have a 12-second VM bound; 10,000 swaps in a million-element native
+list have an 8-second bound. Both feature-enabled and VM-only builds are covered.
+
+Active-loop tier-up
+Cold loop latches inspect the current function table after ticking P5's tier-up
+counter. When speed code is installed, a stack snapshot carries every local slot
+plus the active hidden range counters/endpoints/steps and a continuation site ID.
+The optimized entry restores that state and jumps to the matching latch after
+the already executed body. Nested ranges, negative steps, while, continue,
+retained lists and post-transfer faults are tested. Ownership and logical call
+depth transfer without retaining/releasing the snapshot's references twice.
+The abandoned cold physical frame stays on the stack until its continuation
+returns. Compilation remains synchronous. This is cold-native-to-speed-native
+OSR; unsupported VM loops do not become native through speculation.
+
+Native coverage
+Mixed integer/float arithmetic runs unboxed; comparisons preserve exact integer
+ordering/equality beyond 2^53 and at the i64 endpoints. Closed-world monomorphic
+integer calls to float-annotated scalar parameters can specialize their native
+storage to integer, preserving Python-visible str/repr and return representation.
+Public annotations and VM boundary guards keep their original meaning.
+List/generator comprehensions, filters, membership, f-strings (debug fields,
+dynamic specs, !r/!s/!a), and string +=/*= lower natively. Integer-list membership,
+index and sorted use raw native arrays, avoiding whole-list boxing. Scalar list
+bridge encoding/decoding avoids one heap allocation per element. Pure host calls
+recompute during diagnostic replay; output/RNG/files/input events still replay
+their recorded results so effects happen once.
+
+Constructs still falling back
+Unknown/Any signatures and dynamic operations; closures/function-valued calls;
+unsupported dynamic unions or containers; dict/set comprehensions; list
+destructuring; generic mutating host-method write-back and callback sort keys;
+imports/captured mutable globals and unsupported synthetic module bodies;
+tracked AD tensor arguments, permissive nonfinite mode and custom VM depth limits.
+Float annotations admitting stored integers still need VM execution when calls
+are heterogeneous, container/record representation would change, or dynamically
+typed return/builtin results cannot be represented without coercion. For example,
+mixed-element float lists and min(1, 2.5) inside formatting remain conservative.
+Native support does not make every runtime import cheap: opaque values still use
+the host bridge. coverage.log records the actual public benchmark paths.
+
+P6 optimization policy
+Speed-tier inlining uses Cranelift Context::inline, one level, <=160 CLIF
+instructions per callee and <=512 added instructions per caller. Loop-bearing
+callees are excluded to preserve continuation-site identity. Boundary guards,
+depth checks and fault status propagation remain intact.
+Bounds checks are removed for range(0, len(xs), 1) reads when neither xs nor the
+index is written in the body, including compiler aliases. Writes invalidate the
+proof. A changed-index regression verifies R205 remains reachable.
+Integer expression trees and same-line staged compiler temporaries combine all
+intermediate overflow flags into one cold trap before effects/control flow or a
+source-local write. Overflow cancellation still traps R202 at the original line.
+Float checks retain strict ordering/no contraction and finite-result behavior.
+Records and tuples keep flattened scalar slots; range state is scalar and the
+OSR snapshot is a stack slot. A thread-local counting allocator surrounds the
+actual ten-million-iteration Point/tuple/range loop and observes zero allocations.
+Compilation, boxing a result outside the loop, and arbitrary host imports are
+outside this allocation claim.
+
+Measurement method and limits
+Before is a preserved release binary built before P6 edits, not P5's historical
+timing. Perf and speed run the existing P5 canonical Yukon twins against their
+unchanged Python references. Seven fresh processes per completed engine, rotated
+order, CPU 7, PTL_THREADS=1, nice -n 10. Tables include best and median; speedups
+use best/best from the corresponding CPython batch. Startup, frontend, bytecode,
+cold JIT and synchronous tier-up are included. A baseline engine timing out at
+60 seconds has no successful timing, rather than an invented 60-second sample.
+The four added P6 probes rotate both preserved binaries, CPython and gcc -O2
+in the same batch. C compilation is excluded and reported separately. Existing
+perf C references use their unchanged runner's -O3 settings. Warm calls and
+frontend/compile times are reported separately; they are not fresh-process times.
+This shared VPS has significant load variation; raw observations are retained.
+Process allocation counts/RSS are unavailable through the existing perf runner
+when /usr/bin/time is absent; perf instruction counters are unavailable here.
+Fuzz RSS is measured via resource.getrusage. Zero points allocations are measured
+by the dedicated allocator test, not inferred from missing profiler output.
+
+Verification and reproduction
+verify.sh serializes the low-priority two-job build, affected release suites,
+all standalone JIT/VM tests and VM-only feature tests. The full root release suite
+is also logged. Every cargo test uses -- --test-threads=2. Public parity compares
+stdout, exit and complete detailed diagnostic JSON, not only result values.
+Final fuzzing runs 100,000 freshly generated checked source programs, seed 20533;
+it is an incremental verification batch, not another million-program claim.
+measure.sh reproduces post-build measurements while both binary snapshots exist.
+report.py validates raw sample counts/parity and assembles measured-tables.txt.
+All build targets and scratch are under /root/.cache/ptl-targets/p6{,/scratch};
+they are deleted after durable results are saved. Rebuilding regenerates them.
+Root package codegen-units=16 is a command-line release override; dependencies
+retain one codegen unit. No cargo builds/tests overlap in this work package.
+
+Open work
+The <=1.5x C gate and >=20x plain-code target remain unmet. Bounds/checked numeric
+loop optimization needs broader range proofs and lower guard costs; Cranelift
+does not provide a loop vectorizer. Opaque runtime bridges and fresh-process
+compile costs still matter. VM lists regain linear mutation but still have VM
+dispatch and guard overhead relative to the historical 48 ms phase-2 result.
+Background compilation/disk caching belong to P7, not this work package. E5 must
+evaluate the complete release manifest; these runnable subsets are not that gate.
+
+Primary source changes
+ptl_vm/src/vm.rs; potato_lang/src/vm/yukon.rs
+ptl_jit/src/{jit,runtime}.rs; ptl_jit/tests/p6.rs
+potato_lang/src/jit/{mod,tier,lower,semantics,hosts,native_values,specialize}.rs
+potato_lang/tests/yukon_p6.rs; potato_lang/examples/p6_measure.rs
+bench/perf/p6.py; bench/perf/p6/{points,sum_floats,bounds,inline}.{ptl,py,c}
+potato_lang/tests/yukon_p5.rs: native comprehension expectation updated for new coverage.
+potato_lang/tests/yukon_p6/: reproduction scripts, durable results and this report.

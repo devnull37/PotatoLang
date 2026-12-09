@@ -1,0 +1,16 @@
+# slice with the extreme whole numbers, on lists and text
+let lo = -9223372036854775807 - 1
+let hi = 9223372036854775807
+say slice("abc", lo, hi)
+say slice("abc", hi, lo)
+say slice("abc", lo, lo)
+say slice("abc", hi, hi)
+say slice("abc", 0, lo)
+say slice([1, 2, 3], lo)
+say slice([1, 2, 3], hi, 0)
+say slice([1, 2, 3], 0, lo)
+say slice([1, 2, 3], lo, hi)
+say slice("héllo wörld", lo, -9223372036854775807)
+say slice("日本語です", 2, hi)
+say slice("日本語です", lo, -1)
+say slice(["a", "b"], -1, -9223372036854775807)

@@ -1,0 +1,14 @@
+# Hardening: "add" and "+=" change the list itself, so every name for that list sees the change.
+# "+" on lists makes a new list instead, so the names no longer share it.
+var a = [1]
+var b = a
+b += 2
+a += [3]
+a += [4]
+say a, b, a == b
+var d = a + []
+d += 9
+say d == a, a == [1, 2, [3], [4]], b[-1] == [4], d[-1]
+let e = a
+a += 5
+say e == a

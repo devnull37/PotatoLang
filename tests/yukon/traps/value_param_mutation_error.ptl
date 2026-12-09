@@ -1,0 +1,6 @@
+fn add_item(xs: list[int])
+    xs.append(4)
+end
+var basket = [1]
+add_item(basket)
+print(basket)

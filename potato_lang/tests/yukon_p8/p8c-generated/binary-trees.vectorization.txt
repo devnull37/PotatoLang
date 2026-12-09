@@ -1,0 +1,136 @@
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:24:40: missed: statement clobbers memory: longjmp (_1, 1);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:24:40: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:148:91: missed: statement clobbers memory: _388 = fn0d (c_17(D), l0_13(D), _508);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:148:91: missed: statement clobbers memory: _393 = fn0d (c_17(D), l0_13(D), iftmp.14_103);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:151:93: missed: statement clobbers memory: _124 = fn0d (c_17(D), l0_13(D), iftmp.16_123);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:148:91: missed: statement clobbers memory: _355 = fn0d (c_17(D), l0_13(D), _310);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:148:91: missed: statement clobbers memory: _360 = fn0d (c_17(D), l0_13(D), iftmp.14_144);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:151:93: missed: statement clobbers memory: _165 = fn0d (c_17(D), l0_13(D), iftmp.16_164);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:148:91: missed: statement clobbers memory: _311 = fn0d (c_17(D), l0_13(D), _374);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:148:91: missed: statement clobbers memory: _316 = fn0d (c_17(D), l0_13(D), iftmp.14_226);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:151:93: missed: statement clobbers memory: _247 = fn0d (c_17(D), l0_13(D), iftmp.16_246);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:148:91: missed: statement clobbers memory: _429 = fn0d (c_17(D), l0_13(D), _88);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:148:91: missed: statement clobbers memory: _129 = fn0d (c_17(D), l0_13(D), iftmp.14_267);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:151:93: missed: statement clobbers memory: _288 = fn0d (c_17(D), l0_13(D), iftmp.16_287);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:53:108: missed: statement clobbers memory: fault (c_17(D));
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:53:74: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:53:74: note: ***** The result for vector mode V32QI would be the same
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:53:74: note: ***** Re-trying analysis with vector mode V16QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:53:74: note: ***** Analysis failed with vector mode V16QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:53:74: note: ***** Re-trying analysis with vector mode V8QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:53:74: note: ***** Analysis failed with vector mode V8QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:53:74: note: ***** Re-trying analysis with vector mode V4QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:53:74: note: ***** Analysis failed with vector mode V4QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:108:113: missed: statement clobbers memory: _24 = fn0 (c_13(D), _8, l0_16(D), _36);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:111:115: missed: statement clobbers memory: _29 = fn0 (c_13(D), _8, l0_16(D), _26);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:75:32: missed: statement clobbers memory: _40 = fn0d (c_13(D), l0_16(D), l1_15(D));
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:80: missed: statement clobbers memory: fault (c_13(D));
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:16: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:16: note: ***** The result for vector mode V32QI would be the same
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:16: note: ***** Re-trying analysis with vector mode V16QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:16: note: ***** Analysis failed with vector mode V16QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:16: note: ***** Re-trying analysis with vector mode V8QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:16: note: ***** Analysis failed with vector mode V8QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:16: note: ***** Re-trying analysis with vector mode V4QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:16: note: ***** Analysis failed with vector mode V4QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:108:113: missed: statement clobbers memory: _71 = fn0 (c_2(D), _70, l0_6(D), 3);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:111:115: missed: statement clobbers memory: _83 = fn0 (c_2(D), _70, l0_6(D), 4);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:111:115: missed: statement clobbers memory: _39 = fn0 (c_2(D), _26, l0_6(D), 2);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:75:32: missed: statement clobbers memory: _7 = fn0d (c_2(D), l0_6(D), 0);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:80: missed: statement clobbers memory: fault (c_2(D));
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:80: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:74:80: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:178:109: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:178:109: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:179:474: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:179:474: missed: not vectorized: number of iterations cannot be computed.
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:213:109: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:213:109: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:214:474: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:214:474: missed: not vectorized: number of iterations cannot be computed.
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:242:12: note: vectorized 0 loops in function.
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:242:12: missed: splitting region at control altering definition _27 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:245:80: missed: statement clobbers memory: _27 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:245:80: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:245:80: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:245:80: missed: splitting region at control altering definition _38 = fn0 (&context, _5, _4, _2);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:71: missed: statement clobbers memory: p_178 = ptl_aot_list_new (_177, 0, 16383);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:25:61: missed: statement clobbers memory: _181 = ptl_aot_failed (_180);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:67:67: missed: statement clobbers memory: ptl_aot_list_drop (l4_37);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:218:113: missed: statement clobbers memory: _153 = fn0.constprop (&context, _152, p_178);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:67:67: missed: statement clobbers memory: ptl_aot_list_drop (p_139);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:237:74: missed: statement clobbers memory: ptl_aot_host (_127, 0, &D.5945);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:25:61: missed: statement clobbers memory: _185 = ptl_aot_failed (_184);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:190:83: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:225:57: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:71: missed: statement clobbers memory: p_115 = ptl_aot_list_new (_114, 0, _102);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:25:61: missed: statement clobbers memory: _118 = ptl_aot_failed (_117);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:67:67: missed: statement clobbers memory: ptl_aot_list_drop (l4_77);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:183:113: missed: statement clobbers memory: _90 = fn0.constprop (&context, _89, p_115);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:45:68: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:67:67: missed: statement clobbers memory: ptl_aot_list_drop (p_183);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:45:192: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:45:96: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:155:82: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:247:13: missed: statement clobbers memory: _38 = fn0 (&context, _5, _4, _2);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: ***** Analysis succeeded with vector mode V32QI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: SLPing BB part
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: Costing subgraph: 
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: node 0x3477ac78 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: op template: *p_178.rc = 1;
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: 	stmt 0 *p_178.rc = 1;
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: 	stmt 1 *p_178.len = 16383;
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: 	children 0x3477acf8
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: node (constant) 0x3477acf8 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: 	{ 1, 16383 }
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: Cost model analysis: 
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: Cost model analysis for part in loop 3:
+  Vector cost: 28
+  Scalar cost: 32
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: Basic block will be vectorized using SLP
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: optimized: basic block part vectorized using 16 byte vectors
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: Vectorizing SLP tree:
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: node 0x3477ac78 (max_nunits=2, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: op template: *p_178.rc = 1;
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: 	stmt 0 *p_178.rc = 1;
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: 	stmt 1 *p_178.len = 16383;
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: 	children 0x3477acf8
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: node (constant) 0x3477acf8 (max_nunits=1, refcnt=1) vector(2) long int
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: 	{ 1, 16383 }
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: ------>vectorizing SLP node starting from: *p_178.rc = 1;
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: vect_is_simple_use: operand 16383, type of def: constant
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: transform store. ncopies = 1
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: create vector_type-pointer variable to type: vector(2) long int  vectorizing a pointer ref: *p_178.rc
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: created vectp.79_72
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: add new stmt: MEM <vector(2) long int> [(long int *)vectp.79_72] = { 1, 16383 };
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: vectorizing stmts using SLP.
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: note: ***** The result for vector mode V32QI would be the same
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:56:115: missed: splitting region at dominance boundary bb6
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:67:67: missed: statement clobbers memory: ptl_aot_list_drop (_4);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: missed: splitting region at dominance boundary bb16
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:242:12: missed: statement clobbers memory: .ABNORMAL_DISPATCHER (0);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: missed: splitting region at dominance boundary bb3
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:37:84: missed: splitting region at dominance boundary bb95
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:242:121: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:242:12: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:258:23: missed: statement clobbers memory: _3 = ptl_aot_run ("fn check(tree, i: int) -> int\n    if i >= len(tree)\n        return 0\n    end\n    return tree[i] + check(tree, i * 2 + 1) + check(tree, i * 2 + 2)\nend\nfn work(depth: int, iterations: int) -> int\n    var total = 0\n    for k in range(iterations)\n        let tree = [1] * ((1 << (depth + 1)) - 1)\n        total += check(tree, 0)\n    end\n    return total\nend\nprint(work(13, 128))\n", 375, "/root/PotatoLang/bench/native/binary-trees.ptl", dispatch, "\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x05\x00\x00\x00print\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00", 36, 2);
+potato_lang/tests/yukon_p8/p8c-generated/binary-trees.c:258:23: note: ***** Analysis failed with vector mode VOID

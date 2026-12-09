@@ -1,0 +1,83 @@
+let first = input().split()
+let n = int(first[0])
+let k = int(first[1])
+
+var xs = []
+var ys = []
+for i in range(n):
+    let parts = input().split()
+    xs.append(float(parts[0]))
+    ys.append(float(parts[1]))
+end
+
+var cx = []
+var cy = []
+for j in range(k):
+    cx.append(xs[j])
+    cy.append(ys[j])
+end
+
+var cl = []
+for i in range(n):
+    cl.append(-1)
+end
+
+var steps = 0
+var changed = True
+while changed and steps < 100:
+    changed = False
+    for i in range(n):
+        var best = 0
+        var bestd = -1.0
+        for j in range(k):
+            let dx = xs[i] - cx[j]
+            let dy = ys[i] - cy[j]
+            let d = dx * dx + dy * dy
+            if bestd < 0 or d < bestd:
+                bestd = d
+                best = j
+            end
+        end
+        if cl[i] != best:
+            changed = True
+            cl[i] = best
+        end
+    end
+    steps = steps + 1
+    if changed:
+        var sx = []
+        var sy = []
+        var cnt = []
+        for j in range(k):
+            sx.append(0.0)
+            sy.append(0.0)
+            cnt.append(0)
+        end
+        for i in range(n):
+            let a = cl[i]
+            sx[a] = sx[a] + xs[i]
+            sy[a] = sy[a] + ys[i]
+            cnt[a] = cnt[a] + 1
+        end
+        for j in range(k):
+            if cnt[j] > 0:
+                cx[j] = sx[j] / cnt[j]
+                cy[j] = sy[j] / cnt[j]
+            end
+        end
+    end
+end
+
+var sizes = []
+for j in range(k):
+    sizes.append(0)
+end
+for i in range(n):
+    let a = cl[i]
+    sizes[a] = sizes[a] + 1
+end
+
+print(f"steps {steps}")
+for j in range(k):
+    print(f"{cx[j]:.3f} {cy[j]:.3f} {sizes[j]}")
+end

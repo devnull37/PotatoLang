@@ -1,0 +1,264 @@
+{
+  "threads": 2,
+  "runs": 7,
+  "cache": "off",
+  "load": [
+    7.1611328125,
+    7.3017578125,
+    7.25146484375
+  ],
+  "rows": [
+    {
+      "example": "linear_regression",
+      "engines": {
+        "before": {
+          "raw_s": [
+            0.014458128018304706,
+            0.017979661002755165,
+            0.035893634893000126,
+            0.01450546900741756,
+            0.014719858998432755,
+            0.018778533907607198,
+            0.03447639406658709
+          ],
+          "best_s": 0.014458128018304706,
+          "median_s": 0.017979661002755165,
+          "native_stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 102, osr_transfers: 0, fallback: [\"loss: type tensor has no fully typed P3 representation\"], compile_time: 1.691939ms, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+        },
+        "after": {
+          "raw_s": [
+            0.030513111036270857,
+            0.017111192923039198,
+            0.01431130594573915,
+            0.014060212997719646,
+            0.0149309360422194,
+            0.017967727966606617,
+            0.016558051109313965
+          ],
+          "best_s": 0.014060212997719646,
+          "median_s": 0.016558051109313965,
+          "native_stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 102, osr_transfers: 0, fallback: [\"loss: type tensor has no fully typed P3 representation\"], compile_time: 1.37994ms, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+        },
+        "vm": {
+          "raw_s": [
+            0.011709389043971896,
+            0.012236380018293858,
+            0.011289472924545407,
+            0.009910012129694223,
+            0.028218545019626617,
+            0.014147670939564705,
+            0.011306636035442352
+          ],
+          "best_s": 0.009910012129694223,
+          "median_s": 0.011709389043971896,
+          "native_stats": ""
+        }
+      },
+      "stdout": "linear_regression initial_loss=2.780242 test_loss=0.000000000354\n"
+    },
+    {
+      "example": "mlp",
+      "engines": {
+        "before": {
+          "raw_s": [
+            0.03182252589613199,
+            0.028440260095521808,
+            0.02021587616764009,
+            0.02388800703920424,
+            0.02255259291268885,
+            0.018237566109746695,
+            0.01959996297955513
+          ],
+          "best_s": 0.018237566109746695,
+          "median_s": 0.02255259291268885,
+          "native_stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 73, osr_transfers: 0, fallback: [\"loss: type tensor has no fully typed P3 representation\", \"accuracy: type tensor has no fully typed P3 representation\", \"gradient_loss: type tensor has no fully typed P3 representation\"], compile_time: 1.743217ms, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+        },
+        "after": {
+          "raw_s": [
+            0.028938927920535207,
+            0.02200150489807129,
+            0.01882100710645318,
+            0.024866587948054075,
+            0.019361244048923254,
+            0.019913815893232822,
+            0.023706510197371244
+          ],
+          "best_s": 0.01882100710645318,
+          "median_s": 0.02200150489807129,
+          "native_stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 73, osr_transfers: 0, fallback: [\"loss: type tensor has no fully typed P3 representation\", \"accuracy: type tensor has no fully typed P3 representation\", \"gradient_loss: type tensor has no fully typed P3 representation\"], compile_time: 1.815136ms, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+        },
+        "vm": {
+          "raw_s": [
+            0.016431457130238414,
+            0.015445124125108123,
+            0.014208588050678372,
+            0.013181515969336033,
+            0.019092308124527335,
+            0.013988536782562733,
+            0.02297348203137517
+          ],
+          "best_s": 0.013181515969336033,
+          "median_s": 0.015445124125108123,
+          "native_stats": ""
+        }
+      },
+      "stdout": "mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000\n"
+    },
+    {
+      "example": "cnn",
+      "engines": {
+        "before": {
+          "raw_s": [
+            0.03054022486321628,
+            0.053004927933216095,
+            0.03564962698146701,
+            0.07877555210143328,
+            0.050996210891753435,
+            0.03764796513132751,
+            0.027589316945523024
+          ],
+          "best_s": 0.027589316945523024,
+          "median_s": 0.03764796513132751,
+          "native_stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 2, osr_transfers: 0, fallback: [\"forward: type tensor[f32] has no fully typed P3 representation\", \"loss: type tensor has no fully typed P3 representation\"], compile_time: 5.475696ms, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+        },
+        "after": {
+          "raw_s": [
+            0.026176612824201584,
+            0.03129356098361313,
+            0.07348412997089326,
+            0.03394088614732027,
+            0.03156383894383907,
+            0.04330535908229649,
+            0.026564138010144234
+          ],
+          "best_s": 0.026176612824201584,
+          "median_s": 0.03156383894383907,
+          "native_stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 2, osr_transfers: 0, fallback: [\"forward: type tensor[f32] has no fully typed P3 representation\", \"loss: type tensor has no fully typed P3 representation\"], compile_time: 6.005382ms, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+        },
+        "vm": {
+          "raw_s": [
+            0.02969885803759098,
+            0.028690450824797153,
+            0.028341841883957386,
+            0.0358159770257771,
+            0.02280886610969901,
+            0.02568485913798213,
+            0.033969129202887416
+          ],
+          "best_s": 0.02280886610969901,
+          "median_s": 0.028690450824797153,
+          "native_stats": ""
+        }
+      },
+      "stdout": "cnn initial_loss=0.586737 test_loss=0.000056 accuracy=1.0000\n"
+    },
+    {
+      "example": "char_bigram",
+      "engines": {
+        "before": {
+          "raw_s": [
+            0.013654103968292475,
+            0.014768001856282353,
+            0.01587143400683999,
+            0.01670387014746666,
+            0.01735822786577046,
+            0.013971953885629773,
+            0.029603133909404278
+          ],
+          "best_s": 0.013654103968292475,
+          "median_s": 0.01587143400683999,
+          "native_stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [\"encode_pairs: statement requires VM fallback (assert/fail/import/del or unsupported syntax)\", \"loss: type tensor has no fully typed P3 representation\"], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+        },
+        "after": {
+          "raw_s": [
+            0.013127763057127595,
+            0.01322487904690206,
+            0.014036997919902205,
+            0.013500548899173737,
+            0.024996737018227577,
+            0.013448487967252731,
+            0.01300738099962473
+          ],
+          "best_s": 0.01300738099962473,
+          "median_s": 0.013448487967252731,
+          "native_stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [\"encode_pairs: statement requires VM fallback (assert/fail/import/del or unsupported syntax)\", \"loss: type tensor has no fully typed P3 representation\"], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+        },
+        "vm": {
+          "raw_s": [
+            0.01153998402878642,
+            0.014385879039764404,
+            0.02434059581719339,
+            0.014991312054917216,
+            0.015039625111967325,
+            0.012027370044961572,
+            0.010566383134573698
+          ],
+          "best_s": 0.010566383134573698,
+          "median_s": 0.014385879039764404,
+          "native_stats": ""
+        }
+      },
+      "stdout": "char_bigram initial_loss=2.077452 test_loss=0.467900\nsample=pud o spotatatototato po pud po\n"
+    },
+    {
+      "example": "kmeans",
+      "engines": {
+        "before": {
+          "raw_s": [
+            0.009965089149773121,
+            0.013338197022676468,
+            0.011128823971375823,
+            0.028449018951505423,
+            0.015717445872724056,
+            0.012416637036949396,
+            0.010869213845580816
+          ],
+          "best_s": 0.009965089149773121,
+          "median_s": 0.012416637036949396,
+          "native_stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 11, osr_transfers: 0, fallback: [\"fit: type tensor has no fully typed P3 representation\"], compile_time: 1.699783ms, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+        },
+        "after": {
+          "raw_s": [
+            0.02454509912058711,
+            0.008986158994957805,
+            0.011659853160381317,
+            0.013988025020807981,
+            0.010556272929534316,
+            0.02452024188823998,
+            0.009807305876165628
+          ],
+          "best_s": 0.008986158994957805,
+          "median_s": 0.011659853160381317,
+          "native_stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 11, osr_transfers: 0, fallback: [\"fit: type tensor has no fully typed P3 representation\"], compile_time: 1.669277ms, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+        },
+        "vm": {
+          "raw_s": [
+            0.007560010999441147,
+            0.008527216967195272,
+            0.007856069132685661,
+            0.006642777938395739,
+            0.00812446209602058,
+            0.010166957043111324,
+            0.007861859165132046
+          ],
+          "best_s": 0.006642777938395739,
+          "median_s": 0.007861859165132046,
+          "native_stats": ""
+        }
+      },
+      "stdout": "kmeans initial_loss=1.739955 test_loss=0.021046 accuracy=1.0000\n"
+    }
+  ],
+  "binaries": {
+    "before": "06d50a79e4149faac732d53eef213f0162a5beb78dec4cc0bbd4aff54fe577b5",
+    "after": "6b72ad2906ce73ffc8191e185c1d00c1147af9ec300491b6809bb2f894ddf593",
+    "vm": "6b72ad2906ce73ffc8191e185c1d00c1147af9ec300491b6809bb2f894ddf593"
+  },
+  "sources": {
+    "linear_regression": "8fcd34f98c8e92a91708d5e1be95900f0ad34117f54807fa043fd095d954b133",
+    "mlp": "f086c47a252bb269110716c3124a459e11238257b49be97b438b1c3ac192f7d6",
+    "cnn": "db32c12ab9bb8c8a3420884d12d434d66725d6b97a3eb9224fe07fd5b1ba13a9",
+    "char_bigram": "3e566ff383446adce324e4242ef3835a99e56dd8bdd2b60c74b66cbac31aa741",
+    "kmeans": "b7d1e45a9bd8a4d4eb804a5e81ca6db752718a8f9a1ac89d611e07fa6355ec91"
+  }
+}

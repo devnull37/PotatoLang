@@ -1,0 +1,54 @@
+let first = input().split()
+let N = int(first[0])
+let W = int(first[1])
+
+let weights = []
+let values = []
+var i = 0
+while i < N
+    let parts = input().split()
+    weights.append(int(parts[0]))
+    values.append(int(parts[1]))
+    i += 1
+end
+
+let dp = []
+i = 0
+while i <= N
+    dp.append([0] * (W + 1))
+    i += 1
+end
+
+i = N - 1
+while i >= 0
+    var capacity = 0
+    while capacity <= W
+        dp[i][capacity] = dp[i + 1][capacity]
+        if weights[i] <= capacity
+            let candidate = values[i] + dp[i + 1][capacity - weights[i]]
+            if candidate > dp[i][capacity]
+                dp[i][capacity] = candidate
+            end
+        end
+        capacity += 1
+    end
+    i -= 1
+end
+
+let answer = []
+var remaining = dp[0][W]
+var available = W
+i = 0
+while i < N and remaining > 0
+    if weights[i] <= available
+        if values[i] + dp[i + 1][available - weights[i]] == remaining
+            answer.append(str(i + 1))
+            available -= weights[i]
+            remaining -= values[i]
+        end
+    end
+    i += 1
+end
+
+print(dp[0][W])
+print(" ".join(answer))

@@ -1,0 +1,6 @@
+# pick() reads the list and gives one item back. The list itself is not changed.
+let p = [10, 20, 30, 40]
+say pick(p)
+say pick(p)
+say pick(p)
+say p

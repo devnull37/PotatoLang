@@ -1,0 +1,3 @@
+{"schema":"ptl.test/2","type":"start","files":1,"tests":1}
+{"type":"pass","test":"pass","file":"case02.ptl","ms":0}
+{"type":"summary","ok":true,"passed":1,"failed":0,"skipped":0,"ms":0,"rerun":null}

@@ -1,0 +1,4 @@
+fn f(a: int, a: int) -> int
+    return a
+end
+print(f(1, 2))

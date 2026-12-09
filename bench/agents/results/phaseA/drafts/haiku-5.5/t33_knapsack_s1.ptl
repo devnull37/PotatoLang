@@ -1,0 +1,54 @@
+var first = input().split()
+var n = int(first[0])
+var cap = int(first[1])
+
+var wt = []
+var val = []
+var k = 0
+var line = []
+for k in range(n)
+    line = input().split()
+    wt.append(int(line[0]))
+    val.append(int(line[1]))
+end
+
+var dp = []
+var r = 0
+for r in range(n + 1)
+    dp.append([0] * (cap + 1))
+end
+
+var i = 0
+var j = 0
+var best = 0
+var cand = 0
+for i in range(n - 1, -1, -1)
+    for j in range(cap + 1)
+        best = dp[i + 1][j]
+        if wt[i] <= j
+            cand = dp[i + 1][j - wt[i]] + val[i]
+            if cand > best
+                best = cand
+            end
+        end
+        dp[i][j] = best
+    end
+end
+
+var c = cap
+var chosen = []
+for i in range(n)
+    if wt[i] <= c and dp[i + 1][c - wt[i]] + val[i] == dp[i][c]
+        chosen.append(i + 1)
+        c = c - wt[i]
+    end
+end
+
+var parts = []
+var t = 0
+for t in range(len(chosen))
+    parts.append(str(chosen[t]))
+end
+
+print(dp[0][cap])
+print(" ".join(parts))

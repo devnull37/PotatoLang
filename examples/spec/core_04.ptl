@@ -1,0 +1,3 @@
+let s = "Spud likes soil"
+print(s.upper(), s.split(), s[:4], s[-4:], len(s), "soil" in s)
+print(f"{3.14159:.2f}|{42:>5}|{s!r}|{s[::-1]}")

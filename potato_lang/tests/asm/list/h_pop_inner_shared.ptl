@@ -1,0 +1,7 @@
+# pop() gives back the very same inner list, so changing it shows in the outer list too.
+var inner = [1]
+let outer = [inner, 2]
+let got = pop(outer)
+say got, outer
+inner += 9
+say inner, outer, got

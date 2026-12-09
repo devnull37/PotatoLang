@@ -1,0 +1,23 @@
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `release` profile [optimized] target(s) in 2m 51s
+     Running tests/yukon_p8.rs (/root/.cache/ptl-targets/p8b/release/deps/yukon_p8-b863b2fc7dcee28c)
+
+running 14 tests
+test borrowed_parameters_and_moves_preserve_aliases ... ok
+test checked_faults_replay_effects_once ... ok
+test affine_reductions_preserve_last_iteration_and_checked_edges ... ok
+test dynamic_functions_and_tensor_kernels_use_runtime ... ok
+test empty_loops_and_conditional_bindings_retain_runtime_guards ... ok
+test deferred_faults_survive_discarded_values_and_effect_boundaries ... ok
+test lifted_module_preserves_logical_call_depth ... ok
+test negative_ranges_continue_and_changed_index_keep_checks ... ok
+test guarded_ranges_keep_large_negative_and_changed_values_checked ... ok
+test proven_range_reads_omit_checks_and_unknown_reads_keep_them ... ok
+test nested_layouts_and_mutating_methods_preserve_value_semantics ... ok
+test scalar_edges_optionals_and_binary_strings_match_vm ... ok
+test typed_records_lists_copies_and_inference ... ok
+test reassigned_aliases_lengths_and_starts_keep_bounds_checks ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 66.28s
+

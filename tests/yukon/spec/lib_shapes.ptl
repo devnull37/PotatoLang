@@ -1,0 +1,6 @@
+# Helper module for spec/import_sibling.ptl (not a case on its own).
+fn square_area(side: float) -> float
+    return side * side
+end
+
+let unit = "cm"

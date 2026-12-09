@@ -1,0 +1,3 @@
+let words = "b a c a".split()
+print(sorted(set(words)), max(words, key=lambda w: words.count(w)), list(zip([1, 2], "xy")))
+print(divmod(-7, 2), abs(-3), min([4, 2, 8]), any([x > 3 for x in [1, 5]]), chr(ord("a") + 1))

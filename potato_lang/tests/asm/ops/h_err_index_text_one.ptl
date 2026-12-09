@@ -1,0 +1,2 @@
+# Hardening error case: a one-character text has one item, so the message says "item" (no s).
+say "a"[1]

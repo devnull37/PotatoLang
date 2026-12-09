@@ -1,0 +1,14 @@
+# The biggest range allowed has ten million items.
+# Pop 9999999 of them: the one left is the first item, -5000000.
+let big = range(-5000000, 5000000)
+repeat 9999999
+    let skip = pop(big)
+end
+say pop(big)
+# The top end of the i64 range, with the biggest size allowed.
+let top = range(9223372036844775807, 9223372036854775807)
+say pop(top)
+say pop(top)
+# The bottom end, counting down, with the same size.
+let low = range(-9223372036844775808, -9223372036854775807 - 1, -1)
+say pop(low)

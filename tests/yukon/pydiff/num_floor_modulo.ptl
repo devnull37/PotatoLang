@@ -1,0 +1,10 @@
+print(-7 % 3)
+print(7 % -3)
+print(-7 % -3)
+print(7 % 3)
+print(-7.5 % 2)
+print(7.5 % -2)
+print(-1 % 10)
+for k in range(-4, 5)
+    print(k, k % 4, k // 4)
+end

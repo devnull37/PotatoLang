@@ -1,0 +1,6 @@
+let a = [1, 2]
+let b = [3]
+print(a + b, a * 3, [0] * 4, [] + [], b * 0)
+var c = [9]
+c += [8, 7]
+print(c, len(c))

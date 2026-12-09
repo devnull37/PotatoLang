@@ -1,0 +1,35 @@
+let n = int(input())
+var inv = {}
+var i = 0
+while i < n
+    let parts = input().split()
+    let cmd = parts[0]
+    if cmd == "add"
+        let name = parts[1]
+        let q = int(parts[2])
+        inv[name] = inv.get(name, 0) + q
+    elif cmd == "remove"
+        let name = parts[1]
+        let q = int(parts[2])
+        let have = inv.get(name, 0)
+        if have < q
+            print("ERROR not enough " + name)
+        else
+            if have == q
+                inv.pop(name)
+            else
+                inv[name] = have - q
+            end
+        end
+    elif cmd == "query"
+        let name = parts[1]
+        print(f"{name} {inv.get(name, 0)}")
+    elif cmd == "count"
+        print(len(inv))
+    end
+    i = i + 1
+end
+print("---")
+for k in sorted(inv)
+    print(f"{k} {inv[k]}")
+end

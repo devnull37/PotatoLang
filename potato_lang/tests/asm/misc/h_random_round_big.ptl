@@ -1,0 +1,5 @@
+# Random floats near 2^52 and 2^53, where halves and whole numbers meet.
+for i in 1..61
+    let x = random() * 9007199254740992.0 - 4503599627370496.0
+    say round(x), floor(x), ceil(x)
+end

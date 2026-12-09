@@ -1,0 +1,12 @@
+{
+  "_doc": "How run.py drives each tier. {file} is the absolute case path, {tmp} a private temp dir (also the cwd). 'json' mode expects one ptl.run/2 document on stdout; 'raw' mode takes stdout as program output and reads the diagnostic code from stderr. 'legacy' is the 2.0-alpha spelling, used only when 'cmd' is not understood.",
+  "check": {"cmd": ["check", "{file}", "--json"]},
+  "tiers": {
+    "interp": {"mode": "json", "cmd": ["run", "{file}", "--json", "--tier", "interp", "--seed", "0"],
+               "legacy": ["run", "{file}", "--json", "--tree", "--seed", "0"]},
+    "vm":     {"mode": "json", "cmd": ["run", "{file}", "--json", "--tier", "vm", "--seed", "0"],
+               "legacy": ["run", "{file}", "--json", "--seed", "0"]},
+    "jit":    {"mode": "json", "cmd": ["run", "{file}", "--json", "--tier", "jit", "--seed", "0"]},
+    "asm":    {"mode": "raw",  "cmd": ["bake", "{file}", "--to", "asm", "-o", "{tmp}/prog.s", "--run"]}
+  }
+}

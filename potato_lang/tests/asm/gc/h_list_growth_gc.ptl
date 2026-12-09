@@ -1,0 +1,16 @@
+# A list grows to 3000 items while garbage is made around every push. Growing the list copies its
+# items into a bigger array, so collections run while both arrays are alive.
+var grown = []
+var checksum = 0
+for i in 1..3001
+    grown += "item {i}"
+    let scratch = [i, "scratch {i}"]
+    checksum = (checksum * 7 + i + len(scratch)) % 1000003
+end
+say "Items: {len(grown)}, checksum: {checksum}"
+say "First: {grown[0]}, middle: {grown[1499]}, last: {grown[2999]}"
+var lengths = 0
+for text in grown
+    lengths += len(text)
+end
+say "Characters in all the items: {lengths}"

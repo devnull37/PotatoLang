@@ -1,0 +1,4 @@
+var a = [1, 2]
+var b = a                 # a copy: values, not references
+b.append(3)
+print(a, b)               # [1, 2] [1, 2, 3]

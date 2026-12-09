@@ -1,0 +1,14 @@
+jit-cache type tables: 3.296µs
+jit-cache runtime types: 311.919µs
+jit-cache isa/symbols: 212.517µs
+jit-cache key: 647.554µs
+jit-cache type tables: 861ns
+jit-cache runtime types: 72.711µs
+jit-cache isa/symbols: 128.796µs
+jit-cache key: 317.119µs
+jit-cache lookup/verify: 2.079744ms
+jit-cache declarations: 679.865µs
+jit-cache install: 243.398µs
+jit-cache codegen/finalize: 381.762479ms
+19198
+JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 390.676205ms, cache_hits: 0, cache_load_time: 3.157021ms, background_submitted: 0, background_pending: 0, background_time: 0ns }

@@ -1,0 +1,10 @@
+fn ack(m: int, n: int) -> int
+    if m == 0
+        return n + 1
+    end
+    if n == 0
+        return ack(m - 1, 1)
+    end
+    return ack(m - 1, ack(m, n - 1))
+end
+print(ack(1, 2), ack(2, 3), ack(3, 3))

@@ -1,0 +1,4 @@
+# Hardening: negative zero. A float -0.0 is equal to 0.0 and is not less than or greater than it.
+let z = 0.0 * -1.0
+say z == 0.0, z == -0.0, 0.0 == -0.0, 1 / (z + 1.0) == 1.0, 1.0 - 1.0 == 0.0
+say z <= 0, z >= 0, z < 0.0, z > 0.0, z != 0, 0 == z, z * 0 == 0

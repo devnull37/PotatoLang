@@ -1,0 +1,3235 @@
+//! Lowering IR to Cranelift and JIT-compiling it in memory.
+//!
+//! Values are lowered as sequences of slots (see [`crate::abi`]). Reference-counted slots
+//! (lists, handles, tensors) follow one rule: every expression result is *owned* (+1), except
+//! where an operand is only inspected (`len`, indexing, field reads, comparisons, host
+//! arguments): there a local is *borrowed* without touching its count. Expressions never
+//! change locals, so a borrowed local stays valid until the operation ends.
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::time::{Duration, Instant};
+use std::borrow::Cow;
+use crate::cache::{Artifact, Blob, DiskCache};
+use cranelift_module::DataId;
+use std::path::PathBuf;
+use cranelift_codegen::inline::{Inline, InlineCommand};
+
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::{
+    self, types, AbiParam, BlockArg, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, UserFuncName,
+};
+use cranelift_codegen::settings::{self, Configurable};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_module::{default_libcall_names, Linkage, Module as ClifModule};
+
+use crate::abi::{self, ElemInfo, HandleFn, ListHdr, SlotKind, TensorDesc, LIST_CAP, LIST_DATA, LIST_LEN, LIST_RC};
+use crate::abi::{TENSOR_DATA, TENSOR_RC, TENSOR_SHAPE, TENSOR_STRIDES};
+use crate::error::{CallError, ErrorKind, JitError, RuntimeError};
+use crate::ir::*;
+use crate::layout::{self, Slot};
+use crate::range::{Facts, Range};
+use crate::runtime::{self, RtCtx, OFF_DEPTH, OFF_HAS_ERROR, OFF_STACK_LIMIT};
+use crate::verify::{type_of, verify};
+
+type V = ir::Value;
+
+/// Speed-tier policy: two rounds (each one level), at most 512 added CLIF instructions per
+/// caller per round, and at most 160 instructions per callee. Keep loop continuation entries out
+/// of inlining; their function address identifies the replacement tier.
+struct Inlining<'a> {
+    bodies: &'a HashMap<u32, ir::Function>,
+    budget: usize,
+}
+impl Inline for Inlining<'_> {
+    fn inline(&mut self, caller: &ir::Function, _: ir::Inst, _: ir::Opcode,
+        callee: ir::FuncRef, _: &[V]) -> InlineCommand<'_> {
+        let ir::ExternalName::User(name) = caller.dfg.ext_funcs[callee].name else {
+            return InlineCommand::KeepCall;
+        };
+        let name = &caller.params.user_named_funcs()[name];
+        if name.namespace != 0 { return InlineCommand::KeepCall; }
+        let Some(body) = self.bodies.get(&name.index) else { return InlineCommand::KeepCall; };
+        let size = body.layout.blocks().map(|b| body.layout.block_insts(b).count()).sum::<usize>();
+        if size > self.budget { return InlineCommand::KeepCall; }
+        self.budget -= size;
+        InlineCommand::Inline { callee: Cow::Borrowed(body), visit_callee: false }
+    }
+}
+/// Does `pred` hold for `e` or any sub-expression?
+fn any_expr(e: &Expr, pred: &mut impl FnMut(&Expr) -> bool) -> bool {
+    use ExprKind::*;
+    if pred(e) { return true; }
+    match &e.kind {
+        Unary(_, a) | Some(_, a) | IsNone(a) | Unwrap(a) | Field(a, _) | Len(a) => any_expr(a, pred),
+        Binary(_, a, b) | ListRepeat(_, a, b) | Index(a, b) | TensorDim(a, b) => any_expr(a, pred) || any_expr(b, pred),
+        Cond(c, a, b) => any_expr(c, pred) || any_expr(a, pred) || any_expr(b, pred),
+        Call(_, args) | CallHost(_, args) | Record(_, args) | List(_, args) => args.iter().any(|e| any_expr(e, pred)),
+        TensorGet(e, args) => any_expr(e, pred) || args.iter().any(|e| any_expr(e, pred)),
+        I64(_) | F64(_) | Bool(_) | Local(_) | NoneOf(_) | Static(..) => false,
+    }
+}
+fn any_place_expr(p: &Place, pred: &mut impl FnMut(&Expr) -> bool) -> bool {
+    p.path.iter().any(|el| matches!(el, PlaceElem::Index(e) if any_expr(e, pred)))
+}
+fn any_stmt_expr(s: &Stmt, pred: &mut impl FnMut(&Expr) -> bool) -> bool {
+    match &s.kind {
+        StmtKind::Set(_, e) | StmtKind::Expr(e) | StmtKind::Return(Some(e)) => any_expr(e, pred),
+        StmtKind::Assign(p, e) | StmtKind::Push(p, e) => any_expr(e, pred) || any_place_expr(p, pred),
+        StmtKind::Pop(p, _) => any_place_expr(p, pred),
+        StmtKind::If(c, a, b) => any_expr(c, pred) || a.iter().chain(b).any(|s| any_stmt_expr(s, pred)),
+        StmtKind::While(c, body) => any_expr(c, pred) || body.iter().any(|s| any_stmt_expr(s, pred)),
+        StmtKind::ForRange { start, end, step, body, .. } => any_expr(start, pred) || any_expr(end, pred)
+            || step.as_ref().is_some_and(|e| any_expr(e, pred)) || body.iter().any(|s| any_stmt_expr(s, pred)),
+        StmtKind::Break | StmtKind::Continue | StmtKind::Return(None) => false,
+    }
+}
+/// A function that calls neither IR functions nor host functions cannot recurse or re-enter
+/// the embedder, so its frame is small and bounded and the call-depth counter is unobservable.
+fn is_leaf(f: &Function) -> bool {
+    !f.body.iter().any(|s| any_stmt_expr(s, &mut |e| matches!(e.kind, ExprKind::Call(..) | ExprKind::CallHost(..))))
+}
+
+fn expr_size(e: &Expr) -> usize {
+    let mut n = 0;
+    any_expr(e, &mut |_| { n += 1; false });
+    n
+}
+
+fn has_loop(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match &s.kind {
+        StmtKind::While(..) | StmtKind::ForRange { .. } => true,
+        StmtKind::If(_, yes, no) => has_loop(yes) || has_loop(no),
+        _ => false,
+    })
+}
+fn writes_local(body: &[Stmt], local: LocalId) -> bool {
+    body.iter().any(|s| match &s.kind {
+        StmtKind::Set(l, _) => *l == local,
+        StmtKind::Assign(p, _) | StmtKind::Push(p, _) => p.local == local,
+        StmtKind::Pop(p, dest) => p.local == local || *dest == Some(local),
+        StmtKind::If(_, yes, no) => writes_local(yes, local) || writes_local(no, local),
+        StmtKind::While(_, body) => writes_local(body, local),
+        StmtKind::ForRange { var, body, .. } => *var == local || writes_local(body, local),
+        _ => false,
+    })
+}
+
+fn expr_locals(e: &Expr, visit: &mut impl FnMut(LocalId, bool)) {
+    use ExprKind::*;
+    match &e.kind {
+        Local(l) => visit(*l, false),
+        Unary(_, e) | Some(_, e) | IsNone(e) | Unwrap(e) | Field(e, _) | Len(e) => expr_locals(e, visit),
+        Binary(_, a, b) | ListRepeat(_, a, b) | Index(a, b) | TensorDim(a, b) => { expr_locals(a, visit); expr_locals(b, visit); }
+        Cond(c, a, b) => { expr_locals(c, visit); expr_locals(a, visit); expr_locals(b, visit); }
+        Call(_, args) | CallHost(_, args) | Record(_, args) | List(_, args) => for e in args { expr_locals(e, visit); },
+        TensorGet(e, args) => { expr_locals(e, visit); for e in args { expr_locals(e, visit); } }
+        I64(_) | F64(_) | Bool(_) | NoneOf(_) | Static(..) => {}
+    }
+}
+fn stmt_locals(s: &Stmt, visit: &mut impl FnMut(LocalId, bool)) {
+    fn place(p: &Place, visit: &mut impl FnMut(LocalId, bool)) {
+        visit(p.local, false); visit(p.local, true);
+        for e in &p.path { if let PlaceElem::Index(e) = e { expr_locals(e, visit); } }
+    }
+    use StmtKind::*;
+    match &s.kind {
+        Set(l, e) => { expr_locals(e, visit); visit(*l, true); }
+        Assign(p, e) | Push(p, e) => { expr_locals(e, visit); place(p, visit); }
+        Pop(p, dest) => { place(p, visit); if let Some(l) = dest { visit(*l, true); } }
+        Expr(e) | Return(Some(e)) => expr_locals(e, visit),
+        If(e, yes, no) => { expr_locals(e, visit); for s in yes.iter().chain(no) { stmt_locals(s, visit); } }
+        While(e, body) => { expr_locals(e, visit); for s in body { stmt_locals(s, visit); } }
+        ForRange { var, start, end, step, body } => {
+            visit(*var, true); expr_locals(start, visit); expr_locals(end, visit);
+            if let Some(e) = step { expr_locals(e, visit); }
+            for s in body { stmt_locals(s, visit); }
+        }
+        Break | Continue | Return(None) => {}
+    }
+}
+fn local_accesses(f: &Function) -> Vec<(usize, usize)> {
+    let mut counts = vec![(0, 0); f.locals.len()];
+    for s in &f.body { stmt_locals(s, &mut |l, write| {
+        if write { counts[l.0 as usize].1 += 1; } else { counts[l.0 as usize].0 += 1; }
+    }); }
+    counts
+}
+
+/// Cranelift optimization level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OptLevel {
+    None,
+    Speed,
+    SpeedAndSize,
+}
+
+#[derive(Clone, Debug)]
+struct HostFn {
+    params: Vec<Ty>,
+    ret: Option<Ty>,
+    ptr: usize,
+    uniform: bool,
+}
+
+/// The JIT: a registry of host functions and handle types plus compile settings. Cheap to keep
+/// around; every `compile` produces an independent `CompiledModule` that owns its machine code.
+#[derive(Clone)]
+pub struct Jit {
+    hosts: HashMap<String, HostFn>,
+    handles: HashMap<String, (HandleFn, HandleFn)>,
+    opt_level: OptLevel,
+    /// Default stack budget (bytes below the caller's stack pointer) for calls.
+    pub stack_budget: usize,
+    /// Run the Cranelift IR verifier (on by default in debug builds).
+    pub verify_clif: bool,
+    /// If set, entering an IR function when this many IR frames are active is a
+    /// `StackOverflow` error (exact call-depth parity with an interpreter's recursion limit).
+    /// The byte-based stack guard stays on either way.
+    pub max_call_depth: Option<u32>,
+    /// Print the Cranelift IR and the machine code of every function to stderr
+    /// (also enabled by the `PTL_JIT_DUMP` environment variable).
+    pub dump: bool,
+    /// Enable countdown profiling and replaceable internal calls for the cold tier.
+    pub tiered: bool,
+    /// Emit ownership-transferring loop continuation entries for tier replacement.
+    pub osr: bool,
+    /// P10 count only the bounds checks that survive the range proof.
+    pub profiling: bool,
+    entry_guards: HashMap<u32, unsafe extern "C" fn(*mut RtCtx, u32, *const u64)>,
+    /// Optional persistent cache. The CLI enables the user-cache default.
+    pub cache_dir: Option<PathBuf>,
+    cache_only: bool,
+    /// Semantic identity for opaque static values (addresses alone cannot key a cache).
+    pub static_keys: HashMap<usize, String>,
+}
+
+impl Default for Jit {
+    fn default() -> Self {
+        Jit::new()
+    }
+}
+
+/// The machine class of a single-slot type at the host ABI.
+fn abi_class(t: Ty) -> u8 {
+    match t {
+        Ty::I64 => 0,
+        Ty::F64 => 1,
+        Ty::Bool => 2,
+        _ => 3,
+    }
+}
+
+impl Jit {
+    /// A JIT for the host ISA at `opt_level = speed`, with the built-in hosts
+    /// `print_i64(i64)`, `print_f64(f64)` and `print_bool(bool)` registered.
+    pub fn new() -> Jit {
+        let mut j = Jit {
+            hosts: HashMap::new(),
+            handles: HashMap::new(),
+            opt_level: OptLevel::Speed,
+            stack_budget: 1 << 20,
+            verify_clif: cfg!(debug_assertions),
+            dump: std::env::var_os("PTL_JIT_DUMP").is_some(),
+            tiered: false,
+            osr: false,
+            profiling: false,
+            entry_guards: HashMap::new(),
+            cache_dir: None,
+            cache_only: false,
+            static_keys: HashMap::new(),
+            max_call_depth: None,
+        };
+        unsafe {
+            j.register_host("print_i64", &[Ty::I64], None, runtime::host_print_i64 as *const () as *const u8);
+            j.register_host("print_f64", &[Ty::F64], None, runtime::host_print_f64 as *const () as *const u8);
+            j.register_host("print_bool", &[Ty::Bool], None, runtime::host_print_bool as *const () as *const u8);
+        }
+        j
+    }
+
+    pub fn with_opt_level(mut self, level: OptLevel) -> Jit {
+        self.opt_level = level;
+        self
+    }
+
+    /// Register a host function callable from IR via `Module::import_host`.
+    ///
+    /// Signatures are matched by machine class: `i64`, `f64`, `bool`, or pointer (lists,
+    /// handles and tensors, whose element/handle types the module declares).
+    ///
+    /// # Safety
+    /// `ptr` must be an `extern "C" fn(*mut RtCtx, <params>...) -> <ret>` where `i64` is `i64`,
+    /// `f64` is `f64`, `bool` is `u8` (0 or 1) and lists/handles/tensors are pointers (borrowed
+    /// arguments, owned result), and it must stay valid while compiled code that uses it can
+    /// run. To fail, call `RtCtx::raise` and return any value. A returned `f64` must not be NaN.
+    /// W-FFI imports named `ptl_rt::ffi.direct|...` instead use the ordinary SysV C ABI,
+    /// without RtCtx; narrow integers occupy the low bits of the IR's i64 slots.
+    pub unsafe fn register_host(&mut self, name: &str, params: &[Ty], ret: Option<Ty>, ptr: *const u8) {
+        self.hosts.insert(name.to_string(), HostFn { params: params.to_vec(), ret, ptr: ptr as usize, uniform: false });
+    }
+    /// Register a signature-independent adapter: borrowed input slots, owned output slot.
+    ///
+    /// # Safety
+    /// The adapter must decode the verified import `id` and honor its ownership/type ABI.
+    pub unsafe fn register_uniform_host(&mut self, name: &str, params: &[Ty], ret: Option<Ty>,
+        ptr: unsafe extern "C" fn(*mut RtCtx, u32, *const u64) -> u64) {
+        self.hosts.insert(name.into(), HostFn { params: params.to_vec(), ret, ptr: ptr as usize, uniform: true });
+    }
+    /// Attach a guard to one native function entry, including direct native calls.
+    ///
+    /// # Safety
+    /// The callback borrows flattened parameter slots and must not retain their address.
+    /// It must decode that function's verified signature and raise through `ctx` on error.
+    pub unsafe fn register_entry_guard(&mut self, id: FuncId,
+        guard: unsafe extern "C" fn(*mut RtCtx, u32, *const u64)) {
+        self.entry_guards.insert(id.0, guard);
+    }
+
+    /// Register the reference-counting functions of a handle type (`Module::handle_type`).
+    ///
+    /// # Safety
+    /// `retain` and `release` must accept every handle of this type the compiled code can see
+    /// and stay valid while such code can run.
+    pub unsafe fn register_handle(&mut self, name: &str, retain: HandleFn, release: HandleFn) {
+        self.handles.insert(name.to_string(), (retain, release));
+    }
+
+    /// Load a compatible artifact without starting code generation on a miss.
+    pub fn load_cached(&self, m: &Module) -> Result<Option<CompiledModule>, JitError> {
+        self.load_cached_with_key(m, None)
+    }
+
+    fn load_cached_with_key(&self, m: &Module, key: Option<&Option<Vec<u8>>>) -> Result<Option<CompiledModule>, JitError> {
+        if self.cache_dir.is_none() { return Ok(None); }
+        let mut only = self.clone(); only.cache_only = true;
+        match only.compile_impl(m, key) {
+            Ok(code) => Ok(Some(code)),
+            Err(JitError::Codegen(msg)) if msg == "code cache miss" => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Prefer an already cached speed tier; otherwise compile/load this tier.
+    /// The immutable borrowed module's structural key is built only once, and
+    /// compile_time includes that work and the unsuccessful preferred probe.
+    pub fn compile_with_cached_speed(&self, m: &Module) -> Result<(CompiledModule, bool), JitError> {
+        if self.cache_dir.is_none() || self.dump {
+            return self.compile(m).map(|code| (code,false));
+        }
+        let start = Instant::now();
+        let key = self.cache_dir.as_ref().filter(|_| !self.dump)
+            .map(|_| crate::cache::ir_key(m, &self.static_keys));
+        if std::env::var_os("PTL_JIT_CACHE_TRACE").is_some() {
+            eprintln!("jit-cache structural key: {:?}", start.elapsed());
+        }
+        let mut preferred = self.clone().with_opt_level(OptLevel::Speed);
+        preferred.tiered = false;
+        // Entry-only code is never a target for a live cold-frame transfer.
+        // On the first warm process, derive and persist it from the same IR;
+        // keep the OSR-capable artifact for cold-to-speed replacements.
+        // The measured win is in floating-list kernels with heavy OSR joins.
+        // Small scalar loops retain their original allocation/layout: removing
+        // their dispatch saved instructions but regressed some cycle samples.
+        let entry_only = self.osr && m.funcs.iter().any(|f| has_loop(&f.body)
+            && f.locals.iter().any(|l| m.elem_of(l.ty) == Some(Ty::F64)));
+        if entry_only { preferred.osr = false; }
+        let mut warm = preferred.load_cached_with_key(m, key.as_ref())?;
+        if warm.is_none() && entry_only {
+            let mut replacement = preferred.clone(); replacement.osr = true;
+            if let Some(osr_code) = replacement.load_cached_with_key(m, key.as_ref())? {
+                warm = Some(preferred.compile_impl(m, key.as_ref()).unwrap_or(osr_code));
+            }
+        }
+        let probe_time = start.elapsed();
+        let already_speed = warm.is_some();
+        let mut code = match warm {
+            Some(code) => code,
+            None => self.compile_impl(m, key.as_ref())?,
+        };
+        code.compile_time = start.elapsed();
+        if !already_speed { code.cache_probe_time = probe_time; }
+        Ok((code, already_speed))
+    }
+
+    /// Verify and compile a module to machine code.
+    pub fn compile(&self, m: &Module) -> Result<CompiledModule, JitError> {
+        self.compile_impl(m, None)
+    }
+
+    fn compile_impl(&self, m: &Module, ir_key: Option<&Option<Vec<u8>>>) -> Result<CompiledModule, JitError> {
+        let t0 = Instant::now();
+        let trace = std::env::var_os("PTL_JIT_CACHE_TRACE").is_some();
+        let mut stage = t0;
+        macro_rules! stage {
+            ($name:expr) => { if trace { let now = Instant::now(); eprintln!("jit-cache {}: {:?}", $name, now.duration_since(stage)); stage = now; } };
+        }
+        crate::verify::check_types(m)?;
+        stage!("type tables");
+        let mut handle_fns = Vec::with_capacity(m.handles.len());
+        for h in &m.handles {
+            match self.handles.get(h) {
+                Some(f) => handle_fns.push(*f),
+                None => return Err(JitError::UnknownHandle(h.clone())),
+            }
+        }
+        let mut host_ptrs = Vec::with_capacity(m.hosts.len());
+        let mut uniform_hosts = Vec::with_capacity(m.hosts.len());
+        for h in &m.hosts {
+            let Some(reg) = self.hosts.get(&h.name) else {
+                return Err(JitError::UnknownHost(h.name.clone()));
+            };
+            let cls = |ts: &[Ty]| ts.iter().map(|t| abi_class(*t)).collect::<Vec<_>>();
+            if cls(&reg.params) != cls(&h.params) || reg.ret.map(abi_class) != h.ret.map(abi_class) {
+                return Err(JitError::HostSignature {
+                    name: h.name.clone(),
+                    msg: format!("registered as {:?} -> {:?}, imported as {:?} -> {:?}", reg.params, reg.ret, h.params, h.ret),
+                });
+            }
+            host_ptrs.push(reg.ptr);
+            uniform_hosts.push(reg.uniform);
+        }
+        // Boundary conversion and runtime symbol binding need only type tables,
+        // never function bodies. Keep the original IR borrowed by lowering.
+        let tys = Types { m: Module {
+            funcs: vec![], hosts: m.hosts.clone(), records: m.records.clone(),
+            types: m.types.clone(), handles: m.handles.clone(),
+        }, handles: handle_fns };
+        stage!("runtime types");
+
+        let cg = |e: &dyn std::fmt::Display| JitError::Codegen(e.to_string());
+        let opt = match self.opt_level {
+            OptLevel::None => "none",
+            OptLevel::Speed => "speed",
+            OptLevel::SpeedAndSize => "speed_and_size",
+        };
+        let verifier = if self.verify_clif { "true" } else { "false" };
+        let mut flags = settings::builder();
+        flags.set("opt_level", opt).map_err(|e| cg(&e))?;
+        flags.set("enable_verifier", verifier).map_err(|e| cg(&e))?;
+        flags.set("use_colocated_libcalls", "false").map_err(|e| cg(&e))?;
+        flags.set("enable_multi_ret_implicit_sret", "true").map_err(|e| cg(&e))?;
+        // Keep Cranelift's native JIT ABI/code model. Symbol addresses still
+        // have relocations, including absolute relocations rebound on loading.
+        flags.set("is_pic", "false").map_err(|e| cg(&e))?;
+        // The cold tier is compiled for latency and replaced once hot: use the fast allocator.
+        if self.opt_level == OptLevel::None {
+            flags.set("regalloc_algorithm", "single_pass").map_err(|e| cg(&e))?;
+        }
+        let shared_flags_key = flags.state_for("shared").to_vec();
+        // Host ISA with its CPU features (SSE4.1/AVX/BMI... when present).
+        let isa_builder = cranelift_native::builder().map_err(|e| JitError::Codegen(e.to_string()))?;
+        let isa = isa_builder.finish(settings::Flags::new(flags)).map_err(|e| cg(&e))?;
+        let mut symbols = Symbols::new(self, &tys);
+        // Register opaque pointers without reading or retaining their values.
+        let mut static_entries = self.static_keys.iter().collect::<Vec<_>>();
+        static_entries.sort_by(|a,b| a.1.cmp(b.1));
+        for (ptr,name) in static_entries { symbols.add(format!("static:{name}"), *ptr); }
+        stage!("isa/symbols");
+        let cache = self.cache_dir.as_ref().filter(|_| !self.dump).and_then(|dir| {
+            let mut guards = self.entry_guards.keys().copied().collect::<Vec<_>>(); guards.sort();
+            let mut key = format!("{}|{:?}|{opt}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+                env!("PTL_JIT_BUILD"), isa.triple(),
+                self.tiered, self.osr, self.max_call_depth, guards, uniform_hosts, symbols.names).into_bytes();
+            // Raw settings retain every flag without formatting dozens of
+            // separately allocated CPU-feature strings on each tier probe.
+            use std::hash::Hash;
+            struct FlagWriter<'a>(&'a mut Vec<u8>);
+            impl std::hash::Hasher for FlagWriter<'_> {
+                fn finish(&self) -> u64 { 0 } // serialization only
+                fn write(&mut self, bytes: &[u8]) {
+                    self.0.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                    self.0.extend_from_slice(bytes);
+                }
+            }
+            key.extend_from_slice(&(shared_flags_key.len() as u64).to_le_bytes());
+            key.extend_from_slice(&shared_flags_key);
+            isa.isa_flags_hash_key().hash(&mut FlagWriter(&mut key));
+            key.extend_from_slice(if self.profiling { b"profile=1" } else { b"profile=0" });
+            match ir_key {
+                Some(key_ir) => key.extend_from_slice(key_ir.as_ref()?),
+                None => key.extend(crate::cache::ir_key(m, &self.static_keys)?),
+            }
+            Some(DiskCache::new(dir,key))
+        });
+        stage!("key");
+        // Standalone callers may use unkeyed statics; retain correctness with
+        // ordinary in-process compilation while disabling their disk cache.
+        if cache.is_none() {
+            for f in &m.funcs { crate::cache::inspect_block(&f.body,&mut |e| {
+                if let ExprKind::Static(_,p) = &e.kind { symbols.add(format!("unkeyed:{}",symbols.names.len()),*p as usize); }
+            }); }
+        }
+        let mut cached = cache.as_ref().and_then(|c| c.load(m.funcs.len()))
+            .filter(|a| a.data == symbols.names);
+        let cache_hit = cached.is_some();
+        // A published artifact records a successful verification of this exact
+        // structural key by this compiler. Recheck mutable host bindings above,
+        // but do not verify every statement again on a validated hit.
+        if !cache_hit && self.cache_only { return Err(JitError::Codegen("code cache miss".into())); }
+        if !cache_hit { verify(m)?; }
+        stage!("lookup/verify");
+        if let Some(artifact) = &mut cached {
+            if let Some(memory) = artifact.link(&symbols.addresses,
+                (isa.function_alignment().minimum as u64).max(isa.symbol_alignment())) {
+                stage!("direct link");
+                let _ = stage;
+                return Ok(CompiledModule {
+                    module: None,
+                    entries: memory.addresses[m.funcs.len()..].to_vec(),
+                    functions: memory.addresses[..m.funcs.len()].to_vec(),
+                    _cached_memory: Some(memory),
+                    names: std::sync::OnceLock::new(),
+                    sigs: Signatures::new(m),
+                    func_names: m.funcs.iter().map(|f| f.name.clone()).collect(),
+                    compile_time: t0.elapsed(), cache_probe_time: Duration::ZERO,
+                    cache_hit: true,
+                    code_size: artifact.blobs[..m.funcs.len()].iter().map(|b| b.len()).sum(),
+                    stack_budget: self.stack_budget, tys, requires_tier: self.tiered,
+                });
+            }
+        }
+        let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+        for (name, address) in symbols.names.iter().zip(&symbols.addresses) { builder.symbol(name, *address as *const u8); }
+        let mut module = JITModule::new(builder);
+        let ptr_ty = module.target_config().pointer_type();
+
+        // Declare IR functions and their entry trampolines.
+        let mut clif_ids = Vec::with_capacity(m.funcs.len());
+        let mut sigs = Vec::with_capacity(m.funcs.len());
+        for (i, f) in m.funcs.iter().enumerate() {
+            let sig = internal_sig(&module, &tys, ptr_ty, &f.param_types(), f.ret);
+            let id = module.declare_function(&format!("f{i}"), Linkage::Local, &sig).map_err(|e| cg(&e))?;
+            clif_ids.push(id);
+            sigs.push(sig);
+        }
+        let mut entry_ids = Vec::with_capacity(m.funcs.len());
+        let mut entry_sig = module.make_signature();
+        for _ in 0..3 {
+            entry_sig.params.push(AbiParam::new(ptr_ty));
+        }
+        for i in 0..m.funcs.len() {
+            let id = module.declare_function(&format!("entry{i}"), Linkage::Local, &entry_sig).map_err(|e| cg(&e))?;
+            entry_ids.push(id);
+        }
+
+        for name in &symbols.names {
+            let id = module.declare_data(name, Linkage::Import, false, false).map_err(|e| cg(&e))?;
+            assert_eq!(id.as_u32() as usize, symbols.declared);
+            symbols.declared += 1;
+        }
+        stage!("declarations");
+        let mut artifact = Artifact { data: symbols.names.clone(), blobs: vec![], memory: None };
+        let cached_code_size = cached.as_ref().map(|a| a.blobs[..m.funcs.len()].iter().map(|b| b.len()).sum()).unwrap_or(0);
+        if let Some(artifact) = cached {
+            for blob in &artifact.blobs {
+                module.define_function_bytes(cranelift_module::FuncId::from_u32(blob.id), blob.align, artifact.code(blob), &blob.relocs)
+                    .map_err(|e| cg(&e))?;
+            }
+        }
+        stage!("install");
+        let mut ctx = module.make_context();
+        let mut fctx = FunctionBuilderContext::new();
+        let mut code_size = cached_code_size;
+        let mut bodies = Vec::new();
+
+        if !cache_hit {
+        for (i, f) in m.funcs.iter().enumerate() {
+            ctx.func.signature = sigs[i].clone();
+            ctx.func.name = UserFuncName::user(0, clif_ids[i].as_u32());
+            // Cranelift's inliner clones Symbol global values without remapping
+            // their UserExternalNameRef. Reserve the same data-name prefix in
+            // every body, so a callee's runtime/static symbols retain their
+            // meaning when its globals are copied into a caller.
+            for id in 0..symbols.names.len() {
+                ctx.func.declare_imported_user_function(ir::UserExternalName {
+                    namespace: 1, index: id as u32,
+                });
+            }
+            {
+                let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+                let l = Lower {
+                    b,
+                    module: &mut module,
+                    m,
+                    tys: &tys,
+                    f,
+                    fidx: i as u32,
+                    ptr_ty,
+                    ctx: V::from_u32(0),
+                    vars: Vec::new(),
+                    clif_ids: &clif_ids,
+                    func_refs: HashMap::new(),
+                    symbols: &symbols,
+                    host_ptrs: &host_ptrs,
+                    uniform_hosts: &uniform_hosts,
+                    tiered: self.tiered,
+                    osr: self.osr,
+                    profiling: self.profiling,
+                    resume: None,
+                    resume_dispatch: None,
+                    resume_sites: Vec::new(),
+                    loop_state: Vec::new(),
+                    active_state: Vec::new(),
+                    aliases: HashMap::new(),
+                    range_proofs: Vec::new(),
+                    integer_facts: Facts::analyze(m, f),
+                    list_facts: HashMap::new(),
+                    active_facts: Vec::new(),
+                    assigned: (0..f.n_params as u32).map(|n| (LocalId(n), 0)).collect(),
+                    depth: 0,
+                    nonneg: Vec::new(),
+                    local_accesses: local_accesses(f),
+                    deferred_overflow: false,
+                    pending_overflow: None,
+                    entry_guard: self.entry_guards.get(&(i as u32)).copied(),
+                    sig_refs: HashMap::new(),
+                    err_block: None,
+                    prop_block: None,
+                    loops: Vec::new(),
+                    max_depth: self.max_call_depth,
+                    entry_depth: None,
+                };
+                l.lower_function();
+            }
+            bodies.push(ctx.func.clone());
+            module.clear_context(&mut ctx);
+        }
+        let candidates = bodies.iter().enumerate().filter_map(|(i, body)| {
+            let size = body.layout.blocks().map(|b| body.layout.block_insts(b).count()).sum::<usize>();
+            (!has_loop(&m.funcs[i].body) && size <= 160).then(|| (clif_ids[i].as_u32(), body.clone()))
+        }).collect::<HashMap<_, _>>();
+        for (i, body) in bodies.into_iter().enumerate() {
+            ctx.func = body;
+            if !self.tiered && self.opt_level != OptLevel::None {
+                // Two rounds: calls exposed by the first round (a recursive function's own
+                // calls) are inlined once more, each round within its own budget.
+                for _ in 0..2 {
+                    ctx.inline(Inlining { bodies: &candidates, budget: 512 }).map_err(|e| cg(&e))?;
+                }
+            }
+            if self.dump {
+                eprintln!("=== {} (clif before opt)\n{}", m.funcs[i].name, ctx.func.display());
+                ctx.set_disasm(true);
+            }
+            module.define_function(clif_ids[i], &mut ctx).map_err(|e| JitError::Codegen(format!("{e:?}")))?;
+            if self.dump {
+                if let Some(cc) = ctx.compiled_code() {
+                    eprintln!("=== {} (machine code)\n{}", m.funcs[i].name, cc.vcode.as_deref().unwrap_or("?"));
+                }
+            }
+            if cache.is_some() { artifact.blobs.push(Blob::from_context(clif_ids[i], &ctx)); }
+            code_size += ctx.compiled_code().map(|c| c.code_info().total_size as usize).unwrap_or(0);
+            module.clear_context(&mut ctx);
+        }
+
+        for (i, f) in m.funcs.iter().enumerate() {
+            ctx.func.signature = entry_sig.clone();
+            ctx.func.name = UserFuncName::user(1, entry_ids[i].as_u32());
+            {
+                let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+                let blk = b.create_block();
+                b.append_block_params_for_function_params(blk);
+                b.switch_to_block(blk);
+                let rctx = b.block_params(blk)[0];
+                let argp = b.block_params(blk)[1];
+                let outp = b.block_params(blk)[2];
+                let zero = b.ins().iconst(ptr_ty, 0);
+                let mut args = vec![rctx, zero];
+                let mut k = 0;
+                for t in f.param_types() {
+                    for s in layout::slots(m, t) {
+                        args.push(b.ins().load(clif_slot(s, ptr_ty), MemFlagsData::trusted(), argp, (8 * k) as i32));
+                        k += 1;
+                    }
+                }
+                let fref = module.declare_func_in_func(clif_ids[i], b.func);
+                let inst = b.ins().call(fref, &args);
+                let res = b.inst_results(inst).to_vec();
+                for (k, v) in res[..res.len() - 1].iter().enumerate() {
+                    let v = if b.func.dfg.value_type(*v) == types::I8 { b.ins().uextend(types::I64, *v) } else { *v };
+                    b.ins().store(MemFlagsData::trusted(), v, outp, (8 * k) as i32);
+                }
+                b.ins().return_(&[]);
+                b.seal_all_blocks();
+                b.finalize(module.target_config());
+            }
+            module.define_function(entry_ids[i], &mut ctx).map_err(|e| JitError::Codegen(format!("{e:?}")))?;
+            if cache.is_some() { artifact.blobs.push(Blob::from_context(entry_ids[i], &ctx)); }
+            module.clear_context(&mut ctx);
+        }
+        }
+
+        module.finalize_definitions().map_err(|e| cg(&e))?;
+        stage!("codegen/finalize");
+        let _ = stage;
+        let entries = entry_ids.iter().map(|id| module.get_finalized_function(*id) as usize).collect();
+        let functions = clif_ids.iter().map(|id| module.get_finalized_function(*id) as usize).collect();
+        // Atomic publication after the whole module is successfully finalized.
+        artifact.blobs.sort_by_key(|b| b.id);
+        if !cache_hit { if let Some(cache) = &cache { cache.save(&artifact); } }
+        Ok(CompiledModule {
+            module: Some(module),
+            _cached_memory: None,
+            entries,
+            functions,
+            names: std::sync::OnceLock::new(),
+            sigs: Signatures::new(m),
+            func_names: m.funcs.iter().map(|f| f.name.clone()).collect(),
+            compile_time: t0.elapsed(),
+            cache_probe_time: Duration::ZERO,
+            cache_hit,
+            code_size,
+            stack_budget: self.stack_budget,
+            tys,
+            requires_tier: self.tiered,
+        })
+    }
+}
+
+/// Type information needed at run time (value conversion at the call boundary).
+struct Types {
+    m: Module,
+    handles: Vec<(HandleFn, HandleFn)>,
+}
+
+impl Types {
+    fn slots(&self, t: Ty) -> Vec<Slot> {
+        layout::slots(&self.m, t)
+    }
+    fn kind(&self, s: Slot) -> SlotKind {
+        layout::slot_kinds(&[s], &|h| self.handle_kind(h))[0]
+    }
+    fn handle_kind(&self, h: HandleTy) -> SlotKind {
+        let (retain, release) = self.handles[h.0 as usize];
+        SlotKind::Handle { retain, release }
+    }
+    /// The interned element descriptor of `list[elem]`.
+    fn info(&self, elem: Ty) -> &'static ElemInfo {
+        let kinds = layout::slot_kinds(&self.slots(elem), &|h| self.handle_kind(h));
+        abi::elem_info(&kinds)
+    }
+}
+
+fn clif_slot(s: Slot, ptr_ty: ir::Type) -> ir::Type {
+    match s {
+        Slot::I64 => types::I64,
+        Slot::F64 => types::F64,
+        Slot::Bool | Slot::Tag => types::I8,
+        Slot::List(_) | Slot::Handle(_) | Slot::Tensor => ptr_ty,
+    }
+}
+
+/// Internal ABI: `(ctx, param slots...) -> (ret slots..., status: i8)`. A non-zero status means
+/// an error is pending in `ctx` and the caller must unwind.
+fn internal_sig(module: &JITModule, tys: &Types, ptr_ty: ir::Type, params: &[Ty], ret: Option<Ty>) -> Signature {
+    let mut s = module.make_signature();
+    s.params.push(AbiParam::new(ptr_ty));
+    // Null on ordinary entry; otherwise an owned frame snapshot for OSR.
+    s.params.push(AbiParam::new(ptr_ty));
+    for p in params {
+        for sl in tys.slots(*p) {
+            s.params.push(AbiParam::new(clif_slot(sl, ptr_ty)));
+        }
+    }
+    if let Some(r) = ret {
+        for sl in tys.slots(r) {
+            s.returns.push(AbiParam::new(clif_slot(sl, ptr_ty)));
+        }
+    }
+    s.returns.push(AbiParam::new(types::I8));
+    s
+}
+
+/// An f64-valued arithmetic expression (handled by `Lower::fexpr`).
+fn is_fop(m: &Module, f: &Function, e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Binary(op, a, _) => {
+            matches!(
+                op,
+                BinOp::Add
+                    | BinOp::Sub
+                    | BinOp::Mul
+                    | BinOp::Div
+                    | BinOp::FloorDiv
+                    | BinOp::Mod
+                    | BinOp::Pow
+                    | BinOp::Min
+                    | BinOp::Max
+                    | BinOp::Atan2
+                    | BinOp::Hypot
+            ) && type_of(m, f, a) == Some(Ty::F64)
+        }
+        ExprKind::Unary(op, a) => match op {
+            UnOp::IntToFloat => true,
+            UnOp::Not | UnOp::FloatToInt | UnOp::Round | UnOp::BitNot => false,
+            _ => type_of(m, f, a) == Some(Ty::F64),
+        },
+        _ => false,
+    }
+}
+
+/// Evaluating `e` can neither fail nor have effects.
+fn cannot_fail(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::I64(_) | ExprKind::F64(_) | ExprKind::Bool(_) | ExprKind::Local(_) => true,
+        ExprKind::Unary(UnOp::IntToFloat | UnOp::Not, a) => cannot_fail(a),
+        _ => false,
+    }
+}
+fn checked_tree(e: &Expr, line: Line) -> bool {
+    if e.line != line { return false; }
+    match &e.kind {
+        ExprKind::I64(_) | ExprKind::Local(_) => true,
+        ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, a, b) => checked_tree(a, line) && checked_tree(b, line),
+        ExprKind::Unary(UnOp::Neg, a) => checked_tree(a, line),
+        _ => false,
+    }
+}
+
+/// Host ABI parameter: `bool` is zero-extended, because Rust/C callees assume the caller
+/// extended sub-32-bit integer arguments (reading garbage high bits otherwise breaks `bool`).
+fn host_param(t: Ty, ptr_ty: ir::Type) -> AbiParam {
+    match t {
+        Ty::Bool => AbiParam::new(types::I8).uext(),
+        Ty::I64 => AbiParam::new(types::I64),
+        Ty::F64 => AbiParam::new(types::F64),
+        _ => AbiParam::new(ptr_ty),
+    }
+}
+
+/// A list local that is only indexed (never reassigned, appended to or copied) in a loop:
+/// its length is invariant and, when written, it is made unique once before the loop.
+#[derive(Clone, Copy)]
+struct ListFact {
+    len: Variable,
+    unique: bool,
+}
+
+#[derive(Default, Clone, Copy)]
+struct ListUse {
+    bad: bool,
+    writes: bool,
+    uses: bool,
+}
+
+fn scan_list_expr(e: &Expr, u: &mut HashMap<LocalId, ListUse>) {
+    use ExprKind::*;
+    match &e.kind {
+        Index(a, b) => {
+            match &a.kind {
+                Local(l) => u.entry(*l).or_default().uses = true,
+                _ => scan_list_expr(a, u),
+            }
+            scan_list_expr(b, u);
+        }
+        Len(a) => match &a.kind {
+            Local(l) => u.entry(*l).or_default().uses = true,
+            _ => scan_list_expr(a, u),
+        },
+        Local(l) => u.entry(*l).or_default().bad = true,
+        Unary(_, e) | Some(_, e) | IsNone(e) | Unwrap(e) | Field(e, _) => scan_list_expr(e, u),
+        Binary(_, a, b) | ListRepeat(_, a, b) | TensorDim(a, b) => { scan_list_expr(a, u); scan_list_expr(b, u); }
+        Cond(c, a, b) => { scan_list_expr(c, u); scan_list_expr(a, u); scan_list_expr(b, u); }
+        Call(_, args) | CallHost(_, args) | Record(_, args) | List(_, args) => for e in args { scan_list_expr(e, u); },
+        TensorGet(e, args) => { scan_list_expr(e, u); for e in args { scan_list_expr(e, u); } }
+        I64(_) | F64(_) | Bool(_) | NoneOf(_) | Static(..) => {}
+    }
+}
+
+fn scan_list_stmt(s: &Stmt, u: &mut HashMap<LocalId, ListUse>) {
+    fn path(p: &Place, u: &mut HashMap<LocalId, ListUse>) {
+        for e in &p.path { if let PlaceElem::Index(e) = e { scan_list_expr(e, u); } }
+    }
+    use StmtKind::*;
+    match &s.kind {
+        Set(l, e) => { scan_list_expr(e, u); u.entry(*l).or_default().bad = true; }
+        Assign(p, e) => {
+            scan_list_expr(e, u);
+            path(p, u);
+            let e = u.entry(p.local).or_default();
+            if matches!(p.path.as_slice(), [PlaceElem::Index(_)]) { e.uses = true; e.writes = true; } else { e.bad = true; }
+        }
+        Push(p, e) => { scan_list_expr(e, u); path(p, u); u.entry(p.local).or_default().bad = true; }
+        Pop(p, dest) => {
+            path(p, u);
+            u.entry(p.local).or_default().bad = true;
+            if let Some(d) = dest { u.entry(*d).or_default().bad = true; }
+        }
+        Expr(e) | Return(Some(e)) => scan_list_expr(e, u),
+        If(c, a, b) => { scan_list_expr(c, u); for s in a.iter().chain(b) { scan_list_stmt(s, u); } }
+        While(c, body) => { scan_list_expr(c, u); for s in body { scan_list_stmt(s, u); } }
+        ForRange { var, start, end, step, body } => {
+            u.entry(*var).or_default().bad = true;
+            scan_list_expr(start, u);
+            scan_list_expr(end, u);
+            if let Some(e) = step { scan_list_expr(e, u); }
+            for s in body { scan_list_stmt(s, u); }
+        }
+        Break | Continue | Return(None) => {}
+    }
+}
+
+/// A float result whose finite-rule check is still pending, with its operands.
+struct FCheck {
+    res: V,
+    ops: Vec<V>,
+}
+
+/// Where an assignment target lives while a place is resolved.
+#[derive(Clone)]
+enum Cur {
+    /// Slots `start..` of a local's variables.
+    Vars { local: usize, start: usize },
+    /// Slots `start..` of an element at `base` whose slot offsets are `offs`.
+    Mem { base: V, offs: std::rc::Rc<Vec<usize>>, start: usize },
+}
+
+macro_rules! fnptr {
+    ($f:expr) => {
+        $f as *const () as usize
+    };
+}
+
+struct Lower<'a, 'b> {
+    b: FunctionBuilder<'b>,
+    module: &'a mut JITModule,
+    m: &'a Module,
+    tys: &'a Types,
+    f: &'a Function,
+    fidx: u32,
+    ptr_ty: ir::Type,
+    ctx: V,
+    /// One variable per slot of each local.
+    vars: Vec<Vec<Variable>>,
+    clif_ids: &'a [cranelift_module::FuncId],
+    func_refs: HashMap<u32, ir::FuncRef>,
+    symbols: &'a Symbols,
+    host_ptrs: &'a [usize],
+    uniform_hosts: &'a [bool],
+    tiered: bool,
+    osr: bool,
+    profiling: bool,
+    resume: Option<V>,
+    resume_dispatch: Option<ir::Block>,
+    resume_sites: Vec<(ir::Block, Vec<usize>)>,
+    loop_state: Vec<Variable>,
+    active_state: Vec<usize>,
+    aliases: HashMap<LocalId, Expr>,
+    range_proofs: Vec<(LocalId, LocalId)>,
+    integer_facts: Facts,
+    /// Loop-invariant facts about list locals in the loops being lowered.
+    list_facts: HashMap<LocalId, ListFact>,
+    /// Hoisted lists, innermost last (their lengths travel in the OSR snapshot).
+    active_facts: Vec<LocalId>,
+    /// Locals definitely assigned here, with the block depth of the assignment.
+    assigned: Vec<(LocalId, u32)>,
+    depth: u32,
+    /// Integer locals known to be non-negative (counted-loop variables).
+    nonneg: Vec<LocalId>,
+    local_accesses: Vec<(usize, usize)>,
+    deferred_overflow: bool,
+    pending_overflow: Option<(V, Line)>,
+    entry_guard: Option<unsafe extern "C" fn(*mut RtCtx, u32, *const u64)>,
+    sig_refs: HashMap<(Vec<ir::Type>, Vec<ir::Type>, bool), ir::SigRef>,
+    err_block: Option<ir::Block>,
+    prop_block: Option<ir::Block>,
+    /// (continue target, break target)
+    loops: Vec<(ir::Block, ir::Block)>,
+    max_depth: Option<u32>,
+    /// The depth value loaded in the prologue (restored on return).
+    entry_depth: Option<V>,
+}
+
+impl<'a, 'b> Lower<'a, 'b> {
+    fn lower_function(mut self) {
+        let entry = self.b.create_block();
+        self.b.append_block_params_for_function_params(entry);
+        self.b.switch_to_block(entry);
+        let params = self.b.block_params(entry).to_vec();
+        self.ctx = params[0];
+        self.resume = Some(params[1]);
+        let mut k = 2;
+        for (i, loc) in self.f.locals.iter().enumerate() {
+            let mut vs = Vec::new();
+            for s in self.slots(loc.ty) {
+                let v = self.b.declare_var(clif_slot(s, self.ptr_ty));
+                let init = if i < self.f.n_params {
+                    k += 1;
+                    params[k - 1]
+                } else {
+                    self.zero_slot(s)
+                };
+                self.b.def_var(v, init);
+                vs.push(v);
+            }
+            self.vars.push(vs);
+        }
+        // Leaf functions only test the call depth (a caller already tested its own stack).
+        let leaf = self.max_depth.is_some() && is_leaf(self.f);
+        if self.osr && has_loop(&self.f.body) {
+            let normal = self.b.create_block();
+            let dispatch = self.b.create_block();
+            let resuming = self.b.ins().icmp_imm_u(IntCC::NotEqual, params[1], 0);
+            if self.max_depth.is_some() && !leaf {
+                let depth = self.b.ins().load(types::I32, MemFlagsData::trusted(), self.ctx, OFF_DEPTH);
+                let previous = self.b.ins().iadd_imm_s(depth, -1);
+                self.entry_depth = Some(self.b.ins().select(resuming, previous, depth));
+            }
+            self.b.ins().brif(resuming, dispatch, &[], normal, &[]);
+            self.resume_dispatch = Some(dispatch);
+            self.b.switch_to_block(normal);
+        }
+        // Stack guard: sp < ctx.stack_limit -> StackOverflow.
+        if !leaf {
+            let sp = self.b.ins().get_stack_pointer(self.ptr_ty);
+            let limit = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), self.ctx, OFF_STACK_LIMIT);
+            let below = self.b.ins().icmp(IntCC::UnsignedLessThan, sp, limit);
+            self.fail_if(below, ErrorKind::StackOverflow, self.f.line);
+        }
+        if let Some(max) = self.max_depth {
+            let d = self.b.ins().load(types::I32, MemFlagsData::trusted(), self.ctx, OFF_DEPTH);
+            let full = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, d, max as i64);
+            self.fail_if(full, ErrorKind::StackOverflow, self.f.line);
+            if !leaf {
+                let d1 = self.b.ins().iadd_imm_u(d, 1);
+                self.b.ins().store(MemFlagsData::trusted(), d1, self.ctx, OFF_DEPTH);
+                if self.entry_depth.is_none() { self.entry_depth = Some(d); }
+            }
+        }
+
+        let body = &self.f.body;
+        if let Some(guard) = self.entry_guard {
+            let count: usize = self.f.param_types().iter().map(|t| self.slots(*t).len()).sum();
+            let ss = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (count.max(1) * 8) as u32, 3));
+            let addr = self.b.ins().stack_addr(self.ptr_ty, ss, 0);
+            let mut k = 0;
+            for n in 0..self.f.n_params {
+                for v in self.use_local(LocalId(n as u32)) {
+                    let v = match self.b.func.dfg.value_type(v) {
+                        types::I8 => self.b.ins().uextend(types::I64, v),
+                        types::F64 => self.b.ins().bitcast(types::I64, MemFlagsData::new(), v),
+                        _ => v,
+                    };
+                    self.b.ins().store(MemFlagsData::trusted(), v, addr, (k * 8) as i32);
+                    k += 1;
+                }
+            }
+            let id = self.b.ins().iconst(types::I32, self.fidx as i64);
+            self.call_rt(fnptr!(guard), &[self.ptr_ty, types::I32, self.ptr_ty], &[], &[self.ctx, id, addr]);
+            self.check_flag(self.f.line);
+        }
+        self.tier_tick(false);
+        self.block(body);
+        // Falling off the end (only reachable for unit functions; otherwise dead code).
+        self.release_locals();
+        self.emit_return(None);
+
+        // Each target starts at a latch: neither the prefix nor the completed
+        // iteration is re-executed. Snapshot slots transfer ownership without RC.
+        if let Some(dispatch) = self.resume_dispatch {
+            self.b.switch_to_block(dispatch);
+            let addr = self.resume.unwrap();
+            let site = self.b.ins().load(types::I64, MemFlagsData::trusted(), addr, 0);
+            let mut offset = 8;
+            for (local, decl) in self.vars.clone().into_iter().zip(&self.f.locals) {
+                for (var, slot) in local.into_iter().zip(self.slots(decl.ty)) {
+                    let ty = clif_slot(slot, self.ptr_ty);
+                    let value = self.b.ins().load(ty, MemFlagsData::trusted(), addr, offset);
+                    self.b.def_var(var, value);
+                    offset += 8;
+                }
+            }
+            for (id, (target, active)) in self.resume_sites.clone().into_iter().enumerate() {
+                let restore = self.b.create_block();
+                let next = self.b.create_block();
+                let matches = self.b.ins().icmp_imm_u(IntCC::Equal, site, id as i64);
+                self.b.ins().brif(matches, restore, &[], next, &[]);
+                self.b.switch_to_block(restore);
+                for index in active {
+                    let value = self.b.ins().load(types::I64, MemFlagsData::trusted(), addr, offset + index as i32 * 8);
+                    self.b.def_var(self.loop_state[index], value);
+                }
+                self.b.ins().jump(target, &[]);
+                self.b.switch_to_block(next);
+            }
+            // Only private generated code can supply a continuation pointer.
+            self.return_status(1);
+        }
+
+        if let Some(eb) = self.err_block {
+            self.b.switch_to_block(eb);
+            let ps = self.b.block_params(eb).to_vec();
+            let fi = self.b.ins().iconst(types::I32, self.fidx as i64);
+            let args = [self.ctx, ps[0], ps[1], fi];
+            self.call_rt(fnptr!(runtime::rt_error), &[self.ptr_ty, types::I32, types::I32, types::I32], &[], &args);
+            self.return_status(1);
+        }
+        if let Some(pb) = self.prop_block {
+            self.b.switch_to_block(pb);
+            self.return_status(1);
+        }
+        self.b.seal_all_blocks();
+        let tc = self.module.target_config();
+        self.b.finalize(tc);
+    }
+
+    // ---- types and slots ----
+
+    fn slots(&self, t: Ty) -> Vec<Slot> {
+        layout::slots(self.m, t)
+    }
+
+    fn ty(&self, e: &Expr) -> Ty {
+        type_of(self.m, self.f, e).expect("verified: value expression")
+    }
+
+    fn zero_slot(&mut self, s: Slot) -> V {
+        match s {
+            Slot::F64 => self.b.ins().f64const(0.0),
+            _ => {
+                let t = clif_slot(s, self.ptr_ty);
+                self.b.ins().iconst(t, 0)
+            }
+        }
+    }
+
+    fn zeros(&mut self, t: Ty) -> Vec<V> {
+        self.slots(t).into_iter().map(|s| self.zero_slot(s)).collect()
+    }
+
+    /// Slot range `(start, count)` of field `i` inside a record of type `t`.
+    fn field_range(&self, t: Ty, i: u32) -> (usize, usize, Ty) {
+        let fs = self.m.fields(t);
+        let start = fs[..i as usize].iter().map(|ft| self.slots(*ft).len()).sum();
+        let ft = fs[i as usize];
+        (start, self.slots(ft).len(), ft)
+    }
+
+    fn use_local(&mut self, l: LocalId) -> Vec<V> {
+        let vs = self.vars[l.0 as usize].clone();
+        vs.iter().map(|v| self.b.use_var(*v)).collect()
+    }
+
+    fn def_local(&mut self, l: LocalId, vals: &[V]) {
+        let vs = self.vars[l.0 as usize].clone();
+        for (var, v) in vs.iter().zip(vals) {
+            self.b.def_var(*var, *v);
+        }
+    }
+
+    // ---- runtime calls ----
+
+    fn sig_ref(&mut self, params: &[ir::Type], rets: &[ir::Type], uext_params: bool) -> ir::SigRef {
+        let key = (params.to_vec(), rets.to_vec(), uext_params);
+        if let Some(s) = self.sig_refs.get(&key) {
+            return *s;
+        }
+        let mut sig = self.module.make_signature();
+        for p in params {
+            let mut a = AbiParam::new(*p);
+            if uext_params && *p == types::I8 {
+                a = a.uext();
+            }
+            sig.params.push(a);
+        }
+        for r in rets {
+            sig.returns.push(AbiParam::new(*r));
+        }
+        let r = self.b.import_signature(sig);
+        self.sig_refs.insert(key, r);
+        r
+    }
+
+    fn address(&mut self, ptr: usize) -> V {
+        let id = self.symbols.ids[&ptr];
+        let global = self.module.declare_data_in_func(id, self.b.func);
+        self.b.ins().symbol_value(self.ptr_ty, global)
+    }
+
+    /// Call an `extern "C"` helper by address.
+    fn call_rt(&mut self, fptr: usize, params: &[ir::Type], rets: &[ir::Type], args: &[V]) -> Vec<V> {
+        let sig = self.sig_ref(params, rets, false);
+        let p = self.address(fptr);
+        let inst = self.b.ins().call_indirect(sig, p, args);
+        self.b.inst_results(inst).to_vec()
+    }
+
+    /// After a call that may raise on the context: unwind if the error flag is set.
+    fn check_flag(&mut self, line: Line) {
+        let flag = self.b.ins().load(types::I8, MemFlagsData::trusted(), self.ctx, OFF_HAS_ERROR);
+        self.fail_if(flag, ErrorKind::Host, line);
+    }
+
+    // ---- reference counting ----
+
+    fn retain(&mut self, t: Ty, vals: &[V]) {
+        for (s, v) in self.slots(t).into_iter().zip(vals) {
+            if s.is_rc() {
+                self.retain_slot(s, *v);
+            }
+        }
+    }
+
+    fn release(&mut self, t: Ty, vals: &[V]) {
+        for (s, v) in self.slots(t).into_iter().zip(vals) {
+            if s.is_rc() {
+                self.release_slot(s, *v);
+            }
+        }
+    }
+
+    fn release_later(&mut self, rel: Option<(Ty, Vec<V>)>) {
+        if let Some((t, vals)) = rel {
+            self.release(t, &vals);
+        }
+    }
+
+    /// `if p != 0 { body }`
+    fn if_nonnull(&mut self, p: V, body: impl FnOnce(&mut Self)) {
+        let yes = self.b.create_block();
+        let done = self.b.create_block();
+        self.b.ins().brif(p, yes, &[], done, &[]);
+        self.b.switch_to_block(yes);
+        body(self);
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(done);
+    }
+
+    fn retain_slot(&mut self, s: Slot, p: V) {
+        let fl = MemFlagsData::trusted();
+        match s {
+            Slot::List(_) | Slot::Tensor => self.if_nonnull(p, |l| {
+                let off = if s == Slot::Tensor { TENSOR_RC } else { LIST_RC };
+                let rc = l.b.ins().load(types::I64, fl, p, off);
+                let rc1 = l.b.ins().iadd_imm_u(rc, 1);
+                l.b.ins().store(fl, rc1, p, off);
+            }),
+            Slot::Handle(h) => {
+                let retain = self.tys.handles[h.0 as usize].0 as usize;
+                let pt = self.ptr_ty;
+                self.if_nonnull(p, |l| {
+                    l.call_rt(retain, &[pt], &[], &[p]);
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn release_slot(&mut self, s: Slot, p: V) {
+        let fl = MemFlagsData::trusted();
+        let pt = self.ptr_ty;
+        match s {
+            Slot::List(_) | Slot::Tensor => self.if_nonnull(p, |l| {
+                let (off, free) = if s == Slot::Tensor {
+                    (TENSOR_RC, fnptr!(abi::rt_tensor_drop))
+                } else {
+                    (LIST_RC, fnptr!(abi::rt_list_free))
+                };
+                let rc = l.b.ins().load(types::I64, fl, p, off);
+                let rc1 = l.b.ins().iadd_imm_s(rc, -1);
+                l.b.ins().store(fl, rc1, p, off);
+                let dead = l.b.ins().icmp_imm_s(IntCC::Equal, rc1, 0);
+                let free_b = l.b.create_block();
+                l.b.set_cold_block(free_b);
+                let done = l.b.create_block();
+                l.b.ins().brif(dead, free_b, &[], done, &[]);
+                l.b.switch_to_block(free_b);
+                l.call_rt(free, &[pt], &[], &[p]);
+                l.b.ins().jump(done, &[]);
+                l.b.switch_to_block(done);
+            }),
+            Slot::Handle(h) => {
+                let release = self.tys.handles[h.0 as usize].1 as usize;
+                self.if_nonnull(p, |l| {
+                    l.call_rt(release, &[pt], &[], &[p]);
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn release_locals(&mut self) {
+        for (i, loc) in self.f.locals.iter().enumerate() {
+            if self.m.has_rc(loc.ty) {
+                let vals = self.use_local(LocalId(i as u32));
+                self.release(loc.ty, &vals);
+            }
+        }
+    }
+
+    // ---- returns and errors ----
+
+    /// Return `(dummy, status)`.
+    fn return_status(&mut self, status: i64) {
+        let st = self.b.ins().iconst(types::I8, status);
+        let mut vals = match self.f.ret {
+            Some(t) => self.zeros(t),
+            None => Vec::new(),
+        };
+        vals.push(st);
+        self.b.ins().return_(&vals);
+    }
+
+    fn emit_return(&mut self, v: Option<Vec<V>>) {
+        if let Some(d) = self.entry_depth {
+            self.b.ins().store(MemFlagsData::trusted(), d, self.ctx, OFF_DEPTH);
+        }
+        match (v, self.f.ret) {
+            (Some(mut v), Some(_)) => {
+                let st = self.b.ins().iconst(types::I8, 0);
+                v.push(st);
+                self.b.ins().return_(&v);
+            }
+            _ => self.return_status(0),
+        }
+        self.fresh_block();
+    }
+
+    /// Start a new (possibly unreachable) block after a terminator.
+    fn fresh_block(&mut self) {
+        let nb = self.b.create_block();
+        self.b.switch_to_block(nb);
+    }
+
+    fn err_block(&mut self) -> ir::Block {
+        if let Some(b) = self.err_block {
+            return b;
+        }
+        let b = self.b.create_block();
+        self.b.append_block_param(b, types::I32);
+        self.b.append_block_param(b, types::I32);
+        self.b.set_cold_block(b);
+        self.err_block = Some(b);
+        b
+    }
+
+    fn prop_block(&mut self) -> ir::Block {
+        if let Some(b) = self.prop_block {
+            return b;
+        }
+        let b = self.b.create_block();
+        self.b.set_cold_block(b);
+        self.prop_block = Some(b);
+        b
+    }
+
+    /// Jump to the error exit with `kind` at `line` (from the current block).
+    fn raise(&mut self, kind: ErrorKind, line: Line) {
+        let k = self.b.ins().iconst(types::I32, kind as i64);
+        let l = self.b.ins().iconst(types::I32, line as i64);
+        let eb = self.err_block();
+        self.b.ins().jump(eb, &[BlockArg::Value(k), BlockArg::Value(l)]);
+    }
+
+    /// If `cond` (i8) is non-zero, raise `kind` at `line`.
+    fn fail_if(&mut self, cond: V, kind: ErrorKind, line: Line) {
+        self.fail_branch(cond, kind, line, false)
+    }
+
+    /// If `cond` (i8) is zero, raise `kind` at `line`.
+    fn fail_unless(&mut self, cond: V, kind: ErrorKind, line: Line) {
+        self.fail_branch(cond, kind, line, true)
+    }
+
+    fn fail_branch(&mut self, cond: V, kind: ErrorKind, line: Line, invert: bool) {
+        let site = self.b.create_block();
+        self.b.set_cold_block(site);
+        let cont = self.b.create_block();
+        if invert {
+            self.b.ins().brif(cond, cont, &[], site, &[]);
+        } else {
+            self.b.ins().brif(cond, site, &[], cont, &[]);
+        }
+        self.b.switch_to_block(site);
+        self.raise(kind, line);
+        self.b.switch_to_block(cont);
+    }
+
+    /// If `ok` (i8) is zero: call the error helper `fptr(ctx, args...)` (which raises with a
+    /// detailed message) and unwind.
+    fn fail_unless_with(&mut self, ok: V, line: Line, fptr: usize, args: &[V]) {
+        let site = self.b.create_block();
+        self.b.set_cold_block(site);
+        let cont = self.b.create_block();
+        self.b.ins().brif(ok, cont, &[], site, &[]);
+        self.b.switch_to_block(site);
+        let mut all = vec![self.ctx];
+        all.extend_from_slice(args);
+        let mut params = vec![self.ptr_ty];
+        params.extend(std::iter::repeat_n(types::I64, args.len()));
+        self.call_rt(fptr, &params, &[], &all);
+        self.raise(ErrorKind::Host, line);
+        self.b.switch_to_block(cont);
+    }
+
+    fn is_nonfinite(&mut self, v: V) -> V {
+        // v - v is NaN exactly when v is inf or NaN; no constants needed.
+        let d = self.b.ins().fsub(v, v);
+        self.b.ins().fcmp(FloatCC::Unordered, d, d)
+    }
+
+    /// The finite rule for pending checks that all belong to `line`, given the final value
+    /// `v` of the expression they feed (a non-finite intermediate result always makes `v`
+    /// non-finite, so only that case needs the exact test, in a cold block).
+    fn emit_fchecks(&mut self, v: V, checks: Vec<FCheck>, line: Line) {
+        if checks.is_empty() {
+            return;
+        }
+        let bad = self.is_nonfinite(v);
+        let slow = self.b.create_block();
+        self.b.set_cold_block(slow);
+        let cont = self.b.create_block();
+        self.b.ins().brif(bad, slow, &[], cont, &[]);
+        self.b.switch_to_block(slow);
+        let inf = self.b.ins().f64const(f64::INFINITY);
+        let mut any = self.b.ins().iconst(types::I8, 0);
+        for c in &checks {
+            let nan = self.b.ins().fcmp(FloatCC::Unordered, c.res, c.res);
+            let ra = self.b.ins().fabs(c.res);
+            let mut e = self.b.ins().fcmp(FloatCC::Equal, ra, inf);
+            for o in &c.ops {
+                let oa = self.b.ins().fabs(*o);
+                let fin = self.b.ins().fcmp(FloatCC::LessThan, oa, inf);
+                e = self.b.ins().band(e, fin);
+            }
+            let e = self.b.ins().bor(e, nan);
+            any = self.b.ins().bor(any, e);
+        }
+        self.fail_if(any, ErrorKind::FloatRange, line);
+        self.b.ins().jump(cont, &[]);
+        self.b.switch_to_block(cont);
+    }
+
+    // ---- statements ----
+
+    fn block(&mut self, stmts: &[Stmt]) {
+        self.depth += 1;
+        self.block_body(stmts);
+        self.depth -= 1;
+        let depth = self.depth;
+        self.assigned.retain(|(_, d)| *d <= depth);
+    }
+
+    fn block_body(&mut self, stmts: &[Stmt]) {
+        // Compiler temporaries have one syntactic definition. Release their
+        // references at the last use when every use is inside this block.
+        // Source locals and iterator snapshots keep their normal lifetime.
+        let mut reads = vec![0usize; self.f.locals.len()];
+        let mut last = HashMap::new();
+        let mut definitions = HashMap::new();
+        for (n, s) in stmts.iter().enumerate() {
+            if let StmtKind::Set(l, _) = s.kind { definitions.insert(l, n); }
+            stmt_locals(s, &mut |l, write| { if !write { reads[l.0 as usize] += 1; last.insert(l, n); } });
+        }
+        let mut dead = vec![Vec::new(); stmts.len()];
+        for (l, definition) in definitions {
+            let k = l.0 as usize;
+            if self.f.locals[k].name.starts_with("$tmp") && self.m.has_rc(self.f.local_ty(l))
+                && self.local_accesses[k] == (reads[k], 1) {
+                dead[*last.get(&l).unwrap_or(&definition)].push(l);
+            }
+        }
+        for (n, s) in stmts.iter().enumerate() {
+            self.stmt(s);
+            if !matches!(s.kind, StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue) {
+                for l in &dead[n] {
+                    let ty = self.f.local_ty(*l);
+                    let old = self.use_local(*l);
+                    let zero = self.zeros(ty);
+                    self.def_local(*l, &zero);
+                    self.release(ty, &old);
+                }
+            }
+        }
+        self.flush_overflow();
+    }
+
+    fn flush_overflow(&mut self) {
+        if let Some((flag, line)) = self.pending_overflow.take() {
+            self.fail_if(flag, ErrorKind::IntOverflow, line);
+        }
+    }
+
+    fn tier_tick(&mut self, loops: bool) {
+        if !self.tiered { return; }
+        let tier = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), self.ctx, runtime::OFF_TIER);
+        let counters = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), tier,
+            if loops { runtime::TIER_LOOPS } else { runtime::TIER_CALLS });
+        let offset = (self.fidx * 4) as i32;
+        let n = self.b.ins().load(types::I32, MemFlagsData::trusted(), counters, offset);
+        let enabled = self.b.ins().icmp_imm_u(IntCC::NotEqual, n, 0);
+        let tick = self.b.create_block();
+        let hot = self.b.create_block();
+        let next = self.b.create_block();
+        self.b.ins().brif(enabled, tick, &[], next, &[]);
+        self.b.switch_to_block(tick);
+        let n = self.b.ins().iadd_imm_s(n, -1);
+        self.b.ins().store(MemFlagsData::trusted(), n, counters, offset);
+        self.b.ins().brif(n, next, &[], hot, &[]);
+        self.b.switch_to_block(hot);
+        self.call_rt(fnptr!(runtime::rt_tier_hot), &[self.ptr_ty], &[], &[self.ctx]);
+        self.b.ins().jump(next, &[]);
+        self.b.switch_to_block(next);
+    }
+
+    /// Register a continuation entry for this loop and, in the cold tier, emit the
+    /// transfer to replacement code. Returns the block a resumed continuation enters:
+    /// it must repeat the loop's step (a copy, so the ordinary latch keeps one predecessor
+    /// and no register shuffling for the resume path).
+    fn loop_osr(&mut self) -> Option<ir::Block> {
+        if !self.osr { return None; }
+        let site = self.resume_sites.len();
+        let resume = self.b.create_block();
+        self.b.set_cold_block(resume);
+        self.resume_sites.push((resume, self.active_state.clone()));
+        if !self.tiered { return Some(resume); }
+        let fref = self.module.declare_func_in_func(self.clif_ids[self.fidx as usize], self.b.func);
+        let current = self.b.ins().func_addr(self.ptr_ty, fref);
+        let tier = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), self.ctx, runtime::OFF_TIER);
+        let table = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), tier, runtime::TIER_FUNCTIONS);
+        let target = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), table, (self.fidx * 8) as i32);
+        let changed = self.b.ins().icmp(IntCC::NotEqual, current, target);
+        let transfer = self.b.create_block();
+        let next = self.b.create_block();
+        self.b.ins().brif(changed, transfer, &[], next, &[]);
+        self.b.switch_to_block(transfer);
+        self.call_rt(fnptr!(runtime::rt_tier_osr), &[self.ptr_ty], &[], &[self.ctx]);
+        let count: usize = self.vars.iter().map(Vec::len).sum();
+        let ss = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,
+            ((1 + count + self.loop_state.len()) * 8) as u32, 3));
+        let addr = self.b.ins().stack_addr(self.ptr_ty, ss, 0);
+        let id = self.b.ins().iconst(types::I64, site as i64);
+        self.b.ins().store(MemFlagsData::trusted(), id, addr, 0);
+        let mut offset = 8;
+        for local in self.vars.clone() {
+            for var in local {
+                let value = self.b.use_var(var);
+                self.b.ins().store(MemFlagsData::trusted(), value, addr, offset);
+                offset += 8;
+            }
+        }
+        for index in self.active_state.clone() {
+            let value = self.b.use_var(self.loop_state[index]);
+            self.b.ins().store(MemFlagsData::trusted(), value, addr, offset + index as i32 * 8);
+        }
+        let mut args = vec![self.ctx, addr];
+        for ty in self.f.param_types() { args.extend(self.zeros(ty)); }
+        let sig = internal_sig(self.module, self.tys, self.ptr_ty, &self.f.param_types(), self.f.ret);
+        let sig = self.b.import_signature(sig);
+        let call = self.b.ins().call_indirect(sig, target, &args);
+        let values = self.b.inst_results(call).to_vec();
+        // The continuation owns all locals and restores the original depth.
+        // The abandoned cold frame must neither retain nor release them.
+        self.b.ins().return_(&values);
+        self.b.switch_to_block(next);
+        Some(resume)
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        let line = s.line;
+        let arithmetic = match &s.kind {
+            StmtKind::Set(_, e) | StmtKind::Expr(e) | StmtKind::Return(Some(e)) => Some(e),
+            StmtKind::Assign(p, e) if p.path.is_empty() => Some(e),
+            _ => None,
+        }.is_some_and(|e| type_of(self.m, self.f, e) == Some(Ty::I64) && checked_tree(e, line));
+        if !arithmetic || self.pending_overflow.is_some_and(|(_, at)| at != line) { self.flush_overflow(); }
+        self.deferred_overflow = arithmetic && matches!(&s.kind,
+            StmtKind::Set(l, _) if self.f.locals[l.0 as usize].name.starts_with("$tmp"));
+        match &s.kind {
+            StmtKind::Set(l, e) => {
+                let v = self.owned(e);
+                self.set_local(*l, v);
+                self.assigned.push((*l, self.depth));
+                if self.f.locals[l.0 as usize].name.starts_with("$tmp") {
+                    self.aliases.insert(*l, e.clone());
+                }
+            }
+            StmtKind::Assign(p, e) => {
+                let v = self.owned(e);
+                if p.path.is_empty() {
+                    self.set_local(p.local, v);
+                    self.assigned.push((p.local, self.depth));
+                } else {
+                    let (cur, t) = self.navigate(p, line);
+                    self.write_cur(&cur, t, &v);
+                }
+            }
+            StmtKind::Push(p, e) => {
+                let v = self.owned(e);
+                self.push(p, v, line);
+            }
+            StmtKind::Pop(p, dest) => self.pop(p, *dest, line),
+            StmtKind::Expr(e) => {
+                let v = self.owned(e);
+                if !v.is_empty() {
+                    let t = self.ty(e);
+                    self.release(t, &v);
+                }
+            }
+            StmtKind::If(c, t, e) => {
+                let cv = self.scalar(c);
+                let tb = self.b.create_block();
+                let eb = self.b.create_block();
+                let merge = self.b.create_block();
+                self.b.ins().brif(cv, tb, &[], eb, &[]);
+                self.b.switch_to_block(tb);
+                self.block(t);
+                self.b.ins().jump(merge, &[]);
+                self.b.switch_to_block(eb);
+                self.block(e);
+                self.b.ins().jump(merge, &[]);
+                self.b.switch_to_block(merge);
+            }
+            StmtKind::While(c, body) => {
+                // A small condition without calls is repeated at the bottom of the loop
+                // (loop rotation: one taken branch per iteration instead of three).
+                let rotate = !any_expr(c, &mut |e| matches!(e.kind, ExprKind::Call(..) | ExprKind::CallHost(..)))
+                    && expr_size(c) <= 48;
+                let header = self.b.create_block();
+                let bb = self.b.create_block();
+                let latch = self.b.create_block();
+                let exit = self.b.create_block();
+                let hoisted = self.enter_lists(Some(c), body, line);
+                self.b.ins().jump(header, &[]);
+                self.b.switch_to_block(header);
+                let cv = self.scalar(c);
+                self.b.ins().brif(cv, bb, &[], exit, &[]);
+                self.b.switch_to_block(bb);
+                self.loops.push((latch, exit));
+                self.block(body);
+                self.loops.pop();
+                self.b.ins().jump(latch, &[]);
+                self.b.switch_to_block(latch);
+                self.tier_tick(true);
+                let resume = self.loop_osr();
+                if rotate {
+                    let cv = self.scalar(c);
+                    self.b.ins().brif(cv, bb, &[], exit, &[]);
+                } else {
+                    self.b.ins().jump(header, &[]);
+                }
+                if let Some(resume) = resume {
+                    self.b.switch_to_block(resume);
+                        self.b.ins().jump(header, &[]);
+                }
+                self.b.switch_to_block(exit);
+                self.leave_lists(hoisted);
+            }
+            StmtKind::ForRange { var, start, end, step, body } => self.for_range(*var, start, end, step.as_ref(), body, line),
+            StmtKind::Break => {
+                let (_, brk) = *self.loops.last().expect("verified");
+                self.b.ins().jump(brk, &[]);
+                self.fresh_block();
+            }
+            StmtKind::Continue => {
+                let (cont, _) = *self.loops.last().expect("verified");
+                self.b.ins().jump(cont, &[]);
+                self.fresh_block();
+            }
+            StmtKind::Return(v) => {
+                let v = v.as_ref().map(|e| self.owned(e));
+                self.release_locals();
+                self.emit_return(v);
+            }
+        }
+        self.deferred_overflow = false;
+    }
+
+    fn set_local(&mut self, l: LocalId, v: Vec<V>) {
+        let t = self.f.local_ty(l);
+        if self.m.has_rc(t) {
+            let old = self.use_local(l);
+            self.def_local(l, &v);
+            self.release(t, &old);
+        } else {
+            self.def_local(l, &v);
+        }
+    }
+
+    fn for_range(&mut self, var: LocalId, start: &Expr, end: &Expr, step: Option<&Expr>, body: &[Stmt], line: Line) {
+        let proof = if matches!(self.resolve(start).kind, ExprKind::I64(0))
+            && step.map_or(true, |e| matches!(self.resolve(e).kind, ExprKind::I64(1))) {
+            match &self.resolve(end).kind {
+                ExprKind::Len(list) => match self.resolve(list).kind {
+                    ExprKind::Local(list) if !writes_local(body, list) && !writes_local(body, var) => Some((list, var)),
+                    _ => None,
+                },
+                _ => None,
+            }
+        } else { None };
+        let sv = self.scalar(start);
+        let ev = self.scalar(end);
+        let const_step = match step {
+            None => Some(1),
+            Some(Expr { kind: ExprKind::I64(k), .. }) if *k != 0 => Some(*k),
+            _ => None,
+        };
+        let stv = match step {
+            None => self.b.ins().iconst(types::I64, 1),
+            Some(e) => self.scalar(e),
+        };
+        if const_step.is_none() {
+            let z = self.b.ins().icmp_imm_s(IntCC::Equal, stv, 0);
+            self.fail_if(z, ErrorKind::StepZero, line);
+        }
+        // A literal bound or step stays an immediate: the OSR snapshot variables would
+        // otherwise hold it in a register for the whole loop.
+        let const_end = match self.resolve(end).kind { ExprKind::I64(k) => Some(k), _ => None };
+        let counter = self.b.declare_var(types::I64);
+        self.b.def_var(counter, sv);
+        let bound = self.b.declare_var(types::I64);
+        self.b.def_var(bound, ev);
+        let stride = self.b.declare_var(types::I64);
+        self.b.def_var(stride, stv);
+        let state_start = self.loop_state.len();
+        self.loop_state.extend([counter, bound, stride]);
+        self.active_state.extend(state_start..state_start + 3);
+        let header = self.b.create_block();
+        let bb = self.b.create_block();
+        let latch = self.b.create_block();
+        let exit = self.b.create_block();
+        let hoisted = self.enter_lists(None, body, line);
+        let nonneg = const_step.is_some_and(|k| k > 0) && self.is_nonneg(start) && !writes_local(body, var);
+        // Rotated loop: the entry (and a resumed continuation) tests at `header`; each
+        // iteration then tests again at its bottom and branches straight back to the body,
+        // so the loop-invariant bound and stride do not become phis of the body.
+        self.b.ins().jump(header, &[]);
+        self.b.switch_to_block(header);
+        let cond = self.range_cond(counter, bound, stride, const_step, const_end);
+        self.b.ins().brif(cond, bb, &[], exit, &[]);
+
+        self.b.switch_to_block(bb);
+        let c = self.b.use_var(counter);
+        let vv = self.vars[var.0 as usize][0];
+        self.b.def_var(vv, c);
+        self.loops.push((latch, exit));
+        if let Some(proof) = proof { self.range_proofs.push(proof); }
+        if nonneg { self.nonneg.push(var); }
+        self.block(body);
+        if nonneg { self.nonneg.pop(); }
+        if proof.is_some() { self.range_proofs.pop(); }
+        self.loops.pop();
+        self.b.ins().jump(latch, &[]);
+
+        self.b.switch_to_block(latch);
+        self.tier_tick(true);
+        let resume = self.loop_osr();
+        self.range_advance(counter, stride, const_step, exit);
+        let again = self.range_cond(counter, bound, stride, const_step, const_end);
+        self.b.ins().brif(again, bb, &[], exit, &[]);
+        if let Some(resume) = resume {
+            self.b.switch_to_block(resume);
+            self.range_advance(counter, stride, const_step, exit);
+            self.b.ins().jump(header, &[]);
+        }
+        self.b.switch_to_block(exit);
+        self.leave_lists(hoisted);
+        self.active_state.truncate(self.active_state.len() - 3);
+    }
+
+    /// Is a counted loop still running?
+    fn range_cond(&mut self, counter: Variable, bound: Variable, stride: Variable, const_step: Option<i64>, const_end: Option<i64>) -> V {
+        let c = self.b.use_var(counter);
+        let ev = match const_end {
+            Some(k) => self.b.ins().iconst(types::I64, k),
+            None => self.b.use_var(bound),
+        };
+        match const_step {
+            Some(k) if k > 0 => self.b.ins().icmp(IntCC::SignedLessThan, c, ev),
+            Some(_) => self.b.ins().icmp(IntCC::SignedGreaterThan, c, ev),
+            None => {
+                let stv = self.b.use_var(stride);
+                let pos = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, stv, 0);
+                let lt = self.b.ins().icmp(IntCC::SignedLessThan, c, ev);
+                let gt = self.b.ins().icmp(IntCC::SignedGreaterThan, c, ev);
+                self.b.ins().select(pos, lt, gt)
+            }
+        }
+    }
+
+    /// Advance a counted loop's counter (leaving the loop on overflow).
+    fn range_advance(&mut self, counter: Variable, stride: Variable, const_step: Option<i64>, exit: ir::Block) {
+        let c = self.b.use_var(counter);
+        let stv = match const_step {
+            Some(k) => self.b.ins().iconst(types::I64, k),
+            None => self.b.use_var(stride),
+        };
+        if matches!(const_step, Some(1) | Some(-1)) {
+            // c < end (or c > end) so c +/- 1 cannot overflow.
+            let next = self.b.ins().iadd(c, stv);
+            self.b.def_var(counter, next);
+        } else {
+            let (next, of) = self.b.ins().sadd_overflow(c, stv);
+            let cont = self.b.create_block();
+            self.b.ins().brif(of, exit, &[], cont, &[]);
+            self.b.switch_to_block(cont);
+            self.b.def_var(counter, next);
+        }
+    }
+
+    // ---- lists and places ----
+
+    fn resolve<'e>(&'e self, mut e: &'e Expr) -> &'e Expr {
+        for _ in 0..32 {
+            if let ExprKind::Local(l) = e.kind {
+                if let Some(value) = self.aliases.get(&l) { e = value; continue; }
+            }
+            break;
+        }
+        e
+    }
+    /// Length of list `p` (the value of expression `v`), from the loop-invariant cache if known.
+    fn list_len(&mut self, v: &Expr, p: V) -> V {
+        if let ExprKind::Local(l) = v.kind {
+            if let Some(f) = self.list_facts.get(&l).copied() {
+                return self.b.use_var(f.len);
+            }
+        }
+        self.b.ins().load(types::I64, MemFlagsData::trusted(), p, LIST_LEN)
+    }
+
+    /// `e` is provably non-negative (a counted-loop variable, a literal, a length ...).
+    fn is_nonneg(&self, e: &Expr) -> bool {
+        match &self.resolve(e).kind {
+            ExprKind::I64(k) => *k >= 0,
+            ExprKind::Local(l) => self.nonneg.contains(l),
+            ExprKind::Len(_) => true,
+            ExprKind::Binary(BinOp::Add | BinOp::Mul, a, b) => self.is_nonneg(a) && self.is_nonneg(b),
+            ExprKind::Binary(BinOp::Mod, _, b) => matches!(self.resolve(b).kind, ExprKind::I64(k) if k > 0),
+            ExprKind::Binary(BinOp::FloorDiv, a, b) =>
+                matches!(self.resolve(b).kind, ExprKind::I64(k) if k > 0) && self.is_nonneg(a),
+            _ => false,
+        }
+    }
+
+    /// Before a loop: make a written list unique and load its length once (null-safe: a
+    /// list local that is not assigned yet has length zero and is never indexed).
+    fn hoist_list(&mut self, l: LocalId, writes: bool, len: Variable, line: Line) {
+        let p = self.use_local(l)[0];
+        if self.assigned.iter().any(|(a, _)| *a == l) {
+            let q = if writes { self.make_unique(p, line) } else { p };
+            if writes { self.def_local(l, &[q]); }
+            let n = self.b.ins().load(types::I64, MemFlagsData::trusted(), q, LIST_LEN);
+            self.b.def_var(len, n);
+            return;
+        }
+        let nz = self.b.ins().icmp_imm_u(IntCC::NotEqual, p, 0);
+        let load = self.b.create_block();
+        let merge = self.b.create_block();
+        let p_out = self.b.append_block_param(merge, self.ptr_ty);
+        let n_out = self.b.append_block_param(merge, types::I64);
+        let zero = self.b.ins().iconst(types::I64, 0);
+        self.b.ins().brif(nz, load, &[], merge, &[BlockArg::Value(p), BlockArg::Value(zero)]);
+        self.b.switch_to_block(load);
+        let q = if writes { self.make_unique(p, line) } else { p };
+        let n = self.b.ins().load(types::I64, MemFlagsData::trusted(), q, LIST_LEN);
+        self.b.ins().jump(merge, &[BlockArg::Value(q), BlockArg::Value(n)]);
+        self.b.switch_to_block(merge);
+        if writes { self.def_local(l, &[p_out]); }
+        self.b.def_var(len, n_out);
+    }
+
+    /// Loop preheader: find the lists the loop only indexes and hoist their invariants.
+    fn enter_lists(&mut self, cond: Option<&Expr>, body: &[Stmt], line: Line) -> usize {
+        let mut uses = HashMap::new();
+        if let Some(c) = cond { scan_list_expr(c, &mut uses); }
+        for s in body { scan_list_stmt(s, &mut uses); }
+        let mut ids = uses.into_iter().filter(|(_, u)| u.uses && !u.bad).collect::<Vec<_>>();
+        ids.sort_by_key(|(l, _)| l.0);
+        let mut added = 0;
+        for (l, u) in ids {
+            if self.list_facts.contains_key(&l) { continue; }
+            let Some(elem) = self.m.elem_of(self.f.local_ty(l)) else { continue; };
+            if self.m.has_rc(elem) { continue; }
+            let len = self.b.declare_var(types::I64);
+            self.hoist_list(l, u.writes, len, line);
+            self.list_facts.insert(l, ListFact { len, unique: u.writes });
+            // The length (and the unique pointer, a local) is restored from an OSR snapshot.
+            self.active_state.push(self.loop_state.len());
+            self.loop_state.push(len);
+            self.active_facts.push(l);
+            added += 1;
+        }
+        added
+    }
+
+    fn leave_lists(&mut self, n: usize) {
+        for _ in 0..n {
+            let l = self.active_facts.pop().expect("hoisted list");
+            self.list_facts.remove(&l);
+            self.active_state.pop();
+        }
+    }
+
+    fn index_proven(&self, list: &Expr, index: &Expr) -> bool {
+        match (&self.resolve(list).kind, &self.resolve(index).kind) {
+            (ExprKind::Local(list), ExprKind::Local(index)) => self.range_proofs.contains(&(*list, *index)),
+            _ => false,
+        }
+    }
+
+    fn elem_layout(&self, elem: Ty) -> (Vec<Slot>, std::rc::Rc<Vec<usize>>, usize) {
+        let sl = self.slots(elem);
+        let (offs, size) = layout::mem_layout(&sl);
+        (sl, std::rc::Rc::new(offs), size)
+    }
+
+    fn info_ptr(&mut self, elem: Ty) -> V {
+        let info = self.tys.info(elem) as *const ElemInfo as usize;
+        self.address(info)
+    }
+
+    fn load_slots(&mut self, slots: &[Slot], base: V, offs: &[usize]) -> Vec<V> {
+        let fl = MemFlagsData::trusted();
+        slots.iter().zip(offs).map(|(s, o)| self.b.ins().load(clif_slot(*s, self.ptr_ty), fl, base, *o as i32)).collect()
+    }
+
+    fn store_slots(&mut self, vals: &[V], base: V, offs: &[usize]) {
+        let fl = MemFlagsData::trusted();
+        for (v, o) in vals.iter().zip(offs) {
+            self.b.ins().store(fl, *v, base, *o as i32);
+        }
+    }
+
+    /// Address of element `j` (already in range) of list `p`.
+    fn elem_addr(&mut self, p: V, j: V, size: usize) -> V {
+        let off = self.b.ins().imul_imm_s(j, size as i64);
+        let a = self.b.ins().iadd(p, off);
+        self.b.ins().iadd_imm_s(a, LIST_DATA as i64)
+    }
+
+    /// Wrap index `i` for length `n` and check it; returns the index in `0..n`.
+    fn checked_index(&mut self, i: V, n: V, line: Line, fptr: usize, extra: &[V], nonneg: bool) -> V {
+        if self.profiling { self.call_rt(fnptr!(crate::profiling::bounds), &[], &[], &[]); }
+        let j = if nonneg { i } else {
+            let neg = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, i, 0);
+            let wrapped = self.b.ins().iadd(i, n);
+            self.b.ins().select(neg, wrapped, i)
+        };
+        let ok = self.b.ins().icmp(IntCC::UnsignedLessThan, j, n);
+        let mut args = vec![i];
+        args.extend_from_slice(extra);
+        if extra.is_empty() {
+            args.push(n);
+        }
+        self.fail_unless_with(ok, line, fptr, &args);
+        j
+    }
+
+    /// Make list `p` unique (copy-on-write). Returns the (possibly new) pointer.
+    fn make_unique(&mut self, p: V, line: Line) -> V {
+        let rc = self.b.ins().load(types::I64, MemFlagsData::trusted(), p, LIST_RC);
+        let one = self.b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        let slow = self.b.create_block();
+        self.b.set_cold_block(slow);
+        let merge = self.b.create_block();
+        let r = self.b.append_block_param(merge, self.ptr_ty);
+        self.b.ins().brif(one, merge, &[BlockArg::Value(p)], slow, &[]);
+        self.b.switch_to_block(slow);
+        let q = self.call_rt(fnptr!(abi::rt_list_unique), &[self.ptr_ty, self.ptr_ty], &[self.ptr_ty], &[self.ctx, p])[0];
+        self.check_flag(line);
+        self.b.ins().jump(merge, &[BlockArg::Value(q)]);
+        self.b.switch_to_block(merge);
+        r
+    }
+
+    fn load_cur(&mut self, cur: &Cur, slots: &[Slot]) -> Vec<V> {
+        match cur {
+            Cur::Vars { local, start } => {
+                let vs = self.vars[*local][*start..*start + slots.len()].to_vec();
+                vs.iter().map(|v| self.b.use_var(*v)).collect()
+            }
+            Cur::Mem { base, offs, start } => {
+                let offs = offs[*start..*start + slots.len()].to_vec();
+                self.load_slots(slots, *base, &offs)
+            }
+        }
+    }
+
+    fn store_cur(&mut self, cur: &Cur, vals: &[V]) {
+        match cur {
+            Cur::Vars { local, start } => {
+                let vs = self.vars[*local][*start..*start + vals.len()].to_vec();
+                for (var, v) in vs.iter().zip(vals) {
+                    self.b.def_var(*var, *v);
+                }
+            }
+            Cur::Mem { base, offs, start } => {
+                let offs = offs[*start..*start + vals.len()].to_vec();
+                self.store_slots(vals, *base, &offs);
+            }
+        }
+    }
+
+    /// Replace the value at `cur` (of type `t`) with `vals`, releasing the old value.
+    fn write_cur(&mut self, cur: &Cur, t: Ty, vals: &[V]) {
+        let slots = self.slots(t);
+        let rc = self.m.has_rc(t);
+        let old = if rc { self.load_cur(cur, &slots) } else { Vec::new() };
+        self.store_cur(cur, vals);
+        if rc {
+            self.release(t, &old);
+        }
+    }
+
+    /// Resolve a place for writing: every list on the way is made unique and stored back.
+    fn navigate(&mut self, p: &Place, line: Line) -> (Cur, Ty) {
+        let mut cur = Cur::Vars { local: p.local.0 as usize, start: 0 };
+        let mut t = self.f.local_ty(p.local);
+        for el in &p.path {
+            match el {
+                PlaceElem::Field(i) => {
+                    let (s, _, ft) = self.field_range(t, *i);
+                    cur = match cur {
+                        Cur::Vars { local, start } => Cur::Vars { local, start: start + s },
+                        Cur::Mem { base, offs, start } => Cur::Mem { base, offs, start: start + s },
+                    };
+                    t = ft;
+                }
+                PlaceElem::Index(e) => {
+                    let elem = self.m.elem_of(t).expect("verified");
+                    let i = self.scalar(e);
+                    let nonneg = self.is_nonneg(e);
+                    let fact = match &cur {
+                        Cur::Vars { local, start: 0 } if p.path.len() == 1 =>
+                            self.list_facts.get(&LocalId(*local as u32)).copied().filter(|f| f.unique),
+                        _ => None,
+                    };
+                    // (Slot::Tensor stands for "one pointer slot" here.)
+                    let pv = self.load_cur(&cur, &[Slot::Tensor])[0];
+                    let (pv, n) = match fact {
+                        // Made unique, with its length loaded, before the loop.
+                        Some(f) => (pv, self.b.use_var(f.len)),
+                        None => {
+                            let pv = self.make_unique(pv, line);
+                            self.store_cur(&cur, &[pv]);
+                            (pv, self.b.ins().load(types::I64, MemFlagsData::trusted(), pv, LIST_LEN))
+                        }
+                    };
+                    let j = if p.path.len() == 1 && self.integer_facts.place_index_safe(p, e) { i }
+                        else { self.checked_index(i, n, line, fnptr!(abi::rt_index_error), &[], nonneg) };
+                    let (_, offs, size) = self.elem_layout(elem);
+                    let base = self.elem_addr(pv, j, size);
+                    cur = Cur::Mem { base, offs, start: 0 };
+                    t = elem;
+                }
+            }
+        }
+        (cur, t)
+    }
+
+    fn push(&mut self, p: &Place, v: Vec<V>, line: Line) {
+        let (cur, t) = self.navigate(p, line);
+        let elem = self.m.elem_of(t).expect("verified");
+        let fl = MemFlagsData::trusted();
+        let pv = self.load_cur(&cur, &[Slot::Tensor])[0];
+        // Fast path: unique with spare capacity.
+        let rc = self.b.ins().load(types::I64, fl, pv, LIST_RC);
+        let len = self.b.ins().load(types::I64, fl, pv, LIST_LEN);
+        let cap = self.b.ins().load(types::I64, fl, pv, LIST_CAP);
+        let uniq = self.b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        let room = self.b.ins().icmp(IntCC::SignedLessThan, len, cap);
+        let fast = self.b.ins().band(uniq, room);
+        let slow = self.b.create_block();
+        self.b.set_cold_block(slow);
+        let merge = self.b.create_block();
+        let q = self.b.append_block_param(merge, self.ptr_ty);
+        self.b.ins().brif(fast, merge, &[BlockArg::Value(pv)], slow, &[]);
+        self.b.switch_to_block(slow);
+        let g = self.call_rt(fnptr!(abi::rt_list_grow), &[self.ptr_ty, self.ptr_ty], &[self.ptr_ty], &[self.ctx, pv])[0];
+        self.check_flag(line);
+        self.b.ins().jump(merge, &[BlockArg::Value(g)]);
+        self.b.switch_to_block(merge);
+        self.store_cur(&cur, &[q]);
+        let (_, offs, size) = self.elem_layout(elem);
+        let addr = self.elem_addr(q, len, size);
+        self.store_slots(&v, addr, &offs);
+        let len1 = self.b.ins().iadd_imm_u(len, 1);
+        self.b.ins().store(fl, len1, q, LIST_LEN);
+    }
+
+    fn pop(&mut self, p: &Place, dest: Option<LocalId>, line: Line) {
+        let (cur, t) = self.navigate(p, line);
+        let elem = self.m.elem_of(t).expect("verified");
+        let fl = MemFlagsData::trusted();
+        let pv = self.load_cur(&cur, &[Slot::Tensor])[0];
+        let q = self.make_unique(pv, line);
+        self.store_cur(&cur, &[q]);
+        let len = self.b.ins().load(types::I64, fl, q, LIST_LEN);
+        let empty = self.b.ins().icmp_imm_s(IntCC::Equal, len, 0);
+        self.fail_if(empty, ErrorKind::EmptyPop, line);
+        let n1 = self.b.ins().iadd_imm_s(len, -1);
+        self.b.ins().store(fl, n1, q, LIST_LEN);
+        let (sl, offs, size) = self.elem_layout(elem);
+        let addr = self.elem_addr(q, n1, size);
+        let vals = self.load_slots(&sl, addr, &offs);
+        match dest {
+            Some(d) => self.set_local(d, vals),
+            None => self.release(elem, &vals),
+        }
+    }
+
+    // ---- expressions ----
+
+    /// A scalar-typed expression.
+    fn scalar(&mut self, e: &Expr) -> V {
+        let v = self.owned(e);
+        debug_assert_eq!(v.len(), 1, "scalar expression");
+        v[0]
+    }
+
+    /// Evaluate `e` for inspection. Returns its slots and what to release when done.
+    fn borrowed(&mut self, e: &Expr) -> (Vec<V>, Option<(Ty, Vec<V>)>) {
+        match &e.kind {
+            ExprKind::Local(l) => (self.use_local(*l), None),
+            ExprKind::Field(v, i) => {
+                let (vals, rel) = self.borrowed(v);
+                let (s, n, _) = self.field_range(self.ty(v), *i);
+                (vals[s..s + n].to_vec(), rel)
+            }
+            ExprKind::Index(v, i) => {
+                let (vals, rel) = self.borrowed(v);
+                let elem = self.ty(e);
+                let iv = self.scalar(i);
+                let p = vals[0];
+                let j = if self.index_proven(v, i) || self.integer_facts.index_safe(v, i) { iv } else {
+                    let n = self.list_len(v, p);
+                    let nonneg = self.is_nonneg(i);
+                    self.checked_index(iv, n, e.line, fnptr!(abi::rt_index_error), &[], nonneg)
+                };
+                let (sl, offs, size) = self.elem_layout(elem);
+                let addr = self.elem_addr(p, j, size);
+                (self.load_slots(&sl, addr, &offs), rel)
+            }
+            _ => {
+                let vals = self.owned(e);
+                let t = self.ty(e);
+                if self.m.has_rc(t) {
+                    (vals.clone(), Some((t, vals)))
+                } else {
+                    (vals, None)
+                }
+            }
+        }
+    }
+
+    /// Evaluate `e` to owned slots (empty for a unit host call).
+    fn owned(&mut self, e: &Expr) -> Vec<V> {
+        let line = e.line;
+        if type_of(self.m, self.f, e) == Some(Ty::I64) && checked_tree(e, line) {
+            let (value, overflow) = self.integer_tree(e);
+            let overflow = match (self.pending_overflow.take(), overflow) {
+                (Some((a, _)), Some(b)) => Some(self.b.ins().bor(a, b)),
+                (Some((a, _)), None) => Some(a),
+                (None, b) => b,
+            };
+            if let Some(overflow) = overflow {
+                if self.deferred_overflow { self.pending_overflow = Some((overflow, line)); }
+                else { self.fail_if(overflow, ErrorKind::IntOverflow, line); }
+            }
+            return vec![value];
+        }
+        if is_fop(self.m, self.f, e) {
+            let (v, checks) = self.fexpr(e);
+            self.emit_fchecks(v, checks, line);
+            return vec![v];
+        }
+        let fl = MemFlagsData::trusted();
+        match &e.kind {
+            ExprKind::I64(v) => vec![self.b.ins().iconst(types::I64, *v)],
+            ExprKind::F64(v) => vec![self.b.ins().f64const(*v)],
+            ExprKind::Bool(v) => vec![self.b.ins().iconst(types::I8, *v as i64)],
+            ExprKind::Local(l) => {
+                let vals = self.use_local(*l);
+                let t = self.f.local_ty(*l);
+                self.retain(t, &vals);
+                vals
+            }
+            ExprKind::Unary(op, a) => {
+                let t = self.ty(a);
+                let v = self.scalar(a);
+                vec![self.unary(*op, t, v, line)]
+            }
+            ExprKind::Binary(BinOp::And, a, b) => vec![self.short_circuit(true, a, b)],
+            ExprKind::Binary(BinOp::Or, a, b) => vec![self.short_circuit(false, a, b)],
+            ExprKind::Binary(op, a, b) if op.is_compare() => vec![self.compare(*op, a, b)],
+            ExprKind::Binary(op, a, b) => {
+                let x = self.scalar(a);
+                let y = self.scalar(b);
+                let const_rhs = match self.resolve(b).kind {
+                    ExprKind::I64(k) => Some(k),
+                    _ => None,
+                };
+                let ranges = (self.integer_facts.get(a), self.integer_facts.get(b));
+                vec![self.binary_int(*op, x, y, const_rhs, ranges, line)]
+            }
+            ExprKind::Cond(c, a, b) => {
+                let t = self.ty(e);
+                let cv = self.scalar(c);
+                let tb = self.b.create_block();
+                let eb = self.b.create_block();
+                let merge = self.b.create_block();
+                let res: Vec<V> =
+                    self.slots(t).into_iter().map(|s| self.b.append_block_param(merge, clif_slot(s, self.ptr_ty))).collect();
+                self.b.ins().brif(cv, tb, &[], eb, &[]);
+                for (blk, x) in [(tb, a), (eb, b)] {
+                    self.b.switch_to_block(blk);
+                        let vals = self.owned(x);
+                    let args: Vec<BlockArg> = vals.into_iter().map(BlockArg::Value).collect();
+                    self.b.ins().jump(merge, &args);
+                }
+                self.b.switch_to_block(merge);
+                res
+            }
+            ExprKind::Call(id, args) => {
+                let zero = self.b.ins().iconst(self.ptr_ty, 0);
+                let mut vals = vec![self.ctx, zero];
+                for a in args {
+                    vals.extend(self.owned(a));
+                }
+                let fref = match self.func_refs.get(&id.0) {
+                    Some(r) => *r,
+                    None => {
+                        let r = self.module.declare_func_in_func(self.clif_ids[id.0 as usize], self.b.func);
+                        self.func_refs.insert(id.0, r);
+                        r
+                    }
+                };
+                let inst = if self.tiered {
+                    let tier = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), self.ctx, runtime::OFF_TIER);
+                    let table = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), tier, runtime::TIER_FUNCTIONS);
+                    let ptr = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), table, (id.0 * 8) as i32);
+                    let sig = internal_sig(self.module, self.tys, self.ptr_ty, &self.m.func(*id).param_types(), self.m.func(*id).ret);
+                    let sref = self.b.import_signature(sig);
+                    self.b.ins().call_indirect(sref, ptr, &vals)
+                } else { self.b.ins().call(fref, &vals) };
+                let mut res = self.b.inst_results(inst).to_vec();
+                let status = res.pop().expect("status");
+                let pb = self.prop_block();
+                let cont = self.b.create_block();
+                self.b.ins().brif(status, pb, &[], cont, &[]);
+                self.b.switch_to_block(cont);
+                res
+            }
+            ExprKind::CallHost(id, args) => {
+                let h = &self.m.hosts[id.0 as usize];
+                let mut vals = vec![self.ctx];
+                let mut rels = Vec::new();
+                for a in args {
+                    let (v, rel) = self.borrowed(a);
+                    vals.extend(v);
+                    rels.push(rel);
+                }
+                let res = if self.uniform_hosts[id.0 as usize] {
+                    let ss = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (h.params.len().max(1) * 8) as u32, 3));
+                    let addr = self.b.ins().stack_addr(self.ptr_ty, ss, 0);
+                    for (k, v) in vals[1..].iter().enumerate() {
+                        let v = match self.b.func.dfg.value_type(*v) {
+                            types::I8 => self.b.ins().uextend(types::I64, *v),
+                            types::F64 => self.b.ins().bitcast(types::I64, MemFlagsData::new(), *v),
+                            _ => *v,
+                        };
+                        self.b.ins().store(MemFlagsData::trusted(), v, addr, (k * 8) as i32);
+                    }
+                    let host = self.b.ins().iconst(types::I32, id.0 as i64);
+                    let result = self.call_rt(self.host_ptrs[id.0 as usize], &[self.ptr_ty, types::I32, self.ptr_ty], &[types::I64], &[self.ctx, host, addr])[0];
+                    match h.ret {
+                        None => vec![],
+                        Some(Ty::F64) => vec![self.b.ins().bitcast(types::F64, MemFlagsData::new(), result)],
+                        Some(Ty::Bool) => vec![self.b.ins().ireduce(types::I8, result)],
+                        _ => vec![result],
+                    }
+                } else {
+                    let mut sig = self.module.make_signature();
+                    // W-FFI: a resolved C symbol uses the platform ABI without RtCtx.
+                    let foreign = h.name.starts_with("ptl_rt::ffi.direct|");
+                    if !foreign { sig.params.push(AbiParam::new(self.ptr_ty)); }
+                    for p in &h.params { sig.params.push(host_param(*p, self.ptr_ty)); }
+                    if let Some(r) = h.ret { sig.returns.push(host_param(r, self.ptr_ty)); }
+                    let sref = self.b.import_signature(sig);
+                    let fptr = self.address(self.host_ptrs[id.0 as usize]);
+                    let inst = self.b.ins().call_indirect(sref, fptr, if foreign { &vals[1..] } else { &vals });
+                    self.b.inst_results(inst).to_vec()
+                };
+                for rel in rels {
+                    self.release_later(rel);
+                }
+                self.check_flag(line);
+                if h.ret == Some(Ty::F64) && !h.name.starts_with("ptl_rt::ffi.direct|") {
+                    let nan = self.b.ins().fcmp(FloatCC::Unordered, res[0], res[0]);
+                    self.fail_if(nan, ErrorKind::FloatRange, line);
+                }
+                res
+            }
+            ExprKind::NoneOf(t) => {
+                let inner = self.m.inner_of(*t).expect("verified");
+                let mut v = vec![self.b.ins().iconst(types::I8, 0)];
+                v.extend(self.zeros(inner));
+                v
+            }
+            ExprKind::Some(_, x) => {
+                let mut v = vec![self.b.ins().iconst(types::I8, 1)];
+                v.extend(self.owned(x));
+                v
+            }
+            ExprKind::IsNone(x) => {
+                let (vals, rel) = self.borrowed(x);
+                let r = self.b.ins().icmp_imm_s(IntCC::Equal, vals[0], 0);
+                self.release_later(rel);
+                vec![r]
+            }
+            ExprKind::Unwrap(x) => {
+                let vals = self.owned(x);
+                self.fail_unless(vals[0], ErrorKind::NoneValue, line);
+                vals[1..].to_vec()
+            }
+            ExprKind::Record(_, xs) => {
+                let mut v = Vec::new();
+                for x in xs {
+                    v.extend(self.owned(x));
+                }
+                v
+            }
+            ExprKind::Field(..) | ExprKind::Index(..) => {
+                let (vals, rel) = self.borrowed(e);
+                let t = self.ty(e);
+                self.retain(t, &vals);
+                self.release_later(rel);
+                vals
+            }
+            ExprKind::List(t, xs) => {
+                let elem = self.m.elem_of(*t).expect("verified");
+                let mut items = Vec::with_capacity(xs.len());
+                for x in xs {
+                    items.push(self.owned(x));
+                }
+                let info = self.info_ptr(elem);
+                let n = self.b.ins().iconst(types::I64, xs.len() as i64);
+                let pt = self.ptr_ty;
+                let p = self.call_rt(fnptr!(abi::rt_list_new), &[pt, pt, types::I64], &[pt], &[self.ctx, info, n])[0];
+                self.check_flag(line);
+                let (_, offs, size) = self.elem_layout(elem);
+                for (k, item) in items.iter().enumerate() {
+                    let base = self.b.ins().iadd_imm_s(p, LIST_DATA as i64 + (k * size) as i64);
+                    self.store_slots(item, base, &offs);
+                }
+                vec![p]
+            }
+            ExprKind::ListRepeat(t, x, n) => {
+                let elem = self.m.elem_of(*t).expect("verified");
+                let v = self.owned(x);
+                let nv = self.scalar(n);
+                let (_, offs, size) = self.elem_layout(elem);
+                let ss = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, size as u32, 3));
+                let addr = self.b.ins().stack_addr(self.ptr_ty, ss, 0);
+                self.store_slots(&v, addr, &offs);
+                let info = self.info_ptr(elem);
+                let pt = self.ptr_ty;
+                let p = self.call_rt(fnptr!(abi::rt_list_repeat), &[pt, pt, pt, types::I64], &[pt], &[self.ctx, info, addr, nv])[0];
+                self.check_flag(line);
+                self.release(elem, &v);
+                vec![p]
+            }
+            ExprKind::Len(x) => {
+                let (vals, rel) = self.borrowed(x);
+                let n = self.b.ins().load(types::I64, fl, vals[0], LIST_LEN);
+                self.release_later(rel);
+                vec![n]
+            }
+            ExprKind::TensorDim(x, k) => {
+                let Ty::Tensor(_, rank) = self.ty(x) else { unreachable!("verified") };
+                let (vals, rel) = self.borrowed(x);
+                let kv = self.scalar(k);
+                let r = self.b.ins().iconst(types::I64, rank as i64);
+                let j = self.checked_index(kv, r, line, fnptr!(abi::rt_axis_error), &[], false);
+                let shape = self.b.ins().load(self.ptr_ty, fl, vals[0], TENSOR_SHAPE);
+                let off = self.b.ins().ishl_imm_s(j, 3);
+                let a = self.b.ins().iadd(shape, off);
+                let d = self.b.ins().load(types::I64, fl, a, 0);
+                self.release_later(rel);
+                vec![d]
+            }
+            ExprKind::TensorGet(x, ix) => {
+                let Ty::Tensor(dt, _) = self.ty(x) else { unreachable!("verified") };
+                let (vals, rel) = self.borrowed(x);
+                let idx: Vec<V> = ix.iter().map(|i| self.scalar(i)).collect();
+                let t = vals[0];
+                let shape = self.b.ins().load(self.ptr_ty, fl, t, TENSOR_SHAPE);
+                let strides = self.b.ins().load(self.ptr_ty, fl, t, TENSOR_STRIDES);
+                let mut off = self.b.ins().iconst(types::I64, 0);
+                for (axis, i) in idx.into_iter().enumerate() {
+                    let n = self.b.ins().load(types::I64, fl, shape, (axis * 8) as i32);
+                    let ax = self.b.ins().iconst(types::I64, axis as i64);
+                    let j = self.checked_index(i, n, line, fnptr!(abi::rt_tensor_index_error), &[ax, n], false);
+                    let st = self.b.ins().load(types::I64, fl, strides, (axis * 8) as i32);
+                    let d = self.b.ins().imul(j, st);
+                    off = self.b.ins().iadd(off, d);
+                }
+                let data = self.b.ins().load(self.ptr_ty, fl, t, TENSOR_DATA);
+                let bytes = self.b.ins().imul_imm_s(off, dt.size() as i64);
+                let a = self.b.ins().iadd(data, bytes);
+                let v = match dt {
+                    DType::F32 => {
+                        let x = self.b.ins().load(types::F32, fl, a, 0);
+                        self.b.ins().fpromote(types::F64, x)
+                    }
+                    DType::F64 => self.b.ins().load(types::F64, fl, a, 0),
+                    DType::I32 => self.b.ins().sload32(fl, a, 0),
+                    DType::I64 => self.b.ins().load(types::I64, fl, a, 0),
+                    DType::Bool => {
+                        let x = self.b.ins().load(types::I8, fl, a, 0);
+                        let nz = self.b.ins().icmp_imm_u(IntCC::NotEqual, x, 0);
+                        nz
+                    }
+                };
+                if matches!(dt, DType::F32 | DType::F64) {
+                    let nan = self.b.ins().fcmp(FloatCC::Unordered, v, v);
+                    self.fail_if(nan, ErrorKind::FloatRange, line);
+                }
+                self.release_later(rel);
+                vec![v]
+            }
+            ExprKind::Static(t, p) => {
+                let v = self.address(*p as usize);
+                self.retain(*t, &[v]);
+                vec![v]
+            }
+        }
+    }
+
+    /// Defer overflow branches through pure same-line integer arithmetic.
+    /// Keep every flag (including an overflow later cancelled by subtraction).
+    /// Effectful or differently faulting expressions use the ordinary path.
+    /// `x + k` and its overflow flag as a plain comparison (which fuses with a branch).
+    fn add_const(&mut self, x: V, k: i64) -> (V, V) {
+        let r = self.b.ins().iadd_imm_s(x, k);
+        // x + k wrapped below x (k > 0) or above x (k < 0): no 64-bit constants needed.
+        let of = if k >= 0 {
+            self.b.ins().icmp(IntCC::SignedLessThan, r, x)
+        } else {
+            self.b.ins().icmp(IntCC::SignedGreaterThan, r, x)
+        };
+        (r, of)
+    }
+
+    /// Keep checks as comparisons when an operand's sign is known. On x86
+    /// these compare/branch pairs fuse, unlike signed add's seto/test sequence.
+    fn integer_op(&mut self, op: BinOp, x: V, y: V, rhs: Option<i64>, ranges: (Range, Range)) -> (V, Option<V>) {
+        let (a, b) = ranges;
+        if a.safe(op, b) {
+            let r = match op { BinOp::Add => self.b.ins().iadd(x, y),
+                BinOp::Sub => self.b.ins().isub(x, y), _ => self.b.ins().imul(x, y) };
+            return (r, None);
+        }
+        if matches!(op, BinOp::Add | BinOp::Sub)
+            && matches!(rhs, Some(k) if op == BinOp::Add || k != i64::MIN) {
+            let k = rhs.unwrap();
+            let (r, of) = self.add_const(x, if op == BinOp::Add { k } else { -k });
+            return (r, Some(of));
+        }
+        if matches!(op, BinOp::Add | BinOp::Sub)
+            && (b.lo >= 0 || b.hi <= 0) {
+            let r = if op == BinOp::Add { self.b.ins().iadd(x, y) } else { self.b.ins().isub(x, y) };
+            let below = (op == BinOp::Add) == (b.lo >= 0);
+            let of = self.b.ins().icmp(if below { IntCC::SignedLessThan } else { IntCC::SignedGreaterThan }, r, x);
+            return (r, Some(of));
+        }
+        // A non-negative input times a positive constant needs one upper bound
+        // and a shift/lea/immediate multiply, without RAX/RDX clobbers. The
+        // two-sided guard for unrestricted inputs was measured and rejected.
+        if op == BinOp::Mul && a.lo >= 0 {
+            if let Some(k) = rhs.filter(|k| *k > 0) {
+                let of = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, x, i64::MAX / k);
+                let r = self.b.ins().imul_imm_s(x, k);
+                return (r, Some(of));
+            }
+        }
+        let (r, of) = match op { BinOp::Add => self.b.ins().sadd_overflow(x, y),
+            BinOp::Sub => self.b.ins().ssub_overflow(x, y), _ => self.b.ins().smul_overflow(x, y) };
+        (r, Some(of))
+    }
+
+    fn integer_tree(&mut self, e: &Expr) -> (V, Option<V>) {
+        match &e.kind {
+            ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), a, b) => {
+                let ranges = (self.integer_facts.get(a), self.integer_facts.get(b));
+                let rhs = match b.kind { ExprKind::I64(k) => Some(k), _ => None };
+                let (x, left) = self.integer_tree(a);
+                let (y, right) = self.integer_tree(b);
+                let (value, mut overflow) = self.integer_op(*op, x, y, rhs, ranges);
+                for flag in [left, right].into_iter().flatten() {
+                    overflow = Some(match overflow { Some(of) => self.b.ins().bor(of, flag), None => flag });
+                }
+                (value, overflow)
+            }
+            ExprKind::Unary(UnOp::Neg, a) => {
+                let range = self.integer_facts.get(a);
+                let (a, flag) = self.integer_tree(a);
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let (value, mut overflow) = self.integer_op(BinOp::Sub, zero, a, None,
+                    (Range { lo: 0, hi: 0 }, range));
+                if let Some(flag) = flag {
+                    overflow = Some(match overflow { Some(of) => self.b.ins().bor(of, flag), None => flag });
+                }
+                (value, overflow)
+            }
+            ExprKind::I64(n) => (self.b.ins().iconst(types::I64, *n), None),
+            ExprKind::Local(l) => (self.use_local(*l)[0], None),
+            _ => unreachable!("checked integer tree"),
+        }
+    }
+
+    /// Lower an f64-valued arithmetic expression. Returns the value and its pending
+    /// finite-rule checks (the caller emits them, or defers them further).
+    ///
+    /// Deferral keeps the exact error semantics: checks are only deferred into a parent that
+    /// propagates non-finite values (`+ - *`, `neg abs floor ceil sqrt`), on the same source
+    /// line, with no operation that could fail or have effects in between. So the first error
+    /// is still `FloatRange` at the same line, just detected a few instructions later.
+    fn fexpr(&mut self, e: &Expr) -> (V, Vec<FCheck>) {
+        let line = e.line;
+        match &e.kind {
+            ExprKind::Binary(op, a, b) => {
+                let prop = matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul);
+                let (x, cx) = if prop && a.line == line && cannot_fail(b) { self.fchild(a) } else { (self.scalar(a), vec![]) };
+                let (y, cy) = if prop && b.line == line { self.fchild(b) } else { (self.scalar(b), vec![]) };
+                let mut checks = cx;
+                checks.extend(cy);
+                let r = match op {
+                    BinOp::Add => self.b.ins().fadd(x, y),
+                    BinOp::Sub => self.b.ins().fsub(x, y),
+                    BinOp::Mul => self.b.ins().fmul(x, y),
+                    BinOp::Div | BinOp::FloorDiv | BinOp::Mod => {
+                        let z = self.b.ins().f64const(0.0);
+                        let is0 = self.b.ins().fcmp(FloatCC::Equal, y, z);
+                        let kind = if *op == BinOp::Mod { ErrorKind::ModByZero } else { ErrorKind::DivByZero };
+                        self.fail_if(is0, kind, line);
+                        match op {
+                            BinOp::Div => self.b.ins().fdiv(x, y),
+                            BinOp::FloorDiv => self.f2(fnptr!(runtime::rt_py_floordiv), x, y),
+                            _ => self.f2(fnptr!(runtime::rt_py_fmod), x, y),
+                        }
+                    }
+                    BinOp::Pow => {
+                        let pt = self.ptr_ty;
+                        let r = self.call_rt(fnptr!(runtime::rt_float_pow), &[pt, types::F64, types::F64], &[types::F64], &[self.ctx, x, y])[0];
+                        self.check_flag(line);
+                        r
+                    }
+                    BinOp::Atan2 => self.f2(fnptr!(runtime::rt_atan2), x, y),
+                    BinOp::Hypot => self.f2(fnptr!(runtime::rt_hypot), x, y),
+                    BinOp::Min => {
+                        let c = self.b.ins().fcmp(FloatCC::LessThan, y, x);
+                        return (self.b.ins().select(c, y, x), checks);
+                    }
+                    BinOp::Max => {
+                        let c = self.b.ins().fcmp(FloatCC::GreaterThan, y, x);
+                        return (self.b.ins().select(c, y, x), checks);
+                    }
+                    _ => unreachable!("not an f64-valued op"),
+                };
+                checks.push(FCheck { res: r, ops: vec![x, y] });
+                (r, checks)
+            }
+            ExprKind::Unary(op, a) => {
+                let prop = matches!(op, UnOp::Neg | UnOp::Abs | UnOp::Floor | UnOp::Ceil | UnOp::Sqrt);
+                let (x, mut checks) = if prop && a.line == line { self.fchild(a) } else { (self.scalar(a), vec![]) };
+                // neg/abs/floor/ceil cannot turn finite into non-finite: no check of their own.
+                let r = match op {
+                    UnOp::Neg => return (self.b.ins().fneg(x), checks),
+                    UnOp::Abs => return (self.b.ins().fabs(x), checks),
+                    UnOp::Floor => return (self.b.ins().floor(x), checks),
+                    UnOp::Ceil => return (self.b.ins().ceil(x), checks),
+                    UnOp::IntToFloat => return (self.b.ins().fcvt_from_sint(types::F64, x), checks),
+                    UnOp::Sqrt => self.b.ins().sqrt(x),
+                    UnOp::Sin => self.f1(fnptr!(runtime::rt_sin), x),
+                    UnOp::Cos => self.f1(fnptr!(runtime::rt_cos), x),
+                    UnOp::Tan => self.f1(fnptr!(runtime::rt_tan), x),
+                    UnOp::Exp => self.f1(fnptr!(runtime::rt_exp), x),
+                    UnOp::Ln => self.f1(fnptr!(runtime::rt_ln), x),
+                    UnOp::Log2 => self.f1(fnptr!(runtime::rt_log2), x),
+                    UnOp::Log10 => self.f1(fnptr!(runtime::rt_log10), x),
+                    _ => unreachable!("not an f64-valued op"),
+                };
+                checks.push(FCheck { res: r, ops: vec![x] });
+                (r, checks)
+            }
+            _ => unreachable!("not an f64 op"),
+        }
+    }
+
+    fn f1(&mut self, fptr: usize, x: V) -> V {
+        self.call_rt(fptr, &[types::F64], &[types::F64], &[x])[0]
+    }
+
+    fn f2(&mut self, fptr: usize, x: V, y: V) -> V {
+        self.call_rt(fptr, &[types::F64, types::F64], &[types::F64], &[x, y])[0]
+    }
+
+    fn fchild(&mut self, a: &Expr) -> (V, Vec<FCheck>) {
+        if is_fop(self.m, self.f, a) {
+            self.fexpr(a)
+        } else {
+            (self.scalar(a), vec![])
+        }
+    }
+
+    fn short_circuit(&mut self, is_and: bool, a: &Expr, b: &Expr) -> V {
+        // A constant left operand decides statically (the front end emits `true and cond`).
+        if let ExprKind::Bool(k) = self.resolve(a).kind {
+            return if k == is_and { self.scalar(b) } else { self.b.ins().iconst(types::I8, k as i64) };
+        }
+        let x = self.scalar(a);
+        let rhs = self.b.create_block();
+        let merge = self.b.create_block();
+        let r = self.b.append_block_param(merge, types::I8);
+        if is_and {
+            self.b.ins().brif(x, rhs, &[], merge, &[BlockArg::Value(x)]);
+        } else {
+            self.b.ins().brif(x, merge, &[BlockArg::Value(x)], rhs, &[]);
+        }
+        self.b.switch_to_block(rhs);
+        let y = self.scalar(b);
+        self.b.ins().jump(merge, &[BlockArg::Value(y)]);
+        self.b.switch_to_block(merge);
+        r
+    }
+
+    fn compare(&mut self, op: BinOp, a: &Expr, b: &Expr) -> V {
+        let (ta, tb) = (self.ty(a), self.ty(b));
+        match (ta, tb) {
+            (Ty::I64, Ty::F64) => {
+                let x = self.scalar(a);
+                let y = self.scalar(b);
+                self.mixed_cmp(op, x, y)
+            }
+            (Ty::F64, Ty::I64) => {
+                let x = self.scalar(a);
+                let y = self.scalar(b);
+                let mirrored = match op {
+                    BinOp::Lt => BinOp::Gt,
+                    BinOp::Le => BinOp::Ge,
+                    BinOp::Gt => BinOp::Lt,
+                    BinOp::Ge => BinOp::Le,
+                    o => o,
+                };
+                self.mixed_cmp(mirrored, y, x)
+            }
+            (Ty::F64, Ty::F64) => {
+                let x = self.scalar(a);
+                let y = self.scalar(b);
+                self.b.ins().fcmp(float_cc(op), x, y)
+            }
+            (Ty::I64, Ty::I64) | (Ty::Bool, Ty::Bool) => {
+                let x = self.scalar(a);
+                let y = self.scalar(b);
+                self.b.ins().icmp(int_cc(op), x, y)
+            }
+            _ => {
+                // Structural == / != on compound values.
+                let (xa, ra) = self.borrowed(a);
+                let (xb, rb) = self.borrowed(b);
+                let slots = self.slots(ta);
+                let mut acc = self.b.ins().iconst(types::I8, 1);
+                for (k, s) in slots.iter().enumerate() {
+                    let e = match s {
+                        Slot::F64 => self.b.ins().fcmp(FloatCC::Equal, xa[k], xb[k]),
+                        Slot::List(_) => {
+                            let pt = self.ptr_ty;
+                            self.call_rt(fnptr!(abi::rt_list_eq), &[pt, pt], &[types::I8], &[xa[k], xb[k]])[0]
+                        }
+                        _ => self.b.ins().icmp(IntCC::Equal, xa[k], xb[k]),
+                    };
+                    acc = self.b.ins().band(acc, e);
+                }
+                self.release_later(ra);
+                self.release_later(rb);
+                if op == BinOp::Ne {
+                    acc = self.b.ins().bxor_imm_u(acc, 1);
+                }
+                acc
+            }
+        }
+    }
+
+    /// Exact `i op f` for an int `i` and a float `f`.
+    fn mixed_cmp(&mut self, op: BinOp, i: V, f: V) -> V {
+        let fi = self.b.ins().fcvt_from_sint(types::F64, i);
+        let ne = self.b.ins().fcmp(FloatCC::NotEqual, fi, f);
+        let by_float = self.b.ins().fcmp(float_cc(op), fi, f);
+        let big = self.b.ins().f64const(crate::num::TWO_63);
+        let is_big = self.b.ins().fcmp(FloatCC::GreaterThanOrEqual, f, big);
+        let ft = self.b.ins().fcvt_to_sint_sat(types::I64, f);
+        let by_int = self.b.ins().icmp(int_cc(op), i, ft);
+        // f >= 2**63 > every i64: i < f.
+        let big_res = self.b.ins().iconst(types::I8, matches!(op, BinOp::Lt | BinOp::Le | BinOp::Ne) as i64);
+        let exact = self.b.ins().select(is_big, big_res, by_int);
+        self.b.ins().select(ne, by_float, exact)
+    }
+
+    /// Non-f64-valued unary ops (f64-valued ones go through `fexpr`).
+    fn unary(&mut self, op: UnOp, t: Ty, v: V, line: Line) -> V {
+        match (op, t) {
+            (UnOp::Neg, Ty::I64) => {
+                let z = self.b.ins().iconst(types::I64, 0);
+                let (r, of) = self.b.ins().ssub_overflow(z, v);
+                self.fail_if(of, ErrorKind::IntOverflow, line);
+                r
+            }
+            (UnOp::Abs, Ty::I64) => {
+                let is_min = self.b.ins().icmp_imm_s(IntCC::Equal, v, i64::MIN);
+                self.fail_if(is_min, ErrorKind::IntOverflow, line);
+                self.b.ins().iabs(v)
+            }
+            (UnOp::BitNot, _) => self.b.ins().bnot(v),
+            (UnOp::Not, _) => self.b.ins().bxor_imm_u(v, 1),
+            (UnOp::FloatToInt | UnOp::Round, _) => {
+                let v = if op == UnOp::Round { self.b.ins().nearest(v) } else { v };
+                let lo = self.b.ins().f64const(-crate::num::TWO_63);
+                let hi = self.b.ins().f64const(crate::num::TWO_63);
+                let a = self.b.ins().fcmp(FloatCC::GreaterThanOrEqual, v, lo);
+                let b = self.b.ins().fcmp(FloatCC::LessThan, v, hi);
+                let ok = self.b.ins().band(a, b);
+                self.fail_unless(ok, ErrorKind::IntOverflow, line);
+                self.b.ins().fcvt_to_sint_sat(types::I64, v)
+            }
+            _ => unreachable!("f64-valued unary ops are lowered by fexpr"),
+        }
+    }
+
+    /// Int-valued binary ops on i64 (and `i64 / i64 -> f64`).
+    fn binary_int(&mut self, op: BinOp, x: V, y: V, const_rhs: Option<i64>, ranges: (Range, Range), line: Line) -> V {
+        let safe_divisor = matches!(const_rhs, Some(k) if k != 0 && k != -1);
+        let pt = self.ptr_ty;
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                let (r, of) = self.integer_op(op, x, y, const_rhs, ranges);
+                if let Some(of) = of { self.fail_if(of, ErrorKind::IntOverflow, line); }
+                r
+            }
+            BinOp::Div => {
+                if const_rhs.is_none_or(|k| k == 0) {
+                    let z = self.b.ins().icmp_imm_s(IntCC::Equal, y, 0);
+                    self.fail_if(z, ErrorKind::DivByZero, line);
+                }
+                // Both in [-2**53, 2**53]: one f64 division is exact-then-rounded.
+                let lim = 1i64 << 53;
+                let xs = self.b.ins().iadd_imm_s(x, lim);
+                let ys = self.b.ins().iadd_imm_s(y, lim);
+                let xok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThanOrEqual, xs, 2 * lim);
+                let yok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThanOrEqual, ys, 2 * lim);
+                let fast = self.b.ins().band(xok, yok);
+                let fb = self.b.create_block();
+                let sb = self.b.create_block();
+                self.b.set_cold_block(sb);
+                let merge = self.b.create_block();
+                let r = self.b.append_block_param(merge, types::F64);
+                self.b.ins().brif(fast, fb, &[], sb, &[]);
+                self.b.switch_to_block(fb);
+                let fx = self.b.ins().fcvt_from_sint(types::F64, x);
+                let fy = self.b.ins().fcvt_from_sint(types::F64, y);
+                let q = self.b.ins().fdiv(fx, fy);
+                self.b.ins().jump(merge, &[BlockArg::Value(q)]);
+                self.b.switch_to_block(sb);
+                let q = self.call_rt(fnptr!(runtime::rt_int_truediv), &[types::I64, types::I64], &[types::F64], &[x, y])[0];
+                self.b.ins().jump(merge, &[BlockArg::Value(q)]);
+                self.b.switch_to_block(merge);
+                r
+            }
+            BinOp::FloorDiv if matches!(const_rhs, Some(k) if k > 0) => {
+                let k = const_rhs.unwrap();
+                if k & (k - 1) == 0 {
+                    // Floor division by 2**s is an arithmetic shift.
+                    self.b.ins().sshr_imm_u(x, k.trailing_zeros() as i64)
+                } else {
+                    // Truncating quotient (a multiply by a constant), corrected when the
+                    // remainder is negative.
+                    let q = self.b.ins().sdiv_imm_s(x, k);
+                    let back = self.b.ins().imul_imm_s(q, k);
+                    let r = self.b.ins().isub(x, back);
+                    let adj = self.b.ins().sshr_imm_u(r, 63);
+                    self.b.ins().iadd(q, adj)
+                }
+            }
+            BinOp::Mod if matches!(const_rhs, Some(k) if k > 0) => {
+                let k = const_rhs.unwrap();
+                if k & (k - 1) == 0 {
+                    self.b.ins().band_imm_s(x, k - 1)
+                } else {
+                    let q = self.b.ins().sdiv_imm_s(x, k);
+                    let back = self.b.ins().imul_imm_s(q, k);
+                    let r = self.b.ins().isub(x, back);
+                    let neg = self.b.ins().sshr_imm_u(r, 63);
+                    let add = self.b.ins().band_imm_s(neg, k);
+                    self.b.ins().iadd(r, add)
+                }
+            }
+            BinOp::FloorDiv => {
+                if !safe_divisor {
+                    let z = self.b.ins().icmp_imm_s(IntCC::Equal, y, 0);
+                    self.fail_if(z, ErrorKind::DivByZero, line);
+                    let a = self.b.ins().icmp_imm_s(IntCC::Equal, x, i64::MIN);
+                    let b = self.b.ins().icmp_imm_s(IntCC::Equal, y, -1);
+                    let both = self.b.ins().band(a, b);
+                    self.fail_if(both, ErrorKind::IntOverflow, line);
+                }
+                let q = self.b.ins().sdiv(x, y);
+                let r = self.b.ins().srem(x, y);
+                // Round toward -inf: q - 1 when the remainder is non-zero and signs differ.
+                let s = self.b.ins().bxor(r, y);
+                let neg = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, s, 0);
+                let nz = self.b.ins().icmp_imm_s(IntCC::NotEqual, r, 0);
+                let adj = self.b.ins().band(neg, nz);
+                let adj = self.b.ins().uextend(types::I64, adj);
+                self.b.ins().isub(q, adj)
+            }
+            BinOp::Mod => {
+                let r = if safe_divisor {
+                    self.b.ins().srem(x, y)
+                } else {
+                    let z = self.b.ins().icmp_imm_s(IntCC::Equal, y, 0);
+                    self.fail_if(z, ErrorKind::ModByZero, line);
+                    // x % -1 == 0 (avoids the MIN % -1 hardware fault).
+                    let m1 = self.b.ins().icmp_imm_s(IntCC::Equal, y, -1);
+                    let one = self.b.ins().iconst(types::I64, 1);
+                    let d = self.b.ins().select(m1, one, y);
+                    self.b.ins().srem(x, d)
+                };
+                // Sign of the divisor: r + y when the remainder is non-zero and signs differ.
+                let s = self.b.ins().bxor(r, y);
+                let neg = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, s, 0);
+                let nz = self.b.ins().icmp_imm_s(IntCC::NotEqual, r, 0);
+                let adj = self.b.ins().band(neg, nz);
+                let ry = self.b.ins().iadd(r, y);
+                self.b.ins().select(adj, ry, r)
+            }
+            BinOp::Pow | BinOp::Shl => {
+                let f = if op == BinOp::Pow { fnptr!(runtime::rt_int_pow) } else { fnptr!(runtime::rt_int_shl) };
+                let r = self.call_rt(f, &[pt, types::I64, types::I64], &[types::I64], &[self.ctx, x, y])[0];
+                self.check_flag(line);
+                r
+            }
+            BinOp::Shr => {
+                let neg = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, y, 0);
+                self.fail_if(neg, ErrorKind::NegativeShift, line);
+                let big = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, y, 63);
+                let c63 = self.b.ins().iconst(types::I64, 63);
+                let amt = self.b.ins().select(big, c63, y);
+                self.b.ins().sshr(x, amt)
+            }
+            BinOp::BitAnd => self.b.ins().band(x, y),
+            BinOp::BitOr => self.b.ins().bor(x, y),
+            BinOp::BitXor => self.b.ins().bxor(x, y),
+            BinOp::Min => {
+                let c = self.b.ins().icmp(IntCC::SignedLessThan, y, x);
+                self.b.ins().select(c, y, x)
+            }
+            BinOp::Max => {
+                let c = self.b.ins().icmp(IntCC::SignedGreaterThan, y, x);
+                self.b.ins().select(c, y, x)
+            }
+            _ => unreachable!("verified: {op:?} is not an int-valued op"),
+        }
+    }
+}
+
+fn int_cc(op: BinOp) -> IntCC {
+    match op {
+        BinOp::Eq => IntCC::Equal,
+        BinOp::Ne => IntCC::NotEqual,
+        BinOp::Lt => IntCC::SignedLessThan,
+        BinOp::Le => IntCC::SignedLessThanOrEqual,
+        BinOp::Gt => IntCC::SignedGreaterThan,
+        BinOp::Ge => IntCC::SignedGreaterThanOrEqual,
+        _ => unreachable!("not a comparison"),
+    }
+}
+
+fn float_cc(op: BinOp) -> FloatCC {
+    match op {
+        BinOp::Eq => FloatCC::Equal,
+        BinOp::Ne => FloatCC::NotEqual,
+        BinOp::Lt => FloatCC::LessThan,
+        BinOp::Le => FloatCC::LessThanOrEqual,
+        BinOp::Gt => FloatCC::GreaterThan,
+        BinOp::Ge => FloatCC::GreaterThanOrEqual,
+        _ => unreachable!("not a comparison"),
+    }
+}
+
+/// Options for one call.
+pub struct CallOptions {
+    /// Capture `print_*` output into `output` instead of writing to stdout.
+    pub capture_output: bool,
+    pub output: Vec<String>,
+    /// Passed to host functions as `RtCtx::user`.
+    pub user: *mut c_void,
+    /// Bytes of stack the call may use below the current stack pointer (`None`: the Jit default).
+    pub stack_budget: Option<usize>,
+    /// Initial depth for a call from a VM frame.
+    pub initial_depth: u32,
+    /// Optional cold-tier state. It must cover every function and outlive this call.
+    pub tier: Option<std::ptr::NonNull<runtime::TierState>>,
+}
+
+impl Default for CallOptions {
+    fn default() -> Self {
+        CallOptions { capture_output: false, output: Vec::new(), user: std::ptr::null_mut(), stack_budget: None, initial_depth: 0, tier: None }
+    }
+}
+
+impl CallOptions {
+    pub fn capture() -> CallOptions {
+        CallOptions { capture_output: true, ..Default::default() }
+    }
+}
+
+/// Machine code for one module. Dropping it frees the code.
+struct Signatures {
+    params: Vec<Ty>,
+    entries: Vec<(std::ops::Range<usize>,Option<Ty>)>,
+}
+impl Signatures {
+    fn new(module: &Module) -> Self {
+        let mut params=Vec::with_capacity(module.funcs.iter().map(|f| f.n_params).sum());
+        let entries=module.funcs.iter().map(|f| {
+            let start=params.len(); params.extend(f.locals[..f.n_params].iter().map(|local| local.ty));
+            (start..params.len(),f.ret)
+        }).collect();
+        Self { params,entries }
+    }
+    fn get(&self, id: usize) -> (&[Ty],&Option<Ty>) {
+        let (range,ret)=&self.entries[id]; (&self.params[range.clone()],ret)
+    }
+}
+
+pub struct CompiledModule {
+    module: Option<JITModule>,
+    _cached_memory: Option<crate::cache::CachedCode>,
+    entries: Vec<usize>,
+    functions: Vec<usize>,
+    names: std::sync::OnceLock<HashMap<String, usize>>,
+    sigs: Signatures,
+    func_names: Vec<String>,
+    compile_time: Duration,
+    cache_probe_time: Duration,
+    cache_hit: bool,
+    code_size: usize,
+    stack_budget: usize,
+    tys: Types,
+    requires_tier: bool,
+}
+
+type EntryFn = unsafe extern "C" fn(*mut RtCtx, *const u64, *mut u64);
+
+impl CompiledModule {
+    /// Internal ABI addresses, for a tier table whose code owners remain live.
+    pub fn function_addresses(&self) -> &[usize] { &self.functions }
+    pub fn cache_hit(&self) -> bool { self.cache_hit }
+    /// Wall time of `Jit::compile` (verify + lower + Cranelift codegen + finalize).
+    pub fn compile_time(&self) -> Duration {
+        self.compile_time
+    }
+    /// Included in compile_time: an unsuccessful preferred-tier cache probe.
+    pub fn cache_probe_time(&self) -> Duration { self.cache_probe_time }
+
+    /// Bytes of machine code for the IR functions (excluding entry trampolines).
+    pub fn code_size(&self) -> usize {
+        self.code_size
+    }
+
+    pub fn call(&self, name: &str, args: &[Value]) -> Result<Value, CallError> {
+        self.call_with(name, args, &mut CallOptions::default())
+    }
+
+    /// Call a function. Arguments are copied in (lists are built, handles and tensors are
+    /// retained); the result is copied out (a returned handle or tensor carries one reference
+    /// that the caller owns).
+    pub fn call_with(&self, name: &str, args: &[Value], opts: &mut CallOptions) -> Result<Value, CallError> {
+        if self.requires_tier && opts.tier.is_none() { return Err(CallError::BadArguments("cold tier requires a live TierState".into())); }
+        let names=self.names.get_or_init(|| self.func_names.iter().enumerate().map(|(id,name)| (name.clone(),id)).collect());
+        let idx = *names.get(name).ok_or_else(|| CallError::NoSuchFunction(name.to_string()))?;
+        let (params, ret) = self.sigs.get(idx);
+        if params.len() != args.len() {
+            return Err(CallError::BadArguments(format!("'{name}' takes {} arguments, got {}", params.len(), args.len())));
+        }
+        let m = &self.tys.m;
+        for (i, (p, a)) in params.iter().zip(args).enumerate() {
+            let ok = a.has_type(m, *p) && self.args_ok(*p, a);
+            if !ok {
+                return Err(CallError::BadArguments(format!(
+                    "argument {} of '{name}' must be a {} (finite or inf floats, non-null handles), got {a:?}",
+                    i + 1,
+                    m.ty_name(*p)
+                )));
+            }
+        }
+        let mut raw = Vec::new();
+        for (p, a) in params.iter().zip(args) {
+            if let Err(e) = self.to_slots(*p, a, &mut raw) {
+                // Release what was built so far.
+                let mut k = 0;
+                for q in params {
+                    let n = self.tys.slots(*q).len();
+                    if k + n > raw.len() {
+                        break;
+                    }
+                    unsafe { self.release_raw(*q, &raw[k..k + n]) };
+                    k += n;
+                }
+                return Err(CallError::BadArguments(e));
+            }
+        }
+        let nret = ret.map(|t| self.tys.slots(t).len()).unwrap_or(0);
+        let mut out = vec![0u64; nret.max(1)];
+        let budget = opts.stack_budget.unwrap_or(self.stack_budget);
+        let limit = runtime::approx_sp().saturating_sub(budget);
+        let mut ctx = RtCtx::new(limit, opts.capture_output, opts.user);
+        ctx.depth = opts.initial_depth;
+        ctx.tier = opts.tier.map_or(std::ptr::null_mut(), |p| p.as_ptr());
+        let f: EntryFn = unsafe { std::mem::transmute(self.entries[idx]) };
+        unsafe { f(&mut ctx, raw.as_ptr(), out.as_mut_ptr()) };
+        if let Some(o) = ctx.output.take() {
+            opts.output.extend(o);
+        }
+        if ctx.has_error != 0 {
+            let kind = ErrorKind::from_code(ctx.err_kind);
+            return Err(CallError::Runtime(RuntimeError {
+                kind,
+                line: ctx.err_line,
+                func: self.func_names.get(ctx.err_func as usize).cloned().unwrap_or_default(),
+                message: ctx.host_msg.take().unwrap_or_else(|| kind.message().to_string()),
+            }));
+        }
+        Ok(match ret {
+            None => Value::Unit,
+            Some(t) => {
+                let v = unsafe { self.from_slots(*t, &out[..nret]) };
+                unsafe { self.release_raw(*t, &out[..nret]) };
+                v
+            }
+        })
+    }
+
+    /// Tensor arguments must match the declared dtype and rank.
+    fn args_ok(&self, t: Ty, v: &Value) -> bool {
+        let m = &self.tys.m;
+        match (t, v) {
+            (Ty::Tensor(d, r), Value::Tensor(p)) => {
+                *p != 0 && {
+                    let desc = unsafe { &*(*p as *const TensorDesc) };
+                    desc.dtype == d as u32 && desc.rank == r as u32
+                }
+            }
+            (Ty::Handle(_), Value::Handle(p)) => *p != 0,
+            (Ty::Rec(_), Value::Rec(vs)) => m.fields(t).iter().zip(vs).all(|(ft, fv)| self.args_ok(*ft, fv)),
+            (Ty::List(e), Value::List(vs)) => vs.iter().all(|x| self.args_ok(m.ty(e), x)),
+            (Ty::Opt(e), Value::Opt(Some(x))) => self.args_ok(m.ty(e), x),
+            _ => true,
+        }
+    }
+
+    /// Append the owned slots of `v` (of type `t`) to `out`.
+    fn to_slots(&self, t: Ty, v: &Value, out: &mut Vec<u64>) -> Result<(), String> {
+        let m = &self.tys.m;
+        match (t, v) {
+            (Ty::I64, Value::I64(x)) => out.push(*x as u64),
+            (Ty::F64, Value::F64(x)) => out.push(x.to_bits()),
+            (Ty::Bool, Value::Bool(x)) => out.push(*x as u64),
+            (Ty::Rec(_), Value::Rec(vs)) => {
+                for (ft, fv) in m.fields(t).iter().zip(vs) {
+                    self.to_slots(*ft, fv, out)?;
+                }
+            }
+            (Ty::List(e), Value::List(vs)) => {
+                let elem = m.ty(e);
+                let info = self.tys.info(elem);
+                let p = abi::list_alloc(info, vs.len());
+                if p.is_null() {
+                    return Err("list too big".into());
+                }
+                let sl = self.tys.slots(elem);
+                let (offs, _) = layout::mem_layout(&sl);
+                for (k, x) in vs.iter().enumerate() {
+                    let mut tmp = Vec::new();
+                    self.to_slots(elem, x, &mut tmp)?;
+                    unsafe {
+                        let base = abi::elem_ptr(p, k);
+                        for ((s, o), bits) in sl.iter().zip(&offs).zip(&tmp) {
+                            if s.size() == 1 {
+                                *base.add(*o) = *bits as u8;
+                            } else {
+                                *(base.add(*o) as *mut u64) = *bits;
+                            }
+                        }
+                    }
+                }
+                out.push(p as u64);
+            }
+            (Ty::Opt(e), Value::Opt(x)) => match x {
+                None => {
+                    out.push(0);
+                    out.extend(std::iter::repeat_n(0, self.tys.slots(m.ty(e)).len()));
+                }
+                Some(x) => {
+                    out.push(1);
+                    self.to_slots(m.ty(e), x, out)?;
+                }
+            },
+            (Ty::Handle(h), Value::Handle(p)) => {
+                unsafe { abi::retain_slot(self.tys.handle_kind(h), *p as *mut c_void) };
+                out.push(*p as u64);
+            }
+            (Ty::Tensor(..), Value::Tensor(p)) => {
+                unsafe { abi::retain_slot(SlotKind::Tensor, *p as *mut c_void) };
+                out.push(*p as u64);
+            }
+            _ => return Err(format!("{v:?} is not a {}", m.ty_name(t))),
+        }
+        Ok(())
+    }
+
+    /// Read a value from slots without consuming them (handles/tensors are retained for the
+    /// returned value).
+    unsafe fn from_slots(&self, t: Ty, s: &[u64]) -> Value {
+        let m = &self.tys.m;
+        match t {
+            Ty::I64 => Value::I64(s[0] as i64),
+            Ty::F64 => Value::F64(f64::from_bits(s[0])),
+            Ty::Bool => Value::Bool(s[0] & 0xff != 0),
+            Ty::Rec(_) => {
+                let mut k = 0;
+                let mut vs = Vec::new();
+                for ft in m.fields(t) {
+                    let n = self.tys.slots(ft).len();
+                    vs.push(self.from_slots(ft, &s[k..k + n]));
+                    k += n;
+                }
+                Value::Rec(vs)
+            }
+            Ty::List(e) => {
+                let elem = m.ty(e);
+                let p = s[0] as *mut ListHdr;
+                let sl = self.tys.slots(elem);
+                let (offs, _) = layout::mem_layout(&sl);
+                let mut vs = Vec::with_capacity((*p).len as usize);
+                for k in 0..(*p).len as usize {
+                    let base = abi::elem_ptr(p, k);
+                    let bits: Vec<u64> = sl
+                        .iter()
+                        .zip(&offs)
+                        .map(|(sk, o)| if sk.size() == 1 { *base.add(*o) as u64 } else { *(base.add(*o) as *const u64) })
+                        .collect();
+                    vs.push(self.from_slots(elem, &bits));
+                }
+                Value::List(vs)
+            }
+            Ty::Opt(e) => {
+                if s[0] & 0xff == 0 {
+                    Value::Opt(None)
+                } else {
+                    Value::Opt(Some(Box::new(self.from_slots(m.ty(e), &s[1..]))))
+                }
+            }
+            Ty::Handle(h) => {
+                abi::retain_slot(self.tys.handle_kind(h), s[0] as *mut c_void);
+                Value::Handle(s[0] as usize)
+            }
+            Ty::Tensor(..) => {
+                abi::retain_slot(SlotKind::Tensor, s[0] as *mut c_void);
+                Value::Tensor(s[0] as usize)
+            }
+        }
+    }
+
+    /// Release the references held by raw slots of type `t`.
+    unsafe fn release_raw(&self, t: Ty, s: &[u64]) {
+        for (sl, bits) in self.tys.slots(t).iter().zip(s) {
+            if sl.is_rc() {
+                abi::release_slot(self.tys.kind(*sl), *bits as *mut c_void);
+            }
+        }
+    }
+
+    /// Call a function whose parameters are all `i64` and that returns `i64`.
+    pub fn call_i64(&self, name: &str, args: &[i64]) -> Result<i64, CallError> {
+        let vals: Vec<Value> = args.iter().map(|v| Value::I64(*v)).collect();
+        match self.call(name, &vals)? {
+            Value::I64(v) => Ok(v),
+            other => Err(CallError::BadArguments(format!("'{name}' returned {other:?}, not i64"))),
+        }
+    }
+
+    /// Call a function whose parameters are all `f64` and that returns `f64`.
+    pub fn call_f64(&self, name: &str, args: &[f64]) -> Result<f64, CallError> {
+        let vals: Vec<Value> = args.iter().map(|v| Value::F64(*v)).collect();
+        match self.call(name, &vals)? {
+            Value::F64(v) => Ok(v),
+            other => Err(CallError::BadArguments(format!("'{name}' returned {other:?}, not f64"))),
+        }
+    }
+}
+
+impl Drop for CompiledModule {
+    fn drop(&mut self) {
+        if let Some(m) = self.module.take() {
+            // Safe: no function pointer from this module escapes `call_with`.
+            unsafe { m.free_memory() };
+        }
+    }
+}
+
+struct Symbols {
+    ids: HashMap<usize, DataId>, names: Vec<String>, addresses: Vec<usize>, declared: usize,
+}
+impl Symbols {
+    fn add(&mut self, name: String, address: usize) {
+        if self.ids.contains_key(&address) { return; }
+        self.ids.insert(address, DataId::from_u32(self.names.len() as u32));
+        self.names.push(name); self.addresses.push(address);
+    }
+    fn new(jit: &Jit, tys: &Types) -> Self {
+        let mut s = Self { ids: HashMap::new(), names: vec![], addresses: vec![], declared: 0 };
+        if jit.profiling { s.add("profile::bounds".into(), crate::profiling::bounds as *const () as usize); }
+        s.add("abi::rt_axis_error".into(), abi::rt_axis_error as *const () as usize);
+        s.add("abi::rt_index_error".into(), abi::rt_index_error as *const () as usize);
+        s.add("abi::rt_list_eq".into(), abi::rt_list_eq as *const () as usize);
+        s.add("abi::rt_list_free".into(), abi::rt_list_free as *const () as usize);
+        s.add("abi::rt_list_grow".into(), abi::rt_list_grow as *const () as usize);
+        s.add("abi::rt_list_new".into(), abi::rt_list_new as *const () as usize);
+        s.add("abi::rt_list_repeat".into(), abi::rt_list_repeat as *const () as usize);
+        s.add("abi::rt_list_unique".into(), abi::rt_list_unique as *const () as usize);
+        s.add("abi::rt_tensor_drop".into(), abi::rt_tensor_drop as *const () as usize);
+        s.add("abi::rt_tensor_index_error".into(), abi::rt_tensor_index_error as *const () as usize);
+        s.add("runtime::rt_atan2".into(), runtime::rt_atan2 as *const () as usize);
+        s.add("runtime::rt_cos".into(), runtime::rt_cos as *const () as usize);
+        s.add("runtime::rt_error".into(), runtime::rt_error as *const () as usize);
+        s.add("runtime::rt_exp".into(), runtime::rt_exp as *const () as usize);
+        s.add("runtime::rt_float_pow".into(), runtime::rt_float_pow as *const () as usize);
+        s.add("runtime::rt_hypot".into(), runtime::rt_hypot as *const () as usize);
+        s.add("runtime::rt_int_pow".into(), runtime::rt_int_pow as *const () as usize);
+        s.add("runtime::rt_int_shl".into(), runtime::rt_int_shl as *const () as usize);
+        s.add("runtime::rt_int_truediv".into(), runtime::rt_int_truediv as *const () as usize);
+        s.add("runtime::rt_ln".into(), runtime::rt_ln as *const () as usize);
+        s.add("runtime::rt_log10".into(), runtime::rt_log10 as *const () as usize);
+        s.add("runtime::rt_log2".into(), runtime::rt_log2 as *const () as usize);
+        s.add("runtime::rt_py_floordiv".into(), runtime::rt_py_floordiv as *const () as usize);
+        s.add("runtime::rt_py_fmod".into(), runtime::rt_py_fmod as *const () as usize);
+        s.add("runtime::rt_sin".into(), runtime::rt_sin as *const () as usize);
+        s.add("runtime::rt_tan".into(), runtime::rt_tan as *const () as usize);
+        s.add("runtime::rt_tier_hot".into(), runtime::rt_tier_hot as *const () as usize);
+        s.add("runtime::rt_tier_osr".into(), runtime::rt_tier_osr as *const () as usize);
+        for (id, h) in tys.m.hosts.iter().enumerate() { s.add(format!("host:{id}"), jit.hosts[&h.name].ptr); }
+        for (id, (retain, release)) in tys.handles.iter().enumerate() {
+            s.add(format!("retain:{id}"), *retain as usize); s.add(format!("release:{id}"), *release as usize);
+        }
+        let mut guards = jit.entry_guards.iter().collect::<Vec<_>>(); guards.sort_by_key(|(id,_)| **id);
+        for (id, ptr) in guards { s.add(format!("guard:{id}"), *ptr as usize); }
+        for (id, ty) in tys.m.types.iter().enumerate() {
+            s.add(format!("info:{id}"), tys.info(*ty) as *const ElemInfo as usize);
+        }
+        s
+    }
+}

@@ -1,0 +1,14 @@
+let n = int(input())
+var order = []
+var counts = {}
+for _ in range(n)
+    let w = input()
+    if w not in counts
+        order.append(w)
+        counts[w] = 0
+    end
+    counts[w] = counts[w] + 1
+end
+for w in order
+    print(w, counts[w])
+end

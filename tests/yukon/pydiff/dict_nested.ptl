@@ -1,0 +1,7 @@
+var db = {"ann": {"age": 31, "langs": ["ptl", "py"]}, "bob": {"age": 25, "langs": []}}
+db["bob"]["langs"].append("rust")
+db["cid"] = {"age": 40, "langs": ["c"]}
+for name in sorted(db)
+    print(name, db[name]["age"], db[name]["langs"])
+end
+print(db["ann"])

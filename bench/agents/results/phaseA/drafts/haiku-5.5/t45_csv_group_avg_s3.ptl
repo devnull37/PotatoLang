@@ -1,0 +1,104 @@
+fn parse_csv(line)
+  var fields = []
+  var cur = ""
+  var inq = false
+  var i = 0
+  var ch = ""
+  while i < len(line)
+    ch = line[i]
+    if inq
+      if ch == '"'
+        if i + 1 < len(line) and line[i + 1] == '"'
+          cur = cur + '"'
+          i = i + 1
+        else
+          inq = false
+        end
+      else
+        cur = cur + ch
+      end
+    else
+      if ch == '"'
+        inq = true
+      else
+        if ch == ","
+          fields = fields + [cur]
+          cur = ""
+        else
+          cur = cur + ch
+        end
+      end
+    end
+    i = i + 1
+  end
+  fields = fields + [cur]
+  return fields
+end
+
+fn fmt_avg(s, c)
+  var neg = s < 0
+  var a = s
+  if neg
+    a = -s
+  end
+  let q = (2 * a * 100 + c) // (2 * c)
+  let ip = q // 100
+  let fp = q % 100
+  var fs = str(fp)
+  if fp < 10
+    fs = "0" + fs
+  end
+  var body = str(ip) + "." + fs
+  if neg and q != 0
+    body = "-" + body
+  end
+  return body
+end
+
+let spec = input().split(" ")
+let gcol = spec[0]
+let vcol = spec[1]
+let n = int(input())
+let hdr = parse_csv(input())
+
+var gi = 0
+var vi = 0
+for j in range(len(hdr))
+  if hdr[j] == gcol
+    gi = j
+  end
+  if hdr[j] == vcol
+    vi = j
+  end
+end
+
+var counts = {}
+var sums = {}
+var f = []
+var g = ""
+var v = ""
+var r = 1
+while r < n
+  f = parse_csv(input())
+  g = f[gi]
+  if g not in counts
+    counts[g] = 0
+    sums[g] = 0
+  end
+  v = f[vi].strip()
+  if v != ""
+    counts[g] = counts[g] + 1
+    sums[g] = sums[g] + int(v)
+  end
+  r = r + 1
+end
+
+var c = 0
+for key in sorted(counts)
+  c = counts[key]
+  if c == 0
+    print(key + "|0|-")
+  else
+    print(key + "|" + str(c) + "|" + fmt_avg(sums[key], c))
+  end
+end

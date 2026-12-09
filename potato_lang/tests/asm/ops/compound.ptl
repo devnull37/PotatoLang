@@ -1,0 +1,24 @@
+# The shorthand: += -= *= /= (the += on a list adds an item).
+var n = 10
+n += 5
+n -= 3
+n *= 2
+n /= 4
+say n
+var s = "a"
+s += "b"
+s += 1
+say s
+var sack = [1]
+sack += [2]
+sack += 3
+say sack
+var f = 1
+f /= 2
+say f
+f = 2
+f *= 2
+say f == 4
+var t = "ab"
+t *= 3
+say t

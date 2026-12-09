@@ -1,0 +1,5 @@
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+   Compiling ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+   Compiling ptl_vm v0.1.0 (/root/PotatoLang/ptl_vm)
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `release` profile [optimized] target(s) in 3m 31s

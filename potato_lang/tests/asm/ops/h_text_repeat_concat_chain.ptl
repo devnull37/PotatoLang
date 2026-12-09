@@ -1,0 +1,10 @@
+# Hardening: long chains of text joins and repeats, mixed together. Each line checks a result
+# that can be worked out by hand, so a wrong answer shows up as a false.
+say "ab" * 2 + "c" * 2 == "ababcc", ("a" + "b") * 3 == "ababab", ("ab" * 3)[4] == "b"
+var s = ""
+var i = 0
+while i < 500
+    s = s + "🥔"
+    i += 1
+end
+say s == "🥔" * 500, s[499] == "🥔", s[-500] == "🥔"

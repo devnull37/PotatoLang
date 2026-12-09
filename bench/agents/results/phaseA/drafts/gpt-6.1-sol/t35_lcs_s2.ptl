@@ -1,0 +1,50 @@
+let A = input()
+let B = input()
+let n = len(A)
+let m = len(B)
+
+let directions = []
+var previous = [0] * (m + 1)
+var current = []
+var row = bytearray(m + 1)
+var i = 1
+var j = 0
+
+while i <= n:
+    current = [0] * (m + 1)
+    row = bytearray(m + 1)
+    j = 1
+    while j <= m:
+        if A[i - 1] == B[j - 1]:
+            current[j] = previous[j - 1] + 1
+            row[j] = 1
+        elif previous[j] >= current[j - 1]:
+            current[j] = previous[j]
+        else:
+            current[j] = current[j - 1]
+            row[j] = 2
+        end
+        j += 1
+    end
+    directions.append(row)
+    previous = current
+    i += 1
+end
+
+let taken = []
+i = n
+j = m
+while i > 0 and j > 0:
+    if directions[i - 1][j] == 1:
+        taken.append(A[i - 1])
+        i -= 1
+        j -= 1
+    elif directions[i - 1][j] == 0:
+        i -= 1
+    else:
+        j -= 1
+    end
+end
+
+print(previous[m])
+print("".join(reversed(taken)))

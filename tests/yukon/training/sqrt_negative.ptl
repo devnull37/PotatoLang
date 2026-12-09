@@ -1,0 +1,2 @@
+let x = tensor([-1.0])
+print(sqrt(x))

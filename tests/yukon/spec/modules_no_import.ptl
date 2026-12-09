@@ -1,0 +1,4 @@
+print(math.sqrt(2.0), math.floor(2.7), math.pi > 3.14, math.gcd(12, 8))
+print(json.dumps({"a": [1, 2]}), json.loads("[true, null]"))
+let t0 = time.perf_counter()
+print(time.time() > 0.0, time.perf_counter() >= t0)

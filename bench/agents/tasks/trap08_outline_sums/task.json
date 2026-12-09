@@ -1,0 +1,13 @@
+{
+  "id": "trap08_outline_sums",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "input: significant spaces",
+    "python_reflex": "reading with `sys.stdin.read().split()` or stripping each line before measuring the indent; `int(' 42 ')` accepting spaces",
+    "yukon": "same",
+    "codes": [],
+    "note": "`input()`/`read_lines()` must keep leading spaces; `int()` must accept surrounding spaces as Python does (or `potato check` must say it does not)"
+  }
+}

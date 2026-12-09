@@ -1,0 +1,3 @@
+{"schema":"ptl.test/2","type":"start","files":1,"tests":1}
+{"type":"fail","test":"wrongcode","file":"case28.ptl","ms":0,"failure":{"code":"R209","sev":"error","at":"case28.ptl:2:5-32","sym":"test \"wrongcode\"","msg":"assertion failed","src":"    assert fails(1 / 0, \"R214\")","fixes":[],"output":""}}
+{"type":"summary","ok":false,"passed":0,"failed":1,"skipped":0,"ms":0,"rerun":"potato test 'case28.ptl' --only 'case28.ptl' 'wrongcode' --seed 0 --json"}

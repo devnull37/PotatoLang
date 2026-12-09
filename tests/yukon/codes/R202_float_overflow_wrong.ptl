@@ -1,0 +1,2 @@
+let x = float("1e308")
+print(x * 10.0)

@@ -1,0 +1,4 @@
+print("one", end="")
+print("two", end="\n")
+let end_mark = "|"
+print("three", end=end_mark + "\n")

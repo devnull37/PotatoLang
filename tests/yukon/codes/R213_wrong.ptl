@@ -1,0 +1,2 @@
+let x = float("-1")
+print(math.sqrt(x))

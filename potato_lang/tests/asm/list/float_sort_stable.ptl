@@ -1,0 +1,9 @@
+# Equal numbers keep their order, so the float 2.0 stays ahead of the int 2 when it came first.
+say sort([2.0, 1, 2, 1.0])
+say sort([2, 1.0, 2.0, 1])
+say sort([3.5, -1.25, 2, 0.5])
+say sort([0.1, 0.3, 0.2])
+say sort([0.5, 0.25, 0.75, 0.125])
+say sort([3, 1.0, 3.0, 1, 2, 2.0, 1])
+say sort([-0.0, 0.0])
+say sort([9007199254740993, 9007199254740992.0])

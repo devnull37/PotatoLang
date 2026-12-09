@@ -1,0 +1,45 @@
+let n = int(input())
+var settings = {}
+var malformed = 0
+var section = "global"
+var i = 0
+var s = ""
+var close = -1
+var eq = -1
+var key = ""
+var value = ""
+var keys = []
+var j = 0
+var k = ("", "")
+var v = ""
+while i < n
+    s = input().strip()
+    if not (s == "" or s[0] == "#" or s[0] == ";")
+        if s[0] == "["
+            close = s.find("]")
+            if close == -1
+                malformed = malformed + 1
+            else
+                section = s[1:close].strip()
+            end
+        else
+            eq = s.find("=")
+            if eq == -1
+                malformed = malformed + 1
+            else
+                key = s[:eq].strip()
+                value = s[eq + 1:].strip()
+                settings[(section, key)] = value
+            end
+        end
+    end
+    i = i + 1
+end
+keys = sorted(settings.keys())
+while j < len(keys)
+    k = keys[j]
+    v = settings[k]
+    print(k[0] + "." + k[1] + "=" + v)
+    j = j + 1
+end
+print("malformed " + str(malformed))

@@ -1,0 +1,7 @@
+say "before"
+say "lines"
+
+# a comment, then the failing line is 5
+say "still here: {len("abc")}"
+say upper(5)
+say "never"

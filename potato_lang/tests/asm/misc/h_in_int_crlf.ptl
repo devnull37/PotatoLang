@@ -1,0 +1,3 @@
+# A whole number with a CRLF ending.
+let n = int(ask("Enter input: \n"))
+say n + 1

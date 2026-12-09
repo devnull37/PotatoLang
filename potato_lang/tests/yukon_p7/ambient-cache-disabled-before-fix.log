@@ -1,0 +1,23 @@
+     Running tests/yukon_p7.rs (/root/.cache/ptl-targets/m6/release/deps/yukon_p7-2b70d96948dae2fd)
+
+running 3 tests
+test background_tier_up_installs_at_safepoints_and_preserves_cow_and_osr ... ok
+test fresh_process_cache_rebinds_strings_lists_calls_and_faults ... FAILED
+test asynchronous_osr_fault_replay_preserves_output_and_complete_diagnostics ... ok
+
+failures:
+
+---- fresh_process_cache_rebinds_strings_lists_calls_and_faults stdout ----
+
+thread 'fresh_process_cache_rebinds_strings_lists_calls_and_faults' (2617668) panicked at tests/yukon_p7.rs:36:9:
+JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 1.867095ms, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    fresh_process_cache_rebinds_strings_lists_calls_and_faults
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+
+error: test failed, to rerun pass `--test yukon_p7`

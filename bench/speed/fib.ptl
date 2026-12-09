@@ -1,0 +1,8 @@
+# Calls: naive recursive Fibonacci.
+fn fib(n)
+    if n < 2
+        ret n
+    end
+    ret fib(n - 1) + fib(n - 2)
+end
+say fib(30)

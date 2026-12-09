@@ -1,0 +1,10 @@
+fn matmul(a: list[list[int]], b: list[list[int]]) -> list[list[int]]
+    let n = len(a)
+    let k = len(b)
+    let p = len(b[0])
+    return [[sum(a[i][x] * b[x][j] for x in range(k)) for j in range(p)] for i in range(n)]
+end
+let a = [[1, 2], [3, 4]]
+let b = [[5, 6], [7, 8]]
+print(matmul(a, b))
+print(matmul([[2, 0], [0, 2]], a))

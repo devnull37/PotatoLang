@@ -1,0 +1,31 @@
+# Common-algorithm benchmark; N and seed come from argv.
+fn next_seed(s: int) -> int
+    return (s * 3877 + 29573) % 139968
+end
+
+fn work(n: int, seed: int) -> int
+    let alphabet = "ACGTMRWSYKVHDBN"
+    let complement = "TGCAKYWSRMBDHVN"
+    var state = seed
+    var chars: list[str] = []
+    for i in range(n)
+        state = next_seed(state)
+        chars.append(alphabet[state % 15])
+    end
+    let sequence = "".join(chars)
+    var output: list[str] = []
+    for i in range(n - 1, -1, -1)
+        let index = alphabet.find(sequence[i])
+        output.append(complement[index])
+    end
+    let result = "".join(output)
+    var checksum = 0
+    for ch in result
+        checksum = (checksum * 31 + ord(ch)) % 1000000007
+    end
+    return checksum
+end
+let n = int(sys.argv[1])
+let seed = int(sys.argv[2])
+assert n >= 1 and n <= 10000000 and seed >= 0 and seed < 139968
+print(work(n, seed))

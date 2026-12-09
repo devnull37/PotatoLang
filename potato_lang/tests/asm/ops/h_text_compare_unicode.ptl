@@ -1,0 +1,4 @@
+# Hardening: "<" and friends on text compare the characters by code point, one by one.
+say "é" > "z", "a" < "é", "🥔" > "é", "" < "a", "" <= "", "abc" >= "abc"
+say "ab" < "abc", "b" > "abc", "Z" < "a", "a" <= "B", "日" > "本", "本" < "日"
+say "a" < "aa", "aa" > "a", "abc" <= "abd", "abd" >= "abc", "é" <= "é", "🥔" >= "🥔"

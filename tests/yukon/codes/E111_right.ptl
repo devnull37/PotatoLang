@@ -1,0 +1,4 @@
+fn five() -> int
+    return 5
+end
+print(five())

@@ -1,0 +1,19 @@
+type Params(w: tensor, b: tensor)
+
+fn loss(p, x)
+    let prediction = x @ p.w + p.b
+    return (prediction * prediction).mean()
+end
+
+let p = Params(tensor([[1.0], [2.0]], dtype=f64), tensor([[0.5]], dtype=f64))
+let x = tensor([[1.0, 2.0], [3.0, 4.0]], dtype=f64)
+let l, g = value_and_grad(loss)(p, x)
+assert l == 81.25
+assert g.w.tolist() == [[40.0], [57.0]]
+assert g.b.tolist() == [[17.0]]
+assert_grad_close(lambda q: loss(q, x), p)
+let direct = grad(lambda q: loss(q, x), p)
+assert direct.w.tolist() == g.w.tolist()
+let delayed = grad(loss)
+assert delayed(p, x).b.tolist() == g.b.tolist()
+print("structured gradients ok")

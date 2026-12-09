@@ -1,0 +1,11 @@
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+    Finished `release` profile [optimized] target(s) in 13.69s
+     Running tests/p6.rs (/root/.cache/ptl-targets/p6/release/deps/p6-7de310f19835bc19)
+
+running 3 tests
+test overflow_cancellation_still_traps ... ok
+test bounds_proofs_require_unchanged_lists_and_indices ... ok
+test points_records_tuples_and_ranges_allocate_nothing_in_the_hot_loop ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+

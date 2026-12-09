@@ -1,0 +1,30 @@
+let W = int(input())
+let N = int(input())
+var line = ""
+
+for i in range(N):
+    let words = input().split()
+    for word in words:
+        if line == "":
+            if len(word) > W:
+                print(word)
+            else:
+                line = word
+            end
+        elif len(line) + 1 + len(word) <= W:
+            line = line + " " + word
+        else:
+            print(line)
+            if len(word) > W:
+                print(word)
+                line = ""
+            else:
+                line = word
+            end
+        end
+    end
+end
+
+if line != "":
+    print(line)
+end

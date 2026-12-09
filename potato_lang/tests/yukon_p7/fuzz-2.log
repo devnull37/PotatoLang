@@ -1,0 +1,12 @@
+{"completed":1000,"native_calls":829,"faults":111,"speed_compiles":0,"seconds":1.172}
+{"completed":2000,"native_calls":1656,"faults":232,"speed_compiles":0,"seconds":2.188}
+{"completed":3000,"native_calls":2482,"faults":359,"speed_compiles":0,"seconds":3.357}
+{"completed":4000,"native_calls":3313,"faults":472,"speed_compiles":0,"seconds":4.324}
+{"completed":5000,"native_calls":4151,"faults":608,"speed_compiles":0,"seconds":5.306}
+{"completed":6000,"native_calls":4994,"faults":736,"speed_compiles":0,"seconds":6.301}
+{"completed":7000,"native_calls":5831,"faults":850,"speed_compiles":0,"seconds":7.228}
+{"completed":8000,"native_calls":6672,"faults":958,"speed_compiles":0,"seconds":8.205}
+{"completed":9000,"native_calls":7496,"faults":1069,"speed_compiles":0,"seconds":9.269}
+{"completed":10000,"native_calls":8330,"faults":1166,"speed_compiles":0,"seconds":10.284}
+{"schema":"ptl.p5-fuzz/1","programs":10000,"seed":20533,"divergences":0,"native_calls":8330,"faults":1166,"speed_compiles":0,"seconds":10.284}
+{"schema": "ptl.p5-fuzz-resources/1", "exit": 0, "wall_s": 10.288413044065237, "peak_rss_kb": 12504}

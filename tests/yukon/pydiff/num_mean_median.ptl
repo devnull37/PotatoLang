@@ -1,0 +1,7 @@
+let data = [3, 1, 4, 1, 5, 9, 2, 6]
+let avg = sum(data) / len(data)
+let ordered = sorted(data)
+let mid = len(ordered) // 2
+let med = (ordered[mid - 1] + ordered[mid]) / 2
+print(avg, med)
+print(f"{avg:.3f} {med:.1f}")

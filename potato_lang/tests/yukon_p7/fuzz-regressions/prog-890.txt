@@ -1,0 +1,47 @@
+focus text
+--- tree exit 1
+true
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ǅ
+/root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-890.ptl:27:6-21 R205 str index 100 is out of range (length 1); hint: valid indices are 0 to 0 or -1 to -1
+
+--- vm exit 1
+true
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ﬃ
+ﬃ
+[\ ΐ1́_ ﬃ'ΐ
+ǅ
+/root/.cache/ptl-targets/p7/scratch/fuzz-vm-yukon/prog-890.ptl:27:6-13 R205 str index 100 is out of range (length 1); hint: valid indices are 0 to 0 or -1 to -1
+

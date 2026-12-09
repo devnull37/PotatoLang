@@ -1,0 +1,37 @@
+let n = int(input())
+for i in range(n)
+    let s = input().strip()
+    var neg = false
+    var body = s
+    if s.startswith("-")
+        neg = true
+        body = s[1:]
+    end
+    var ip = body
+    var fp = ""
+    if "." in body
+        let parts = body.split(".")
+        ip = parts[0]
+        fp = parts[1]
+    end
+    let padded = fp + "000"
+    let up = 1 if padded[2] >= "5" else 0
+    let total = int(ip + padded[:2]) + up
+    let digits = str(total).zfill(3)
+    let whole = digits[:-2]
+    let frac = digits[-2:]
+    var out = ""
+    var k = 0
+    for ch in reversed(whole)
+        if k > 0 and k % 3 == 0
+            out = "," + out
+        end
+        out = ch + out
+        k += 1
+    end
+    var res = out + "." + frac
+    if neg and total != 0
+        res = "-" + res
+    end
+    print(res)
+end

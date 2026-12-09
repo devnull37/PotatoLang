@@ -1,0 +1,3 @@
+let x = full((1, 1, 1, 1), 1e30)
+let w = full((1, 1, 1, 1), 1e30)
+print(conv2d(x, w))

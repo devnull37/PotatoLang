@@ -1,0 +1,2 @@
+# Hardening error case: a float subtraction that runs past the largest double (-2e308).
+say 0.0 - 10.0 ^ 308 - 10.0 ^ 308

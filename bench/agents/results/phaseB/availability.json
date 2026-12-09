@@ -1,0 +1,68 @@
+{
+  "probes": [
+    {
+      "model": "sonnet-5.5",
+      "available": true,
+      "error": null
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "available": true,
+      "error": null
+    },
+    {
+      "model": "deepseek-v4-pro",
+      "available": false,
+      "error": {
+        "type": "provider.quota",
+        "message": "Go usage limit exceeded",
+        "status": 429,
+        "response": {
+          "body": "{\"type\":\"error\",\"error\":{\"type\":\"GoUsageLimitError\",\"message\":\"Go usage limit exceeded\"},\"metadata\":{\"workspace\":\"wrk_01KHDYZST8ZQYDNPHQHGC00S3B\",\"limitName\":\"weekly\"}}"
+        }
+      }
+    },
+    {
+      "model": "kimi-k3",
+      "available": false,
+      "error": {
+        "type": "provider.quota",
+        "message": "Go usage limit exceeded",
+        "status": 429,
+        "response": {
+          "body": "{\"type\":\"error\",\"error\":{\"type\":\"GoUsageLimitError\",\"message\":\"Go usage limit exceeded\"},\"metadata\":{\"workspace\":\"wrk_01KHDYZST8ZQYDNPHQHGC00S3B\",\"limitName\":\"weekly\"}}"
+        }
+      }
+    },
+    {
+      "model": "glm-5.3",
+      "available": false,
+      "error": {
+        "type": "provider.quota",
+        "message": "Go usage limit exceeded",
+        "status": 429,
+        "response": {
+          "body": "{\"type\":\"error\",\"error\":{\"type\":\"GoUsageLimitError\",\"message\":\"Go usage limit exceeded\"},\"metadata\":{\"workspace\":\"wrk_01KHDYZST8ZQYDNPHQHGC00S3B\",\"limitName\":\"weekly\"}}"
+        }
+      }
+    },
+    {
+      "model": "mimo-v2.6-flash-free",
+      "available": true,
+      "error": null,
+      "tools": 0,
+      "tokens_in": 6487,
+      "tokens_out": 31,
+      "tokens_estimated": false
+    },
+    {
+      "model": "nemotron-3.5-lightning-free",
+      "available": true,
+      "error": null,
+      "tools": 0,
+      "tokens_in": 7151,
+      "tokens_out": 88,
+      "tokens_estimated": false
+    }
+  ]
+}

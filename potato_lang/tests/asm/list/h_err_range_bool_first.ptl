@@ -1,0 +1,2 @@
+# The first argument is checked first, so the truth is the one reported.
+say range(false, "x" + 1)

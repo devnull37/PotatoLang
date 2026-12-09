@@ -1,0 +1,1 @@
+print(json.loads("{bad json"))

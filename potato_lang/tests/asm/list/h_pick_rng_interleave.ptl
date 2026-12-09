@@ -1,0 +1,11 @@
+# pick(), shuffle() and random() all draw from the same generator, in order. Any difference in
+# how many numbers each one takes shows up in the later answers.
+say random(1, 1000)
+say pick(range(1, 51))
+say random(1, 1000)
+say shuffle([1, 2, 3])
+say pick(["x"])
+say random(1, 1000)
+say pick(range(1, 7))
+say pick([1.5, "two", nothing, true])
+say random(1, 1000)

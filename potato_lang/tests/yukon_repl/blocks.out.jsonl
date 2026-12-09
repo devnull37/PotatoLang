@@ -1,0 +1,6 @@
+{"id":"a","ok":true,"value":null,"stdout":"","changed":["twice"]}
+{"id":"b","ok":true,"value":null,"stdout":"","changed":["xs"]}
+{"id":"c","ok":true,"value":null,"stdout":"","changed":["xs"]}
+{"id":"d","ok":true,"value":"[1, 2, 6]","stdout":"","changed":[]}
+{"id":"e","ok":true,"value":"tensor(shape=[2, 3], dtype=f32, corners=[0.0, 0.0])","stdout":"","changed":[]}
+{"id":"f","ok":true,"bindings":[{"name":"twice","value":"<fn twice>"},{"name":"xs","value":"[1, 2, 6]"}]}

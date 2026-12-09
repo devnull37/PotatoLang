@@ -1,0 +1,99 @@
+{
+  "name": "potatolang",
+  "displayName": "PotatoLang",
+  "description": "PotatoLang 2.0 \"Yukon\" (.ptl): syntax highlighting, snippets, and language-server features (diagnostics with quick fixes, hover, go to definition, outline, formatting, completion) through `potato lsp`.",
+  "version": "2.0.0",
+  "publisher": "devnull37",
+  "license": "Apache-2.0",
+  "icon": "images/potato.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/devnull37/PotatoLang"
+  },
+  "homepage": "https://github.com/devnull37/PotatoLang#readme",
+  "bugs": {
+    "url": "https://github.com/devnull37/PotatoLang/issues"
+  },
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets"
+  ],
+  "keywords": [
+    "potatolang",
+    "potato",
+    "ptl",
+    "spud",
+    "toy language",
+    "ai agents"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "potatolang",
+        "aliases": [
+          "PotatoLang",
+          "potatolang",
+          "Potato",
+          "ptl"
+        ],
+        "extensions": [
+          ".ptl"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./images/potato.svg",
+          "dark": "./images/potato.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "potatolang",
+        "scopeName": "source.potatolang",
+        "path": "./syntaxes/potatolang.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "potatolang",
+        "path": "./snippets/potatolang.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[potatolang]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true
+      }
+    },
+    "configuration": {
+      "title": "PotatoLang",
+      "properties": {
+        "potatolang.server.path": {
+          "type": "string",
+          "default": "potato",
+          "description": "Path to the `potato` binary. The extension runs `<path> lsp`."
+        },
+        "potatolang.server.trace": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Trace LSP traffic in the PotatoLang output channel."
+        }
+      }
+    }
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:potatolang"
+  ],
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

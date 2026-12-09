@@ -1,0 +1,11 @@
+# needs rt_ops (p_in): contains(container, value) is "value in container"
+say contains("hello", "ell")
+say contains("hello", "xyz")
+say contains("hello", "")
+say contains("🥔 spud", "spud")
+say contains([1, "two", [3]], 1)
+say contains([1, "two", [3]], "two")
+say contains([1, 2.0], 2)
+say contains([], 1)
+say contains([[1, 2]], [1, 2])
+say contains("日本語", "本")

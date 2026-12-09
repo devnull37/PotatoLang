@@ -1,0 +1,2 @@
+# float() of a whole-number text that is too big: the reader says no, like the interpreter.
+say float("9223372036854775808")

@@ -1,0 +1,48 @@
+# Watch a potato grow from a seed to a giant spud, frame by frame (an ASCII animation)
+fn ground()
+    say "~~~~~~~~~~~~~~~~~~~~~~~~"
+end
+
+# Draw the plant above the ground. More days means more leaves.
+fn plant(height)
+    for level in range(height, 0, -1)
+        let pad = " " * (11 - level)
+        if level == height
+            say pad + " " * level + "*"
+        else
+            say pad + "\\" + " " * (level * 2 - 1) + "/"
+        end
+    end
+    say "           |"
+end
+
+# Draw the potato under the ground. It gets wider (and gets more eyes) as it grows.
+fn tuber(size)
+    let pad = " " * (10 - size)
+    say pad + " ." + "-" * (size * 2 - 1) + "."
+    say pad + "(" + " o" * size + " )"
+    say pad + " '" + "-" * (size * 2 - 1) + "'"
+end
+
+var day = 0
+say "Spud the seed potato goes into the ground. {spud()}"
+ground()
+say "           o"
+sleep(500)
+
+repeat 5
+    day += 1
+    say ""
+    say "--- Day {day * 10} ---"
+    plant(day)
+    ground()
+    tuber(day + 1)
+    if day == 3
+        say "Little white flowers! That means tubers are growing below."
+    end
+    sleep(500)
+end
+
+say ""
+say upper("harvest time!")
+say "Spud grew into a lovely {potato()} potato."

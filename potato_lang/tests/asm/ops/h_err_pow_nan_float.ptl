@@ -1,0 +1,2 @@
+# Hardening error case: a float power with no real answer (a negative base to a half). Needs rt_float.
+say (-1.0) ^ 0.5

@@ -1,0 +1,3 @@
+with open("f") as fh
+    print(1)
+end

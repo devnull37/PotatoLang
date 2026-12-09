@@ -1,0 +1,43 @@
+potato_lang/tests/yukon_p8/p8b-generated/points.c:24:40: missed: statement clobbers memory: longjmp (_1, 1);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:24:40: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/points.c:108:40: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:78: missed: not vectorized: unsupported use in stmt.
+potato_lang/tests/yukon_p8/p8b-generated/points.c:108:40: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:78: missed: not vectorized: unsupported use in stmt.
+potato_lang/tests/yukon_p8/p8b-generated/points.c:135:12: note: vectorized 0 loops in function.
+potato_lang/tests/yukon_p8/p8b-generated/points.c:135:12: missed: splitting region at control altering definition _17 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:137:80: missed: statement clobbers memory: _17 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:137:80: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/points.c:137:80: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/points.c:137:80: missed: splitting region at dominance boundary bb6
+potato_lang/tests/yukon_p8/p8b-generated/points.c:130:74: missed: statement clobbers memory: ptl_aot_host (_110, 0, &D.5358);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:25:61: missed: statement clobbers memory: _182 = ptl_aot_failed (_181);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:76:71: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:121:57: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:76:71: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:76: note: ***** Analysis failed with vector mode V32QI
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:76: note: ***** The result for vector mode V32QI would be the same
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:76: note: ***** Re-trying analysis with vector mode V16QI
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:76: note: ***** Analysis failed with vector mode V16QI
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:76: note: ***** Re-trying analysis with vector mode V8QI
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:76: note: ***** Analysis failed with vector mode V8QI
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:76: note: ***** Re-trying analysis with vector mode V4QI
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:76: note: ***** Analysis failed with vector mode V4QI
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:76: missed: splitting region at dominance boundary bb27
+potato_lang/tests/yukon_p8/p8b-generated/points.c:135:12: missed: statement clobbers memory: .ABNORMAL_DISPATCHER (0);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:76: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/points.c:33:76: missed: splitting region at dominance boundary bb65
+potato_lang/tests/yukon_p8/p8b-generated/points.c:140:10: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/points.c:140:10: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/points.c:140:10: missed: splitting region at dominance boundary bb3
+potato_lang/tests/yukon_p8/p8b-generated/points.c:140:10: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/points.c:140:10: missed: splitting region at dominance boundary bb40
+potato_lang/tests/yukon_p8/p8b-generated/points.c:135:121: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/points.c:135:12: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/points.c:146:23: missed: statement clobbers memory: _3 = ptl_aot_run ("type Point(x: int, y: int)\nfn points(n: int) -> int\n    var total = 0\n    for i in range(n)\n        let p = Point(i, i * 2)\n        let pair = (p.x, p.y)\n        total += pair[0] + pair[1]\n    end\n    return total\nend\nprint(points(10000000))\n", 242, "/root/PotatoLang/bench/native/points.ptl", dispatch, "\x00\x00\x00\x00\x02\x00\x00\x00\x05\x00\x00\x00Point\x02\x00\x00\x00\x01\x00\x00\x00x\x00\x00\x00\x00\x00\x01\x00\x00\x00y\x00\x00\x00\x00\x00\x07\x00\x00\x00$tuple0\x02\x00\x00\x00\x01\x00\x00\x000\x00\x00\x00\x00\x00\x01\x00\x00\x001\x00\x00\x00\x00\x00\x01\x00\x00\x00\x05\x00\x00\x00print\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00", 99, 1);
+potato_lang/tests/yukon_p8/p8b-generated/points.c:146:23: note: ***** Analysis failed with vector mode VOID

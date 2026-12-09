@@ -1,0 +1,24 @@
+# Stable sorts (a 2 stays before a 2.0 that came later), long lists (the merge sort path),
+# min and max keeping the first of equal values, remove taking the first equal item, nested
+# equality with 2 == 2.0, and the case mapping of texts inside lists.
+let t = [2, 2.0, 1, 1.0, 2, 2.0, 0, -0.0, 0.0, 1, 3.0, 3, 2.5, 1000000000000000, 1000000000000000.0, 2, 2.0, 2, 1.0, 0.0, 5, 5.0, 1, 1.0, 2.0, 4, 4.0, 1, 2]
+say sort(t)
+say reverse(sort(t))
+say sort([2.0, 2, 1.0, 1]), sort([3.0, 1, 3, 1.0, 2, 2.0])
+say min(1, 1.0), max(1.0, 1), min(1.0, 1), max(1, 1.0)
+say min([1, 1.0, 1]), max([1.0, 1, 1.0])
+let u = [2, 2.0, 2]
+remove(u, 2.0)
+say u
+remove(u, 2)
+say u
+say [2] == [2.0], [2, [3]] == [2.0, [3.0]], [[1]] in [[1.0], 2]
+say index_of([0.0, -0.0, 0], -0.0), index_of([[1, 2]], [1.0, 2])
+say sum([0.5, 1, 2.0]), sum([]), sum([2, 2.0])
+say slice([1, 2, 3, 4, 5], -2), slice([1, 2, 3], 2, 1), slice([1, 2, 3], -100, 100)
+say copy(5), copy("hi"), copy(nothing), copy([1])
+say join([1, [2, "x"], nothing, true, 2.0]), mash([1.5, "a", [2]])
+say text([1, "two", [3.0, "four"], nothing, false])
+say upper("{[10000000000000000.0, "ß", [2, "ǅ"], nothing]} ΑΣ")
+say lower("{["ΑΣ", "İ", true]}")
+say sort([5, 3, 9, 1, 7, 2, 8, 4, 6, 0, 11, 15, 13, 12, 14, 10, 19, 18, 17, 16, 21, 20, 22, 25, 24, 23])

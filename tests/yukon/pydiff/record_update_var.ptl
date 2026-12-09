@@ -1,0 +1,7 @@
+type Account(owner: str, balance: int)
+var acct = Account("ann", 100)
+acct.balance += 50
+acct.balance -= 30
+print(acct)
+let other = Account("bob", 5)
+print(other.balance + acct.balance, other == acct)

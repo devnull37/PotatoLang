@@ -1,0 +1,4 @@
+# The first pop works. The list is empty after it, so the second pop fails.
+let s = [1]
+say pop(s)
+say pop(s)

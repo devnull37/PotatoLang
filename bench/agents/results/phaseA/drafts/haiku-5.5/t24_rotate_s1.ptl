@@ -1,0 +1,10 @@
+let head = input().split()
+let n = int(head[0])
+let K = int(head[1])
+let arr = [] if n == 0 else [int(x) for x in input().split()]
+let m = n if n > 0 else 1
+let r = K % m
+let cut = len(arr) - r
+let rotated = arr[cut:] + arr[:cut]
+let line = " ".join([str(x) for x in rotated])
+print(line)

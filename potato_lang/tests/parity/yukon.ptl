@@ -1,0 +1,48 @@
+# PotatoLang 2.0 "Yukon" features, baked by every backend
+let name = ask("Name? ")
+let age = ask_num("Age? ")
+say "{name} is {age}, next year {age + 1}"
+let words = ask()
+say "[{words}]"
+
+var total = 0
+for i in 0..5
+    total += i
+end
+for i in 5..0
+    say "never"
+end
+say total, range(0, 10, 3), range(10, 0, -4), range(3, 3), range(-2, 2)
+
+var sack = ["Russet", "Yukon Gold", "Russet"]
+sack += "Kennebec"
+remove(sack, "Russet")
+say sack, len(sack), chars("ab")
+
+fn fizz(n)
+    if n % 15 == 0
+        ret "FizzBuzz"
+    elif n % 3 == 0
+        ret "Fizz"
+    elif n % 5 == 0
+        ret "Buzz"
+    end
+    ret text(n)
+end
+
+var out = []
+for n in 1..16
+    out += fizz(n)
+end
+write join(out, " ")
+say ""
+assert fizz(9) == "Fizz"
+assert len(out) == 15 and out[-1] == "FizzBuzz"
+repeat 2
+    write "mash "
+end
+say ""
+
+test "this test is not baked"
+    assert false
+end

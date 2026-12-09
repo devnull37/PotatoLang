@@ -1,0 +1,34 @@
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+   Compiling ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+   Compiling ptl_vm v0.1.0 (/root/PotatoLang/ptl_vm)
+    Finished `release` profile [optimized] target(s) in 2m 47s
+     Running tests/yukon_p7.rs (/root/.cache/ptl-targets/p7/target/release/deps/yukon_p7-13611b212d6b9c00)
+
+running 3 tests
+test background_tier_up_installs_at_safepoints_and_preserves_cow_and_osr ... ok
+test fresh_process_cache_rebinds_strings_lists_calls_and_faults ... FAILED
+test asynchronous_osr_fault_replay_preserves_output_and_complete_diagnostics ... FAILED
+
+failures:
+
+---- fresh_process_cache_rebinds_strings_lists_calls_and_faults stdout ----
+
+thread 'fresh_process_cache_rebinds_strings_lists_calls_and_faults' (2381988) panicked at tests/yukon_p7.rs:33:9:
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- asynchronous_osr_fault_replay_preserves_output_and_complete_diagnostics stdout ----
+
+thread 'asynchronous_osr_fault_replay_preserves_output_and_complete_diagnostics' (2381980) panicked at tests/yukon_p7.rs:72:5:
+
+
+
+failures:
+    asynchronous_osr_fault_replay_preserves_output_and_complete_diagnostics
+    fresh_process_cache_rebinds_strings_lists_calls_and_faults
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+
+error: test failed, to rerun pass `--test yukon_p7`

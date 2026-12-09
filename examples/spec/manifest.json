@@ -1,0 +1,116 @@
+{
+ "schema": "ptl.spec-blocks/1",
+ "blocks": [
+  {
+   "name": "core_01",
+   "file": "core_01.ptl",
+   "source": "SPEC.md:12",
+   "mode": "run",
+   "stdout": "core_01.out",
+   "stdin": "core_01.in"
+  },
+  {
+   "name": "core_02",
+   "file": "core_02.ptl",
+   "source": "SPEC.md:31",
+   "mode": "run",
+   "stdout": "core_02.out"
+  },
+  {
+   "name": "core_03",
+   "file": "core_03.ptl",
+   "source": "SPEC.md:39",
+   "mode": "run",
+   "stdout": "core_03.out"
+  },
+  {
+   "name": "core_04",
+   "file": "core_04.ptl",
+   "source": "SPEC.md:45",
+   "mode": "run",
+   "stdout": "core_04.out"
+  },
+  {
+   "name": "core_05",
+   "file": "core_05.ptl",
+   "source": "SPEC.md:51",
+   "mode": "run",
+   "stdout": "core_05.out"
+  },
+  {
+   "name": "core_06",
+   "file": "core_06.ptl",
+   "source": "SPEC.md:63",
+   "mode": "run",
+   "stdout": "core_06.out"
+  },
+  {
+   "name": "core_07",
+   "file": "core_07.ptl",
+   "source": "SPEC.md:73",
+   "mode": "run",
+   "stdout": "core_07.out"
+  },
+  {
+   "name": "core_08",
+   "file": "core_08.ptl",
+   "source": "SPEC.md:83",
+   "mode": "run",
+   "stdout": "core_08.out"
+  },
+  {
+   "name": "core_09",
+   "file": "core_09.ptl",
+   "source": "SPEC.md:93",
+   "mode": "run",
+   "stdout": "core_09.out"
+  },
+  {
+   "name": "core_10",
+   "file": "core_10.ptl",
+   "source": "SPEC.md:101",
+   "mode": "run",
+   "stdout": "core_10.out"
+  },
+  {
+   "name": "core_11",
+   "file": "core_11.ptl",
+   "source": "SPEC.md:109",
+   "mode": "run",
+   "stdout": "core_11.out"
+  },
+  {
+   "name": "core_12",
+   "file": "core_12.ptl",
+   "source": "SPEC.md:116",
+   "mode": "run",
+   "stdout": "core_12.out"
+  },
+  {
+   "name": "core_13",
+   "file": "core_13.ptl",
+   "source": "SPEC.md:128",
+   "mode": "test"
+  },
+  {
+   "name": "ml_01",
+   "file": "ml_01.ptl",
+   "source": "spec/ml.md:18",
+   "mode": "run",
+   "stdout": "ml_01.out"
+  },
+  {
+   "name": "ml_02",
+   "file": "ml_02.ptl",
+   "source": "spec/ml.md:23",
+   "mode": "fail",
+   "code": "X402"
+  },
+  {
+   "name": "ml_03",
+   "file": "ml_03.ptl",
+   "source": "spec/ml.md:28",
+   "mode": "check"
+  }
+ ]
+}

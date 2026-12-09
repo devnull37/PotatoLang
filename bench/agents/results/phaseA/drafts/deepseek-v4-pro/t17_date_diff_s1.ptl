@@ -1,0 +1,32 @@
+fn days_from_civil(y, m, d)
+    let y2 = y - (1 if m <= 2 else 0)
+    let era = (y2 if y2 >= 0 else y2 - 399) // 400
+    let yoe = y2 - era * 400
+    let doy = (153 * (m + (-3 if m > 2 else 9)) + 2) // 5 + d - 1
+    let doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    return era * 146097 + doe - 719468
+end
+
+fn weekday_index(days)
+    return (days % 7 + 3) % 7
+end
+
+let n = int(input())
+let weekday_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+var i = 0
+var line = ""
+var parts = []
+var p1 = []
+var p2 = []
+var days1 = 0
+var days2 = 0
+while i < n
+    line = input()
+    parts = line.split()
+    p1 = parts[0].split("-")
+    p2 = parts[1].split("-")
+    days1 = days_from_civil(int(p1[0]), int(p1[1]), int(p1[2]))
+    days2 = days_from_civil(int(p2[0]), int(p2[1]), int(p2[2]))
+    print(days2 - days1, weekday_names[weekday_index(days2)])
+    i = i + 1
+end

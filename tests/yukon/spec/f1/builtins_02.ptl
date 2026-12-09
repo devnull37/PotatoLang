@@ -1,0 +1,3 @@
+print(parse_int("12"), parse_int("1.5"), parse_float("2.5"), int("-8"), float("1e3"))
+print(math.floor(2.7), math.ceil(2.1), math.sqrt(16.0), math.gcd(12, 18), math.pi)
+print(json.dumps({"a": [1, 2.5, True, None]}), json.loads("[1, 2]"))

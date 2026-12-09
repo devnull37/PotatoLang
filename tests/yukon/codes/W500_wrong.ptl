@@ -1,0 +1,2 @@
+let unused = 5
+print("hi")

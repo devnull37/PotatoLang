@@ -1,0 +1,6 @@
+let a = tensor([1, 0, 3], dtype=i64)
+let b = tensor([1, 2, 0], dtype=i64)
+let result = a < b
+print(result.shape)
+print(result.dtype)
+print(result.tolist())

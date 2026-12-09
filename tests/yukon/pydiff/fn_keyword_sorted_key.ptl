@@ -1,0 +1,7 @@
+fn by_last(name: str) -> str
+    return name.split()[-1]
+end
+let names = ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Edsger Dijkstra"]
+print(sorted(names, key=by_last))
+print(sorted(names, key=by_last, reverse=True)[0])
+print(sorted(names, key=lambda n: len(n)))

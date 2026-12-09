@@ -1,0 +1,11 @@
+type Point(x: int, y: int)
+fn points(n: int) -> int
+    var total = 0
+    for i in range(n)
+        let p = Point(i, i * 2)
+        let pair = (p.x, p.y)
+        total += pair[0] + pair[1]
+    end
+    return total
+end
+print(points(int(input())))

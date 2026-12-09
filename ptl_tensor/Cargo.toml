@@ -1,0 +1,36 @@
+[package]
+name = "ptl_tensor"
+version = "0.1.0"
+edition = "2021"
+authors = ["Faris Al-Lafi"]
+description = "Tensors, fast CPU kernels and reverse-mode autodiff for PotatoLang 2.0 \"Yukon\". std only."
+license = "Apache-2.0"
+repository = "https://github.com/devnull37/PotatoLang"
+
+[lib]
+name = "ptl_tensor"
+path = "src/lib.rs"
+
+[dependencies]
+# None: std only.
+
+[features]
+default = []
+# Use a system CBLAS (OpenBLAS, MKL, BLIS, ...) for large f32/f64 GEMMs.
+# Loaded at runtime with dlopen; no build-time dependency. See src/blas.rs.
+blas = []
+
+[[bench]]
+name = "kernels"
+harness = false
+
+[[bench]]
+name = "fused"
+harness = false
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+
+# Standalone crate (not part of a parent workspace).
+[workspace]

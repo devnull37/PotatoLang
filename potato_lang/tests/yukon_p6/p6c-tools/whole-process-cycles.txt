@@ -1,0 +1,13 @@
+task           C Mcyc           before            final   (cycles M / ratio vs C cycles)
+fib              70.3    261.1  3.71x    214.6  3.05x
+                        1297.1M instr     1036.7M instr  
+loop3m           36.5     60.7  1.67x     56.0  1.54x
+                         109.1M instr      103.1M instr  
+nbody             5.1     32.3  6.32x     21.0  4.12x
+                          80.3M instr       50.8M instr  
+spectral-norm    18.8    107.6  5.72x     66.0  3.51x
+                         325.4M instr      239.5M instr  
+mandelbrot       58.9     72.5  1.23x     71.3  1.21x
+                         195.5M instr      192.1M instr  
+points           10.4     47.6  4.59x     46.6  4.49x
+                         190.7M instr      207.7M instr  

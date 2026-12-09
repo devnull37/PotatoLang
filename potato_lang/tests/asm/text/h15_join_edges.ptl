@@ -1,0 +1,12 @@
+# join: every item is shown the way say shows it; the separator goes between the items
+say join([])
+say join([], "x")
+say join(["a"], "|||")
+say join([1, "two", nothing, true, [3, "four"]], ", ")
+say join(["é", "🥔", "日"], "→")
+say mash(["a", "b"])
+say join([[1], [[2]]], "")
+say join(["a", "b"], "\"")
+say join(["x"], "")
+say mash([1, 2, 3])
+say join([false, true], "\t")

@@ -1,0 +1,7 @@
+# A tie keeps the value that came first: 2.0 and 2 are equal.
+say min(2.0, 2)
+say max(2, 2.0)
+say min(2, 2.0)
+say max(2.0, 2)
+say min([1.5, 1, 0.5])
+say max([1.5, 2, 0.5])

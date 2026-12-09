@@ -1,0 +1,4 @@
+fn box(w: int, h: int) -> int
+    return w * h
+end
+print(box(2, h=3))

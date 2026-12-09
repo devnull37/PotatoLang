@@ -1,0 +1,13 @@
+var pairs = []
+for i in range(5)
+    for j in range(5)
+        if j > i
+            break
+        end
+        if (i + j) % 2 == 1
+            continue
+        end
+        pairs.append((i, j))
+    end
+end
+print(pairs)

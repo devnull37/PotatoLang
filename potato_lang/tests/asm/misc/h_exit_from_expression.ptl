@@ -1,0 +1,8 @@
+# exit inside a function that is called in the middle of a say.
+fn fetch()
+    say "fetching"
+    exit(4)
+    ret 1
+end
+say "answer:", fetch() + 1
+say "never"

@@ -1,0 +1,44 @@
+var inv = {}
+let n = int(input())
+var i = 0
+while i < n:
+    let parts = input().split()
+    let cmd = parts[0]
+    if cmd == "add":
+        let name = parts[1]
+        let q = int(parts[2])
+        if name in inv:
+            inv[name] = inv[name] + q
+        else:
+            inv[name] = q
+        end
+    end
+    if cmd == "remove":
+        let name = parts[1]
+        let q = int(parts[2])
+        if name in inv and inv[name] >= q:
+            inv[name] = inv[name] - q
+            if inv[name] == 0:
+                inv.pop(name)
+            end
+        else:
+            print("ERROR not enough " + name)
+        end
+    end
+    if cmd == "query":
+        let name = parts[1]
+        if name in inv:
+            print(name + " " + str(inv[name]))
+        else:
+            print(name + " 0")
+        end
+    end
+    if cmd == "count":
+        print(len(inv))
+    end
+    i = i + 1
+end
+print("---")
+for name in sorted(inv):
+    print(name + " " + str(inv[name]))
+end

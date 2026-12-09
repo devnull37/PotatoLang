@@ -1,0 +1,4 @@
+# Hardening: "in" for text. The search is by characters, so a whole emoji is found, but not half of one.
+say "🥔" in "a🥔b", "b" in "a🥔b", "é" in "café", "e" in "é", "🥔🥔" in "🥔🥕🥔"
+say "" in "", "" in "🥔", "🥔" not in "", "a" in "A", "日本" in "日本語", "本語" in "日本語"
+say "🥔🥔" in "🥔🥔🥔", "🥔🥔🥔🥔" in "🥔🥔🥔", "x" not in "🥔"

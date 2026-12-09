@@ -1,0 +1,69 @@
+# Kitchen sink: a bit of everything, used to check that every backend agrees.
+say "Hello, World"
+var sack = ["russet", "yukon gold"]
+sack += "fingerling"
+for spud in sack
+    say "- " + spud
+end
+fn weigh(name)
+    ret len(name) * 10
+end
+var total = 0
+repeat 2
+    total += weigh(pick(sack))
+end
+if total > 200
+    say upper("that's a heavy sack!")
+elif total > 100
+    say "Total: {total} g"
+else
+    say lower("LIGHT SACK")
+end
+for i in range(3, 0, -1)
+    write i + " "
+end
+say ""
+say "7 / 2 =", 7 / 2, "and 7.0 / 2 =", 7.0 / 2
+say "2 ^ 10 =", 2 ^ 10, " -2^2 =", -2 ^ 2
+say len(sack) - 1
+say upper("spud"), reverse("tater"), "ha" * 3
+say sort([5, 3, 9, 1]), range(1, 6), sum(range(1, 101))
+fn fib(n)
+    if n < 2
+        ret n
+    end
+    ret fib(n - 1) + fib(n - 2)
+end
+say "fib(20) =", fib(20)
+let grid = [[1, 2], [3, 4]]
+grid[1][0] = 99
+say grid, grid[-1][-1], type_of(grid), type_of(2.5), type_of(true)
+while true
+    say "legacy loop body once"
+    if true
+        break
+    end
+end
+say "after legacy loop"
+while true
+    break
+end
+var n = 0
+while n < 10
+    n += 1
+    if n % 2 == 0
+        continue
+    end
+    if n > 7
+        break
+    end
+    write n
+end
+say ""
+say "ell" in "hello", 3 not in [1, 2], "a" != "b"
+say mash(chars("potato")), peel("  ...hi!!  "), split("a,b,c", ","), join([1, 2, 3], "-")
+say slice("potato", 1, 4), index_of("potato", "ta"), replace("mash mash", "mash", "fry")
+say min(3, 1, 2), max([4, 8, 2]), round(2.5), round(-2.5), floor(-1.5), ceil(1.2), abs(-4), sqrt(16)
+say number("42") + 1, number("2.5"), int("7.9"), float(3), text(12) + "!"
+say 0.1 + 0.2, 1.0, 10.0 ^ 300, 2.0 ^ 60
+draw potato

@@ -1,0 +1,7 @@
+let nested = [[1, 2], [], [3], [4, 5, 6]]
+print([x for sub in nested for x in sub])
+var flat = []
+for sub in nested
+    flat.extend(sub)
+end
+print(flat, len(flat))

@@ -1,0 +1,27 @@
+fn days_from_civil(y, m, d)
+    var yy = y
+    if m <= 2
+        yy = y - 1
+    end
+    let era = yy // 400
+    let yoe = yy - era * 400
+    let mp = (m + 9) % 12
+    let doy = (153 * mp + 2) // 5 + d - 1
+    let doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    return era * 146097 + doe - 719468
+end
+
+let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+let n = int(input())
+var i = 0
+while i < n
+    let line = input()
+    let parts = line.split()
+    let a = parts[0].split("-")
+    let b = parts[1].split("-")
+    let da = days_from_civil(int(a[0]), int(a[1]), int(a[2]))
+    let db = days_from_civil(int(b[0]), int(b[1]), int(b[2]))
+    let wd = names[(db + 3) % 7]
+    print(f"{db - da} {wd}")
+    i = i + 1
+end

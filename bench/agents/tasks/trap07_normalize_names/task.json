@@ -1,0 +1,15 @@
+{
+  "id": "trap07_normalize_names",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "unused pure result",
+    "python_reflex": "bare `sorted(names)`, `name.strip()`, `name.lower()` or `names.reverse` without assigning the result (a bug in Python too, but silent there)",
+    "yukon": "static",
+    "codes": [
+      "E124"
+    ],
+    "note": "fix: `names = sorted(names)` / `names.sort()` / `name = name.strip()`"
+  }
+}

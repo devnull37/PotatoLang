@@ -1,0 +1,12 @@
+# pop() takes the LAST item off the list and gives it back.
+let xs = [1, "two", 3]
+let a = pop(xs)
+say a
+let b = pop(xs)
+say b
+say xs
+let c = pop(xs)
+say c
+let nest = [[1, 2]]
+say pop(nest)
+say nest

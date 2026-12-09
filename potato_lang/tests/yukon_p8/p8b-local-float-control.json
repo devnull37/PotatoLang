@@ -1,0 +1,74 @@
+{
+  "nbody": {
+    "context": {
+      "samples_ms": [
+        1804.762095,
+        1592.386424,
+        1671.876047
+      ],
+      "median_ms": 1671.876047,
+      "stdout": "69103172.406280994\n",
+      "vectorized_loops": []
+    },
+    "local": {
+      "samples_ms": [
+        1534.638917,
+        1525.763594,
+        1688.718557
+      ],
+      "median_ms": 1534.638917,
+      "stdout": "69103172.406280994\n",
+      "vectorized_loops": []
+    }
+  },
+  "spectral-norm": {
+    "context": {
+      "samples_ms": [
+        1785.200338,
+        1987.614042,
+        2003.125526
+      ],
+      "median_ms": 1987.614042,
+      "stdout": "1.274224152\n",
+      "vectorized_loops": [
+        "/root/.cache/ptl-targets/p8b-scratch/spectral-norm-flag-context.c:204:122: optimized: loop vectorized using 32 byte vectors",
+        "/root/.cache/ptl-targets/p8b-scratch/spectral-norm-flag-context.c:204:122: optimized: loop vectorized using 32 byte vectors"
+      ]
+    },
+    "local": {
+      "samples_ms": [
+        1827.787886,
+        1870.233787,
+        1900.413524
+      ],
+      "median_ms": 1870.233787,
+      "stdout": "1.274224152\n",
+      "vectorized_loops": [
+        "/root/.cache/ptl-targets/p8b-scratch/spectral-norm-flag-local.c:204:122: optimized: loop vectorized using 32 byte vectors",
+        "/root/.cache/ptl-targets/p8b-scratch/spectral-norm-flag-local.c:204:122: optimized: loop vectorized using 32 byte vectors"
+      ]
+    }
+  },
+  "mandelbrot": {
+    "context": {
+      "samples_ms": [
+        681.199057,
+        623.828734,
+        644.101619
+      ],
+      "median_ms": 644.101619,
+      "stdout": "1589711\n",
+      "vectorized_loops": []
+    },
+    "local": {
+      "samples_ms": [
+        626.117369,
+        629.916594,
+        664.261186
+      ],
+      "median_ms": 629.916594,
+      "stdout": "1589711\n",
+      "vectorized_loops": []
+    }
+  }
+}

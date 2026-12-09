@@ -1,0 +1,2 @@
+# Minus zero to an odd negative power is minus infinity: too big as well.
+say (0.0 * -1.0) ^ -3.0

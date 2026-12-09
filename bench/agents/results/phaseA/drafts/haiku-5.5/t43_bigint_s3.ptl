@@ -1,0 +1,17 @@
+fn compute(line)
+    let parts = line.split()
+    let a = int(parts[0])
+    let b = int(parts[2])
+    if parts[1] == "+"
+        return a + b
+    end
+    return a - b
+end
+
+let n = int(input())
+var i = 0
+while i < n
+    let line = input()
+    print(compute(line))
+    i = i + 1
+end

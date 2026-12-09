@@ -1,0 +1,4 @@
+# ask with a prompt that is not text, and ask_num with no prompt.
+let a = ask(42)
+let b = ask_num()
+say a, b, type_of(b)

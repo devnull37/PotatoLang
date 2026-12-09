@@ -1,0 +1,24 @@
+# PotatoLang (ptl) Yukon
+
+> Python 3 expressions and library names; close blocks with `end`, declare names with `let`/`var`.
+
+For developers who choose ptl for their coding agents. MCP is opt-in; tools never switch languages
+on their own. Values copy, `let` and parameters are immutable, conditions require bool, int is i64.
+Check after every edit, apply verified machine fixes, then test and run.
+
+## Docs
+- [Core spec](docs/spec.md): language rules and executable examples (≤2,500 tokens).
+- [Builtins](docs/builtins.md): signatures and methods.
+- [ML](docs/ml.md): tensors, shapes, broadcasting and functional gradients.
+- [Errors](docs/errors.md): stable codes; `potato explain CODE` gives repairs.
+- [Tools](docs/tools.md): JSON diagnostics, guarded edits, CLI and opt-in MCP.
+- [Examples](docs/index.md): ten self-contained programs.
+- [Full model bundle](docs/llms-full.txt): core, ML, codes, interface and examples.
+
+## Offline
+`potato spec`; `potato docs --md PAGE`; `potato docs --llms-full`.
+`potato spec --gbnf` / `--lark` exports syntax; `potato check` validates semantics.
+
+## Loop
+`potato check main.ptl --json` → `potato fix main.ptl` → `potato test main.ptl --json`.
+Prefer `ptl_edit` for guarded edits. Return changed values to callers.

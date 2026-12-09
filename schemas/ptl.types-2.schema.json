@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.types-2.schema.json",
+  "title": "ptl.types/2: inferred binding types",
+  "type": "object",
+  "required": ["schema", "items"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "ptl.types/2"},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["sym", "name", "at", "type"],
+        "additionalProperties": false,
+        "properties": {
+          "sym": {"type": ["string", "null"]},
+          "name": {"type": "string"},
+          "at": {"type": "string"},
+          "type": {"type": "string"}
+        }
+      }
+    }
+  }
+}

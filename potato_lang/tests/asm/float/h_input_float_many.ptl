@@ -1,0 +1,7 @@
+# Several float lines in a row (with signs, a point, a trailing space) and a sum of them.
+let a = float(ask("Enter input: \n"))
+let b = float(ask("Enter input: \n"))
+let c = float(ask("Enter input: \n"))
+say a + b + c
+let d = float(ask("Enter input: \n"))
+say d

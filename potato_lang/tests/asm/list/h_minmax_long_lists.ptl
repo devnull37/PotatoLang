@@ -1,0 +1,6 @@
+# min and max over long lists, shuffled or counted down.
+say min(range(-1000, 1001))
+say max(shuffle(range(1, 501)))
+say min(shuffle(range(1, 501)))
+say max(range(1000, -1001, -1))
+say min(range(1000, -1001, -1))

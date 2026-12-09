@@ -1,0 +1,5 @@
+type Box(n: int)
+var a = Box(1)
+var b = a
+b.n = 2
+print(a, b)

@@ -1,0 +1,9 @@
+# Pop six items of six kinds, then the list is empty.
+let s = [1, "two", 3.5, true, [5], nothing]
+say pop(s)
+say pop(s)
+say pop(s)
+say pop(s)
+say pop(s)
+say pop(s)
+say s

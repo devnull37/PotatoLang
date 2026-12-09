@@ -1,0 +1,49 @@
+fn lower_bound(a, x)
+    var lo = 0
+    var hi = len(a)
+    while lo < hi:
+        let mid = (lo + hi) // 2
+        if a[mid] < x:
+            lo = mid + 1
+        else:
+            hi = mid
+        end
+    end
+    return lo
+end
+
+fn upper_bound(a, x)
+    var lo = 0
+    var hi = len(a)
+    while lo < hi:
+        let mid = (lo + hi) // 2
+        if a[mid] <= x:
+            lo = mid + 1
+        else:
+            hi = mid
+        end
+    end
+    return lo
+end
+
+let n = int(input())
+let a = [int(t) for t in input().split()]
+let q = int(input())
+var qs = []
+while len(qs) < q:
+    let parts = input().split()
+    var j = 0
+    while j < len(parts):
+        qs.append(int(parts[j]))
+        j = j + 1
+    end
+end
+
+var i = 0
+while i < q:
+    let x = qs[i]
+    let lo = lower_bound(a, x)
+    let hi = upper_bound(a, x)
+    print(f"{lo} {hi} {hi - lo}")
+    i = i + 1
+end

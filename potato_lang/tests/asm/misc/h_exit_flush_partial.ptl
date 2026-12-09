@@ -1,0 +1,3 @@
+# Text with no newline is flushed by exit, and the code is 3.
+write "no newline yet"
+exit(3)

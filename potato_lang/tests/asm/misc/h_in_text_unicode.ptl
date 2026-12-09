@@ -1,0 +1,5 @@
+# Text answers with non-ASCII spaces at the ends (they are trimmed) and a middle that stays.
+for i in 1..4
+    let t = ask("Enter input: \n")
+    say "[{t}]", len(t)
+end

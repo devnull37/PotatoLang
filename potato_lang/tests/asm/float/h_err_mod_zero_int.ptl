@@ -1,0 +1,2 @@
+# A float left side and a whole zero on the right.
+say 2.5 % 0

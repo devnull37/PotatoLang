@@ -1,0 +1,4 @@
+# needs rt_float (sb_float): floats shown by yell and whisper
+say upper("{2.5} wörld {42}")
+say lower("{3.0} ΟΔΟΣ")
+say "done"

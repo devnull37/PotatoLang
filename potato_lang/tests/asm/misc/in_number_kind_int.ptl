@@ -1,0 +1,2 @@
+let n = ask_num("How many? ")
+say n + 0, type_of(n)

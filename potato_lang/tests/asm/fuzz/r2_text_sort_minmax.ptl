@@ -1,0 +1,5 @@
+let words = ["é", "e", "ẞ", "ß", "🥔", "Z", "a", "日", "ǅ", ""]
+say sort(words)
+say max(words), min(words), max("ΑΣ", "ΑΣΣ"), min("é", "e")
+say sort(["b", "a"] + ["é"]), reverse(sort(words))[0]
+say min("a", 5)

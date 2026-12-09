@@ -1,0 +1,6 @@
+# Text sorts by code point, like Rust strings: capitals before small letters,
+# a prefix before the longer word, and accented letters after plain ones.
+say sort(["pear", "apple", "Zebra", "apple2", "", "é", "ü", "a", "ab"])
+say sort(["b", "a"])
+say sort(["same", "same"])
+say sort(["日本", "中", "a"])

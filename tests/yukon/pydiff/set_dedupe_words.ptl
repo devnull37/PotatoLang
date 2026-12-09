@@ -1,0 +1,4 @@
+let text = "to be or not to be that is the question"
+let uniq = set(text.split())
+print(len(uniq), sorted(uniq))
+print(sorted(w for w in uniq if len(w) == 2))

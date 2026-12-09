@@ -1,0 +1,2 @@
+let x = randn(2, 3)
+print(log(softmax(x, axis=1)).shape)

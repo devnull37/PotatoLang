@@ -1,0 +1,10 @@
+var visited = set()
+var pos = (0, 0)
+for step in "RRUULDDR"
+    visited.add(pos)
+    let dx = 1 if step == "R" else (-1 if step == "L" else 0)
+    let dy = 1 if step == "U" else (-1 if step == "D" else 0)
+    pos = (pos[0] + dx, pos[1] + dy)
+end
+visited.add(pos)
+print(len(visited), pos, sorted(visited)[:3])

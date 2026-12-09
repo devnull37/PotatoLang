@@ -1,0 +1,14 @@
+# Writing one position with [ ] = (lists only).
+let xs = [1, 2, 3]
+xs[1] = 5
+xs[-1] = 9
+say xs
+let grid = [[0, 0], [0, 0]]
+grid[1][0] = 7
+say grid
+xs[0] = "x"
+say xs
+xs[0] = [1]
+say xs
+grid[0] = nothing
+say grid

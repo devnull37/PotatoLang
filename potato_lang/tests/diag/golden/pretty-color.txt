@@ -1,0 +1,97 @@
+[1m🥔 Spud found a problem: [1;31mE107[1m in src/main.ptl, line 4, in fn tally
+[0m  [2m|[0m
+[2m4 |[0m         total += x
+  [2m|[0m         [1;31m^^^^^[0m `total` is a let, it cannot change
+  [36m= expected:[0m a var binding
+  [36m= found:[0m let total
+  [36m= hint:[0m make it a var
+  [36m= fix (machine):[0m change `let total` to `var total`
+    [2m2 |[0m     var total = 0
+  [36m= more:[0m potato explain E107
+
+[1m🥔 Spud found a problem: [1;31mE109[1m in src/main.ptl, line 1
+[0m  [2m|[0m
+[2m1 |[0m count = 0
+  [2m|[0m [1;31m^^^^^[0m `count` is assigned but never made
+  [36m= hint:[0m make it with `var` (it changes later)
+  [36m= fix (machine):[0m add `var `
+    [2m1 |[0m var count = 0
+  [36m= more:[0m potato explain E109
+
+[1m🥔 Spud found a problem: [1;31mE103[1m in src/main.ptl, line 1, in fn area
+[0m  [2m|[0m
+[2m1 |[0m fn area(w, h)
+  [2m|[0m [1;31m^^^^^^^^^^^^^[0m `fn area` has no `end`
+  [36m= hint:[0m the body stops where the indentation drops
+  [36m= fix (machine):[0m insert `end` where the indentation drops
+    [2m3 |[0m end
+  [36m= more:[0m potato explain E103
+
+[1m🥔 Spud found a problem: [1;31mE123[1m in src/main.ptl, line 2
+[0m  [2m|[0m
+[2m2 |[0m print(totl)
+  [2m|[0m       [1;31m^^^^[0m unknown name `totl`
+  [36m= hint:[0m did you mean `total`?
+  [36m= fix (machine):[0m use `total`
+    [2m2 |[0m print(total)
+  [36m= more:[0m potato explain E123
+
+[1m🥔 Spud found a problem: [1;31mE122[1m in src/main.ptl, line 3
+[0m  [2m|[0m
+[2m3 |[0m   print(x)
+  [2m|[0m [1;31m^^[0m block body must be indented 4 spaces, found 2
+  [36m= expected:[0m 4 spaces
+  [36m= found:[0m 2 spaces
+  [36m= fix (machine):[0m indent the body by 4 spaces
+    [2m3 |[0m     print(x)
+  [36m= more:[0m potato explain E122
+
+[1m🥔 Spud found a type problem: [1;31mT301[1m in src/main.ptl, line 3, in fn next
+[0m  [2m|[0m
+[2m3 |[0m     return n + 1
+  [2m|[0m            [1;31m^[0m `n` may be None here
+  [36m= expected:[0m int
+  [36m= found:[0m int | None
+  [36m= hint:[0m check `n is None` first
+  [36m= fix (machine):[0m fail when `n` is None
+    [2m3 |[0m     if n is None
+    [2m4 |[0m         fail("bad int")
+    [2m5 |[0m     end
+  [36m= more:[0m potato explain T301
+
+[1m🥔 Spud tripped while running: [1;31mR205[1m in src/main.ptl, line 2, in fn third
+[0m  [2m|[0m
+[2m2 |[0m     return xs[5]
+  [2m|[0m               [1;31m^[0m index 5 is out of range for a list of length 3
+  [36m= expected:[0m an index from -3 to 2
+  [36m= found:[0m 5
+  [36m= called from:[0m fn third at src/main.ptl:2:12-17
+  [36m= called from:[0m <main> at src/main.ptl:4:7-23
+  [36m= more:[0m potato explain R205
+
+[1m🥔 Spud tripped while running: [1;31mR209[1m in src/main.ptl, line 2, in test "sums"
+[0m  [2m|[0m
+[2m2 |[0m     assert sum([1, 2]) == 4
+  [2m|[0m            [1;31m^^^^^^^^^^^^^^^^[0m assert failed: sum([1, 2]) == 4
+  [36m= left:[0m 3
+  [36m= right:[0m 4
+  [36m= more:[0m potato explain R209
+
+[1m🥔 Spud found a shape problem: [1;31mX402[1m in src/main.ptl, line 2, in fn center
+[0m  [2m|[0m
+[2m2 |[0m     return x - m
+  [2m|[0m            [1;31m^^^^^[0m cannot broadcast (N) with (N, 1)
+  [36m= shapes:[0m (N) vs (N, 1)
+  [36m= hint:[0m make the ranks equal; NumPy would give (N, N) here
+  [36m= fix (maybe):[0m use `m[:, 0]`
+    [2m2 |[0m     return x - m[:, 0]
+  [36m= more:[0m potato explain X402
+
+[1m🥔 Spud has a suggestion: [1;33mW511[1m in src/main.ptl, line 1, in fn double
+[0m  [2m|[0m
+[2m1 |[0m def double(x):
+  [2m|[0m [1;33m^^^[0m `def` is written `fn`
+  [36m= fix (machine):[0m write `fn double(x)`
+    [2m1 |[0m fn double(x)
+  [36m= more:[0m potato explain W511
+

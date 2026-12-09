@@ -1,0 +1,13 @@
+let docs = {1: "the cat sat", 2: "the dog sat", 3: "a cat ran"}
+var index = {}
+for doc_id, body in docs.items()
+    for w in body.split()
+        if w not in index
+            index[w] = []
+        end
+        index[w].append(doc_id)
+    end
+end
+for w in sorted(index)
+    print(w, index[w])
+end

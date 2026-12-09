@@ -1,0 +1,26 @@
+let W = int(input())
+let N = int(input())
+var current = ""
+var i = 0
+
+while i < N:
+    let words = input().split()
+    var j = 0
+    while j < len(words):
+        let word = words[j]
+        if current == "":
+            current = word
+        elif len(current) + 1 + len(word) <= W:
+            current = current + " " + word
+        else:
+            print(current)
+            current = word
+        end
+        j = j + 1
+    end
+    i = i + 1
+end
+
+if current != "":
+    print(current)
+end

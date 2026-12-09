@@ -1,0 +1,2 @@
+# Ten million is the most a range may span. One more is too big.
+say range(0, 10000002)

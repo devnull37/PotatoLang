@@ -1,0 +1,31 @@
+{
+  "id": "mut05_softmax_cross_entropy",
+  "category": "ml",
+  "compare": "float",
+  "tags": [
+    "mutation"
+  ],
+  "tol": 0.001,
+  "mutation": {
+    "kind": "softmax before cross-entropy",
+    "bug": "`cross_entropy(softmax(z), y)` where cross_entropy expects logits; the fix is `cross_entropy(z, y)`",
+    "yukon": "static",
+    "codes": [
+      "W550"
+    ],
+    "numpy": [
+      "silent",
+      "silent",
+      "silent",
+      "pass",
+      "silent"
+    ],
+    "files": {
+      "mutant": "mutant.ptl",
+      "fixed": "fixed.ptl",
+      "mutant_py": "mutant_np.py",
+      "fixed_py": "fixed_np.py"
+    },
+    "note": "a warning with a machine fix counts as caught statically"
+  }
+}

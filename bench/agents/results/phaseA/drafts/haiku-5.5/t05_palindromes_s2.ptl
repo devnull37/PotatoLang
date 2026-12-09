@@ -1,0 +1,5 @@
+let n = int(input())
+let lines = [input() for _ in range(n)]
+let clean = ["".join([c.lower() if "A" <= c <= "Z" else c for c in s if ("A" <= c <= "Z") or ("a" <= c <= "z") or ("0" <= c <= "9")]) for s in lines]
+let results = ["YES" if t == t[::-1] else "NO" for t in clean]
+print("\n".join(results))

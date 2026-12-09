@@ -1,0 +1,40 @@
+# Guess the potato: find Spud's secret number from 1 to 100 with hot and cold hints
+say "Spud has buried a potato in row 1 to 100 of the field. {spud()}"
+say "Can you guess which row? You have 7 tries."
+let secret = random(1, 100)
+var tries = 0
+var found = false
+
+while tries < 7 and not found
+    let guess = ask_num("Your guess: ")
+    tries += 1
+    let gap = abs(guess - secret)
+    if guess == secret
+        found = true
+    elif guess < 1 or guess > 100
+        say "That row is not even on the farm!"
+    else
+        var way = "higher"
+        if guess > secret
+            way = "lower"
+        end
+        if gap <= 3
+            say "Steaming hot! Spud can smell the butter. Go {way}."
+        elif gap <= 10
+            say "Warm, like a baked potato. Go {way}."
+        else
+            say "Cold as a frozen chip. Go {way}."
+        end
+    end
+end
+
+if found
+    if tries == 1
+        say upper("first try?! are you a potato whisperer?")
+    else
+        say "You found it in row {secret} after {tries} tries! {spud()}"
+    end
+    say "Your prize is a fresh {potato()} potato."
+else
+    say "Out of tries! The potato was in row {secret}."
+end

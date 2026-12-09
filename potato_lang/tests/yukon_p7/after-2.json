@@ -1,0 +1,934 @@
+{
+  "schema": "ptl.p7-measure/1",
+  "label": "after-2",
+  "binary_sha256": "1f633aa63d0c3cb7b56b4f82b10883dc0b236eb00f70b882c0f96d76609105b2",
+  "load": [
+    6.8564453125,
+    7.36474609375,
+    7.07568359375
+  ],
+  "cpu": 7,
+  "runs": 7,
+  "benchmarks": {
+    "startup": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 11.249522,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 7.120813,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 6.318994,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 4.789156,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 5.493076,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 6.002536,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 6.918686,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          }
+        ],
+        "best_ms": 4.789156,
+        "median_ms": 6.318994,
+        "jit_best_ms": 0.0
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 7.543986,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 6.063612,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 5.30149,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 5.352588,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 4.854821,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 5.715344,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 6.631113,
+            "jit_ms": 0.0,
+            "cache_load_ms": 0.0,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 0, osr_transfers: 0, fallback: [], compile_time: 0ns, cache_hits: 0, cache_load_time: 0ns, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          }
+        ],
+        "best_ms": 4.854821,
+        "median_ms": 5.715344,
+        "jit_best_ms": 0.0
+      },
+      "stdout_sha256": "8663bab6d124806b9727f89bb4ab9db4cbcc3862f6bbf22024dfa7212aa4ab7d"
+    },
+    "fib": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 41.596473,
+            "jit_ms": 3.522143,
+            "cache_load_ms": 0.133747,
+            "background_ms": 1.977306,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 3.522143ms, cache_hits: 0, cache_load_time: 133.747\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.977306ms }"
+          },
+          {
+            "wall_ms": 40.153793,
+            "jit_ms": 3.43714,
+            "cache_load_ms": 0.117616,
+            "background_ms": 2.094412,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 3.43714ms, cache_hits: 0, cache_load_time: 117.616\u00b5s, background_submitted: 1, background_pending: 0, background_time: 2.094412ms }"
+          },
+          {
+            "wall_ms": 41.86573,
+            "jit_ms": 3.491343,
+            "cache_load_ms": 0.137965,
+            "background_ms": 1.955103,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 3.491343ms, cache_hits: 0, cache_load_time: 137.965\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.955103ms }"
+          },
+          {
+            "wall_ms": 45.415778,
+            "jit_ms": 3.622837,
+            "cache_load_ms": 0.133025,
+            "background_ms": 2.18727,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 3.622837ms, cache_hits: 0, cache_load_time: 133.025\u00b5s, background_submitted: 1, background_pending: 0, background_time: 2.18727ms }"
+          },
+          {
+            "wall_ms": 49.309624,
+            "jit_ms": 4.094181,
+            "cache_load_ms": 0.169316,
+            "background_ms": 2.336455,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 4.094181ms, cache_hits: 0, cache_load_time: 169.316\u00b5s, background_submitted: 1, background_pending: 0, background_time: 2.336455ms }"
+          },
+          {
+            "wall_ms": 47.884118,
+            "jit_ms": 4.155339,
+            "cache_load_ms": 0.165717,
+            "background_ms": 2.223671,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 4.155339ms, cache_hits: 0, cache_load_time: 165.717\u00b5s, background_submitted: 1, background_pending: 0, background_time: 2.223671ms }"
+          },
+          {
+            "wall_ms": 46.260198,
+            "jit_ms": 3.816267,
+            "cache_load_ms": 0.14044,
+            "background_ms": 2.184864,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 3.816267ms, cache_hits: 0, cache_load_time: 140.44\u00b5s, background_submitted: 1, background_pending: 0, background_time: 2.184864ms }"
+          }
+        ],
+        "best_ms": 40.153793,
+        "median_ms": 45.415778,
+        "jit_best_ms": 3.43714
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 38.609647,
+            "jit_ms": 0.181809,
+            "cache_load_ms": 0.181809,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 181.809\u00b5s, cache_hits: 1, cache_load_time: 181.809\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 30.440381,
+            "jit_ms": 0.20847000000000002,
+            "cache_load_ms": 0.20847000000000002,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 208.47\u00b5s, cache_hits: 1, cache_load_time: 208.47\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 33.673911,
+            "jit_ms": 0.20343100000000003,
+            "cache_load_ms": 0.20343100000000003,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 203.431\u00b5s, cache_hits: 1, cache_load_time: 203.431\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 41.66743,
+            "jit_ms": 2.591086,
+            "cache_load_ms": 2.591086,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.591086ms, cache_hits: 1, cache_load_time: 2.591086ms, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 42.362704,
+            "jit_ms": 0.178753,
+            "cache_load_ms": 0.178753,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 178.753\u00b5s, cache_hits: 1, cache_load_time: 178.753\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 39.682588,
+            "jit_ms": 0.21823900000000002,
+            "cache_load_ms": 0.21823900000000002,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 218.239\u00b5s, cache_hits: 1, cache_load_time: 218.239\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 43.699221,
+            "jit_ms": 0.263326,
+            "cache_load_ms": 0.263326,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 263.326\u00b5s, cache_hits: 1, cache_load_time: 263.326\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          }
+        ],
+        "best_ms": 30.440381,
+        "median_ms": 39.682588,
+        "jit_best_ms": 0.178753
+      },
+      "stdout_sha256": "c57b376ca4883de409932a8847c48e75c39e0c17ffe579e7b01cae10348fc264"
+    },
+    "loop3m": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 38.786568,
+            "jit_ms": 3.372135,
+            "cache_load_ms": 0.203451,
+            "background_ms": 1.232867,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.372135ms, cache_hits: 0, cache_load_time: 203.451\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.232867ms }"
+          },
+          {
+            "wall_ms": 36.650576,
+            "jit_ms": 3.721116,
+            "cache_load_ms": 0.171599,
+            "background_ms": 1.639359,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.721116ms, cache_hits: 0, cache_load_time: 171.599\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.639359ms }"
+          },
+          {
+            "wall_ms": 35.88161,
+            "jit_ms": 3.586066,
+            "cache_load_ms": 0.15088,
+            "background_ms": 1.423153,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.586066ms, cache_hits: 0, cache_load_time: 150.88\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.423153ms }"
+          },
+          {
+            "wall_ms": 48.576896,
+            "jit_ms": 3.566237,
+            "cache_load_ms": 0.15396600000000002,
+            "background_ms": 1.685175,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.566237ms, cache_hits: 0, cache_load_time: 153.966\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.685175ms }"
+          },
+          {
+            "wall_ms": 36.119566,
+            "jit_ms": 3.432351,
+            "cache_load_ms": 0.173904,
+            "background_ms": 1.341616,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.432351ms, cache_hits: 0, cache_load_time: 173.904\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.341616ms }"
+          },
+          {
+            "wall_ms": 38.021037,
+            "jit_ms": 3.393596,
+            "cache_load_ms": 0.153304,
+            "background_ms": 1.548252,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.393596ms, cache_hits: 0, cache_load_time: 153.304\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.548252ms }"
+          },
+          {
+            "wall_ms": 35.561985,
+            "jit_ms": 3.496052,
+            "cache_load_ms": 0.168754,
+            "background_ms": 1.369669,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.496052ms, cache_hits: 0, cache_load_time: 168.754\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.369669ms }"
+          }
+        ],
+        "best_ms": 35.561985,
+        "median_ms": 36.650576,
+        "jit_best_ms": 3.372135
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 32.517199,
+            "jit_ms": 0.238467,
+            "cache_load_ms": 0.238467,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 238.467\u00b5s, cache_hits: 1, cache_load_time: 238.467\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 32.488454,
+            "jit_ms": 0.249379,
+            "cache_load_ms": 0.249379,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 249.379\u00b5s, cache_hits: 1, cache_load_time: 249.379\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 32.018712,
+            "jit_ms": 0.17696,
+            "cache_load_ms": 0.17696,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 176.96\u00b5s, cache_hits: 1, cache_load_time: 176.96\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 60.60359,
+            "jit_ms": 0.23670500000000003,
+            "cache_load_ms": 0.23670500000000003,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 236.705\u00b5s, cache_hits: 1, cache_load_time: 236.705\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 30.081332,
+            "jit_ms": 0.241234,
+            "cache_load_ms": 0.241234,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 241.234\u00b5s, cache_hits: 1, cache_load_time: 241.234\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 29.279853,
+            "jit_ms": 0.247355,
+            "cache_load_ms": 0.247355,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 247.355\u00b5s, cache_hits: 1, cache_load_time: 247.355\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 32.353143,
+            "jit_ms": 0.230022,
+            "cache_load_ms": 0.230022,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 230.022\u00b5s, cache_hits: 1, cache_load_time: 230.022\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          }
+        ],
+        "best_ms": 29.279853,
+        "median_ms": 32.353143,
+        "jit_best_ms": 0.17696
+      },
+      "stdout_sha256": "2f7b41c34cd42b7beb8865fca85ef9d67d5993725d8a8e94579a45e40eaa911d"
+    },
+    "points": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 76.618553,
+            "jit_ms": 7.109632,
+            "cache_load_ms": 0.136854,
+            "background_ms": 5.458321,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 7.109632ms, cache_hits: 0, cache_load_time: 136.854\u00b5s, background_submitted: 1, background_pending: 0, background_time: 5.458321ms }"
+          },
+          {
+            "wall_ms": 28.553778,
+            "jit_ms": 2.609099,
+            "cache_load_ms": 0.106625,
+            "background_ms": 1.036229,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.609099ms, cache_hits: 0, cache_load_time: 106.625\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.036229ms }"
+          },
+          {
+            "wall_ms": 28.066272,
+            "jit_ms": 2.54638,
+            "cache_load_ms": 0.109541,
+            "background_ms": 1.033515,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.54638ms, cache_hits: 0, cache_load_time: 109.541\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.033515ms }"
+          },
+          {
+            "wall_ms": 27.301956,
+            "jit_ms": 2.757886,
+            "cache_load_ms": 0.142523,
+            "background_ms": 1.170738,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.757886ms, cache_hits: 0, cache_load_time: 142.523\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.170738ms }"
+          },
+          {
+            "wall_ms": 27.106108,
+            "jit_ms": 2.499519,
+            "cache_load_ms": 0.105753,
+            "background_ms": 1.036079,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.499519ms, cache_hits: 0, cache_load_time: 105.753\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.036079ms }"
+          },
+          {
+            "wall_ms": 35.140596,
+            "jit_ms": 3.448463,
+            "cache_load_ms": 0.18008600000000002,
+            "background_ms": 1.295839,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.448463ms, cache_hits: 0, cache_load_time: 180.086\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.295839ms }"
+          },
+          {
+            "wall_ms": 37.78275,
+            "jit_ms": 3.361325,
+            "cache_load_ms": 0.149728,
+            "background_ms": 1.360723,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.361325ms, cache_hits: 0, cache_load_time: 149.728\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.360723ms }"
+          }
+        ],
+        "best_ms": 27.106108,
+        "median_ms": 28.553778,
+        "jit_best_ms": 2.499519
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 22.315099,
+            "jit_ms": 0.20397200000000001,
+            "cache_load_ms": 0.20397200000000001,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 203.972\u00b5s, cache_hits: 1, cache_load_time: 203.972\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 22.161854,
+            "jit_ms": 0.17201,
+            "cache_load_ms": 0.17201,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 172.01\u00b5s, cache_hits: 1, cache_load_time: 172.01\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 21.269271,
+            "jit_ms": 0.201937,
+            "cache_load_ms": 0.201937,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 201.937\u00b5s, cache_hits: 1, cache_load_time: 201.937\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 21.041283,
+            "jit_ms": 0.17247,
+            "cache_load_ms": 0.17247,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 172.47\u00b5s, cache_hits: 1, cache_load_time: 172.47\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 30.844828,
+            "jit_ms": 0.223028,
+            "cache_load_ms": 0.223028,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 223.028\u00b5s, cache_hits: 1, cache_load_time: 223.028\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 32.525725,
+            "jit_ms": 0.231353,
+            "cache_load_ms": 0.231353,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 231.353\u00b5s, cache_hits: 1, cache_load_time: 231.353\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 31.085059,
+            "jit_ms": 0.246563,
+            "cache_load_ms": 0.246563,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 246.563\u00b5s, cache_hits: 1, cache_load_time: 246.563\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          }
+        ],
+        "best_ms": 21.041283,
+        "median_ms": 22.315099,
+        "jit_best_ms": 0.17201
+      },
+      "stdout_sha256": "dc5753bf70687e5b6871810ad3a50d3332245680c2ebf1520ffd7ed9249ba801"
+    },
+    "sum_floats": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 43.081755,
+            "jit_ms": 3.569784,
+            "cache_load_ms": 0.14899500000000002,
+            "background_ms": 1.432541,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.569784ms, cache_hits: 0, cache_load_time: 148.995\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.432541ms }"
+          },
+          {
+            "wall_ms": 36.94445,
+            "jit_ms": 3.313112,
+            "cache_load_ms": 0.16304300000000002,
+            "background_ms": 1.26033,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.313112ms, cache_hits: 0, cache_load_time: 163.043\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.26033ms }"
+          },
+          {
+            "wall_ms": 37.151648,
+            "jit_ms": 3.08781,
+            "cache_load_ms": 0.149718,
+            "background_ms": 1.352798,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.08781ms, cache_hits: 0, cache_load_time: 149.718\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.352798ms }"
+          },
+          {
+            "wall_ms": 37.921146,
+            "jit_ms": 6.148065,
+            "cache_load_ms": 0.099392,
+            "background_ms": 1.149176,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 6.148065ms, cache_hits: 0, cache_load_time: 99.392\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.149176ms }"
+          },
+          {
+            "wall_ms": 34.49723,
+            "jit_ms": 3.171631,
+            "cache_load_ms": 0.112205,
+            "background_ms": 1.467989,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.171631ms, cache_hits: 0, cache_load_time: 112.205\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.467989ms }"
+          },
+          {
+            "wall_ms": 37.237543,
+            "jit_ms": 3.013777,
+            "cache_load_ms": 0.11591200000000002,
+            "background_ms": 1.427531,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.013777ms, cache_hits: 0, cache_load_time: 115.912\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.427531ms }"
+          },
+          {
+            "wall_ms": 37.461102,
+            "jit_ms": 2.914076,
+            "cache_load_ms": 0.166039,
+            "background_ms": 1.224792,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 2.914076ms, cache_hits: 0, cache_load_time: 166.039\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.224792ms }"
+          }
+        ],
+        "best_ms": 34.49723,
+        "median_ms": 37.237543,
+        "jit_best_ms": 2.914076
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 32.370828,
+            "jit_ms": 0.241103,
+            "cache_load_ms": 0.241103,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 241.103\u00b5s, cache_hits: 1, cache_load_time: 241.103\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 34.064591,
+            "jit_ms": 0.166521,
+            "cache_load_ms": 0.166521,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 166.521\u00b5s, cache_hits: 1, cache_load_time: 166.521\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 30.561203,
+            "jit_ms": 0.190075,
+            "cache_load_ms": 0.190075,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 190.075\u00b5s, cache_hits: 1, cache_load_time: 190.075\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 30.103274,
+            "jit_ms": 0.252936,
+            "cache_load_ms": 0.252936,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 252.936\u00b5s, cache_hits: 1, cache_load_time: 252.936\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 36.32485,
+            "jit_ms": 0.174225,
+            "cache_load_ms": 0.174225,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 174.225\u00b5s, cache_hits: 1, cache_load_time: 174.225\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 36.782821,
+            "jit_ms": 0.22038300000000002,
+            "cache_load_ms": 0.22038300000000002,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 220.383\u00b5s, cache_hits: 1, cache_load_time: 220.383\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 30.592494,
+            "jit_ms": 0.259719,
+            "cache_load_ms": 0.259719,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 259.719\u00b5s, cache_hits: 1, cache_load_time: 259.719\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          }
+        ],
+        "best_ms": 30.103274,
+        "median_ms": 32.370828,
+        "jit_best_ms": 0.166521
+      },
+      "stdout_sha256": "cf113a571d0dff3f7029e858d31d43cda6601fb06c4e2dd7ef7c650f98340e01"
+    },
+    "bounds": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 103.92166,
+            "jit_ms": 3.750231,
+            "cache_load_ms": 0.170578,
+            "background_ms": 1.593409,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.750231ms, cache_hits: 0, cache_load_time: 170.578\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.593409ms }"
+          },
+          {
+            "wall_ms": 57.133737,
+            "jit_ms": 3.865923,
+            "cache_load_ms": 0.160468,
+            "background_ms": 1.523936,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.865923ms, cache_hits: 0, cache_load_time: 160.468\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.523936ms }"
+          },
+          {
+            "wall_ms": 66.231186,
+            "jit_ms": 4.533175,
+            "cache_load_ms": 0.20342,
+            "background_ms": 1.834483,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 4.533175ms, cache_hits: 0, cache_load_time: 203.42\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.834483ms }"
+          },
+          {
+            "wall_ms": 64.262557,
+            "jit_ms": 4.974954,
+            "cache_load_ms": 0.184293,
+            "background_ms": 2.06173,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 4.974954ms, cache_hits: 0, cache_load_time: 184.293\u00b5s, background_submitted: 1, background_pending: 0, background_time: 2.06173ms }"
+          },
+          {
+            "wall_ms": 64.515863,
+            "jit_ms": 4.70253,
+            "cache_load_ms": 0.176309,
+            "background_ms": 1.933543,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 4.70253ms, cache_hits: 0, cache_load_time: 176.309\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.933543ms }"
+          },
+          {
+            "wall_ms": 61.033165,
+            "jit_ms": 4.371042,
+            "cache_load_ms": 0.181989,
+            "background_ms": 2.008346,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 4.371042ms, cache_hits: 0, cache_load_time: 181.989\u00b5s, background_submitted: 1, background_pending: 0, background_time: 2.008346ms }"
+          },
+          {
+            "wall_ms": 61.252997,
+            "jit_ms": 4.872016,
+            "cache_load_ms": 0.169465,
+            "background_ms": 2.116765,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 4.872016ms, cache_hits: 0, cache_load_time: 169.465\u00b5s, background_submitted: 1, background_pending: 0, background_time: 2.116765ms }"
+          }
+        ],
+        "best_ms": 57.133737,
+        "median_ms": 64.262557,
+        "jit_best_ms": 3.750231
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 53.574664,
+            "jit_ms": 0.243207,
+            "cache_load_ms": 0.243207,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 243.207\u00b5s, cache_hits: 1, cache_load_time: 243.207\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 52.557249,
+            "jit_ms": 0.228759,
+            "cache_load_ms": 0.228759,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 228.759\u00b5s, cache_hits: 1, cache_load_time: 228.759\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 49.034345,
+            "jit_ms": 0.237797,
+            "cache_load_ms": 0.237797,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 237.797\u00b5s, cache_hits: 1, cache_load_time: 237.797\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 52.116453,
+            "jit_ms": 0.221476,
+            "cache_load_ms": 0.221476,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 221.476\u00b5s, cache_hits: 1, cache_load_time: 221.476\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 50.857577,
+            "jit_ms": 0.244289,
+            "cache_load_ms": 0.244289,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 244.289\u00b5s, cache_hits: 1, cache_load_time: 244.289\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 60.120021,
+            "jit_ms": 0.367968,
+            "cache_load_ms": 0.367968,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 367.968\u00b5s, cache_hits: 1, cache_load_time: 367.968\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 50.075985,
+            "jit_ms": 0.241965,
+            "cache_load_ms": 0.241965,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 241.965\u00b5s, cache_hits: 1, cache_load_time: 241.965\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          }
+        ],
+        "best_ms": 49.034345,
+        "median_ms": 52.116453,
+        "jit_best_ms": 0.221476
+      },
+      "stdout_sha256": "de6aeb89b0d91519a443ac503ea9e652f130752e5ecc78cbcffc3e0f04e4bbf0"
+    },
+    "inline": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 45.422769,
+            "jit_ms": 3.693642,
+            "cache_load_ms": 0.195635,
+            "background_ms": 1.834282,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.693642ms, cache_hits: 0, cache_load_time: 195.635\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.834282ms }"
+          },
+          {
+            "wall_ms": 41.718718,
+            "jit_ms": 3.211738,
+            "cache_load_ms": 0.09903100000000001,
+            "background_ms": 1.394788,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.211738ms, cache_hits: 0, cache_load_time: 99.031\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.394788ms }"
+          },
+          {
+            "wall_ms": 51.184425,
+            "jit_ms": 3.538505,
+            "cache_load_ms": 0.128978,
+            "background_ms": 1.571728,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.538505ms, cache_hits: 0, cache_load_time: 128.978\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.571728ms }"
+          },
+          {
+            "wall_ms": 40.601572,
+            "jit_ms": 3.212628,
+            "cache_load_ms": 0.13744399999999998,
+            "background_ms": 1.41709,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.212628ms, cache_hits: 0, cache_load_time: 137.444\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.41709ms }"
+          },
+          {
+            "wall_ms": 47.852947,
+            "jit_ms": 3.590846,
+            "cache_load_ms": 0.12571200000000002,
+            "background_ms": 1.722909,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.590846ms, cache_hits: 0, cache_load_time: 125.712\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.722909ms }"
+          },
+          {
+            "wall_ms": 49.973808,
+            "jit_ms": 3.346908,
+            "cache_load_ms": 0.12626300000000001,
+            "background_ms": 1.535449,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.346908ms, cache_hits: 0, cache_load_time: 126.263\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.535449ms }"
+          },
+          {
+            "wall_ms": 51.477736,
+            "jit_ms": 3.638416,
+            "cache_load_ms": 0.114119,
+            "background_ms": 1.70819,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 1, native_calls: 1, osr_transfers: 1, fallback: [], compile_time: 3.638416ms, cache_hits: 0, cache_load_time: 114.119\u00b5s, background_submitted: 1, background_pending: 0, background_time: 1.70819ms }"
+          }
+        ],
+        "best_ms": 40.601572,
+        "median_ms": 47.852947,
+        "jit_best_ms": 3.211738
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 43.025257,
+            "jit_ms": 0.201246,
+            "cache_load_ms": 0.201246,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 201.246\u00b5s, cache_hits: 1, cache_load_time: 201.246\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 47.850191,
+            "jit_ms": 0.22973,
+            "cache_load_ms": 0.22973,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 229.73\u00b5s, cache_hits: 1, cache_load_time: 229.73\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 48.131442,
+            "jit_ms": 0.186688,
+            "cache_load_ms": 0.186688,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 186.688\u00b5s, cache_hits: 1, cache_load_time: 186.688\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 38.583267,
+            "jit_ms": 0.22010200000000002,
+            "cache_load_ms": 0.22010200000000002,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 220.102\u00b5s, cache_hits: 1, cache_load_time: 220.102\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 38.839208,
+            "jit_ms": 0.17072800000000002,
+            "cache_load_ms": 0.17072800000000002,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 170.728\u00b5s, cache_hits: 1, cache_load_time: 170.728\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 38.797629,
+            "jit_ms": 0.20580500000000002,
+            "cache_load_ms": 0.20580500000000002,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 205.805\u00b5s, cache_hits: 1, cache_load_time: 205.805\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 38.597514,
+            "jit_ms": 0.188934,
+            "cache_load_ms": 0.188934,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 188.934\u00b5s, cache_hits: 1, cache_load_time: 188.934\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          }
+        ],
+        "best_ms": 38.583267,
+        "median_ms": 38.839208,
+        "jit_best_ms": 0.17072800000000002
+      },
+      "stdout_sha256": "cf35e7b9ddcd51fb5d2b36df379ebd6dc8af24e45a4f3a3d58791059fc1eeca3"
+    },
+    "compile_big": {
+      "cold": {
+        "samples": [
+          {
+            "wall_ms": 775.886446,
+            "jit_ms": 350.591482,
+            "cache_load_ms": 0.571748,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 350.591482ms, cache_hits: 0, cache_load_time: 571.748\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 915.169277,
+            "jit_ms": 409.133874,
+            "cache_load_ms": 0.730843,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 409.133874ms, cache_hits: 0, cache_load_time: 730.843\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 847.501431,
+            "jit_ms": 356.117633,
+            "cache_load_ms": 0.6888730000000001,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 356.117633ms, cache_hits: 0, cache_load_time: 688.873\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 779.711452,
+            "jit_ms": 375.563954,
+            "cache_load_ms": 0.488989,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 375.563954ms, cache_hits: 0, cache_load_time: 488.989\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 729.349377,
+            "jit_ms": 325.418544,
+            "cache_load_ms": 0.595524,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 325.418544ms, cache_hits: 0, cache_load_time: 595.524\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 714.56487,
+            "jit_ms": 333.088252,
+            "cache_load_ms": 0.452108,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 333.088252ms, cache_hits: 0, cache_load_time: 452.108\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 886.261949,
+            "jit_ms": 389.589734,
+            "cache_load_ms": 0.586496,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 1, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 389.589734ms, cache_hits: 0, cache_load_time: 586.496\u00b5s, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          }
+        ],
+        "best_ms": 714.56487,
+        "median_ms": 779.711452,
+        "jit_best_ms": 325.418544
+      },
+      "warm": {
+        "samples": [
+          {
+            "wall_ms": 406.033861,
+            "jit_ms": 1.590634,
+            "cache_load_ms": 1.590634,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 1.590634ms, cache_hits: 1, cache_load_time: 1.590634ms, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 453.307546,
+            "jit_ms": 1.570595,
+            "cache_load_ms": 1.570595,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 1.570595ms, cache_hits: 1, cache_load_time: 1.570595ms, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 381.396354,
+            "jit_ms": 1.278705,
+            "cache_load_ms": 1.278705,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 1.278705ms, cache_hits: 1, cache_load_time: 1.278705ms, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 404.900715,
+            "jit_ms": 1.572699,
+            "cache_load_ms": 1.572699,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 1.572699ms, cache_hits: 1, cache_load_time: 1.572699ms, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 390.951169,
+            "jit_ms": 1.196498,
+            "cache_load_ms": 1.196498,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 1.196498ms, cache_hits: 1, cache_load_time: 1.196498ms, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 425.105051,
+            "jit_ms": 2.043323,
+            "cache_load_ms": 2.043323,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 2.043323ms, cache_hits: 1, cache_load_time: 2.043323ms, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          },
+          {
+            "wall_ms": 420.269888,
+            "jit_ms": 1.562219,
+            "cache_load_ms": 1.562219,
+            "background_ms": 0.0,
+            "stats": "JIT Stats { cold_compiles: 0, speed_compiles: 0, native_calls: 1, osr_transfers: 0, fallback: [], compile_time: 1.562219ms, cache_hits: 1, cache_load_time: 1.562219ms, background_submitted: 0, background_pending: 0, background_time: 0ns }"
+          }
+        ],
+        "best_ms": 381.396354,
+        "median_ms": 406.033861,
+        "jit_best_ms": 1.196498
+      },
+      "stdout_sha256": "677bc453702f8cd4f645afd24d1b3ca28436bb45d5d9ddff189ed6c6a7df020d"
+    }
+  }
+}

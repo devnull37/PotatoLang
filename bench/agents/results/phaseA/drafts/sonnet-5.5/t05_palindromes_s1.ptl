@@ -1,0 +1,10 @@
+let n = int(input().strip())
+for i in range(n):
+    let line = input()
+    let s = [c.lower() for c in line if c.isascii() and c.isalnum()]
+    if s == s[::-1]:
+        print("YES")
+    else:
+        print("NO")
+    end
+end

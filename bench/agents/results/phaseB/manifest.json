@@ -1,0 +1,254 @@
+{
+  "schema": "ptl.phase-b/1",
+  "binary_sha256": "272ae890ed3dd16a10bf836f5b37a9a2142ebfc5b1dec65bf5c626ee2503c37a",
+  "version": "PotatoLang 2.0.0 \"Yukon\"",
+  "core_tokens": 2371,
+  "models": {
+    "gpt-6.1-sol": [
+      "codex",
+      "exec",
+      "--json",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "--model",
+      "gpt-6.1-sol",
+      "-s",
+      "read-only",
+      "-c",
+      "model_reasoning_effort=\"high\"",
+      "-"
+    ],
+    "sonnet-5.5": [
+      "claude",
+      "-p",
+      "--output-format",
+      "json",
+      "--tools",
+      "",
+      "--strict-mcp-config",
+      "--setting-sources",
+      "",
+      "--disable-slash-commands",
+      "--model",
+      "claude-sonnet-5-5"
+    ],
+    "deepseek-v4-pro": [
+      "opencode",
+      "run",
+      "--format",
+      "json",
+      "-m",
+      "opencode-go/deepseek-v4-pro"
+    ],
+    "kimi-k3": [
+      "opencode",
+      "run",
+      "--format",
+      "json",
+      "-m",
+      "opencode-go/kimi-k3"
+    ],
+    "glm-5.3": [
+      "opencode",
+      "run",
+      "--format",
+      "json",
+      "-m",
+      "opencode-go/glm-5.3"
+    ],
+    "mimo-v2.6-flash-free": [
+      "opencode",
+      "run",
+      "--format",
+      "json",
+      "-m",
+      "opencode/mimo-v2.6-flash-free"
+    ],
+    "nemotron-3.5-lightning-free": [
+      "opencode",
+      "run",
+      "--format",
+      "json",
+      "-m",
+      "opencode/nemotron-3.5-lightning-free"
+    ]
+  },
+  "emitted_spec_arm": "S4",
+  "evaluation_models": [
+    "gpt-6.1-sol",
+    "mimo-v2.6-flash-free",
+    "nemotron-3.5-lightning-free",
+    "sonnet-5.5"
+  ],
+  "specs": {
+    "S1": {
+      "sha256": "cd8dbfd49d639ec536c946de3b6f0d752f05d232f8fbbb13edd40ebe2b765a6b",
+      "tokens": 1799
+    },
+    "S4": {
+      "sha256": "9184b8d7b45929ade5e2fca8983a1f3e69104cd4572c0d351793ed342fbca19d",
+      "tokens": 2371
+    },
+    "S5-0.8k": {
+      "sha256": "da7f5c1dd06395f67b58a78047428c6958398d28abb0e7c18639490d70fba79c",
+      "tokens": 798
+    },
+    "S5-1.5k": {
+      "sha256": "50a75e6e0b8db606139b54b5d400cd8d6507618768b80682bfbecac33e12067a",
+      "tokens": 1474
+    },
+    "S5-2.5k": {
+      "sha256": "9184b8d7b45929ade5e2fca8983a1f3e69104cd4572c0d351793ed342fbca19d",
+      "tokens": 2371
+    }
+  },
+  "samples": 3,
+  "tasks": [
+    "t01_word_freq",
+    "t03_rle_encode",
+    "t04_rle_decode",
+    "t06_anagram_groups",
+    "t07_title_case",
+    "t10_char_classes",
+    "t12_roman",
+    "t14_nested_lists",
+    "t15_brackets",
+    "t16_durations",
+    "t18_semver_sort",
+    "t19_two_sum",
+    "t21_merge_intervals",
+    "t23_group_totals",
+    "t25_spiral",
+    "t26_window_max",
+    "t27_maze_bfs",
+    "t28_dijkstra",
+    "t29_topo_sort",
+    "t30_components",
+    "t31_lis",
+    "t32_edit_distance",
+    "t36_primes_range",
+    "t41_base_convert",
+    "t42_fractions",
+    "t44_number_words",
+    "t46_csv_select",
+    "t47_linreg_gd",
+    "t48_matmul",
+    "t50_describe"
+  ],
+  "sets": {
+    "test": [
+      "t01_word_freq",
+      "t03_rle_encode",
+      "t04_rle_decode",
+      "t06_anagram_groups",
+      "t07_title_case",
+      "t10_char_classes",
+      "t12_roman",
+      "t14_nested_lists",
+      "t15_brackets",
+      "t16_durations",
+      "t18_semver_sort",
+      "t19_two_sum",
+      "t21_merge_intervals",
+      "t23_group_totals",
+      "t25_spiral",
+      "t26_window_max",
+      "t27_maze_bfs",
+      "t28_dijkstra",
+      "t29_topo_sort",
+      "t30_components",
+      "t31_lis",
+      "t32_edit_distance",
+      "t36_primes_range",
+      "t41_base_convert",
+      "t42_fractions",
+      "t44_number_words",
+      "t46_csv_select",
+      "t47_linreg_gd",
+      "t48_matmul",
+      "t50_describe"
+    ],
+    "trap": [
+      "trap01_islands",
+      "trap02_group_log",
+      "trap03_inventory_events",
+      "trap04_mean_median",
+      "trap05_clock",
+      "trap06_round_half",
+      "trap07_normalize_names",
+      "trap08_outline_sums",
+      "trap09_undo_editor",
+      "trap10_index_queries",
+      "trap11_string_edits",
+      "trap12_mod_product",
+      "trap13_manager_chain",
+      "trap14_float_print",
+      "trap15_gray_bits"
+    ],
+    "ml": [
+      "ml01_mlp_forward",
+      "ml02_logreg_train",
+      "ml03_mlp_gradients",
+      "ml04_layer_norm",
+      "ml05_conv2d_relu",
+      "ml06_causal_attention",
+      "ml07_adam_least_squares",
+      "mut01_linear_layout",
+      "mut02_regression_loss",
+      "mut03_score_offsets",
+      "mut04_standardize_axis",
+      "mut05_softmax_cross_entropy",
+      "mut06_label_log_prob",
+      "mut07_softmax_keepdims",
+      "mut08_bce_logits"
+    ]
+  },
+  "workers": 2,
+  "nice": 10,
+  "requested_arms": [
+    "P",
+    "S1",
+    "S4",
+    "S5-0.8k",
+    "S5-1.5k",
+    "S5-2.5k",
+    "F0",
+    "F1",
+    "F2",
+    "DG-concise",
+    "DG-detailed",
+    "P-full",
+    "ED-text",
+    "ED-ptl",
+    "L-checked"
+  ],
+  "native_source_logging": true,
+  "repair_feedback": {
+    "max_string_chars": 600,
+    "max_list_items": 20,
+    "failing_cases": 2
+  },
+  "execution_guard_seconds": 30,
+  "tensor_threads": 1,
+  "native_run_budget": 5,
+  "native_call_budget": null,
+  "native_continuation_preserves_evaluations": true,
+  "reasoning_effort": {
+    "gpt-6.1-sol": {
+      "one_shot_check_loop": "high",
+      "full_agent": "xhigh"
+    }
+  },
+  "opencode_policy": {
+    "standalone": true,
+    "snapshots": false,
+    "isolated_global_config": true,
+    "one_shot_permissions": "paid: deny; free: ask with no approval input; zero actual calls required",
+    "full_agent_permissions": "allow potato_e5_*; other actions denied or ask with no approval input"
+  },
+  "limitations": [
+    "L-indent unsupported: no indent-only front-end flag exists.",
+    "Native full-agent usage is aggregate per episode, not attributed to individual evaluations.",
+    "Nemotron fallback is 30B total/3B active; serving quantization/revision is undisclosed."
+  ]
+}

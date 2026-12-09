@@ -1,0 +1,10 @@
+# A name that a loop body makes with new var is read on the second pass: the first pass has made
+# it, so the value of that pass is still there (variables keep their value between passes).
+var k = 0
+while k < 2
+    k = k + 1
+    if k == 2
+        say "second pass sees {v}"
+    end
+    let v = k * 10
+end

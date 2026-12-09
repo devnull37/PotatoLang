@@ -1,0 +1,3 @@
+let ages = {"ann": 31}
+let age = ages.get("bob")
+print(age + 1)

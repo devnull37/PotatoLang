@@ -1,0 +1,4 @@
+# Two float lines: the input is trimmed, then read as a number.
+let a = float(ask("Enter input: \n"))
+let b = float(ask("Enter input: \n"))
+say a + b, a * b

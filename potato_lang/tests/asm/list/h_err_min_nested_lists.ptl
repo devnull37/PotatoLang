@@ -1,0 +1,2 @@
+# Two lists are compared with '<', which is not allowed (the first one is the best so far).
+say min([[2], [1, 5]])

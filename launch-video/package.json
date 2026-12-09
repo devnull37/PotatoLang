@@ -1,0 +1,17 @@
+{
+  "name": "potatolang-launch-video",
+  "private": true,
+  "version": "1.0.0",
+  "description": "The PotatoLang 1.0 launch video, made entirely with code.",
+  "type": "module",
+  "scripts": {
+    "gather": "node scripts/gather.mjs",
+    "audio": "node src/audio/render-audio.mjs",
+    "render": "node src/render.mjs",
+    "still": "node src/still.mjs"
+  },
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@napi-rs/canvas": "^1.0.10"
+  }
+}

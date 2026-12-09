@@ -1,0 +1,44 @@
+let header = input().split()
+let n = int(header[0])
+let cap = int(header[1])
+
+let weights = []
+let values = []
+for _ in range(n)
+    let parts = input().split()
+    weights.append(int(parts[0]))
+    values.append(int(parts[1]))
+end
+
+# best[i][c] = max value using items i..n-1 with capacity c
+let best = [[0] * (cap + 1) for _ in range(n + 1)]
+for i in range(n - 1, -1, -1)
+    for c in range(cap + 1)
+        best[i][c] = best[i + 1][c]
+        if weights[i] <= c
+            let cand = values[i] + best[i + 1][c - weights[i]]
+            if cand > best[i][c]
+                best[i][c] = cand
+            end
+        end
+    end
+end
+
+# Greedily include the earliest item whenever an optimal completion still exists,
+# which yields the lexicographically smallest sorted index list
+let opt = best[0][cap]
+var need = opt
+var rem = cap
+let chosen = []
+for i in range(n)
+    if weights[i] <= rem
+        if values[i] + best[i + 1][rem - weights[i]] == need
+            chosen.append(i + 1)
+            rem = rem - weights[i]
+            need = need - values[i]
+        end
+    end
+end
+
+print(opt)
+print(" ".join([str(i) for i in chosen]))

@@ -1,0 +1,35 @@
+let n = int(input())
+let settings = {}
+var section = "global"
+var malformed = 0
+var i = 0
+var line = ""
+var pos = 0
+var key = ""
+var value = ""
+
+while i < n:
+    line = input().strip()
+    i = i + 1
+    if line == "" or line.startswith("#") or line.startswith(";"):
+        continue
+    end
+    if line.startswith("[") and line.endswith("]"):
+        section = line[1:-1].strip()
+    else:
+        pos = line.find("=")
+        if pos == -1:
+            malformed = malformed + 1
+        else:
+            key = line[:pos].strip()
+            value = line[pos + 1:].strip()
+            settings[(section, key)] = value
+        end
+    end
+end
+
+var pair = ("", "")
+for pair in sorted(settings):
+    print(f"{pair[0]}.{pair[1]}={settings[pair]}")
+end
+print(f"malformed {malformed}")

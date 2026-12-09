@@ -1,0 +1,2 @@
+# The third value is the one that cannot be compared with the best so far (2).
+say max(1, 2, "x")

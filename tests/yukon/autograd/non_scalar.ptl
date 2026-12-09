@@ -1,0 +1,6 @@
+fn loss(p)
+    return p * p
+end
+
+let x = tensor([1.0, 2.0], dtype=f64)
+print(grad(loss, x))

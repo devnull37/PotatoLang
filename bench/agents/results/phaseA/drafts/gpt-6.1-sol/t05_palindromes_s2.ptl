@@ -1,0 +1,16 @@
+let n = int(input())
+var i = 0
+while i < n:
+    let line = input()
+    var cleaned = ""
+    var j = 0
+    while j < len(line):
+        let c = line[j]
+        if "A" <= c <= "Z" or "a" <= c <= "z" or "0" <= c <= "9":
+            cleaned += c.lower()
+        end
+        j += 1
+    end
+    print("YES" if cleaned == cleaned[::-1] else "NO")
+    i += 1
+end

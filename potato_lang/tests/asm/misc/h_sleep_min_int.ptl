@@ -1,0 +1,4 @@
+# A negative int sleep counts as no time at all, in any unit.
+sleep((0 - 9223372036854775807 - 1) * 1000)
+sleep((0 - 9223372036854775807 - 1) * 60000)
+say "no time passed"

@@ -1,0 +1,2 @@
+usage: unknown flag --jsn; did you mean --json? run `potato check --help`
+{"schema":"ptl.usage/2","msg":"unknown flag --jsn","hint":"did you mean --json? run `potato check --help`"}

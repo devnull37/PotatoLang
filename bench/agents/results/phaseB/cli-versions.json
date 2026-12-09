@@ -1,0 +1,8 @@
+{
+  "codex": "codex-cli 0.161.0",
+  "claude": "2.1.294 (Claude Code)",
+  "opencode": "opencode v2.0.25",
+  "python_program": "Python 3.13.5",
+  "python_harness": "Python 3.14.7",
+  "tokenizer": "tiktoken 0.14.0 / o200k_base"
+}

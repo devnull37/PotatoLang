@@ -1,0 +1,17 @@
+# C widths describe the ABI; ptl expressions still use int and float.
+extern "c" fn c_strlen(text: str) -> usize = "strlen"
+end
+extern "c" fn c_abs(x: i32) -> i32 = "abs"
+end
+extern "c" fn c_getenv(name: str) -> ptr = "getenv"
+end
+extern "m" fn c_sqrt(x: float) -> float = "sqrt"
+end
+extern "m" fn c_pow(x: float, y: float) -> float = "pow"
+end
+
+print(c_strlen("Yukon"), c_abs(-42), c_sqrt(9.0), c_pow(2.0, 10.0))
+let home = c_getenv("HOME")
+if home != 0
+    print(ffi_string(home))
+end

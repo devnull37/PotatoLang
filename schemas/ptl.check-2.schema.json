@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.check-2.schema.json",
+  "title": "ptl.check/2: result of potato check",
+  "type": "object",
+  "required": ["schema", "ok", "files", "counts", "diags", "truncated"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "ptl.check/2"},
+    "types": {"$ref": "ptl.types-2.schema.json"},
+    "ok": {"type": "boolean"},
+    "files": {"type": "integer", "minimum": 0, "description": "How many files were checked."},
+    "counts": {
+      "type": "object",
+      "required": ["error", "warning", "info"],
+      "additionalProperties": false,
+      "properties": {
+        "error": {"type": "integer", "minimum": 0},
+        "warning": {"type": "integer", "minimum": 0},
+        "info": {"type": "integer", "minimum": 0}
+      }
+    },
+    "diags": {"type": "array", "items": {"$ref": "ptl.diag-2.schema.json"}, "description": "Sorted by file, line, col, code."},
+    "truncated": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["omitted", "hint"],
+          "additionalProperties": false,
+          "properties": {"omitted": {"type": "integer", "minimum": 1}, "hint": {"type": "string"}}
+        }
+      ]
+    }
+  }
+}

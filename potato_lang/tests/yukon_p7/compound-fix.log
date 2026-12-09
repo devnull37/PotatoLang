@@ -1,0 +1,22 @@
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+    Finished `release` profile [optimized] target(s) in 18.21s
+     Running tests/cache.rs (/root/.cache/ptl-targets/p7/target/release/deps/cache-188374a894ac20ce)
+
+running 5 tests
+test background_compilation_returns_owned_code_without_executing_hosts ... ok
+test concurrent_cache_writers_publish_complete_artifacts ... ok
+test cached_compound_returns_preserve_list_ownership ... ok
+test runtime_addresses_are_rebound_for_the_current_registry ... ok
+test roundtrip_invalidation_and_corruption_are_safe_misses ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/compound.rs (/root/.cache/ptl-targets/p7/target/release/deps/compound-15cecbfd0bfb2175)
+
+running 10 tests
+test handles_are_reference_counted ... ok
+test index_errors_name_index_and_length ... ok
+error: test failed, to rerun pass `--test compound`
+
+Caused by:
+  process didn't exit successfully: `/root/.cache/ptl-targets/p7/target/release/deps/compound-15cecbfd0bfb2175 --test-threads=2` (signal: 11, SIGSEGV: invalid memory reference)

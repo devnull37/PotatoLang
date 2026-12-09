@@ -1,0 +1,5 @@
+say split("ab c d　e f g h​i᠎j﻿k")
+say trim(" x "), peel("¡x¡"), trim("  x  ")
+say number(" 5　"), number(" -2.5 "), number("" + "7" + ""), int(" -0 ")
+say split(" a b ", " "), peel(" — x "), split("abc")
+say peel("...¿?...!"), peel("'\"x\"'"), split("ééé", "éé"), split("🥔🥔x🥔", "🥔")

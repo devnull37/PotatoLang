@@ -1,0 +1,1 @@
+{"oracle": "hand", "exit": 1, "check": [{"code": "W520", "line": 3}], "fix": "machine", "error": {"code": "R216", "line": 3}}

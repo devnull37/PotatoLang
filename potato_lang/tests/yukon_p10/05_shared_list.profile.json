@@ -1,0 +1,82 @@
+{
+  "schema": "ptl.profile/2",
+  "ms": 770,
+  "tier": "vm",
+  "hot": [
+    {
+      "sym": "fn mutate",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/05_shared_list.ptl:5:9-10",
+      "self_pct": 99.86505238612028,
+      "total_pct": 99.86505238612028,
+      "calls": 1
+    },
+    {
+      "sym": "<module>",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/05_shared_list.ptl:9:7-8",
+      "self_pct": 0.13494761387971244,
+      "total_pct": 100,
+      "calls": 1
+    }
+  ],
+  "hot_lines": [
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/05_shared_list.ptl:5:9-10",
+      "src": "        xs[0] = i",
+      "pct": 99.86505238612028
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/05_shared_list.ptl:1:1-2",
+      "src": "fn mutate()",
+      "pct": 0.12909125000318922
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/05_shared_list.ptl:9:7-8",
+      "src": "print(mutate())",
+      "pct": 0.005856363876523198
+    }
+  ],
+  "alloc": {
+    "bytes": 801626826,
+    "top": [
+      {
+        "sym": "fn mutate",
+        "bytes": 801620500
+      },
+      {
+        "sym": "<startup>",
+        "bytes": 4229
+      },
+      {
+        "sym": "<module>",
+        "bytes": 2097
+      }
+    ]
+  },
+  "kernels": [],
+  "notes": [
+    {
+      "code": "P801",
+      "sev": "info",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/05_shared_list.ptl:5:9-10",
+      "sym": "fn mutate",
+      "msg": "storage is shared: 500 copy-on-write copies (800000000 bytes)",
+      "hint": "fix: release unused aliases before mutation, or build the final value once outside the loop",
+      "src": "        xs[0] = i",
+      "fixes": [
+        {
+          "id": "P801.repair",
+          "app": "maybe",
+          "title": "remove the unused alias before mutation",
+          "edits": [
+            {
+              "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/05_shared_list.ptl:4:9-26",
+              "new": ""
+            }
+          ]
+        }
+      ],
+      "snippet": "5 |         xs[0] = i\n  |         ^",
+      "docs": "potato explain P801"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+let d = {"a": 1}
+let v = d.get("a")
+if v is not None
+    print(v + 1)
+end

@@ -1,0 +1,10 @@
+# range(a, b) counts up when a <= b, and down when a > b. Both ends are included.
+say range(1, 6)
+say range(5, 0, -1)
+say range(3, 4)
+say range(-3, 4)
+say range(3, -4, -1)
+say range(0, 1)
+say range(-1, -5, -1)
+say range(100, 104)
+say range(1, 6), range(2, 4)

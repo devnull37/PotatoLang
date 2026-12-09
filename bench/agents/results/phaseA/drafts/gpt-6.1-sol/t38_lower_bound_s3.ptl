@@ -1,0 +1,44 @@
+let data = list(map(int, open(0).read().split()))
+let n = data[0]
+let a = data[1:n + 1]
+let q = data[n + 1]
+let answers = []
+
+var i = 0
+var left = 0
+var right = 0
+var mid = 0
+var x = 0
+var lo = 0
+var hi = 0
+
+while i < q:
+    x = data[n + 2 + i]
+    left = 0
+    right = n
+    while left < right:
+        mid = (left + right) // 2
+        if a[mid] < x:
+            left = mid + 1
+        else:
+            right = mid
+        end
+    end
+    lo = left
+
+    right = n
+    while left < right:
+        mid = (left + right) // 2
+        if a[mid] <= x:
+            left = mid + 1
+        else:
+            right = mid
+        end
+    end
+    hi = left
+
+    answers.append(f"{lo} {hi} {hi - lo}")
+    i = i + 1
+end
+
+print("\n".join(answers))

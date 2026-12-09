@@ -1,0 +1,4 @@
+# random(): a float in [0, 1). Checked as whole numbers so no float printing is needed.
+say random() < 1.0, random() >= 0.0
+say int(random() * 1000000.0), int(random() * 1000000.0), int(random() * 1000000.0)
+say int(random() * 1000000000.0), int(random() * 1000.0)

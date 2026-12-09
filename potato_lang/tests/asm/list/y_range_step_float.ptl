@@ -1,0 +1,2 @@
+# The step must be a whole number.
+say range(1, 5, 1.5)

@@ -1,0 +1,2 @@
+# Hardening error case: not in nothing. One problem, and it must print the same message and hint.
+say "a" not in nothing

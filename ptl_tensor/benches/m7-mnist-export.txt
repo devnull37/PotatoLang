@@ -1,0 +1,1 @@
+exported normalized MNIST .npy files to /root/PotatoLang/ptl_tensor/benches/.m7-mnist-data

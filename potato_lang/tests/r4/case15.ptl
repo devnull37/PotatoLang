@@ -1,0 +1,6 @@
+fn check()
+    assert False, "helper"
+end
+test "helper"
+    check()
+end

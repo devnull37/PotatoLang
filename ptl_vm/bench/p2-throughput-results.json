@@ -1,0 +1,111 @@
+{
+  "binary_sha256": "d1fcf35a4e13614ae13ec0f350816aeba2f5af783faabb72525e9d5a911f34ec",
+  "cpu_affinity": 7,
+  "repetitions": 7,
+  "load_average": [
+    32.6298828125,
+    28.71875,
+    27.6494140625
+  ],
+  "scope": "VM-only P1-layout bytecode fib(32), not CLI acceptance",
+  "samples": [
+    {
+      "quickening": false,
+      "wall_ms": 6087.264417,
+      "cpu_ticks": 165,
+      "cpu_ms": 1650.0
+    },
+    {
+      "quickening": true,
+      "wall_ms": 6930.312139,
+      "cpu_ticks": 167,
+      "cpu_ms": 1670.0
+    },
+    {
+      "quickening": true,
+      "wall_ms": 7724.007473000001,
+      "cpu_ticks": 182,
+      "cpu_ms": 1820.0
+    },
+    {
+      "quickening": false,
+      "wall_ms": 6464.340085,
+      "cpu_ticks": 182,
+      "cpu_ms": 1820.0
+    },
+    {
+      "quickening": false,
+      "wall_ms": 5214.072568,
+      "cpu_ticks": 158,
+      "cpu_ms": 1580.0
+    },
+    {
+      "quickening": true,
+      "wall_ms": 5109.394614,
+      "cpu_ticks": 176,
+      "cpu_ms": 1760.0
+    },
+    {
+      "quickening": true,
+      "wall_ms": 4991.5096730000005,
+      "cpu_ticks": 149,
+      "cpu_ms": 1490.0
+    },
+    {
+      "quickening": false,
+      "wall_ms": 6493.740711,
+      "cpu_ticks": 172,
+      "cpu_ms": 1720.0
+    },
+    {
+      "quickening": false,
+      "wall_ms": 5600.396502,
+      "cpu_ticks": 146,
+      "cpu_ms": 1460.0
+    },
+    {
+      "quickening": true,
+      "wall_ms": 4622.520439,
+      "cpu_ticks": 150,
+      "cpu_ms": 1500.0
+    },
+    {
+      "quickening": true,
+      "wall_ms": 3900.593527,
+      "cpu_ticks": 142,
+      "cpu_ms": 1420.0
+    },
+    {
+      "quickening": false,
+      "wall_ms": 6522.561361,
+      "cpu_ticks": 154,
+      "cpu_ms": 1540.0
+    },
+    {
+      "quickening": false,
+      "wall_ms": 5566.246755,
+      "cpu_ticks": 152,
+      "cpu_ms": 1520.0
+    },
+    {
+      "quickening": true,
+      "wall_ms": 7202.747643000001,
+      "cpu_ticks": 159,
+      "cpu_ms": 1590.0
+    }
+  ],
+  "summary": {
+    "False": {
+      "best_wall_ms": 5214.072568,
+      "median_wall_ms": 6087.264417,
+      "best_cpu_ms": 1460.0
+    },
+    "True": {
+      "best_wall_ms": 3900.593527,
+      "median_wall_ms": 5109.394614,
+      "best_cpu_ms": 1420.0
+    }
+  },
+  "cpu_speedup": 1.028169014084507,
+  "wall_speedup": 1.3367382507067365
+}

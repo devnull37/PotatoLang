@@ -1,0 +1,9 @@
+# lower: Kelvin sign, Ohm sign, dotted capital I, and friends
+say lower("İİ")
+say lower("ΩKÅ")
+say lower("Ǆǅǆ")
+say lower("ẞΪᾼ")
+say lower("ÀÉÎÕÜ")
+say lower("ΑΒΓΔ")
+say lower("ΑΣİΣ")
+say lower("İΑΣ.")

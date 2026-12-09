@@ -1,0 +1,45 @@
+W-THREAD-JIT — 2026-10-13, release (opt-level=3, codegen-units=1).
+Shared 8-core VPS, noisy load; every batch through PTL_AGENT=jitthreads ptl-slot.
+Coordinator reduced the slots to 1–2 and nice to 19 during this work.
+Three measured passes after one untimed warm pass; medians below, milliseconds.
+Same binary, PTL_JIT_THREADS=0, PTL_JIT_CACHE=0, PTL_THREADS_COLD=0.
+VM-only workers: --tier jit + PTL_THREADS_JIT=0; JIT workers: PTL_THREADS_JIT=1.
+Numeric: 8 tasks, 1,000,000 iterations each, sum((i*(n+1))%97).
+Typed reduction: 8 lists of 256 ints; 4096 reductions per item.
+All modes/thread counts have identical checksums: numeric 383997612; reduction 1069547520.
+
+workload          threads       VM ms      JIT ms      VM/JIT
+numeric                 1     6916.572      35.913     192.59x
+numeric                 2     5484.027      25.741     213.04x
+numeric                 4     5870.924      17.971     326.69x
+  serial JIT, no thread dispatch: 60.298 ms
+typed-reduction         1     6152.106      12.841     479.10x
+typed-reduction         2     2692.510      11.850     227.21x
+typed-reduction         4     2617.986      13.038     200.79x
+  serial JIT, no thread dispatch: 13.710 ms
+
+Raw samples, milliseconds:
+numeric vm-threads threads=1: 6916.572, 8340.216, 5661.629
+numeric vm-threads threads=2: 3002.763, 6169.055, 5484.027
+numeric vm-threads threads=4: 7533.981, 5870.924, 2524.914
+numeric jit-threads threads=1: 34.718, 36.433, 35.913
+numeric jit-threads threads=2: 43.318, 22.349, 25.741
+numeric jit-threads threads=4: 17.971, 17.803, 21.625
+numeric serial-jit threads=1: 60.512, 45.462, 60.298
+typed-reduction vm-threads threads=1: 7642.246, 6152.106, 4996.607
+typed-reduction vm-threads threads=2: 2794.529, 2692.510, 2476.596
+typed-reduction vm-threads threads=4: 1804.884, 2617.986, 3009.679
+typed-reduction jit-threads threads=1: 10.655, 12.841, 36.219
+typed-reduction jit-threads threads=2: 34.138, 10.530, 11.850
+typed-reduction jit-threads threads=4: 13.038, 39.998, 10.681
+typed-reduction serial-jit threads=1: 13.710, 8.495, 28.885
+
+Validation: 22 yukon_threads + 17 yukon_p5 + 3 yukon_p7 release tests passed.
+Pending: longer native reduction scaling, spawn overhead, VM-only feature tests.
+Limits: unsupported/dynamic bodies keep VM fallback; each worker still checks/builds its own
+program once. Native code/compile decisions are shared; values/counters/replay stay local.
+The 10–40 ms reduction samples are dominated by overhead/noise; do not infer CPU scaling
+from those short timings. A longer native reduction is being measured separately.
+
+Reproduce with measure-jit.py, --binary and --scratch under the dedicated cache paths.
+Use --resume to skip completed rows after an interrupted batch.

@@ -1,0 +1,16 @@
+{
+  "id": "trap14_float_print",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "printing: float repr",
+    "python_reflex": "`print(x)` expecting Python repr (`1e-05`, `0.30000000000000004`, `3.0`); `try ... except ZeroDivisionError`; checking `math.isinf` after an overflow",
+    "yukon": "runtime",
+    "codes": [
+      "R202",
+      "E126"
+    ],
+    "note": "repr must be Python-exact. A finite op with a non-finite result is R202 in Yukon (Python gives inf), so the Python reflex for the overflow lines aborts: that is the expected loud outcome, never a silent `inf`"
+  }
+}

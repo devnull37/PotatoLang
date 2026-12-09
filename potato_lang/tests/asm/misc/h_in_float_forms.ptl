@@ -1,0 +1,5 @@
+# Float answers in many shapes. Each one is printed as a float.
+for i in 1..9
+    let x = float(ask("Enter input: \n"))
+    say x
+end

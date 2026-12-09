@@ -1,0 +1,55 @@
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:24:40: missed: statement clobbers memory: longjmp (_1, 1);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:24:40: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:121:110: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:121:110: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:123:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:123:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:133:3: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:143:223: missed: not vectorized: unsupported use in stmt.
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:121:110: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:121:110: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:123:117: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:123:117: missed: not vectorized: unsupported control flow in loop.
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:133:3: missed: couldn't vectorize loop
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:143:223: missed: not vectorized: unsupported use in stmt.
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: note: vectorized 0 loops in function.
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: missed: splitting region at control altering definition _17 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:182:80: missed: statement clobbers memory: _17 = _setjmp (&MEM <struct __jmp_buf_tag[1]> [(void *)&context + 8B]);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:182:80: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:182:80: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:182:80: missed: splitting region at dominance boundary bb6
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:175:74: missed: statement clobbers memory: ptl_aot_host (_144, 0, &D.6210);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:25:61: missed: statement clobbers memory: _249 = ptl_aot_failed (_248);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:25:87: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:68:71: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:166:57: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:37:84: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:36:80: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:68:71: missed: statement clobbers memory: fault (&context);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: note: ***** Analysis failed with vector mode V32QI
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: note: ***** The result for vector mode V32QI would be the same
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: note: ***** Re-trying analysis with vector mode V16QI
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: note: ***** Analysis failed with vector mode V16QI
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: note: ***** Re-trying analysis with vector mode V8QI
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: note: ***** Analysis failed with vector mode V8QI
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: note: ***** Re-trying analysis with vector mode V4QI
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: note: ***** Analysis failed with vector mode V4QI
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: missed: splitting region at dominance boundary bb32
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: missed: statement clobbers memory: .ABNORMAL_DISPATCHER (0);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: missed: splitting region at dominance boundary bb67
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:185:10: note: ***** Analysis failed with vector mode V4DI
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:185:10: note: ***** Skipping vector mode V32QI, which would repeat the analysis for V4DI
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:185:10: missed: splitting region at dominance boundary bb3
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:185:10: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:185:10: missed: splitting region at dominance boundary bb60
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:121: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:180:12: note: ***** Analysis failed with vector mode VOID
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:191:23: missed: statement clobbers memory: _3 = ptl_aot_run ("fn work(n: int) -> int\n    var checksum = 0\n    for y in range(n)\n        let ci = 2.0 * y / n - 1.0\n        for x in range(n)\n            let cr = 2.0 * x / n - 1.5\n            var zr = 0.0\n            var zi = 0.0\n            var k = 0\n            while k < 50 and zr * zr + zi * zi <= 4.0\n                let next_r = zr * zr - zi * zi + cr\n                zi = 2.0 * zr * zi + ci\n                zr = next_r\n                k += 1\n            end\n            if k == 50\n                checksum += 1\n            end\n        end\n    end\n    return checksum\nend\nprint(work(400))\n", 581, "/root/PotatoLang/bench/native/mandelbrot.ptl", dispatch, "\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x05\x00\x00\x00print\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00", 31, 1);
+potato_lang/tests/yukon_p8/p8b-generated/mandelbrot.c:191:23: note: ***** Analysis failed with vector mode VOID

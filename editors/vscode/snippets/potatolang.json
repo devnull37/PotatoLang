@@ -1,0 +1,204 @@
+{
+  "Print": {
+    "prefix": "print",
+    "body": [
+      "print(${1:\"Hello, potato world!\"})"
+    ],
+    "description": "Print values and a newline"
+  },
+  "F-string": {
+    "prefix": "pf",
+    "body": [
+      "print(f\"${1:text} {${2:value}}\")"
+    ],
+    "description": "Print an f-string"
+  },
+  "Let": {
+    "prefix": "let",
+    "body": [
+      "let ${1:name} = ${2:value}"
+    ],
+    "description": "Make a name that never changes"
+  },
+  "Var": {
+    "prefix": "var",
+    "body": [
+      "var ${1:name} = ${2:value}"
+    ],
+    "description": "Make a name that can change"
+  },
+  "If": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition}",
+      "\t$0",
+      "end"
+    ],
+    "description": "If block"
+  },
+  "If / else": {
+    "prefix": "ife",
+    "body": [
+      "if ${1:condition}",
+      "\t$2",
+      "else",
+      "\t$3",
+      "end"
+    ],
+    "description": "If with an else branch"
+  },
+  "If / elif / else": {
+    "prefix": [
+      "ifel",
+      "elif"
+    ],
+    "body": [
+      "if ${1:condition}",
+      "\t$2",
+      "elif ${3:condition}",
+      "\t$4",
+      "else",
+      "\t$5",
+      "end"
+    ],
+    "description": "Full if chain"
+  },
+  "While loop": {
+    "prefix": "while",
+    "body": [
+      "while ${1:condition}",
+      "\t$0",
+      "end"
+    ],
+    "description": "Loop while a condition is true"
+  },
+  "Forever loop": {
+    "prefix": [
+      "forever",
+      "while True"
+    ],
+    "body": [
+      "while True",
+      "\t$1",
+      "\tif ${2:done}",
+      "\t\tbreak",
+      "\tend",
+      "end"
+    ],
+    "description": "Loop until you break"
+  },
+  "Repeat": {
+    "prefix": "repeat",
+    "body": [
+      "for _ in range(${1:3})",
+      "\t$0",
+      "end"
+    ],
+    "description": "Do something n times"
+  },
+  "For range": {
+    "prefix": [
+      "for",
+      "fori"
+    ],
+    "body": [
+      "for ${1:i} in range(${2:0}, ${3:10})",
+      "\t$0",
+      "end"
+    ],
+    "description": "Count from a up to b (b left out)"
+  },
+  "For each": {
+    "prefix": [
+      "forin",
+      "foreach"
+    ],
+    "body": [
+      "for ${1:item} in ${2:items}",
+      "\t$0",
+      "end"
+    ],
+    "description": "Go through each item in a list or text"
+  },
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:x: int}) -> ${3:int}",
+      "\t$4",
+      "\treturn ${5:x}",
+      "end"
+    ],
+    "description": "Define a typed function"
+  },
+  "Record": {
+    "prefix": "type",
+    "body": [
+      "type ${1:Point}(${2:x}: ${3:float}, ${4:y}: ${5:float})"
+    ],
+    "description": "Define a record type"
+  },
+  "Test": {
+    "prefix": "test",
+    "body": [
+      "test \"${1:it works}\"",
+      "\tassert ${2:condition}",
+      "end"
+    ],
+    "description": "A test block, run by potato test"
+  },
+  "Spawn thread": {
+    "prefix": "spawn",
+    "body": [
+      "let ${1:h} = spawn ${2:work}(${3:args})",
+      "let ${4:result} = ${1:h}.join()"
+    ],
+    "description": "Run a function on a thread, then join it"
+  },
+  "Parallel map": {
+    "prefix": "parmap",
+    "body": [
+      "let ${1:results} = par_map(${2:f}, ${3:items})"
+    ],
+    "description": "Map a function over a list on all cores, in order"
+  },
+  "Python import": {
+    "prefix": "pyimport",
+    "body": [
+      "import py \"${1:numpy}\" as ${2:np}"
+    ],
+    "description": "Use a Python module"
+  },
+  "Ask for text": {
+    "prefix": "ask",
+    "body": [
+      "let ${1:answer} = input(\"${2:What is your name? }\")"
+    ],
+    "description": "Prompt and read a line of text"
+  },
+  "Ask for a number": {
+    "prefix": "asknum",
+    "body": [
+      "let ${1:amount} = parse_int(input(\"${2:How many potatoes? }\"))"
+    ],
+    "description": "Read a number (int | None: check for None)"
+  },
+  "Sleep": {
+    "prefix": "sleep",
+    "body": [
+      "time.sleep(${1:0.5})"
+    ],
+    "description": "Wait some seconds"
+  },
+  "Hello potato": {
+    "prefix": [
+      "hello",
+      "spud"
+    ],
+    "body": [
+      "draw potato",
+      "print(f\"Hello from {spud()}!\")",
+      "print(potato_fact())"
+    ],
+    "description": "A tiny potato greeting program"
+  }
+}

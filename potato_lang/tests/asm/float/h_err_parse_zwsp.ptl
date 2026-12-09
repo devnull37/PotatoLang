@@ -1,0 +1,2 @@
+# A zero width space is not white space: the text is not a number.
+say number("​5")

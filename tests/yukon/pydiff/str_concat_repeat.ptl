@@ -1,0 +1,6 @@
+var acc = ""
+for i in range(5)
+    acc += str(i)
+end
+print(acc, "ab" * 3, "-" * 10, "x" * 0 + "|")
+print("a" + "b" + "c", "py" in "happy", "z" not in "happy")

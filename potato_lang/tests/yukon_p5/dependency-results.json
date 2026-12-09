@@ -1,0 +1,14 @@
+{
+  "jit": {
+    "suites": 6,
+    "passed": 29,
+    "failed": 0,
+    "ignored": 0
+  },
+  "vm": {
+    "suites": 4,
+    "passed": 13,
+    "failed": 0,
+    "ignored": 0
+  }
+}

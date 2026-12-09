@@ -1,0 +1,47 @@
+# Deep nested lists under the garbage collector. A nest 300 levels deep: every level is the
+# list [level, the level below it]. Each level makes a lot of garbage before it is linked in,
+# so collections run while the nest is half built, and while the nest hangs on the stack.
+
+fn garbage(round)
+    var junk = []
+    for k in 1..41
+        junk += "junk {round}-{k}" * 3
+    end
+    ret len(junk)
+end
+
+fn build(depth)
+    var nest = []
+    for level in 1..depth + 1
+        let made = garbage(level)
+        nest = [level, nest]
+    end
+    ret nest
+end
+
+# Walk the nest and add up its levels.
+fn total_of(node)
+    if len(node) == 0
+        ret 0
+    end
+    ret node[0] + total_of(node[1])
+end
+
+# Walk the nest and count its levels.
+fn depth_of(node)
+    if len(node) == 0
+        ret 0
+    end
+    ret 1 + depth_of(node[1])
+end
+
+let nest = build(300)
+say "Built a nest of depth {depth_of(nest)}."
+say "Its levels add up to {total_of(nest)}."
+let top = nest[0]
+let below = nest[1]
+say "The top level is {top}, and the level under it is {below[0]}."
+
+# Build a second nest while the first one is still in use, then check both.
+let other = build(120)
+say "The second nest adds up to {total_of(other)}, and the first still {total_of(nest)}."

@@ -1,0 +1,8 @@
+# One value, or one list holding one value, is a fine answer for min and max.
+say min(nothing)
+say max(true)
+say min([nothing])
+say max([[]])
+say min([[1, 2]])
+say max([-0.5])
+say min(range(5, 6))

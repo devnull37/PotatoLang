@@ -1,0 +1,4 @@
+# UTF-8 text in and out, and the characters count as characters (not bytes)
+let s = ask("Enter input: \n")
+say s, len(s)
+say upper(s)

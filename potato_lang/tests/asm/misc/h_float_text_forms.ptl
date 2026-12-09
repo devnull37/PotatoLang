@@ -1,0 +1,4 @@
+# float() on text and ints, printed with the float printer.
+say float("3"), float("-0"), float("-0.0"), float("1.5e3"), float(7), float("  8.25 ")
+say float("9223372036854775807"), float("-9223372036854775807"), float("2.5e-3")
+say float("0.1") + float("0.2")

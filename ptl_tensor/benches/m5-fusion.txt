@@ -1,0 +1,18 @@
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+    Finished `bench` profile [optimized] target(s) in 1m 18s
+     Running benches/fused.rs (ptl_tensor/target/release/deps/fused-d12028c53ac8bfc1)
+M2: relu(a+b*c), 16777216 f32, SIMD=avx2+fma, samples=7, best and median, warm buffers
+threads=1 STREAM add=14.21 GB/s, fused=14.68 GB/s (103.3% STREAM); unfused/fused=5.37x
+best ms: STREAM=14.167, unfused=98.226, fused=18.286; median ms: STREAM=15.185, unfused=107.211, fused=22.717
+raw ms: STREAM=[14.673995, 18.347618, 44.253871000000004, 15.185458, 14.166530999999999, 14.488869999999999, 16.163193999999997]
+unfused=[120.75029900000001, 98.22635700000001, 98.229975, 101.43535100000001, 109.065382, 154.162792, 107.21141200000001]
+fused=[46.300762, 22.71724, 22.972999, 18.288766000000003, 56.782796000000005, 19.552041, 18.285698999999997]
+GATE >=2x unfused: PASS; GATE >=70% STREAM bandwidth (16 vs 12 bytes/element): PASS
+threads=8 STREAM add=23.68 GB/s, fused=38.85 GB/s (164.0% STREAM); unfused/fused=10.53x
+best ms: STREAM=8.500, unfused=72.772, fused=6.910; median ms: STREAM=12.199, unfused=120.147, fused=13.951
+raw ms: STREAM=[82.599836, 8.500312, 12.200014, 16.377336999999997, 10.649388, 12.01029, 12.198943]
+unfused=[72.772307, 75.658748, 155.51341299999999, 120.14747000000001, 204.20753, 192.805648, 103.370316]
+fused=[8.788504000000001, 6.9101479999999995, 15.320817, 13.950686000000001, 42.994870999999996, 15.97318, 11.538656]
+GATE >=2x unfused: PASS; GATE >=70% STREAM bandwidth (16 vs 12 bytes/element): PASS
+GEMM 64x128x784 threads=8: unfused=0.209 ms fused=0.158 ms speedup=1.32x
+GEMM 512x512x512 threads=8: unfused=4.351 ms fused=2.147 ms speedup=2.03x

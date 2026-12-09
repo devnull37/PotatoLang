@@ -1,0 +1,8 @@
+# Very big and very small floats sort by value, and sum and min and max treat them the same way.
+let big = 10.0 ^ 300
+let tiny = 10.0 ^ -5
+say sort([big, 0.0000000000000001, -big, 0.5, 10.0 ^ 16, tiny, -tiny, 0.0])
+say min([big, -big, tiny]), max([big, -big, tiny])
+say sum([big, big])
+say sum([tiny, tiny, tiny])
+say max(-0.0, 0.0), min(1.0, 0.0000000000000001)

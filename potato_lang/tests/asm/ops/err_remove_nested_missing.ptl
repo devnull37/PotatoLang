@@ -1,0 +1,3 @@
+# remove from a nested list, when the item is not there.
+let grid = [[1, 2], [3]]
+remove(grid[1], 9)

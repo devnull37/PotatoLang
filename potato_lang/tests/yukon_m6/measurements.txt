@@ -1,0 +1,174 @@
+M6 — JIT tensor path (Yukon)
+
+Implementation
+- Typed IR imports resolve to descriptor hosts for tensor arithmetic, scalar/tensor
+  arithmetic in either order, matmul, activations, reductions, softmax, losses,
+  reshape and strided slices. Hosts borrow kernel tensors directly, without boxed
+  argument vectors or builtin name lookup.
+- Adjacent, single-use compiler tensor temporaries recover expression trees.
+  Bounded M2 tile programs fuse eligible float chains and full reductions. Loads
+  after the first leaf must be total; effects and faults retain source order.
+  Mixed dtypes are not fused. Matmul remains a tile fusion boundary.
+- F9 symbolic shape contracts run once at function entry. New batch sizes use the
+  same compiled code. Frozen kernel shape checks still validate operations.
+- Native tensor-returning calls preserve tape nodes, including parameters inside
+  records, views and scalar/tensor operations. The reachable group is checked per
+  entry. Scalar AD reductions and indexed scalar loads retain the VM path because
+  the native scalar ABI does not carry tape nodes. Tracked M2 tiles use M2's
+  unfused, tape-preserving fallback.
+- Consumed unary expression temporaries reuse storage only when the descriptor,
+  runtime handle and underlying buffer are unique, contiguous and untracked.
+  Source locals remain borrowed. Domain errors are checked before mutation.
+- PTL_COPY_NOTES=1 emits P801 operation, reason and copied bytes. Rust consumers
+  can scope copies::enable_copy_events / take_copy_events around one step.
+  Storage materialization, host imports/exports, clones, tensor region copies,
+  indexed gathers and im2col packing are attributed. Computed kernel outputs and
+  internal SIMD/GEMM/reduction scratch traffic are excluded.
+
+Ownership and provenance
+M6 edits are tensor descriptor helpers and host/lowering/tracked-argument seams in
+potato_lang/src/jit; new jit/tensors.rs; ptl_rt's unique tensor mutation accessor;
+ptl_tensor copy instrumentation and safe unary reuse; M6 tests, measurement
+example, scripts and this report. P7 Constants::configure/string identities,
+cache/address lowering and tier-up methods are preserved. No commits or git write
+commands were used.
+
+The baseline is P7's isolated reconstruction of the P6 plain-code JIT, with both
+P7 and early M6 hooks removed. baseline-build.log and baseline-provenance.json
+record its build and hash. Before/after binaries are independent snapshots in
+M6 scratch, so later builds do not change a measurement midway through a run.
+The after binary includes concurrent P7 symbol/cache/worker code. Cache and
+background compilation are disabled for these comparisons; changes to native
+symbol lowering still exist, so wall-time differences are not attributed solely
+to M6. after-provenance.json identifies the corrected P7 inlining symbol prefix.
+The provisional-* timing batch predates that fix and is excluded from results.
+
+Measurement method
+All builds/tests and CPU measurements hold the shared
+/root/.cache/ptl-targets/p7/cargo-heavy.lock. Cargo uses nice 10, -j 2 and
+--test-threads=2. Target and scratch paths are under /root/.cache/ptl-targets/m6.
+PTL_THREADS=2, PTL_JIT_CACHE=0 and PTL_JIT_THREADS=0 for M6 measurements.
+No dependencies were installed. Final references were refreshed with the existing
+/root/dimba-distill-private/.venv: PyTorch 2.8.0+cpu and NumPy 2.4.6. OMP and OpenBLAS
+thread counts are 2; PyTorch intra-op threads are 2 and inter-op threads are 1.
+
+measure.py runs each unchanged examples/ml example seven times per engine,
+rotating baseline JIT, M6 JIT and M6 VM order. Every exit code and byte of stdout
+must agree. ml-results.json retains raw whole-process times, best/median, source
+and binary hashes, and extra JIT statistics. Whole-process time includes frontend,
+JIT compilation, training and evaluation.
+
+prepare_references.py exports the exact existing example inputs and initial
+parameters through the baseline VM. references.py times matching NumPy or PyTorch
+training schedules plus evaluation, excluding Python imports and input loading.
+These reference timings therefore have a narrower scope than the PTL CLI times.
+Minibatch shuffle order differs between the Python RNGs and PTL's Philox stream.
+
+mnist_epoch.ptl follows the M5 real MNIST MLP: 60000/10000 normalized examples,
+784 -> 128 ReLU -> 10, f32, Adam lr=0.001, batch 64, seed 42. The timer covers one
+epoch including shuffled batch materialization and optimizer updates, excluding
+loading, parameter initialization and evaluation. mnist_measure.py runs seven
+alternating baseline/M6 pairs and requires identical loss/accuracy stdout after
+removing only the timing line. The PyTorch comparison starts from the exact PTL
+parameters and data, uses the same size/schedule/thread count and timer scope;
+its shuffle permutation differs. Raw data hashes are recorded by the M5 artifact
+ptl_tensor/benches/m5-mnist-data.json.
+
+m6_measure warms embedded synchronous native functions before timing. It
+subtracts a scalar loop with the same iteration count from 200000 relu calls,
+seven samples each for zero/one-element f32 tensors. The reported value includes
+kernel work, result allocation and ownership bookkeeping, making it an upper
+bound on dispatch alone. The same kernel is also timed directly in a Rust loop;
+subtracting that cost gives a separate estimate of native dispatch and descriptor
+ownership overhead. Both measurements and raw samples are retained. --step scopes
+P801 collection to a second, warmed SGD
+step after creating inputs; it excludes setup and the first compilation.
+
+Final timings (2026-10-10)
+
+Seven samples per engine, two threads. Times below are best / median.
+
+Existing ML examples, whole-process milliseconds:
+example            baseline JIT       M6 JIT             M6 VM
+linear_regression  10.914 / 12.086    13.697 / 16.676    8.685 / 11.132   
+mlp                16.511 / 17.842    17.059 / 20.211    11.862 / 16.251  
+cnn                19.440 / 34.175    23.719 / 33.938    18.748 / 30.139  
+char_bigram        13.131 / 14.928    13.226 / 20.040    12.053 / 15.258  
+kmeans             7.222 / 7.645      8.896 / 10.702     7.371 / 8.493    
+
+All 105 timed example processes passed and stdout agreed byte for byte.
+Raw samples, source/binary hashes and native statistics: ml-results.json.
+
+Refreshed Python references, training + evaluation milliseconds:
+example            best / median
+linear_regression  2.256 / 2.381
+mlp                90.553 / 98.890
+cnn                62.942 / 82.523
+char_bigram        55.654 / 76.284
+kmeans             0.872 / 1.248
+Reference timings exclude imports, input loading and PTL frontend/JIT startup;
+these small-example reference/process rows have different scopes.
+
+Real MNIST, one training epoch seconds (loading/evaluation excluded):
+baseline JIT       3.620993 / 3.772090
+M6 JIT             3.699596 / 3.913893
+PyTorch CPU        2.386671 / 2.446512
+M6 / PyTorch: 1.5501x best; 1.5998x median.
+MNIST <= 1.5x gate: MISS on both best and median; retained as a measured
+performance exception. No performance rewrite was made during this continuation.
+All 14 PTL runs agreed: mean loss 0.296224, test accuracy 0.9512.
+PyTorch accuracy was 0.9531 in all seven runs (different shuffle stream).
+Raw samples: mnist-results.json and mnist-reference.json.
+
+Native relu dispatch, microseconds per operation (200000 calls/sample):
+size  full native call      direct kernel         estimated dispatch
+      best / median         best / median         best / median
+0     0.395763 / 0.527635    0.232606 / 0.392559    0.058267 / 0.149967
+1     0.614443 / 0.700850    0.473056 / 0.522458    0.080390 / 0.175743
+Full-call time subtracts the scalar control loop but includes allocation, kernel
+work and ownership. Estimated dispatch also subtracts the direct kernel cost.
+The <= 0.5 us dispatch gate passes for every paired estimate; the full-call
+upper bound has medians above 0.5 us. Shared-VPS timing noise remains in the
+subtraction. Raw samples: dispatch.txt.
+
+P801: one warmed SGD step reports 7 copy events, 664 bytes; operation, reason
+and byte count appear in copy-step.txt. The step retains VM dispatch for its
+indirect grad call; two tensor forward calls execute natively.
+The complete small MLP run records 4523 events / 281168 bytes;
+copy-mlp.txt includes setup, training and evaluation.
+
+Timing provenance: final-timing-provenance.json retains binary/input hashes.
+The preserved final-symbol-fix snapshots exclude later concurrent interpreter/VM
+fixes. M6 tensor/JIT and kernel sources are unchanged. Correctness is rechecked
+against the current working tree separately below.
+
+
+Final verification (2026-10-10)
+- Full potatolang release suite: 37 targets; 394 eligible tests pass after the
+  cache-environment correction below. Two existing opt-in tests stay ignored:
+  throughput_gate and profile_fib_pairs. full-suite.log retains the original run.
+- The original run had 393 passes and one harness-induced failure: M6's global
+  PTL_JIT_CACHE=0 disabled the cache expected by P7's cache-hit test. Rerunning
+  yukon_p7 with PTL_JIT_CACHE=1 and XDG_CACHE_HOME inside M6 scratch passed all
+  three tests. No P7 source change was made. See full-suite-p7-env-correction.log.
+- Standalone full suites, including doc tests: ptl_tensor 78, ptl_rt 65, ptl_vm 13,
+  ptl_jit 37 passed; no failures or ignores (full-<crate>.log).
+- Concurrent interpreter/VM edits were detected by hashes. The twelve affected
+  integration targets were rebuilt and rechecked: 143 passed, 0 existing ignored,
+  zero failures (concurrent-runtime-recheck.log). Standalone ptl_vm was rerun
+  successfully too. Source hashes stayed stable during this final recheck.
+  The first recheck invocation named two nonexistent targets; its corrected
+  invocation uses only actual test files. This required no source fix.
+- M6's nine tensor/JIT integration tests pass in both the full run and recheck.
+  final-verification-provenance.json records source hashes and toolchain.
+- Commands: nice -n 10 cargo test --release --offline -j 2 --manifest-path
+  <crate>/Cargo.toml -- --test-threads=2; all builds/tests/measurements serialized
+  with /root/.cache/ptl-targets/p7/cargo-heavy.lock. CARGO_TARGET_DIR and TMPDIR
+  stay under /root/.cache/ptl-targets/m6; no scratch in /tmp.
+- This continuation changes measurement artifacts and the M6 design status only.
+  It makes no implementation rewrite or commit.
+- Cleanup completed: /root/.cache/ptl-targets/m6 (including target, baseline
+  snapshots and scratch/data) was deleted after validation and timing. Binary
+  and input hashes and all raw results remain in the M6 report artifacts. The
+  failed cache test's uniquely owned leftover fixture was removed; P7 agent
+  files were preserved.

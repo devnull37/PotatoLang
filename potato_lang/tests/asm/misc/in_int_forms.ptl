@@ -1,0 +1,10 @@
+# Whole numbers typed in: signs, spaces, leading zeros, the biggest and smallest
+let a = int(ask("Enter input: \n"))
+let b = int(ask("Enter input: \n"))
+let c = int(ask("Enter input: \n"))
+let d = int(ask("Enter input: \n"))
+let e = int(ask("Enter input: \n"))
+let f = int(ask("Enter input: \n"))
+let g = int(ask("Enter input: \n"))
+say a, b, c, d, e, f, g
+say type_of(a), type_of(e)

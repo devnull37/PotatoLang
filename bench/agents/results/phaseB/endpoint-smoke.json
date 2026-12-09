@@ -1,0 +1,77 @@
+{
+  "outline": {
+    "schema": "ptl.outline/2",
+    "file": "/root/.cache/ptl-targets/e5/endpoint-smoke/main.ptl",
+    "items": [
+      {
+        "sym": "let x",
+        "kind": "let",
+        "at": "/root/.cache/ptl-targets/e5/endpoint-smoke/main.ptl:1:1-10",
+        "sig": "let x = 1",
+        "hash": "a73e0c",
+        "doc": null
+      }
+    ]
+  },
+  "guard_rejected": {
+    "ok": false,
+    "reply": {
+      "schema": "ptl.edit-result/2",
+      "ok": false,
+      "changed": [],
+      "hashes": {},
+      "diags": [
+        {
+          "code": "A602",
+          "sev": "error",
+          "at": "/root/.cache/ptl-targets/e5/endpoint-smoke/main.ptl:1:1-3:4",
+          "sym": "fn increment",
+          "msg": "stale hash for `fn increment`; file unchanged",
+          "hint": "show the symbol again and retry with its current hash",
+          "expected": "ce7533",
+          "found": "000000",
+          "fixes": []
+        }
+      ]
+    }
+  },
+  "guard_accepted": {
+    "ok": true,
+    "reply": {
+      "schema": "ptl.edit-result/2",
+      "ok": true,
+      "changed": [
+        "fn increment"
+      ],
+      "hashes": {
+        "fn increment": "6486c9"
+      },
+      "diags": []
+    }
+  },
+  "fix": {
+    "schema": "ptl.fix/2",
+    "applied": [
+      {
+        "id": "W504.use-let",
+        "at": "/root/.cache/ptl-targets/e5/endpoint-smoke/main.ptl:1:5-6",
+        "sym": null
+      }
+    ],
+    "skipped": [],
+    "remaining": [],
+    "diff": "--- a//root/.cache/ptl-targets/e5/endpoint-smoke/main.ptl\n+++ b//root/.cache/ptl-targets/e5/endpoint-smoke/main.ptl\n@@ -1,2 +1,2 @@\n-var x = 1\n+let x = 1\n print(x)\n"
+  },
+  "check_after_fix": {
+    "schema": "ptl.check/2",
+    "ok": true,
+    "files": 1,
+    "counts": {
+      "error": 0,
+      "warning": 0,
+      "info": 0
+    },
+    "diags": [],
+    "truncated": null
+  }
+}

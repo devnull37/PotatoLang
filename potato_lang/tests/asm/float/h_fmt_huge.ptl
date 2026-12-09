@@ -1,0 +1,4 @@
+# The largest doubles, and powers of two near the top of the range.
+let maxf = 2.0 ^ 1023 * (2.0 - 2.0 ^ -52.0)
+say maxf, -maxf, 2.0 ^ 1023, -2.0 ^ 1023
+say 2.0 ^ 1000, 10.0 ^ 308, 9.0 * 10.0 ^ 307

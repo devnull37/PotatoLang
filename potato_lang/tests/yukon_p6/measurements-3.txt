@@ -1,0 +1,155 @@
+Measured 2026-10-10 (Asia/Dubai). Rust 1.99.0, gcc 14.2.0, Cranelift 0.136.
+
+P6c - JIT code quality on typed numeric code (follow-up to measurements.txt / P6)
+
+Result
+`potato run` (JIT) on the bench/native numeric tasks moved from a 2.9x geomean to 2.3x of
+gcc -O2 in steady state (cycles), and from 3.5x to 3.0x for the real whole-process command
+(warm code cache, startup included). The P6 gate (<=1.5x gcc -O2 on the typed numeric suite)
+is STILL NOT MET: the same-batch P6 probe geomean fell from 4.14x to 3.30x. Output parity is
+unchanged (see Verification). Compile time is lower, not higher (table below).
+Work was done in ptl_jit/src/jit.rs (+ ptl_jit/tests/p6c.rs), potato_lang/src/jit/{lower,tier}.rs
+and the signature registry in potato_lang/src/yukon/{signatures,checker,hir,type_query}.rs.
+
+Method
+perf_event_open counters (user-mode instructions and cycles, inherited by threads) read around
+a fresh process: the shared VPS has load average 6-8 from other agents, so wall time varied
++-5-10% between identical runs while instruction counts were exactly repeatable. Tables use
+the minimum over 7 (steady state) or 15 (whole process) runs; "ratio" is potato/C on the same
+metric. C is gcc -O2 -ffp-contract=off -fno-math-errno on the unchanged bench/native/*.c. Before =
+the release binary built from the tree before this work (same flags as after: codegen-units=16).
+Steady state uses scaled copies of the same sources so startup is negligible (fib(39), 60M
+loop iterations, 400k nbody steps, spectral n=1200, mandelbrot 1600, 200M points; setup-big.sh).
+Whole process uses the unchanged bench/native sizes. Warm = persistent code cache populated;
+first run = PTL_JIT_CACHE=0. Raw tables: p6c-tools/*.txt; tools: p6c-tools/*.py.
+
+1. Steady state (cycles, millions; ratio vs gcc -O2; user instructions in millions)
+task            C cycles   before cycles (ratio)   after cycles (ratio)   instr before -> after
+fib                540.3     1925.6 (3.56x)          1632.5 (3.02x)       8830.5 -> 7063.6
+loop3m             722.8     1077.4 (1.49x)          1005.3 (1.39x)       1990.1 -> 1927.1
+nbody               98.0      439.7 (4.48x)           230.2 (2.35x)       1260.9 ->  729.5
+spectral-norm      294.0     1563.8 (5.32x)           917.3 (3.12x)       4918.4 -> 3590.4
+mandelbrot         924.3     1022.4 (1.11x)          1026.7 (1.11x)       2946.6 -> 2938.4
+points             200.5      827.9 (4.13x)           785.5 (3.92x)       3610.7 -> 4007.7
+geomean ratio                  2.89x                    2.26x
+(points executes 11% more instructions but fewer cycles: regalloc layout noise; C vectorizes it.)
+
+2. Whole process, official bench/native sizes, warm cache (wall ms best of 15; cycles in millions)
+task           C ms    before ms (ratio)   after ms (ratio)    cycles before -> after (ratio after)
+fib            30.6    138.1 (4.51x)       111.3 (3.63x)       261.1 -> 214.6 (3.05x)
+loop3m         15.5     28.0 (1.80x)        24.5 (1.58x)        60.7 ->  56.0 (1.54x)
+nbody           2.6     16.9 (6.49x)        12.5 (4.82x)        32.3 ->  21.0 (4.12x)
+spectral-norm   8.0     45.8 (5.75x)        29.8 (3.74x)       107.6 ->  66.0 (3.51x)
+mandelbrot     24.4     33.5 (1.37x)        35.2 (1.44x)        72.5 ->  71.3 (1.21x)
+points          5.1     21.3 (4.21x)        22.3 (4.40x)        47.6 ->  46.6 (4.49x)
+geomean ratio                 3.47x               2.95x                 3.29x -> 2.68x
+(mandelbrot and points wall differences are within the +-5% noise; their cycle counts did not rise.)
+The floor that remains for the short tasks is process startup, not generated code: an empty
+"print" program costs 9.29M user instructions / 6.1M cycles / ~6 ms wall before this work against
+about 0.6 ms for a C process. The lazy signature registry (section 5) cut it to 6.22M instructions /
+4.8M cycles (wall within noise). nbody (C 2.6 ms) and points (C 5.1 ms) cannot get below ~2x
+while startup is ~6 ms; the rest of that cost is in the frontend (the resolver builtin registry
+and checker setup), which belongs to other work packages.
+
+3. First run, no code cache (wall ms best of 9; includes cold compile, tier-up and OSR)
+task         C ms   before   after
+fib          33.2   124.2    97.8
+loop3m       15.4    31.6    28.9
+nbody         3.4    32.5    31.9
+spectral-norm 9.6    76.5    51.6
+mandelbrot   24.3    41.6    38.9
+points        4.9    23.9    21.8
+nbody's first run is dominated by compiling (cold ~5 ms + speed ~6 ms) and running cold code
+until the speed code is installed; see Open work.
+
+4. Compile time (ms, synchronous: cold tier + speed tier, min of 7)
+task             before          after
+fib              1.0 + 1.4       0.7 + 2.3   (second inlining round)
+loop3m           1.0 + 0.7       0.7 + 0.6
+nbody           10.0 + 5.5       5.3 + 5.9
+spectral-norm    8.0 + 7.0       5.9 + 8.6
+mandelbrot       4.8 + 2.8       2.7 + 2.9
+points           1.2 + 0.6       0.8 + 0.7
+Sum over the six tasks: 44.0 ms before, 37.1 ms after (cold tier now uses Cranelift's single-pass
+register allocator; the speed tier is a little larger where inlining or list hoisting applies).
+
+5. P6 typed probes (bench/perf/p6.py, 5 rotated runs, cpu 7, same batch; best wall ms, ratio vs gcc -O2)
+probe         gcc -O2   before          after
+points         6.36     23.96 (3.77x)   20.96 (3.30x)
+sum_floats    15.50     29.76 (1.92x)   30.48 (1.97x)
+bounds         9.73     54.24 (5.57x)   35.37 (3.63x)
+inline         6.07     44.07 (7.26x)   30.21 (4.98x)
+geomean                 4.14x           3.30x        (gate <=1.5x: NOT MET)
+Raw samples: numeric-p6c.json (load average during the batch 5.6-7.9).
+
+What changed, and what each change was worth
+Profile first: `potato profile` attributes all time to the one hot function per task, so the
+cost was found in the emitted CLIF/machine code (PTL_JIT_DUMP) and in instruction counts. perf is
+not installed here; the counters above come from perf_event_open directly.
+ - Leaf functions (no IR or host calls) skip the native stack probe and the depth-counter
+   update/restore; they still test depth >= limit, so a leaf called at the recursion limit still
+   faults exactly as before (test leaf_callee_at_the_depth_limit_still_faults). Inlined into a
+   loop this removes about a dozen instructions per iteration (spectral-norm's inlined `a(i,j)`:
+   4198M -> 3449M instructions from this change alone), the largest single win there.
+ - Loop-invariant list facts. For every list local that a loop only indexes (never reassigned,
+   appended to, popped or copied, element type without RC) the length is loaded once before the loop
+   and written lists are made unique once (copy-on-write test removed from every store). The length
+   rides in the OSR snapshot so tier transfer restores it. Negative-index normalisation is dropped
+   for indexes proven non-negative (range variables with a non-negative start, literals, len,
+   sums/products/mod of those). nbody: 1261M -> 729M instructions in total; with the list facts
+   switched off the same build executed 1021M (they are ~25% of the old count).
+ - Constant operands: x+k / x-k overflow is a compare of the result against x (fuses into a
+   branch, no 64-bit constants); x//k and x%k for constant k>0 are a shift/mask for powers of two
+   and one multiply-based quotient otherwise (previously two divisions: sdiv and srem), with a
+   3-instruction Python-mod fix-up. `true and cmp` and single comparisons no longer materialise
+   an i8 flag before branching (lower.rs: a one-operator chain is the compare expression itself).
+ - Calls: two inlining rounds instead of one (a recursive function inlines its own exposed
+   calls twice): fib 8830M -> 7064M instructions together with the compare fusion.
+ - Loops: counted loops and small while conditions are rotated (test at the bottom); the OSR
+   resume entry gets its own block so the ordinary latch has one predecessor; literal bounds and
+   steps stay immediates instead of snapshot-restored registers (fewer live values).
+ - Loop-free functions no longer emit the OSR resume dispatch.
+ - Compile time: single-pass register allocation for the cold (opt none) tier.
+ - Startup: the signature registry in yukon/signatures.rs parsed all ~300 builtin overload
+   strings on first use of any builtin (5.7M instructions for `print`); entries now parse on first
+   use (-3.1M instructions per run of any program).
+
+Tried and rejected (measured)
+ - Sticky integer-overflow flag with one test per block (Jit::defer_checks, deopt through the
+   existing diagnostic replay): +8% instructions on loop3m, +11% on points, +9% on mandelbrot.
+   x86 compare-and-branch fuses; setcc+or+test does not, so n deferred checks cost more than n
+   fused branches. Removed again.
+ - Deferring float finite checks: the exact rule (non-finite result from finite operands) is not
+   a sticky property because `inf` is a legal value, so a sticky flag cannot decide fault versus
+   legitimate infinity without a live-host continuation of the VM replay. The per-statement check
+   (sub, ucomisd, jp) stays.
+ - Reloading list lengths from the header instead of caching them: 5% more instructions on nbody, no cycle gain.
+ - A third inlining round: 4% fewer fib instructions, rejected for code growth.
+
+Verification (all with `nice -n 10`, cargo -j 1, --test-threads=2; logs p6c-*.log)
+ - ptl_jit: every suite passes (new tests/p6c.rs: constant divisors against Python floor
+   semantics including i64::MIN and -1, constant-operand overflow at the boundaries, hoisted lists
+   with copy-on-write sharing / negative indexes / index past the end / push in the loop / while
+   loops, leaf callee at the depth limit; differential reference-interpreter test unchanged).
+ - Root release suites yukon_p4/p5/p6/p7/p10/m6/vm/r4: 99 tests pass (p6c-root-tests.log).
+ - Public parity (stdout, exit, full detailed diagnostic JSON) interp/VM/JIT: 678/678 identical,
+   also with PTL_TIER_AFTER=1,1 PTL_JIT_THREADS=0 PTL_JIT_CACHE=0 (speed tier compiled on the first
+   call, loops transferred at the first latch).
+ - scripts/fuzz-yukon-jit.py: 100,000 programs seed 20533, 0 divergences; 50,000 programs seed 777
+   with early tier-up (every native call compiled by the speed tier), 0 divergences.
+ - New fuzz-loops.py generator (typed loops, list[int]/list[float], negative/computed indexes,
+   constant div/mod, steps, while, break/continue, recursion, errors) compares --tier vm with
+   --tier jit under early tier-up: 6,000 programs (PTL_TIER_AFTER=1,1) and 3,000 programs
+   (1,3, transfer after three iterations): 0 divergences, rendered stderr included.
+ - scripts/fuzz-vm.py: 1,500 programs, 487 comparable (same), 1,013 skipped by the tool, 0 differ.
+ PTL_TIER_AFTER=calls,loops (tier.rs) is a testing aid that sets the tier-up counters.
+
+Open work
+ - Gate still unmet: remaining gaps are Cranelift code quality (spills in OSR-enabled speed code,
+   unfused add-overflow branches, one-operand imul for constant multiply), overflow/bounds checks
+   that C does not have, and startup. Ideas with measured potential: a second speed artifact
+   compiled without OSR entries for warm-cache runs (frees registers), range facts from branch
+   conditions to drop some overflow checks (fib, mandelbrot), bounds-check facts across statements
+   (nbody ~7%), loop versioning on trip count to drop counter-derived overflow checks (points).
+ - First-run latency: cold nbody costs ~11 ms of compilation plus slow cold execution.
+ - Startup: resolver/checker registries still cost ~6M instructions per process.

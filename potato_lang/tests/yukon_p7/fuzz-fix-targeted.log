@@ -1,0 +1,89 @@
+   Compiling ptl_vm v0.1.0 (/root/PotatoLang/ptl_vm)
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `release` profile [optimized] target(s) in 1m 56s
+     Running tests/yukon_p5.rs (/root/.cache/ptl-targets/p7/release/deps/yukon_p5-e1d0540f2277de70)
+
+running 17 tests
+test direct_native_calls_execute_the_callee_shape_guards ... ok
+test dynamic_and_unsupported_functions_fall_back ... ok
+test hello_does_not_compile ... ok
+test imported_functions_do_not_match_native_entries_by_name ... ok
+test inferred_fib_tiers_up_during_the_first_call ... ok
+test lazy_unused_functions_and_default_keywords ... ok
+test list_unpacking_falls_back_without_disabling_unrelated_native_functions ... ok
+test faults_retain_exact_vm_diagnostics_and_effects_happen_once ... ok
+test loop_threshold_and_continue ... ok
+test permissive_floats_and_custom_depth_limits_use_the_vm ... ok
+test native_handles_and_lists_keep_value_semantics ... ok
+test permissive_numeric_annotations_preserve_observable_integer_values ... ok
+test shared_runtime_rng_and_exit ... ok
+test tensor_entry_contracts_are_fresh_per_call ... ok
+test the_thousandth_call_triggers_speed_compilation ... ok
+test top_level_native_loop_faults_keep_the_module_environment ... ok
+test public_race_runs_all_four_tiers ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/yukon_p6.rs (/root/.cache/ptl-targets/p7/release/deps/yukon_p6-f4c2a20a33509b67)
+
+running 9 tests
+test active_nested_ranges_transfer_once_without_repeating_effects ... ok
+test annotated_list_growth_validates_only_new_elements ... ok
+test list_methods_preserve_copies_arguments_and_fault_locals ... ok
+test mixed_comparisons_keep_large_integers_exact_in_native_code ... ok
+test monomorphic_integer_float_annotations_keep_integer_storage_native ... ok
+test native_formats_membership_and_comprehensions_match_bytecode ... ok
+test native_indexed_writes_release_dead_list_snapshots ... ok
+test while_osr_transfers_live_lists_and_preserves_fault_replay ... ok
+test list_growth_is_linear_in_all_enabled_tiers ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+
+     Running tests/yukon_p7.rs (/root/.cache/ptl-targets/p7/release/deps/yukon_p7-13611b212d6b9c00)
+
+running 3 tests
+test background_tier_up_installs_at_safepoints_and_preserves_cow_and_osr ... ok
+test fresh_process_cache_rebinds_strings_lists_calls_and_faults ... ok
+test asynchronous_osr_fault_replay_preserves_output_and_complete_diagnostics ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+
+     Running tests/yukon_r4.rs (/root/.cache/ptl-targets/p7/release/deps/yukon_r4-bcf5fc24c8116a97)
+
+running 14 tests
+test close_numbers_and_tensor_shape_and_tolerances ... ok
+test assert_close_keyword_failures_keep_sides_and_text_faults_keep_fixes ... ok
+test close_preserves_scalar_assertion_semantics_during_autodiff ... ok
+test equality_sides_are_evaluated_once ... ok
+test deadlines_kill_infinite_loops_and_sleep_within_100ms ... ok
+test fails_is_lazy_test_only_and_recovers_fault_context ... ok
+test output_is_bounded_at_unicode_boundaries ... ok
+test output_and_memory_caps_produce_limit_envelopes ... ok
+test rerun_selects_exact_failures_across_files_and_shell_quotes ... ok
+test seed_input_exit_and_stream_are_preserved ... ok
+test test_state_is_reproducible_and_fail_fast_counts_skips ... ok
+test setup_faults_and_test_exit_are_reported ... ok
+test warnings_are_attached_to_tests ... ok
+test thirty_golden_ndjson_files ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+
+     Running tests/yukon_vm.rs (/root/.cache/ptl-targets/p7/release/deps/yukon_vm-4b3050444c71f24b)
+
+running 13 tests
+test collections_and_closures ... ok
+test deep_calls_use_vm_frames ... ok
+test faults_retain_stack ... ok
+test formats_and_records ... ok
+test lazy_translation ... ok
+test loops_break_continue ... ok
+test method_receiver_faults_and_none_string_coercion_match_reference ... ok
+test read_only_methods_preserve_receiver_places_and_callback_changes ... ok
+test recursion ... ok
+test scalar_calls_and_globals ... ok
+test test_blocks_run_only_when_requested ... ok
+test typed_mutation_fault_preserves_previous_value ... ok
+test corpus_matches_reference ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+

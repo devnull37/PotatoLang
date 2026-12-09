@@ -1,0 +1,2 @@
+# The gap here is far bigger than an i64. It must be caught, not wrapped around.
+say range(-9223372036854775807, 9223372036854775807 + 1)

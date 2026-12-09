@@ -1,0 +1,152 @@
+   Compiling ptl_tensor v0.1.0 (/root/PotatoLang/ptl_tensor)
+    Finished `release` profile [optimized] target(s) in 1m 17s
+     Running unittests src/lib.rs (/root/.cache/ptl-targets/m6/release/deps/ptl_tensor-78a701c10af48514)
+
+running 20 tests
+test autograd::arena_tests::arena_handles_overaligned_and_large_closures ... ok
+test autograd::arena_tests::closure_destructors_run_on_consumption_error_and_unreachable_nodes ... ok
+test dtype::tests::erf_values ... ok
+test dtype::tests::python_floor_div_mod ... ok
+test gemm::tests::gemm_i32_exact ... ok
+test gemm::tests::gemm_strided_transposed ... ok
+test pool::tests::limited_jobs_use_few_threads ... ok
+test pool::tests::runs_every_task_once_and_nests_serially ... ok
+test pool::tests::task_panic_is_reraised ... ok
+test gemm::tests::gemm_matches_naive_many_shapes ... ok
+test shape::tests::numpy_broadcast_rules ... ok
+test shape::tests::walk_merges_contiguous_and_handles_negative_strides ... ok
+test shape::tests::walk_range_chunks_cover_everything_once ... ok
+test shape::tests::yukon_broadcast_rule ... ok
+test simd::tests::fold_and_maps ... ok
+test simd::tests::simd_exp_matches_scalar ... ok
+test rng::tests::deterministic_and_sane ... ok
+test tensor::tests::float_repr_like_python ... ok
+test tensor::tests::python_slice_indices ... ok
+test storage::tests::aligned_zeroed_and_reused ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/blas.rs (/root/.cache/ptl-targets/m6/release/deps/blas-b159af65084a388e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fused.rs (/root/.cache/ptl-targets/m6/release/deps/fused-3096886b840279e8)
+
+running 10 tests
+test gemm_epilogues_edges_k_panels_strides_and_batches ... ok
+test reductions_match_m1_tree_order ... ok
+test all_float_ops_and_random_long_chains ... ok
+test safe_gemm_wrapper_validates_and_does_not_touch_padding ... ok
+test signed_zero_and_nonfinite_values ... ok
+test relu_mul_add_scalar_order_and_no_contraction ... ok
+test strides_bias_broadcast_scalar_and_shape_checks ... ok
+test tracked_tile_and_gemm_inputs_keep_gradients ... ok
+test validation_and_fallbacks ... ok
+test streaming_stores_preserve_rounding_and_are_visible_after_join ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+     Running tests/gradcheck.rs (/root/.cache/ptl-targets/m6/release/deps/gradcheck-71ae22247679b753)
+
+running 8 tests
+test grad_api_behaviour ... ok
+test grad_composite_mlp_and_reuse ... ok
+test grad_matmul ... ok
+test grad_binary_ops_with_broadcasting ... ok
+test grad_shape_ops ... ok
+test grad_softmax_family ... ok
+test grad_unary_ops ... ok
+test grad_reductions ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/io.rs (/root/.cache/ptl-targets/m6/release/deps/io-6478aa0cc58b0e92)
+
+running 3 tests
+test npy_foreign_layouts ... ok
+test csv_parsing ... ok
+test npy_roundtrip_all_dtypes ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/m4_edges.rs (/root/.cache/ptl-targets/m6/release/deps/m4_edges-5f06cd62f0449c19)
+
+running 6 tests
+test finite_difference_checker_f32_and_invalid_requests ... ok
+test assignment_vjps_keep_snapshots_and_reduce_broadcast_sources ... ok
+test product_with_zeros_empty_axes_and_reversed_views ... ok
+test unused_parameters_and_duplicate_wrt_handles ... ok
+test zero_power_is_finite_and_scalar_softmax_keeps_m1_axis_fault ... ok
+test unwinding_errors_stale_nodes_and_thread_local_tapes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/m5_training.rs (/root/.cache/ptl-targets/m6/release/deps/m5_training-d3d87b15ceb2fa71)
+
+running 7 tests
+test adam_matches_scalar_bias_correction_and_keeps_snapshots ... ok
+test global_norm_is_stable_and_clipping_is_functional ... ok
+test minibatches_shuffle_samples_include_tail_and_preserve_alignment ... ok
+test nonfinite_faults_at_first_primitive_and_scoped_override_restores ... ok
+test nonfinite_rows_do_not_hide_finite_row_overflow ... ok
+test stable_losses_large_logits_and_dense_label_gradients ... ok
+test fused_relu_cannot_hide_negative_overflow_even_in_parallel_tiles ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/m6.rs (/root/.cache/ptl-targets/m6/release/deps/m6-8c612d05e3e5100d)
+
+running 2 tests
+test failed_reuse_keeps_source_and_copy_events_are_attributed ... ok
+test consumed_unique_buffer_reuses_but_aliases_views_and_tape_do_not ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/m7_model.rs (/root/.cache/ptl-targets/m6/release/deps/m7_model-86c68179145d490e)
+
+running 8 tests
+test attention_masks_stability_and_repeated_use ... ok
+test arguments_nonfinite_and_snapshots ... ok
+test convolution_matches_scalar_reference_strides_padding_views_and_empty ... ok
+test dropout_identity_mask_and_rng_consumption ... ok
+test nonfinite_in_other_rows_cannot_hide_new_model_faults ... ok
+test pool_ties_overlaps_and_embedding_accumulate ... ok
+test saved_model_values_are_immutable_under_cow_writes ... ok
+test finite_differences_all_m7_vjps ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/ops.rs (/root/.cache/ptl-targets/m6/release/deps/ops-ef2d4e2730e655ea)
+
+running 10 tests
+test concat_stack_onehot ... ok
+test construction_and_metadata ... ok
+test errors_have_codes ... ok
+test elementwise_and_broadcasting ... ok
+test int_and_bool_dtypes ... ok
+test matmul_values ... ok
+test reductions ... ok
+test softmax_and_cross_entropy_values ... ok
+test views_slicing_reshape_transpose ... ok
+test large_elementwise_parallel_matches_scalar ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/props.rs (/root/.cache/ptl-targets/m6/release/deps/props-2e0bad4566663994)
+
+running 1 test
+test every_op_matches_the_scalar_reference ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.90s
+
+   Doc-tests ptl_tensor
+
+running 3 tests
+test src/autograd.rs - autograd::GradTape (line 210) ... ok
+test src/autograd.rs - autograd (line 11) ... ok
+test src/lib.rs - (line 21) ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+

@@ -1,0 +1,27 @@
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+    Finished `release` profile [optimized + debuginfo] target(s) in 18.99s
+     Running unittests src/lib.rs (/root/.cache/ptl-targets/p7b/release/deps/ptl_jit-88b478e6afdee51d)
+
+running 5 tests
+test cache::tests::batch_link_falls_back_for_unsupported_or_out_of_range_relocations ... ok
+test cache::tests::batch_link_relocates_function_offsets_and_absolute_symbols ... ok
+test num::tests::pow_and_shift ... ok
+test num::tests::repr_matches_python ... ok
+test num::tests::truediv_large ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cache.rs (/root/.cache/ptl-targets/p7b/release/deps/cache-ce1c5e92f36b7e2e)
+
+running 8 tests
+test background_compilation_returns_owned_code_without_executing_hosts ... ok
+test compact_keys_preserve_float_bits_and_all_ir_operands ... ok
+test concurrent_cache_writers_publish_complete_artifacts ... ok
+test cached_compound_returns_preserve_list_ownership ... ok
+test preferred_speed_probe_falls_back_and_then_reuses_speed_code ... ok
+test roundtrip_invalidation_and_corruption_are_safe_misses ... ok
+test runtime_addresses_are_rebound_for_the_current_registry ... ok
+test scalar_update_keys_invalidate_each_operand_and_source_line ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+

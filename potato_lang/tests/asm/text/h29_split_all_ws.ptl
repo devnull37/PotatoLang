@@ -1,0 +1,4 @@
+# every White_Space character (Rust's list) separates words, and the look-alikes do not
+say split("w ww w w w w w w w w w w w w w w w w w　w")
+say len(split("w ww w w w w w w w w w w w w w w w w w　w"))
+say len(split("w​w‌w‍w⁠w­w᠎w؜w‎w‏w"))

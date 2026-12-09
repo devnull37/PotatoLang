@@ -1,0 +1,2 @@
+# Hardening error case: divide number by truth. One problem, and it must print the same message and hint.
+say 5 / true

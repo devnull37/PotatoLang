@@ -1,0 +1,6 @@
+var total = 0.0
+for _ in range(10)
+    total += 0.1
+end
+print(total, total == 1.0, sum([0.1] * 10))
+print(1e16 + 1.0 - 1e16, 1e16 - 1e16 + 1.0)

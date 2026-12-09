@@ -1,0 +1,6 @@
+# Hardening: multiplying whole numbers at the edges, plus products that are exactly at the limit.
+let hi = 9223372036854775807
+let lo = -9223372036854775807 - 1
+say hi * 1, lo * 1, lo * 0, 0 * hi, (lo + 1) * -1 == hi, -1 * hi == -hi
+say 3037000499 * 3037000499, -4294967296 * 2147483648 == lo, 4294967296 * 2147483647
+say 1 * lo, lo * 0, hi * -1 == -hi, 2 * 4611686018427387903 == hi - 1

@@ -1,0 +1,108 @@
+# Expression parts of every line of the ptl code blocks in SPEC.md, spec/*.md and
+# docs/DESIGN-YUKON.md (let/var/assign right sides, conditions, for iterables, returns, bare
+# calls), taken on 2026-10-09. Input for the throughput test.
+line.split()
+Result(name, int(score))
+[parse(line) for line in read_lines() if line.strip() != ""]
+sorted([r.name for r in results if r.score >= 50])
+print(f"{len(passed)} of {len(results)} passed")
+passed
+print(f"- {name}")
+10
+0
+limit
+1, 2
+print(total, a, b)
+print(7 / 2, 7 // 2, -7 % 3, 2 ** 10, -2 ** 2)
+print(round(2.5), round(3.14159, 2), int(-3.9))
+print(0.1 + 0.2, 1e-5, 6 ^ 3, 1 < 2 < 3)
+"Spud likes soil"
+print(s.upper(), s.split(), s[:4], s[-4:], len(s), "soil" in s)
+print(f"{3.14159:.2f}|{42:>5}|{s!r}|{s[::-1]}")
+range(4)
+i == 0
+print("zero")
+i % 2 == 1
+print("odd", i)
+print("even", i)
+27
+0
+n != 1
+n // 2 if n % 2 == 0 else 3 * n + 1
+1
+print(steps)
+[3, 1, 2]
+xs.append(5)
+xs.sort(reverse=True)
+print(xs, xs[-1], xs[1:3], sum(xs), [x * x for x in xs if x > 1])
+enumerate(xs)
+print(i, x)
+{"apple": 3}
+0
+2
+stock.items()
+print(k, v)
+print(stock.get("kiwi", 0), "pear" in stock, {1, 2} | {3}, (1, "a"))
+w * h
+print(area(2.0), area(2.0, h=3.0), sorted(["bb", "a", "ccc"], key=lambda t: len(t)))
+Point(1.0, 2.0)
+5.0
+print(p, p == Point(5.0, 2.0))
+[1, 2]
+a
+b.append(3)
+print(a, b)
+parse_int(s)
+n is None
+-1
+n // 2
+print(half("42"), half("x"))
+x * 2
+double(4) == 8, "4 doubles to 8"
+fails(double(2 ** 62), "R202")
+tensor([[1.0, 2.0], [3.0, 4.0]])
+print(x.shape, (x + tensor([10.0, 20.0])).sum(axis=0))
+zeros(3, 1)
+print(col + zeros(3))
+relu(x @ p.w1 + p.b1) @ p.w2 + p.b2
+cross_entropy(forward(p, x), y)
+load_npy("train_x.npy")
+load_npy("train_y.npy")
+Mlp(randn(784, 128) * 0.01, zeros(128), randn(128, 10) * 0.01, zeros(10))
+adam_state(p)
+range(3)
+0.0
+batches(x, y, size=64, shuffle=True)
+value_and_grad(loss)(p, xb, yb)
+adam(p, g, st, lr=1e-3)
+l
+print(f"epoch {epoch} loss {total:.4f}")
+Mlp(randn(784, 8) * 0.01, zeros(8), randn(8, 10) * 0.01, zeros(10))
+randn(4, 784)
+tensor([1, 0, 3, 9])
+assert_grad_close(lambda q: loss(q, xs, ys), p0)
+{}
+text.lower().split()
+counts.get(w, 0) + 1
+[Stat(w, c) for w, c in counts.items()]
+sorted(stats, key=lambda s: (-s.count, s.word))[:k]
+top_words(read_all(), 3)
+print(f"{s.word:<10} {s.count:>4}")
+top_words("b a b c b a", 2) == [Stat("b", 3), Stat("a", 2)]
+relu(x @ p.w1 + p.b1) @ p.w2 + p.b2
+cross_entropy(forward(p, x), y)
+load_npy("train_x.npy")
+load_npy("train_y.npy")
+Mlp(randn(784, 128) * 0.01, zeros(128), randn(128, 10) * 0.01, zeros(10))
+adam_state(p)
+range(3)
+0.0
+batches(x, y, size=64, shuffle=True)
+value_and_grad(loss)(p, xb, yb)
+adam(p, g, st, lr=1e-3)
+l
+print(f"epoch {epoch} loss {total:.4f}")
+Mlp(randn(784, 8) * 0.01, zeros(8), randn(8, 10) * 0.01, zeros(10))
+randn(4, 784)
+tensor([1, 0, 3, 9])
+assert_grad_close(lambda q: loss(q, xs, ys), p0)

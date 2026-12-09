@@ -1,0 +1,2 @@
+# The same, negative: float() also refuses the infinite value.
+say float("-1.7976931348623159e308")

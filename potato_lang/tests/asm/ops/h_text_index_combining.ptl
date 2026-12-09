@@ -1,0 +1,4 @@
+# Hardening: a decomposed e-acute is TWO characters (e, then the combining accent U+0301).
+# Positions count characters, so [1] is the lone accent and the text has no third position.
+say "é"[0] == "e", "é"[1] == "́", ("é" + "x")[2]
+say ("é" + "x")[-1], ("é" * 2)[3] == "́"

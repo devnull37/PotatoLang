@@ -1,0 +1,93 @@
+fn strip_zeros(s)
+    var k = 0
+    while k < len(s) - 1 and s[k] == "0"
+        k = k + 1
+    end
+    return s[k:]
+end
+
+fn cmp(a, b)
+    if len(a) < len(b)
+        return -1
+    end
+    if len(a) > len(b)
+        return 1
+    end
+    if a < b
+        return -1
+    end
+    if a > b
+        return 1
+    end
+    return 0
+end
+
+fn add(a, b)
+    var i = len(a) - 1
+    var j = len(b) - 1
+    var carry = 0
+    var out = ""
+    var s = 0
+    while i >= 0 or j >= 0 or carry > 0
+        s = carry
+        if i >= 0
+            s = s + ord(a[i]) - 48
+            i = i - 1
+        end
+        if j >= 0
+            s = s + ord(b[j]) - 48
+            j = j - 1
+        end
+        out = chr(48 + s % 10) + out
+        carry = s // 10
+    end
+    return out
+end
+
+fn sub(a, b)
+    var i = len(a) - 1
+    var j = len(b) - 1
+    var borrow = 0
+    var out = ""
+    var s = 0
+    while i >= 0
+        s = ord(a[i]) - 48 - borrow
+        if j >= 0
+            s = s - (ord(b[j]) - 48)
+            j = j - 1
+        end
+        if s < 0
+            s = s + 10
+            borrow = 1
+        else
+            borrow = 0
+        end
+        out = chr(48 + s) + out
+        i = i - 1
+    end
+    return strip_zeros(out)
+end
+
+let n = int(input())
+var t = 0
+while t < n
+    let parts = input().split()
+    let a = parts[0]
+    let op = parts[1]
+    let b = parts[2]
+    if op == "+"
+        print(add(a, b))
+    else
+        let c = cmp(a, b)
+        if c == 0
+            print("0")
+        end
+        if c > 0
+            print(sub(a, b))
+        end
+        if c < 0
+            print("-" + sub(b, a))
+        end
+    end
+    t = t + 1
+end

@@ -1,0 +1,121 @@
+# Changelog
+
+## 2.0.0 "Yukon" (2026-10)
+
+The one built for agents. PotatoLang 2.0 is a breaking release: the language got smaller and
+stricter so that an AI agent (or a human in a hurry) writes the right program on the first try,
+in the fewest tokens, with exactly one way to write each thing. The jokes stayed.
+
+### Work packages (WPs) done
+
+- **F (front end).** New parser with Python-style expressions, `end` blocks and types, resolver for `let`/`var`,
+  type inference and checker, shape checker for tensors, `potato fmt` canonical printer, `potato migrate`, the
+  rewritten one-page SPEC.md.
+- **E6 (first-try rate).** Names are block scoped: sibling `if`/`for`/`while` blocks may reuse a name (73% of E5 first-draft failures were this E108); repeating a name in one block or hiding an outer one is still E108, now with an assign fix; E123 names the ended block.
+- **R (runtime).** Builtins library from `builtins.toml`, reference interpreter, `potato test` with NDJSON events,
+  conformance corpus run on every tier.
+- **A (agent interface).** Stable error codes and `potato explain`, `outline`/`show`/`edit` guarded edits,
+  `potato fix` loop, `potato mcp` (opt-in), JSON-lines REPL, docs bundle (`potato docs`, `llms.txt`).
+- **P1, P2 (VM).** Register bytecode VM with quickened opcodes and inline caches.
+- **P3, P4 (typed IR and JIT).** Typed IR and Cranelift lowering of typed code.
+- **P5 (tiered JIT).** `potato run` compiles reached functions lazily and tiers up hot ones.
+- **P6 (JIT optimizations).** List-mutation regression fixed, active-loop tier-up, inlining, fewer bounds and overflow checks.
+- **P7 (code cache).** On-disk native-code cache and one background compile thread.
+- **P8 (native AOT).** `potato bake --to exe` emits optimizing C and links it with gcc (P8b: borrowed parameters,
+  deferred fault checks).
+- **P9 (asm backend).** The hand-written x86-64 backend speaks Yukon.
+- **P10 (profiler).** `potato profile` ranks hot spots with P8xx notes and a suggested fix.
+- **M1 to M8 (tensors and ML).** Tensor kernels, fused tiles, tensors in the language, autodiff (`grad`),
+  training kit (`adam`, `batches`, `cross_entropy`), conv/pooling/attention, five ML examples, and M6 the JIT tensor path.
+- **E1 to E4 (evaluation).** Perf suite, agent harness, task sets, desire-path elicitation. E5 (the release report) is not done.
+- **I1 (Python interop).** `import py "numpy" as np` on the VM tier.
+- **B1 (batteries).** `json`, `csv`, files, `re`, `datetime`, `requests`, `subprocess`, `plot` helpers built in.
+- **W-PKG, W-EDIT (packages and editions).** `potato add`/`install`/`tree`, sha256-pinned `potato.lock`, `edition = "2026"`.
+- **W-TOOL (LSP).** `potato lsp` and a VS Code client.
+- **W-THREAD (threads).** `spawn`, `join`, `chan`, `par_map`, `par_for` with isolated values.
+
+### Goals not met yet
+
+Numbers are in the measurements files under `potato_lang/tests/yukon_*/` and in the README.
+
+- Plain-code speed is 7x to 27x CPython on the finished workloads (yukon_p5), not yet 20x on all programs (yukon_p6).
+- Native code is at or below both C and Rust on 1 of 8 long tasks (yukon_p8, P8b).
+- The agent first-try pass rate has no published number: the E5 release report is still open.
+- ML training meets the PyTorch CPU goal on MNIST and five examples (yukon_m6/measurements-2.txt).
+
+- **New syntax, one way only.** Every block closes with `end`. `fn name(a, b)` ... `end` and
+  `ret`. `if` / `elif` / `else`. `for i in a..b` (the end is left out), `for x in xs`,
+  `while`, `repeat N`, `break`, `continue`. Only `#` comments, only double-quoted text.
+  Gone: `print to terminal`, `new var`, `set x to`, `add x to`, `yell`/`whisper`,
+  `otherwise`, `give back`, `func`/`endfunc`, `call f with`, `x of y`, `random from`,
+  `count i from`, `for each`, `loop do`/`quit_loop`, `in con`, `ask ... into`, `is`,
+  `&&`/`||`/`!`, `yes`/`no`, braces blocks, `'raw'` text and `//`/`btw` comments.
+- **`let` and `var`.** `let` names never change (changing one is error E107, found before the
+  program runs). `var` names can. Names are made once per scope, and changing a name that was
+  never made is an error, so a typo can't make a new variable.
+- **Tests in the file.** `test "name"` ... `end` blocks with `assert`, run by `potato test`.
+- **`potato fmt`** writes the one canonical form (`--check` for CI). It replaces `potato tidy`.
+- **`potato migrate old.ptl -o new.ptl`** rewrites 1.0 programs in 2.0 syntax.
+- **JSON diagnostics with stable codes.** `run`, `check` and `test` take `--json`. Every problem
+  is `{code, severity, file, span, message, hint, fix}`, with `E1xx` codes for syntax and
+  checks and `R2xx` codes while running. When the fix is sure, `fix` holds the exact
+  replacement. The friendly error voice is still there for humans.
+- **`potato spec`** prints the whole language on one page (also SPEC.md).
+- `range(a, b)` now leaves out the end, like Python and `a..b`. `range(a, b, step)` takes a step.
+- `len` and `chars` only (`length` and `chips` are gone).
+- `ask(prompt)` and `ask_num(prompt)` are built-ins that give back the answer.
+  `sleep(ms)`, `exit()` / `exit(code)`, `clear()` and `remove(xs, v)` are statements.
+  `xs += v` appends to a list.
+- Comparisons don't chain, `=` is never a comparison, and conditions need real truths. All
+  three are clear errors with hints.
+- All four bakers (Rust, JavaScript, Python and the hand-written x86-64 assembly) speak 2.0
+  and still print exactly what the interpreter prints. `potato race` still has a winner.
+- **A bytecode VM.** `potato run`, `potato test` and the REPL now compile the program to
+  register bytecode and run that: 10-60x faster than the tree walker on calls, loops and
+  text building (`bench/speed/run.py`). Output, errors (message, hint, code, line and column)
+  and seeded random numbers are exactly the same; the tree walker is still there as the
+  reference with `potato run --tree`, and the tests compare the two on every test program.
+  `potato run --bytecode` shows the bytecode.
+- Spud, `draw potato`, the potato facts and the spud shelf stayed. Of course they did.
+- The VS Code extension, the playground, the cheat sheet and the docs are all 2.0.
+
+## 1.0.0 "Russet" (2026-10)
+
+Ok, now it ACTUALLY actually works.
+
+- PotatoLang has an interpreter. `potato run main.ptl` just runs it. No rustc, no `output.rs`
+  sitting in your folder, no "Compiling Rust code..." for a hello world.
+- The old transpiler is still here. It is called `potato bake` now, and it also bakes
+  JavaScript and Python, because transpiling is kind of the whole point of this project.
+  Baked programs print exactly what the interpreter prints. The tests check it.
+- New words: say, yell, whisper, write, set, add ... to, subtract, remove, otherwise,
+  give back, stop, skip, repeat N times, count i from 1 to 10, for each, loop forever,
+  ask ... into, nap, clear screen, draw potato, exit. Comments exist. Lists exist. Text has
+  {interpolation}. Functions take arguments now (they did not before. sorry.)
+- `mod` is a legal variable name again. It never should have broken. It was Rust's fault.
+- `quit_loop` inside an `if` inside a `loop do` no longer eats the rest of your program.
+- Errors tell you the line, point at the problem, and guess what you meant.
+- A REPL, `potato check`, `potato tidy`, `potato examples` and `potato fact`.
+- A playground that runs in the browser (the same interpreter, compiled to WebAssembly).
+- 16 example programs. One is hangman. One draws a growing potato. All are tested.
+- VS Code highlighting in editors/, CI, a real README, and a .gitignore, so target/ finally
+  leaves the repo. The three old .exe files moved to legacy/.
+- Everything from v0.2 still runs. main.ptl prints 15 5 50 2 0 like it always did.
+- And then we kept going: `potato bake --to asm` compiles to raw x86-64 assembly. `--to exe`
+  assembles and links it into a native Linux program: no libc, no runtime library, about
+  16 KB for Hello World, and about 68 times faster than the interpreter on number crunching.
+  The runtime is hand-written assembly with a garbage collector, bignum float printing,
+  Unicode case tables and all of PotatoLang's built-ins. It is tested against the
+  interpreter on hundreds of programs, plus a million-case float fuzz test and a
+  random-program fuzzer.
+- `potato race file.ptl`: every backend runs the same program, and you watch them race.
+- The playground has an x86-64 tab, so you can see your program as assembly in the browser.
+- There is a launch video, and it was made entirely with code (launch-video/).
+
+## 0.2.0 "beta v2, still lots of problems" (2025-03)
+
+- Functions, loops, while, if, sleep and input, transpiled to Rust.
+
+## 0.1.0 (2024-05)
+
+- "Ok, now v1 actually works!" print, variables and math, transpiled to Rust.

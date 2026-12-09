@@ -1,0 +1,43 @@
+# The 99 potatoes song (the short kitchen version: 12 at a time, then one by one)
+fn sacks(n)
+    if n == 1
+        return "1 potato"
+    elif n == 0
+        return "no more potatoes"
+    else
+        return f"{n} potatoes"
+    end
+end
+
+# Make the first letter big: "no more" becomes "No more"
+fn capital(t)
+    return t[0].upper() + t[1:len(t)]
+end
+
+fn verse(n, eaten)
+    let left = n - eaten
+    print(f"{capital(sacks(n))} in the sack, {sacks(n)} to bake.")
+    if eaten == 1
+        print("Take one out, mash it about,")
+    else
+        print(f"Take {eaten} out, mash them about,")
+    end
+    print(f"{sacks(left)} in the sack. {spud()}")
+    print("")
+end
+
+# The full song is very long, so we eat 12 at a time until we get close to the end.
+var n = 99
+while n > 12
+    verse(n, 12)
+    n -= 12
+end
+
+# Then one by one, so we can sing the special 1 and 0 lines.
+while n > 0
+    verse(n, 1)
+    n -= 1
+end
+
+print(f"{capital(sacks(0))} in the sack, {sacks(0)} to bake.")
+print(f"Go to the farm and dig some more, {sacks(99)} in the sack!")

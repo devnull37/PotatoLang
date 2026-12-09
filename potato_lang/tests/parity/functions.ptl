@@ -1,0 +1,67 @@
+# Functions, scope and control flow that every backend must agree on.
+var calls = 0
+fn bump()
+    calls += 1
+end
+fn shadow(x)
+    let calls = 100
+    ret x + calls
+end
+fn early(n)
+    for i in 1..101
+        if i == n
+            ret i * 10
+        end
+    end
+    ret -1
+end
+fn fact(n)
+    if n <= 1
+        ret 1
+    end
+    ret n * fact(n - 1)
+end
+fn nothing_back()
+    say "side effect"
+end
+bump()
+bump()
+bump()
+say calls, shadow(1), calls, early(7), early(1000), fact(20)
+say nothing_back(), type_of(nothing_back())
+say "twice: " + double(21)
+fn double(n)
+    ret n * 2
+end
+var hits = []
+var i = 0
+while true
+    i += 1
+    if i > 6
+        break
+    elif i % 2 == 0
+        continue
+    end
+    hits += i
+end
+say hits
+while true
+    if i < 0
+        say "never"
+    else
+        i -= 1
+        if i == 2
+            break
+        end
+    end
+end
+say "i is", i
+var total = 0
+repeat 3
+    repeat 2
+        total += 1
+    end
+end
+say total
+exit(3)
+say "not printed"

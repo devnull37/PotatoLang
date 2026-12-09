@@ -1,0 +1,3 @@
+# A shuffle of nested lists, texts, nothing, truths and numbers, then a long shuffle.
+say shuffle([[1], [2], [3], "x", nothing, true, 2.5, -4])
+say shuffle(range(1, 61))

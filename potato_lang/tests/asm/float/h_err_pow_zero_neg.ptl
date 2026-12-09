@@ -1,0 +1,2 @@
+# Zero to a negative power is infinite.
+say 0.0 ^ -1.0

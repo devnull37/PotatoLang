@@ -1,0 +1,3 @@
+# Negative numbers in both forms: the sign goes in front of the digits, the exponent after.
+say -1.5 / 10000000.0, -10.0 ^ 16 - 2.0, -2.0 ^ -20, -(1.0 / 3.0) * 1000.0
+say -0.00007, -0.0001, -2.0 ^ -1074 * 7.0, -(9.0 * 10.0 ^ 16.0)

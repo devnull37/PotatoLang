@@ -1,0 +1,8 @@
+var i = 0
+var total = 0.0
+var x = 1.25
+while i < 500000
+    total = total + x * 0.5
+    i += 1
+end
+print(total)

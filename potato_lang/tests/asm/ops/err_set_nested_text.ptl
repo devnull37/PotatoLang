@@ -1,0 +1,3 @@
+# A nested write whose middle level is text: text cannot be changed one letter at a time.
+let xs = ["ab"]
+xs[0][0] = "x"

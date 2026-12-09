@@ -1,0 +1,10 @@
+   Compiling ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.03s
+     Running tests/m7_model.rs (ptl_rt/target/debug/deps/m7_model-0c0ef3460b4f8c29)
+
+running 2 tests
+test dropout_consumes_the_shared_philox_stream_and_reseeds ... ok
+test builtin_dispatch_keywords_and_validation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

@@ -1,0 +1,3642 @@
+{
+  "captured_utc": "2026-10-09T21:10:35.888253+00:00",
+  "timing": "Snapshot captured after deterministic audit; not a timestamped snapshot from before audit.",
+  "files": [
+    {
+      "path": "tests/yukon/autograd/broadcast.ptl",
+      "sha256": "d527c57769e0e954e5694902eebaa707f2d90a3481c5574f6269ef4abc2502ab"
+    },
+    {
+      "path": "tests/yukon/autograd/non_scalar.ptl",
+      "sha256": "1f7f2050eada3b11f6ed6347919b594c9bcf96400fec1396081b93d6cf20db19"
+    },
+    {
+      "path": "tests/yukon/autograd/repeated.ptl",
+      "sha256": "7b300b040512be112dce8cfa41bf5bf020ca0c4d5bed1aa804bd7b934e506314"
+    },
+    {
+      "path": "tests/yukon/autograd/scalar_branch.ptl",
+      "sha256": "c53d4b4196ebc108558c7eb5244a41a6983f20f83b7951bd9c60bf8302aa1eae"
+    },
+    {
+      "path": "tests/yukon/autograd/structured.ptl",
+      "sha256": "24f48f418e90c85cb6379691f7b1a82cd59d896d8e7fdf6214c4c385b7b97276"
+    },
+    {
+      "path": "tests/yukon/codes/E101_right.ptl",
+      "sha256": "5a5cb22902a452556eeaccb23437daf7b61bbd47a33869cee13e2177040d7fb2"
+    },
+    {
+      "path": "tests/yukon/codes/E101_wrong.ptl",
+      "sha256": "f19604015b1436c98ff0ed34914f74667138a2a17a67d6797ed752a5f538d62d"
+    },
+    {
+      "path": "tests/yukon/codes/E102_right.ptl",
+      "sha256": "bdb1a587077951bb17af5a1904c1d865f3a286a66718cd40ba80b22a90256d31"
+    },
+    {
+      "path": "tests/yukon/codes/E102_wrong.ptl",
+      "sha256": "0321dffe8f70853f0241ec2ba05d13fc25cee5053d4fc9b1c0f64682510cef57"
+    },
+    {
+      "path": "tests/yukon/codes/E103_right.ptl",
+      "sha256": "f4b8491f11a1201bb42b7a28a21cdabf1095a23d9bbdc5a8b0635930ddfacd46"
+    },
+    {
+      "path": "tests/yukon/codes/E103_wrong.ptl",
+      "sha256": "1751cfa8a1d293bef21ed3a0fa21da6ed51a364a691ad68745e6ced35f16bab7"
+    },
+    {
+      "path": "tests/yukon/codes/E104_right.ptl",
+      "sha256": "16be4fcaa0708aa478472e5be13a2451290afef296ca6edf98cc684be51e656a"
+    },
+    {
+      "path": "tests/yukon/codes/E104_wrong.ptl",
+      "sha256": "b614497cbf2ceb2a799e412c84b84dedfd7126684dc42baeb5a95af736fa7adc"
+    },
+    {
+      "path": "tests/yukon/codes/E105_right.ptl",
+      "sha256": "96a72ccea16d56885313a8167317f38bc49b284dceae46ef3eea427746009435"
+    },
+    {
+      "path": "tests/yukon/codes/E105_typo_wrong.ptl",
+      "sha256": "8838a96a7d224c825beba7b99ac7089e84d99db8497e5e56f8217c5f151ff641"
+    },
+    {
+      "path": "tests/yukon/codes/E105_wrong.ptl",
+      "sha256": "0e68249966d965eca236541ed905cef86c28348d794cb190296090cdc30296b2"
+    },
+    {
+      "path": "tests/yukon/codes/E106_right.ptl",
+      "sha256": "bd6596eb2bdeae8bb998bda7bf702674cec58a7f9127f0ac6f29d1bd85e37ccb"
+    },
+    {
+      "path": "tests/yukon/codes/E106_wrong.ptl",
+      "sha256": "8cd46c50cea43e6b9af5e753cde1a9a8203e86e49ac8f9bab514ddc45235b2fa"
+    },
+    {
+      "path": "tests/yukon/codes/E107_let_assign_wrong.ptl",
+      "sha256": "21c3aec9855c159baff8975e883b687a9f4828628709406220983ff7e29bc370"
+    },
+    {
+      "path": "tests/yukon/codes/E107_let_deep_wrong.ptl",
+      "sha256": "073d6b6a5dea503a11603b4f0428549814e87e8cf746d041ea1a9ae298febee2"
+    },
+    {
+      "path": "tests/yukon/codes/E107_let_index_wrong.ptl",
+      "sha256": "2b61ea9ad8174748bd81666545c89ee9dde27696075bb669c2faf0507b3ffdc2"
+    },
+    {
+      "path": "tests/yukon/codes/E107_param_wrong.ptl",
+      "sha256": "c332f1d49222fa89335205233e1fbe4af622457b750dc13236c74d1e8eca0262"
+    },
+    {
+      "path": "tests/yukon/codes/E107_right.ptl",
+      "sha256": "89f921262965653b6ac846c270eeea68d32cb2d01f6930d6a7574cd75d95848d"
+    },
+    {
+      "path": "tests/yukon/codes/E108_right.ptl",
+      "sha256": "54d10c1b1038ff86cc84a5302804e5c03fd56bbc51402b6791057d50420c8c23"
+    },
+    {
+      "path": "tests/yukon/codes/E108_wrong.ptl",
+      "sha256": "1083486e2f54d470f91726bab62bf09717cf42c16f72f0eb13ff5bdcf0baddd3"
+    },
+    {
+      "path": "tests/yukon/codes/E109_right.ptl",
+      "sha256": "ec731f6e9cc512371d385e5b24fb1c2ff4b92fd31ee0b7fadff0ca9bef108b77"
+    },
+    {
+      "path": "tests/yukon/codes/E109_wrong.ptl",
+      "sha256": "e3f8bbc9d2ea1e1d883968dcd8ce518f286e9dc1a048a9e3b19dfb9713aa8319"
+    },
+    {
+      "path": "tests/yukon/codes/E110_right.ptl",
+      "sha256": "b3b4b90cdb90a5c3e9a8026542a274c31fcd05cc99cecb6a573c37f24a976b93"
+    },
+    {
+      "path": "tests/yukon/codes/E110_wrong.ptl",
+      "sha256": "7c705d8dab3368b38fd25e08dc4c9dc72b5d794a482982c7e3b8ce96ba135914"
+    },
+    {
+      "path": "tests/yukon/codes/E111_right.ptl",
+      "sha256": "06e92303009dbc760670088c91852598dc110da527081542439ff80cb3d9bc9c"
+    },
+    {
+      "path": "tests/yukon/codes/E111_wrong.ptl",
+      "sha256": "b2063f475792898b0677d6b4efd726d5abf74ae01982b1f7f6554b8a7456dbf8"
+    },
+    {
+      "path": "tests/yukon/codes/E112_braces_wrong.ptl",
+      "sha256": "2692d76640f32c5ff424da3189cbe57a704bbe2fe997c3989864fd4cbe18a54d"
+    },
+    {
+      "path": "tests/yukon/codes/E112_plusplus_wrong.ptl",
+      "sha256": "8b12e08395cfc8d94e8f8a1daa7d1197cc47b0e9dab779fbd789e1d6493f87d8"
+    },
+    {
+      "path": "tests/yukon/codes/E112_right.ptl",
+      "sha256": "e78aa2912e9dffb9a5910301be52506908d9b290cdeb2f83aa32ca66183af95e"
+    },
+    {
+      "path": "tests/yukon/codes/E112_semicolon_wrong.ptl",
+      "sha256": "d4e59be1a51317e0b492df82b882873db575b6a51ee76c563ab10cb88bc090c6"
+    },
+    {
+      "path": "tests/yukon/codes/E112_triple_eq_wrong.ptl",
+      "sha256": "3c74361e9a64404ebd4a912af68493fc03211e680019fa3fd51327ff7a891160"
+    },
+    {
+      "path": "tests/yukon/codes/E114_right.ptl",
+      "sha256": "feefaf2691995cc010d7ec4f9c8e00de4272a6c16525f31d2bb33bd2cea37743"
+    },
+    {
+      "path": "tests/yukon/codes/E114_wrong.ptl",
+      "sha256": "eedf631969d4cd40525757ea8441f756f6e55f756dba98a1b18ace335cda081c"
+    },
+    {
+      "path": "tests/yukon/codes/E115_right.ptl",
+      "sha256": "19a9fb94a553f2a64cdd753f03496d8f1c521809157f7a001cf6754eaa834743"
+    },
+    {
+      "path": "tests/yukon/codes/E115_wrong.ptl",
+      "sha256": "93681316ff269afe4df0179431348e1bfc88118a48fa039f07b9ca773abe17bb"
+    },
+    {
+      "path": "tests/yukon/codes/E116_right.ptl",
+      "sha256": "bb044c313b4e17f36239b9d129fae8fa6d8bd92a6a37a3bb2d3c0969fb574d56"
+    },
+    {
+      "path": "tests/yukon/codes/E116_wrong.ptl",
+      "sha256": "75654c1c980c0214637fee14963fa6875d5e0e2e89dbb7d0d89645f473a8b1d2"
+    },
+    {
+      "path": "tests/yukon/codes/E118_right.ptl",
+      "sha256": "0684463671e7dfa1e4dcd2028418280b1eb13d0b3aea3c25a6a466964d2c2eee"
+    },
+    {
+      "path": "tests/yukon/codes/E118_wrong.ptl",
+      "sha256": "d4981f37065ad8cd9a75385964181f25ffff613988f5a22a9b5ba3aa9ebb6dfc"
+    },
+    {
+      "path": "tests/yukon/codes/E119_right.ptl",
+      "sha256": "f7a369680c40402ddf52fd6e42cd0c8a5b254be5f34770267eaa78f07fcf685f"
+    },
+    {
+      "path": "tests/yukon/codes/E119_wrong.ptl",
+      "sha256": "4805e70faf02b3c90f9ec2915aa4ffe0757237261bbcef4f3b137bb73ff655aa"
+    },
+    {
+      "path": "tests/yukon/codes/E120_right.ptl",
+      "sha256": "5adcbb99490877dd1ca3cef83d759799cc24b6aa79965ac37798e0c1b8349e54"
+    },
+    {
+      "path": "tests/yukon/codes/E120_wrong.ptl",
+      "sha256": "5a86a38f3da09a714c5f235dec0ec0b127a3302aac6ea960551ac3c14a662cb7"
+    },
+    {
+      "path": "tests/yukon/codes/E122_body_indent_wrong.ptl",
+      "sha256": "05eed931deae11330040313de990dcf54a02e6311b9ae5c5148248d1e4b3cb45"
+    },
+    {
+      "path": "tests/yukon/codes/E122_end_align_wrong.ptl",
+      "sha256": "7285d24b6a0509106a95c2fa51a8e84dfe1c800bde5a28dd969ff1bc0af1e957"
+    },
+    {
+      "path": "tests/yukon/codes/E122_python_indent_wrong.ptl",
+      "sha256": "752adad2e0783a48889b67727cb4da979cc183277475bf9244c2cba152eb9a3c"
+    },
+    {
+      "path": "tests/yukon/codes/E122_right.ptl",
+      "sha256": "6baf66ac1ae86757190e53d74056a54a9b06bbdcb543fad79520140b09a9a43f"
+    },
+    {
+      "path": "tests/yukon/codes/E122_tab_wrong.ptl",
+      "sha256": "0909d073c0036d333fe7943dc03112779cd2c3dd7dcf03d293ce5b6ef569a51b"
+    },
+    {
+      "path": "tests/yukon/codes/E123_right.ptl",
+      "sha256": "a7d41f1157926f51aeb25c2b6df69efcd4d51da00b14fa2bed806313091d97e7"
+    },
+    {
+      "path": "tests/yukon/codes/E123_wrong.ptl",
+      "sha256": "90a6a1ba17dcdca97a926b21a53faea6f302fe84e64ab7320b245819c598de08"
+    },
+    {
+      "path": "tests/yukon/codes/E124_concat_wrong.ptl",
+      "sha256": "b31117ecf3455cd4b40b321aeb7234242907dc498d4e4ad3413318c7d2e492e9"
+    },
+    {
+      "path": "tests/yukon/codes/E124_right.ptl",
+      "sha256": "b6ff05abfc54bc2650c628f924d1347991e222563abc8306b3a1394061b00103"
+    },
+    {
+      "path": "tests/yukon/codes/E124_sorted_wrong.ptl",
+      "sha256": "e6db81c4d678ab33b817f659ec98a941318a6498b9b8ca85d991f30666a5b0e6"
+    },
+    {
+      "path": "tests/yukon/codes/E124_upper_wrong.ptl",
+      "sha256": "51749fcf308559692c1f9862e531cf901cd28465c4150ffd034f7aed18b5e086"
+    },
+    {
+      "path": "tests/yukon/codes/E126_class_wrong.ptl",
+      "sha256": "0d99780237d2f8759fac34a989ccff3facb2b13517641a6c37b6894202fdf173"
+    },
+    {
+      "path": "tests/yukon/codes/E126_main_guard_wrong.ptl",
+      "sha256": "4f7ed1926f0735c060be4fff4deda97138a84d839783c5492509ea7ccd8aca41"
+    },
+    {
+      "path": "tests/yukon/codes/E126_right.ptl",
+      "sha256": "f6ac60fcfece31dc8742e2e4b1e0cd8b445f16ca6640815fcc6c188dba3c643d"
+    },
+    {
+      "path": "tests/yukon/codes/E126_try_wrong.ptl",
+      "sha256": "38d5e6bff25d7fb92cbb465b152c2d78c45fdb6152f140c44c37d181d9c95002"
+    },
+    {
+      "path": "tests/yukon/codes/E126_while_else_wrong.ptl",
+      "sha256": "bb24e81e40dc8af5f64c9524c140cbab5df01589b212cda955fc6437bf9de594"
+    },
+    {
+      "path": "tests/yukon/codes/E126_with_wrong.ptl",
+      "sha256": "05affe2d94eff4468169861769fd2fc792a9c171a66e2f3bf209e100edce3720"
+    },
+    {
+      "path": "tests/yukon/codes/E126_yield_wrong.ptl",
+      "sha256": "5bd0866704e0583bb483030b307f71c932c048123cba8aee1e5cb3167811018b"
+    },
+    {
+      "path": "tests/yukon/codes/E127_right.ptl",
+      "sha256": "2a64fa60442e561b0e1b2d824a9ae77ce9f64402e7495837ee8daa432a638470"
+    },
+    {
+      "path": "tests/yukon/codes/E127_wrong.ptl",
+      "sha256": "662ebcdea5cedc80c319f1a9a020e840dec6415503a4b2e3e6f72ab5cc508a27"
+    },
+    {
+      "path": "tests/yukon/codes/E128_right.ptl",
+      "sha256": "4b0fc898e64cb3ac577a007db2d5b8686c77a78076729738a8ce4ac5d0dc924a"
+    },
+    {
+      "path": "tests/yukon/codes/E128_wrong.ptl",
+      "sha256": "993decd39f207f0e26d5d2a5874804edc62adf6cd10b9bb61e7506165d5ab6c4"
+    },
+    {
+      "path": "tests/yukon/codes/E129_field_wrong.ptl",
+      "sha256": "4b49724edb7a22ee0725003eefe2b3addc25ae1c988ca386e02141f3a769417c"
+    },
+    {
+      "path": "tests/yukon/codes/E129_param_wrong.ptl",
+      "sha256": "0782520701ccb232b87e6614320b30c0c5b977228bff47fedb3fc9d530b46a85"
+    },
+    {
+      "path": "tests/yukon/codes/E129_right.ptl",
+      "sha256": "c8ac8655be9bbdb6b59e40544c088b180aa9e4f8aa336e66711e5413b1c1c357"
+    },
+    {
+      "path": "tests/yukon/codes/E130_right.ptl",
+      "sha256": "7ca084838f02593431cc5697e107adbeff7099ffd2c1d75a46a945c590326102"
+    },
+    {
+      "path": "tests/yukon/codes/E130_wrong.ptl",
+      "sha256": "728aae360ec1be27a35a575aa9299f14ef949e2656fae065a701dcfdbea3da35"
+    },
+    {
+      "path": "tests/yukon/codes/R201_float_div_wrong.ptl",
+      "sha256": "1be7bdfd0d55a64ce027876600c9af9a150a0766bd5a8fa0e8cca6af0d1580ee"
+    },
+    {
+      "path": "tests/yukon/codes/R201_int_div_wrong.ptl",
+      "sha256": "3c57e7f4d75d43aca077286b286f35b3e1b5255ceebc578a6755d6f46a7af3d6"
+    },
+    {
+      "path": "tests/yukon/codes/R201_mod_wrong.ptl",
+      "sha256": "8b9d1ddcfc3ebd5bd1f5008e9938ea5281e8d210352dc3a461486426aa28d24a"
+    },
+    {
+      "path": "tests/yukon/codes/R201_right.ptl",
+      "sha256": "54636a2619d1a66c7b0792a349785029c37e2d4537a57f6e49e740fd7d5b39b7"
+    },
+    {
+      "path": "tests/yukon/codes/R201_true_div_wrong.ptl",
+      "sha256": "7b6e382a2c4a15450adbec605235eda28f7d688acb35336a47f8ba669ac22172"
+    },
+    {
+      "path": "tests/yukon/codes/R202_add_overflow_wrong.ptl",
+      "sha256": "ad0702b43b8cba85c364c058db61a107ad9edfa8811c58e985657e8ddceae444"
+    },
+    {
+      "path": "tests/yukon/codes/R202_float_overflow_wrong.ptl",
+      "sha256": "d818eee52dfc63ebc94971f6178f860ccbcfa9ef703a8ac09ba8503d638055f9"
+    },
+    {
+      "path": "tests/yukon/codes/R202_mul_overflow_wrong.ptl",
+      "sha256": "7294c2a631e00cf60a7f0176ecdaba5368289616ea35538ee8fe040790890984"
+    },
+    {
+      "path": "tests/yukon/codes/R202_nan_wrong.ptl",
+      "sha256": "3f416a6daec7e5d787280d23759e776dbbe1c44410f8bd841cfaa509b71ae461"
+    },
+    {
+      "path": "tests/yukon/codes/R202_neg_min_wrong.ptl",
+      "sha256": "0e4a5721ef8326e07111e2f0d4020266f8f6bab17bcc7be935b4005f7d29c6af"
+    },
+    {
+      "path": "tests/yukon/codes/R202_pow_overflow_wrong.ptl",
+      "sha256": "2307e49d5793bd8aefdec51bcbf04b36a535287bf55df1ecbde4493bb302731a"
+    },
+    {
+      "path": "tests/yukon/codes/R202_right.ptl",
+      "sha256": "94a69da485f304d0af59a406e4b126b6dfa6b0e8b94f4fac2ac17234c0f7e950"
+    },
+    {
+      "path": "tests/yukon/codes/R202_shift_overflow_wrong.ptl",
+      "sha256": "1da6965f6246957c955b7f374c08c627d0d697998f8361ceed7e9d6462bfab2f"
+    },
+    {
+      "path": "tests/yukon/codes/R205_assign_wrong.ptl",
+      "sha256": "0530ed5ebcc49747fd622895cf692b4664f3faf0c5065439c63dd79d3cf3f983"
+    },
+    {
+      "path": "tests/yukon/codes/R205_list_wrong.ptl",
+      "sha256": "d0a0aa97f381911ac20a7547c263225ef38034ecee41337962a7083a4a6ea957"
+    },
+    {
+      "path": "tests/yukon/codes/R205_negative_wrong.ptl",
+      "sha256": "a9509868d4b5b3f2ba08725bcc0eeab7da348ed887b8502349acbe9b4f577ef3"
+    },
+    {
+      "path": "tests/yukon/codes/R205_right.ptl",
+      "sha256": "86731dae037f63856ae2911afc42c74b0ad181ee5c4770a410109aaa07363acb"
+    },
+    {
+      "path": "tests/yukon/codes/R205_str_wrong.ptl",
+      "sha256": "4bbccc734f3389bf370b9fadc9aaf1acfb6725f6eaa384ce7ba6a9b4e7e05ba4"
+    },
+    {
+      "path": "tests/yukon/codes/R206_right.ptl",
+      "sha256": "10574daf5ff1c91b8791367e8d09bd03cd11757a2a62c1f223b85bdf363d3c47"
+    },
+    {
+      "path": "tests/yukon/codes/R206_wrong.ptl",
+      "sha256": "588ecf137ec70158a522b882f6a0dc902e8784083163fb8e6e502b1464f5b3ee"
+    },
+    {
+      "path": "tests/yukon/codes/R207_right.ptl",
+      "sha256": "20ffb124cad675ef49406e121fcc2f04d619af5e231d2d9d4da6eb67e7cb2e93"
+    },
+    {
+      "path": "tests/yukon/codes/R207_wrong.ptl",
+      "sha256": "7b6fb21860faf4cfb4f4bb2bb315f1b69c36e06f5f864b447430a93dc9f40399"
+    },
+    {
+      "path": "tests/yukon/codes/R208_right.ptl",
+      "sha256": "192bf8d9e622edd91bdefc29b2bebc1033e87654b42da4531ab673bb50d9b552"
+    },
+    {
+      "path": "tests/yukon/codes/R208_wrong.ptl",
+      "sha256": "ac3192b68c25bddbe0aab3a6d2e08cbbcae774906ef628afb0c7a7d91a7e9947"
+    },
+    {
+      "path": "tests/yukon/codes/R209_plain_wrong.ptl",
+      "sha256": "abf239bac6a78af72586c132eaf62f622bd09e09b90ec43931ffd1492ee4b8ab"
+    },
+    {
+      "path": "tests/yukon/codes/R209_right.ptl",
+      "sha256": "ebf954f5e87fe83ecca9f10c94932ec217c462f9b7a473017f4ab79806ee7e55"
+    },
+    {
+      "path": "tests/yukon/codes/R209_wrong.ptl",
+      "sha256": "d12a1d3534e61124761e7a077199573c48f74b9b8c0d9268932fa3cd97dba8c2"
+    },
+    {
+      "path": "tests/yukon/codes/R210_right.ptl",
+      "sha256": "ec3f3095d5e247f4e158b9a09be77ce267b3a43e5497d18a490d5322567e1232"
+    },
+    {
+      "path": "tests/yukon/codes/R210_wrong.ptl",
+      "sha256": "ec3f3095d5e247f4e158b9a09be77ce267b3a43e5497d18a490d5322567e1232"
+    },
+    {
+      "path": "tests/yukon/codes/R211_index_wrong.ptl",
+      "sha256": "b703f7afd549af3845d32f16ac482acdf2f101c42439695889f4de6952a4e66c"
+    },
+    {
+      "path": "tests/yukon/codes/R211_remove_wrong.ptl",
+      "sha256": "ce2c964677d7e343f7de371bbe90020637f5291c96ea6de0a516d96353a6efbd"
+    },
+    {
+      "path": "tests/yukon/codes/R211_right.ptl",
+      "sha256": "11ffae4aa143219c083b77dca43d1a7b0d0160e9d4060b6e86afb8c6cf1c27cb"
+    },
+    {
+      "path": "tests/yukon/codes/R212_max_wrong.ptl",
+      "sha256": "9f218a1378c6ad3cd3d1f0dcae0310c7bebccf7ec50ad2e33e4fab75bad730bf"
+    },
+    {
+      "path": "tests/yukon/codes/R212_pop_wrong.ptl",
+      "sha256": "5d867eeab3c89e29e3be6b055ee57a9486b3a2dfe8f25e0ffc966084524830b5"
+    },
+    {
+      "path": "tests/yukon/codes/R212_right.ptl",
+      "sha256": "a5c3ac2dbda1249ccf6f1544c255e43ec4522d031671bfbfaa97dc7bb18fd387"
+    },
+    {
+      "path": "tests/yukon/codes/R213_right.ptl",
+      "sha256": "e83386b9ec18e659fe9e594c7a6c75fb344c1a9c3d02c958442407d85d63f85a"
+    },
+    {
+      "path": "tests/yukon/codes/R213_wrong.ptl",
+      "sha256": "6ea0e3c44cdeb0d82c01a3decda8d2c4cfac1a5b13d931e63f4b0d51c88fec59"
+    },
+    {
+      "path": "tests/yukon/codes/R214_right.ptl",
+      "sha256": "13e91ce2140ad14ce429c4aad020ecccf4434c3b50a8bcc9cdd0e759d2eda4d7"
+    },
+    {
+      "path": "tests/yukon/codes/R214_wrong.ptl",
+      "sha256": "a66254834f9cc3b6b97656fe23d7588d3638e710ce689f656fe4f2cb1bdd8202"
+    },
+    {
+      "path": "tests/yukon/codes/R215_right.ptl",
+      "sha256": "4f9fc522e1a15982b0dda80c0e1c375b9deeae336111cb2c65e425a164bb114f"
+    },
+    {
+      "path": "tests/yukon/codes/R215_wrong.ptl",
+      "sha256": "777e51d2214f1d77b432914a6998c906eee86fd38c241a0a6c07f0773ddbcb58"
+    },
+    {
+      "path": "tests/yukon/codes/R216_right.ptl",
+      "sha256": "7d4d37bc66b247d2e19b7c5070e1f3ec90186e0bee763e0cb70704e83554af86"
+    },
+    {
+      "path": "tests/yukon/codes/R216_wrong.ptl",
+      "sha256": "4bfb908b85a8198fb6e4ac940c13bdd4e8a0ffba21671cfb1607587472f9237d"
+    },
+    {
+      "path": "tests/yukon/codes/R217_float_wrong.ptl",
+      "sha256": "6b05f8a2840f8b69ffda73c9e22f1e864298773b8849e3faba95ed74a24a0b46"
+    },
+    {
+      "path": "tests/yukon/codes/R217_int_wrong.ptl",
+      "sha256": "12828631457a89341a3ede4b4831947ec5db54ded49838250bf1c45de20e3444"
+    },
+    {
+      "path": "tests/yukon/codes/R217_right.ptl",
+      "sha256": "b0a10b9946667245ffe4bf851354b8a76718219fccb6c7880b21d3e57707d5bf"
+    },
+    {
+      "path": "tests/yukon/codes/R218_right.ptl",
+      "sha256": "a1963644268753129756b0101d50fb00915df4e170f767d347e838cdffe90577"
+    },
+    {
+      "path": "tests/yukon/codes/R218_wrong.ptl",
+      "sha256": "741031efeebeebbe695525593ce2066cfcab69ff7bb7874d6aa98a88e8b55d52"
+    },
+    {
+      "path": "tests/yukon/codes/R219_right.ptl",
+      "sha256": "5739e0fe5b193e2b6df33bdc5fd0df40e00d9e89525b59cbde6f6197a1b41446"
+    },
+    {
+      "path": "tests/yukon/codes/R219_wrong.ptl",
+      "sha256": "d955e205c1fdc7e95a4d790b29bdc347d46dbf3fda8499435367ab7210115f61"
+    },
+    {
+      "path": "tests/yukon/codes/T300_append_wrong.ptl",
+      "sha256": "8eb2916b216f6b53102f42f5e2de873a66c2dd7f8cfe4db2323aecabef0e78c6"
+    },
+    {
+      "path": "tests/yukon/codes/T300_arg_wrong.ptl",
+      "sha256": "42788523b21a6f33c25851d94a96cc203a909d9422328d0225f44162f721658a"
+    },
+    {
+      "path": "tests/yukon/codes/T300_caret_float_wrong.ptl",
+      "sha256": "f82dc57d9d8f6010d2ef644f81b8678e25bf3965d4c841be775477835d807233"
+    },
+    {
+      "path": "tests/yukon/codes/T300_compare_wrong.ptl",
+      "sha256": "0c27d13c2f753444f61710b29279ecf90ce198dc18d21fb27ebda008117b1449"
+    },
+    {
+      "path": "tests/yukon/codes/T300_reassign_type_wrong.ptl",
+      "sha256": "8f8409f6775b0a245bd681e82b48a6ecfe0f7273361b0aa437430ca35032e6c2"
+    },
+    {
+      "path": "tests/yukon/codes/T300_right.ptl",
+      "sha256": "f68d52b1494ac8592e594ba8a3b548aa3c40eeb898a35a367354088de34e0df7"
+    },
+    {
+      "path": "tests/yukon/codes/T301_right.ptl",
+      "sha256": "0cb3186ea2570529c07fa2fb285dfb1ae56ace879c04f1c91b2244c6bc88fc40"
+    },
+    {
+      "path": "tests/yukon/codes/T301_wrong.ptl",
+      "sha256": "54cbf315aa9e8712011fba76a123c7f823bde1c315d08c28c06a3bce0cd7d2d5"
+    },
+    {
+      "path": "tests/yukon/codes/T302_right.ptl",
+      "sha256": "264dd547e10d4adc787e4d878175c3ba837ee78af37201d46fc80e1334bac764"
+    },
+    {
+      "path": "tests/yukon/codes/T302_wrong.ptl",
+      "sha256": "5e715ef918cce336c8030fa5f884459df1608c4c3bd17d06c31c2594fd8c8f7a"
+    },
+    {
+      "path": "tests/yukon/codes/T303_right.ptl",
+      "sha256": "457ea2552c95538e6338914f145c3af3194d6d5e86efa4ef48bf0701b578d020"
+    },
+    {
+      "path": "tests/yukon/codes/T303_sqrt_wrong.ptl",
+      "sha256": "0cf0f56de9273b9f1393652ced208ddfd2c5c7e689252db4d268e7e1f7c03583"
+    },
+    {
+      "path": "tests/yukon/codes/T303_wrong.ptl",
+      "sha256": "9ca8baf744eedeba3a2d9603dd34a09c4b89876a4a08eebf581f38b7c7a0073a"
+    },
+    {
+      "path": "tests/yukon/codes/T304_right.ptl",
+      "sha256": "48f63cbd8fdd1bec8ff536461d365b1c6273766999c1aeaf65eb1bf27d4dd861"
+    },
+    {
+      "path": "tests/yukon/codes/T304_wrong.ptl",
+      "sha256": "e5586e09e3d72c1d50af1cf86cad2037bcd94e0dd2bccb60df58258d1b0cf62a"
+    },
+    {
+      "path": "tests/yukon/codes/T305_right.ptl",
+      "sha256": "aa722e938c0e7a0494aee6c76e27cc6ce8e7af2e7bdca9115497175a1466829d"
+    },
+    {
+      "path": "tests/yukon/codes/T305_wrong.ptl",
+      "sha256": "09cd8e1ca002d95defbb955f2906317de3ad5b61733e5725273253e0a111d58c"
+    },
+    {
+      "path": "tests/yukon/codes/T306_right.ptl",
+      "sha256": "55f1c12ee1771fc00901202d6280575dd7445dccdae1584313a919724a43a903"
+    },
+    {
+      "path": "tests/yukon/codes/T306_set_wrong.ptl",
+      "sha256": "6dcb628b64aef571670ca29190b72ed8eb183c125fc4e39adcad586819d024fe"
+    },
+    {
+      "path": "tests/yukon/codes/T306_wrong.ptl",
+      "sha256": "f2359dcbccae513c3178ad92b475427ae5c16523dc33af9bddb8bd8961e0e9b6"
+    },
+    {
+      "path": "tests/yukon/codes/T307_right.ptl",
+      "sha256": "122a5ab23105b03a978beb3cb54a3b414e86f8fa1bd690aa0368d8bcf75141fb"
+    },
+    {
+      "path": "tests/yukon/codes/T307_wrong.ptl",
+      "sha256": "fb789bf362ac7cb61c8a14cb51036705fdf38dac36b7c22a58f8039e32042590"
+    },
+    {
+      "path": "tests/yukon/codes/T308_int_wrong.ptl",
+      "sha256": "6a1054235231046789ae56a08f2b727aa255e9ab16c18c463a89368e012328f8"
+    },
+    {
+      "path": "tests/yukon/codes/T308_list_wrong.ptl",
+      "sha256": "72c7855820745ec08f51475280d3592358945c1f89108e8ff3ec2d1b1ae7d0f8"
+    },
+    {
+      "path": "tests/yukon/codes/T308_not_wrong.ptl",
+      "sha256": "b314933d58a71574acea9da51f0ab143f92da7b6177df205b17d2a1745d406fe"
+    },
+    {
+      "path": "tests/yukon/codes/T308_right.ptl",
+      "sha256": "9be47162ce2e76c8a0152a0d7df4bec6d1d02cfc1b913b44f8d72d33bca3bc6f"
+    },
+    {
+      "path": "tests/yukon/codes/T309_right.ptl",
+      "sha256": "21a82da90146c73ba7832593b8b2140062aac00f21f86f4c90cfea353490d524"
+    },
+    {
+      "path": "tests/yukon/codes/T309_wrong.ptl",
+      "sha256": "657b3cb801d71d29fdb641a2d784b25d0ce2bbf49869fc2c10bb48be8b415e2a"
+    },
+    {
+      "path": "tests/yukon/codes/T310_right.ptl",
+      "sha256": "d4e6a4f578bed8e02d4809ec7d3707bce98cf1a2b345cb9b3383e6b8f56cae5b"
+    },
+    {
+      "path": "tests/yukon/codes/T310_wrong.ptl",
+      "sha256": "6389a186a66efeee9402b7f7b1538613365e0807d19abb8d3b87e3d29dd4886f"
+    },
+    {
+      "path": "tests/yukon/codes/W500_right.ptl",
+      "sha256": "772d0c30d284c43294d951968b44deab739e98f40c927e2e4cb7f224ee34f359"
+    },
+    {
+      "path": "tests/yukon/codes/W500_wrong.ptl",
+      "sha256": "b9d353b639a17a543e0934bf0685a699bd9730491edd009c6f22d2a83cb88dd8"
+    },
+    {
+      "path": "tests/yukon/codes/W501_right.ptl",
+      "sha256": "0524761466aa1895a8d79a868af6c2010a859a9bfe6b49c88660f1a2cbfdaed1"
+    },
+    {
+      "path": "tests/yukon/codes/W501_wrong.ptl",
+      "sha256": "5fe36ab501079041cb6f05895ee13baf82dc19f2f3ce5cc5b0ea4bc3f60e8718"
+    },
+    {
+      "path": "tests/yukon/codes/W502_right.ptl",
+      "sha256": "8a04d4faf9ee1d87b64e7166dd0097ffc89f662b06a14316d509dab58ff190a8"
+    },
+    {
+      "path": "tests/yukon/codes/W502_wrong.ptl",
+      "sha256": "832472cb04097925bbf6f7e3c574209b60dbe0311685903b00f1cd1e46ebe91b"
+    },
+    {
+      "path": "tests/yukon/codes/W503_right.ptl",
+      "sha256": "74a70aea6262b7d7657ea7e4f499d30c6bda17a5b6e37a1770ce14e2ae86cecc"
+    },
+    {
+      "path": "tests/yukon/codes/W503_wrong.ptl",
+      "sha256": "e23363c0e43ca578035b996b29752604575c67032dbf46b2a57f06cf1a5af20e"
+    },
+    {
+      "path": "tests/yukon/codes/W504_right.ptl",
+      "sha256": "ec3c8bc1169436ba51f3460dd7ecd19f77da83efba2a4976128e35a1efe18439"
+    },
+    {
+      "path": "tests/yukon/codes/W504_wrong.ptl",
+      "sha256": "e56643df537a80d83858cf338135b11e6c1df50d6416d9b38e443528d97091d4"
+    },
+    {
+      "path": "tests/yukon/codes/W505_right.ptl",
+      "sha256": "eeb6d5403e5cce23059f796660c4045b6895257b5b0736580b680eb56e92944c"
+    },
+    {
+      "path": "tests/yukon/codes/W505_wrong.ptl",
+      "sha256": "aa9a1b96ca422aade1ec03b3b64eed82c5a763d04a754f61f9e8e2cc91186e29"
+    },
+    {
+      "path": "tests/yukon/codes/W507_right.ptl",
+      "sha256": "75b559c47b659710243818ec2550e9ab05f338e927c158ff580a679fbd1233cf"
+    },
+    {
+      "path": "tests/yukon/codes/W507_wrong.ptl",
+      "sha256": "9a77935ca277d23085caaae7a04c407684f7034cb1ed6352811a5faf7a176329"
+    },
+    {
+      "path": "tests/yukon/codes/W510_wrong.ptl",
+      "sha256": "073fcb9bf1014d57415e7f8650e277f5a055cc6a6df194ceb09adc196f098e19"
+    },
+    {
+      "path": "tests/yukon/codes/W511_wrong.ptl",
+      "sha256": "95473075ae15f994a2efbdd9208df63f54845811f7d4ca891c5a2d962e453304"
+    },
+    {
+      "path": "tests/yukon/codes/W512_wrong.ptl",
+      "sha256": "4e839d848a0c8e679e072a7522c63070d4bbf80dd94a6b6f1ec5e085974da45e"
+    },
+    {
+      "path": "tests/yukon/codes/W513_none_wrong.ptl",
+      "sha256": "2967546964c869b8f9de28eaf0692dd1068ffccd7278366166424df116d6689a"
+    },
+    {
+      "path": "tests/yukon/codes/W513_wrong.ptl",
+      "sha256": "f51532dc773c2a13e786029b98c6015b2e0135952694d18b610e34e73a9828aa"
+    },
+    {
+      "path": "tests/yukon/codes/W514_sys_exit_wrong.ptl",
+      "sha256": "2130c0642421e130a457b6dc80d0b578a62115d3d7da6045bfc474def1847164"
+    },
+    {
+      "path": "tests/yukon/codes/W514_wrong.ptl",
+      "sha256": "3da176410e19a649458c0a276bcde481f6ee2edb5b9e32449990608114203244"
+    },
+    {
+      "path": "tests/yukon/codes/W515_numpy_wrong.ptl",
+      "sha256": "433c40e78bf8947fd351726faf1081d844179d6c0227b40ff731d1336a070655"
+    },
+    {
+      "path": "tests/yukon/codes/W515_wrong.ptl",
+      "sha256": "b8f53a13b35f5592e62b66018359089ffbad34a80fc3dbd5394c1c24cb8d4bc1"
+    },
+    {
+      "path": "tests/yukon/codes/W516_optional_wrong.ptl",
+      "sha256": "a0923298ac6e4aced949399dffee25eb1ef2c1263424b9c21745306629869396"
+    },
+    {
+      "path": "tests/yukon/codes/W516_wrong.ptl",
+      "sha256": "dff65603523f582859c5cd220c4df0c7c33fee8ad427a426fcfc4676780ff188"
+    },
+    {
+      "path": "tests/yukon/codes/W517_wrong.ptl",
+      "sha256": "0290975fcf5d532130fb2b20c2ed3985ff53ee5ea12035004ff121d69db28548"
+    },
+    {
+      "path": "tests/yukon/codes/W518_global_wrong.ptl",
+      "sha256": "97063c1abf3eea446d9e1151ae2d942dae590636fb0c2efd46d45a8d433cf05d"
+    },
+    {
+      "path": "tests/yukon/codes/W518_pass_wrong.ptl",
+      "sha256": "51638c888271508b4bcf8af5e7a6002f13b669046621c9872d2923b5ae33ccc9"
+    },
+    {
+      "path": "tests/yukon/codes/W519_wrong.ptl",
+      "sha256": "b414a48904a0a0327763872eaec80de02f8c6d4fe3eafb7aafbb9ca0ea3cf1a7"
+    },
+    {
+      "path": "tests/yukon/codes/W51x_right.ptl",
+      "sha256": "8d3c4556cacd45524bca08e300b5044af15cd02aa06d165b80aec2d771400c4b"
+    },
+    {
+      "path": "tests/yukon/codes/W520_wrong.ptl",
+      "sha256": "e3dc0e102469fb1f771b9a208645af5c912e73bccf686439cd8542797bffba87"
+    },
+    {
+      "path": "tests/yukon/codes/W521_wrong.ptl",
+      "sha256": "75ae86592d52c83a11e52084dd60a3dfac237752d51e743b1b9a420175dd2520"
+    },
+    {
+      "path": "tests/yukon/codes/W522_wrong.ptl",
+      "sha256": "796276a1f5173e0162de0df7093f84028a6125f47f510414158151368956bbd5"
+    },
+    {
+      "path": "tests/yukon/codes/W550_wrong.ptl",
+      "sha256": "2b06415bc960f1f9cb4545fbbca97a359e6f67e43f4a6469302550c9adebf0f8"
+    },
+    {
+      "path": "tests/yukon/codes/W551_wrong.ptl",
+      "sha256": "df8f69714dc93d5624a0c78f8addca487f5113d4c92b0c86a54a44cf5d000558"
+    },
+    {
+      "path": "tests/yukon/codes/W552_right.ptl",
+      "sha256": "96f2d25f73ea7aaba47bf39e6f15f8c1c5a770483481492678698226e17eb74a"
+    },
+    {
+      "path": "tests/yukon/codes/W552_wrong.ptl",
+      "sha256": "d13e26f824328da29019f8a6bbdb6e9ff108a94560c7e33406dd0827577bc847"
+    },
+    {
+      "path": "tests/yukon/codes/W55x_right.ptl",
+      "sha256": "4f4578dd5c227b9ccb5db58d576d58398bdcec6d4ffb66ce653fb103a6b3b326"
+    },
+    {
+      "path": "tests/yukon/codes/X401_right.ptl",
+      "sha256": "05f2dfe1bc7c58275bc62b96168f07204cc44940a168565992e7c114f92722a4"
+    },
+    {
+      "path": "tests/yukon/codes/X401_wrong.ptl",
+      "sha256": "424f57ecd80e9eafc543b4b5e97f260da15a41d07b8a3909ce7dc450ea7f3217"
+    },
+    {
+      "path": "tests/yukon/codes/X402_col_wrong.ptl",
+      "sha256": "778b490dc6561f3982117d833c341746456cfb5664b357751262707e2ddca06e"
+    },
+    {
+      "path": "tests/yukon/codes/X402_right.ptl",
+      "sha256": "101c35546f19995d6e646425bfabf6e2123a0172fa5a3634d4df2bc93037c273"
+    },
+    {
+      "path": "tests/yukon/codes/X402_wrong.ptl",
+      "sha256": "53e9de04d006699dd56ae3f41661134b002a305d644a61c1a80ad3f5fd3eedd4"
+    },
+    {
+      "path": "tests/yukon/codes/X403_right.ptl",
+      "sha256": "76f8f89c93d08b87017da97034d63d93ce5ef647cc53a744a0cf30d8cb7d300b"
+    },
+    {
+      "path": "tests/yukon/codes/X403_wrong.ptl",
+      "sha256": "b6ef78aeac76c7a574be86c6c24ebb53dbd17e4d8c85827a666bab431ebdcb3e"
+    },
+    {
+      "path": "tests/yukon/codes/X404_right.ptl",
+      "sha256": "212d257eed867ab3ab5e20dd6788a6fb755f4a4d2a721c220423a7a707bd8b6c"
+    },
+    {
+      "path": "tests/yukon/codes/X404_wrong.ptl",
+      "sha256": "bfe7ba342bfe095a19e33901775710b807deaf4a61d31e57f7b8fd344e34f45c"
+    },
+    {
+      "path": "tests/yukon/codes/X405_right.ptl",
+      "sha256": "bf50b013929c5dad70e77a5acd1f9857b6d757523fb03610eaae812a5b9f140e"
+    },
+    {
+      "path": "tests/yukon/codes/X405_wrong.ptl",
+      "sha256": "ad6734e7193f583ef8f7fd79f8f4ea92c89ba94687d9e725e2f18ab9283beed4"
+    },
+    {
+      "path": "tests/yukon/codes/X406_right.ptl",
+      "sha256": "8373e950a21da353f7517e5c4598f70963430ad26ff8c8bb88b3cd208ccbfd6e"
+    },
+    {
+      "path": "tests/yukon/codes/X406_wrong.ptl",
+      "sha256": "4e6855f8723115a3c50782203439f329c1a1800cce5c031f712ca9348fc2eb2c"
+    },
+    {
+      "path": "tests/yukon/codes/X408_right.ptl",
+      "sha256": "559dbfca4f937ac78baeab689688583d0adf86a745c902096b4e3bbfe908962d"
+    },
+    {
+      "path": "tests/yukon/codes/X408_wrong.ptl",
+      "sha256": "395735b1010aff6bcaa1e79656eb091542354075e672e0dc0c595f610de676a3"
+    },
+    {
+      "path": "tests/yukon/codes/X409_right.ptl",
+      "sha256": "758ecf0a6e15b0c86f721efe32608ba6297b4cdfb5db88b439689d10bd25f4f9"
+    },
+    {
+      "path": "tests/yukon/codes/X409_wrong.ptl",
+      "sha256": "bd87ccd8c43e2a17b5d18da93e25051f0d4c980876f625b773a1edb488b95866"
+    },
+    {
+      "path": "tests/yukon/examples/99_potatoes.ptl",
+      "sha256": "26bf8cffb29756780c991d25cfba0cc0c282d13633d3bb6fa0de3a41ac923395"
+    },
+    {
+      "path": "tests/yukon/examples/countdown.ptl",
+      "sha256": "7821cc6eaf4909272d5c399b3416afd609ed3faa8b0092928273d4f7a6292962"
+    },
+    {
+      "path": "tests/yukon/examples/fibonacci.ptl",
+      "sha256": "813063d30aa53032dc67d622244d53c8e78955b1b0785d3246a830f596633826"
+    },
+    {
+      "path": "tests/yukon/examples/fizzmash.ptl",
+      "sha256": "9656bc308aaa1782fee270d3f20360028846b66d7cf400390366ef592e11cb35"
+    },
+    {
+      "path": "tests/yukon/examples/growing_potato.ptl",
+      "sha256": "8b08ef4224880883f29795e435adec5038748eac3f5e78e2e8a40ac8975ddb83"
+    },
+    {
+      "path": "tests/yukon/examples/guess_the_potato.ptl",
+      "sha256": "6081be5579e26028697892fe6b2728338c820b3cc52c6fda3675cd99f8ff38e5"
+    },
+    {
+      "path": "tests/yukon/examples/hang_spud.ptl",
+      "sha256": "4a3c0402696fd08f3f98e9820ef90e0d481e18e32747b9609fb3be2388ccdc20"
+    },
+    {
+      "path": "tests/yukon/examples/hello.ptl",
+      "sha256": "3eb47c11d6c43b2edd6c8a2c15e5c2bf8f5baab35e3c100d699f18d74e00b1a4"
+    },
+    {
+      "path": "tests/yukon/examples/legacy_math.ptl",
+      "sha256": "e79b2e8debd4cc71e0b2621c41be54b3144c63fa495dafe338d7f29bf3a9f6e3"
+    },
+    {
+      "path": "tests/yukon/examples/potato_cipher.ptl",
+      "sha256": "10a45c4dd39cf09888998ff3083903b76f316c301bd8a3c72106f4d4aa1db085"
+    },
+    {
+      "path": "tests/yukon/examples/potato_farm.ptl",
+      "sha256": "32f52a6ade44507c111f2bf4776de75160102b4ede08a39b84ed31764aff91a2"
+    },
+    {
+      "path": "tests/yukon/examples/potato_mad_libs.ptl",
+      "sha256": "c8789876076a9f1bbcef1ec2b1e4a53a1dd27e60ba5a6c35cd751461e4f38172"
+    },
+    {
+      "path": "tests/yukon/examples/potato_quiz.ptl",
+      "sha256": "e31555ec0f8ce2f0af9289ecdaf5dc37bff9c188fef8e1148eb58e77178f6057"
+    },
+    {
+      "path": "tests/yukon/examples/rock_paper_potato.ptl",
+      "sha256": "4afe3927c4e5b36ed6736da55dbd262385c2e78ed40e134bbbf9efd0fefeb550"
+    },
+    {
+      "path": "tests/yukon/examples/sack_sort.ptl",
+      "sha256": "ea83f535649fe5a50a451fabbf006c99ffd0baf210ea70cbee0abfa355665993"
+    },
+    {
+      "path": "tests/yukon/examples/tour.ptl",
+      "sha256": "a50a437039f9a8337b1f6c72b789dd1ac2d8c1a25d1941aae04a5bd50bd8156c"
+    },
+    {
+      "path": "tests/yukon/model/attention_mask.ptl",
+      "sha256": "491259ecd87eab05e14ca043a7182fca8b0b72cf17cca39a99360da11278cf24"
+    },
+    {
+      "path": "tests/yukon/model/conv_nonfinite.ptl",
+      "sha256": "c44c6bfdbc59338e3c82c25ca223d03884ab7a0a13bf122fce852af47e3d9384"
+    },
+    {
+      "path": "tests/yukon/model/conv_pool.ptl",
+      "sha256": "8a1ab266dee9e60492ef3a0df14e9d7dc213d33a6a1de3084c047999bfe8cdfb"
+    },
+    {
+      "path": "tests/yukon/model/dropout_eval.ptl",
+      "sha256": "265bc8882cf9749303b725f33d0b874b6d7e89adbc8c525a5088b8db9d5e84e8"
+    },
+    {
+      "path": "tests/yukon/model/embedding.ptl",
+      "sha256": "3fa0cf98092e78020058db5dd3d3f2c8363e3860c4834d2f9982935963ce5b16"
+    },
+    {
+      "path": "tests/yukon/model/embedding_range.ptl",
+      "sha256": "7523b031041f0c0201f809f0c8fe185b54ef580c460e677d711a33083adaae03"
+    },
+    {
+      "path": "tests/yukon/model/gradients.ptl",
+      "sha256": "8d72634031344e9943573267acd2de74bb99967941fe2ec1f48633e33e4b7cdb"
+    },
+    {
+      "path": "tests/yukon/model/layer_norm.ptl",
+      "sha256": "2c2274fcce7364a2dde4fc5235dccb389ffb318b4b6b470bec8a8719a06d6362"
+    },
+    {
+      "path": "tests/yukon/pydiff/algo_bfs_grid.ptl",
+      "sha256": "fbcff777279782e4689c54fc9bd6f3214bc8035f208679e7c63badaa9f1ca730"
+    },
+    {
+      "path": "tests/yukon/pydiff/algo_dijkstra.ptl",
+      "sha256": "04ab613b32e53d16f3f73d41d20509c4cc56a3dbd2f998e7367161d95b0f5bdc"
+    },
+    {
+      "path": "tests/yukon/pydiff/algo_fizzbuzz.ptl",
+      "sha256": "2aedb54ce8b89e47ddb6e3e4a3023d24dd8ac1217a18ae779771399bb55da7e9"
+    },
+    {
+      "path": "tests/yukon/pydiff/algo_knapsack.ptl",
+      "sha256": "95a5d4c0c1e6382ed45e33dba41d7e39e9eda33242ed586356b131a98fabf977"
+    },
+    {
+      "path": "tests/yukon/pydiff/algo_lcs.ptl",
+      "sha256": "44ddc6e585699e162de314526215852641d89ba0cbab7d97ca55c0c467e0ae69"
+    },
+    {
+      "path": "tests/yukon/pydiff/algo_nqueens.ptl",
+      "sha256": "47edd4a9a421f2ceb28b6f79e17d79495daa6ab47d128b7d9122db0ee11996ac"
+    },
+    {
+      "path": "tests/yukon/pydiff/algo_permutations.ptl",
+      "sha256": "dd01b3409978a83292ea99295c93fc42ff391fdfec6b98fc061533a9cae0229e"
+    },
+    {
+      "path": "tests/yukon/pydiff/algo_roman.ptl",
+      "sha256": "42a6cc57bde510fb60514ce93ff4ac957a52ffcd86c8763349801c6ababa81b2"
+    },
+    {
+      "path": "tests/yukon/pydiff/ctrl_assert_pass.ptl",
+      "sha256": "090beb7262b0acd75d02b7966a8b193a4da9da84cada813fb90dfa708e49dade"
+    },
+    {
+      "path": "tests/yukon/pydiff/ctrl_bool_logic.ptl",
+      "sha256": "8fffb53d67ee91ee0c7823e372cb7df283d40ef56f5a93e97d755086aa757296"
+    },
+    {
+      "path": "tests/yukon/pydiff/ctrl_elif_chain.ptl",
+      "sha256": "e770405640bfe5ba8812ac2b31267120eac7b945e41cca9c80f9ec9f45d68543"
+    },
+    {
+      "path": "tests/yukon/pydiff/ctrl_exit_code.ptl",
+      "sha256": "faddd3f54e33f4695147d21355e13e16072572a8162acb75c544305755624dd1"
+    },
+    {
+      "path": "tests/yukon/pydiff/ctrl_is_none.ptl",
+      "sha256": "75095fd79deaf0979bf78f0da96c648e85652436d45695e5be0694a4dce81a1c"
+    },
+    {
+      "path": "tests/yukon/pydiff/ctrl_nested_break.ptl",
+      "sha256": "ad5e2e2e9f1ebfab8b833cfa8b5b19a532a9a8027eee70e10912145aea2223e0"
+    },
+    {
+      "path": "tests/yukon/pydiff/ctrl_ternary.ptl",
+      "sha256": "c018fba9c7a27bb7ab6fbd388b56df5174c69570e0bd5137ed659b2941c2e51b"
+    },
+    {
+      "path": "tests/yukon/pydiff/ctrl_test_blocks_skipped.ptl",
+      "sha256": "69520959dd9c5dd8933b9316ef40b8afe8c385517ba8ccaddc9bbe8e4a400977"
+    },
+    {
+      "path": "tests/yukon/pydiff/ctrl_while_break_continue.ptl",
+      "sha256": "0af8885e4758300c7ac9bda62418bbbf6abcdd47ce7f016e64b63794006556de"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_basics.ptl",
+      "sha256": "e27b682d0f738724ae32695d584d566cc6cfbb5fcc5eddeffad803db47e3d958"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_comprehension.ptl",
+      "sha256": "affa2becdd9dae2c985aa5e4d5ef0a493585c03339d0fe1462adc8d9d515972f"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_counting.ptl",
+      "sha256": "de4e65973fdfc7dd9cae65d48a605e81c2e43a0d02919782b056410e5b915144"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_default_counting_pairs.ptl",
+      "sha256": "6315e69d4df77731c001c1c6165903f690d5c28e42b78e9202113ffe771a1c5f"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_equality.ptl",
+      "sha256": "75530c6c992a864d23363576030c75e4e2b65c144637f0cbea01fee88643553c"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_from_zip.ptl",
+      "sha256": "0b2a2fe2b21613c85a0b9d393a89a51815044355062081148263e0d41062b308"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_get_default.ptl",
+      "sha256": "8104c8d1adf6eab85c2b8f022a94197c5d81de10865c4fb6b44aad98e5181ced"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_group_by.ptl",
+      "sha256": "5e7bbb13d7fb6fcc694308a8973f9f035cee3b4f041e33efc81dae8022f6cc04"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_insertion_order.ptl",
+      "sha256": "9076ca2ac8941e1ff1135602dfb73276200f07558a062903d1bd7d3a5db6fd10"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_invert_index.ptl",
+      "sha256": "01802f8ebbe38e6c391e864c3eb93c141871e59200b5e5e18dd7d645f76fa1bd"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_iteration.ptl",
+      "sha256": "3a0c907db286c55845187966ac4a143354890fe27fcf03a027f7b7e6b2005755"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_len_after_ops.ptl",
+      "sha256": "5519bdb5aeef00dbe586ec82f1a2706f290da846885fce2ef917cf411f6d3a2c"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_nested.ptl",
+      "sha256": "b8be1354c807971d2e2b7cd631441e2b255eff5173640d078657a85b1f296607"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_pop_clear_copy.ptl",
+      "sha256": "6bb64cfb5648cda5cef027af4774fa2af08199eca1697b09bca4dd7a283291ff"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_setdefault_update.ptl",
+      "sha256": "192be118bb13be0f44b5230735e7ec2728096252ae75f66a94713c4f322e6a39"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_tuple_keys.ptl",
+      "sha256": "7af6824ed0d13f2ecd25dee23ea92d11dcf1d1e018e726c460745017dd95167a"
+    },
+    {
+      "path": "tests/yukon/pydiff/dict_values_math.ptl",
+      "sha256": "fce08cd7c460953439d0f6ecc9f936cd71d92a8739461786af37f87ce923c313"
+    },
+    {
+      "path": "tests/yukon/pydiff/fn_ackermann_small.ptl",
+      "sha256": "085b72a46f1ef54ce61b83db6d76b8ed52ceb72a8c79e80ab2c46027d00eed34"
+    },
+    {
+      "path": "tests/yukon/pydiff/fn_closure_capture.ptl",
+      "sha256": "f6f834547f0da3fb71b0a1622d3f8dc46d2117f97855c051aaa8ab97ea6cc426"
+    },
+    {
+      "path": "tests/yukon/pydiff/fn_defaults_kwargs.ptl",
+      "sha256": "0067b2031c2e229bccff177acfc27178a2b24ac807d0cf5f085d578d4d2989e6"
+    },
+    {
+      "path": "tests/yukon/pydiff/fn_hanoi.ptl",
+      "sha256": "5a0b88a07253c6177b1d0c5e20a25f3a729bd91fc41c8c24d1654cb1fa03526f"
+    },
+    {
+      "path": "tests/yukon/pydiff/fn_keyword_sorted_key.ptl",
+      "sha256": "63b4589b271577f5844dd847c695ecc2e5c39b6d66289d4344623820ddbc7d88"
+    },
+    {
+      "path": "tests/yukon/pydiff/fn_mutual_recursion.ptl",
+      "sha256": "bfd72c2aebacb25dd4f8886ac3cbe903e6196ca236e40c3c687f2a7c73fa7c09"
+    },
+    {
+      "path": "tests/yukon/pydiff/fn_optional_return.ptl",
+      "sha256": "79d00c0794bb6a3226a75cb225dd2be0e43e242c1cc2c9a00f8b06660e59d9ae"
+    },
+    {
+      "path": "tests/yukon/pydiff/fn_recursion.ptl",
+      "sha256": "b0468d013cc61c35c7e8665a0b1b2b2d149a9a88019ccd1f389f4b3ad4c98f0c"
+    },
+    {
+      "path": "tests/yukon/pydiff/fn_return_none.ptl",
+      "sha256": "508fb2024fe399e3a20c9649ce2a203eae7d0ca738cfa64f47bc7876eaf77fa9"
+    },
+    {
+      "path": "tests/yukon/pydiff/fn_typed_annotations.ptl",
+      "sha256": "97cdba5e9e8045a347e92d6336c2ed4df6f2567534bfb54a860c5a912adc2e23"
+    },
+    {
+      "path": "tests/yukon/pydiff/fn_values_and_lambdas.ptl",
+      "sha256": "240ea5253cf6c90ecaae1b1d001acea5d2e4b12d319c692b8ca7248af5584531"
+    },
+    {
+      "path": "tests/yukon/pydiff/json_dumps.ptl",
+      "sha256": "ccfe3062b749e76c662007d3873632228c81ffba74152559563b86ec7b3d8af4"
+    },
+    {
+      "path": "tests/yukon/pydiff/json_loads.ptl",
+      "sha256": "b8f5efddd36cf21df67474c734bbe51c596cf348d7fbc9c3217c3888ad45031e"
+    },
+    {
+      "path": "tests/yukon/pydiff/json_roundtrip.ptl",
+      "sha256": "8c2a18ac1455f07c1a477bcc820340c06f72cd0a76ffda6cda854c3c112684bf"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_any_all.ptl",
+      "sha256": "218f9bf8f0f6a24bbbf7a9cb85bfc3a5d0d5149a80fe8620a2153af03fb51ceb"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_binary_search.ptl",
+      "sha256": "7c286700a5d637d1137e52823a3358d30ac5ee89e4f09df5c8085b4c9ef1f03f"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_chunks.ptl",
+      "sha256": "a13ceadec3dacd0cfb8c6cf5e0950b907dca8c452b75c5c430e0403045b02533"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_comprehensions.ptl",
+      "sha256": "b99ee3d55c53319220300d4271e5b70ebed765a9d723effd83ae9707f36daf45"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_concat_repeat.ptl",
+      "sha256": "8aa04db041fffd3671831373017b5ad6eab0866622b375dd16417d8341ba87c3"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_copy_semantics_safe.ptl",
+      "sha256": "3861db0dea2270f1478578899199d6d4f6f3de832b042264fcce3c936d6f1890"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_dedupe_keep_order.ptl",
+      "sha256": "5bc9b3adb810e3104889237d51f42d4836fa0cdec4aae37cce05fe6ef9d7bbb1"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_del.ptl",
+      "sha256": "4b0cc99e563e095f33f8552c0aaeb02c76d59f72ce26abf1969a01e343195c87"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_enumerate_zip.ptl",
+      "sha256": "076b4096de162091e08ecbf52fd2cba783fa58cb410c560332eea4683d345143"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_equality_ordering.ptl",
+      "sha256": "b821ce5ef280d0dd0f1a41fd5ff2edd6b15ac6b4ec3c09715638a8207b95f3a9"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_flatten.ptl",
+      "sha256": "44b23d3e905cec8c27f5a9c3c3437b9e8b60327e5c1a1267226bcb3708c4743c"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_in_count_index.ptl",
+      "sha256": "477b73df989480042c2ed437e801fb05878aeb1eccc4b3a0584092f89e57c28e"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_insertion_sort.ptl",
+      "sha256": "aebf5b3df2b644c2ef02fb56680d016a8a4fa38e098b92e8c216ef9b4a20a856"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_map_filter.ptl",
+      "sha256": "e95b7ae05742a9aac3aee135b238d1effea64e0b32c2f296faf356ec6a7d4837"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_matrix_multiply.ptl",
+      "sha256": "289e5af2f15fe8cda20d7955af47d300aa3efabc9524b82ead1c758435de3e51"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_matrix_transpose.ptl",
+      "sha256": "e7b9e877bc0b6e1a9687b8563b9a5f38511d8afc601f9277ed88141086b6bef6"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_merge_sort.ptl",
+      "sha256": "6c9640acf087b9e9b14584c918f8806f98943bac6f59cbb6e1742d688fb7c2a1"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_methods.ptl",
+      "sha256": "f87ffe2aa97bbd0857c77c4d39d9888d7924118056b30740ff6b5e1cdae1fbd4"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_negative_index.ptl",
+      "sha256": "afb8286399cbf5ef60c939e07e2ddc983946039b6f7c8426633966f661ea48cf"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_nested_mutation.ptl",
+      "sha256": "9e40ec18ce571d43dd5d1b1b9d200c21024eae100ec5a645ee51eb61d3574bbe"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_print_nested_types.ptl",
+      "sha256": "e5c180dac17351f27316e9d0235f9a7146f95c5a1957b6891a1704c149e896c0"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_range_forms.ptl",
+      "sha256": "81f8d9bb23715a818c1fd6f656d162aba3a3f35a5b28bab3bfa56b9f9e16a3fd"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_reversed.ptl",
+      "sha256": "d7284e6d5b6236911d88eedb678f79279dda95f049f2f1efc75499cb3fbe56ec"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_running_totals.ptl",
+      "sha256": "fb8ca67bdf923dc87d427ca94b5d2312bc6552f2c790a582f225a88bd88ff678"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_slicing.ptl",
+      "sha256": "e6fe3eb5f815c53ef30b2cf578b6c457da318121726ac51b020d00b85ab3051f"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_sort_key_reverse.ptl",
+      "sha256": "af5849dc1eede50d73d6f58ee015acbbebc26fec09e2ca6922e05a6b701282f2"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_sort_stable.ptl",
+      "sha256": "22209908081156715fa27056d5e949772c2aa103de3b4a7998974b41514e0c8a"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_stack_queue.ptl",
+      "sha256": "d3b579344ab0b696743fc4b56f84c5811b9d978d1ef7e5f28e7fc1ea1d73adc2"
+    },
+    {
+      "path": "tests/yukon/pydiff/list_sum_min_max.ptl",
+      "sha256": "17f5ce98c072a848780e8865cc41e1a343e6505f5106b22c08364b0b7c59da2d"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_abs_min_max.ptl",
+      "sha256": "a60b56b284f4a72bdc4eca8e9f2c7b6e4c7a6446469ea43dbba1876feeb4ce58"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_augmented_ops.ptl",
+      "sha256": "044d837900a221977558149e677ad397f3c5c28c01888f601249766a7f8b2a4e"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_base_conversion.ptl",
+      "sha256": "ba1b8e7b4180754c496e906895848a35eb177b14e2f2da4789fe3a4d8fc96ca5"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_bitwise.ptl",
+      "sha256": "489e9d5db4e0596a2267718f97d3acb65ea1ad5282328febbc018204b5b9fc51"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_chained_comparisons.ptl",
+      "sha256": "0727d1866b9b742191930db6fcfa4949ed28fa8f6be1a62203ccefed675bf56d"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_collatz.ptl",
+      "sha256": "5c77a1f1c5885ae2c8ab4041639da58cb5ea54860789e8cc7273b9784d5faf0d"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_compare_sort_mixed.ptl",
+      "sha256": "38aa1133e93c4518f0674bc44c727432ac3de69106819007cb669f3ddd0d9daf"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_digits.ptl",
+      "sha256": "280912919bd67d3d799f85e4d9d614f3713dfa0966962e4a4b2d96281dd6bd4c"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_divmod_table.ptl",
+      "sha256": "ef7f61c507b7c0d18e2424d2a95213cdee3327b0668672373d697743ac767195"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_fib_iter.ptl",
+      "sha256": "6913725df815530a780f61c145ff9b9f0ae38f6281a540da94d69681ceb95170"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_float_mod_div.ptl",
+      "sha256": "c543814ecf393dd7d06cbb0f1ee03a1258d92e3184f3daabacb4ba8a23389a7c"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_float_repr.ptl",
+      "sha256": "faa9a4292fd89c600234fb2ed986fe27092ca10a64a6b9193454ef0d25b56423"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_float_sum_order.ptl",
+      "sha256": "b42f15730b8882744279205a86f19de1243f8fd63a656f9ccbbc8ce953bbdc9d"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_floor_division.ptl",
+      "sha256": "70383a240c268451bde8c3b131d0c7000a0c74c628cfbbc86de2f126fa710f75"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_floor_modulo.ptl",
+      "sha256": "e28b7cfb2d205ab008eb01023fa691cb080f0b8d91f26671b227bef4f2208ac4"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_gcd_lcm.ptl",
+      "sha256": "72ab00ca58fd4a3dfc1b409e84c1ffc4397631fe87934197dc714dccaac239b8"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_inf.ptl",
+      "sha256": "e685306fd07a6d69e2c73d3f2896a8c88ef93aa05049d5032e9f51d88b1b9c6f"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_int_conversion.ptl",
+      "sha256": "2fad13405f310893aef5975f93148d4efd89566afdc984fea93f24a769c972ec"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_int_float_equality.ptl",
+      "sha256": "497617d7484575b18f9b0488c863f3fdeeda3d623310c1a5f765fa4a691dda06"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_large_ints.ptl",
+      "sha256": "23a14bca3a0be2e95c4a0782881228e266ff4d342cfb417d12b282488c447a8a"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_literals.ptl",
+      "sha256": "61e96d7c73184d6f6504b54dbb188cf3e2918d81f9a9100b451feb5ac0ca8e83"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_math_module.ptl",
+      "sha256": "663d1a66b78f722a3c7e6047352cd9c602c2e7ff13083fc0d51d72098c6a1823"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_mean_median.ptl",
+      "sha256": "513f6c9e15db78fccfc8b774f80e13ea32bf6d3e4e7730ead24f4599808f5bf4"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_mixed_promotion.ptl",
+      "sha256": "c17e9d32dd8ab22b4914aa27f6110812acfda4d89f88c8da265f80253b9bec57"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_negative_zero.ptl",
+      "sha256": "ca541a1390beec0d669eafb191e0920aabf85f500a99ee6db5efc68fd88b40a3"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_power.ptl",
+      "sha256": "ecfd1c48ba47c039e1d3be54fee0e6a14164d3103ccd24e59e21842c9dd33545"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_primes_sieve.ptl",
+      "sha256": "e0cb9e4e852bd141b7340110caf97b5711b6c3c9118bd94006e14239bde4e201"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_round_half_even.ptl",
+      "sha256": "b6b3ab3089124c59e80980e1e84d0a12daf3b54e20a9d765781c0ad962c71e3e"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_true_division.ptl",
+      "sha256": "557a6dd179c691fbc05f768cd1a3ee398c515f729641a7ccb92d55d8fa54d2be"
+    },
+    {
+      "path": "tests/yukon/pydiff/num_variance.ptl",
+      "sha256": "0d44444ee6aa1c51805ae31df8e7e14f4588dd6630cb7f6180efe34bf6413457"
+    },
+    {
+      "path": "tests/yukon/pydiff/record_basics.ptl",
+      "sha256": "36b1de04117e61537ce6951cce88aa80a0088834903dbd75823940ff2fec56c8"
+    },
+    {
+      "path": "tests/yukon/pydiff/record_defaults.ptl",
+      "sha256": "080e96b3461596cd281a830af12e3ef2699591df42d854cf40b21022eafa02fd"
+    },
+    {
+      "path": "tests/yukon/pydiff/record_functions.ptl",
+      "sha256": "dafe3ab16ce20357e65b7eebdd1d1ff092c503490dfae93451226e8c693b3760"
+    },
+    {
+      "path": "tests/yukon/pydiff/record_hash_key.ptl",
+      "sha256": "46c024059373a1c93a6abb00f9224b79a65b25713d0a53aa919f46da2f8c8f48"
+    },
+    {
+      "path": "tests/yukon/pydiff/record_in_list_sort.ptl",
+      "sha256": "078a3f60696481a4dfc01508c662ccff755e72633ea8c38455c4601c30a7096b"
+    },
+    {
+      "path": "tests/yukon/pydiff/record_nested.ptl",
+      "sha256": "8ba915bd7dcff34018d70e6d24219173181e37300e7c4346edff71b9ee5d990e"
+    },
+    {
+      "path": "tests/yukon/pydiff/record_update_var.ptl",
+      "sha256": "9f1e794e8369aaf48107bc74a7dff4730c6fadc399e85915bdc6b3d033f1b2f0"
+    },
+    {
+      "path": "tests/yukon/pydiff/set_basics.ptl",
+      "sha256": "aa072a88c814957ae59fb8b8cad8812dc564dffd0594313ef437d1e6640923c3"
+    },
+    {
+      "path": "tests/yukon/pydiff/set_dedupe_words.ptl",
+      "sha256": "839acba22709e17c0bc29cea151cfce17c8912d13861da715bb941d648dd3051"
+    },
+    {
+      "path": "tests/yukon/pydiff/set_membership_speed.ptl",
+      "sha256": "60dbbb10945ac38a153ec62840b06960e11dee3ac26881c8fc89c923bf028882"
+    },
+    {
+      "path": "tests/yukon/pydiff/set_of_tuples.ptl",
+      "sha256": "294e215d252792a706becadfa60242199b06e806c9e918cba3a050f0d3a6b8c5"
+    },
+    {
+      "path": "tests/yukon/pydiff/set_operations.ptl",
+      "sha256": "f3f62d7e2427df9cccf557805f7f61a82339c34a162411dbfd5fd5f2795f484e"
+    },
+    {
+      "path": "tests/yukon/pydiff/stdin_balanced_brackets.ptl",
+      "sha256": "c988082a1ca8b4f0e6be6fb8b3a2c582f3e2b8bbc2a04769e1162820bf34a7ab"
+    },
+    {
+      "path": "tests/yukon/pydiff/stdin_csv_parse.ptl",
+      "sha256": "4db29c83e11edb41464232b4e20db4350498d817e0aa7e3f712f7aea6c50d252"
+    },
+    {
+      "path": "tests/yukon/pydiff/stdin_matrix.ptl",
+      "sha256": "b1f747ccb320d708d3ecde71d17d38af9a89f4525d517e274e8ab5f93b5f929d"
+    },
+    {
+      "path": "tests/yukon/pydiff/stdin_prompt_echo.ptl",
+      "sha256": "7f460ee10df5d01c41844713d566a6a67d7074aaebfb3b45cae761f767bde48c"
+    },
+    {
+      "path": "tests/yukon/pydiff/stdin_sum_numbers.ptl",
+      "sha256": "52d0bc967fdb8e627ad88af7134ff9adf1aecf9e9c808b432969c1df2d11594b"
+    },
+    {
+      "path": "tests/yukon/pydiff/stdin_word_stats.ptl",
+      "sha256": "88eb66cc55b4c46a646fce22a343ed65b1be34b2fb8e065905dfa70f031fe515"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_anagram_groups.ptl",
+      "sha256": "619e32debcd055181d689348f0de7b21608b78c7a4d4f284ade87400a670e0d4"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_build_large.ptl",
+      "sha256": "cf2f2d4e4e1301a8d5655c29f6f6b07b227b39860e3e3988be73686ecb0cff1e"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_caesar.ptl",
+      "sha256": "fbf1957cfe88dbb320fcd36128d07f68cd65ec52c2120446e209b401e64086ba"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_case_methods.ptl",
+      "sha256": "e43a1e656f69356cd5cff9b1f65ae25a541c8d8ac9e47fbc017752565bc39270"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_char_codes.ptl",
+      "sha256": "70568332f7f61431750888716fd593c459cef75f7a00716dec604e52683727ac"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_compare.ptl",
+      "sha256": "fa2dba7f934442b5df7e70e790cd267ee01a7fb7472a1d2494e6cddad04f9b7f"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_concat_repeat.ptl",
+      "sha256": "77fee11cffb47009be7ae2d2cac4674b3cea793ee56287e7ca603571ca055d80"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_conversion_roundtrip.ptl",
+      "sha256": "dc7120ffa2b5d652a1904754a48b6f455123d86eea74e2ad0e46ba27cf38411a"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_escapes.ptl",
+      "sha256": "5c69372157b00e1df53cca28580dc52503d09d7e22bbe866428352b0c7c3f21d"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_fstring_basic.ptl",
+      "sha256": "984125f62ec50f7bddc50a2edf81f07dfb9fe14a57552df66d0be82f957d6a72"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_fstring_numbers.ptl",
+      "sha256": "452b7f65a35f53cd29c6aa8db5dd67a38ebe143b0cde611816cbf7be40d640db"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_fstring_text.ptl",
+      "sha256": "f43e5ac7b7bfb322cc61941de5ab30576aade8bd973b85a6d7f14f108f88e5ed"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_in_operator.ptl",
+      "sha256": "33c8e88a710e30cb01ff9b69b52ea39bf16fc90f906984d79bf1cb59c76995cd"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_index_errors_avoided.ptl",
+      "sha256": "ec98125f19eb58628af51d3ec51921d19582f6470f08302ccd22481fd04bde79"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_is_checks.ptl",
+      "sha256": "37567944e846fb2b432ab317ac346a1991d8cc470a55abf728325c1ada677b52"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_iteration.ptl",
+      "sha256": "5783bbfe5e5fac57bab63965cb6b761f9f5052182bc00ec78e6fa7b9fb4aacef"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_multiline_literal.ptl",
+      "sha256": "b926293ded84377335615f3b392fde4fdaf87a80e7d0baf9397f1cd6825376fb"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_number_formatting_loop.ptl",
+      "sha256": "896e6d325ef014ef5dd2468635ae99c1a122af4033f03d44307173272a392fbc"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_padding.ptl",
+      "sha256": "a0e1be208bf6da9501b0099b054251ba080580050fba344ec7e4f1126f6b8ea5"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_palindromes.ptl",
+      "sha256": "ac959f2bc9b02014d4800221b2cc6283baedcbb70b2b0b34c75b815612733e94"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_replace_find.ptl",
+      "sha256": "7e2f65acc0a3dfc7624676fed371948a1efaeecbabf0e07c6564931d66f18f61"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_repr_quotes.ptl",
+      "sha256": "7608e90a9404d2df91b3979422f63e9aa434418f035700f27e12fd2a48a414d7"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_run_length.ptl",
+      "sha256": "5404137a79df3281aad8781de9d2851fdbd0efbde71cf9e9305fe78060e9a36e"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_slicing.ptl",
+      "sha256": "047485abc3d6c3bbdd9c11e92f7a658ea30ca69070321de36d2f8d17959d9746"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_split_join.ptl",
+      "sha256": "d5474516f00f656d20beab7cd8b7defd907cfde64ed489c3c33ca97c64c6bf9a"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_startswith_tuple_free.ptl",
+      "sha256": "72aa88deac2684e09fb18c326b899849adf252ab34d2ad47b2134ff35a073bb5"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_strip.ptl",
+      "sha256": "4715028c2d23c55672ef327bcdefa762c7c8df79c9d9b1b4dad536b60eb7b1ce"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_title_table.ptl",
+      "sha256": "6e67728566d1a9647e1396da24af873530c4e4ef33b1ce1c417b8cd901a64e8b"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_unicode_len.ptl",
+      "sha256": "38179f892fe3c540a2edbc8be7c77e342c2f8f942de4a7e434d21e413dd2c8af"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_vowel_strip.ptl",
+      "sha256": "5d5329e3b02381ee49a6175319fa2fe1277f3b97e5fd3385a774217d6640da76"
+    },
+    {
+      "path": "tests/yukon/pydiff/str_word_freq.ptl",
+      "sha256": "1d30bcdb648d17fe89234a574af3e7e1e392190e623fead31b1019dbf154209c"
+    },
+    {
+      "path": "tests/yukon/pydiff/tuple_basics.ptl",
+      "sha256": "e7e5dc6a3bdce8a418eb23cd5c717f5364761431f9e1ea9cd83d140dd9a21b39"
+    },
+    {
+      "path": "tests/yukon/pydiff/tuple_return_multiple.ptl",
+      "sha256": "c1f6befd09a7120c1606d62f718ae8b335e8647dea04fdde58872ceca44140c4"
+    },
+    {
+      "path": "tests/yukon/pydiff/tuple_swap_unpack.ptl",
+      "sha256": "d7dffbd42148fbf97a688377a304bf49439ceb5c477a5e143482d5dff4ab4279"
+    },
+    {
+      "path": "tests/yukon/spec/annotated_bindings.ptl",
+      "sha256": "54dc1a9bb75bfe2936896eaf6906cf30bc0fc7544c7ca66603a10edcc1fc05cb"
+    },
+    {
+      "path": "tests/yukon/spec/assert_message.ptl",
+      "sha256": "f7b002c3c29c949e6b25a292b3954397191841ff2be67ecbdb59fb3ab2db79f4"
+    },
+    {
+      "path": "tests/yukon/spec/blocks_end.ptl",
+      "sha256": "e463809ff8e35767b2b1e2d12ddad5602210f9edacafdb8a76e7631c3c7180eb"
+    },
+    {
+      "path": "tests/yukon/spec/call_before_def.ptl",
+      "sha256": "38bc76a2e7bf07f82e3c6b95a157479c64bd7d5c4f68970b73f33c44555b647d"
+    },
+    {
+      "path": "tests/yukon/spec/comprehensions.ptl",
+      "sha256": "58c6d3d96451d0897a630c0f2754020ba32ff2ee985dcaeca50d01f3d3e4fcef"
+    },
+    {
+      "path": "tests/yukon/spec/conditional_expression.ptl",
+      "sha256": "955a40dfb60de84b1742899a755a28690b7742c7e57b7560d48952fa98a57377"
+    },
+    {
+      "path": "tests/yukon/spec/del_statement.ptl",
+      "sha256": "b6b09f5c172e79ca37748df283cbe0cd8adec81ad2a6c73ffed6f21e2c8dd153"
+    },
+    {
+      "path": "tests/yukon/spec/destructuring.ptl",
+      "sha256": "95284c21ec9a2b3494c2c1868351a3694298f0671a104acba61fc71830c8d032"
+    },
+    {
+      "path": "tests/yukon/spec/dict_methods.ptl",
+      "sha256": "e554de29fe9533e4619b80dffa746010705f79d854e566f004c9782b54e64cef"
+    },
+    {
+      "path": "tests/yukon/spec/early_return_narrowing.ptl",
+      "sha256": "3e4e7bf083275f66a409f285de23664260fc1d4e069ad261299419375d53ba80"
+    },
+    {
+      "path": "tests/yukon/spec/easter_eggs_random.ptl",
+      "sha256": "436b531f8e5fa9520ea8a38c79d10f74a853cb7efdd50221d9a1555682c00b48"
+    },
+    {
+      "path": "tests/yukon/spec/easter_eggs_spud.ptl",
+      "sha256": "3a27bd3cf63c971e1318981ff2e34a479b6abe4a59edf0138176d2594530fa66"
+    },
+    {
+      "path": "tests/yukon/spec/end_as_keyword_argument.ptl",
+      "sha256": "f4215dd7b3af27a9e67c315f35db8121112f96980cb7dea459c31ee2e3be8506"
+    },
+    {
+      "path": "tests/yukon/spec/enumerate_zip.ptl",
+      "sha256": "704d589959a8a7a488144199fe2d08a70be4dc33d3a42ee850e564450fd8f4fa"
+    },
+    {
+      "path": "tests/yukon/spec/exit_code.ptl",
+      "sha256": "93656e63468616e5fc27acb5f826708471750278a8b6a084a2d64515c82f5b0c"
+    },
+    {
+      "path": "tests/yukon/spec/f1/builtins_01.ptl",
+      "sha256": "d7e257e1b9f91b448e2e5709dfb12bf819302c726de4a25636f5f39cae0be15d"
+    },
+    {
+      "path": "tests/yukon/spec/f1/builtins_02.ptl",
+      "sha256": "181caa06e4d9212dd4f55252a38992fc93ecdbe6089bbc61b311ba6abc448c53"
+    },
+    {
+      "path": "tests/yukon/spec/f1/builtins_03.ptl",
+      "sha256": "1d4eecc536a2682423a012a65ed027a0c8c9605ab6af2556f60efa36df7d8752"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_01.ptl",
+      "sha256": "a3e864d2216eb231b0b65275b48fe5d3e1b8e8e2b55bb650fe14d7d243a25a86"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_02.ptl",
+      "sha256": "ee17859b1c8792d3d3934538f5977d66853c457f070a3b1aa7090fe8517a5380"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_03.ptl",
+      "sha256": "40349b1c92c6b18cd702e06a00e25e6346984dd0a4f2ccc4a619419a65c0aeaa"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_04.ptl",
+      "sha256": "abb9c6d1e735d2a67182fd3330c42a10de571a9e32a358d21a05c050b5d82596"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_05.ptl",
+      "sha256": "987a15ab191e859dd03b29c09a8ef2b9ad1fa11c10d59081cdfdcf4db7f72682"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_06.ptl",
+      "sha256": "a290aa07f8c64fc9d83b104b766cbd675ebc90b01496a34fd96b1f507b134228"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_07.ptl",
+      "sha256": "cc4448ced91f58f671610dcf024c9601639f2fea1351a9009a32d827226ec395"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_08.ptl",
+      "sha256": "cbb88b584bfffc356068101ad9a621b525bc74373cc18bbba8ac3df417e25b3b"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_09.ptl",
+      "sha256": "8f42676d162a18426309b61f372137121a8eba37fad0d92c272122053e1368fc"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_10.ptl",
+      "sha256": "86f9f64373d7792526c0bdc038d2bf9cfdc18f74c44d087df2d58f2287c681be"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_11.ptl",
+      "sha256": "768bf37d54f14f9f1e9e3819c64d4a2ebd2190c972953d89cb8ed0ff11e12ce8"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_12.ptl",
+      "sha256": "e8bbfe43ab326d642185c3bfff0a81ac5756be3c61850900dbe0d5ea1fef71a2"
+    },
+    {
+      "path": "tests/yukon/spec/f1/core_13.ptl",
+      "sha256": "da7d30904e31743da566b72279239ffdef80fc0892418f25f493c35e51df897f"
+    },
+    {
+      "path": "tests/yukon/spec/f1/ml_01.ptl",
+      "sha256": "adf063cc582ffff3aefdb7af5ae2550f165d0e883fc938d6ed6921cda19a4806"
+    },
+    {
+      "path": "tests/yukon/spec/f1/ml_02.ptl",
+      "sha256": "9bb16b35ad95f346b55e62e4f90e3415ceb008254425af6c957f711e8548fb73"
+    },
+    {
+      "path": "tests/yukon/spec/f1/ml_03.ptl",
+      "sha256": "a5eda1086fb33d3f20789f8c812091525e15d84626437aade82be533ea1ac708"
+    },
+    {
+      "path": "tests/yukon/spec/fail_statement.ptl",
+      "sha256": "67d75366d7a1192fb7d2fb422780747ba367041d7540148c6ce66fb2f45b277d"
+    },
+    {
+      "path": "tests/yukon/spec/files.ptl",
+      "sha256": "a56f7927877ad4582d08a8c74c8fcc851ccf618f6d126306da535f863ffa8014"
+    },
+    {
+      "path": "tests/yukon/spec/fn_type_annotation.ptl",
+      "sha256": "e5103602bd9ac918b12e34e362e6809f109b9d2fed4c8f6c123cd6cbec49ae70"
+    },
+    {
+      "path": "tests/yukon/spec/fstrings.ptl",
+      "sha256": "77dfd3e18034142c6aefa8578c6858d6d492b14f179c30be1ae2540612edbce1"
+    },
+    {
+      "path": "tests/yukon/spec/functions.ptl",
+      "sha256": "f98d74e5325ba2fb5ee72cf27f583f61250b62520d4e1df094fdb2a731dca21a"
+    },
+    {
+      "path": "tests/yukon/spec/global_var_from_fn.ptl",
+      "sha256": "85c1cb64765d5fa96923728f3a63b32e1a4d5d8ca8bfde719d6efc5f1b5e7e30"
+    },
+    {
+      "path": "tests/yukon/spec/grad_basics.ptl",
+      "sha256": "df6cf5aa41077046f0cf7f28615cbec27bd490aa3060599e87374698a16f74a9"
+    },
+    {
+      "path": "tests/yukon/spec/import_sibling.ptl",
+      "sha256": "769cc078b50af77eb2eeb1a1fd2df116673de865dbd63acb490cb2802fd08d89"
+    },
+    {
+      "path": "tests/yukon/spec/inf_constant.ptl",
+      "sha256": "0d283180acf66bb9afd71890eb2d4d2cf633eaf738fe4fb396457b98bc96aaba"
+    },
+    {
+      "path": "tests/yukon/spec/input_lines.ptl",
+      "sha256": "c6b36e2cdd145b1da1072df59639b5007814db15d75926968617840e9884c1cb"
+    },
+    {
+      "path": "tests/yukon/spec/isinstance_any.ptl",
+      "sha256": "173b612531c49738745afa91f497863331bdbb612be6ec80b6fe384cd9d8d03e"
+    },
+    {
+      "path": "tests/yukon/spec/lambda_closure.ptl",
+      "sha256": "a2ed51547da2b4a15e8bf820a8f3ae2006ef865928939fcab8114cefd9367acd"
+    },
+    {
+      "path": "tests/yukon/spec/let_var.ptl",
+      "sha256": "cb450a8e9952331beb41cfb49b6327518e69153ba8407f4cf7c3c22e7bb111fa"
+    },
+    {
+      "path": "tests/yukon/spec/lib_shapes.ptl",
+      "sha256": "9b8aca99d21aa2fabd850859cee07b822367428330fbf50db0e1338fcca01dc6"
+    },
+    {
+      "path": "tests/yukon/spec/literals.ptl",
+      "sha256": "f7fb8bf55877b15050a94657bbe11c513ceed19b43840208e1d8d8664341294c"
+    },
+    {
+      "path": "tests/yukon/spec/loops.ptl",
+      "sha256": "3cd011a1fd4d0d77eee4d3edc9aeb92217379cbdd36c9464c849050b4efe5037"
+    },
+    {
+      "path": "tests/yukon/spec/modules_no_import.ptl",
+      "sha256": "a62a95e999d6361d619292d1a7a418c88fae2b1370d032f2adb287f0e332db10"
+    },
+    {
+      "path": "tests/yukon/spec/multiline_args.ptl",
+      "sha256": "c5db8eb39255ed465aa45775636ff92b05e335d3b3855183d481edcde52aa759"
+    },
+    {
+      "path": "tests/yukon/spec/numbers.ptl",
+      "sha256": "28fea752bba416d861a46d421cf933007378f7811f2572a257dc8e749c9cda83"
+    },
+    {
+      "path": "tests/yukon/spec/optional_narrowing.ptl",
+      "sha256": "674d12813602ef82f1a8186e58d9d77ffc93617b9f4e53d6846335a79aa40b58"
+    },
+    {
+      "path": "tests/yukon/spec/parse_helpers.ptl",
+      "sha256": "f2b431a0aa2c33c2e9334f097d9135c57a8a9dd25c6dcef184fc110c70208444"
+    },
+    {
+      "path": "tests/yukon/spec/print_sep_end.ptl",
+      "sha256": "591342d5ecd5c648ba20d81c7f8d8d0ad87ed4938413c2a479482fbfd30fd0be"
+    },
+    {
+      "path": "tests/yukon/spec/random_default_seed.ptl",
+      "sha256": "ed4bda7ef51bafebc2aa0f7158cedc5c984b36b8c9480e021073b3f08f1c6696"
+    },
+    {
+      "path": "tests/yukon/spec/random_seeded.ptl",
+      "sha256": "15b41012a6f5db41d09cfb7e3c0e6982bd81241e929a5a284b0fddbe52c55a1d"
+    },
+    {
+      "path": "tests/yukon/spec/read_lines.ptl",
+      "sha256": "2d9fef2e8b5307df01fba3c1b95689be2d1e2dfc135a35ac57cd151a38627db4"
+    },
+    {
+      "path": "tests/yukon/spec/records.ptl",
+      "sha256": "c50b4ad9b8a14c9f98fcb2925e505db7f2827b275d861336edd1828400e888f7"
+    },
+    {
+      "path": "tests/yukon/spec/s0_top_words.ptl",
+      "sha256": "ec2f48804f45ae25ee689d291d8e532ba42b6d227c3384ca01dc2c5eb888d508"
+    },
+    {
+      "path": "tests/yukon/spec/set_ops.ptl",
+      "sha256": "ac35ed69a0b4c9fedc9b1b63a9496dc37fd54eceba59b4d6a1f38b042bd03275"
+    },
+    {
+      "path": "tests/yukon/spec/slices.ptl",
+      "sha256": "5f52772889ec540bca3dbd28b14ef0a2b4d5b98207b9349f6e999ecfea4b94b5"
+    },
+    {
+      "path": "tests/yukon/spec/str_methods.ptl",
+      "sha256": "dd5a6cc04a469d93f68a0bc12fd301155832cd76e30067eeecb488c4680dfe97"
+    },
+    {
+      "path": "tests/yukon/spec/string_plus_coercion.ptl",
+      "sha256": "e5a4b4026aba10418adbe63c93dc12be098479633e88a99dfa779871219df771"
+    },
+    {
+      "path": "tests/yukon/spec/tensor_basics.ptl",
+      "sha256": "8f8677229d3c73c7e25be14d220f8512dfe8edd985f8bad0703f610ce14ef6ca"
+    },
+    {
+      "path": "tests/yukon/spec/tensor_ops.ptl",
+      "sha256": "4a8ac834bde0316b1602dcdbcd4acc75c330efb0d35fc954bc2cf9deb55dfe13"
+    },
+    {
+      "path": "tests/yukon/spec/tensor_reshape_rearrange.ptl",
+      "sha256": "6ce56dfb41b3f35476501117730d0150f4a7607a0075cbf7ef7d7af64d6ff671"
+    },
+    {
+      "path": "tests/yukon/spec/test_blocks.ptl",
+      "sha256": "90bc3b5bc059d213582c4a4dc8d3f84dcee41ba77d4262dff9bd6fab13622e55"
+    },
+    {
+      "path": "tests/yukon/spec/value_semantics.ptl",
+      "sha256": "54b86ab62286d0ff778b7aa2a5847a2344ab33698ebc39caee0217c14dc96965"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/001_f32_nested.ptl",
+      "sha256": "8b57e7a4ceee1e7ace02cf5e7b4399864f0ccf3490099a665246fd977f403b2c"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/002_f32_empty.ptl",
+      "sha256": "4e2501dfe98d2013e14aff7a18b513bd2797d15ccae966c5ca8cf77b2218db7b"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/003_f32_scalar.ptl",
+      "sha256": "ffb1f739908aa66a20a5f2d5cbab93ac98cd84c4c8b501ccf840ed4d2771969a"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/004_f32_zeros.ptl",
+      "sha256": "9267457f71a79864698c4c6c1fdd05c9c3c9f3d352237a8916bfbea6f5a06d6e"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/005_f32_ones.ptl",
+      "sha256": "8249e509e55ad03032adbef0beb5b5b97327167a7beec6792885b5e8ed4c9f88"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/006_f32_full.ptl",
+      "sha256": "3274491fce112fa2c2073571e30a3c721d9aee11e84f2b395b09ab4dc8707f87"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/007_f32_eye.ptl",
+      "sha256": "086d7ba7b00e5aa213991da6cae4d89b2dfff40f565c9f91bee5baf8282d3475"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/008_f64_nested.ptl",
+      "sha256": "f155489fee21c8425506e1642e13be0040012df8e821f53f166cfdf139c3e785"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/009_f64_empty.ptl",
+      "sha256": "8a98bed834f6aa2a6535a2526f665bc70b7af077678e46242cf5dc4dcdedaa32"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/010_f64_scalar.ptl",
+      "sha256": "8d62ac2c01564d0fad705d9b9002d977326ce0c80e9856fc84b32834cf6e3d49"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/011_f64_zeros.ptl",
+      "sha256": "25d692632d8cda1822967b54e5dae1360b0a387720832c169e5e249833c3d6e7"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/012_f64_ones.ptl",
+      "sha256": "20f1f53151e856e276402478dcd59c5550dc2bf4d4d67a4c877bc99d6a127ffd"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/013_f64_full.ptl",
+      "sha256": "94e164eef254ce028fac93f099f313ffbe35850c4880acad5d299f7ca340d9c7"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/014_f64_eye.ptl",
+      "sha256": "fe9991031b466254f06c84e82acaa38a917795a1aba087c2b73c211a57c4221b"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/015_i32_nested.ptl",
+      "sha256": "2f9f32507582362b77d348f65a14888d1f0e50eeca7f952e20a3b58f8d3ed980"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/016_i32_empty.ptl",
+      "sha256": "27d2da51a806d8c89b27409559189374873e9e247dd8c309e4e2576986063745"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/017_i32_scalar.ptl",
+      "sha256": "a522a86a65a8da773e92d72a1765561cabd9f8126db4db96e65ab0925b4451d5"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/018_i32_zeros.ptl",
+      "sha256": "dc8e8db4bbe3c5e57a4023c1982d4dd483f0f22612fdc7287e2d851d355412fc"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/019_i32_ones.ptl",
+      "sha256": "e7febbad5ea5e062709362dab51f0ce3530efbe666a40dc29065584608177a66"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/020_i32_full.ptl",
+      "sha256": "d5fd4d3abfd9a9356ddddad6a44ea7c538245d104cd8f1672c52783728a63deb"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/021_i32_eye.ptl",
+      "sha256": "9b7940e1db42fd8e99d7c196151eb141cfad9bbf8c24dcefde0efa7d3ad86539"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/022_i64_nested.ptl",
+      "sha256": "8a2b3bb49d96d28e89b260448ed2dfe1ed9815b88c89c01714da5eab75f4a87a"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/023_i64_empty.ptl",
+      "sha256": "a616d798ec8f68799ea2a431db63e3650ed83ed12164a47fee78680c38780d84"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/024_i64_scalar.ptl",
+      "sha256": "251973e4bb62fe106c9316e15ce04ca81a46d7c2e6d82e9a373d342f4af3d436"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/025_i64_zeros.ptl",
+      "sha256": "d6818648be0b893cb1acdc96d5bdee9b17c9a5a0d9a79142d8f9b203e1aa8e3e"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/026_i64_ones.ptl",
+      "sha256": "eedea78bb627907aea39f04808f83c87ec726acb7f8ffb0b28b2d77f64c356ba"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/027_i64_full.ptl",
+      "sha256": "6742e3f01f63969a9bd069045e752ffa34fcf370e21bbd97e2a4e6c8b9d72df2"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/028_i64_eye.ptl",
+      "sha256": "8902a39f24c26be797d76f89caddd6e6f4050fe2d45f1d5fe370a29d19b55098"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/029_bool_nested.ptl",
+      "sha256": "9f8f6427f8ddf07a35151ea6710d882e82ba7c0607a67bdccc71f3eeb0823722"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/030_bool_empty.ptl",
+      "sha256": "8e57c57b6c0e7f84ff5d0b98d418ea9f3a0e6a9168c91c2c83698801e4e1c580"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/031_bool_scalar.ptl",
+      "sha256": "909cb15b3aeceee56e4985568cb10cd98c2dcc28cbb969e5f76855e7862e9cd8"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/032_bool_zeros.ptl",
+      "sha256": "3e0c95be42dc2b0eb55fd6b10bfcae11d1447086a062fe501262e9224fb110ee"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/033_bool_ones.ptl",
+      "sha256": "fdbf61e014457bb70794cc134645255e65769c6eb8100f2a75c7a70f3dec00cc"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/034_bool_full.ptl",
+      "sha256": "9427226ae796ae556b9e5b0a1d8b75dc1c4c8d472386fbd2be31433b5173318f"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/035_bool_eye.ptl",
+      "sha256": "4dfc5f26505eb9892dc79e4bf0ce00c579063c77aaf1ee96a213366570b8f344"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/036_f32_op_add.ptl",
+      "sha256": "629abf8b70fe98f05700b42d0814248db4d148e51b52b6ae795fb84e2afa4685"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/037_f32_op_sub.ptl",
+      "sha256": "ebda3667f656a774b9e53b7d7b187b6e146bec3aa14d5122ed6d7ac9956a0a79"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/038_f32_op_mul.ptl",
+      "sha256": "445cdc2a5901542a8881d7556c5fb5c463c7a579cea4d58006c03b08f7e3a674"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/039_f32_op_div.ptl",
+      "sha256": "30f74eeca3c1328c047c709000710fa717ffb0b9d64c2a3d35ffe2417cfe1d02"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/040_f32_op_floor.ptl",
+      "sha256": "005e564171e6ce339afa77f3d0bc1dd01c877f9ee7fb8aaa4050f037425ddfd4"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/041_f32_op_rem.ptl",
+      "sha256": "aa1da3c25743e4d42c6fc195e43685d6f244b103d8e00c8eb1278ba26291d6a2"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/042_f32_op_pow.ptl",
+      "sha256": "b7108b862dcf593115492d6dad41ed1112b31cbd5f83001de5e5ad956808172e"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/043_f64_op_add.ptl",
+      "sha256": "1d3ae5b70b68ff753c9416e8950505f7d9eb7ccfb3e327d201ab3d5770c5b1b2"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/044_f64_op_sub.ptl",
+      "sha256": "74af3989815f4ea54bfdd29d8c5c3217096b21cdb6a03adeb287f7ceb6a309b9"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/045_f64_op_mul.ptl",
+      "sha256": "3ab8b48d6d06a1892bbd6ccd8bf88f28e5e6131f66f54860a518ea5323149244"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/046_f64_op_div.ptl",
+      "sha256": "527d47cfb1100f6c2cb6b887c7662019d84c13947254bd08dd51bc1fb2626d83"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/047_f64_op_floor.ptl",
+      "sha256": "f03d56c5ccb9231df5c6ab65b5a485c6dbab1dd8a43872026cda4928381fab29"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/048_f64_op_rem.ptl",
+      "sha256": "6975acb7d2786c3de05b3272b2e9a6bd65c26f3c0dd0675f4eade508a87e9033"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/049_f64_op_pow.ptl",
+      "sha256": "cd8a60ca09a984d141267f0669a901d9b11322b2cc0d0bd1b9938eff3175baaf"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/050_i32_op_add.ptl",
+      "sha256": "020fee5ca62f4e61615dc0f8f6a24fa10f7abb37695d0f0d742e5250ddef2207"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/051_i32_op_sub.ptl",
+      "sha256": "ad69d5c10685f668ff8bdc38c0d24a0425363dcc4139ad8529110ffaad4d72fa"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/052_i32_op_mul.ptl",
+      "sha256": "2b900dd110828d5f7e0df1c435acd75b9ce54a10a1ffc031a908b3e26503573d"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/053_i32_op_div.ptl",
+      "sha256": "8c24b98b95e06e929d8caa09711c6477ff6b1cc8f79ce645102273f643a6ad4d"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/054_i32_op_floor.ptl",
+      "sha256": "45eeb94c858c8c86d0076dcc3b1f56fb1e1bae20b1fa0e18235b67a50bba7bc3"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/055_i32_op_rem.ptl",
+      "sha256": "75971e512c029209e4419aedd0477d435fff320aba43c2f0d5c986f7629fe7ca"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/056_i32_op_pow.ptl",
+      "sha256": "715447f760748f9aa9d7de2eaaa93dca120af805de28b5abbf5b5de86360cf55"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/057_i64_op_add.ptl",
+      "sha256": "7dec372d6b3224f2d7bb8053141807fccd90193dc6f0e6a8894a5f8934d8622a"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/058_i64_op_sub.ptl",
+      "sha256": "3ef193ecf722f7e45751b00f5155a1f190af647bf55a1a39c43a175d598a939c"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/059_i64_op_mul.ptl",
+      "sha256": "6c8d2ad447b4068da2b3e2fcf1bd914b4d83c3e6816b27be4bcabf68ff89533e"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/060_i64_op_div.ptl",
+      "sha256": "c5c0e7bda0187ee0cfe5816bd1812e7cbeefc08051f97335aefd583297bf9f6e"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/061_i64_op_floor.ptl",
+      "sha256": "b00269bf1fd91e98aaaa0e1d1df9b567bbdc21f5b3a5aa171c012f98f23edaca"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/062_i64_op_rem.ptl",
+      "sha256": "154f358f340e0fdc13bc44d93121e0d0c63e795442b108d3e3dff653d1554e28"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/063_i64_op_pow.ptl",
+      "sha256": "ffb010253ca2c76817fcdb7203ecc5a04711057eb8dcef23bc0bdd090701a556"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/064_f32_cmp_63.ptl",
+      "sha256": "810661d1f1e68ebe19132e82b28fd561fe39a24c51977bb70e1ee714d338f015"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/065_f32_cmp_64.ptl",
+      "sha256": "2d2f640cdc757ba45d094ef7dd896fe84fe5c1081610a04fdf7d3be8544e6df2"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/066_f32_cmp_65.ptl",
+      "sha256": "9ab39a88a040cfffd1a1bb37631d7187276d951b0d3655c17706773120109ddc"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/067_f32_cmp_66.ptl",
+      "sha256": "94ae99f0fbaf8c04c2692d5e0e4c8435c04d25cd17695d455221453402381625"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/068_f32_cmp_67.ptl",
+      "sha256": "96e90306cceeb9b69264586a49dcd337776bf58b90b75f714efdc6cf522b0fd1"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/069_f32_cmp_68.ptl",
+      "sha256": "5339b4f8f673ac7a1623ee9e1dac376b0359e4e44bb88c9660e9ff6b95634a59"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/070_f64_cmp_69.ptl",
+      "sha256": "63218cb1875723784ca09d17bafaf5784e9cbe9ba0fb733a88f05aae5469370c"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/071_f64_cmp_70.ptl",
+      "sha256": "cfa177f9a31b0b483401853cafee0a8e85ee5a328e1a42a3e43e6e1c08f5c511"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/072_f64_cmp_71.ptl",
+      "sha256": "7eb2e974329eaddbe96e640ba7f13476860696b889cc94a4572e887cf5b38802"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/073_f64_cmp_72.ptl",
+      "sha256": "4525bae4efa1f9bc00ec906d67a7f43c813b276dd4a7c70048a45a6b9c51339c"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/074_f64_cmp_73.ptl",
+      "sha256": "9df13e1bd504e24495a894c00ae0dfb86bab29bc6f3c8e0255d00f662cc42954"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/075_f64_cmp_74.ptl",
+      "sha256": "04f207cc0a394ad98a6d59f669bf9b4385dc14511809692188252bd7e6e59331"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/076_i32_cmp_75.ptl",
+      "sha256": "e83b27787759472cc88f101359a53c4fcfcea6b8d6afcb3fa3c1d8c396cd59f0"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/077_i32_cmp_76.ptl",
+      "sha256": "a4f854eef4d38b8cdfd4d434d8883e5afe6d437836546cc43edbdd6181c042fc"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/078_i32_cmp_77.ptl",
+      "sha256": "b6f09bd83c99b11ef43f4c37dc898a5f51aad8c97aa87c30d058796db00b1c41"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/079_i32_cmp_78.ptl",
+      "sha256": "6e565ee2bd0240480418b743813137f62cc183aa39734ab9c84b879cb5fc7e5c"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/080_i32_cmp_79.ptl",
+      "sha256": "390ba7dd15d0a53c45c9a912b8fa895f5f7c43fa7a0f4e27460d6c7d334cbb63"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/081_i32_cmp_80.ptl",
+      "sha256": "1e5d1e0dc53d0d9ae05c461e5ed22e3c25a31d256d139e9a65289e1eaddffcea"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/082_i64_cmp_81.ptl",
+      "sha256": "cef4f9d3499bc8f90e8e53132b6db72764e091a52dea4b46e485847ac37db119"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/083_i64_cmp_82.ptl",
+      "sha256": "eaafa4d483712f552f15e885392988a5d55d4097773f47c8608a37fc9739235e"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/084_i64_cmp_83.ptl",
+      "sha256": "19ad966c72418f3957e4f2d0393a522e2c71c18896a0bb38253d6d01c210bbfc"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/085_i64_cmp_84.ptl",
+      "sha256": "b493a39630a9cb8a3da1479bee13e6a68861237bd9d3357170d786ad4688cfda"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/086_i64_cmp_85.ptl",
+      "sha256": "962c0eb4b45e5ecb1b9d4a332313756a77698d021fdcc7bd59ed508a98304588"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/087_i64_cmp_86.ptl",
+      "sha256": "2d9a041d0b0d256f07be1c61abec3baf1bb5903c343bd9918eb366540949a98b"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/088_bool_cmp_87.ptl",
+      "sha256": "f927ebafd578caf0a55ee6344ec80581814acd0a1070559a5f391f908fafdc92"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/089_bool_cmp_88.ptl",
+      "sha256": "a9de787eb9d9736bc2374ef19c8b746b90cb4f413eb3487c3f007aa4b7c860fd"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/090_bool_cmp_89.ptl",
+      "sha256": "9f3da9d30d4f5b376a42ff421b7e9917f829cd6cb13f99ab1ce2824daba3c1bd"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/091_bool_cmp_90.ptl",
+      "sha256": "f40f126fba8075d31d29a0365b9f7855c830d85218dfdf884e2ff7c087f76df2"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/092_bool_cmp_91.ptl",
+      "sha256": "1ce795db05667866178799e31ae3532a81ac109008923b28dbf82ad28ef39329"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/093_bool_cmp_92.ptl",
+      "sha256": "54b4964474438979cdbd17883435acdbb3f91f209ce778f64c469b7fe8c0a9f2"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/094_f32_reduce_sum.ptl",
+      "sha256": "19d12b68349b7a5c879f8fd00aeef84e6d4d16cb5d6bdea4f4be32fc82a6b8b9"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/095_f32_reduce_mean.ptl",
+      "sha256": "d3fc08345520ac6f1ca2368f6584b468199e062a35b120cd39c9ef9472d2687d"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/096_f32_reduce_max.ptl",
+      "sha256": "dcd78ce81057f80ee081bd80e3aef0c29014c30e5de04d2af51f1c19e220f889"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/097_f32_reduce_min.ptl",
+      "sha256": "e82e977288090da6217d8620bde3e0b3ae8b411c1395c3fb727fca8ea55f9e24"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/098_f32_reduce_argmax.ptl",
+      "sha256": "0f0d1ac757c90539b25431ee4bdf968d300ede03340a7eeb6fe4aebfe7fd1010"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/099_f32_reduce_argmin.ptl",
+      "sha256": "ffde9c749e195857c656616f5eb44ecadcadb49cc9fbe544475de69244642690"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/100_f32_reduce_prod.ptl",
+      "sha256": "482dd6ff5b1efc138e119d9e83cc6c38a5ebd7c5e0ccb145c6d44b18f9f9e609"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/101_f32_reduce_std.ptl",
+      "sha256": "03218c72d1807651fc3b43e0bb450d96d0bc0322b0dcc8f1210c07572b5aaf60"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/102_f32_reduce_var.ptl",
+      "sha256": "08117b931c0e91b2c0f2d9d352128286036bb9af31b92e60e05f1dd0f3309d84"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/103_f32_reduce_logsumexp.ptl",
+      "sha256": "49dd098e59b18fe86b284d6184d6707019736072d82561ffc7fc1c36a29f0bbc"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/104_f64_reduce_sum.ptl",
+      "sha256": "a82128b6c652b900138bc332c0ffbd290aa4c91bc1e1f52d18eea75cc57b3268"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/105_f64_reduce_mean.ptl",
+      "sha256": "3ab9d6e7aab6aefa35f68d8b68c022d2dafa413d58057945f64c260b131e9d0f"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/106_f64_reduce_max.ptl",
+      "sha256": "b78a4834c6e61ed6dda7dada04fbb1dc1e7708bae271e9e9fa6c0519f6ca1f09"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/107_f64_reduce_min.ptl",
+      "sha256": "857ae67eb0d973014766082e2e910544796d56f091b75f06955e0fda0a905e4a"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/108_f64_reduce_argmax.ptl",
+      "sha256": "ecd21ded1cc77b6c7c2a2a51eab6b5fd70f5603fa77d579334cb84eafd6d6a6e"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/109_f64_reduce_argmin.ptl",
+      "sha256": "0b3b6666218c2ed8dd9b18d2cff1385994af3d15ab250b61cda7bd2556d00fdd"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/110_f64_reduce_prod.ptl",
+      "sha256": "d02a424d20502502a39027a110d52f520ae8272bb51698f19bd256b76d8c059b"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/111_f64_reduce_std.ptl",
+      "sha256": "765683a1c7866eedcb674373afe50bb5bd2aa90c07e1f6bc314251af782f7508"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/112_f64_reduce_var.ptl",
+      "sha256": "9243f442e6e3a7ae5f5f339fbe58ae35ba5aa76c5334060c26129d3e02475b05"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/113_f64_reduce_logsumexp.ptl",
+      "sha256": "c149923b87a8cad433dc29d8a21867641637e9103211ccb14bbe3cbb63227803"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/114_shape_reshape.ptl",
+      "sha256": "21950959775d93fb488ac94afe2cf9beca59881e4c25605f80590c09587dd857"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/115_shape_function_reshape.ptl",
+      "sha256": "ca0ac777cb124d693ddb3d600104312ad0dc5811c3eab0fe7d1f423e23af804e"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/116_shape_T.ptl",
+      "sha256": "4f2e27e182b88abfc475eba4c4b098ecf8e5452ee20d6efe166074477fdba7f4"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/117_shape_transpose.ptl",
+      "sha256": "8c689680540ffa3c72eb9712a3c07ca9d428f46ee07d1dcf671101e1cb3c1a60"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/118_shape_function_transpose.ptl",
+      "sha256": "c57f876a5763dfc1479a842035dd75cc4a7b4e0f3bc7b8e33c7ceb0c2def0c33"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/119_shape_squeeze.ptl",
+      "sha256": "e80b240767b35df4b806270c745a9ad17dffeca250c22049749f63c7cc3479ca"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/120_shape_squeeze_axis.ptl",
+      "sha256": "c26a2ec0048c1b8eaa71df4c6d55b0f860d7adf68429fa7b1e118b7b496bcba8"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/121_shape_expand.ptl",
+      "sha256": "659689e4679265f2181a28f18d55f7713fdbbc64d2f1a944e0a9a781db8a724b"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/122_shape_rearrange.ptl",
+      "sha256": "ae8151792ba385dbe9c563154f013624d808e207d36fb1a73d06285e18e7d0b1"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/123_shape_slice.ptl",
+      "sha256": "14a175b30ee064aa7d1f786c9147fb46d451795409a08282ff4db57aaaa6691f"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/124_shape_reverse.ptl",
+      "sha256": "e3fe8bfe24e13e01f14114e44b611ab88b6733f068243fcbc97007d97527ecb8"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/125_shape_newaxis.ptl",
+      "sha256": "5d09056738be9f1b029a463fe885f4b3170457dc35e5e34e00cd1f9b0f106066"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/126_shape_ellipsis.ptl",
+      "sha256": "bd3ce8b491d44324e360387b03313700fec7f96dcef6629e2fb34a5d8c05a125"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/127_shape_mask.ptl",
+      "sha256": "5c610046d98594ad05992870b26ac38b74f37dc5f3a85eb43f1248234c843891"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/128_shape_take.ptl",
+      "sha256": "48cafc8b1ff5596e21da55898e47d8b5dcc545f9c13a6d015aea524908cc59c7"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/129_shape_concatenate.ptl",
+      "sha256": "d81f041b6bf720df7650ca51f33799aaf641df5ff05374e5231f89ddb70882a0"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/130_shape_stack.ptl",
+      "sha256": "7d48d2604ccc4702edf5381ed4c3a45fd32bc3dda669ef58a71a411e38d5988b"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/131_f32_unary_exp.ptl",
+      "sha256": "f81cf6988951758655e38e4d75736c72e1154cc6f609e80cbaccac494be32a8f"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/132_f32_unary_log.ptl",
+      "sha256": "9deba973fef381a0dda9c53341f70e937ad1795c9ba7602e7cb7edad0e4752e9"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/133_f32_unary_sqrt.ptl",
+      "sha256": "167139a7bc3d39deb31c5ae29801dca9b340e7abea78fd0deee8c2556d119b8d"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/134_f32_unary_tanh.ptl",
+      "sha256": "b823409d2af49ff9a32802e9d6f47b87e83235a2227cd26112b7a19d5cb69776"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/135_f32_unary_sigmoid.ptl",
+      "sha256": "79abc8d917225cae463f6d31d3dc1b9870c2f3787dad5733309c461c26e2be1b"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/136_f32_unary_relu.ptl",
+      "sha256": "d9b8a90b530d49fd26b9aa4b0f9c42f8ac9d67badac99ebe6497d8d3d3d142a8"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/137_f32_unary_gelu.ptl",
+      "sha256": "e98ba4c3d046bb4cb4488a33ae1bde7f5f3f6bb1def34854e5c0e89638ccf88b"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/138_f32_unary_abs.ptl",
+      "sha256": "32a0c2d63ee03ba2b9155997ec43651ddeae4928e6efdf383be5be5d7a6b5e4f"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/139_f64_unary_exp.ptl",
+      "sha256": "46ffe41f14b78018214246c9c9873f9aacbe4df18816090c47e842ca53dcb4d1"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/140_f64_unary_log.ptl",
+      "sha256": "43f37da5c27489e8db692af0dedc32c72ac7f4381f9533a79890cf6c96950c46"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/141_f64_unary_sqrt.ptl",
+      "sha256": "7ecc0f5af22dc7b5cd29673e8a8fa78ca89b153d7626b9053f0778d873583f09"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/142_f64_unary_tanh.ptl",
+      "sha256": "73e83c7d63ad881d9b35b0b717dfc74249e512c8f10c55a4cb146c3c5264d339"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/143_f64_unary_sigmoid.ptl",
+      "sha256": "ad0539669522f5aad31b4787ecc9a1cd17766677f921aaf50cc5415ef0b53528"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/144_f64_unary_relu.ptl",
+      "sha256": "b2dce3c7832e4610096449d4b8d9389aad189d62a711b8983cfbe85545b15e2f"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/145_f64_unary_gelu.ptl",
+      "sha256": "47dc2c84af72c589854cf73bff2387f411e3082b8c5696fe11b65f7c68bfb221"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/146_f64_unary_abs.ptl",
+      "sha256": "fd0063cc6d52b5e8827c1b66c26014197ffe2f50f8e1f7d705c02a1f6659a5c5"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/147_matmul.ptl",
+      "sha256": "1b838ae584b4972bea247b9d3a180b88ee01772262fb1fbf5760cde1fa877ecc"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/148_bias.ptl",
+      "sha256": "0a8ffcbb04a804a96a53cb72a2e7fab8e0b5af5f0386266b2c28bb0f1fe2ee99"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/149_where.ptl",
+      "sha256": "238680803f8960a77a03defeec54deb7173765d39dacc1fc3810f686e6ca3f5b"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/150_clip.ptl",
+      "sha256": "b113901cb7f15ad9784feb033b7ce27be1059b25b48c33c7e74588f087f0a00c"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/fault_bad_axis.ptl",
+      "sha256": "d88ffddc3ac7991b7392520cc164e02ffa08e49bf92b510f03c24dbcf8c834e8"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/fault_bad_last_dim.ptl",
+      "sha256": "e3336d509035367d592df151d599234c89545a6692f9bb54f3269d57b254ea94"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/fault_column_loss.ptl",
+      "sha256": "bd84f9ed6359180943ceb8d35689fd9798b2650ceeb43651869053a52be8f9fc"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/fault_column_vector.ptl",
+      "sha256": "8ff3207f596009b9b23a25ee11d7e178d4d74edc6da967ae16927e1e47725d52"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/fault_dtype.ptl",
+      "sha256": "5f3ab494404153b44e22bb9966ef903e2d905c6b2aa6d1eed0027f6e578f9845"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/fault_float_into_int.ptl",
+      "sha256": "5a2cf7283ee5ad49587e9462f8a9a3bfd8fd7ba3491f5308448bb3ea165b4610"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/fault_matmul.ptl",
+      "sha256": "ff4b10dc0bd762ebf2864829c2aec587acc3c19269ed42746421a28ef96e818e"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/fault_rank_promotion.ptl",
+      "sha256": "837358614d8dc807088323ef822633d8f4aeac0d2b9f9175955a5e415b3aff5c"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/fault_reshape.ptl",
+      "sha256": "264a8a1eab13a23bd3e646aa479adce7f5e580563de5fe68b38ba14f8acd892c"
+    },
+    {
+      "path": "tests/yukon/tensors/golden/fault_unit_bias.ptl",
+      "sha256": "2b0118c4e948c478f6fbd455cc64072dca893c50e633198934de1b42b7e644c5"
+    },
+    {
+      "path": "tests/yukon/training/batches.ptl",
+      "sha256": "aa7d373dabc5ec9805cf6f100ae61566b8dc0b040560ef5d9e8ad41973d4829b"
+    },
+    {
+      "path": "tests/yukon/training/exp_overflow.ptl",
+      "sha256": "f6a34660cd4e96595556d7b1a4fa315043a8ee550f431675ab89edd3826ae2bd"
+    },
+    {
+      "path": "tests/yukon/training/full_step.ptl",
+      "sha256": "2c3717b009f0a465234e4983d4dd67ce1803ddda725c19525ae9496861c5a1df"
+    },
+    {
+      "path": "tests/yukon/training/log_zero.ptl",
+      "sha256": "36a8fbdb041ec9f0d7e21cdb9c0f96fe996bf1597db76fe6fb9811c7a7fc47f8"
+    },
+    {
+      "path": "tests/yukon/training/loss_stability.ptl",
+      "sha256": "f93315d8a27e65886378cfffa1e5029a6948d2a63a7cf5490b21575087ee9171"
+    },
+    {
+      "path": "tests/yukon/training/optimizer_tree.ptl",
+      "sha256": "8720c39beaee060961241e97f3d817258609cc6f533ce0387be198aebb9dfc70"
+    },
+    {
+      "path": "tests/yukon/training/sqrt_negative.ptl",
+      "sha256": "55a5057820be1e7075dc52d195c83707d572387b77367b2e1db6c02dfad93520"
+    },
+    {
+      "path": "tests/yukon/training/w550_alias.ptl",
+      "sha256": "5e663b837c409ab03d170778ccd64cc44562839f5e471ebc9161395dddd1c4a0"
+    },
+    {
+      "path": "tests/yukon/training/w551_alias.ptl",
+      "sha256": "5d2f81ef28ec5524849dc37ce2c8369c281d1a0c4332a9ef3efe31154820c15c"
+    },
+    {
+      "path": "tests/yukon/traps/append_with_plus_equals.ptl",
+      "sha256": "4c61d7e5e66f06d9756ccad4e6b20d79fe0bd61ac2c59406d3e1b976d434bcea"
+    },
+    {
+      "path": "tests/yukon/traps/bare_sorted.ptl",
+      "sha256": "a1ba61a2bc366caf3b9de4437210a787cdf7d455a64a7e7179c105070ecd743e"
+    },
+    {
+      "path": "tests/yukon/traps/bare_str_method.ptl",
+      "sha256": "919f5a6480525bf6f15b7242d7fc7de737fda96151b8641bb1828e09588476d4"
+    },
+    {
+      "path": "tests/yukon/traps/caret_float_error.ptl",
+      "sha256": "d836a98caa7f76e994de1f61a7b1861736e506210a79a2fce1259b3341067ffb"
+    },
+    {
+      "path": "tests/yukon/traps/caret_is_xor.ptl",
+      "sha256": "24280a90ec74b6a7ea75185d0efff28fcbf0801ba7e52374981103860531503c"
+    },
+    {
+      "path": "tests/yukon/traps/chained_comparison.ptl",
+      "sha256": "fb3a78175c7b4eb169c91b2bf41b8a3fa25600478801e2104dc5c3828bc7c550"
+    },
+    {
+      "path": "tests/yukon/traps/closure_captures_value.ptl",
+      "sha256": "80e891f2e69f5b655dcbafb636e693d7fde627b11eb2e26fae9b34ab62d633cb"
+    },
+    {
+      "path": "tests/yukon/traps/dict_missing_key.ptl",
+      "sha256": "0bb00a27630dd9d760f3a7655e7870f2ba9440928a1f903f5e25633ec5c66449"
+    },
+    {
+      "path": "tests/yukon/traps/division_by_zero_float.ptl",
+      "sha256": "1dc3f66e8915df231a1a1a7830d0efb542a1e279ac1b8340bef388b722dee16a"
+    },
+    {
+      "path": "tests/yukon/traps/empty_list_truthiness.ptl",
+      "sha256": "7d539bbd478bd907fe46be804f4484d02ad60fd5a614e43f3de573d62276d8db"
+    },
+    {
+      "path": "tests/yukon/traps/empty_string_truthiness.ptl",
+      "sha256": "ee4b5cd1ac70f8fedf9f29108fa6c2b6f5ce59f34241c52a577d28ced4ddbf35"
+    },
+    {
+      "path": "tests/yukon/traps/float_equality.ptl",
+      "sha256": "7557c6e342c40c86c52e7f2ad62085748e4a2d0c107d5c44bbcf83081469468b"
+    },
+    {
+      "path": "tests/yukon/traps/float_index_error.ptl",
+      "sha256": "a1bb49b7d15093b75239d1eb41f30ce918574fcd806d6934e5c5f1f993f44de8"
+    },
+    {
+      "path": "tests/yukon/traps/float_print_exponent.ptl",
+      "sha256": "ade7d8f172770c1037454f4adf24af398aa548fc8d1abd093de77c18e9fb009f"
+    },
+    {
+      "path": "tests/yukon/traps/floor_division_negative.ptl",
+      "sha256": "a5dc8a6ad748450633d675f806b57e1ae262173a04a96d0c307cb2419fdb8e42"
+    },
+    {
+      "path": "tests/yukon/traps/input_keeps_spaces.ptl",
+      "sha256": "f48afd3d48a0ca600288b8926b8b1fc4d400f9f7e449f76469082cb89d06c63b"
+    },
+    {
+      "path": "tests/yukon/traps/input_number_conversion.ptl",
+      "sha256": "a3bf5f05a9168f20f60dcb4254e0baf8805ed484151f2ff238555f2186950558"
+    },
+    {
+      "path": "tests/yukon/traps/int_conversion_error.ptl",
+      "sha256": "df0b9c15e99575ddd98683e310b1b6231457569cf9e95cb48de774b43f4867a0"
+    },
+    {
+      "path": "tests/yukon/traps/int_div_result_is_float.ptl",
+      "sha256": "d9bc317f7bacdcb709210137eb6852699670f6a7b6af69617a8f35e5c74d215c"
+    },
+    {
+      "path": "tests/yukon/traps/last_index_off_by_one.ptl",
+      "sha256": "b99549434d254d0cf2da23afcc591507eef74a03161624315dc9c6a33b61f0f9"
+    },
+    {
+      "path": "tests/yukon/traps/loop_var_assign.ptl",
+      "sha256": "13aa4e58edcbf764a6c80ba969a176407c35d0642202542581c7979447c0f310"
+    },
+    {
+      "path": "tests/yukon/traps/max_empty.ptl",
+      "sha256": "9f218a1378c6ad3cd3d1f0dcae0310c7bebccf7ec50ad2e33e4fab75bad730bf"
+    },
+    {
+      "path": "tests/yukon/traps/negative_modulo.ptl",
+      "sha256": "512724fad0c03c742a61c91e0cb176561bf6d29d4228729318f2b3a43fb24431"
+    },
+    {
+      "path": "tests/yukon/traps/none_compare_fix.ptl",
+      "sha256": "0290975fcf5d532130fb2b20c2ed3985ff53ee5ea12035004ff121d69db28548"
+    },
+    {
+      "path": "tests/yukon/traps/none_flow_function.ptl",
+      "sha256": "c68cea5cae4ccd02f930d35231c4ff87f79c36bb7d7481a7cea3f4784bc7779b"
+    },
+    {
+      "path": "tests/yukon/traps/none_flow_get.ptl",
+      "sha256": "69f2f92d6a0b5de06fad7d2dde1540ef31926b6ed6942d1f27763e3068fa235a"
+    },
+    {
+      "path": "tests/yukon/traps/overflow_abs_min.ptl",
+      "sha256": "2e3484a086d024175906b68c860ede2b15ae2e272a88bba58fe60fdae4b61ffb"
+    },
+    {
+      "path": "tests/yukon/traps/overflow_big_power.ptl",
+      "sha256": "b4e638cc120faab2952bcd2f6861307a60e135cfb8ddf7ff2f19f7fac19bd64f"
+    },
+    {
+      "path": "tests/yukon/traps/overflow_factorial.ptl",
+      "sha256": "8ee463229d3e8a23e2ef89cef6439511955785d26fb4e5329f5a6a939e186360"
+    },
+    {
+      "path": "tests/yukon/traps/power_precedence.ptl",
+      "sha256": "6640d232e14be25328b43b528e6b12f5fd5b08e2365a72ea52fe7c9525e9b203"
+    },
+    {
+      "path": "tests/yukon/traps/print_end_kwarg.ptl",
+      "sha256": "d9ddad4ae45569215d3f617f76e3334d79f3b2625b59724fd6bf6fc77dba93ad"
+    },
+    {
+      "path": "tests/yukon/traps/repr_in_containers.ptl",
+      "sha256": "c34adff8a526a1a5bcb0e6aa45c0ea7211cd4f385369a787a0312fa8417960f4"
+    },
+    {
+      "path": "tests/yukon/traps/round_half_even.ptl",
+      "sha256": "53bdef19ea4cd1cdd49152486cfc196184141623552c80f8f1c648ec309ca67a"
+    },
+    {
+      "path": "tests/yukon/traps/round_returns_int.ptl",
+      "sha256": "db7fa3f0385923cb8ae44865a22530cb7d72d1e70d6c293557d5ad1890a45a8e"
+    },
+    {
+      "path": "tests/yukon/traps/single_tuple.ptl",
+      "sha256": "5eb4d40cc833f5048f12d1da35fdca034922426fde1ea7e9429554c77f5c76a5"
+    },
+    {
+      "path": "tests/yukon/traps/str_index_assign.ptl",
+      "sha256": "d690ed49cbd83bdf26534826677067447d1f3dc346349b8171dc4ccac527f574"
+    },
+    {
+      "path": "tests/yukon/traps/str_plus_number_coerces.ptl",
+      "sha256": "37b042899d6a8b4019c4101ca6edf38ccbab0128738f134b37db553c488bd082"
+    },
+    {
+      "path": "tests/yukon/traps/string_repeat_negative.ptl",
+      "sha256": "1bc3454d26d1dbda91071ff164a4da72654f5eaa13a191da50e1aa29d3ad5411"
+    },
+    {
+      "path": "tests/yukon/traps/sum_of_floats_exact.ptl",
+      "sha256": "c6ab49f1bd48f2d7cd851306ffc5b897cda09a82155325e694b903a69392f8a6"
+    },
+    {
+      "path": "tests/yukon/traps/true_division.ptl",
+      "sha256": "6b6ab72a898e86e2ebf5cc31b50a2640b275c5d73afd01457d4d243a19ed9326"
+    },
+    {
+      "path": "tests/yukon/traps/value_copy_dict.ptl",
+      "sha256": "c6819c55a089fd89050a0f34788b24d8b8c3ee5c37e6de85aca436aee48db5ac"
+    },
+    {
+      "path": "tests/yukon/traps/value_copy_list.ptl",
+      "sha256": "eeb6d5403e5cce23059f796660c4045b6895257b5b0736580b680eb56e92944c"
+    },
+    {
+      "path": "tests/yukon/traps/value_copy_nested_row.ptl",
+      "sha256": "8138fa6c98474fccf51d279832adc2f36de463b83917ab7994c2dab6edf117b6"
+    },
+    {
+      "path": "tests/yukon/traps/value_copy_record.ptl",
+      "sha256": "e96718fb8459f643b63a7e3d17d8df5ce0f99b61682abb6c4425d2609c732eb1"
+    },
+    {
+      "path": "tests/yukon/traps/value_param_mutation_error.ptl",
+      "sha256": "04d2e03a2ecd8b54318712f3a5bde181286faabac913de7d04777ef41b4d4d06"
+    },
+    {
+      "path": "tests/yukon/traps/value_param_var_copy.ptl",
+      "sha256": "1ba0d21502cda4581d6095a2fea5f391abed1965d0e5911461545e5c8317960b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t02_caesar_s1.ptl",
+      "sha256": "c25fb8128dcbbee5ee0e5ee897bc2585470373418d854f7254b1c402e73a6f5c"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t05_palindromes_s1.ptl",
+      "sha256": "4aa156f37ec0a059092c692ad871d90965dfdedc7c3976583c422b96e9181390"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t08_word_wrap_s1.ptl",
+      "sha256": "1756b3418b52a611e69a46a000b22425e7843cfe3314dadbb0368a1482d9dbb3"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t09_unicode_reverse_s1.ptl",
+      "sha256": "718717577c7737beaaa4add96b4644381be60317f8ff5c3179e7862b852735c7"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t11_eval_expr_s1.ptl",
+      "sha256": "264626959c2eb2c83551d6b76877150ca152c28d259bb7a8f32a6185c8ae2f6d"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t13_ini_config_s1.ptl",
+      "sha256": "7e51e81e6da7cb58a1e6007af109e7c5e5d770e6eb8c2fcf2db23d5ad5d6bd73"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t17_date_diff_s1.ptl",
+      "sha256": "c5b87d74bc386f32e32422dad06b0489a0f5d99741af6dc2a839b92e95c8f5c3"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t20_dedupe_s1.ptl",
+      "sha256": "0e41666195dd14befe18cf8cc411d048872b39fff6282c2cc6842496de9b7468"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t22_inventory_s1.ptl",
+      "sha256": "7345f8d3a730edad855ec3214656161a172e03ac3516e705b5e347aeb9dd0552"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t24_rotate_s1.ptl",
+      "sha256": "821869616ae637e718cb2a3e4e19e734267e409c953952de4baebbc25cb5288a"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t33_knapsack_s1.ptl",
+      "sha256": "79fa74d084a99694da7d39a81f4f134fe306f6c3dc2880da2e4db3f6a98eb338"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t34_coin_change_s1.ptl",
+      "sha256": "b1ae3dcd7740bd9818b03ab9e896212e2df3603d24e212f8220b7ec01b7f7c52"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t35_lcs_s1.ptl",
+      "sha256": "bf798debcd2d105e60f966c9a7e033690ce3624753204cd79bcd9b95f1efdc10"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/deepseek-v4-pro/t37_n_queens_s1.ptl",
+      "sha256": "b9f16a91052e432048b1b767041bc5b989a457d448a56f968b3ff8f06a499175"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t02_caesar_s1.ptl",
+      "sha256": "8033dc32477a3823cfa0cbe2af38655250e7ccf3972a19a781cbb274c6b33648"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t02_caesar_s2.ptl",
+      "sha256": "4f48205b1adbbc00ed66e7c06501c90d4e34c7a74612f50fc2edeee658ed3242"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t02_caesar_s3.ptl",
+      "sha256": "98727d1f2ce01603ea13b5af5446a2583e326b833aaf933fc855ac1d17d56bc4"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t05_palindromes_s1.ptl",
+      "sha256": "5f19f0f44a95712725de22022760438f8527bace517d5f5858a3162d5e4c8c68"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t05_palindromes_s2.ptl",
+      "sha256": "fc9b64e54ffb573b2355e856f28cba28a60613c254b4d7e8bb37740e9102c95b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t05_palindromes_s3.ptl",
+      "sha256": "a9f0b2c842e8164448b6618a501ae97a68811c18ab2c44049cf40dd6dfde49bb"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t08_word_wrap_s1.ptl",
+      "sha256": "96633583eb0a872970e7472c8c6cfb219103698220a17b0cb23b09aff1c9c806"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t08_word_wrap_s2.ptl",
+      "sha256": "cccf3677e0b50f7062a84f6dc3c2cf224ad0e885478b154c6f03ff1484153856"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t08_word_wrap_s3.ptl",
+      "sha256": "84cbaa2d91479178524aedb0c309995610bf46a5b3c0f9f32cb78f3031efd3b5"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t09_unicode_reverse_s1.ptl",
+      "sha256": "555f03b79456ca558d67c646bf29d2aab8f3ab9699c1832db06bc68c6a7f06da"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t09_unicode_reverse_s2.ptl",
+      "sha256": "555f03b79456ca558d67c646bf29d2aab8f3ab9699c1832db06bc68c6a7f06da"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t09_unicode_reverse_s3.ptl",
+      "sha256": "fb3411092fa3bbf874be58b3d7e1274077f82fe75cf6be6c16479a523a6f8207"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t11_eval_expr_s1.ptl",
+      "sha256": "ae566a5e4bc5b2aded5ec1a51ec70bf95861abd316aa2386ba89e1f9000e98fb"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t11_eval_expr_s2.ptl",
+      "sha256": "7300f5b601c25c7973ce24dd4a1254b24c3268a3d65b4a42f53103ba64b098d7"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t11_eval_expr_s3.ptl",
+      "sha256": "0476596f2bd81746a611721719e6c2bf19a6ee3867133dfb39cbf2472f651868"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t13_ini_config_s1.ptl",
+      "sha256": "a3c7e7648175ad33627b01c5faaa18478dfa38b61802ef1f91f96647f1b404c5"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t13_ini_config_s2.ptl",
+      "sha256": "05b15d98964293150c7713a511016c6df5be0da9815a0039bd6d57c2bbea0d8c"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t13_ini_config_s3.ptl",
+      "sha256": "2daa7258944a93293c43daf6e96a4571e142da2fab82eb383dbb8f0c4f01f9b3"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t17_date_diff_s1.ptl",
+      "sha256": "164b2aa4e0c47c5b92e99b04b6c94abd7abc2ca8360c8cb2153cea8bb6a53dcc"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t17_date_diff_s2.ptl",
+      "sha256": "bc3dd67f1294e5ba4becb60d7ee82017eadc732e2a61d7323b4571c38f5f099d"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t17_date_diff_s3.ptl",
+      "sha256": "7ec664d3823c81e70bc10449751f66ef2242e179df7eea390696317ea5fbd989"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t20_dedupe_s1.ptl",
+      "sha256": "fb3e21f11b9f2b5e0e854109cf7cf2e1a11f8e3a5e0fdb0609bb8a337fa8b466"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t20_dedupe_s2.ptl",
+      "sha256": "5780fbb03ee01db8a1632be99ed794a8e7db58c7277d22bc0cf924c16ca62457"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t20_dedupe_s3.ptl",
+      "sha256": "d5bace93b15e554967ce4b5c0e273e5b81e4fcff4d8a257bba83a3d46856f0fc"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t22_inventory_s1.ptl",
+      "sha256": "637bdcebcc9ee8d10bbfef48e36b47b5e7223e8c1c03b0013813acf488ad7b7c"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t22_inventory_s2.ptl",
+      "sha256": "42eb58fe0588a579dabb1c3a4e63f21f426474da339e0d1caab1bcceb7a51e75"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t22_inventory_s3.ptl",
+      "sha256": "836af1de455d9876ef8c9e540bba8b6f59e03a982f920a29d77e2513e9a9408f"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t24_rotate_s1.ptl",
+      "sha256": "d54cb5ebcc4c724e8365270c666b4c9d7f22b39a52d8f83a7658e434b837bfeb"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t24_rotate_s2.ptl",
+      "sha256": "34e86247dfac357cd035b5825e3d565c5f865604c8e4ecd926c190fed0714f64"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t24_rotate_s3.ptl",
+      "sha256": "758985cf493001ccdfac0a5c6e73ba0a915186541bd75ee1418c97452bc1502f"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t33_knapsack_s1.ptl",
+      "sha256": "93fa595625761e071cbf996032b6e27abae2f57a9f9bde625dd31084fa35cdcf"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t33_knapsack_s2.ptl",
+      "sha256": "ff3f88dc1e2473ed169f49a83e4262aa1ddb2b2ddc53993588c542e6f5cce85d"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t33_knapsack_s3.ptl",
+      "sha256": "7c4b61ce5684b0b66cf49f11b71ba486a4d2d727f07c8004b5aa973a89d71e2b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t34_coin_change_s1.ptl",
+      "sha256": "0fbd7382f5492fb08351de0c14ab34f791367fa5924ad0bbd9de79fda49a476e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t34_coin_change_s2.ptl",
+      "sha256": "ae42c5b284f2ddd5fca5ea78518373e8e5c0413ec0eecfd77848e1bdd6399d36"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t34_coin_change_s3.ptl",
+      "sha256": "b80abc54760fe2fa17249d47a17fd79db80c0265c64fa317ff08cd9526e911c5"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t35_lcs_s1.ptl",
+      "sha256": "f13e41c2aefba56c9b9f267b04ad8e3ebe8fb8590ccae1bff3d9bf79a28d204d"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t35_lcs_s2.ptl",
+      "sha256": "80fe2210d1356d2dd37eaed0b2b5bbd87bb2114336e7a57ad7be12d1e49b9a16"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t35_lcs_s3.ptl",
+      "sha256": "451dc86da59da814381d2664143d6d214bd5646e217a43390b95d2b0721e3989"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t37_n_queens_s1.ptl",
+      "sha256": "4b20b4a66588cd4a7b4465fa8bb1dfb8abd1a03d45c8d8dc9e9adfce25b97382"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t37_n_queens_s2.ptl",
+      "sha256": "32d1d0570df4a216ca0a0a257171c2759576ddfa8d754ce396d3b8593fba0a57"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t37_n_queens_s3.ptl",
+      "sha256": "5b5bc1711a6f75fe1455e1c914b4d44e718e86c632c0803af697183a7b0fc46f"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t38_lower_bound_s1.ptl",
+      "sha256": "b6207c3edd21d0aa209329faaf2fd581b81bad1055325249d526c7d01a89060b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t38_lower_bound_s2.ptl",
+      "sha256": "49abd9ba502a5a5d66bc33fd1ac351889a65f727062b247fd50bac2535666479"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t38_lower_bound_s3.ptl",
+      "sha256": "dc790f19535eaadf73e13a0a02f0f98770e5787c07286feb2bf67d2ea263a283"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t39_multi_key_sort_s1.ptl",
+      "sha256": "334a9ce2442f6dc2cd8e21ca3b2708ddeb5752806eee708a5a00648dae161512"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t39_multi_key_sort_s2.ptl",
+      "sha256": "2b048777adac4645a2d77269fec37be870824de9b5757e580f79d3921c69d6c4"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t39_multi_key_sort_s3.ptl",
+      "sha256": "a1f1de20976df25f23a38af06985797e736d8ed9aacfa482f5738c41a808743f"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t40_thousands_s1.ptl",
+      "sha256": "b546997c371cd2da71c36d3679c5b95aa74ceb21a5bde6dac30a03b09e0756cc"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t40_thousands_s2.ptl",
+      "sha256": "b2ff2e645232ca6597ccbe9ddef42f6f6c6ff4b31be980bc06b8555e3cae9f67"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t40_thousands_s3.ptl",
+      "sha256": "272365b1fb868959921e47320fb75cf416f4e01e5a7f9e59d6ebb2dfb306ab03"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t43_bigint_s1.ptl",
+      "sha256": "b6004dc37c3ca597c1d877e2accb08ce48bde4afb425130ae52999e8ce55be4c"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t43_bigint_s2.ptl",
+      "sha256": "b6004dc37c3ca597c1d877e2accb08ce48bde4afb425130ae52999e8ce55be4c"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t43_bigint_s3.ptl",
+      "sha256": "b6004dc37c3ca597c1d877e2accb08ce48bde4afb425130ae52999e8ce55be4c"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t45_csv_group_avg_s1.ptl",
+      "sha256": "dba339554e598b2dfd61f2dd0fd273529d402c4c3ce1c7d17371bc0b6199b517"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t45_csv_group_avg_s2.ptl",
+      "sha256": "3e0c91a85326332eff930aff9713ea9ff2f95a794302cba4138f5e0092b4c197"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t45_csv_group_avg_s3.ptl",
+      "sha256": "8a96217f18b6c3bc52868085392bb978fd86d81a43854e347c39449e74815ab1"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t49_kmeans_s1.ptl",
+      "sha256": "108e25539fa4df2677bae445a0bed516d2fa98e1260428a4ef776c3caa0971c7"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t49_kmeans_s2.ptl",
+      "sha256": "056f5e87876d71d8bb35fd1469ed90e789de3f9d8924e05a9ae73bc8d6fd9c04"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/gpt-6.1-sol/t49_kmeans_s3.ptl",
+      "sha256": "395c21928988ed611eccd28d96ca1553a05525b70d7822aae19aaefe0f25a492"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t02_caesar_s1.ptl",
+      "sha256": "d0dac2c8192855de3b9eec8630cc543909885a1569f599323fe0e070919613cb"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t02_caesar_s2.ptl",
+      "sha256": "3dbccc1d9e1ba6e756a13c46bde06679684a04e6ab01b0ec837b4eb547ac0a05"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t02_caesar_s3.ptl",
+      "sha256": "5612e8e50a7c79bfd04ee002f08acf972d9f1a5452355be226f7f05e1502a225"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t05_palindromes_s1.ptl",
+      "sha256": "3e214c6bb068ddbe5e3a8f553a164d193982bbeefab6b475f0b81883733323cf"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t05_palindromes_s2.ptl",
+      "sha256": "63e1d87bd119a2ae95f02e28b1b1f1789510aeeeb5a545eb0f2390440a7ce291"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t05_palindromes_s3.ptl",
+      "sha256": "4666c46ded91ebe7b544af758b69f07f22d2ea85badbae239e28f99c33c5bf3e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t08_word_wrap_s1.ptl",
+      "sha256": "42d95fa08c4c8988c8b0904e63208a8599e7c6c239280b32d788d59231481a52"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t08_word_wrap_s2.ptl",
+      "sha256": "f7347a1954cd081e4fb44e76c13ee67c041c99bdf45740021f8adde308ee3970"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t08_word_wrap_s3.ptl",
+      "sha256": "010e1c0b8faa3b0ab415b77e3ce53a26a35082a55219939a04e32e26f2f44dc2"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t09_unicode_reverse_s1.ptl",
+      "sha256": "9d404a66cddb6fc36e3d8168b582e2c5ece96a1a84076434089e77c03c527ece"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t09_unicode_reverse_s2.ptl",
+      "sha256": "48dd282816f61ff2719bbc5dc73e22dc4a96a99b339c5be9b52c98ee95f46d0d"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t09_unicode_reverse_s3.ptl",
+      "sha256": "960d2a25bb6f58337ad79137068df81d6c3cb7944e4fa605864a9c690c5f7834"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t11_eval_expr_s1.ptl",
+      "sha256": "496efd34f708c4d5a537684b7587a24df81b0c0d60ae223bdebcd11cc1d4ef40"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t11_eval_expr_s2.ptl",
+      "sha256": "591a2c8569c74640b97f0531b587ada608d0ebb84d568b001c888f9a9c609768"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t11_eval_expr_s3.ptl",
+      "sha256": "c5b44d233651af1b6711aa8ea354588b6513c087bac92b77374b05a00405de30"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t13_ini_config_s1.ptl",
+      "sha256": "75196598d1c7685df7ad05b056adb9d77ba653ee31619a12acbe2c1ea11f8648"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t13_ini_config_s2.ptl",
+      "sha256": "b26dc0c495e231a6b27391ad86432a14cf316ba8078626c06af7d1e187f4f8be"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t13_ini_config_s3.ptl",
+      "sha256": "1fb30dd236dfcb162f901dd6df1f210e72ba1dd3e3eaaa14ed0125e7d838201b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t17_date_diff_s1.ptl",
+      "sha256": "27498be997612cd3f8c99aaa873b7cf19e92859e8c5ce1b84ddfe3d186f2132e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t17_date_diff_s2.ptl",
+      "sha256": "8a2f029671979c23d9a362aa1d9355be6a36f91a94a9fbf4c40b290a2cb0f64c"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t17_date_diff_s3.ptl",
+      "sha256": "298e4a79beaff968f8e3b7031933774f030494c7a127113a64c9e412fdde5017"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t20_dedupe_s1.ptl",
+      "sha256": "64f0ccb1b91fa58685447745f1744fd5d8ac0ced8454cdd93414252e9356e8d9"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t20_dedupe_s2.ptl",
+      "sha256": "4d227cade1e905096a087c86f043706596ae1dde1792b12e06f680addae740d7"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t20_dedupe_s3.ptl",
+      "sha256": "5955a882682f54bcc6bcecc4523ac5aa3eba20eec0b07a31734bd4b8e5b9d03c"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t22_inventory_s1.ptl",
+      "sha256": "9345893076b774361969434ddd269a2befe255f61374d1ca420c0f0266517198"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t22_inventory_s2.ptl",
+      "sha256": "458e800429d5f508ba3185cd7b0a3f2353616c4beb98524c2671e1e09995c256"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t22_inventory_s3.ptl",
+      "sha256": "c18fd4d55591864f711d762a7bd9ef49918668aa1434800daa6480be31e3acac"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t24_rotate_s1.ptl",
+      "sha256": "773d334312efbbaeea81a7b16b77f99c545ca4c0e1c94ba7873a4010646bf3ce"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t24_rotate_s2.ptl",
+      "sha256": "4a598bd06d4169c4566bf0ed9e96b002f8ebe657c2a5e3e9d5701e8fc0e17f36"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t24_rotate_s3.ptl",
+      "sha256": "a1a91934d988abeb5b57f0b50fe8caa01d901dba59694cf1add611d30089b590"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t33_knapsack_s1.ptl",
+      "sha256": "dffd6f6b4c3265faaff1e45ba4c525f9cf0a7f51e07f3a3228eea7db9332b3e1"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t33_knapsack_s2.ptl",
+      "sha256": "2c4324e9f87364a5178f2f0b3bb6cf51fff3f3731dfab7826a11e7f578ed4ae3"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t33_knapsack_s3.ptl",
+      "sha256": "848cb3674bc9c12c51eaaaa5a665960991b01fa71b7c1671462366846942d9ff"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t34_coin_change_s1.ptl",
+      "sha256": "b0e63bae517c626ea70dfa7d4472ca83862d12c150ce086c28778e530e54d17f"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t34_coin_change_s2.ptl",
+      "sha256": "c4b1440e016cc80fc3a34d291c905543922bcf1498edb87db0838d9d85dc8518"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t34_coin_change_s3.ptl",
+      "sha256": "77486e4387723d01040f19ddc30676fc21c3c02241a9901dcd066d75f002f665"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t35_lcs_s1.ptl",
+      "sha256": "a9ec45b1c3a170c1a6dbbe42c3d3a6f61815d461935cb52bf188be0dc188897b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t35_lcs_s2.ptl",
+      "sha256": "92ac7a9289dbd2c909b0ad26626c0706ee0de0a73815ad632a2f8b4a4315db04"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t35_lcs_s3.ptl",
+      "sha256": "fb101dadd4f536e5068240c6cbe03823375a4e76774722a01220081f6b28c775"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t37_n_queens_s1.ptl",
+      "sha256": "ac1c092fc2234144707d160255c0a7282e813f00e1d008ec373512af55a99d0e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t37_n_queens_s2.ptl",
+      "sha256": "f607ec6e19fe19df59ce848e801c3c270c4cbaa5b01e1a8ca235bde3fd1855ed"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t37_n_queens_s3.ptl",
+      "sha256": "840840b0b4448ecdbd2bed44f5cb0958574ef2f8fb1d7af1d24f2b2b6f7e5e1b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t38_lower_bound_s1.ptl",
+      "sha256": "fd31d5496cbac7123792ffd96f04fba2185ce922db619d37664aacd56856102a"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t38_lower_bound_s2.ptl",
+      "sha256": "eea3f483e227b9c2ac4dd81488aaf1defc3408a8d32c97443e33e51cf637091e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t38_lower_bound_s3.ptl",
+      "sha256": "d94e34b280ee147b8bee31235d1233eed17a46a1910a5899068c834ca2a75b40"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t39_multi_key_sort_s1.ptl",
+      "sha256": "1f5b040d6b70ea3d231890fa3c3d87e0370c7dce90682655db50e9b0cbec019e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t39_multi_key_sort_s2.ptl",
+      "sha256": "0fde423850cc4c49a5a36ecfab44b3c124dfdd7cbff177fbc6643a0829bc830d"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t39_multi_key_sort_s3.ptl",
+      "sha256": "c12dc50f812432fc122520721f93e5f5688170d409f0e34174d5cb3f6bbbd8a8"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t40_thousands_s1.ptl",
+      "sha256": "6339dbdeeaced8e5d42aa7dd5af024a616167efbce2364a7e9fe40f961b6e17e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t40_thousands_s2.ptl",
+      "sha256": "aa930da54a1733e66720fcea2b7dffeba12153169c615135a3061c33d0b3b2d3"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t40_thousands_s3.ptl",
+      "sha256": "b2ab25e9c9609a2676ffe4731d62bc0aeae73f9a72da46f5514a52fdf808593f"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t43_bigint_s1.ptl",
+      "sha256": "740cf23f9a3fa278cfad9eddce61da9e7358697efea556145f65e7546d6917ea"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t43_bigint_s2.ptl",
+      "sha256": "3a16c0e843d4e6c1ce1f8977115868ef275938d6ff6db08f68ecc57da873606d"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t43_bigint_s3.ptl",
+      "sha256": "76f476f06c3a22d2692fc59939dc08c43069a8ee453481ed28cb4a50ed8628bf"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t45_csv_group_avg_s1.ptl",
+      "sha256": "7b330a34b9e4edb27232dcbd1f4cfd0a4c1b98368dbed4bae2fa8e5208f533df"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t45_csv_group_avg_s2.ptl",
+      "sha256": "af3337a6bb6e51d4894abe37814fafeaf4bf8f0ae9721eb3b69eb052937d257e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t45_csv_group_avg_s3.ptl",
+      "sha256": "eaf7f6b7ba3ef776ef06fa5e670be9f9434bb979c1e853e118c3b407a4db780b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t49_kmeans_s1.ptl",
+      "sha256": "8896cfcef60aa792368386feccddd1d0d03087c2f98370edf139f396a676a085"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t49_kmeans_s2.ptl",
+      "sha256": "b56215f91d9b1f79d1878172eccafcb9ee4a19c9299c5a987cb280cd22300300"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/haiku-5.5/t49_kmeans_s3.ptl",
+      "sha256": "e2a4e77bc36131ef0baec259621a5254532175024f39225029de5514d791a426"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t02_caesar_s1.ptl",
+      "sha256": "f9e1ad8381c2f5e68e7e5f07bfb084a8b4f87c823ac048305cf73ec85b70adbf"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t02_caesar_s2.ptl",
+      "sha256": "96e5f867346a1655bf3e5f94e777dd2b5fafecae49cec7ad2b3e9e53fce65f71"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t05_palindromes_s1.ptl",
+      "sha256": "6f4bc20eefdb8c445e35eb66735b9cebf24fc5e7b548bddd591f0aebcd522d01"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t05_palindromes_s2.ptl",
+      "sha256": "02e78c21cf48f1b65ead7dc73a8dc7ce5948e728a45b5e52daa529cd76238b2a"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t08_word_wrap_s1.ptl",
+      "sha256": "72557a4177285ba6c78dce28933261dc9fe2c26f9c9df84f2cfbf10bb06e8d96"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t08_word_wrap_s2.ptl",
+      "sha256": "4b44c4bc5deaa24864cbb349ad64ed86815bf696856cfd7858bdeff0387601ac"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t09_unicode_reverse_s1.ptl",
+      "sha256": "c21455ca2640388093d8fae9b72fe411824c7b9f9672a55eb5ce27c270f53564"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t09_unicode_reverse_s2.ptl",
+      "sha256": "960d2a25bb6f58337ad79137068df81d6c3cb7944e4fa605864a9c690c5f7834"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t11_eval_expr_s1.ptl",
+      "sha256": "bae11158f407168cc7b1a8fae3588560effa012886ecd932a052d47fabffa516"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t11_eval_expr_s2.ptl",
+      "sha256": "c3ade50e13e605d8c69b6c084336e9e1d93f31b07987d915c149cc4f9f427fc8"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t13_ini_config_s1.ptl",
+      "sha256": "1de25c0b93e67ca91fd274946a946d69c2dc7001c2c568e9be71b469d198256e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t13_ini_config_s2.ptl",
+      "sha256": "a296b0b2904e27a38224e51720b8d12bf554d3f2e08a12104808b5827333bc14"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t17_date_diff_s1.ptl",
+      "sha256": "8c11b8f7616a836a677f385330663c6ec3fe3b2c66eb6bf6e0c2a23ca11a4195"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t17_date_diff_s2.ptl",
+      "sha256": "f97243e6add97540a581aa2c84768852ab480966a9c099ba1707690e3e9a2fb9"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t20_dedupe_s1.ptl",
+      "sha256": "9854aaae3176fc8e7d7dd51e56e3aab0729c3b9e98b3dc4d005b7959d1f106ac"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t20_dedupe_s2.ptl",
+      "sha256": "b09d8880bd08bce8cd29c1e5471d521e11c9cf2c81bf84bb3e8512584f46b327"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t22_inventory_s1.ptl",
+      "sha256": "b632bf350b63945530ef43fe433ceb290595dfd4ac8257cd1df097c44a8651b8"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t22_inventory_s2.ptl",
+      "sha256": "8352d39463c1b99638e9c3c523e554499067b09f42b23fec28ec9a1652f59aae"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t24_rotate_s1.ptl",
+      "sha256": "7712f3f847d1f9b01d2b49cf6a6def368d936395855630cdddf8360a49e47482"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t24_rotate_s2.ptl",
+      "sha256": "9525dc00adf94f1fd75c5b9da04366ae035f46e9a61856e8aaed6ccb3e150d07"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t33_knapsack_s1.ptl",
+      "sha256": "5b4e22105a26f27b932832f5b68df8ff2243078e99fe67fb624c74fd185d4eb6"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t33_knapsack_s2.ptl",
+      "sha256": "bf2ec04dd202d1c1e843825a6dfa5602f2804a1e3bb3eb4ab4035c668d2a36f4"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t34_coin_change_s1.ptl",
+      "sha256": "687e00306eb638b7eb73f08cb0f92ed40170048e6ba1f48c57c10b47f877976f"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t34_coin_change_s2.ptl",
+      "sha256": "e6cd680c5a3de0e1c6a996034a1c891b67b2cfdde9588575a89c3dfc48eb78d8"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t35_lcs_s1.ptl",
+      "sha256": "984dcfe8fbde7eacf81f0ce83fe0471379d032b7f139f858966ff83349a8e50f"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t35_lcs_s2.ptl",
+      "sha256": "f93b3e1e8f53cc3eb946f84d4c758797a5b53098ec2ad1b84dae94b0c9fcd89b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t37_n_queens_s1.ptl",
+      "sha256": "8eaa4be424703d7b0ad0ffbafcb8e980806b3c796a91cc82c1f24bab1a8381a6"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t37_n_queens_s2.ptl",
+      "sha256": "2e3ae837aec863f2c6574c85460d75e8ce8ee2639924c2e5e2fa53693e42cd1b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t38_lower_bound_s1.ptl",
+      "sha256": "9096b218f4a7fe79e97f8d10d9db8a8795a265ed81411240d414909b982eda7e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t38_lower_bound_s2.ptl",
+      "sha256": "75c3af3ffda58619a827375b487bce8e011ec8c766d63a52164c938e24f30502"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t39_multi_key_sort_s1.ptl",
+      "sha256": "a5c9249bdad8c9de8eaa17f45c0889ed43b56f6e3939eac3202b662e57675dd3"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t39_multi_key_sort_s2.ptl",
+      "sha256": "46a2fc2eaaf9a39a20c877ef352ecb97cbed3918c8d0663089761d7403837557"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t40_thousands_s1.ptl",
+      "sha256": "54fae6f7639caa8dd97b0c4088a2bcf88d45c5ae923a1e8b9a9a67435e0d4a79"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t40_thousands_s2.ptl",
+      "sha256": "80c839e8a0e2a21b2cd272fbe7815381075c8b2b9ea777d02ef3bfaa0ab903ea"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t43_bigint_s1.ptl",
+      "sha256": "f34b4369051a0e3877b9eb4708cfab2315ef1756fc6f1db1c0ea672f0367210f"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t45_csv_group_avg_s1.ptl",
+      "sha256": "2b9f209304db7198126d0ba0e3765ba446422a34cac3f10cf833bd1218409f8c"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/kimi-k3/t49_kmeans_s1.ptl",
+      "sha256": "56017e6be5772e5911bd7f8d2b271daa7e59b78bbec1acb40848c06a8453705b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t02_caesar_s1.ptl",
+      "sha256": "22254626c522fade1e6a1b197306bc8397d4051f11ed110df601a60eef192242"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t02_caesar_s2.ptl",
+      "sha256": "c6f6a5d2b25e5ec3c15194bdb030cfc6457578bdfc3f320df0c6d2668c461258"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t02_caesar_s3.ptl",
+      "sha256": "aadfa21490b75804b5e58d5de7cb2b941f1d456912bcf3d3a87a9e80cda857f0"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t05_palindromes_s1.ptl",
+      "sha256": "1c7341cb1bfacf547c4561d02609abd0887af419d99b90a0034cb759c5db4299"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t05_palindromes_s2.ptl",
+      "sha256": "eafb3e846ec17da25902d66733c2b0c5f08e88b5665c593ad470309f78b2455d"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t05_palindromes_s3.ptl",
+      "sha256": "587a29dad1c67d49a547c4a79b903f4fe7ab4966a06c58c29a902bc9a5c9d97d"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t08_word_wrap_s1.ptl",
+      "sha256": "a78f507822177e2bc76282c9d68e1b015257a7d9b39cad77da7eca6182ac5b07"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t08_word_wrap_s2.ptl",
+      "sha256": "e0cb11382aa23eeb4095a447df44f31ac6984c28c7260ec07e192d6dc12c9fa5"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t08_word_wrap_s3.ptl",
+      "sha256": "10683badd814585445b453c1ffae39081e39971995cd408e677525fd5ab8eed6"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t09_unicode_reverse_s1.ptl",
+      "sha256": "912a48ada84b8d7d9f520ed60cf67893bcc451cee3552228d3bc6b9a858c7666"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t09_unicode_reverse_s2.ptl",
+      "sha256": "a7ef75c018de6ccd854eaf330a5af81337565eb2f8ec4cd2464b1412d2cc44ff"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t09_unicode_reverse_s3.ptl",
+      "sha256": "912a48ada84b8d7d9f520ed60cf67893bcc451cee3552228d3bc6b9a858c7666"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t11_eval_expr_s1.ptl",
+      "sha256": "ab2d8f2cd90ec9ec327e09ce09e3966665c2adb9f8f7a3e4d943029f233bd319"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t11_eval_expr_s2.ptl",
+      "sha256": "2e24f83cf6ae8b5b954141d4fcc5def9a64d5af7f078e0bd5b1a0a49b9ba9540"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t11_eval_expr_s3.ptl",
+      "sha256": "376eec55bd815961abcec79ec0de965f2d9481ee95a5765eb2971e83b88b2cfa"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t13_ini_config_s1.ptl",
+      "sha256": "a3164b0c88edd65222c738929be3d01b49226c36335c779b1131d513e776f335"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t13_ini_config_s2.ptl",
+      "sha256": "b65624f3785b22217f952d271e5dffd7dfb3403aff343914ad47d1c9767fcc22"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t13_ini_config_s3.ptl",
+      "sha256": "3b6a6a3ec5947c6a9f73b25442a447d547d70edf1c10ec8e5cdbd5988f22eac5"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t17_date_diff_s1.ptl",
+      "sha256": "eb3165915875e521c090f9e962e401619cd068e9afa843ee1710f363b75d137e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t17_date_diff_s2.ptl",
+      "sha256": "ff6b5600583bd65e676691c6366344d32d840a4bf2dfdf69ab0a92393a49d500"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t17_date_diff_s3.ptl",
+      "sha256": "6b01cde89211b39e6e7131c9879830c2209012e23e5c90a393ea2d9c10917056"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t20_dedupe_s1.ptl",
+      "sha256": "1ddbdfc86ec75b4c3e77de1541e7b7020b5fe2d97faae17ae13805d35b44ec22"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t20_dedupe_s2.ptl",
+      "sha256": "32acab324b4ee6ac37d0e268f5b418fe8863503e60d5edad0cff4ab4bb244e91"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t20_dedupe_s3.ptl",
+      "sha256": "32acab324b4ee6ac37d0e268f5b418fe8863503e60d5edad0cff4ab4bb244e91"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t22_inventory_s1.ptl",
+      "sha256": "1e4213c28e9384c7bde5a988e26ad0b939805bf3584c436db46e3dd83e0b29a2"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t22_inventory_s2.ptl",
+      "sha256": "f17fcbf593b490de4368b1c64a400bf380dcf37add64e4d3176a5eb573a96469"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t22_inventory_s3.ptl",
+      "sha256": "035cce97ae1f8facb71768cf7ce26f90f8891555c2bda0811b21913ad1571eb8"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t24_rotate_s1.ptl",
+      "sha256": "cd6f01f62c78bf9fde7c872252bb482be3faa7a30402f6291bdba6592918241b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t24_rotate_s2.ptl",
+      "sha256": "a3ac5d33bfe6e1329931929b503be0e3b73887be335b4f618027c05a8742d6bf"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t24_rotate_s3.ptl",
+      "sha256": "2480528ed4e7b25e5d3a6ccda90621123ac42f0d0bc8f3f97dc614d9f3cf0ca4"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t33_knapsack_s1.ptl",
+      "sha256": "d91020cb7053dbe4082aaf2f6e55343bc20741964d16aeaa864bb94b4c8e316e"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t33_knapsack_s2.ptl",
+      "sha256": "a37515dc58e3b646b36f484e501f106bd9d9373ca28d2308a8ea28c36b82c5c9"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t33_knapsack_s3.ptl",
+      "sha256": "d5207ae6ec1fa464ff20ee65e7c919c6f67dd9b2cd48887f6974eef5ad9d9a81"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t34_coin_change_s1.ptl",
+      "sha256": "e35f32b478b4deaad5c1dbb41c5ee8a0c2c5927392f7db241ce44623656874d6"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t34_coin_change_s2.ptl",
+      "sha256": "b5e7d7bd69bf1c1a9216056e71a603cc2a5195e3ce91bac4df4f5130f18681c1"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t34_coin_change_s3.ptl",
+      "sha256": "4ab8724d261f43b755e2854b86c7e84bafeaafb40926db3060cebe30a392c457"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t35_lcs_s1.ptl",
+      "sha256": "7201b6d1a8720e0f7f47ff96a51a75f5f1471bdfb7999213d4f89668bc58028d"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t35_lcs_s2.ptl",
+      "sha256": "208d1e50e91feae2b7e3e50a3ed93c6072246852e0ba4695718cba110985ff37"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t35_lcs_s3.ptl",
+      "sha256": "8b88855a696603ba05d78265163ece2025ca7817fadd8bf5c129c667007e6429"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t37_n_queens_s1.ptl",
+      "sha256": "e2f36074a07fab8b0dde7848cd41e5743f03858c423032fa7b0b98bbdd1edac0"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t37_n_queens_s2.ptl",
+      "sha256": "dfd106d15b117276fe9d8dd900fb33cf271fedb337890621e89754182ab22473"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t37_n_queens_s3.ptl",
+      "sha256": "f4a53a3b357cf1b31d395f9ba9842591cab96258bc56673362c8965fd98d178b"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t38_lower_bound_s1.ptl",
+      "sha256": "3ad3270defbcf2accf562581d31dfb0b583d5eb081de3d9072782b461ca7ba27"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t38_lower_bound_s2.ptl",
+      "sha256": "c54b7416d779078dd22687d1d80d191b70d41af9eee9a9b6ecc8f6f408956813"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t38_lower_bound_s3.ptl",
+      "sha256": "1c940c62287e49aecfb6b54e2382dc3a9c04ac2546440f143fdcac5c7255f197"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t39_multi_key_sort_s1.ptl",
+      "sha256": "d3d18c54328dc75cd80511f5ebe26dacd7c1abd142baff60a5bea0763b1037a4"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t39_multi_key_sort_s2.ptl",
+      "sha256": "16ba204e3680b84582526c2ffd997e99b50abdfa2e01a47a4c201d34c4525c65"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t39_multi_key_sort_s3.ptl",
+      "sha256": "62fa9a5834b56cad175aed240b8ab1f93d05860105be3eed378a96a360a8e343"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t40_thousands_s1.ptl",
+      "sha256": "e59769b63218d2ea6b86375082d6255a0998532504da3473a38b995dda63e900"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t40_thousands_s2.ptl",
+      "sha256": "288a504b0e73ebf53a9305e22bf8867389dacac1bff85d3177a4d027038e04f2"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t40_thousands_s3.ptl",
+      "sha256": "f2eda270251af94dcfe26fe19b2ac1820ef4657c0dec90310e0bdcec577e88a8"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t43_bigint_s1.ptl",
+      "sha256": "aa72fe611243175f3edc3521c2c439f010fd6ba2f922c644f5235b52354d7b68"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t43_bigint_s2.ptl",
+      "sha256": "531ab73c9baf8e68bcba5b4bce5e5a256ef5a75f0c69486521d115d0ea668e85"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t43_bigint_s3.ptl",
+      "sha256": "aa72fe611243175f3edc3521c2c439f010fd6ba2f922c644f5235b52354d7b68"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t45_csv_group_avg_s1.ptl",
+      "sha256": "7e0135f18f1cd180824f1a35f3eb0ad665c7aa3c44ea03b282ff63ba8a4b0e81"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t45_csv_group_avg_s2.ptl",
+      "sha256": "aa07a345312459e19915fed1562a04cc3875ac39121136aca9de9849f41d8e24"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t45_csv_group_avg_s3.ptl",
+      "sha256": "f464a7bfc0db3b19c97287de2510ad0683299f80ecc762ad89e44a15ed15d732"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t49_kmeans_s1.ptl",
+      "sha256": "df12b13c41c2eb103be5329f69c35894a30b2de88444a0c065cf8e0935cde883"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t49_kmeans_s2.ptl",
+      "sha256": "29d14df253dd08bc03eee9934fb02e1d777216c0f5dfd246437effcfdcefc5d9"
+    },
+    {
+      "path": "bench/agents/results/phaseA/drafts/sonnet-5.5/t49_kmeans_s3.ptl",
+      "sha256": "bc8b4525d1cb9ee0b75dec720794aceeab03c889467822d85a61ef4f3f801726"
+    }
+  ]
+}

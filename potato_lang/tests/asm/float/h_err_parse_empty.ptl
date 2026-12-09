@@ -1,0 +1,2 @@
+# Nothing at all (or only spaces) is not a number.
+say number("   ")

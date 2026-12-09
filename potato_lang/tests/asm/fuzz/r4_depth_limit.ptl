@@ -1,0 +1,12 @@
+# The interpreter allows 3000 calls at once: down(2999) makes 3000 calls and is fine, down(3000)
+# makes 3001 and runs out of room on the recursive call (line 7).
+fn down(n)
+    if n <= 0
+        ret 0
+    end
+    let r = down(n - 1)
+    ret r + 1
+end
+say down(2999)
+say down(3000)
+say "not reached"

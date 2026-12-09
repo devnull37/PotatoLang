@@ -1,0 +1,9 @@
+# Input kinds: int, text, and ask (text). The .in file has one line per question.
+let n = int(ask("Enter input: \n"))
+let t = ask("Enter input: \n")
+let name = ask("Name? ")
+say n + 1
+say "[{t}]"
+say "Hi {name}"
+let forty_two = ask(42)
+say "prompt was a number: {forty_two}"

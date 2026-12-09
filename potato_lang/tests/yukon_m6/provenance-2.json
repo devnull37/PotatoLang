@@ -1,0 +1,43 @@
+{
+  "implementation": {
+    "ptl_tensor/src/training.rs": "f133c13dfa35bc2d9acbc5bce912f1cc842f6b7e836f1d1601c92c937e7e5ac2",
+    "ptl_tensor/src/tensor.rs": "92216d664b9f20d39304f40d1f7dc50b0f9cebf627152891853af868c1704292",
+    "ptl_tensor/src/numerics.rs": "f1af973a44c1637a6d801aa7cc1544ac608e68973e7de7e24ade87f7809b6c4c",
+    "ptl_tensor/src/gemm.rs": "7005344e5fa2ae752ae23719e6d7211d0609a2e2bb3659c1b83168b93a68a370",
+    "ptl_vm/src/ops.rs": "3bc1942a74734a59f45431f893d490be9f258b8e22075c56118306f6e6f2ac48",
+    "ptl_tensor/tests/m6b.rs": "f612776cfe28bd6dd64d26e658c4cddd7117ea2ea80e117296b9cf26a9af9a4d",
+    "potato_lang/tests/yukon_m6/measure_2.py": "9a2a064f9e246194575dc55d66e1a53189569bbb32dc588dd583fc20fbbbc346"
+  },
+  "platform": "Linux-6.12.107+deb13-amd64-x86_64-with-glibc2.41",
+  "recorded_utc": "2026-10-10T06:31:30.283899+00:00",
+  "toolchain": "rustc 1.99.0 (b940084d7 2026-09-28)",
+  "tests": {
+    "tensor": 81,
+    "runtime": 65,
+    "vm": 13,
+    "integration": 33,
+    "examples": 10,
+    "portable_rerun": 10
+  },
+  "goals": {
+    "mnist": true,
+    "ml_training": true
+  },
+  "binaries": {
+    "before": "06d50a79e4149faac732d53eef213f0162a5beb78dec4cc0bbd4aff54fe577b5",
+    "after": "6b72ad2906ce73ffc8191e185c1d00c1147af9ec300491b6809bb2f894ddf593"
+  },
+  "artifacts": {
+    "measurements-2.txt": "b32bbe3c225abcf9c785887c668ff0a03295701c99d63d0b96ec29e4697a4c65",
+    "implementation-2.patch": "7143fb48a4c52b74900e28ccf0c5556cc54eb0c1b423ca38440709afa27d5550",
+    "mnist-results-2.json": "77c1d82b1369aee133ed2b56eac5d567efa5363969cf1d5a4376f7c6a2339b36",
+    "ml-training-results-2.json": "3b3ca0fa49dd2e5af6fe39a574461663dac80f4056d9f8007e103a4d94c550d9",
+    "ml-process-results-2.json": "9020a34b1e0953166e5292bff70fd17b85ac7f6b52bd7f5d447a4986fd1f83da",
+    "profile-2-before-mnist.json": "71a5d4fbbd0b936f6412d451a40081ad15c010301ab30d97c6f9222fae92ce2a",
+    "profile-2-after-mnist.json": "2034b96732340eb5b36fce46b8b671b6e286350626799a23de92eb23edfc900b",
+    "examples-2-tests.json": "79b2bec433e449986db6d991ffb2366a4c72e57123d7823536589cdd4b3aff3d"
+  },
+  "implementation_patch_sha256": "7143fb48a4c52b74900e28ccf0c5556cc54eb0c1b423ca38440709afa27d5550",
+  "cleanup_complete": true,
+  "design_note_sha256": "cf27743145aa89217a2f8ab9aae317bb4cd88f9032f8a725170783ffa11e1868"
+}

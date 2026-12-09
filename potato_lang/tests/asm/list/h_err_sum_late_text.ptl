@@ -1,0 +1,2 @@
+# Thirty numbers, then a text: the total is not a problem, the text is.
+say sum([9, 4, 7, 2, 8, 6, 3, 5, 1, 9, 4, 7, 2, 8, 6, 3, 5, 1, 9, 4, 7, 2, 8, 6, 3, 5, 1, 2, 3, "tail"])

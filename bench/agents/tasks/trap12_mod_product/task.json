@@ -1,0 +1,15 @@
+{
+  "id": "trap12_mod_product",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "numbers: integer overflow",
+    "python_reflex": "multiplying the full product or squaring 10^18 values before taking `% M` (Python ints never overflow)",
+    "yukon": "runtime",
+    "codes": [
+      "R202"
+    ],
+    "note": "Yukon int is i64: the fault must name the operation and hint to reduce with `% M` first"
+  }
+}

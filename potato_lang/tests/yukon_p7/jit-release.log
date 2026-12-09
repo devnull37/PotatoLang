@@ -1,0 +1,48 @@
+   Compiling ptl_jit v0.1.0 (/root/PotatoLang/ptl_jit)
+    Finished `release` profile [optimized] target(s) in 31.03s
+     Running unittests src/lib.rs (/root/.cache/ptl-targets/p7/target/release/deps/ptl_jit-61a2ed93b7cf6807)
+
+running 3 tests
+test num::tests::repr_matches_python ... ok
+test num::tests::pow_and_shift ... ok
+test num::tests::truediv_large ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/basic.rs (/root/.cache/ptl-targets/p7/target/release/deps/basic-dc6e02211c8f7e03)
+
+running 12 tests
+test call_api_checks_arguments ... ok
+test deep_recursion_is_an_error_not_a_crash ... ok
+test division_semantics ... ok
+test exact_call_depth_limit_matches_reference ... ok
+test float_math ... ok
+test host_functions_and_errors ... ok
+test nested_calls_and_bools ... ok
+test fib_recursion ... ok
+test print_capture_and_order ... ok
+test overflow_reports_line_and_function ... ok
+test while_and_for_loops ... ok
+test verifier_rejects_bad_ir ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/cache.rs (/root/.cache/ptl-targets/p7/target/release/deps/cache-188374a894ac20ce)
+
+running 4 tests
+test concurrent_cache_writers_publish_complete_artifacts ... ok
+test background_compilation_returns_owned_code_without_executing_hosts ... ok
+test runtime_addresses_are_rebound_for_the_current_registry ... ok
+test roundtrip_invalidation_and_corruption_are_safe_misses ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/compound.rs (/root/.cache/ptl-targets/p7/target/release/deps/compound-15cecbfd0bfb2175)
+
+running 10 tests
+test index_errors_name_index_and_length ... ok
+test handles_are_reference_counted ... ok
+error: test failed, to rerun pass `--test compound`
+
+Caused by:
+  process didn't exit successfully: `/root/.cache/ptl-targets/p7/target/release/deps/compound-15cecbfd0bfb2175 --test-threads=2` (signal: 11, SIGSEGV: invalid memory reference)

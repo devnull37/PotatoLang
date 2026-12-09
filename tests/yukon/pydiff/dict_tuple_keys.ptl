@@ -1,0 +1,8 @@
+var grid = {}
+for r in range(3)
+    for c in range(3)
+        grid[(r, c)] = r * 3 + c
+    end
+end
+print(grid[(1, 2)], (2, 2) in grid, (3, 0) in grid, len(grid))
+print(sorted(k for k in grid if grid[k] % 4 == 0))

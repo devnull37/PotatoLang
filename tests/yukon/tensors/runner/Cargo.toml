@@ -1,0 +1,9 @@
+[package]
+name = "yukon-m3-acceptance"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ptl_rt = { path = "../../../../ptl_rt" }
+potatolang = { path = "../../../../potato_lang" }

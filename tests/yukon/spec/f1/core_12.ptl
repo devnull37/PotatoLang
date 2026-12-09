@@ -1,0 +1,9 @@
+fn half(s: str) -> int
+    let n = parse_int(s)  # int | None: check for None before use
+    if n is None
+        return -1
+    end
+    return n // 2
+end
+
+print(half("42"), half("x"))     # 21 -1

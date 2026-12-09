@@ -1,0 +1,15 @@
+fn to_base(n: int, base: int) -> str
+    let digits = "0123456789abcdef"
+    if n == 0
+        return "0"
+    end
+    var m = n
+    var out = ""
+    while m > 0
+        out = digits[m % base] + out
+        m //= base
+    end
+    return out
+end
+print(to_base(255, 16), to_base(255, 2), to_base(255, 8), to_base(0, 2))
+print(f"{255:x} {255:b} {255:o}")

@@ -1,0 +1,2 @@
+# A lone point is not a number, even with a sign.
+say float("-.")

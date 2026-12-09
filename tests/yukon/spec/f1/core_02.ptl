@@ -1,0 +1,5 @@
+let limit = 10            # let: never changes (also no limit.append, no p.x = ...)
+var total = 0             # var: can change
+total += limit
+let a, b = 1, 2
+print(total, a, b)        # 10 1 2

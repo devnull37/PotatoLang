@@ -1,0 +1,13 @@
+# Text lines: Windows line ends, extra white space, blank lines, and the empty line
+let a = ask("Enter input: \n")
+let b = ask("Enter input: \n")
+let c = ask("Enter input: \n")
+let d = ask("Enter input: \n")
+let e = ask("Enter input: \n")
+let f = ask("Enter input: \n")
+say "<{a}>"
+say "<{b}>"
+say "<{c}>"
+say "<{d}>"
+say "<{e}>"
+say "<{f}>"

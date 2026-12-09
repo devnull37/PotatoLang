@@ -1,0 +1,4 @@
+fn greet(name: str, loud: bool = False) -> str
+    return name.upper() if loud else name
+end
+print(greet("spud", loud=True))

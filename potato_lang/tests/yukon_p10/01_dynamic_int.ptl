@@ -1,0 +1,8 @@
+fn tally(n: Any)
+    var total = 0
+    for i in range(n)
+        total += i
+    end
+    return total
+end
+print(tally(2000000))

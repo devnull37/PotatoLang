@@ -1,0 +1,6 @@
+# type_of for every kind of value
+say type_of(0), type_of(0 - 5), type_of(9223372036854775807)
+say type_of(0.0), type_of(2.5), type_of(1.0)
+say type_of(""), type_of("spud"), type_of(text(5))
+say type_of(true), type_of(false), type_of(1 > 2)
+say type_of(nothing), type_of([]), type_of([1, 2]), type_of([1, 2, 3])

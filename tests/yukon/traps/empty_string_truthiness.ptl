@@ -1,0 +1,4 @@
+let s = input()
+if s
+    print("got", s)
+end

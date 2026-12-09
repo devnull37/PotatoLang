@@ -1,0 +1,7 @@
+# Lists with 0 or 1 items draw no random numbers, so the next pick shows whether the
+# generator state matches the interpreter.
+say shuffle([])
+say shuffle([7])
+say pick(range(1, 1001))
+say shuffle([7, 8])
+say pick(range(1, 1001))

@@ -1,0 +1,20 @@
+# Text work on bigger inputs: a long sentence is built, split, replaced, sorted and reversed while
+# garbage is made around it. Every result must match the interpreter exactly.
+var words = []
+for i in 1..1201
+    words += "w{i * 7 % 101}x"
+    let junk = upper("junk {i}")
+end
+let sentence = join(words, " ")
+say "Sentence length: {len(sentence)}"
+let pieces = split(sentence, " ")
+say "Pieces: {len(pieces)}, same count as the words: {len(pieces) == len(words)}"
+let loud = upper(replace(sentence, "x", "XX"))
+say "Loud length: {len(loud)}"
+let sorted_pieces = sort(pieces)
+say "Smallest: {sorted_pieces[0]}, largest: {sorted_pieces[len(sorted_pieces) - 1]}"
+let letters = chars(sentence)
+say "Characters: {len(letters)}, first three: {letters[0]}{letters[1]}{letters[2]}"
+let back = join(reverse(letters), "")
+say "Reversed text starts with: {slice(back, 0, 12)}"
+say "Found w50x at {index_of(sentence, "w50x")}"

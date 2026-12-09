@@ -1,0 +1,7 @@
+Patch sizes, the recursive way:
+[0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610]
+Do both ways agree?
+Yes! fib and fib_fast agree from 0 to 20. 🥔
+Patch number 50 holds 12586269025 potatoes.
+Patch number 90 holds 2880067194370816120 potatoes. That is a lot of chips.
+fib(30) / fib(29) = 1.6180339887482036  (the golden ratio is about 1.618)

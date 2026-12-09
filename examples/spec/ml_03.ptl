@@ -1,0 +1,30 @@
+type Mlp(w1: tensor[f32, (784, H)], b1: tensor[f32, (H)], w2: tensor[f32, (H, 10)], b2: tensor[f32, (10)])
+
+fn forward(p: Mlp, x: tensor[f32, (B, 784)]) -> tensor[f32, (B, 10)]
+    return relu(x @ p.w1 + p.b1) @ p.w2 + p.b2
+end
+
+fn loss(p: Mlp, x: tensor[f32, (B, 784)], y: tensor[i64, (B)]) -> float
+    return cross_entropy(forward(p, x), y)
+end
+
+let x = load_npy("train_x.npy")
+let y = load_npy("train_y.npy")
+var p = Mlp(randn(784, 128) * 0.01, zeros(128), randn(128, 10) * 0.01, zeros(10))
+var st = adam_state(p)
+for epoch in range(3)
+    var total = 0.0
+    for xb, yb in batches(x, y, size=64, shuffle=True)
+        let l, g = value_and_grad(loss)(p, xb, yb)
+        p, st = adam(p, g, st, lr=1e-3)
+        total += l
+    end
+    print(f"epoch {epoch} loss {total:.4f}")
+end
+
+test "grads match finite differences"
+    let p0 = Mlp(randn(784, 8) * 0.01, zeros(8), randn(8, 10) * 0.01, zeros(10))
+    let xs = randn(4, 784)
+    let ys = tensor([1, 0, 3, 9])
+    assert_grad_close(lambda q: loss(q, xs, ys), p0)
+end

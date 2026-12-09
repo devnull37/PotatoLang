@@ -1,0 +1,6 @@
+# Equality and "in" that reach into nested lists and into empty texts that are other objects.
+let e = "a" * 0
+say [e] in [[""]], [e] == [""], e in [""], e in ["", "x"], e == ""
+say [[1, [2]]] in [[[1, [2]]], 5], [1, [2, "x"]] == [1, [2, "x"]]
+say [1, [2, "x"]] == [1, [2, "y"]], [[], [""]] == [[], [e]], [e, 1] != [1, e]
+say nothing in [nothing, 1], [nothing] == [nothing], "" in ["a", e]

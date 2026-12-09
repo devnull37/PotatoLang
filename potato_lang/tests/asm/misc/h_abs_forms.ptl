@@ -1,0 +1,4 @@
+# abs of ints and floats, including the limits.
+say abs(0 - 9223372036854775807), abs(9223372036854775806 - 1), abs(0), abs(0 - 1), abs(0 - 42)
+say abs(0.0 - 0.0), abs(0.0 - 2.5), abs(2.5), abs(0.0 - 1000000000000.25), abs(0.0 - 0.0001)
+say abs(0 - 9223372036854775807 + 0)

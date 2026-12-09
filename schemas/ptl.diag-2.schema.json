@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.diag-2.schema.json",
+  "title": "ptl.diag/2: one PotatoLang diagnostic",
+  "description": "Concise fields always; snippet, related, docs, stack and locals only with --format detailed. Clients must ignore unknown fields and tolerate unknown codes.",
+  "type": "object",
+  "required": ["code", "sev", "msg", "fixes"],
+  "additionalProperties": false,
+  "properties": {
+    "code": {"type": "string", "pattern": "^[ERTXWAIP][0-9]{3}$"},
+    "sev": {"enum": ["error", "warning", "info"]},
+    "at": {"$ref": "#/$defs/span"},
+    "sym": {"type": "string"},
+    "msg": {"type": "string", "minLength": 1},
+    "hint": {"type": "string"},
+    "expected": {"type": "string"},
+    "found": {"type": "string"},
+    "src": {"type": "string", "maxLength": 200},
+    "left": {"type": "string", "maxLength": 200},
+    "right": {"type": "string", "maxLength": 200},
+    "shapes": {
+      "type": "object",
+      "required": ["left", "right"],
+      "additionalProperties": false,
+      "properties": {"left": {"type": "string"}, "right": {"type": "string"}}
+    },
+    "fixes": {"type": "array", "items": {"$ref": "#/$defs/fix"}},
+    "snippet": {"type": "string"},
+    "related": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["at", "msg"],
+        "additionalProperties": false,
+        "properties": {"at": {"$ref": "#/$defs/span"}, "msg": {"type": "string"}}
+      }
+    },
+    "docs": {"type": "string", "pattern": "^potato explain [ERTXWAIP][0-9]{3}$"},
+    "stack": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["sym", "at"],
+        "additionalProperties": false,
+        "properties": {"sym": {"type": "string"}, "at": {"$ref": "#/$defs/span"}}
+      }
+    },
+    "locals": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 80}},
+    "output": {"type": "string", "description": "Only inside a ptl.test/2 fail event: what the test printed."}
+  },
+  "$defs": {
+    "span": {
+      "type": "string",
+      "description": "PATH:L:C-C2 or PATH:L:C-L2:C2, 1-based, end exclusive; PATH:L:C-C is an insertion point.",
+      "pattern": "^(.+):([0-9]+):([0-9]+)-(?:([0-9]+):)?([0-9]+)$"
+    },
+    "edit": {
+      "type": "object",
+      "required": ["at", "new"],
+      "additionalProperties": false,
+      "properties": {"at": {"$ref": "#/$defs/span"}, "new": {"type": "string"}}
+    },
+    "fix": {
+      "type": "object",
+      "required": ["id", "app", "title", "edits"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "app": {"enum": ["machine", "maybe", "placeholder"]},
+        "title": {"type": "string"},
+        "edits": {"type": "array", "items": {"$ref": "#/$defs/edit"}}
+      }
+    }
+  }
+}

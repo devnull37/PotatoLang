@@ -1,0 +1,5 @@
+let doc = """first line
+  second "quoted" line
+third"""
+print(doc)
+print(len(doc.splitlines()), doc.splitlines()[1].strip())

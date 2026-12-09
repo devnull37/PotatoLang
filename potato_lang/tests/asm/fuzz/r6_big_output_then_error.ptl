@@ -1,0 +1,5 @@
+# 20,000 lines of output are flushed before the error on the last line.
+for i in 1..20001
+    say "line", i
+end
+say 1 / 0

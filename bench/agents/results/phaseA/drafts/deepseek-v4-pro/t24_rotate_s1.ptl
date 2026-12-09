@@ -1,0 +1,13 @@
+let first = input()
+let parts = first.split()
+let n = int(parts[0])
+let k = int(parts[1])
+let line2 = input()
+let nums = [int(x) for x in line2.split()]
+if n == 0:
+    print("")
+else:
+    let m = k % n
+    let rotated = nums[-m:] + nums[:-m]
+    print(" ".join([str(x) for x in rotated]))
+end

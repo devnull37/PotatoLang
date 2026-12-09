@@ -1,0 +1,7 @@
+fn loss(w, x)
+    return sum(max_pool2d(relu(conv2d(x, w)), 2))
+end
+let x = tensor([[[[1.0], [2.0]], [[3.0], [4.0]]]], dtype=f64)
+let w = ones(1, 1, 1, 1, dtype=f64)
+assert_grad_close(lambda p: loss(p, x), w)
+print(grad(loss)(w, x))

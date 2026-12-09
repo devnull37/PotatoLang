@@ -1,0 +1,93 @@
+Measured 2026-10-13 (Asia/Dubai). Rust 1.99.0, gcc 14.2.0, Cranelift 0.136.2.
+
+P6d - JIT steady-state speed
+
+STATUS: Candidate measurements complete; production tests/parity/fuzz and final batch pending.
+
+Method
+Frozen copies of the P6c scaled bench/native sources (fib 39, 60M loop iterations, 400k
+nbody steps, spectral n=1200, mandelbrot 1600, 200M points), plus unchanged P6 typed probes.
+perf_event_open user cycles/instructions, inherited by threads; every counted child must
+exit successfully. Seven rotated runs, minimum per metric, taskset CPU 7. PTL_THREADS=1,
+PTL_JIT_THREADS=0; three warm-up processes populate cold, OSR speed and entry-only artifacts.
+gcc -O2 -ffp-contract=off -fno-math-errno. Cargo release opt-level=3, codegen-units=1, -j 1.
+All heavy jobs use PTL_AGENT=p6d /root/.cache/ptl-targets/bin/ptl-slot; the shared wrapper
+changed to two slots and nice -n 19 during this work. Target/scratch are isolated p6d dirs.
+
+Attribution: same-binary switches restore P6c code generation while keeping frontend and
+runtime identical across before/after. Binary/source SHA256 and every sample are recorded
+in p6d-tools/candidate-2.json. Temporary switches are removed from production; the exact
+optional instrumentation is in p6d-tools/experiments.patch. See measure.py, counters.py,
+dump.py, candidate.sh and verify.sh. No git write commands or commits.
+
+1. Candidate steady-state (cycles millions / ratio vs gcc -O2; instructions millions)
+ task             C cycles     before cycles (ratio)    after cycles (ratio)    instr before -> after
+ fib                 571.0        1684.6 (2.95x)         1522.4 (2.67x)        7057.9 ->  6564.3
+ loop3m              724.1        1012.0 (1.40x)          992.2 (1.37x)        1921.4 ->  1801.4
+ nbody                99.9         236.1 (2.36x)          207.6 (2.08x)         724.0 ->   410.0
+ spectral-norm       302.5         987.1 (3.26x)          921.0 (3.04x)        3584.9 ->  3469.2
+ mandelbrot          926.0        1054.4 (1.14x)         1051.9 (1.14x)        2932.8 ->  2932.8
+ points              201.1         938.5 (4.67x)          585.1 (2.91x)        4002.0 ->  3002.0
+ geomean ratio                         2.35x                    2.06x
+
+2. P6 typed probes (official sizes, whole process with warm cache)
+ probe           cycles ratio before -> after    wall ms before -> after (gcc wall ms)
+ points          5.00x -> 3.09x             30.22 -> 20.46 (7.27)
+ sum_floats      2.08x -> 2.08x             34.30 -> 30.73 (15.63)
+ bounds          3.79x -> 3.65x             35.73 -> 34.40 (9.32)
+ inline          5.52x -> 5.65x             30.38 -> 32.50 (6.89)
+ geomean cycles: 3.84x -> 3.39x; wall: 3.52x -> 3.13x.
+ The <=1.5x P6 gate remains OPEN. Native and short-probe ratios must not be conflated.
+
+What changed, and what each change was worth
+ - Guarded integer intervals, including saved comparison operands and record/tuple fields.
+   Loop heads widen changing values; snapshots are constrained by the same cold guards.
+   Mutation invalidates copy relationships; joins discard unproved facts. fib n>=2 now
+   removes n-1/n-2 overflow checks: 7058M -> 6564M instructions (7.0%); machine body
+   646 -> 565 pseudo instructions, stack operands 126 -> 110. Checked overflow stays
+   exact, including overflow later cancelled within a source expression.
+ - Known list lengths across statements and loops, paired with integer index intervals.
+   Element writes preserve length; replacement/resize forgets it. nbody: without bounds
+   facts 692M instructions, with them 410M (-40.8%); overall 724M -> 410M (-43.4%).
+   Negative/computed/past-end indexes and copy-on-write remain checked when unproved.
+ - Known-sign add/sub overflow becomes result-vs-input comparison and branch, avoiding
+   seto/test. points: without this 3602M instructions, with it 3002M (-16.7%); cycles
+   3.24x -> 2.91x in the second ablation batch. Unknown-sign operands keep native checks.
+ - Positive constant multiply of a non-negative value: upper input bound plus immediate
+   multiply/shift/lea instead of full RAX/RDX multiply. points: without it 3402M
+   instructions, with it 3002M (-11.8%); cycles 3.61x -> 2.91x. No unchecked math.
+ - A separate persistent entry-only speed artifact for floating-list kernels. The first
+   warm process derives it from a cached OSR artifact; later warm runs load it directly.
+   Live cold-to-speed transfers always retain the OSR artifact. The first run is unchanged
+   by this cache policy; the first warm derivation pays an extra compilation once.
+   nbody: 442M -> 410M instructions (-7.3%); spectral: 3585M -> 3469M (-3.2%).
+   Speed machine stack operands: nbody 112 -> 56; spectral multiply 141 -> 90.
+   Cycle samples are noisy (some identical-code controls differ ~10%); individual small
+   cycle deltas are not proof of a win. The retained policy is restricted to list[float]
+   kernels; scalar and integer-list loops keep their original OSR allocation/layout.
+
+Tried and rejected
+ - Unrestricted constant multiply with a two-sided interval guard: inline probe
+   272M -> 292M instructions (+7.4%), cycles regressed; removed. Positive proven input
+   case is retained. Raw first-round data: p6d-tools/candidate-1.json.
+ - Entry-only artifact for every scalar loop: bounds and some points cycle samples
+   regressed despite smaller code. Restrict the policy to floating-list kernels.
+ - Bounds memo: removed because known-length proofs subsumed its measurable benefit;
+   final verification measures the production implementation without the memo.
+
+Verification
+ - Candidate ptl_jit/tests/p6d.rs: six tests pass in both rounds, across opt none/speed
+   and OSR/ordinary entries; extreme arithmetic, copy/branch invalidation, widening,
+   continue, list length changes, negative/past-end indexes, and independent cache variants.
+ - Full production JIT suites, corpus parity and fuzz: PENDING.
+
+Open work
+ - Gate <=1.5x still unmet; loop versioning / bounded trip counts, context-sensitive
+   inlining (spectral a(i,j), inline blend), signed add flag fusion in Cranelift, and
+   checked reduction/vectorization remain. Constant n can prove more than the current
+   universal parameter bounds; guard a fast version rather than assume input limits.
+ - Mandelbrot conjunctions lowered through boolean joins do not yet preserve enough
+   guard implications to remove k+1 checks. Its shipped machine body is unchanged.
+ - Unknown list element values require exact overflow checks in the bounds reduction.
+ - Cache entry derivation adds one extra compile on the first warm floating-list run.
+ - Startup changes belong to S1; this package does not claim their gains.

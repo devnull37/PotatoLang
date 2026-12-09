@@ -1,0 +1,3 @@
+let x = zeros(3)
+let y = log(x)
+print(y)

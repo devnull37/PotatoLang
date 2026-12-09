@@ -1,0 +1,18 @@
+fn scores(x: tensor[f64, (N, F)], w: tensor[f64, (F)], o: tensor[f64, (N, 1)]) -> tensor[f64, (N)]
+    return x @ w + o
+end
+
+fn matrix(lines: list[str], start: int, count: int) -> tensor
+    return tensor([[float(t) for t in lines[start + r].split()] for r in range(count)], dtype=f64)
+end
+
+let lines = read_lines()
+let head = [int(t) for t in lines[0].split()]
+let n = head[0]
+let x = matrix(lines, 1, n)
+let w = tensor([float(t) for t in lines[1 + n].split()], dtype=f64)
+let s = scores(x, w, matrix(lines, 2 + n, n))
+let k = int(argmax(s))
+print("best", k)
+print(f"top {float(s[k]):.4f}")
+print(f"total {float(sum(s)):.4f}")

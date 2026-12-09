@@ -1,0 +1,25 @@
+var xs = []
+for i in range(300000)
+    xs.append((i * 7919) % 100003)
+end
+var total = 0
+for i in range(len(xs))
+    total += xs[i]
+end
+var big = 0
+for x in xs
+    if x > 50000
+        big += 1
+    end
+end
+let ordered = sorted(xs)
+var swaps = 0
+var k = 0
+while k < 1000
+    let t = xs[k]
+    xs[k] = xs[len(xs) - 1 - k]
+    xs[len(xs) - 1 - k] = t
+    swaps += 1
+    k += 1
+end
+print(total, big, ordered[0], ordered[-1], swaps, xs[0], xs.index(42) if 42 in xs else -1)

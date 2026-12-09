@@ -1,0 +1,47 @@
+{
+  "cases": 9,
+  "categories": {
+    "training": {
+      "check": 9,
+      "interp": 9,
+      "total": 9,
+      "vm": 9
+    }
+  },
+  "failures": [],
+  "potato": "/root/PotatoLang/potato_lang/target/debug/potato",
+  "schema": "ptl.corpus-report/1",
+  "seconds": 1.2,
+  "tiers": {
+    "check": {
+      "available": true,
+      "fail": 0,
+      "pass": 9,
+      "pend": 0,
+      "rate": 100.0,
+      "skip": 0,
+      "total": 9,
+      "via": null
+    },
+    "interp": {
+      "available": true,
+      "fail": 0,
+      "pass": 9,
+      "pend": 0,
+      "rate": 100.0,
+      "skip": 0,
+      "total": 9,
+      "via": "cmd"
+    },
+    "vm": {
+      "available": true,
+      "fail": 0,
+      "pass": 9,
+      "pend": 0,
+      "rate": 100.0,
+      "skip": 0,
+      "total": 9,
+      "via": "cmd"
+    }
+  }
+}

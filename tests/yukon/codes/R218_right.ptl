@@ -1,0 +1,2 @@
+write_file("note.txt", "spud\n")
+print(read_file("note.txt"), end="")

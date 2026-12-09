@@ -1,0 +1,2 @@
+# Hardening error case: a list searched for inside text. One problem, and it must print the same message and hint.
+say [1] in "abc"

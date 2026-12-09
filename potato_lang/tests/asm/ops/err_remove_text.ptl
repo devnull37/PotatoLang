@@ -1,0 +1,2 @@
+let s = "abc"
+remove(s, "a")

@@ -1,0 +1,10 @@
+var d = {}
+for k in ["pear", "apple", "fig", "apple", "kiwi"]
+    d[k] = len(k)
+end
+print(d)
+d["pear"] = 0
+print(list(d))
+del d["apple"]
+d["apple"] = 1
+print(d)

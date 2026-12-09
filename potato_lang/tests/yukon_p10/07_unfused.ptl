@@ -1,0 +1,13 @@
+fn forward(a: tensor[f32, (N)], b: tensor[f32, (N)], c: tensor[f32, (N)]) -> tensor[f32, (N)]
+    let product = b * c
+    let preactivation = a + product
+    return relu(preactivation)
+end
+let a = ones(16777216, dtype=f32)
+let b = ones(16777216, dtype=f32)
+let c = ones(16777216, dtype=f32)
+var total = 0.0
+for i in range(40)
+    total += float(forward(a, b, c)[0])
+end
+print(total)

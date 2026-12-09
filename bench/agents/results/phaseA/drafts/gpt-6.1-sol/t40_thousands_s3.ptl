@@ -1,0 +1,33 @@
+fn format_money(text)
+    let negative = text.startswith("-")
+    let unsigned = text[1:] if negative else text
+    let parts = unsigned.split(".")
+    let fraction = parts[1] if len(parts) > 1 else ""
+    let padded = fraction + "00"
+
+    var cents = int(parts[0]) * 100 + int(padded[:2])
+    if len(fraction) > 2 and fraction[2] >= "5"
+        cents = cents + 1
+    end
+
+    let integer = str(cents // 100)
+    let decimals = str(cents % 100).zfill(2)
+    var position = len(integer)
+    var grouped = ""
+
+    while position > 3
+        grouped = "," + integer[position - 3:position] + grouped
+        position = position - 3
+    end
+    grouped = integer[:position] + grouped
+
+    let sign = "-" if negative and cents != 0 else ""
+    return sign + grouped + "." + decimals
+end
+
+let n = int(input())
+var i = 0
+while i < n
+    print(format_money(input().strip()))
+    i = i + 1
+end

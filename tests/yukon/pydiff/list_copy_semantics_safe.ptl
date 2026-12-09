@@ -1,0 +1,6 @@
+let base = [1, 2, 3]
+var other = list(base)
+other.append(4)
+var third = base.copy()
+third[0] = 100
+print(base, other, third)

@@ -1,0 +1,5 @@
+let n = int(input())
+for i in range(n):
+    let s = input()
+    print(f"{len(s)} {s[::-1]}")
+end

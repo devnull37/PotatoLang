@@ -1,0 +1,20 @@
+fn is_alnum(c)
+    return ('a' <= c <= 'z') or ('A' <= c <= 'Z') or ('0' <= c <= '9')
+end
+
+fn main()
+    let n = int(input())
+    var i = 0
+    while i < n
+        let line = input()
+        let s = "".join(c.lower() for c in line if is_alnum(c))
+        if s == s[::-1]
+            print("YES")
+        else
+            print("NO")
+        end
+        i = i + 1
+    end
+end
+
+main()

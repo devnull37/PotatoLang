@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.explain-2.schema.json",
+  "title": "ptl.explain/2: diagnostic explanation",
+  "type": "object",
+  "required": ["schema", "code", "title", "summary", "why", "wrong", "right", "fix_kinds", "related"],
+  "additionalProperties": true,
+  "properties": {
+    "schema": {"const": "ptl.explain/2"},
+    "code": {"type": "string", "pattern": "^[ERTXWAIP][0-9]{3}$"},
+    "title": {"type": "string", "minLength": 1},
+    "summary": {"type": "string", "minLength": 1},
+    "why": {"type": "string", "minLength": 1},
+    "wrong": {"type": "string", "minLength": 1},
+    "right": {"type": "string", "minLength": 1},
+    "fix_kinds": {"type": "array", "items": {"enum": ["machine", "maybe", "placeholder"]}},
+    "related": {"type": "array", "items": {"type": "string", "pattern": "^[ERTXWAIP][0-9]{3}$"}}
+  }
+}

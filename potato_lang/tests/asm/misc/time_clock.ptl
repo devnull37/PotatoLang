@@ -1,0 +1,7 @@
+# time() is milliseconds since 1970: a big int that keeps going up
+say type_of(time())
+say time() > 1000000000000
+say time() > 1000000000000 and type_of(time()) == "int"
+let t1 = time()
+let t2 = time()
+say t2 >= t1

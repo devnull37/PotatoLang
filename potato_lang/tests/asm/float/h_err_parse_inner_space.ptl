@@ -1,0 +1,2 @@
+# White space inside a number is not allowed, only around it.
+say number("1 000")

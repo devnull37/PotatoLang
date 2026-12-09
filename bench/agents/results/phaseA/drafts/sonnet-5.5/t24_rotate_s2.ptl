@@ -1,0 +1,11 @@
+let first = input().split()
+let n = int(first[0])
+let k = int(first[1])
+if n == 0:
+    print("")
+else:
+    let a = input().split()
+    let s = k % n
+    let r = a[n - s:] + a[:n - s]
+    print(" ".join(r))
+end

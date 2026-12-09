@@ -1,0 +1,3 @@
+{"schema":"ptl.test/2","type":"start","files":1,"tests":1}
+{"type":"fail","test":"dict","file":"case12.ptl","ms":0,"failure":{"code":"R209","sev":"error","at":"case12.ptl:2:5-32","sym":"test \"dict\"","msg":"assertion failed","src":"    assert {\"a\": 1} == {\"a\": 2}","left":"{'a': 1}","right":"{'a': 2}","fixes":[],"output":""}}
+{"type":"summary","ok":false,"passed":0,"failed":1,"skipped":0,"ms":0,"rerun":"potato test 'case12.ptl' --only 'case12.ptl' 'dict' --seed 0 --json"}

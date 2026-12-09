@@ -1,0 +1,40 @@
+fn lower_bound(arr, x)
+    var lo = 0
+    var hi = len(arr)
+    while lo < hi
+        let mid = (lo + hi) // 2
+        if arr[mid] < x
+            lo = mid + 1
+        else
+            hi = mid
+        end
+    end
+    return lo
+end
+
+let n = int(input())
+var a = []
+while len(a) < n
+    for t in input().split()
+        a.append(int(t))
+    end
+end
+
+var qline = input()
+while qline.strip() == ""
+    qline = input()
+end
+let q = int(qline)
+
+var qs = []
+while len(qs) < q
+    for t in input().split()
+        qs.append(int(t))
+    end
+end
+
+for x in qs
+    let lo = lower_bound(a, x)
+    let hi = lower_bound(a, x + 1)
+    print(f"{lo} {hi} {hi - lo}")
+end

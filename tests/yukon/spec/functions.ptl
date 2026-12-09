@@ -1,0 +1,4 @@
+fn area(w: float, h: float = 1.0) -> float
+    return w * h
+end
+print(area(2.0), area(2.0, 3.0), area(h=4.0, w=0.5))

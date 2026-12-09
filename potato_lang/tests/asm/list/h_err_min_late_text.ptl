@@ -1,0 +1,2 @@
+# The best value so far is 1 when the text comes up, so the message names the number 1.
+say min([9, 4, 7, 2, 8, 6, 3, 5, 1, 9, 4, 7, 2, 8, 6, 3, 5, 1, 9, 4, 7, 2, 8, 6, 3, "x"])

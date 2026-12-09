@@ -1,0 +1,34 @@
+fn search(full, columns, left, right, path)
+    if columns == full
+        return (1, path)
+    end
+
+    var available = full & ~(columns | left | right)
+    var count = 0
+    var first = []
+
+    while available != 0
+        let bit = available & -available
+        available = available - bit
+        let result = search(full, columns | bit, ((left | bit) << 1) & full, (right | bit) >> 1, path + [bit.bit_length()])
+        count = count + result[0]
+        if result[0] > 0 and len(first) == 0
+            first = result[1]
+        end
+    end
+
+    return (count, first)
+end
+
+let t = int(input())
+var case_index = 0
+while case_index < t
+    let n = int(input())
+    let result = search((1 << n) - 1, 0, 0, 0, [])
+    if result[0] == 0
+        print(0)
+    else
+        print(str(result[0]) + " " + " ".join(map(str, result[1])))
+    end
+    case_index = case_index + 1
+end

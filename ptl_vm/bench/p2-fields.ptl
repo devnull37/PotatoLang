@@ -1,0 +1,12 @@
+type Point(x, y, z)
+fn field(p)
+    return p.z
+end
+let p = Point(1, 2, 3)
+var i = 0
+var total = 0
+while i < 200000
+    total += field(p)
+    i += 1
+end
+print(total)

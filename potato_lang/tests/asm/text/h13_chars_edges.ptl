@@ -1,0 +1,10 @@
+# chars: one character per item, combining marks and joined emoji included
+say chars("")
+say chars("é")
+say chars("🥔‍🥔")
+say chars("a b")
+say len(chars("日本語"))
+say join(chars("日本🥔語"), "")
+for c in chars("é́🥔")
+    say "{c}|"
+end

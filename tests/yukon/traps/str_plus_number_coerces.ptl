@@ -1,0 +1,2 @@
+let n = 5
+print("n=" + n, n + "!", "x" + 2.5 + True)

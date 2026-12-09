@@ -1,0 +1,3 @@
+test "message"
+    assert False, "custom message"
+end

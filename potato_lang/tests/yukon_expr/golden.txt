@@ -1,0 +1,1168 @@
+# Golden expression snippets for the Yukon parser (work package F3).
+# `>>> ` starts a snippet (`... ` continues it); `= ` is the AST dump; `! ` is a diagnostic.
+# Rewrite the expected lines with: BLESS=1 cargo test --release --test yukon_expr golden
+
+## literals: numbers
+>>> 0
+= 0
+>>> 7
+= 7
+>>> 42
+= 42
+>>> 1_000_000
+= 1000000
+>>> 0xff
+= 255
+>>> 0XFF
+= 255
+>>> 0x_ff
+= 255
+>>> 0b1010
+= 10
+>>> 0o17
+= 15
+>>> 0O17
+= 15
+>>> 1e5
+= 100000.0
+>>> 1E-5
+= 1e-05
+>>> 2.5
+= 2.5
+>>> .5
+= 0.5
+>>> 5.
+= 5.0
+>>> 1_000.000_1
+= 1000.0001
+>>> 1e+20
+= 1e+20
+>>> 1e400
+= inf
+>>> 9223372036854775807
+= 9223372036854775807
+>>> -9223372036854775808
+= -9223372036854775808
+>>> -9223372036854775807
+= (neg 9223372036854775807)
+>>> 9223372036854775808
+! e.ptl:1:1-20 E115 `9223372036854775808` is too big for an int (64-bit); hint: ptl ints are 64-bit; there are no big ints
+>>> 99999999999999999999
+! e.ptl:1:1-21 E115 `99999999999999999999` is too big for an int (64-bit); hint: ptl ints are 64-bit; there are no big ints
+>>> 0xffffffffffffffffff
+! e.ptl:1:1-21 E115 `0xffffffffffffffffff` is too big for an int (64-bit); hint: ptl ints are 64-bit; there are no big ints
+>>> -9223372036854775808 ** 1
+! e.ptl:1:2-21 E115 `9223372036854775808` is too big for an int (64-bit); hint: ptl ints are 64-bit; there are no big ints
+>>> 007
+! e.ptl:1:1-4 E115 leading zeros in `007`; fix(maybe) 1:1-4 => 7
+>>> 00
+= 0
+>>> 0.0
+= 0.0
+>>> 1__000
+! e.ptl:1:1-7 E115 bad `_` in number literal `1__000`; fix(machine) 1:1-7 => 1000
+>>> 1_
+! e.ptl:1:1-3 E115 bad `_` in number literal `1_`; fix(machine) 1:1-3 => 1
+>>> 0x
+! e.ptl:1:1-3 E115 `0x` has no digits
+>>> 0b2
+! e.ptl:1:1-4 E115 bad number literal `0b2`
+>>> 1abc
+! e.ptl:1:1-5 E115 bad number literal `1abc`
+>>> 3j
+! e.ptl:1:1-3 E115 bad number literal `3j`; hint: complex numbers are not supported
+>>> 1.5e
+! e.ptl:1:1-5 E115 bad number literal `1.5e`
+>>> 10.5.real
+= (. 10.5 real)
+>>> 1 .real
+= (. 1 real)
+>>> 0_0
+= 0
+>>> 1e1_0
+= 10000000000.0
+
+## literals: names and constants
+>>> x
+= x
+>>> _private
+= _private
+>>> naïve
+= naïve
+>>> café_count
+= café_count
+>>> True
+= True
+>>> False
+= False
+>>> None
+= None
+>>> ...
+= ...
+>>> spud
+= spud
+>>> end_time
+= end_time
+>>> type_of
+= type_of
+
+## literals: text
+>>> "hello"
+= "hello"
+>>> 'hello'
+= "hello"
+>>> "it's"
+= "it's"
+>>> 'say "hi"'
+= "say \"hi\""
+>>> ""
+= ""
+>>> ''
+= ""
+>>> "a\nb"
+= "a\nb"
+>>> "tab\there"
+= "tab\there"
+>>> "\\"
+= "\\"
+>>> "\""
+= "\""
+>>> '\''
+= "'"
+>>> "\x41é\U0001F954"
+= "Aé🥔"
+>>> "\0"
+= "\x00"
+>>> "\101"
+= "A"
+>>> "\a\b\f\v\r"
+= "\x07\x08\x0c\x0b\r"
+>>> "\u00e9"
+= "é"
+>>> "\x41"
+= "A"
+>>> "\q"
+! e.ptl:1:2-4 E102 unknown escape `\q`; fix(machine) 1:2-3 => \\
+>>> "\d+"
+! e.ptl:1:2-4 E102 unknown escape `\d`; fix(machine) 1:2-3 => \\
+>>> "\x4"
+! e.ptl:1:2-5 E102 bad `\x` escape; hint: `\x` takes exactly 2 hex digits of a valid character
+>>> "\xZZ"
+! e.ptl:1:2-4 E102 bad `\x` escape; hint: `\x` takes exactly 2 hex digits of a valid character
+>>> "\ud800"
+! e.ptl:1:2-8 E102 bad `\u` escape; hint: `\u` takes exactly 4 hex digits of a valid character
+>>> "\N{BULLET}"
+! e.ptl:1:2-4 E102 unknown escape `\N`; fix(machine) 1:2-3 => \\
+>>> r"\d+\n"
+= "\\d+\\n"
+>>> R"raw"
+= "raw"
+>>> u"unicode"
+= "unicode"
+>>> "a" "b"
+= "ab"
+>>> "a" 'b' "c"
+= "abc"
+>>> "a" f"{x}" "c"
+= (fstr "a" (fmt x) "c")
+>>> """triple"""
+= "triple"
+>>> "never ends
+! e.ptl:1:1-2 E102 text never ends; fix(machine) 1:12-12 => "\""
+>>> 'never ends
+! e.ptl:1:1-2 E102 text never ends; fix(machine) 1:12-12 => '
+>>> "🥔 spud"
+= "🥔 spud"
+>>> b"bytes"
+! e.ptl:1:1-9 E126 bytes literals are not supported; hint: use a str
+>>> "x" + 'y'
+= (+ "x" "y")
+
+## literals: f-strings
+>>> f"hi"
+= (fstr "hi")
+>>> f"{x}"
+= (fstr (fmt x))
+>>> f"a{x}b"
+= (fstr "a" (fmt x) "b")
+>>> f"{x!r}"
+= (fstr (fmt x !r))
+>>> f"{x!s}"
+= (fstr (fmt x !s))
+>>> f"{x!a}"
+= (fstr (fmt x !a))
+>>> f"{x!z}"
+! e.ptl:1:5-7 E102 bad conversion in an f-string; hint: use `!r`, `!s` or `!a`
+>>> f"{x:>8.2f}"
+= (fstr (fmt x (spec ">8.2f")))
+>>> f"{x:<10}"
+= (fstr (fmt x (spec "<10")))
+>>> f"{x:^5}"
+= (fstr (fmt x (spec "^5")))
+>>> f"{x:*^9}"
+= (fstr (fmt x (spec "*^9")))
+>>> f"{x:=+8}"
+= (fstr (fmt x (spec "=+8")))
+>>> f"{x:+d}"
+= (fstr (fmt x (spec "+d")))
+>>> f"{x: d}"
+= (fstr (fmt x (spec " d")))
+>>> f"{x:,}"
+= (fstr (fmt x (spec ",")))
+>>> f"{x:_}"
+= (fstr (fmt x (spec "_")))
+>>> f"{x:,.2f}"
+= (fstr (fmt x (spec ",.2f")))
+>>> f"{x:08.3f}"
+= (fstr (fmt x (spec "08.3f")))
+>>> f"{x:.3e}"
+= (fstr (fmt x (spec ".3e")))
+>>> f"{x:g}"
+= (fstr (fmt x (spec "g")))
+>>> f"{x:%}"
+= (fstr (fmt x (spec "%")))
+>>> f"{x:.1%}"
+= (fstr (fmt x (spec ".1%")))
+>>> f"{x:x}"
+= (fstr (fmt x (spec "x")))
+>>> f"{x:#x}"
+= (fstr (fmt x (spec "#x")))
+>>> f"{x:o}"
+= (fstr (fmt x (spec "o")))
+>>> f"{x:b}"
+= (fstr (fmt x (spec "b")))
+>>> f"{x:#010b}"
+= (fstr (fmt x (spec "#010b")))
+>>> f"{x:s}"
+= (fstr (fmt x (spec "s")))
+>>> f"{x:z.1f}"
+= (fstr (fmt x (spec "z.1f")))
+>>> f"{x:>{w}}"
+= (fstr (fmt x (spec ">" (fmt w))))
+>>> f"{x:{w}.{p}f}"
+= (fstr (fmt x (spec (fmt w) "." (fmt p) "f")))
+>>> f"{x=}"
+= (fstr (fmt x (debug "x=")))
+>>> f"{x = }"
+= (fstr (fmt x (debug "x = ")))
+>>> f"{x=!r}"
+= (fstr (fmt x (debug "x=") !r))
+>>> f"{x=:>5}"
+= (fstr (fmt x (debug "x=") (spec ">5")))
+>>> f"{x + 1}"
+= (fstr (fmt (+ x 1)))
+>>> f"{a, b}"
+= (fstr (fmt (tuple a b)))
+>>> f"{d['k']}"
+= (fstr (fmt (idx d "k")))
+>>> f"{d["k"]}"
+= (fstr (fmt (idx d "k")))
+>>> f"{xs[1:3]}"
+= (fstr (fmt (idx xs (slice 1 3 _))))
+>>> f"{n if n > 0 else -n}"
+= (fstr (fmt (if (cmp n > 0) n (neg n))))
+>>> f"{f(x, y=2)}"
+= (fstr (fmt (call f x (kw y 2))))
+>>> f"{x!r:>10}"
+= (fstr (fmt x !r (spec ">10")))
+>>> f"{{literal}}"
+= (fstr "{literal}")
+>>> f"{{{x}}}"
+= (fstr "{" (fmt x) "}")
+>>> f"{x}}"
+! e.ptl:1:6-7 E102 single `}` in an f-string; fix(machine) 1:6-7 => }}
+>>> f"{}"
+! e.ptl:1:3-5 E102 empty f-string field; hint: put an expression inside `{ }`, or write `{{` for a brace
+>>> f"{x"
+! e.ptl:1:3-5 E102 f-string field never closes; fix(machine) 1:5-5 => }
+>>> f"{x:abc}"
+! e.ptl:1:6-9 E102 bad format spec `abc`: unexpected `a`; hint: [[fill]align][sign][#][0][width][,|_][.precision][type], like `>8.2f`
+>>> f"{x:.}"
+! e.ptl:1:6-7 E102 bad format spec `.`: `.` needs a precision; hint: [[fill]align][sign][#][0][width][,|_][.precision][type], like `>8.2f`
+>>> f"{x:,s}"
+! e.ptl:1:6-8 E102 bad format spec `,s`: grouping does not work with `s`; hint: [[fill]align][sign][#][0][width][,|_][.precision][type], like `>8.2f`
+>>> f"{x:.2d}"
+! e.ptl:1:6-9 E102 bad format spec `.2d`: precision does not work with `d`; hint: [[fill]align][sign][#][0][width][,|_][.precision][type], like `>8.2f`
+>>> F"upper {x}"
+= (fstr "upper " (fmt x))
+>>> rf"\d{x}"
+= (fstr "\\d" (fmt x))
+>>> fr"{x}\n"
+= (fstr (fmt x) "\\n")
+>>> f'single {x}'
+= (fstr "single " (fmt x))
+>>> f"""triple {x}"""
+= (fstr "triple " (fmt x))
+>>> f"{x:{'>'}10}"
+= (fstr (fmt x (spec (fmt ">") "10")))
+>>> f"{'nested'}"
+= (fstr (fmt "nested"))
+>>> f"{(lambda q: q)(1)}"
+= (fstr (fmt (call (lambda (q) q) 1)))
+>>> f"{", ".join(xs)}"
+= (fstr (fmt (call (. ", " join) xs)))
+>>> f"{"
+! e.ptl:1:3-4 E102 f-string field never closes; hint: close the field with `}`, or write `{{` for a brace
+>>> f"{x:>{w}"
+! e.ptl:1:3-10 E102 f-string field never closes; fix(machine) 1:10-10 => }
+>>> f"{a}{b!r}{c:5}"
+= (fstr (fmt a) (fmt b !r) (fmt c (spec "5")))
+
+## arithmetic and precedence
+>>> 1 + 2 * 3
+= (+ 1 (* 2 3))
+>>> (1 + 2) * 3
+= (* (+ 1 2) 3)
+>>> 1 - 2 - 3
+= (- (- 1 2) 3)
+>>> 1 - (2 - 3)
+= (- 1 (- 2 3))
+>>> 2 * 3 / 4
+= (/ (* 2 3) 4)
+>>> 7 / 2
+= (/ 7 2)
+>>> 7 // 2
+= (// 7 2)
+>>> -7 // 2
+= (// (neg 7) 2)
+>>> -7 % 3
+= (% (neg 7) 3)
+>>> 7 % -3
+= (% 7 (neg 3))
+>>> a / b * c
+= (* (/ a b) c)
+>>> a // b % c
+= (% (// a b) c)
+>>> a % b * c
+= (* (% a b) c)
+>>> 2 ** 10
+= (** 2 10)
+>>> 2 ** 3 ** 2
+= (** 2 (** 3 2))
+>>> (2 ** 3) ** 2
+= (** (** 2 3) 2)
+>>> -2 ** 2
+= (neg (** 2 2))
+>>> (-2) ** 2
+= (** (neg 2) 2)
+>>> 2 ** -1
+= (** 2 (neg 1))
+>>> 2 ** -x ** 2
+= (** 2 (neg (** x 2)))
+>>> -x ** -y
+= (neg (** x (neg y)))
+>>> ~x ** 2
+= (~ (** x 2))
+>>> +x
+= (pos x)
+>>> -x
+= (neg x)
+>>> --x
+= (neg (neg x))
+>>> -+-x
+= (neg (pos (neg x)))
+>>> ~~x
+= (~ (~ x))
+>>> -(-x)
+= (neg (neg x))
+>>> a @ b
+= (@ a b)
+>>> a @ b @ c
+= (@ (@ a b) c)
+>>> a + b @ c
+= (+ a (@ b c))
+>>> a @ b + c
+= (+ (@ a b) c)
+>>> a * b @ c
+= (@ (* a b) c)
+>>> a ** b @ c
+= (@ (** a b) c)
+>>> x @ p.w1 + p.b1
+= (+ (@ x (. p w1)) (. p b1))
+>>> a + b * c ** d
+= (+ a (* b (** c d)))
+>>> a * -b
+= (* a (neg b))
+>>> a ** -b * c
+= (* (** a (neg b)) c)
+>>> 1 + -2
+= (+ 1 (neg 2))
+>>> 1 - - 2
+= (- 1 (neg 2))
+>>> a+b*c-d/e
+= (- (+ a (* b c)) (/ d e))
+>>> a-b+c
+= (+ (- a b) c)
+>>> a / -b ** c
+= (/ a (neg (** b c)))
+>>> 2 ** f(x)
+= (** 2 (call f x))
+>>> f(x) ** 2
+= (** (call f x) 2)
+>>> xs[0] ** 2
+= (** (idx xs 0) 2)
+>>> -xs[0]
+= (neg (idx xs 0))
+>>> -f(x).y
+= (neg (. (call f x) y))
+>>> a.b ** c.d
+= (** (. a b) (. c d))
+>>> 3 * "ab"
+= (* 3 "ab")
+>>> "n=" + 5
+= (+ "n=" 5)
+>>> 1 + 2.5
+= (+ 1 2.5)
+>>> (1)
+= 1
+>>> ((1))
+= 1
+>>> (((a + b)))
+= (+ a b)
+>>> x * (y + z) * w
+= (* (* x (+ y z)) w)
+>>> 0.1 + 0.2
+= (+ 0.1 0.2)
+>>> a // -b
+= (// a (neg b))
+>>> -a // b
+= (// (neg a) b)
+>>> a % b % c
+= (% (% a b) c)
+
+## bitwise and shifts
+>>> 6 ^ 3
+= (^ 6 3)
+>>> a & b
+= (& a b)
+>>> a | b
+= (| a b)
+>>> a ^ b
+= (^ a b)
+>>> a | b ^ c & d
+= (| a (^ b (& c d)))
+>>> a & b | c
+= (| (& a b) c)
+>>> a ^ b | c
+= (| (^ a b) c)
+>>> a << 2
+= (<< a 2)
+>>> a >> 1
+= (>> a 1)
+>>> 1 << 3 + 1
+= (<< 1 (+ 3 1))
+>>> (1 << 3) + 1
+= (+ (<< 1 3) 1)
+>>> a << b << c
+= (<< (<< a b) c)
+>>> a & b << c
+= (& a (<< b c))
+>>> a | b == c
+= (cmp (| a b) == c)
+>>> a == b | c
+= (cmp a == (| b c))
+>>> ~a & b
+= (& (~ a) b)
+>>> x & 1 == 0
+= (cmp (& x 1) == 0)
+>>> (x & 1) == 0
+= (cmp (& x 1) == 0)
+>>> a ^ -b
+= (^ a (neg b))
+>>> a | b | c
+= (| (| a b) c)
+>>> 2.5 ^ 2
+= (^ 2.5 2)
+>>> a & ~b
+= (& a (~ b))
+>>> a << -1
+= (<< a (neg 1))
+>>> -a >> b
+= (>> (neg a) b)
+>>> x >> 1 & 1
+= (& (>> x 1) 1)
+
+## comparisons
+>>> a == b
+= (cmp a == b)
+>>> a != b
+= (cmp a != b)
+>>> a < b
+= (cmp a < b)
+>>> a <= b
+= (cmp a <= b)
+>>> a > b
+= (cmp a > b)
+>>> a >= b
+= (cmp a >= b)
+>>> a < b < c
+= (cmp a < b < c)
+>>> 1 < 2 < 3
+= (cmp 1 < 2 < 3)
+>>> a < b <= c != d
+= (cmp a < b <= c != d)
+>>> a == b == c
+= (cmp a == b == c)
+>>> a in xs
+= (cmp a in xs)
+>>> a not in xs
+= (cmp a not in xs)
+>>> x is None
+= (cmp x is None)
+>>> x is not None
+= (cmp x is not None)
+>>> x is y
+= (cmp x is y)
+>>> not a == b
+= (not (cmp a == b))
+>>> not a in xs
+= (not (cmp a in xs))
+>>> a + 1 < b * 2
+= (cmp (+ a 1) < (* b 2))
+>>> a < b and b < c
+= (and (cmp a < b) (cmp b < c))
+>>> a == None
+= (cmp a == None)
+>>> a != None
+= (cmp a != None)
+>>> a === b
+! e.ptl:1:3-6 E112 `===` is not ptl; `==` compares values; fix(machine) 1:3-6 => ==
+>>> a !== b
+! e.ptl:1:3-6 E112 `!==` is not ptl; `!=` compares values; fix(machine) 1:3-6 => !=
+>>> a in b in c
+= (cmp a in b in c)
+>>> a not in b not in c
+= (cmp a not in b not in c)
+>>> "soil" in s
+= (cmp "soil" in s)
+>>> k in d and d[k] > 0
+= (and (cmp k in d) (cmp (idx d k) > 0))
+>>> a < (b < c)
+= (cmp a < (cmp b < c))
+>>> (a < b) < c
+= (cmp (cmp a < b) < c)
+>>> x is not None and x > 0
+= (and (cmp x is not None) (cmp x > 0))
+
+## boolean logic
+>>> a and b
+= (and a b)
+>>> a or b
+= (or a b)
+>>> a and b and c
+= (and a b c)
+>>> a or b or c
+= (or a b c)
+>>> a and b or c
+= (or (and a b) c)
+>>> a or b and c
+= (or a (and b c))
+>>> not a
+= (not a)
+>>> not not a
+= (not (not a))
+>>> not a and b
+= (and (not a) b)
+>>> not (a and b)
+= (not (and a b))
+>>> a and not b
+= (and a (not b))
+>>> (a or b) and c
+= (and (or a b) c)
+>>> a or (b and c)
+= (or a (and b c))
+>>> a and (b or c) and d
+= (and a (or b c) d)
+>>> a && b
+= (and a b)
+! e.ptl:1:3-5 W522 `&&` is written `and` in ptl; fix(machine) 1:3-5 => and
+>>> a || b
+= (or a b)
+! e.ptl:1:3-5 W522 `||` is written `or` in ptl; fix(machine) 1:3-5 => or
+>>> !a
+= (not a)
+! e.ptl:1:1-2 W522 `!` is written `not` in ptl; fix(machine) 1:1-2 => "not "
+>>> !a && b
+= (and (not a) b)
+! e.ptl:1:1-2 W522 `!` is written `not` in ptl; fix(machine) 1:1-2 => "not "
+! e.ptl:1:4-6 W522 `&&` is written `and` in ptl; fix(machine) 1:4-6 => and
+>>> a && b || c
+= (or (and a b) c)
+! e.ptl:1:3-5 W522 `&&` is written `and` in ptl; fix(machine) 1:3-5 => and
+! e.ptl:1:8-10 W522 `||` is written `or` in ptl; fix(machine) 1:8-10 => or
+>>> !(a || b)
+= (not (or a b))
+! e.ptl:1:1-2 W522 `!` is written `not` in ptl; fix(machine) 1:1-2 => "not "
+! e.ptl:1:5-7 W522 `||` is written `or` in ptl; fix(machine) 1:5-7 => or
+>>> !=b
+! e.ptl:1:1-3 E101 expected an expression, found `!=`
+>>> len(xs) > 0 and xs[0] == 1
+= (and (cmp (call len xs) > 0) (cmp (idx xs 0) == 1))
+>>> x is None or x < 0
+= (or (cmp x is None) (cmp x < 0))
+>>> not x is None
+= (not (cmp x is None))
+>>> True and False
+= (and True False)
+>>> a or b or c and d
+= (or a b (and c d))
+>>> (a and b) and c
+= (and (and a b) c)
+>>> a and (b and c)
+= (and a (and b c))
+>>> not a or not b
+= (or (not a) (not b))
+>>> a and b if c else d
+= (if c (and a b) d)
+
+## conditional expressions and lambdas
+>>> a if c else b
+= (if c a b)
+>>> a if c else b if d else e
+= (if c a (if d b e))
+>>> (a if c else b) if d else e
+= (if d (if c a b) e)
+>>> a if (c if d else e) else b
+= (if (if d c e) a b)
+>>> x + 1 if x > 0 else x - 1
+= (if (cmp x > 0) (+ x 1) (- x 1))
+>>> n // 2 if n % 2 == 0 else 3 * n + 1
+= (if (cmp (% n 2) == 0) (// n 2) (+ (* 3 n) 1))
+>>> a if c
+! e.ptl:1:7-7 E101 expected `else` (a conditional expression needs both sides), found the end of the line
+>>> a if c else
+! e.ptl:1:12-12 E101 expected an expression, found the end of the line
+>>> lambda: 0
+= (lambda () 0)
+>>> lambda x: x + 1
+= (lambda (x) (+ x 1))
+>>> lambda x, y: x * y
+= (lambda (x y) (* x y))
+>>> lambda x, y=2: x * y
+= (lambda (x (= y 2)) (* x y))
+>>> lambda x=1, y=2: x + y
+= (lambda ((= x 1) (= y 2)) (+ x y))
+>>> lambda s: (-s.count, s.word)
+= (lambda (s) (tuple (neg (. s count)) (. s word)))
+>>> lambda x: lambda y: x + y
+= (lambda (x) (lambda (y) (+ x y)))
+>>> lambda x: x if x > 0 else -x
+= (lambda (x) (if (cmp x > 0) x (neg x)))
+>>> lambda x, x: x
+! e.ptl:1:11-12 E129 parameter `x` appears twice
+>>> lambda *args: 0
+! e.ptl:1:8-9 E126 `*args` and `**kwargs` in a lambda are not supported
+>>> lambda **kw: 0
+! e.ptl:1:8-10 E126 `*args` and `**kwargs` in a lambda are not supported
+>>> lambda x: (yield x)
+! e.ptl:1:18-19 E101 expected `)` or `,`, found the name `x`
+>>> lambda (x): x
+! e.ptl:1:8-9 E101 expected a parameter name or `:`, found `(`
+>>> lambda x
+! e.ptl:1:9-9 E101 expected `:` after the lambda parameters, found the end of the line
+>>> sorted(xs, key=lambda t: len(t))
+= (call sorted xs (kw key (lambda (t) (call len t))))
+>>> sorted(xs, key=lambda p: (p[1], -p[0]), reverse=True)
+= (call sorted xs (kw key (lambda (p) (tuple (idx p 1) (neg (idx p 0))))) (kw reverse True))
+>>> map(lambda x: x * 2, xs)
+= (call map (lambda (x) (* x 2)) xs)
+>>> (lambda x: x)(3)
+= (call (lambda (x) x) 3)
+>>> f(lambda: 1, 2)
+= (call f (lambda () 1) 2)
+>>> -lambda: 1
+! e.ptl:1:2-8 E101 expected an expression, found `lambda`
+>>> a if lambda: 1 else b
+! e.ptl:1:6-12 E101 expected an expression, found `lambda`
+>>> lambda: a if b else c
+= (lambda () (if b a c))
+>>> x := 5
+! e.ptl:1:3-5 E126 `:=` is not supported; hint: make the name with `let` on its own line first
+>>> (y := f(x))
+! e.ptl:1:4-6 E126 `:=` is not supported; hint: make the name with `let` on its own line first
+>>> a or lambda: 1
+! e.ptl:1:6-12 E101 expected an expression, found `lambda`
+
+## calls and keyword arguments
+>>> f()
+= (call f)
+>>> f(x)
+= (call f x)
+>>> f(x, y)
+= (call f x y)
+>>> f(x, y,)
+= (call f x y)
+>>> f(x)(y)
+= (call (call f x) y)
+>>> f(x)(y)(z)
+= (call (call (call f x) y) z)
+>>> print(x, end="")
+= (call print x (kw end ""))
+>>> print(a, b, sep=", ", end="\n")
+= (call print a b (kw sep ", ") (kw end "\n"))
+>>> f(lr=0.1)
+= (call f (kw lr 0.1))
+>>> f(x, lr=0.1)
+= (call f x (kw lr 0.1))
+>>> f(x, lr=0.1, steps=100)
+= (call f x (kw lr 0.1) (kw steps 100))
+>>> f(lr=0.1, x)
+! e.ptl:1:11-12 E128 positional argument after a keyword argument; hint: put positional arguments first
+>>> f(a=1, a=2)
+! e.ptl:1:8-11 E129 keyword argument `a` appears twice
+>>> f(*xs)
+= (call f (* xs))
+>>> f(x, *xs)
+= (call f x (* xs))
+>>> f(*xs, *ys)
+= (call f (* xs) (* ys))
+>>> f(**kw)
+= (call f (** kw))
+>>> f(x, **kw)
+= (call f x (** kw))
+>>> f(a=1, *xs)
+= (call f (* xs) (kw a 1))
+>>> f(**kw, *xs)
+! e.ptl:1:9-12 E128 positional argument after a keyword argument; hint: put positional arguments first
+>>> f(**kw, x)
+! e.ptl:1:9-10 E128 positional argument after a keyword argument; hint: put positional arguments first
+>>> sum(x * x for x in xs)
+= (call sum (genexp (* x x) (for x xs)))
+>>> sum((x * x for x in xs))
+= (call sum (genexp (* x x) (for x xs)))
+>>> max(x for x in xs if x > 0)
+= (call max (genexp x (for x xs (if (cmp x > 0)))))
+>>> f(x for x in xs, 1)
+! e.ptl:1:3-16 E101 a generator expression must be the only argument; hint: put it in ( )
+>>> f(1, x for x in xs)
+! e.ptl:1:6-19 E101 a generator expression must be the only argument; hint: put it in ( )
+>>> f(x for x in xs,)
+! e.ptl:1:3-16 E101 a generator expression must be the only argument; hint: put it in ( )
+>>> f(type=1)
+= (call f (kw type 1))
+>>> f(x=)
+! e.ptl:1:5-6 E101 expected an expression, found `)`
+>>> f(=1)
+! e.ptl:1:3-4 E101 expected an expression, found `=`
+>>> f(,)
+! e.ptl:1:3-4 E101 expected an expression, found `,`
+>>> f(x y)
+! e.ptl:1:5-6 E101 expected `)` or `,`, found the name `y`
+>>> int("12")
+= (call int "12")
+>>> grad(loss)(p, x, y)
+= (call (call grad loss) p x y)
+>>> value_and_grad(loss)(p, xb, yb)
+= (call (call value_and_grad loss) p xb yb)
+>>> f(
+! e.ptl:1:2-3 E101 `(` is never closed; fix(machine) 1:3-3 => )
+>>> f(x,
+! e.ptl:1:2-3 E101 `(` is never closed; fix(machine) 1:5-5 => )
+>>> f(1 +
+! e.ptl:1:2-3 E101 `(` is never closed; hint: add `)`
+>>> [
+! e.ptl:1:1-2 E101 `[` is never closed; fix(machine) 1:2-2 => ]
+>>> {"a": [1, (2,
+! e.ptl:1:11-12 E101 `(` is never closed; fix(machine) 1:14-14 => )]}
+
+## attributes and methods
+>>> x.y
+= (. x y)
+>>> x.y.z
+= (. (. x y) z)
+>>> s.upper()
+= (call (. s upper))
+>>> s.split(",")
+= (call (. s split) ",")
+>>> s.strip().lower()
+= (call (. (call (. s strip)) lower))
+>>> x.T
+= (. x T)
+>>> x.T @ w
+= (@ (. x T) w)
+>>> p.x * p.x + p.y * p.y
+= (+ (* (. p x) (. p x)) (* (. p y) (. p y)))
+>>> math.sqrt(2)
+= (call (. math sqrt) 2)
+>>> math.pi
+= (. math pi)
+>>> random.randint(1, 6)
+= (call (. random randint) 1 6)
+>>> x.var()
+= (call (. x var))
+>>> x.type
+= (. x type)
+>>> x.end
+= (. x end)
+>>> x.sum(axis=0)
+= (call (. x sum) (kw axis 0))
+>>> x.sum(axis=0, keepdims=True)
+= (call (. x sum) (kw axis 0) (kw keepdims True))
+>>> "a,b".split(",")
+= (call (. "a,b" split) ",")
+>>> [1, 2].copy()
+= (call (. (list 1 2) copy))
+>>> (1, 2).count(1)
+= (call (. (tuple 1 2) count) 1)
+>>> {"a": 1}.get("a")
+= (call (. (dict ("a" 1)) get) "a")
+>>> d.get(k, 0) + 1
+= (+ (call (. d get) k 0) 1)
+>>> x.
+! e.ptl:1:3-3 E101 expected a name after `.`, found the end of the line
+>>> x.1
+! e.ptl:1:2-4 E101 expected the end of the expression, found a number
+>>> x.(y)
+! e.ptl:1:3-4 E101 expected a name after `.`, found `(`
+>>> f().g().h()
+= (call (. (call (. (call f) g)) h))
+>>> np.zeros((3, 3))
+= (call (. np zeros) (tuple 3 3))
+>>> torch.relu(x)
+= (call (. torch relu) x)
+>>> x.shape[0]
+= (idx (. x shape) 0)
+>>> a.b.c(d).e[f]
+= (idx (. (call (. (. a b) c) d) e) f)
+
+## indexing and slicing
+>>> xs[0]
+= (idx xs 0)
+>>> xs[-1]
+= (idx xs (neg 1))
+>>> xs[i + 1]
+= (idx xs (+ i 1))
+>>> xs[0][1]
+= (idx (idx xs 0) 1)
+>>> d["key"]
+= (idx d "key")
+>>> d[1, 2]
+= (idx d (tuple 1 2))
+>>> d[(1, 2)]
+= (idx d (tuple 1 2))
+>>> xs[1:3]
+= (idx xs (slice 1 3 _))
+>>> xs[:3]
+= (idx xs (slice _ 3 _))
+>>> xs[1:]
+= (idx xs (slice 1 _ _))
+>>> xs[:]
+= (idx xs (slice _ _ _))
+>>> xs[::2]
+= (idx xs (slice _ _ 2))
+>>> xs[::-1]
+= (idx xs (slice _ _ (neg 1)))
+>>> xs[1:-1:2]
+= (idx xs (slice 1 (neg 1) 2))
+>>> xs[a:b:c]
+= (idx xs (slice a b c))
+>>> xs[:-1]
+= (idx xs (slice _ (neg 1) _))
+>>> s[a:b][::-1]
+= (idx (idx s (slice a b _)) (slice _ _ (neg 1)))
+>>> x[0:32, :]
+= (idx x (tuple (slice 0 32 _) (slice _ _ _)))
+>>> x[:, None]
+= (idx x (tuple (slice _ _ _) None))
+>>> x[None, :]
+= (idx x (tuple None (slice _ _ _)))
+>>> x[:, 0]
+= (idx x (tuple (slice _ _ _) 0))
+>>> x[..., 0]
+= (idx x (tuple ... 0))
+>>> x[i, j, k]
+= (idx x (tuple i j k))
+>>> x[1:2, 3:4]
+= (idx x (tuple (slice 1 2 _) (slice 3 4 _)))
+>>> x[:, ::2]
+= (idx x (tuple (slice _ _ _) (slice _ _ 2)))
+>>> grid[i][j] == "#"
+= (cmp (idx (idx grid i) j) == "#")
+>>> xs[len(xs) - 1]
+= (idx xs (- (call len xs) 1))
+>>> xs[f(x)]
+= (idx xs (call f x))
+>>> xs[i if i > 0 else 0]
+= (idx xs (if (cmp i > 0) i 0))
+>>> xs[lambda: 0]
+= (idx xs (lambda () 0))
+>>> xs[]
+! e.ptl:1:4-5 E101 expected an index, found `]`
+>>> xs[1:2:3:4]
+! e.ptl:1:9-10 E101 expected `]` or `,`, found `:`
+>>> xs[1,]
+= (idx xs (tuple 1))
+>>> xs[*idx]
+= (idx xs (tuple (* idx)))
+>>> xs[0
+! e.ptl:1:3-4 E101 `[` is never closed; fix(machine) 1:5-5 => ]
+
+## lists, tuples, dicts, sets
+>>> []
+= (list)
+>>> [1]
+= (list 1)
+>>> [1, 2, 3]
+= (list 1 2 3)
+>>> [1, 2, 3,]
+= (list 1 2 3)
+>>> [1, "a", [2]]
+= (list 1 "a" (list 2))
+>>> [[1, 2], [3, 4]]
+= (list (list 1 2) (list 3 4))
+>>> ()
+= (tuple)
+>>> (1,)
+= (tuple 1)
+>>> (1, 2)
+= (tuple 1 2)
+>>> (1, 2,)
+= (tuple 1 2)
+>>> (1, "a", None)
+= (tuple 1 "a" None)
+>>> ((1, 2), (3, 4))
+= (tuple (tuple 1 2) (tuple 3 4))
+>>> {}
+= (dict)
+>>> {"a": 1}
+= (dict ("a" 1))
+>>> {"a": 1, "b": 2}
+= (dict ("a" 1) ("b" 2))
+>>> {"a": 1, "b": 2,}
+= (dict ("a" 1) ("b" 2))
+>>> {1: "one", 2: "two"}
+= (dict (1 "one") (2 "two"))
+>>> {(1, 2): 3}
+= (dict ((tuple 1 2) 3))
+>>> {1, 2}
+= (set 1 2)
+>>> {1}
+= (set 1)
+>>> {1, 2, 3,}
+= (set 1 2 3)
+>>> {**d}
+= (dict (** d))
+>>> {**d, "x": 1}
+= (dict (** d) ("x" 1))
+>>> {"x": 1, **d}
+= (dict ("x" 1) (** d))
+>>> [*xs]
+= (list (* xs))
+>>> [*xs, *ys]
+= (list (* xs) (* ys))
+>>> (*xs,)
+= (tuple (* xs))
+>>> {*s, 1}
+= (set (* s) 1)
+>>> [1, 2
+! e.ptl:1:1-2 E101 `[` is never closed; fix(machine) 1:6-6 => ]
+>>> {"a": 1
+! e.ptl:1:1-2 E101 `{` is never closed; fix(machine) 1:8-8 => }
+>>> {"a" 1}
+! e.ptl:1:6-7 E101 expected `}` or `,`, found a number
+>>> {"a": }
+! e.ptl:1:7-8 E101 expected an expression, found `}`
+>>> [,]
+! e.ptl:1:2-3 E101 expected an expression, found `,`
+>>> (1 2)
+! e.ptl:1:4-5 E101 expected `)` or `,`, found a number
+>>> (*xs)
+! e.ptl:1:2-5 E101 `*x` needs a tuple: write `(*x,)`
+>>> {1: 2, 3}
+! e.ptl:1:9-10 E101 expected `:` in a dict item, found `}`
+>>> {1, 2: 3}
+! e.ptl:1:6-7 E101 expected `}` or `,`, found `:`
+
+## comprehensions
+>>> [x for x in xs]
+= (listcomp x (for x xs))
+>>> [x * x for x in xs if x > 1]
+= (listcomp (* x x) (for x xs (if (cmp x > 1))))
+>>> [x for x in xs if x > 1 if x < 9]
+= (listcomp x (for x xs (if (cmp x > 1)) (if (cmp x < 9))))
+>>> [(x, y) for x in xs for y in ys]
+= (listcomp (tuple x y) (for x xs) (for y ys))
+>>> [x for row in grid for x in row]
+= (listcomp x (for row grid) (for x row))
+>>> [Stat(w, c) for w, c in counts.items()]
+= (listcomp (call Stat w c) (for (tuple w c) (call (. counts items))))
+>>> [i for i, x in enumerate(xs) if x == t]
+= (listcomp i (for (tuple i x) (call enumerate xs) (if (cmp x == t))))
+>>> [a + b for (a, b) in pairs]
+= (listcomp (+ a b) (for (tuple a b) pairs))
+>>> [a for [a, b] in pairs]
+= (listcomp a (for (tuple a b) pairs))
+>>> {x for x in xs}
+= (setcomp x (for x xs))
+>>> {k: v for k, v in d.items()}
+= (dictcomp k v (for (tuple k v) (call (. d items))))
+>>> {k: v for k, v in d.items() if v is not None}
+= (dictcomp k v (for (tuple k v) (call (. d items)) (if (cmp v is not None))))
+>>> {w: len(w) for w in words}
+= (dictcomp w (call len w) (for w words))
+>>> (x for x in xs)
+= (genexp x (for x xs))
+>>> [x for x in range(10) if x % 2 == 0]
+= (listcomp x (for x (call range 10) (if (cmp (% x 2) == 0))))
+>>> [[0] * n for _ in range(m)]
+= (listcomp (* (list 0) n) (for _ (call range m)))
+>>> [x if x > 0 else 0 for x in xs]
+= (listcomp (if (cmp x > 0) x 0) (for x xs))
+>>> [x for x in (xs if c else ys)]
+= (listcomp x (for x (if c xs ys)))
+>>> [x for x in xs if (lambda: True)()]
+= (listcomp x (for x xs (if (call (lambda () True)))))
+>>> [f(x) for x in sorted(xs, key=lambda t: -t)]
+= (listcomp (call f x) (for x (call sorted xs (kw key (lambda (t) (neg t))))))
+>>> [x for x in xs if x if y]
+= (listcomp x (for x xs (if x) (if y)))
+>>> [x for in xs]
+! e.ptl:1:8-10 E114 `in` is a keyword, not a name
+>>> [x for x xs]
+! e.ptl:1:10-12 E101 expected `in`, found the name `xs`
+>>> [x for 1 in xs]
+! e.ptl:1:8-9 E101 expected a name to bind, found a number
+>>> [x for x.y in xs]
+! e.ptl:1:9-10 E101 expected `in`, found `.`
+>>> [x for x in]
+! e.ptl:1:12-13 E101 expected an expression, found `]`
+>>> [x for end in xs]
+= (listcomp x (for end xs))
+>>> [x for type in xs]
+! e.ptl:1:8-12 E114 `type` is a keyword, not a name
+>>> {x: for x in xs}
+! e.ptl:1:5-8 E101 expected an expression, found `for`
+>>> sum(1 for _ in xs)
+= (call sum (genexp 1 (for _ xs)))
+>>> [y for x in xs for y in x if y]
+= (listcomp y (for x xs) (for y x (if y)))
+
+## lines and brackets
+>>> f(1,
+... 2)
+= (call f 1 2)
+>>> [
+...     1,
+...     2,
+... ]
+= (list 1 2)
+>>> {"a": 1,
+...  "b": 2}
+= (dict ("a" 1) ("b" 2))
+>>> (a
+...  + b)
+= (+ a b)
+>>> sum(x
+...     for x in xs)
+= (call sum (genexp x (for x xs)))
+>>> """one
+... two"""
+= "one\ntwo"
+>>> f(1,  # first
+...   2)
+= (call f 1 2)
+>>> a + \
+... b
+! e.ptl:1:5-6 E100 no `\` line continuation; hint: wrap the expression in ( ) to span lines
+>>> (1 +
+... 
+... 2)
+= (+ 1 2)
+>>> x
+... y
+! e.ptl:2:1-2 E101 expected the end of the expression, found the name `y`
+>>> '''single triple'''
+= "single triple"
+>>> [1, 2
+... 3]
+! e.ptl:2:1-2 E101 expected `]` or `,`, found a number
+
+## foreign and bad tokens
+>>> a; b
+! e.ptl:1:2-3 E101 expected the end of the expression, found `;`
+>>> a ? b : c
+! e.ptl:1:3-4 E101 expected the end of the expression, found `?`
+>>> x“
+! e.ptl:1:2-3 E101 curly quote `“` is not a quote; hint: write "
+>>> “hello”
+! e.ptl:1:1-8 E101 curly quotes are not quotes; fix(machine) 1:1-2 => "\"", 1:7-8 => "\""
+>>> ‘a’
+! e.ptl:1:1-4 E101 curly quotes are not quotes; fix(machine) 1:1-2 => ', 1:3-4 => '
+>>> a $ b
+! e.ptl:1:3-4 E101 unexpected character `$`
+>>> `x`
+! e.ptl:1:1-2 E101 unexpected character ```
+! e.ptl:1:3-4 E101 unexpected character ```
+>>> a \ b
+! e.ptl:1:3-4 E101 unexpected `\`; hint: `\` only starts escapes inside text
+>>> type(x)
+! e.ptl:1:1-5 E101 expected an expression, found `type`; hint: `type` makes a record; to test a value's type write `isinstance(x, int)`
+>>> fn(x)
+! e.ptl:1:1-3 E101 expected an expression, found `fn`
+>>> let
+! e.ptl:1:1-4 E101 expected an expression, found `let`
+>>> def
+= def
+>>> x = 1
+! e.ptl:1:3-4 E101 expected the end of the expression, found `=`
+>>> a = = b
+! e.ptl:1:3-4 E101 expected the end of the expression, found `=`
+>>> end
+! e.ptl:1:1-4 E101 expected an expression, found `end`
+>>> print(x, end="")
+= (call print x (kw end ""))
+>>> if x
+! e.ptl:1:1-3 E101 expected an expression, found `if`
+>>> for
+! e.ptl:1:1-4 E101 expected an expression, found `for`
+>>> not
+! e.ptl:1:4-4 E101 expected an expression, found the end of the line
+>>> a +
+! e.ptl:1:4-4 E101 expected an expression, found the end of the line
+>>> * 2
+! e.ptl:1:1-4 E101 `*x` works only inside a call, list, tuple or set; hint: write `(*x,)` for a tuple
+>>> *xs, 1
+= (tuple (* xs) 1)
+>>> a, *b
+= (tuple a (* b))
+>>> x, y
+= (tuple x y)
+>>> 1,
+= (tuple 1)
+>>> )
+! e.ptl:1:1-2 E101 expected an expression, found `)`
+>>> ]
+! e.ptl:1:1-2 E101 expected an expression, found `]`
+>>> }
+! e.ptl:1:1-2 E101 expected an expression, found `}`
+>>> f(x))
+! e.ptl:1:5-6 E101 expected the end of the expression, found `)`
+>>> f(x]
+! e.ptl:1:4-5 E101 `]` closes `(`; fix(maybe) 1:4-5 => )
+>>> [1, 2)
+! e.ptl:1:6-7 E101 `)` closes `[`; fix(maybe) 1:6-7 => ]
+>>> (1, 2]
+! e.ptl:1:6-7 E101 `]` closes `(`; fix(maybe) 1:6-7 => )
+>>> {1, 2]
+! e.ptl:1:6-7 E101 `]` closes `{`; fix(maybe) 1:6-7 => }
+>>> x[0)
+! e.ptl:1:4-5 E101 `)` closes `[`; fix(maybe) 1:4-5 => ]
+>>> 1 2
+! e.ptl:1:3-4 E101 expected the end of the expression, found a number
+>>> a b
+! e.ptl:1:3-4 E101 expected the end of the expression, found the name `b`
+>>> "a" b
+! e.ptl:1:5-6 E101 expected the end of the expression, found the name `b`
+>>> None()
+= (call None)
+>>> True.x
+= (. True x)
+>>> x -> y
+! e.ptl:1:3-5 E101 expected the end of the expression, found `->`
+>>> @
+! e.ptl:1:1-2 E101 expected an expression, found `@`
+>>> a @@ b
+! e.ptl:1:4-5 E101 expected an expression, found `@`
+>>> a ** ** b
+! e.ptl:1:6-8 E101 expected an expression, found `**`
+

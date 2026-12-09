@@ -1,0 +1,5 @@
+test "loop"
+    for i in range(3)
+        assert i < 3
+    end
+end

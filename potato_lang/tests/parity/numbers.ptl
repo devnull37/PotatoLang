@@ -1,0 +1,18 @@
+# Number edge cases that every backend must agree on.
+say 7 / 2, -7 / 2, 7 % 3, -7 % 3, 7 % -3, 7.5 % 2
+say 2 ^ 62, 2 ^ -1, (-2) ^ 3, 2.0 ^ 0.5
+say 1 / 3.0, 2 / 3.0, 100.0, -0.5, 1.5 * 1.0
+say 10.0 ^ 20, 10.0 ^ -7, 0.0001, 0.00001, 123456789.125
+say 9223372036854775807, -9223372036854775807 - 1
+say round(0.5), round(1.5), round(-0.5), floor(-0.1), ceil(-0.9)
+say int(-3.9), int("12"), float("1e3"), number(" 42 "), number("-1.25")
+say 2 == 2.0, 1 < 1.5, "apple" < "banana", "Z" < "a", [1, [2]] == [1, [2]], nothing == nothing
+say abs(-9223372036854775807), sqrt(2), min(1, 1.5), max("pear", "apple")
+say text(1.0), text([1.0, "x", true, nothing]), type_of(nothing)
+var r = []
+repeat 5
+    r += random(1, 1000000)
+end
+say r, random(-5, 5), pick(["a", "b", "c"]), shuffle(range(1, 7))
+say potato(), potato_fact()
+say random() < 1.0

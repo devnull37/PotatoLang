@@ -1,0 +1,3 @@
+say "zero"
+exit(0)
+say "never"

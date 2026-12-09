@@ -1,0 +1,2 @@
+# U+180E (Mongolian vowel separator) is no longer white space.
+say number("5᠎")

@@ -1,0 +1,3 @@
+test "nofault"
+    assert fails(1 + 1)
+end

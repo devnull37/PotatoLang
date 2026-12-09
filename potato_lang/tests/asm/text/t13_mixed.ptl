@@ -1,0 +1,22 @@
+# text built-ins on values from variables, expressions and loops
+let s = "Hello Wörld"
+say upper(s), lower(s)
+say "{len(s)}"
+say chars(s)
+say reverse(split(s, " "))
+say join(reverse(split(s, " ")), " ")
+say "{replace(s, "o", "0")}!"
+var big = ""
+for i in 1..301
+    big = "{big}abcdé🥔"
+end
+say len(big)
+say len(upper(big))
+say len(reverse(big))
+say len(split(big, "🥔"))
+say slice(big, 0, 12)
+say index_of(big, "🥔d")
+say len(chars(big))
+for c in chars("aé🥔")
+    say "{upper(c)}{lower(c)}"
+end

@@ -1,24 +1,56 @@
-﻿print to terminal --> print "hello world"
-vars              --> new var [name] = [value]
-math operators: + --> new var [name] = [var1] + [var2]
-math operators: - --> new var [name] = [var1] - [var2]
-math operators: * --> new var [name] = [var1] * [var2]
-math operators: / --> new var [name] = [var1] / [var2]
-math operators: % --> new var [name] = [var1] % [var2]
-input             --> in con [var to store the input to] [type(int or str)] 
-                  --> (alternative: in console [var] [type])
-functions         --> func [name] [params(comma-separated)] 
-                      ...function body...
-                      endfunc
-function call     --> call [name]
-loops             --> loop do
-                      ...loop body...
-                      quit_loop
-while loops       --> while [condition]
-                      ...while body...
-                      }
-if statements     --> if [condition]
-                      ...if body...
-                      }
-sleep             --> sleep [milliseconds]
-break loop        --> quit_loop
+PotatoLang 2.0 "Yukon" cheat sheet     (one page: SPEC.md / potato spec, long form: LANGUAGE.md)
+-------------------------------------------------------------------------------
+say "hello world"                   print a line (commas: several values, spaces between)
+write "no newline "                 print without a newline
+let x = 5                           a name that never changes (changing it is E107)
+var n = 0                           a name that can change
+n = 5   /   n += 1                  change it  (also -= *= /=)
+xs += "spud"                        a var list gets one more item
+xs[0] = 9   /   remove(xs, "spud")  change an item / take the first match out
+# comment                           the only comment style
+
+math:   + - * / % ^      7 / 2 is 3, 7.0 / 2 is 3.5, "ha" * 3 is "hahaha"
+text:   "Hi {name}!"     interpolation; escapes \n \t \r \0 \" \\ \{ \}
+logic:  == != < > <= >=  in, not in, and, or, not   (no chains: a < b and b < c)
+truths: true false               nothing: nothing
+lists:  [1, 2, 3]   sack[0]   sack[-1]   [1] + [2]   copy(sack)
+
+if [condition]
+    ...
+elif [condition]
+    ...
+else
+    ...
+end                                 every block closes with end (4-space indent)
+
+while [condition] ... end           loop while true
+for i in 0..10 ... end              0 to 9 (the end is left out)
+for i in range(10, 0, -2) ... end   steps and counting down
+for spud in sack ... end            also works on text, letter by letter
+repeat 3 ... end
+break / continue                    leave the loop / next round
+
+fn plus(a, b)                       top level only; call before or after it
+    ret a + b                       ret alone gives nothing
+end
+plus(1, 2)      let x = plus(1, 2)
+
+test "plus works"                   run with: potato test f.ptl
+    assert plus(1, 2) == 3
+end
+
+let name = ask("Your name? ")       read a line of text
+let age = ask_num("Age? ")          keep asking until it's a number
+sleep(500)   clear()   exit()   exit(3)   draw potato
+
+functions: len upper lower trim split join replace starts_with ends_with
+  chars index_of slice contains number int float text round floor ceil
+  abs sqrt min max random time range sort reverse copy pop pick shuffle
+  sum type_of ask ask_num   and the spud shelf: potato potato_fact spud
+  mash peel
+
+tools:  potato run|test|check f.ptl [--json]       potato fmt f.ptl [--check]
+        potato migrate old.ptl -o new.ptl          1.0 "Russet" -> 2.0
+ovens:  potato bake f.ptl --to rust|js|python|asm    transpile (asm = x86-64)
+        potato bake f.ptl --to exe                   a native Linux program, no libc
+        potato race f.ptl                            every backend races, same output

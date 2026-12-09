@@ -1,0 +1,27 @@
+let first = input().split()
+let k = int(first[0])
+let a = int(first[1])
+let coins = list(map(int, input().split())) if k > 0 else []
+let M = 1000000007
+let INF = 10 ** 9
+
+var ways = [0] * (a + 1)
+ways[0] = 1
+var best = [INF] * (a + 1)
+best[0] = 0
+
+for c in coins:
+    for i in range(c, a + 1):
+        ways[i] = (ways[i] + ways[i - c]) % M
+        if best[i - c] + 1 < best[i]:
+            best[i] = best[i - c] + 1
+        end
+    end
+end
+
+print("ways", ways[a])
+if best[a] >= INF:
+    print("min -1")
+else:
+    print("min", best[a])
+end

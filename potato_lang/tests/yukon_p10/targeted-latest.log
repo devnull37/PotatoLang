@@ -1,0 +1,19 @@
+    Blocking waiting for file lock on build directory
+   Compiling ptl_rt v0.1.0 (/root/PotatoLang/ptl_rt)
+   Compiling ptl_vm v0.1.0 (/root/PotatoLang/ptl_vm)
+   Compiling potatolang v2.0.0 (/root/PotatoLang/potato_lang)
+    Finished `release` profile [optimized] target(s) in 3m 49s
+     Running tests/yukon_p10.rs (/root/.cache/ptl-targets/p10/release/deps/yukon_p10-7dc8ac1ba018479a)
+
+running 8 tests
+test dead_causes_and_inferred_unannotated_functions_get_no_dynamic_note ... ok
+test errors_and_repeated_sessions_do_not_leave_profiling_enabled ... ok
+test native_cow_is_attributed_and_only_retained_checks_are_counted ... ok
+test native_samples_include_direct_callee_source_stacks ... ok
+test speedscope_weights_and_frames_match_vm_samples ... ok
+test tensor_kernel_timing_and_layout_copies_are_source_attributed ... ok
+test vm_profile_contains_real_allocations_source_lines_and_valid_json ... ok
+test cli_json_and_speedscope_keep_program_stdout_out_of_the_report ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.69s
+

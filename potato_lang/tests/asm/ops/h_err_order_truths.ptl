@@ -1,0 +1,2 @@
+# Hardening error case: < on truths. One problem, and it must print the same message and hint.
+say true < false

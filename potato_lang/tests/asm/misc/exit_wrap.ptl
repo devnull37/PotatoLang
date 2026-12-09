@@ -1,0 +1,2 @@
+say "wrap"
+exit(300)

@@ -1,0 +1,2 @@
+# Thirty-five emoji. The message shows the first 30 characters, not 30 bytes.
+say sum(["😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"])

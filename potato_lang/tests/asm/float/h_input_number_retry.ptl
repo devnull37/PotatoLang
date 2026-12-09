@@ -1,0 +1,3 @@
+# ask ... as number keeps asking until the line is a number (the bad lines are skipped).
+let n = ask_num("n? ")
+say n, n * 2

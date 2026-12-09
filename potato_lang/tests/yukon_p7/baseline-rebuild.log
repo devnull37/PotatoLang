@@ -1,0 +1,14 @@
+   Compiling potatolang v2.0.0 (/root/.cache/ptl-targets/p7/scratch/baseline-src/potato_lang)
+error[E0585]: found a documentation comment that doesn't document anything
+  --> src/jit/lower.rs:41:5
+   |
+38 | pub struct HostBinding {
+   |            ----------- while parsing this struct
+...
+41 |     /// M6 resolves tensor imports before execution; hot hosts bypass builtin lookup.
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: doc comments must come before what they document, if a comment was intended use `//`
+
+For more information about this error, try `rustc --explain E0585`.
+error: could not compile `potatolang` (lib) due to 1 previous error

@@ -1,0 +1,6 @@
+fn sorted_desc(var xs: list[int]) -> list[int]
+    xs.sort(reverse=True)
+    return xs
+end
+let data = [3, 1, 2]
+print(sorted_desc(data), data)

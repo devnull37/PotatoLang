@@ -1,0 +1,7 @@
+{
+  "id": "ml07_adam_least_squares",
+  "category": "ml",
+  "compare": "float",
+  "tags": [],
+  "tol": 0.001
+}

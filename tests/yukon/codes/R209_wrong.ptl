@@ -1,0 +1,2 @@
+let x = 2
+assert x == 3, "x should be three"

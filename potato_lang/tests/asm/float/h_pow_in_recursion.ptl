@@ -1,0 +1,8 @@
+# Powers inside a recursive function: the registers and the x87 state must survive every call.
+fn tower(base, depth)
+    if depth == 0
+        ret 1.0
+    end
+    ret base ^ depth * tower(base, depth - 1)
+end
+say tower(2.0, 10), tower(0.5, 12), tower(-2.0, 5)

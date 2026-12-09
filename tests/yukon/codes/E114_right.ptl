@@ -1,0 +1,3 @@
+let four = 3
+print(four)
+print(1, end="!\n")

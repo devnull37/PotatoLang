@@ -1,0 +1,89 @@
+{
+  "schema": "ptl.profile/2",
+  "ms": 57,
+  "tier": "vm",
+  "hot": [
+    {
+      "sym": "fn mutate",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl:5:9-10",
+      "self_pct": 99.78331905331277,
+      "total_pct": 99.78331905331277,
+      "calls": 1
+    },
+    {
+      "sym": "<module>",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl:9:7-8",
+      "self_pct": 0.21668094668723026,
+      "total_pct": 100,
+      "calls": 1
+    }
+  ],
+  "hot_lines": [
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl:5:9-10",
+      "src": "        xs[0, 0] = float(i)",
+      "pct": 99.78331905331277
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl:9:7-8",
+      "src": "print(mutate())",
+      "pct": 0.10966663375499745
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl:1:1-2",
+      "src": "fn mutate()",
+      "pct": 0.10701431293223282
+    }
+  ],
+  "alloc": {
+    "bytes": 4329932,
+    "top": [
+      {
+        "sym": "fn mutate",
+        "bytes": 4323184
+      },
+      {
+        "sym": "<startup>",
+        "bytes": 4229
+      },
+      {
+        "sym": "<module>",
+        "bytes": 2519
+      }
+    ]
+  },
+  "kernels": [
+    {
+      "op": "tensor copy",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl:5:9-10",
+      "ms": 48.796021,
+      "gflops": 0
+    }
+  ],
+  "notes": [
+    {
+      "code": "P801",
+      "sev": "info",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl:5:9-10",
+      "sym": "fn mutate",
+      "msg": "storage is shared: 1200 copy-on-write copies (1258291200 bytes)",
+      "hint": "fix: release unused aliases before mutation, or build the final value once outside the loop",
+      "src": "        xs[0, 0] = float(i)",
+      "fixes": [
+        {
+          "id": "P801.repair",
+          "app": "maybe",
+          "title": "remove the unused alias before mutation",
+          "edits": [
+            {
+              "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/06_shared_tensor.ptl:4:9-26",
+              "new": ""
+            }
+          ]
+        }
+      ],
+      "snippet": "5 |         xs[0, 0] = float(i)\n  |         ^",
+      "docs": "potato explain P801"
+    }
+  ]
+}

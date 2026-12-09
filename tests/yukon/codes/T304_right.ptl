@@ -1,0 +1,7 @@
+fn pick(flag: bool) -> int | None
+    if flag
+        return 1
+    end
+    return None
+end
+print(pick(True), pick(False))

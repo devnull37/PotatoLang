@@ -1,0 +1,3 @@
+write_file("notes.txt", "line one\nline two\n")
+let text = read_file("notes.txt")
+print(len(text), text.splitlines())

@@ -1,0 +1,64 @@
+# A two-layer network learns XOR quadrants from noisy points, not a linear split.
+type Mlp(w1: tensor[f32, (2, 8)], b1: tensor[f32, (8)], w2: tensor[f32, (8, 2)], b2: tensor[f32, (2)])
+type GradMlp(w1: tensor[f64, (2, 8)], b1: tensor[f64, (8)], w2: tensor[f64, (8, 2)], b2: tensor[f64, (2)])
+
+fn forward(p: Mlp, x: tensor[f32, (B, 2)]) -> tensor[f32, (B, 2)]
+    return tanh(x @ p.w1 + p.b1) @ p.w2 + p.b2
+end
+
+fn loss(p: Mlp, x: tensor, y: tensor) -> float
+    return cross_entropy(forward(p, x), y)
+end
+
+fn accuracy(p: Mlp, x: tensor, y: tensor) -> float
+    var hits = 0
+    for (predicted, label) in zip(forward(p, x).argmax(axis=1).tolist(), y.tolist())
+        if predicted == label
+            hits += 1
+        end
+    end
+    return hits / len(y)
+end
+
+fn gradient_loss(p: GradMlp, x: tensor[f64, (B, 2)], y: tensor) -> float
+    return cross_entropy(tanh(x @ p.w1 + p.b1) @ p.w2 + p.b2, y)
+end
+
+random.seed(18)
+let corners = tensor([[-1.0, -1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]])
+let classes = tensor([0, 1, 1, 0])
+let ids = arange(32) % 4
+let x = corners[ids] + randn(32, 2) * 0.12
+let y = classes[ids]
+let test_ids = arange(20) % 4
+let xt = corners[test_ids] + randn(20, 2) * 0.12
+let yt = classes[test_ids]
+var p = Mlp(randn(2, 8) * 0.5, zeros(8), randn(8, 2) * 0.5, zeros(2))
+var st = adam_state(p)
+let initial_loss = loss(p, x, y)
+for _epoch in range(35)
+    for (xb, yb) in batches(x, y, size=16, shuffle=True)
+        let (l, g) = value_and_grad(loss)(p, xb, yb)
+        assert l >= 0.0
+        (p, st) = adam(p, clip_grad_norm(g, 1.0), st, lr=0.05)
+    end
+end
+let test_loss = loss(p, xt, yt)
+let test_accuracy = accuracy(p, xt, yt)
+assert test_loss < 0.05
+assert test_accuracy >= 0.95
+print(f"mlp initial_loss={initial_loss:.6f} test_loss={test_loss:.6f} accuracy={test_accuracy:.4f}")
+
+test "MLP learns nonlinear XOR and keeps parameter shapes"
+    assert test_loss < initial_loss * 0.1
+    assert test_accuracy >= 0.95
+    assert p.w1.shape == (2, 8)
+    assert st.step == 70
+end
+
+test "MLP f64 finite differences"
+    random.seed(19)
+    let p0 = GradMlp(randn(2, 8).astype(f64) * 0.1, zeros(8, dtype=f64), randn(8, 2).astype(f64) * 0.1, zeros(2, dtype=f64))
+    let xs = corners.astype(f64)
+    assert_grad_close(lambda q: gradient_loss(q, xs, classes), p0)
+end

@@ -1,0 +1,5 @@
+var d = {"a": 1, "b": 2, "c": 3}
+print(d.pop("b"), d, d.pop("zz", 99))
+let snapshot = d.copy()
+d.clear()
+print(d, snapshot, len(snapshot))

@@ -1,0 +1,8 @@
+# Floats through text() (format_float from rt_float), negative zero, and ints beyond 2^53
+say text(2.5), text(number("0.1")), text(number("1e16")), text(number("1.5e-7"))
+say text(number("-0.0")), text(abs(number("-0.0"))), text(sqrt(number("-0.0")))
+say text(abs(number("-2.5"))), text(round(number("-0.4"))), text(floor(number("-0.0")))
+say text(float(7)), text(float(0 - 3)), text(float(9007199254740993))
+say int(float(9007199254740993) - 9007199254740992.0), int(float(9007199254740993) * 1.0)
+say int(float(9223372036854774784)), int(round(float(9223372036854774784)))
+say text(number("4.0")), text(float("  2.25 ")), text(int("  77  ") + 0.5)

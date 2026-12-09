@@ -1,0 +1,3 @@
+# An integer that is one too big for the reader is not a number at all for the float reader.
+let n = float(ask("Enter input: \n"))
+say n

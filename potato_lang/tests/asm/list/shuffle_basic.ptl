@@ -1,0 +1,10 @@
+# shuffle() makes a new, shuffled list. The original is not touched.
+say shuffle(range(1, 11))
+say shuffle(["a", "b", "c"])
+let deck = range(1, 53)
+let mixed = shuffle(deck)
+say deck
+say sort(mixed)
+say pick(range(1, 1001))
+# A long shuffle, printed in full: every random draw has to match the interpreter.
+say shuffle(range(1, 101))

@@ -1,0 +1,18 @@
+let x = arange(11).reshape((11, 1))
+let y = arange(11)
+random.seed(8)
+let a = batches(x, y, size=4, shuffle=True)
+random.seed(8)
+let b = batches(x, y, size=4, shuffle=True)
+assert a == b
+assert len(a) == 3
+var seen = 0
+for xb, yb in a
+    assert xb[:, 0].tolist() == yb.tolist()
+    seen += len(yb)
+end
+assert seen == 11
+let tail_x, tail_y = a[-1]
+assert len(tail_x) == 3
+assert len(tail_y) == 3
+print("batches ok")

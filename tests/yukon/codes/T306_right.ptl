@@ -1,0 +1,2 @@
+let d = {(1, 2): "pair"}
+print(d)

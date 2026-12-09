@@ -1,0 +1,12 @@
+let words = ["listen", "silent", "enlist", "google", "gooegl", "cat", "act", "tac", "dog"]
+var groups = {}
+for w in words
+    let key = "".join(sorted(w))
+    if key not in groups
+        groups[key] = []
+    end
+    groups[key].append(w)
+end
+for k in sorted(groups)
+    print(k, groups[k])
+end

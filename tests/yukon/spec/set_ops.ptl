@@ -1,0 +1,5 @@
+var s = {1, 2, 3}
+s.add(4)
+s.discard(1)
+let t = {3, 4, 5}
+print(sorted(s | t), sorted(s & t), sorted(s - t), sorted(s ^ t), 2 in s)

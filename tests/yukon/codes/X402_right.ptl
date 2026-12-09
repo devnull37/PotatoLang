@@ -1,0 +1,5 @@
+let a = zeros(3)
+let b = zeros(3, 1)
+let bias = ones(5)
+let m = zeros(2, 5)
+print((a[:, None] + b).shape, (m + bias).shape, (m * 2.0).shape)

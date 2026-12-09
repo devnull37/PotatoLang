@@ -1,0 +1,7 @@
+fn area(w: float, h: float) -> float
+    return w * h
+end
+var xs = [1, 2]
+xs += [4]
+xs.append(5)
+print(area(1.5, 2.0), xs, 2.0 ** 2, 6 ^ 3)

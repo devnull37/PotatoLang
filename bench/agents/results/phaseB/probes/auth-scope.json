@@ -1,0 +1,18 @@
+[
+  {
+    "probe": "ordinary default-config free CLI",
+    "exit": 0,
+    "errors": []
+  },
+  {
+    "probe": "isolated global-config Go CLI",
+    "error": {
+      "type": "provider.quota",
+      "message": "Go usage limit exceeded",
+      "status": 429,
+      "response": {
+        "body": "{\"type\":\"error\",\"error\":{\"type\":\"GoUsageLimitError\",\"message\":\"Go usage limit exceeded\"},\"metadata\":{\"workspace\":\"wrk_01KHDYZST8ZQYDNPHQHGC00S3B\",\"limitName\":\"weekly\"}}"
+      }
+    }
+  }
+]

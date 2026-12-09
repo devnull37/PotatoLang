@@ -1,0 +1,15 @@
+{
+  "id": "trap09_undo_editor",
+  "category": "trap",
+  "compare": "exact",
+  "tags": [],
+  "trap": {
+    "kind": "no truthiness",
+    "python_reflex": "`if undo:`, `if not buf:`, `while stack:` on lists and strs",
+    "yukon": "static",
+    "codes": [
+      "T308"
+    ],
+    "note": "fix: `if len(undo) > 0` / `if buf == \"\"`"
+  }
+}

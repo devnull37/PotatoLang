@@ -1,0 +1,2 @@
+examples/ml/mlp.ptl: mlp initial_loss=0.872483 test_loss=0.003832 accuracy=1.0000
+copy_notes={("P801", "buffer import", "copy from host slice"): (986, 53696), ("P801", "take", "gather indexed tensor rows"): (144, 18752), ("P801", "to_f64_vec", "owned host copy"): (774, 84128), ("P801", "to_vec", "owned host copy"): (2619, 124592)}

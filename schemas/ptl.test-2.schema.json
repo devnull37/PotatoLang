@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ptl.test-2.schema.json",
+  "title": "ptl.test/2: one NDJSON event of potato test --json",
+  "description": "The start event carries the schema name; summary is the last line.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["schema", "type", "files", "tests"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": {"const": "ptl.test/2"},
+        "type": {"const": "start"},
+        "files": {"type": "integer", "minimum": 0},
+        "tests": {"type": "integer", "minimum": 0}
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "test", "file", "ms"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "pass"},
+        "test": {"type": "string"},
+        "file": {"type": "string"},
+        "ms": {"type": "integer", "minimum": 0}
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "test", "file", "ms", "failure"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "fail"},
+        "test": {"type": "string"},
+        "file": {"type": "string"},
+        "ms": {"type": "integer", "minimum": 0},
+        "failure": {"$ref": "ptl.diag-2.schema.json"}
+      }
+    },
+    {
+      "type": "object",
+      "required": ["type", "ok", "passed", "failed", "skipped", "ms", "rerun"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "summary"},
+        "ok": {"type": "boolean"},
+        "passed": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0},
+        "skipped": {"type": "integer", "minimum": 0},
+        "ms": {"type": "integer", "minimum": 0},
+        "rerun": {"type": ["string", "null"]}
+      }
+    }
+  ]
+}

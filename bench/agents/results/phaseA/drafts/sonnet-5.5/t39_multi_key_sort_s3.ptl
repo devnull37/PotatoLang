@@ -1,0 +1,14 @@
+let n = int(input())
+var recs = []
+for i in range(n)
+    let parts = input().split()
+    recs.append((parts[0], int(parts[1]), int(parts[2])))
+end
+let s = sorted(recs, key=lambda r: (-r[2], r[1]))
+var rank = 0
+for i in range(len(s))
+    if i == 0 or s[i][1] != s[i-1][1] or s[i][2] != s[i-1][2]
+        rank = i + 1
+    end
+    print(f"{rank} {s[i][0]} {s[i][1]} {s[i][2]}")
+end

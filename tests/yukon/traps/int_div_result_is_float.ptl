@@ -1,0 +1,2 @@
+let xs = [10, 20, 30, 40]
+print(4 / 2, len(xs) / 2, len(xs) // 2, xs[len(xs) // 2])

@@ -1,0 +1,7 @@
+fn area(w: float, h: float) -> float
+    return w * h
+end
+fn label(n: int, unit: str = "cm") -> str
+    return f"{n} {unit}"
+end
+print(area(2.5, 4.0), label(3), label(5, "m"))

@@ -1,0 +1,4 @@
+# int() on text: signs, zeros, exponents, and an overflow that is a float.
+say int("-0"), int("+12"), int("  99  "), int("1e2"), int("2.5e1"), int("-1.0e-3")
+say int("9223372036854775807"), int("-9223372036854775807"), int("+5")
+say int("000000000000000000000000000000042"), int("-000000000000000000000000000000042")

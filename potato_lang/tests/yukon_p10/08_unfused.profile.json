@@ -1,0 +1,119 @@
+{
+  "schema": "ptl.profile/2",
+  "ms": 1767,
+  "tier": "jit",
+  "hot": [
+    {
+      "sym": "fn forward",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:1:1-2",
+      "self_pct": 91.1388349065789,
+      "total_pct": 91.1388349065789,
+      "calls": 30
+    },
+    {
+      "sym": "<module>",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:11:20-21",
+      "self_pct": 8.861165093421114,
+      "total_pct": 100,
+      "calls": 1
+    }
+  ],
+  "hot_lines": [
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:4:1-2",
+      "src": "    return relu(preactivation)",
+      "pct": 37.759660726013486
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:3:1-2",
+      "src": "    let preactivation = a + product",
+      "pct": 34.56641274997985
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:2:1-2",
+      "src": "    let product = b * c",
+      "pct": 18.691554080273093
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:11:20-21",
+      "src": "    total += float(forward(a, b, c)[0])",
+      "pct": 8.856642990840877
+    },
+    {
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:1:1-2",
+      "src": "fn forward(a: tensor[f64, (N)], b: tensor[f64, (N)], c: tensor[f64, (N)]) -> tensor[f64, (N)]",
+      "pct": 0.12572945289269646
+    }
+  ],
+  "alloc": {
+    "bytes": 604114661,
+    "top": [
+      {
+        "sym": "<module>",
+        "bytes": 402668457
+      },
+      {
+        "sym": "fn forward",
+        "bytes": 201438810
+      },
+      {
+        "sym": "<startup>",
+        "bytes": 7394
+      }
+    ]
+  },
+  "kernels": [
+    {
+      "op": "binary.Add",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:3:1-2",
+      "ms": 409.137005,
+      "gflops": 0.6150952784141341
+    },
+    {
+      "op": "binary.Mul",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:2:1-2",
+      "ms": 328.921616,
+      "gflops": 0.7651009473333003
+    },
+    {
+      "op": "unary.Relu",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:4:1-2",
+      "ms": 283.853768,
+      "gflops": 0.8865770631588022
+    }
+  ],
+  "notes": [
+    {
+      "code": "P802",
+      "sev": "info",
+      "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:2:1-2",
+      "sym": "fn forward",
+      "msg": "single-use tensor intermediate breaks expression fusion; intermediate buffers and memory passes block native speed",
+      "hint": "fix: inline single-use tensor intermediates into one expression and run with --tier jit",
+      "src": "    let product = b * c",
+      "fixes": [
+        {
+          "id": "P802.inline",
+          "app": "maybe",
+          "title": "inline single-use tensor intermediates into one expression and execute with --tier jit",
+          "edits": [
+            {
+              "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:2:5-24",
+              "new": ""
+            },
+            {
+              "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:3:5-36",
+              "new": ""
+            },
+            {
+              "at": "/root/PotatoLang/potato_lang/tests/yukon_p10/08_unfused.ptl:4:5-31",
+              "new": "return relu((a + (b * c)))"
+            }
+          ]
+        }
+      ],
+      "snippet": "2 |     let product = b * c\n  | ^",
+      "docs": "potato explain P802"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+let first = input().split()
+let K = int(first[0])
+let A = int(first[1])
+var coins = []
+if K > 0 then
+    coins = [int(x) for x in input().split()]
+end
+let M = 1000000007
+var ways = [0] * (A + 1)
+ways[0] = 1
+for c in coins:
+    for a in range(c, A + 1):
+        ways[a] = (ways[a] + ways[a - c]) % M
+    end
+end
+let INF = 10 ** 9
+var best = [INF] * (A + 1)
+best[0] = 0
+for a in range(1, A + 1):
+    var b = INF
+    for c in coins:
+        if c <= a and best[a - c] + 1 < b then
+            b = best[a - c] + 1
+        end
+    end
+    best[a] = b
+end
+print("ways", ways[A])
+if best[A] >= INF then
+    print("min", -1)
+else
+    print("min", best[A])
+end

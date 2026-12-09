@@ -1,0 +1,3 @@
+var name = "spud"
+name.upper()
+print(name)

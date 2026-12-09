@@ -1,0 +1,8 @@
+let big = math.inf
+print(big, -big, big > 10 ** 18, min(big, 3.0))
+print(float("inf"), math.inf == float("inf"))
+var best = math.inf
+for c in [7.5, 3.25, 9.0]
+    best = min(best, c)
+end
+print(best)

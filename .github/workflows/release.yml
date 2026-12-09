@@ -1,0 +1,162 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  binaries:
+    name: potato (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            musl: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Check tag matches the crate version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, re, tomllib
+          from pathlib import Path
+          tag = os.environ["GITHUB_REF_NAME"]
+          version = tomllib.loads(Path("potato_lang/Cargo.toml").read_text())["package"]["version"]
+          if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", tag):
+              raise SystemExit(f"release tag must be a SemVer tag beginning with v: {tag}")
+          if tag[1:] != version:
+              raise SystemExit(f"tag {tag} does not match potato_lang/Cargo.toml version {version}")
+          PY
+
+      - name: Install musl linker
+        if: matrix.musl == true
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: potato_lang
+
+      - name: Build release binary and AOT runtime
+        working-directory: potato_lang
+        run: cargo build --release --locked --target ${{ matrix.target }} --lib --bin potato
+
+      - name: Package Unix release archive
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target='${{ matrix.target }}'
+          version="$GITHUB_REF_NAME"
+          name="potato-${version}-${target}"
+          target_dir="potato_lang/target/${target}/release"
+          bundle="dist/${name}"
+          mkdir -p "$bundle/deps"
+          cp -p "$target_dir/potato" "$bundle/"
+          cp -p README.md LANGUAGE.md LICENSE "$bundle/"
+          test -s "$target_dir/libpotatolang.a"
+          cp -p "$target_dir/libpotatolang.a" "$bundle/"
+          found_runtime=0
+          for archive in "$target_dir"/libptl_rt*.a "$target_dir"/deps/libptl_rt*.a; do
+            if [ -f "$archive" ]; then
+              cp -p "$archive" "$bundle/deps/"
+              found_runtime=1
+            fi
+          done
+          if [ "$found_runtime" -ne 1 ]; then
+            echo "missing ptl_rt static archive for ${target}" >&2
+            exit 1
+          fi
+          tar -C dist -czf "dist/${name}.tar.gz" "$name"
+          rm -rf "$bundle"
+
+      - name: Package Windows release archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $target = '${{ matrix.target }}'
+          $name = "potato-$env:GITHUB_REF_NAME-$target"
+          $targetDir = "potato_lang/target/$target/release"
+          $bundle = "dist/$name"
+          New-Item -ItemType Directory -Force -Path $bundle | Out-Null
+          Copy-Item "$targetDir/potato.exe", "README.md", "LANGUAGE.md", "LICENSE" $bundle
+          Compress-Archive -Path $bundle -DestinationPath "dist/$name.zip"
+          Remove-Item -Recurse -Force $bundle
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Assemble and publish GitHub release
+    needs: binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Package the VS Code extension
+        run: |
+          set -euo pipefail
+          cd editors
+          zip -qr "../dist/potatolang-vscode-${GITHUB_REF_NAME}.zip" vscode
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Generate cargo-metadata SBOM
+        run: python3 scripts/release-sbom.py "$GITHUB_REF_NAME" "dist/potato-${GITHUB_REF_NAME}-sbom.json"
+
+      - name: Generate SHA-256 checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS
+          test -s SHA256SUMS
+
+      - name: Create draft release and upload assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: PotatoLang ${{ github.ref_name }}
+          draft: true
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          files: dist/*

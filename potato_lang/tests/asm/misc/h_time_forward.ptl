@@ -1,0 +1,4 @@
+# time() is in milliseconds since 1970, and it does not go backwards.
+let a = time()
+let b = time()
+say b >= a, a > 1600000000000, type_of(a)

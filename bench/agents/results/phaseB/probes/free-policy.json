@@ -1,0 +1,12 @@
+[
+  {
+    "policy": "default",
+    "exit": 0,
+    "errors": []
+  },
+  {
+    "policy": "custom",
+    "exit": 0,
+    "errors": []
+  }
+]

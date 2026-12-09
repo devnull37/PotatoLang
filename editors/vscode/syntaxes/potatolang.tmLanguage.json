@@ -1,0 +1,105 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "PotatoLang Yukon",
+  "scopeName": "source.potatolang",
+  "fileTypes": ["ptl"],
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#declaration" },
+    { "include": "#string" },
+    { "include": "#keyword" },
+    { "include": "#constant" },
+    { "include": "#number" },
+    { "include": "#type" },
+    { "include": "#call" },
+    { "include": "#operator" }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.number-sign.potatolang",
+      "match": "#.*$"
+    },
+    "declaration": {
+      "patterns": [
+        {
+          "match": "^\\s*(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": { "1": { "name": "storage.type.function.potatolang" }, "2": { "name": "entity.name.function.potatolang" } }
+        },
+        {
+          "match": "^\\s*(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": { "1": { "name": "storage.type.class.potatolang" }, "2": { "name": "entity.name.type.potatolang" } }
+        },
+        {
+          "match": "^\\s*(test)\\s+(\"[^\"]*\"|'[^']*')",
+          "captures": { "1": { "name": "keyword.other.test.potatolang" }, "2": { "name": "entity.name.function.test.potatolang" } }
+        },
+        {
+          "match": "\\b(let|var)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": { "1": { "name": "storage.type.potatolang" }, "2": { "name": "variable.other.definition.potatolang" } }
+        }
+      ]
+    },
+    "string": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.potatolang",
+          "begin": "(?:[fF])?\"\"\"",
+          "end": "\"\"\""
+        },
+        {
+          "name": "string.interpolated.potatolang",
+          "begin": "[fF]\"",
+          "end": "\"|$",
+          "patterns": [
+            { "match": "\\{\\{|\\}\\}", "name": "constant.character.escape.potatolang" },
+            { "begin": "\\{", "end": "\\}", "name": "meta.interpolation.potatolang", "patterns": [{ "include": "$self" }] },
+            { "match": "\\\\.", "name": "constant.character.escape.potatolang" }
+          ]
+        },
+        {
+          "name": "string.quoted.double.potatolang",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [{ "match": "\\\\.", "name": "constant.character.escape.potatolang" }]
+        },
+        {
+          "name": "string.quoted.single.potatolang",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [{ "match": "\\\\.", "name": "constant.character.escape.potatolang" }]
+        }
+      ]
+    },
+    "keyword": {
+      "patterns": [
+        { "match": "\\b(if|elif|else|for|while|break|continue|return|pass|end)\\b", "name": "keyword.control.potatolang" },
+        { "match": "\\b(assert|del|import|lambda|in|is)\\b", "name": "keyword.other.potatolang" },
+        { "match": "\\b(and|or|not)\\b", "name": "keyword.operator.logical.potatolang" },
+        { "match": "\\b(fn|let|var|type|test)\\b", "name": "storage.type.potatolang" }
+      ]
+    },
+    "constant": {
+      "match": "\\b(True|False|None)\\b",
+      "name": "constant.language.potatolang"
+    },
+    "number": {
+      "patterns": [
+        { "match": "\\b0[xX][0-9a-fA-F_]+\\b", "name": "constant.numeric.hex.potatolang" },
+        { "match": "\\b(?:\\d[\\d_]*\\.?[\\d_]*|\\.\\d[\\d_]*)(?:[eE][+-]?\\d+)?\\b", "name": "constant.numeric.potatolang" }
+      ]
+    },
+    "type": {
+      "match": "\\b(int|float|bool|str|list|dict|set|tuple|tensor|Any|Optional)\\b(?=\\s*[\\[\\),=\\n]|\\s*$|\\s*\\|)",
+      "name": "support.type.potatolang"
+    },
+    "call": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+      "name": "support.function.potatolang"
+    },
+    "operator": {
+      "patterns": [
+        { "match": "->|:=|\\*\\*=?|//=?|<<|>>|[-+*/%@&|^]=?|==|!=|<=|>=|<|>|=", "name": "keyword.operator.potatolang" }
+      ]
+    }
+  }
+}

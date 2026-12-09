@@ -1,0 +1,8 @@
+fn work(n: int) -> int
+    var acc = 0
+    for i in range(n)
+        acc = (acc + i * 7) % 1000003
+    end
+    return acc
+end
+print(work(int(input())))

@@ -1,0 +1,6 @@
+let nums = list(range(1, 11))
+print([n * n for n in nums])
+print([n for n in nums if n % 3 == 0])
+print([(a, b) for a in range(3) for b in range(3) if a < b])
+print([[r * c for c in range(1, 4)] for r in range(1, 4)])
+print([w.upper() for w in "a bb ccc".split() if len(w) > 1])

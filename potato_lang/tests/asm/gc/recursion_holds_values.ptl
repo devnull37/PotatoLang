@@ -1,0 +1,33 @@
+# Recursion holds values on the stack while garbage is made below them and above them. Each
+# call keeps its left subtree alive while it builds the right one, so collections run with
+# half-built trees hanging on the stack.
+fn grow(depth, label)
+    if depth == 0
+        ret [label, "leaf {label}"]
+    end
+    let left = grow(depth - 1, label * 2)
+    let noise = "noise {depth} " * 30
+    let right = grow(depth - 1, label * 2 + 1)
+    let extra = [noise, len(noise)]
+    ret [left, right, "node {depth}:{label} with {len(extra)} extra"]
+end
+
+# A leaf is [label, text] (two items). A node is [left, right, text] (three items).
+fn leaves(tree)
+    if len(tree) == 2
+        ret 1
+    end
+    ret leaves(tree[0]) + leaves(tree[1])
+end
+
+fn label_sum(tree)
+    if len(tree) == 2
+        ret tree[0]
+    end
+    ret label_sum(tree[0]) + label_sum(tree[1])
+end
+
+let tree = grow(9, 1)
+say "Leaves: {leaves(tree)}"
+say "Label sum: {label_sum(tree)}"
+say "Root: {tree[2]}"

@@ -1,0 +1,1691 @@
+use crate::{bytecode::*, ops, quicken::{Adaptive, Profile}};
+use ptl_rt::tensor::Idx;
+use ptl_rt::{
+    builtins::{BuiltinContext, CallResult, Caller, Keywords, BUILTINS},
+    *,
+};
+use std::collections::HashMap;
+#[derive(Debug, Clone)]
+pub struct TraceFrame {
+    pub symbol: String,
+    pub file: String,
+    pub span: Span,
+}
+#[derive(Debug, Clone)]
+pub struct VmFault {
+    pub fault: Fault,
+    pub file: String,
+    pub source: String,
+    pub span: Span,
+    pub stack: Vec<TraceFrame>,
+    pub locals: Vec<(String, String)>,
+    pub left: Option<String>,
+    pub right: Option<String>,
+}
+#[derive(Debug)]
+pub enum Outcome {
+    Value(Value),
+    Exit(i32),
+}
+/// Optional native tier. Arguments have already been bound and defaults evaluated.
+/// A missing entry keeps running the same bytecode frame. Native faults may carry
+/// a replayed bytecode trace, including the failing native callee's locals.
+pub trait NativeExecutor {
+    fn call(&mut self, proto: &Proto, args: &[Value], globals: &[Value], live: &[bool],
+        runtime: &mut dyn BuiltinContext, depth: usize, max_depth: usize) -> Result<Option<Outcome>, VmFault>;
+}
+struct Frame<'p> {
+    proto: &'p Proto,
+    base: usize,
+    pc: usize,
+    dst: Option<usize>,
+    supplied: u64,
+    heap: bool,
+}
+/// One contiguous Value vector and one frame vector. User recursion consumes no Rust stack.
+pub struct Vm<'p> {
+    pub program: &'p Program,
+    pub max_depth: usize,
+    pub allow_nonfinite: bool,
+    /// Disable for parity/benchmark comparisons; the reference bytecode is retained.
+    pub quickening: bool,
+    /// Opt-in only: normal execution performs no profile hash-table updates.
+    pub profile: Option<Profile>,
+    sampler: Option<crate::sampling::Sampler>,
+    pub native: Option<Box<dyn NativeExecutor + 'p>>,
+    regs: Vec<Value>,
+    live: Vec<bool>,
+    frames: Vec<Frame<'p>>,
+    iterators: HashMap<usize, ValueIter>,
+    fault: Option<VmFault>,
+    pending_exit: Option<i32>,
+    // An immediately following method write-back whose annotation is preserved.
+    checked_writeback: Option<(usize, usize)>,
+}
+impl<'p> Vm<'p> {
+    pub fn new(program: &'p Program) -> Self {
+        let n = program.globals.len();
+        Self {
+            program,
+            max_depth: 1000,
+            allow_nonfinite: false,
+            quickening: std::env::var_os("PTL_VM_QUICKEN").is_none_or(|v| v != "0"),
+            profile: None,
+            sampler: ptl_tensor::profile::enabled().then(Default::default),
+            native: None,
+            regs: vec![Value::None; n],
+            live: vec![false; n],
+            frames: Vec::with_capacity(64),
+            iterators: HashMap::new(),
+            fault: None,
+            pending_exit: None,
+            checked_writeback: None,
+        }
+    }
+    #[inline]
+    fn ensure(&mut self, n: usize) {
+        if self.regs.len() < n {
+            self.regs.resize(n, Value::None);
+            self.live.resize(n, false);
+        }
+    }
+    #[inline]
+    fn put(&mut self, r: usize, v: Value) {
+        if is_heap(&v) {
+            if let Some(f) = self.frames.last_mut() {
+                if r >= f.base && r < f.base + f.proto.nregs {
+                    f.heap = true;
+                }
+            }
+        }
+        self.regs[r] = v;
+        self.live[r] = true;
+    }
+    pub fn global(&self, slot: usize) -> Option<&Value> {
+        self.live
+            .get(slot)
+            .copied()
+            .unwrap_or(false)
+            .then(|| &self.regs[slot])
+    }
+    /// Seed an isolated diagnostic replay with the caller's current globals.
+    pub fn restore_globals(&mut self, values: &[Value], live: &[bool]) {
+        let n = self.program.globals.len();
+        self.regs[..n].clone_from_slice(&values[..n]);
+        self.live[..n].copy_from_slice(&live[..n]);
+    }
+    pub fn run(&mut self, runtime: &mut dyn BuiltinContext) -> Result<i32, VmFault> {
+        match self.call_entry(self.program.entry, &[], runtime)? {
+            Outcome::Value(_) => Ok(0),
+            Outcome::Exit(c) => Ok(c),
+        }
+    }
+    pub fn call_entry(
+        &mut self,
+        id: u32,
+        args: &[Value],
+        runtime: &mut dyn BuiltinContext,
+    ) -> Result<Outcome, VmFault> {
+        self.call_entry_with(id, &[], args, runtime)
+    }
+    /// W-THREAD: call a function value (user or builtin, with its captures) on this VM.
+    pub fn call_value(
+        &mut self,
+        f: &Value,
+        args: &[Value],
+        runtime: &mut dyn BuiltinContext,
+    ) -> Result<Outcome, VmFault> {
+        match f {
+            Value::Func(fo) => match fo.kind() {
+                FuncKind::User(id) => self.call_entry_with(id, fo.captures(), args, runtime),
+                FuncKind::Builtin(id) => match runtime.call_with(BUILTINS[id as usize].name, args, &[], self) {
+                    Ok(CallResult::Value(v)) => Ok(Outcome::Value(v)),
+                    Ok(CallResult::Exit(c)) => Ok(Outcome::Exit(c)),
+                    Err(e) => Err(self.trace(e, None, None)),
+                },
+            },
+            _ => Err(self.trace(Fault::wrong_type("not a function"), None, None)),
+        }
+    }
+    fn call_entry_with(
+        &mut self,
+        id: u32,
+        captures: &[Value],
+        args: &[Value],
+        runtime: &mut dyn BuiltinContext,
+    ) -> Result<Outcome, VmFault> {
+        let _numerics = ptl_tensor::allow_nonfinite(self.allow_nonfinite);
+        if let Some(profile) = &mut self.profile { profile.boundary(); }
+        self.fault = None;
+        self.pending_exit = None;
+        self.checked_writeback = None;
+        let result = self.invoke(id, captures, args, &[], runtime);
+        match result {
+            Ok(v) => {
+                if matches!(v, Outcome::Exit(_)) {
+                    self.reset_frames();
+                }
+                Ok(v)
+            }
+            Err(f) => {
+                let error = self
+                    .fault
+                    .take()
+                    .unwrap_or_else(|| self.trace(f, None, None));
+                self.reset_frames();
+                Err(error)
+            }
+        }
+    }
+    fn reset_frames(&mut self) {
+        let n = self.program.globals.len();
+        for v in &mut self.regs[n..] {
+            *v = Value::None;
+        }
+        self.live[n..].fill(false);
+        self.frames.clear();
+        self.iterators.clear();
+    }
+    fn trace(&self, fault: Fault, left: Option<String>, right: Option<String>) -> VmFault {
+        let mut stack = Vec::new();
+        for f in self.frames.iter().rev() {
+            let span = if f.pc == 0 {
+                f.proto.definition
+            } else {
+                f.proto.spans.get(f.pc - 1).copied().unwrap_or_default()
+            };
+            stack.push(TraceFrame {
+                symbol: f.proto.name.clone(),
+                file: f.proto.file.clone(),
+                span,
+            });
+        }
+        let (file, span) = stack
+            .first()
+            .map(|f| (f.file.clone(), f.span))
+            .unwrap_or_default();
+        let locals = self
+            .frames
+            .last()
+            .map(|f| {
+                if f.proto.name == "<module>" {
+                    f.proto
+                        .globals
+                        .iter()
+                        .filter(|(_, r)| self.live[*r as usize])
+                        .map(|(n, r)| (n.clone(), fmt::repr(&self.regs[*r as usize])))
+                        .collect()
+                } else {
+                    f.proto
+                        .locals
+                        .iter()
+                        .filter(|(_, r)| self.live[f.base + *r as usize])
+                        .map(|(n, r)| (n.clone(), fmt::repr(&self.regs[f.base + *r as usize])))
+                        .collect()
+                }
+            })
+            .unwrap_or_default();
+        VmFault {
+            fault,
+            file,
+            source: self
+                .frames
+                .last()
+                .map(|f| f.proto.source.clone())
+                .unwrap_or_default(),
+            span,
+            stack,
+            locals,
+            left,
+            right,
+        }
+    }
+    fn remember(&mut self, f: Fault, left: Option<String>, right: Option<String>) -> Fault {
+        if self.fault.is_none() {
+            self.fault = Some(self.trace(f.clone(), left, right));
+        }
+        f
+    }
+    #[inline]
+    fn base(&self) -> usize {
+        self.frames
+            .last()
+            .map(|f| f.base + f.proto.nregs)
+            .unwrap_or(self.program.globals.len())
+    }
+    fn enter(
+        &mut self,
+        id: u32,
+        captures: &[Value],
+        args: &[Value],
+        kwargs: &Keywords,
+        dst: Option<usize>,
+    ) -> RtResult<()> {
+        if self.frames.len() > self.max_depth {
+            return Err(Fault::new("R208", "maximum call depth exceeded")
+                .with_hint("reduce recursion or use an iterative algorithm"));
+        }
+        let function = self.program.functions.get(id as usize)
+            .ok_or_else(|| Fault::wrong_type("invalid function index"))?;
+        let proto = if self.sampler.is_some() && function.code.get().is_none() {
+            let _pause = ptl_tensor::profile::pause();
+            function.get_ref()?
+        } else { function.get_ref()? };
+        if args.len() > proto.params.len() {
+            return Err(Fault::wrong_type(format!(
+                "{} expects at most {} arguments, got {}",
+                function_name(&proto.name),
+                proto.params.len(),
+                args.len()
+            )));
+        }
+        let base = self.base();
+        self.ensure(base + proto.nregs);
+        self.live[base..base + proto.nregs].fill(false);
+        let mut supplied = 0u64;
+        for (i, v) in args.iter().enumerate() {
+            self.put(base + i, v.clone());
+            if i < 64 {
+                supplied |= 1 << i;
+            }
+        }
+        for (n, v) in kwargs {
+            let i = proto
+                .params
+                .iter()
+                .position(|p| p == n)
+                .ok_or_else(|| Fault::wrong_type(format!("unknown keyword '{n}'")))?;
+            if self.live[base + i] {
+                return Err(Fault::wrong_type(format!("duplicate argument '{n}'")));
+            }
+            self.put(base + i, v.clone());
+            if i < 64 {
+                supplied |= 1 << i;
+            }
+        }
+        for (r, v) in proto.capture_slots.iter().zip(captures) {
+            self.put(base + *r as usize, v.clone());
+        }
+        self.frames.push(Frame {
+            proto,
+            base,
+            pc: 0,
+            dst,
+            supplied,
+            heap: args.iter().any(is_heap)
+                || kwargs.iter().any(|(_, v)| is_heap(v))
+                || captures.iter().any(is_heap),
+        });
+        self.check_required(base)
+    }
+    // Positional direct calls never allocate an argument array or hash a function name.
+    #[inline(always)]
+    fn enter_direct(
+        &mut self,
+        id: u32,
+        args: &[(Reg, bool)],
+        caller_base: usize,
+        dst: usize,
+    ) -> RtResult<()> {
+        if self.frames.len() > self.max_depth {
+            return Err(Fault::new("R208", "maximum call depth exceeded")
+                .with_hint("reduce recursion or use an iterative algorithm"));
+        }
+        let function = &self.program.functions[id as usize];
+        let proto = if self.sampler.is_some() && function.code.get().is_none() {
+            let _pause = ptl_tensor::profile::pause(); function.get_ref()?
+        } else { function.get_ref()? };
+        if args.len() > proto.params.len() {
+            return Err(Fault::wrong_type(format!(
+                "{} expects at most {} arguments, got {}",
+                function_name(&proto.name),
+                proto.params.len(),
+                args.len()
+            )));
+        }
+        let missing = args.len() < proto.required;
+        let base = self.base();
+        self.ensure(base + proto.nregs);
+        self.live[base..base + proto.nregs].fill(false);
+        for (i, (r, _)) in args.iter().enumerate() {
+            let v = self.regs[caller_base + *r as usize].clone();
+            self.put(base + i, v);
+        }
+        let supplied = if args.len() >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << args.len()) - 1
+        };
+        self.frames.push(Frame {
+            proto,
+            base,
+            pc: 0,
+            dst: Some(dst),
+            supplied,
+            heap: args
+                .iter()
+                .any(|(r, _)| is_heap(&self.regs[caller_base + *r as usize])),
+        });
+        if missing {
+            self.check_required(base)
+        } else {
+            Ok(())
+        }
+    }
+    fn check_required(&mut self, base: usize) -> RtResult<()> {
+        let p = &self.frames.last().unwrap().proto;
+        for i in 0..p.required {
+            if !self.live[base + i] {
+                let f = Fault::wrong_type(format!(
+                    "missing argument {} for {}",
+                    p.params[i],
+                    function_name(&p.name)
+                ));
+                return Err(self.remember(f, None, None));
+            }
+        }
+        Ok(())
+    }
+    fn invoke(
+        &mut self,
+        id: u32,
+        captures: &[Value],
+        args: &[Value],
+        kwargs: &Keywords,
+        runtime: &mut dyn BuiltinContext,
+    ) -> RtResult<Outcome> {
+        let depth = self.frames.len();
+        self.enter(id, captures, args, kwargs, None)?;
+        self.dispatch(runtime, depth)
+    }
+    fn arguments(&self, call: &Call, base: usize) -> RtResult<(Vec<Value>, Vec<(String, Value)>)> {
+        let mut args = Vec::new();
+        for (r, spread) in &call.args {
+            let v = &self.regs[base + *r as usize];
+            if *spread {
+                args.extend(v.iter()?);
+            } else {
+                args.push(v.clone());
+            }
+        }
+        let mut kwargs = Vec::new();
+        for (n, r) in &call.kwargs {
+            let v = &self.regs[base + *r as usize];
+            if let Some(n) = n {
+                kwargs.push((n.clone(), v.clone()));
+            } else if let Value::Dict(d) = v {
+                for (k, v) in d.iter() {
+                    if let Value::Str(n) = k {
+                        kwargs.push((n.as_str().to_string(), v.clone()));
+                    } else {
+                        return Err(Fault::wrong_type("keyword names must be strings"));
+                    }
+                }
+            } else {
+                return Err(Fault::wrong_type("keyword expansion requires a dict"));
+            }
+        }
+        Ok((args, kwargs))
+    }
+    fn dispatch(&mut self, runtime: &mut dyn BuiltinContext, stop: usize) -> RtResult<Outcome> {
+        let mut proto = self.frames.last().unwrap().proto;
+        let mut base = self.frames.last().unwrap().base;
+        let mut pc = 0usize;
+        let mut adaptive = self.execution(proto);
+        loop {
+            let site = pc;
+            if let Some(sampler) = &mut self.sampler {
+                if pc == 0 {
+                    for (i, name) in proto.params.iter().enumerate() {
+                        ptl_tensor::profile::argument(&proto.name, name, self.regs[base+i].type_name());
+                    }
+                }
+                sampler.observe(proto, pc, self.frames.iter().map(|f| (f.proto, f.pc)));
+            }
+            let mut op = adaptive.map_or_else(|| proto.code[pc], |a| a.instruction(pc));
+            if let Some(profile) = &mut self.profile { profile.record(proto, pc, op); }
+            pc += 1;
+            // Keep the frequent, infallible handlers in the small dispatch loop. Rich
+            // container/builtin handlers and diagnostic construction remain cold.
+            use Op::*;
+            match op {
+                Native => {
+                    if let Some(mut native) = self.native.take() {
+                        self.frames.last_mut().unwrap().pc = pc;
+                        let args = self.regs[base..base + proto.params.len()].to_vec();
+                        let n = self.program.globals.len();
+                        let result = native.call(proto, &args, &self.regs[..n], &self.live[..n], runtime, self.frames.len(), self.max_depth);
+                        self.native = Some(native);
+                        match result {
+                            Ok(None) => {},
+                            Ok(Some(Outcome::Exit(code))) => return Ok(Outcome::Exit(code)),
+                            Ok(Some(Outcome::Value(value))) => {
+                                let frame = self.frames.pop().unwrap();
+                                if frame.heap {
+                                    self.regs[base..base + proto.nregs].fill(Value::None);
+                                }
+                                if !self.iterators.is_empty() { self.iterators.retain(|r, _| *r < base); }
+                                if self.frames.len() == stop { return Ok(Outcome::Value(value)); }
+                                if let Some(dst) = frame.dst { self.put(dst, value); }
+                                let f = self.frames.last().unwrap();
+                                proto = f.proto; base = f.base; pc = f.pc;
+                                adaptive = self.execution(proto);
+                            },
+                            Err(mut error) => {
+                                // The replay already includes the native entry frame.
+                                let trace = self.trace(error.fault.clone(), None, None);
+                                error.stack.extend(trace.stack.into_iter().skip(1));
+                                let fault = error.fault.clone();
+                                self.fault = Some(error);
+                                return Err(fault);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Const(d, k) => {
+                    self.put(base + d as usize, proto.constants[k as usize].clone());
+                    continue;
+                }
+                Move(d, s) => {
+                    self.put(base + d as usize, self.regs[base + s as usize].clone());
+                    continue;
+                }
+                GlobalGet(d, s) if self.live[s as usize] => {
+                    if let Some(a) = adaptive {
+                        if a.ready(site) { a.install(site, GlobalCached(d, s)); }
+                    }
+                    self.put(base + d as usize, self.regs[s as usize].clone());
+                    continue;
+                }
+                GlobalSet(s, r) => {
+                    self.put(s as usize, self.regs[base + r as usize].clone());
+                    continue;
+                }
+                Check(r) if self.live[base + r as usize] => continue,
+                Jump(t) => {
+                    pc = t as usize;
+                    continue;
+                }
+                Branch(r, w, t) => {
+                    let truth = match &self.regs[base + r as usize] {
+                        Value::Bool(v) => Some(*v),
+                        _ => None,
+                    };
+                    if let Some(truth) = truth {
+                        if truth == w {
+                            pc = t as usize;
+                        }
+                        continue;
+                    }
+                }
+                Binary(o, d, a, b) => {
+                    if let Some(cache) = adaptive {
+                        cache.binary(site, o, d, a, b, &self.regs[base + a as usize], &self.regs[base + b as usize]);
+                    }
+                    if let (Value::Int(x), Value::Int(y)) =
+                        (&self.regs[base + a as usize], &self.regs[base + b as usize])
+                    {
+                        if let Some(n) = ops::int_binary(o, *x, *y) {
+                            self.put(base + d as usize, Value::Int(n));
+                            continue;
+                        }
+                    }
+                }
+                Compare(o, d, a, b) => {
+                    if let Some(cache) = adaptive {
+                        cache.compare(site, o, d, a, b, &self.regs[base + a as usize], &self.regs[base + b as usize]);
+                    }
+                    if let (Value::Int(x), Value::Int(y)) =
+                        (&self.regs[base + a as usize], &self.regs[base + b as usize])
+                    {
+                        if let Some(v) = ops::int_compare(o, *x, *y) {
+                            self.put(base + d as usize, Value::Bool(v));
+                            continue;
+                        }
+                    }
+                }
+                GlobalCached(d, s) if self.live[s as usize] => {
+                    self.put(base + d as usize, self.regs[s as usize].clone());
+                    continue;
+                }
+                IntAdd(d, a, b) => {
+                    if let (Value::Int(x), Value::Int(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if let Some(n) = x.checked_add(*y) {
+                            self.put(base+d as usize, Value::Int(n));
+                            continue;
+                        }
+                    }
+                }
+                IntSub(d, a, b) => {
+                    if let (Value::Int(x), Value::Int(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if let Some(n) = x.checked_sub(*y) {
+                            self.put(base+d as usize, Value::Int(n));
+                            continue;
+                        }
+                    }
+                }
+                IntMul(d, a, b) => {
+                    if let (Value::Int(x), Value::Int(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if let Some(n) = x.checked_mul(*y) {
+                            self.put(base+d as usize, Value::Int(n));
+                            continue;
+                        }
+                    }
+                }
+                IntFloorDiv(d, a, b) => {
+                    if let (Value::Int(x), Value::Int(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if let Some(n) = ops::int_binary(crate::bytecode::Binary::FloorDiv, *x, *y) {
+                            self.put(base+d as usize, Value::Int(n));
+                            continue;
+                        }
+                    }
+                }
+                IntMod(d, a, b) => {
+                    if let (Value::Int(x), Value::Int(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if let Some(n) = ops::int_binary(crate::bytecode::Binary::Mod, *x, *y) {
+                            self.put(base+d as usize, Value::Int(n));
+                            continue;
+                        }
+                    }
+                }
+                IntBitAnd(d, a, b) => {
+                    if let (Value::Int(x), Value::Int(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        self.put(base + d as usize, Value::Int(*x & *y));
+                        continue;
+                    }
+                }
+                IntBitOr(d, a, b) => {
+                    if let (Value::Int(x), Value::Int(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        self.put(base + d as usize, Value::Int(*x | *y));
+                        continue;
+                    }
+                }
+                IntBitXor(d, a, b) => {
+                    if let (Value::Int(x), Value::Int(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        self.put(base + d as usize, Value::Int(*x ^ *y));
+                        continue;
+                    }
+                }
+                FloatAdd(d, a, b) => {
+                    if let (Value::Float(x), Value::Float(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if !x.is_nan() && !y.is_nan() {
+                            if let Ok(n) = ptl_rt::num::Number::Float(*x).add(ptl_rt::num::Number::Float(*y)) {
+                                self.put(base+d as usize, n.into_value());
+                                continue;
+                            }
+                        }
+                    }
+                }
+                FloatSub(d, a, b) => {
+                    if let (Value::Float(x), Value::Float(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if !x.is_nan() && !y.is_nan() {
+                            if let Ok(n) = ptl_rt::num::Number::Float(*x).sub(ptl_rt::num::Number::Float(*y)) {
+                                self.put(base+d as usize, n.into_value());
+                                continue;
+                            }
+                        }
+                    }
+                }
+                FloatMul(d, a, b) => {
+                    if let (Value::Float(x), Value::Float(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if !x.is_nan() && !y.is_nan() {
+                            if let Ok(n) = ptl_rt::num::Number::Float(*x).mul(ptl_rt::num::Number::Float(*y)) {
+                                self.put(base+d as usize, n.into_value());
+                                continue;
+                            }
+                        }
+                    }
+                }
+                FloatDiv(d, a, b) => {
+                    if let (Value::Float(x), Value::Float(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if !x.is_nan() && !y.is_nan() {
+                            if let Ok(n) = ptl_rt::num::Number::Float(*x).true_div(ptl_rt::num::Number::Float(*y)) {
+                                self.put(base+d as usize, n.into_value());
+                                continue;
+                            }
+                        }
+                    }
+                }
+                FloatFloorDiv(d, a, b) => {
+                    if let (Value::Float(x), Value::Float(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if !x.is_nan() && !y.is_nan() {
+                            if let Ok(n) = ptl_rt::num::Number::Float(*x).floor_div(ptl_rt::num::Number::Float(*y)) {
+                                self.put(base+d as usize, n.into_value());
+                                continue;
+                            }
+                        }
+                    }
+                }
+                FloatMod(d, a, b) => {
+                    if let (Value::Float(x), Value::Float(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if !x.is_nan() && !y.is_nan() {
+                            if let Ok(n) = ptl_rt::num::Number::Float(*x).modulo(ptl_rt::num::Number::Float(*y)) {
+                                self.put(base+d as usize, n.into_value());
+                                continue;
+                            }
+                        }
+                    }
+                }
+                FloatPow(d, a, b) => {
+                    if let (Value::Float(x), Value::Float(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if !x.is_nan() && !y.is_nan() {
+                            if let Ok(n) = ptl_rt::num::Number::Float(*x).pow(ptl_rt::num::Number::Float(*y)) {
+                                self.put(base+d as usize, n.into_value());
+                                continue;
+                            }
+                        }
+                    }
+                }
+                TextAdd(d, a, b) => {
+                    if let (Value::Str(x), Value::Str(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        let v = Str::concat(x,y);
+                        self.put(base+d as usize, Value::Str(v));
+                        continue;
+                    }
+                }
+                CompareInt(o,d,a,b) => {
+                    if let (Value::Int(x),Value::Int(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if let Some(v) = ops::int_compare(o,*x,*y) {
+                            self.put(base+d as usize,Value::Bool(v)); continue;
+                        }
+                    }
+                }
+                CompareFloat(o,d,a,b) => {
+                    if let (Value::Float(x),Value::Float(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        // NaN handling remains on the shared semantic path.
+                        if !x.is_nan() && !y.is_nan() {
+                            if let Some(v) = scalar_compare(o, x.partial_cmp(y).unwrap()) {
+                                self.put(base+d as usize,Value::Bool(v)); continue;
+                            }
+                        }
+                    }
+                }
+                CompareText(o,d,a,b) => {
+                    if let (Value::Str(x),Value::Str(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
+                        if let Some(v) = scalar_compare(o,x.as_str().cmp(y.as_str())) {
+                            self.put(base+d as usize,Value::Bool(v)); continue;
+                        }
+                    }
+                }
+                Attr(d,s,n) | SetAttr(s,n,d) => {
+                    if let Some(cache) = adaptive {
+                        if cache.ready(site) {
+                            if let Value::Record(r) = &self.regs[base+s as usize] {
+                                if cache.cache_field(site,r.ty(),&proto.names[n as usize]) {
+                                    cache.install(site, if matches!(op, Attr(..)) { AttrCached(d,s,n) } else { SetAttrCached(s,n,d) });
+                                }
+                            }
+                        }
+                    }
+                }
+                AttrCached(d,s,_) => {
+                    if let (Some(cache),Value::Record(r)) = (adaptive,&self.regs[base+s as usize]) {
+                        if let Some(index) = cache.field(site,r.ty()) {
+                            let value = r.get_index(index).clone();
+                            self.put(base+d as usize,value); continue;
+                        }
+                    }
+                }
+                SetAttrCached(s,_,v) => {
+                    if let (Some(cache),Value::Record(r)) = (adaptive,&self.regs[base+s as usize]) {
+                        if let Some(index) = cache.field(site,r.ty()) {
+                            let value = self.regs[base+v as usize].clone();
+                            if let Value::Record(r) = &mut self.regs[base+s as usize] { r.set_index(index,value); }
+                            continue;
+                        }
+                    }
+                }
+                CallDirect(i,id) | CallUser(i,id) => {
+                    let c = &proto.calls[i as usize];
+                    let valid = match (&c.callee,op) {
+                        (Callee::Direct(_),CallDirect(..)) => true,
+                        (Callee::Value(r),CallUser(..)) => matches!(&self.regs[base+*r as usize], Value::Func(f) if f.kind()==FuncKind::User(id) && f.captures().is_empty()),
+                        _ => false,
+                    };
+                    if valid {
+                        self.frames.last_mut().unwrap().pc=pc;
+                        if let Some(profile) = &mut self.profile { profile.boundary(); }
+                        if let Err(e) = self.enter_direct(id,&c.args,base,base+c.dst as usize) { return Err(self.remember(e,None,None)); }
+                        let f=self.frames.last().unwrap();
+                        proto=f.proto; base=f.base; pc=0;
+                        adaptive=self.execution(proto);
+                        continue;
+                    }
+                }
+                Clear(start, end) => {
+                    if self.frames.last().unwrap().heap {
+                        for v in &mut self.regs[base + start as usize..base + end as usize] {
+                            *v = Value::None;
+                        }
+                    }
+                    continue;
+                }
+                PlaceGet(d, i) => {
+                    let p = &proto.places[i as usize];
+                    let root = if p.global {
+                        p.root as usize
+                    } else {
+                        base + p.root as usize
+                    };
+                    if p.parts.is_empty() && self.live[root] {
+                        self.put(base + d as usize, self.regs[root].clone());
+                        continue;
+                    }
+                }
+                PlaceSet(i, r) => {
+                    let p = &proto.places[i as usize];
+                    let root = if p.global {
+                        p.root as usize
+                    } else {
+                        base + p.root as usize
+                    };
+                    let checked = self.checked_writeback.take() == Some((root, base + r as usize));
+                    if p.parts.is_empty() && (p.guard.is_none() || checked) && self.live[root] {
+                        self.put(root, self.regs[base + r as usize].clone());
+                        continue;
+                    }
+                }
+                Call(i) => {
+                    let c = &proto.calls[i as usize];
+                    if let Some(cache) = adaptive {
+                        if cache.ready(site) && c.kwargs.is_empty() && c.args.iter().all(|(_,spread)| !*spread) {
+                            match c.callee {
+                                Callee::Direct(id) => cache.install(site,CallDirect(i,id)),
+                                Callee::Value(r) => {
+                                    if let Value::Func(f) = &self.regs[base+r as usize] {
+                                        if let FuncKind::User(id) = f.kind() {
+                                            if f.captures().is_empty() { cache.install(site,CallUser(i,id)); }
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    if let Callee::Direct(id) = c.callee {
+                        if c.kwargs.is_empty() && c.args.iter().all(|(_, spread)| !*spread) {
+                            if let Some(profile) = &mut self.profile { profile.boundary(); }
+                            self.frames.last_mut().unwrap().pc = pc;
+                            if let Err(e) =
+                                self.enter_direct(id, &c.args, base, base + c.dst as usize)
+                            {
+                                return Err(self.remember(e, None, None));
+                            }
+                            let f = self.frames.last().unwrap();
+                            proto = f.proto;
+                            base = f.base;
+                            pc = 0;
+                            adaptive = self.execution(proto);
+                            continue;
+                        }
+                    }
+                }
+                Return(r) => {
+                    if let Some(profile) = &mut self.profile { profile.boundary(); }
+                    let value = std::mem::replace(&mut self.regs[base + r as usize], Value::None);
+                    let frame = self.frames.pop().unwrap();
+                    if frame.heap {
+                        for v in &mut self.regs[base..base + proto.nregs] {
+                            *v = Value::None;
+                        }
+                    }
+                    if !self.iterators.is_empty() {
+                        self.iterators.retain(|r, _| *r < base);
+                    }
+                    if self.frames.len() == stop {
+                        return Ok(Outcome::Value(value));
+                    }
+                    if let Some(d) = frame.dst {
+                        self.put(d, value);
+                    }
+                    let f = self.frames.last().unwrap();
+                    proto = f.proto;
+                    base = f.base;
+                    pc = f.pc;
+                    adaptive = self.execution(proto);
+                    continue;
+                }
+                _ => {}
+            }
+            if let Some(cache) = adaptive {
+                if op.is_specialized() { op = cache.deopt(proto,site); }
+            }
+            // PC is needed only on calls/faults; the spans table stays off the happy path.
+            if matches!(op, Op::Call(_)) { if let Some(profile) = &mut self.profile { profile.boundary(); } }
+            let result = self.step(op, proto, base, &mut pc, runtime, stop);
+            if let Some(code) = self.pending_exit.take() {
+                return Ok(Outcome::Exit(code));
+            }
+            match result {
+                Err(e) => {
+                    if let Some(f) = self.frames.last_mut() {
+                        f.pc = pc;
+                    }
+                    return Err(self.remember(e, None, None));
+                }
+                Ok(Some(out)) => return Ok(out),
+                Ok(None) => {}
+            }
+            // A call/return changed the active frame. Ordinary instructions do not clone Rc.
+            if matches!(op, Op::Call(_) | Op::Return(_)) {
+                let f = self.frames.last().unwrap();
+                if f.base != base {
+                    proto = f.proto;
+                    base = f.base;
+                    pc = f.pc;
+                    adaptive = self.execution(proto);
+                }
+            }
+        }
+    }
+    #[inline]
+    fn execution(&self, proto: &'p Proto) -> Option<&'p Adaptive> {
+        self.quickening.then(|| proto.adaptive.get_or_init(|| Adaptive::new(proto)))
+    }
+    #[inline(never)]
+    fn step(
+        &mut self,
+        op: Op,
+        proto: &Proto,
+        base: usize,
+        pc: &mut usize,
+        runtime: &mut dyn BuiltinContext,
+        stop: usize,
+    ) -> RtResult<Option<Outcome>> {
+        use Op::*;
+        match op {
+            Native => {},
+            Clear(start, end) => {
+                if self.frames.last().unwrap().heap {
+                    for v in &mut self.regs[base + start as usize..base + end as usize] {
+                        *v = Value::None;
+                    }
+                }
+            }
+            Const(d, k) => self.put(base + d as usize, proto.constants[k as usize].clone()),
+            Move(d, s) => self.put(base + d as usize, self.regs[base + s as usize].clone()),
+            GlobalGet(d, s) => {
+                let s = s as usize;
+                if !self.live[s] {
+                    return Err(Fault::wrong_type(format!(
+                        "`{}` has no value on this execution path",
+                        self.program.globals[s]
+                    )));
+                }
+                self.put(base + d as usize, self.regs[s].clone());
+            }
+            GlobalSet(s, r) => self.put(s as usize, self.regs[base + r as usize].clone()),
+            Check(r) => {
+                if !self.live[base + r as usize] {
+                    return Err(Fault::wrong_type(format!(
+                        "`{}` has no value on this execution path",
+                        proto
+                            .locals
+                            .iter()
+                            .find(|(_, s)| *s == r)
+                            .map(|(n, _)| n.as_str())
+                            .unwrap_or("local")
+                    )));
+                }
+            }
+            Guard(r, i, param) => {
+                let v = &self.regs[base + r as usize];
+                let (ty, expected) = &proto.guards[i as usize];
+                if !ty.matches(v) {
+                    let f = Fault::new(
+                        if v.is_none() { "R215" } else { "R206" },
+                        format!(
+                            "typed boundary expected {expected}, found {}",
+                            v.type_name()
+                        ),
+                    )
+                    .with_hint("validate dynamic data before passing it to typed code");
+                    if param {
+                        self.live[base + r as usize..base + proto.params.len()].fill(false);
+                    }
+                    return Err(f);
+                }
+            }
+            Provided(r, t) => {
+                let f = self.frames.last().unwrap();
+                if (r < 64 && f.supplied & (1u64 << r) != 0)
+                    || (r >= 64 && self.live[base + r as usize])
+                {
+                    *pc = t as usize;
+                }
+            }
+            Binary(o, d, a, b) => {
+                let v = ops::binary(
+                    o,
+                    &self.regs[base + a as usize],
+                    &self.regs[base + b as usize],
+                )?;
+                if !self.allow_nonfinite {
+                    ops::finite_result(
+                        &v,
+                        [&self.regs[base + a as usize], &self.regs[base + b as usize]],
+                    )?;
+                }
+                self.put(base + d as usize, v);
+            }
+            Unary(o, d, s) => {
+                let v = ops::unary(o, &self.regs[base + s as usize])?;
+                if !self.allow_nonfinite {
+                    ops::finite_result(&v, [&self.regs[base + s as usize]])?;
+                }
+                self.put(base + d as usize, v);
+            }
+            Compare(o, d, a, b) => {
+                let v = ops::compare(
+                    o,
+                    &self.regs[base + a as usize],
+                    &self.regs[base + b as usize],
+                )?;
+                self.put(base + d as usize, v);
+            }
+            Jump(t) => *pc = t as usize,
+            Branch(r, w, t) => {
+                if self.regs[base + r as usize].as_bool()? == w {
+                    *pc = t as usize;
+                }
+            }
+            Bool(d, s) => {
+                let v = self.regs[base + s as usize].as_bool()?;
+                self.put(base + d as usize, Value::Bool(v));
+            }
+            Call(i) => {
+                self.frames.last_mut().unwrap().pc = *pc;
+                let c = &proto.calls[i as usize];
+                let dst = base + c.dst as usize;
+                if let Callee::Direct(id) = c.callee {
+                    if c.kwargs.is_empty() && c.args.iter().all(|(_, s)| !*s) {
+                        self.enter_direct(id, &c.args, base, dst)?;
+                        return Ok(None);
+                    }
+                }
+                let (args, kwargs) = self.arguments(c, base)?;
+                match &c.callee {
+                    Callee::Direct(id) => self.enter(*id, &[], &args, &kwargs, Some(dst))?,
+                    Callee::Value(r) => {
+                        let v = self.regs[base + *r as usize].clone();
+                        if let Some(value) =
+                            ptl_rt::autograd::call_transformed(runtime, &v, &args, &kwargs, self)?
+                        {
+                            self.put(dst, value);
+                        } else {
+                            match v {
+                                Value::Func(f) => match f.kind() {
+                                    FuncKind::User(id) => {
+                                        self.enter(id, f.captures(), &args, &kwargs, Some(dst))?
+                                    }
+                                    FuncKind::Builtin(id) => {
+                                        let v = runtime.call_with(
+                                            BUILTINS[id as usize].name,
+                                            &args,
+                                            &kwargs,
+                                            self,
+                                        )?;
+                                        match v {
+                                            CallResult::Value(v) => {
+                                                if !self.allow_nonfinite {
+                                                    ops::finite_result(
+                                                        &v,
+                                                        args.iter()
+                                                            .chain(kwargs.iter().map(|(_, v)| v)),
+                                                    )?;
+                                                }
+                                                self.put(dst, v)
+                                            }
+                                            CallResult::Exit(c) => {
+                                                return Ok(Some(Outcome::Exit(c)))
+                                            }
+                                        }
+                                    }
+                                },
+                                Value::Record(_) if ptl_rt::py::is_handle(&v) => {
+                                    let r = ptl_rt::py::with_caller(&mut *runtime, self, || {
+                                        ptl_rt::py::call(&v, &args, &kwargs)
+                                    })?;
+                                    self.put(dst, r)
+                                }
+                                other => {
+                                    return Err(Fault::wrong_type(format!(
+                                        "{} is not callable",
+                                        other.type_name()
+                                    )))
+                                }
+                            }
+                        }
+                    }
+                    Callee::Builtin(n) => {
+                        let v = runtime.call_with(n, &args, &kwargs, self)?;
+                        match v {
+                            CallResult::Value(v) => {
+                                if !self.allow_nonfinite {
+                                    ops::finite_result(
+                                        &v,
+                                        args.iter().chain(kwargs.iter().map(|(_, v)| v)),
+                                    )?;
+                                }
+                                self.put(dst, v)
+                            }
+                            CallResult::Exit(c) => return Ok(Some(Outcome::Exit(c))),
+                        }
+                    }
+                    Callee::Method { receiver, name } => {
+                        let at = base + *receiver as usize;
+                        let mutable = ptl_rt::builtins::lookup(self.regs[at].type_name(), name)
+                            .is_some_and(|s| s.purity == ptl_rt::builtins::Purity::Mutates);
+                        let mut v = std::mem::replace(&mut self.regs[at], Value::None);
+                        // PlaceGet captured the receiver before evaluating arguments.
+                        // Its matching write-back still owns that same list, but this
+                        // is an implementation temporary, not a language-level copy.
+                        // Drop that owner during non-callback list methods. Real copies
+                        // (including arguments and iterator snapshots) remain owners.
+                        // Callback methods such as sort must keep globals readable.
+                        let reuse = if matches!(name.as_str(), "append" | "extend" | "insert" | "pop" | "remove" | "reverse" | "clear") {
+                            match proto.code.get(*pc).copied() {
+                                Some(Op::PlaceSet(i, r)) if r == *receiver => {
+                                    let p = &proto.places[i as usize];
+                                    let root = if p.global { p.root as usize } else { base + p.root as usize };
+                                    let preserves = p.guard.is_none_or(|g| list_method_preserves(&proto.guards[g as usize].0, name, &args, &kwargs));
+                                    // A popped tensor may fail the finite-result check
+                                    // after mutation; retain the old binding in that case.
+                                    let finite = name != "pop" || self.allow_nonfinite || finite_pop(&v, &args, &kwargs);
+                                    if p.parts.is_empty() && preserves && finite && matches!((&v, &self.regs[root]),
+                                        (Value::List(a), Value::List(b)) if ptl_rt::List::ptr_eq(a, b)) {
+                                        self.regs[root] = Value::None;
+                                        Some(root)
+                                    } else { None }
+                                }
+                                _ => None,
+                            }
+                        } else { None };
+                        let result = runtime.method_with(&mut v, name, &args, &kwargs, self);
+                        if let Some(root) = reuse { self.regs[root] = v.clone(); }
+                        // Restore the receiver even on faults, for exact locals.
+                        self.regs[at] = v;
+                        let result = result?;
+                        if !self.allow_nonfinite {
+                            ops::finite_result(
+                                &result,
+                                std::iter::once(&self.regs[at])
+                                    .chain(args.iter())
+                                    .chain(kwargs.iter().map(|(_, v)| v)),
+                            )?;
+                        }
+                        if let Some(root) = reuse { self.checked_writeback = Some((root, at)); }
+                        // The compiler captures a place before the receiver's type is
+                        // known. Only mutating methods write that snapshot back.
+                        // Writing a read-only indexed/sliced str is invalid, and a
+                        // read-only callback must not undo changes to its root.
+                        if !mutable && matches!(proto.code.get(*pc), Some(Op::PlaceSet(_, r)) if r == receiver) {
+                            *pc += 1;
+                        }
+                        self.put(dst, result);
+                    }
+                    Callee::MutBuiltin { receiver, name } => {
+                        let at = base + *receiver as usize;
+                        let mut v = std::mem::replace(&mut self.regs[at], Value::None);
+                        let result = runtime.call_mut(name, &mut v, &args, &kwargs);
+                        self.regs[at] = v;
+                        match result? {
+                            CallResult::Value(v) => {
+                                if !self.allow_nonfinite {
+                                    ops::finite_result(
+                                        &v,
+                                        args.iter().chain(kwargs.iter().map(|(_, v)| v)),
+                                    )?;
+                                }
+                                self.put(dst, v)
+                            }
+                            CallResult::Exit(c) => return Ok(Some(Outcome::Exit(c))),
+                        }
+                    }
+                }
+            }
+            Return(r) => {
+                let value = std::mem::replace(&mut self.regs[base + r as usize], Value::None);
+                let frame = self.frames.pop().unwrap();
+                if frame.heap {
+                    for v in &mut self.regs[base..base + proto.nregs] {
+                        *v = Value::None;
+                    }
+                }
+                if !self.iterators.is_empty() {
+                    self.iterators.retain(|r, _| *r < base);
+                }
+                if let Some(d) = frame.dst {
+                    self.put(d, value.clone());
+                }
+                if self.frames.len() == stop {
+                    return Ok(Some(Outcome::Value(value)));
+                }
+            }
+            List(d) => self.put(base + d as usize, Value::list(vec![])),
+            Tuple(d) => {
+                let v = std::mem::replace(&mut self.regs[base + d as usize], Value::None);
+                let Value::List(l) = v else {
+                    return Err(Fault::wrong_type("invalid tuple construction"));
+                };
+                self.put(base + d as usize, Value::tuple(l.into_vec()));
+            }
+            Set(d) => self.put(base + d as usize, Value::Set(ptl_rt::Set::new())),
+            Dict(d) => self.put(base + d as usize, Value::Dict(ptl_rt::Dict::new())),
+            Append(d, s) => {
+                let v = self.regs[base + s as usize].clone();
+                match &mut self.regs[base + d as usize] {
+                    Value::List(l) => l.append(v),
+                    Value::Set(s) => {
+                        s.add(v)?;
+                    }
+                    _ => return Err(Fault::wrong_type("invalid comprehension destination")),
+                }
+            }
+            DictInsert(d, k, v) => {
+                let k = self.regs[base + k as usize].clone();
+                let v = self.regs[base + v as usize].clone();
+                if let Value::Dict(d) = &mut self.regs[base + d as usize] {
+                    d.insert(k, v)?;
+                } else {
+                    return Err(Fault::wrong_type("invalid dict destination"));
+                }
+            }
+            Extend(d, s) => {
+                let values: Vec<_> = self.regs[base + s as usize].iter()?.collect();
+                match &mut self.regs[base + d as usize] {
+                    Value::List(l) => l.extend(values),
+                    Value::Set(s) => {
+                        for v in values {
+                            s.add(v)?;
+                        }
+                    }
+                    _ => return Err(Fault::wrong_type("invalid expansion")),
+                }
+            }
+            DictUpdate(d, s) => {
+                let Value::Dict(other) = self.regs[base + s as usize].clone() else {
+                    return Err(Fault::wrong_type("dict expansion requires a dict"));
+                };
+                if let Value::Dict(d) = &mut self.regs[base + d as usize] {
+                    d.update(&other);
+                }
+            }
+            PlaceGet(d, i) => {
+                let place = &proto.places[i as usize];
+                let root = if place.global {
+                    place.root as usize
+                } else {
+                    base + place.root as usize
+                };
+                if !self.live[root] {
+                    return Err(Fault::wrong_type(format!(
+                        "`{}` has no value on this execution path",
+                        place.name
+                    )));
+                }
+                let mut v = self.regs[root].clone();
+                for part in &place.parts {
+                    v = get_segment(&v, part, &self.regs, base)?;
+                }
+                self.put(base + d as usize, v);
+            }
+            PlaceSet(i, _) | PlaceDel(i) => {
+                let place = &proto.places[i as usize];
+                let root = if place.global {
+                    place.root as usize
+                } else {
+                    base + place.root as usize
+                };
+                if !self.live[root] {
+                    return Err(Fault::wrong_type(format!(
+                        "`{}` has no value on this execution path",
+                        place.name
+                    )));
+                }
+                let value = if let PlaceSet(_, s) = op {
+                    Some(self.regs[base + s as usize].clone())
+                } else {
+                    None
+                };
+                let prior = self.checked_writeback.take();
+                let checked = matches!(op, PlaceSet(_, s) if prior == Some((root, base + s as usize)));
+                let preserves = place.guard.is_none_or(|g| list_write_preserves(&proto.guards[g as usize].0, &self.regs[root], &place.parts, value.as_ref()));
+                let guard_preserved = preserves || checked;
+                let mut v = if guard_preserved {
+                    std::mem::replace(&mut self.regs[root], Value::None)
+                } else { self.regs[root].clone() };
+                let updated = update_path(&mut v, &place.parts, value, &self.regs, base);
+                if let Err(error) = updated {
+                    if guard_preserved { self.regs[root] = v; }
+                    return Err(error);
+                }
+                if matches!(op, PlaceSet(..)) {
+                    if let Some(i) = place.guard.filter(|_| !guard_preserved) {
+                        let (ty, expected) = &proto.guards[i as usize];
+                        if !ty.matches(&v) {
+                            return Err(boundary_fault(&v, expected));
+                        }
+                    }
+                }
+                self.put(root, v);
+            }
+            TensorIndex(d, s, i) => {
+                let indices = tensor_indices(&proto.indices[i as usize], &self.regs, base)?;
+                let obj = &self.regs[base + s as usize];
+                let v = if let Value::Tensor(t) = obj {
+                    t.slice(&indices)?
+                } else {
+                    obj.get_item(&tuple_index(&proto.indices[i as usize], &self.regs, base)?)?
+                };
+                self.put(base + d as usize, v);
+            }
+            SetLiteral(d, constant) => {
+                let values = self.regs[base + d as usize].iter()?.collect();
+                self.put(
+                    base + d as usize,
+                    Value::Set(ptl_rt::Set::from_literal(values, constant)?),
+                );
+            }
+            Attr(d, s, n) => {
+                let v = ops::attr(&self.regs[base + s as usize], &proto.names[n as usize])?;
+                self.put(base + d as usize, v);
+            }
+            Index(d, s, i) => {
+                let v = self.regs[base + s as usize].get_item(&self.regs[base + i as usize])?;
+                self.put(base + d as usize, v);
+            }
+            Slice(d, s, a, b, c) => {
+                let v = self.regs[base + s as usize].get_slice(
+                    ops::bound(&self.regs[base + a as usize])?,
+                    ops::bound(&self.regs[base + b as usize])?,
+                    ops::bound(&self.regs[base + c as usize])?,
+                )?;
+                self.put(base + d as usize, v);
+            }
+            SetIndex(s, i, v) => {
+                let i = self.regs[base + i as usize].clone();
+                let v = self.regs[base + v as usize].clone();
+                self.regs[base + s as usize].set_item(i, v)?;
+            }
+            SetAttr(s, n, v) => {
+                let v = self.regs[base + v as usize].clone();
+                ops::set_attr(
+                    &mut self.regs[base + s as usize],
+                    &proto.names[n as usize],
+                    v,
+                )?;
+            }
+            SetSlice(s, a, b, c, v) => {
+                let (a, b, c, v) = (
+                    self.regs[base + a as usize].clone(),
+                    self.regs[base + b as usize].clone(),
+                    self.regs[base + c as usize].clone(),
+                    self.regs[base + v as usize].clone(),
+                );
+                ops::set_slice(&mut self.regs[base + s as usize], &a, &b, &c, &v)?;
+            }
+            DelIndex(s, i) => {
+                let i = self.regs[base + i as usize].clone();
+                ops::del_index(&mut self.regs[base + s as usize], &i)?;
+            }
+            DelSlice(s, a, b, c) => {
+                let (a, b, c) = (
+                    self.regs[base + a as usize].clone(),
+                    self.regs[base + b as usize].clone(),
+                    self.regs[base + c as usize].clone(),
+                );
+                ops::del_slice(&mut self.regs[base + s as usize], &a, &b, &c)?;
+            }
+            Iter(i, s) => {
+                let v = self.regs[base + s as usize].iter()?;
+                self.iterators.insert(base + i as usize, v);
+            }
+            Next(d, i, t) => {
+                let v = self.iterators.get_mut(&(base + i as usize)).unwrap().next();
+                if let Some(v) = v {
+                    self.put(base + d as usize, v);
+                } else {
+                    *pc = t as usize;
+                }
+            }
+            Unpack(s, i) => {
+                let values: Vec<_> = self.regs[base + s as usize].iter()?.collect();
+                let targets = &proto.unpacks[i as usize];
+                if values.len() != targets.len() {
+                    return Err(Fault::wrong_type(format!(
+                        "unpacking requires {} values",
+                        targets.len()
+                    )));
+                }
+                for (r, v) in targets.iter().zip(values) {
+                    self.put(base + *r as usize, v);
+                }
+            }
+            Record(d, start, n) => {
+                let values =
+                    self.regs[base + start as usize..base + start as usize + n as usize].to_vec();
+                let ty = proto
+                    .record
+                    .clone()
+                    .ok_or_else(|| Fault::wrong_type("missing record type"))?;
+                let v = ptl_rt::Record::new(ty, values)?;
+                self.put(base + d as usize, Value::Record(v));
+            }
+            Closure(d, i) => {
+                let c = &proto.closures[i as usize];
+                let captures = c
+                    .captures
+                    .iter()
+                    .map(|r| self.regs[base + *r as usize].clone())
+                    .collect();
+                self.put(
+                    base + d as usize,
+                    Value::Func(Func::new(
+                        FuncKind::User(c.function),
+                        function_name(&self.program.functions[c.function as usize].name),
+                        captures,
+                    )),
+                );
+            }
+            Format(d, s, spec, conv) => {
+                let spec = fmt::str(&self.regs[base + spec as usize]);
+                let original = &self.regs[base + s as usize];
+                let converted = match conv {
+                    b's' => Some(Value::str(&fmt::str(original))),
+                    b'a' => Some(Value::str(&ascii_repr(original))),
+                    _ => None,
+                };
+                let value = converted.as_ref().unwrap_or(original);
+                let text = fmt::format(value, &spec, conv == b'r').map_err(|e| {
+                    Fault::new(e.code(), format!("invalid format spec {spec:?}: {e:?}"))
+                })?;
+                self.put(base + d as usize, Value::str(&text));
+            }
+            Concat(d, s) => {
+                let a = std::mem::replace(&mut self.regs[base + d as usize], Value::None);
+                let Value::Str(a) = a else {
+                    return Err(Fault::wrong_type("invalid f-string"));
+                };
+                let b = Str::new(&fmt::str(&self.regs[base + s as usize]));
+                self.put(base + d as usize, Value::Str(Str::concat(&a, &b)));
+            }
+            Assert(r, i) => {
+                if !self.regs[base + r as usize].as_bool()? {
+                    self.frames.last_mut().unwrap().pc = *pc;
+                    let a = &proto.assertions[i as usize];
+                    let msg = a
+                        .message
+                        .map(|r| fmt::str(&self.regs[base + r as usize]))
+                        .unwrap_or_else(|| "assertion failed".into());
+                    let (left, right) = a
+                        .sides
+                        .map(|(l, r)| {
+                            (
+                                Some(fmt::repr(&self.regs[base + l as usize])),
+                                Some(fmt::repr(&self.regs[base + r as usize])),
+                            )
+                        })
+                        .unwrap_or_default();
+                    return Err(self.remember(Fault::new("R209", msg), left, right));
+                }
+            }
+            Fail(r) => return Err(Fault::new("R216", fmt::str(&self.regs[base + r as usize]))),
+            _ => unreachable!("specialized instruction escaped dispatch"),
+        }
+        Ok(None)
+    }
+}
+impl Caller for Vm<'_> {
+    fn globals(&mut self) -> Option<ptl_rt::thread::Globals> {
+        let n = self.program.globals.len();
+        Some(ptl_rt::thread::snapshot(&self.regs[..n], &self.live[..n]))
+    }
+    fn call_in(
+        &mut self,
+        runtime: &mut dyn BuiltinContext,
+        function: &Value,
+        args: &[Value],
+    ) -> RtResult<Value> {
+        let Value::Func(f) = function else {
+            return Err(Fault::wrong_type("callback is not callable"));
+        };
+        if let Some(v) = ptl_rt::autograd::call_transformed(runtime, function, args, &[], self)? {
+            return Ok(v);
+        }
+        let outcome = match f.kind() {
+            FuncKind::User(id) => self.invoke(id, f.captures(), args, &[], runtime)?,
+            FuncKind::Builtin(id) => {
+                match runtime.call_with(BUILTINS[id as usize].name, args, &[], self)? {
+                    CallResult::Value(v) => Outcome::Value(v),
+                    CallResult::Exit(c) => Outcome::Exit(c),
+                }
+            }
+        };
+        match outcome {
+            Outcome::Value(v) => Ok(v),
+            Outcome::Exit(c) => {
+                self.pending_exit = Some(c);
+                Err(Fault::new("I799", "non-local callback exit"))
+            }
+        }
+    }
+}
+fn ascii_repr(value: &Value) -> String {
+    let mut out = String::new();
+    for c in fmt::repr(value).chars() {
+        if c.is_ascii() {
+            out.push(c)
+        } else if c as u32 <= 255 {
+            out.push_str(&format!("\\x{:02x}", c as u32))
+        } else if c as u32 <= 65535 {
+            out.push_str(&format!("\\u{:04x}", c as u32))
+        } else {
+            out.push_str(&format!("\\U{:08x}", c as u32))
+        }
+    }
+    out
+}
+
+fn tensor_indices(parts: &[Segment], regs: &[Value], base: usize) -> RtResult<Vec<Idx>> {
+    let mut out = vec![];
+    for p in parts {
+        match p {
+            Segment::Item(r) => {
+                let v = &regs[base + *r as usize];
+                out.push(if v.is_none() {
+                    Idx::NewAxis
+                } else {
+                    Idx::At(ops::integer(v)? as isize)
+                });
+            }
+            Segment::Slice(a, b, c) => out.push(Idx::Range {
+                start: ops::bound(&regs[base + *a as usize])?.map(|n| n as isize),
+                end: ops::bound(&regs[base + *b as usize])?.map(|n| n as isize),
+                step: ops::bound(&regs[base + *c as usize])?.unwrap_or(1) as isize,
+            }),
+            Segment::Ellipsis => out.push(Idx::Ellipsis),
+            Segment::Tensor(ps) => out.extend(tensor_indices(ps, regs, base)?),
+            _ => return Err(Fault::wrong_type("invalid tensor index")),
+        }
+    }
+    Ok(out)
+}
+fn get_segment(v: &Value, p: &Segment, regs: &[Value], base: usize) -> RtResult<Value> {
+    match p {
+        Segment::Item(r) => v.get_item(&regs[base + *r as usize]),
+        Segment::Slice(a, b, c) => v.get_slice(
+            ops::bound(&regs[base + *a as usize])?,
+            ops::bound(&regs[base + *b as usize])?,
+            ops::bound(&regs[base + *c as usize])?,
+        ),
+        Segment::Field(n) => ops::attr(v, n),
+        Segment::Tensor(ps) => match v {
+            Value::Tensor(t) => t.slice(&tensor_indices(ps, regs, base)?),
+            _ => v.get_item(&tuple_index(ps, regs, base)?),
+        },
+        Segment::Ellipsis => match v {
+            Value::Tensor(t) => t.slice(&[Idx::Ellipsis]),
+            _ => Err(Fault::wrong_type(
+                "multidimensional indexing needs a tensor",
+            )),
+        },
+    }
+}
+fn update_path(
+    v: &mut Value,
+    parts: &[Segment],
+    value: Option<Value>,
+    regs: &[Value],
+    base: usize,
+) -> RtResult<()> {
+    if parts.is_empty() {
+        *v = value.ok_or_else(|| Fault::wrong_type("cannot delete a binding"))?;
+        return Ok(());
+    }
+    let p = &parts[0];
+    if parts.len() > 1 {
+        let mut child = get_segment(v, p, regs, base)?;
+        update_path(&mut child, &parts[1..], value, regs, base)?;
+        return set_segment(v, p, child, regs, base);
+    }
+    if let Some(x) = value {
+        set_segment(v, p, x, regs, base)
+    } else {
+        match p {
+            Segment::Item(i) => ops::del_index(v, &regs[base + *i as usize]),
+            Segment::Slice(a, b, c) => ops::del_slice(
+                v,
+                &regs[base + *a as usize],
+                &regs[base + *b as usize],
+                &regs[base + *c as usize],
+            ),
+            _ => Err(Fault::wrong_type("invalid deletion target")),
+        }
+    }
+}
+// Existing elements passed the binding's annotation guard. Validate only new
+// elements for these callback-free methods, rather than rescan a growing list.
+fn list_method_preserves(guard: &TypeSpec, name: &str, args: &[Value], kwargs: &Keywords) -> bool {
+    match guard {
+        TypeSpec::Name(n) if matches!(n.as_str(), "Any" | "list") => true,
+        TypeSpec::Apply(n, ts) if n == "list" && ts.len() == 1 => {
+            let item = &ts[0];
+            match name {
+                "append" if kwargs.is_empty() && args.len() == 1 => item.matches(&args[0]),
+                "insert" if kwargs.is_empty() && args.len() == 2 => item.matches(&args[1]),
+                "extend" if kwargs.is_empty() && args.len() == 1 => args[0].iter().is_ok_and(|mut xs| xs.all(|v| item.matches(&v))),
+                "pop" | "remove" | "reverse" | "clear" => true,
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+fn finite_pop(value: &Value, args: &[Value], kwargs: &Keywords) -> bool {
+    let Value::List(xs) = value else { return false; };
+    if !kwargs.is_empty() { return false; }
+    let index = match args {
+        [] => -1,
+        [Value::Int(n)] => *n,
+        _ => return false,
+    };
+    xs.get(index).is_ok_and(|v| ops::finite_result(v, std::iter::empty()).is_ok())
+}
+fn list_write_preserves(guard: &TypeSpec, root: &Value, parts: &[Segment], value: Option<&Value>) -> bool {
+    if !matches!(root, Value::List(_)) { return false; }
+    let item = match guard {
+        TypeSpec::Name(n) if matches!(n.as_str(), "Any" | "list") => None,
+        TypeSpec::Apply(n, ts) if n == "list" && ts.len() == 1 => Some(&ts[0]),
+        _ => return false,
+    };
+    match parts {
+        [Segment::Item(_)] => value.is_none_or(|v| item.is_none_or(|t| t.matches(v))),
+        [Segment::Slice(..)] => value.is_none_or(|v| item.is_none_or(|t| v.iter().is_ok_and(|mut xs| xs.all(|v| t.matches(&v))))),
+        _ => false,
+    }
+}
+fn set_segment(v: &mut Value, p: &Segment, x: Value, regs: &[Value], base: usize) -> RtResult<()> {
+    match p {
+        Segment::Item(i) => v.set_item(regs[base + *i as usize].clone(), x),
+        Segment::Field(n) => ops::set_attr(v, n, x),
+        Segment::Slice(a, b, c) => {
+            if let Value::Tensor(t) = v {
+                t.assign_slice(&tensor_indices(std::slice::from_ref(p), regs, base)?, &x)
+            } else {
+                ops::set_slice(
+                    v,
+                    &regs[base + *a as usize],
+                    &regs[base + *b as usize],
+                    &regs[base + *c as usize],
+                    &x,
+                )
+            }
+        }
+        Segment::Tensor(ps) => {
+            if let Value::Tensor(t) = v {
+                t.assign_slice(&tensor_indices(ps, regs, base)?, &x)
+            } else {
+                v.set_item(tuple_index(ps, regs, base)?, x)
+            }
+        }
+        Segment::Ellipsis => {
+            if let Value::Tensor(t) = v {
+                t.assign_slice(&[Idx::Ellipsis], &x)
+            } else {
+                Err(Fault::wrong_type(
+                    "multidimensional assignment needs a tensor",
+                ))
+            }
+        }
+    }
+}
+
+fn function_name(name: &str) -> &str {
+    name.strip_prefix("fn ")
+        .or_else(|| name.strip_prefix("type "))
+        .unwrap_or(name)
+}
+
+fn tuple_index(parts: &[Segment], regs: &[Value], base: usize) -> RtResult<Value> {
+    let mut values = Vec::with_capacity(parts.len());
+    for p in parts {
+        if let Segment::Item(r) = p {
+            values.push(regs[base + *r as usize].clone());
+        } else {
+            return Err(Fault::wrong_type("invalid index for a non-tensor"));
+        }
+    }
+    Ok(Value::tuple(values))
+}
+
+#[inline]
+fn is_heap(value: &Value) -> bool {
+    !matches!(
+        value,
+        Value::None | Value::Int(_) | Value::Float(_) | Value::Bool(_)
+    )
+}
+
+fn boundary_fault(v: &Value, expected: &str) -> Fault {
+    Fault::new(
+        if v.is_none() { "R215" } else { "R206" },
+        format!(
+            "typed boundary expected {expected}, found {}",
+            v.type_name()
+        ),
+    )
+    .with_hint("validate dynamic data before passing it to typed code")
+}
+
+#[inline]
+fn scalar_compare(op: Compare, ordering: std::cmp::Ordering) -> Option<bool> {
+    use std::cmp::Ordering::*;
+    Some(match op {
+        Compare::Eq => ordering == Equal, Compare::Ne => ordering != Equal,
+        Compare::Lt => ordering == Less, Compare::Le => ordering != Greater,
+        Compare::Gt => ordering == Greater, Compare::Ge => ordering != Less,
+        _ => return None,
+    })
+}

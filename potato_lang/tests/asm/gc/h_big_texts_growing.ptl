@@ -1,0 +1,13 @@
+# A text that grows to about 150 KB one piece at a time. Each step throws the old big text away,
+# so big blocks are freed and reused while small blocks are made too.
+var big = ""
+var small_total = 0
+for i in 1..301
+    big = big + "abcdefghij" * 50 + "[{i}]"
+    let junk = "junk " * (i % 17 + 1)
+    small_total += len(junk)
+end
+say "Length: {len(big)}, small pieces made: {small_total}"
+say "Start: {slice(big, 0, 20)}"
+say "Found [150] at {index_of(big, "[150]")}"
+say "Tail: {slice(big, len(big) - 12, len(big))}"

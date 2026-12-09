@@ -1,0 +1,30 @@
+# A list whose only reference is inside another list, which is itself the only thing a function
+# gives back, while a lot of garbage is made. Every collection must keep the inner lists, their
+# texts, and the nested numbers, however deep they sit.
+fn make_pack(n)
+    var inner = []
+    for i in 1..n + 1
+        inner += "inner {i} of {n}" * 2
+        let junk = "junk {i}" * 4 # garbage between the kept texts
+    end
+    let outer = [inner, "pack of {n}", [n, n * n]]
+    ret outer
+end
+
+var keepers = []
+for round in 1..26
+    var pack = make_pack(round + 10) # the pack is held only by `pack`, then by `keepers`
+    keepers += pack
+    for k in 1..21
+        let noise = [k, "noise {round} {k}"]
+    end
+end
+
+var total = 0
+for pack in keepers
+    total += len(pack[0])
+    total += pack[2][1]
+end
+say "Packs kept: {len(keepers)}. Inner items and sizes add up to {total}."
+say "First pack's first text: {keepers[0][0][0]}"
+say "Last pack's label: {keepers[24][1]}"

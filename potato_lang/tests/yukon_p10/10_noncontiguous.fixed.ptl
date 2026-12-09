@@ -1,0 +1,11 @@
+fn reshape_view()
+    let x = ones(1024, 1024)
+    let view = (transpose(x)).copy()
+    var total = 0.0
+    for i in range(1200)
+        let flat = reshape(view, (1048576,))
+        total += float(flat[0])
+    end
+    return total
+end
+print(reshape_view())

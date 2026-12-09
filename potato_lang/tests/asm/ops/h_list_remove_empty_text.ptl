@@ -1,0 +1,7 @@
+# Hardening: an empty text made at run time is equal to an empty text literal, inside lists too.
+let xs = ["", "a", "", "b"]
+remove(xs, "")
+say xs == ["a", "", "b"], xs[0] == "a"
+let e = "a" * 0
+remove(xs, e)
+say xs == ["a", "b"], xs[-1] == "b"

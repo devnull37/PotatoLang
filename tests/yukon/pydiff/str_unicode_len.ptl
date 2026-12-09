@@ -1,0 +1,5 @@
+let u = "héllo wörld 🥔"
+print(len(u), u[1], u[-1], u[::-1])
+print([ch for ch in "naïve"])
+print(ord("é"), chr(233), ord("🥔"), chr(128020))
+print("🥔" * 3, len("🥔" * 3))

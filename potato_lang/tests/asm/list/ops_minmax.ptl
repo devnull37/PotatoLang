@@ -1,0 +1,9 @@
+# min and max take several values, or one list of values. Ints only here.
+say min(3, 1, 2)
+say max(3, 1, 2)
+say min([4, 2, 8])
+say max([4, 2, 8])
+say min(-1, -7, 0)
+say max(range(-5, 6))
+say min(range(-5, 6))
+say max(7, 7)

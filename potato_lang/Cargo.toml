@@ -1,6 +1,40 @@
 [package]
 name = "potatolang"
-version = "0.2.0"  # Matches your VERSION constant
-edition = "2021"   # Use the 2021 edition of Rust (or whichever you prefer)
-authors = ["Faris Al-Lafi"]  # Add your name or handle!
-description = "A custom programming language"
+version = "2.0.0"
+edition = "2021"
+authors = ["Faris Al-Lafi"]
+description = "PotatoLang 2.0 \"Yukon\": a tiny language built for agents. Interprets, tests, formats, and bakes into Rust, JavaScript, Python and x86-64."
+license = "Apache-2.0"
+repository = "https://github.com/devnull37/PotatoLang"
+readme = "../README.md"
+keywords = ["language", "interpreter", "transpiler", "potato", "education"]
+categories = ["compilers"]
+build = "build.rs"
+
+[lib]
+name = "potatolang"
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib"]
+
+[[bin]]
+name = "potato"
+path = "src/main.rs"
+
+[features]
+default = ["jit"]
+# P4 typed-HIR lowering; the VM-only/wasm build stays dependency-free of Cranelift.
+jit = ["dep:ptl_jit"]
+# Count executed instruction pairs in the VM and print the top ones to stderr at the end of a
+# run (to find superinstruction candidates). Slow; for development only.
+vm-profile = []
+
+[dependencies]
+ptl_jit = { path = "../ptl_jit", optional = true }
+ptl_vm = { path = "../ptl_vm" }
+ptl_rt = { path = "../ptl_rt" }
+ptl_tensor = { path = "../ptl_tensor" }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+strip = true

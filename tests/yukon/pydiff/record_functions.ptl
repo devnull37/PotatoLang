@@ -1,0 +1,12 @@
+type Vec(x: float, y: float)
+fn add(a: Vec, b: Vec) -> Vec
+    return Vec(a.x + b.x, a.y + b.y)
+end
+fn scale(v: Vec, k: float) -> Vec
+    return Vec(v.x * k, v.y * k)
+end
+fn length(v: Vec) -> float
+    return math.sqrt(v.x ** 2 + v.y ** 2)
+end
+let v = add(Vec(1.0, 2.0), scale(Vec(1.0, 1.0), 2.0))
+print(v, length(Vec(3.0, 4.0)))

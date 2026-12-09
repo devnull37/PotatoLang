@@ -1,0 +1,9 @@
+let xs = [1]
+if len(xs) > 0
+    print("non-empty")
+end
+var n = 3
+while n > 0
+    n -= 1
+end
+print(n, len("x") == 0)

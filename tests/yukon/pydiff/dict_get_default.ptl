@@ -1,0 +1,4 @@
+let stock = {"russet": 12, "gold": 0}
+print(stock.get("russet", 0), stock.get("blue", 0), stock.get("gold", -1))
+let maybe = stock.get("blue")
+print(maybe is None, maybe)
