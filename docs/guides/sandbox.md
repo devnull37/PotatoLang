@@ -242,23 +242,26 @@ Measured with `python3 bench/sandbox/run.py` on a shared 16-vCPU VPS under load,
 
 | Measurement | PotatoLang sandbox | CPython 3.13.5 | Ratio |
 |---|---|---|---|
-| In-process eval of `1 + 2 * 3` | 0.31 ms | (no in-process sandbox) | |
-| Fresh process, print one expression | 3.68 ms | 15.77 ms | 4.3x faster |
-| 100 small scripts, 2 threads (one sandbox each) vs 2 worker processes | 201.1 ms | 881.3 ms | 4.4x faster |
-| Typed numeric loop kernel (JIT, fuel metered), warm | 9.17 ms | 197.41 ms | 21.5x faster |
-| 64x64 matmul, normalize, mean, warm (CPython: pure lists, NumPy not installed) | 2.45 ms | 19.04 ms | 7.8x faster |
-| CSV + JSON filter and aggregate, 1,000 rows each, warm | 16.47 ms | 2.92 ms | 5.6x slower |
-| Same CSV + JSON workload, fresh process each run | 21.78 ms | 31.93 ms | 1.5x faster |
+| In-process eval of `1 + 2 * 3` | 51.9 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` | 1.90 us | (no in-process sandbox) | |
+| Fresh process, print one expression | 4.89 ms | 17.37 ms | 3.6x faster |
+| 100 small scripts, 2 threads (one sandbox each) vs 2 worker processes | 114.1 ms | 1085.3 ms | 9.5x faster |
+| Same 100 scripts, one shared `CompiledProgram` | 9.45 ms | 1085.3 ms | 115x faster |
+| Typed numeric loop kernel (JIT, fuel metered), warm | 8.71 ms | 178.06 ms | 20.4x faster |
+| 64x64 matmul, normalize, mean, warm (CPython: pure lists, NumPy not installed) | 0.84 ms | 18.70 ms | 22.3x faster |
+| CSV + JSON filter and aggregate, 1,000 rows each, warm | 5.03 ms | 2.96 ms | 1.7x slower |
+| Same, compiled once, then `eval_compiled` | 4.27 ms | 2.96 ms | 1.4x slower |
+| Same CSV + JSON workload, fresh process each run | 11.48 ms | 33.84 ms | 2.9x faster |
 
 Read the table with these limits in mind:
 
-- PotatoLang times include parsing, type checking and compiling on every run; the warm CPython
-  times exclude interpreter startup. The fresh-process rows include startup on both sides.
-- The CSV and JSON workload is slower than CPython when CPython is already warm: CPython's `csv`
-  and `json` are C modules, and the sandbox spends about half of its time checking and compiling
-  the program. It wins only when each run needs a fresh process.
-- The 100-script row compares isolated runs with isolated runs. Without any isolation, CPython runs
-  the same 100 scripts in one process in 159.2 ms on one thread and 140.8 ms on two (the GIL).
+- PotatoLang `eval` times include parsing, type checking and compiling on every run;
+  `eval_compiled` runs a program compiled once. The warm CPython times exclude interpreter
+  startup. The fresh-process rows include startup on both sides.
+- The CSV and JSON workload is still slower than CPython when CPython is already warm: CPython's
+  `csv` and `json` are C modules, and the program's own loop runs on the bytecode VM.
+- The 100-script rows compare isolated runs with isolated runs. Without any isolation, CPython runs
+  the same 100 scripts in one process in 142.7 ms on one thread and 147.8 ms on two (the GIL).
 - The tensor baseline is pure CPython lists because NumPy is not installed on the benchmark machine;
   no NumPy comparison has been measured.
 
