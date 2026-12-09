@@ -14,8 +14,9 @@ and evaluation harnesses.** Write standard Python 3 (`--dialect py`, the default
 or classic PotatoLang (`.ptl`). Both run on the same type-checked bytecode VM and fuel-metered JIT,
 with no CPython, no containers and no `pip install`.
 
-- **Fast.** A strict in-process sandbox eval takes a median of 0.31 ms; a fresh `potato sandbox`
-  process takes 3.7 ms against 15.8 ms for `python3` ([sandbox measurements](bench/sandbox/measurements.txt)).
+- **Fast.** A strict in-process sandbox eval takes a median of 52 us, and 1.9 us for a program
+  compiled once with `Sandbox::compile`; a fresh `potato sandbox` process takes 4.9 ms against 17.4 ms
+  for `python3` ([sandbox measurements](bench/sandbox/measurements.txt)).
 - **Deny by default.** Files, network, environment, subprocesses, threads, native code and the Python
   bridge are off. Fuel, memory, wall-time and output budgets stop runaway code, and `try`/`except` cannot
   catch those faults. 17 of 17 escape and exhaustion attacks are blocked in the
@@ -129,15 +130,17 @@ every process at `nice -n 19`; reproduce with `python3 bench/sandbox/run.py`):
 
 | Workload | PotatoLang sandbox | CPython | Ratio |
 |---|---|---|---|
-| Fresh process, print one expression | 3.68 ms | 15.77 ms | 4.3x faster |
-| 100 small scripts on 2 threads (one sandbox each) vs 2 worker processes | 201.1 ms | 881.3 ms | 4.4x faster |
-| Typed numeric loop on the JIT, fuel metered, warm | 9.17 ms | 197.41 ms | 21.5x faster |
-| 64x64 matmul + normalize + mean, warm (CPython uses lists; NumPy was not installed) | 2.45 ms | 19.04 ms | 7.8x faster |
-| CSV + JSON filter and aggregate, 1,000 rows each, warm | 16.47 ms | 2.92 ms | 5.6x slower |
-| The same CSV + JSON workload, fresh process each run | 21.78 ms | 31.93 ms | 1.5x faster |
+| Fresh process, print one expression | 4.89 ms | 17.37 ms | 3.6x faster |
+| 100 small scripts on 2 threads (one sandbox each) vs 2 worker processes | 114.1 ms | 1085.3 ms | 9.5x faster |
+| The same 100 scripts from one shared compiled program | 9.45 ms | 1085.3 ms | 115x faster |
+| Typed numeric loop on the JIT, fuel metered, warm | 8.71 ms | 178.06 ms | 20.4x faster |
+| 64x64 matmul + normalize + mean, warm (CPython uses lists; NumPy was not installed) | 0.84 ms | 18.70 ms | 22.3x faster |
+| CSV + JSON filter and aggregate, 1,000 rows each, warm | 5.03 ms | 2.96 ms | 1.7x slower |
+| The same CSV + JSON workload, fresh process each run | 11.48 ms | 33.84 ms | 2.9x faster |
 
-Sandbox times include parsing, type checking and compiling on every run. Warm CPython already has its
-C `csv` and `json` modules loaded, which is why it wins the warm data row.
+Sandbox times include parsing, type checking and compiling on every run, except the compiled-program
+row. Warm CPython already has its C `csv` and `json` modules loaded, which is why it wins the warm
+data row.
 
 **VM and JIT against CPython** (whole-process best time over best time, startup and compilation included;
 `bench/perf` from the [VM/JIT measurements](potato_lang/tests/yukon_p5/measurements.txt), `bench/speed` from the

@@ -9,7 +9,8 @@ reproducible, metered runs.
 ## Why use it
 
 - **Fast to start.** A strict in-process `Sandbox::eval` of a small expression takes a median of
-  0.31 ms, and a fresh `potato sandbox` process takes 3.7 ms, against 15.8 ms for a fresh `python3`
+  52 us (1.9 us with `eval_compiled`), and a fresh `potato sandbox` process takes 4.9 ms, against
+  17.4 ms for a fresh `python3`
   ([measurements](../../bench/sandbox/measurements.txt)).
 - **Python syntax, compiled.** Programs are type-checked and run on a bytecode VM. Typed `def`
   functions run as native code through a Cranelift JIT, and the JIT is fuel-metered too.
