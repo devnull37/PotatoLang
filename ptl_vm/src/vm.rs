@@ -5,6 +5,25 @@ use ptl_rt::{
     *,
 };
 use std::collections::HashMap;
+
+/// Register-keyed maps (live iterators): a multiplicative hash instead of SipHash, since every
+/// loop step looks one up.
+#[derive(Default)]
+struct RegHasher(u64);
+impl std::hash::Hasher for RegHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0.rotate_left(8) ^ *b as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.0 = (n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+type RegMap<V> = HashMap<usize, V, std::hash::BuildHasherDefault<RegHasher>>;
 #[derive(Debug, Clone)]
 pub struct TraceFrame {
     pub symbol: String,
@@ -68,7 +87,7 @@ pub struct Vm<'p> {
     regs: Vec<Value>,
     live: Vec<bool>,
     frames: Vec<Frame<'p>>,
-    iterators: HashMap<usize, ValueIter>,
+    iterators: RegMap<ValueIter>,
     handlers: Vec<Handler>,
     fault: Option<VmFault>,
     pending_exit: Option<i32>,
@@ -95,7 +114,7 @@ impl<'p> Vm<'p> {
             regs: vec![Value::None; n],
             live: vec![false; n],
             frames: Vec::with_capacity(64),
-            iterators: HashMap::new(),
+            iterators: RegMap::default(),
             handlers: Vec::new(),
             fault: None,
             pending_exit: None,

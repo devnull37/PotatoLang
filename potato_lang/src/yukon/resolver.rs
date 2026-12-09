@@ -118,6 +118,14 @@ pub fn check_with_loader(source: &str, file: &str, loader: &mut dyn FnMut(&Path)
     checked
 }
 
+/// [`check_with_loader`] for callers that only need the program, its resolution and its
+/// errors (the sandbox): no fix verification (it checks the program again per fix) and no
+/// warning-only passes.
+pub fn check_with_loader_fast(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>) -> CheckedProgram {
+    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new() };
+    ctx.check(source, file)
+}
+
 /// Resolve an already parsed AST. Syntax diagnostics belong to `parse_program`; use
 /// `check_program` to publish fixes (it verifies them against both stages).
 pub fn resolve_program(program: &Program, source: &str, file: &str) -> Resolution {

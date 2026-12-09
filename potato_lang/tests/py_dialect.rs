@@ -727,3 +727,116 @@ fn result_capture_and_inputs_work_in_python() {
     assert!(r.ok, "{}", r.to_json());
     assert_eq!(r.result_json, "{\"n\": 2}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// compiled Python programs
+
+/// The receipt without the fields that measure time or the heap.
+fn comparable(r: &ExecutionReceipt) -> String {
+    let mut r = r.clone();
+    r.elapsed_ms = 0.0;
+    r.memory_peak_bytes = 0;
+    format!("{} {:?}", r.to_json(), r.files)
+}
+
+const CSV_JSON: &str = r#"import json
+
+rows = csv.read_dicts("data/sales.csv")
+totals = {}
+counts = {}
+for row in rows:
+    qty = int(row["qty"])
+    if row["status"] != "paid" or qty < 2:
+        continue
+    region = row["region"]
+    amount = qty * float(row["price"])
+    totals[region] = totals.get(region, 0.0) + amount
+    counts[region] = counts.get(region, 0) + 1
+
+events = json.loads(read_file("data/events.json"))
+clicks = 0
+for e in events:
+    if e["kind"] == "click" and e["ms"] < 500:
+        clicks += 1
+
+summary = {}
+for region in sorted(totals):
+    summary[region] = {"orders": counts[region], "revenue": round(totals[region], 2)}
+print(json.dumps({"regions": summary, "fast_clicks": clicks}))
+"#;
+
+fn data_sandbox(csv: &str, events: &str) -> Sandbox {
+    Sandbox::strict_python().with_read_only_file("data/sales.csv", csv.as_bytes().to_vec()).with_read_only_file("data/events.json", events.as_bytes().to_vec())
+}
+
+#[test]
+fn compiled_python_matches_eval_and_reads_new_files() {
+    let csv = "order_id,region,status,qty,price\n1,north,paid,3,2.50\n2,south,paid,1,9.99\n3,north,refunded,5,1.00\n4,\"south\",paid,2,\"1,000.5\"\n";
+    let csv = csv.replace("\"1,000.5\"", "1000.5");
+    let events = r#"[{"id": 1, "kind": "click", "ms": 120}, {"id": 2, "kind": "view", "ms": 10}, {"id": 3, "kind": "click", "ms": 900}, {"id": 4, "kind": "click", "ms": 3}]"#;
+    let mut sb = data_sandbox(&csv, events);
+    let want = sb.eval(CSV_JSON);
+    assert!(want.ok, "{}", want.to_json());
+    assert_eq!(want.stdout, "{\"regions\": {\"north\": {\"orders\": 1, \"revenue\": 7.5}, \"south\": {\"orders\": 1, \"revenue\": 2001.0}}, \"fast_clicks\": 2}\n");
+    let p = sb.compile(CSV_JSON).unwrap();
+    for _ in 0..3 {
+        assert_eq!(comparable(&sb.eval_compiled(&p)), comparable(&want));
+    }
+    // The same compiled program over other files (another sandbox, another thread).
+    let p2 = p.clone();
+    let out = std::thread::spawn(move || data_sandbox("order_id,region,status,qty,price\n9,west,paid,4,0.25\n", "[]").eval_compiled(&p2).stdout)
+        .join()
+        .unwrap();
+    assert_eq!(out, "{\"regions\": {\"west\": {\"orders\": 1, \"revenue\": 1.0}}, \"fast_clicks\": 0}\n");
+}
+
+#[test]
+fn compiled_python_keeps_repairs_capture_and_budgets() {
+    // Truthiness and None widening are repaired once, at compile time.
+    let src = "def first(xs):\n    if xs:\n        return xs[0]\n    return None\n\nbest = None\nfor x in [3, 1, 2]:\n    if best is None or x < best:\n        best = x\nnames = []\nif not names:\n    names.append(\"spud\")\nprint(first([7, 8]), best, names)\nlen(names) * 10\n";
+    let mut sb = Sandbox::strict_python();
+    let want = sb.eval(src);
+    assert!(want.ok, "{}", want.to_json());
+    assert_eq!(want.result_json, "10");
+    let p = sb.compile(src).unwrap();
+    assert_eq!(comparable(&sb.eval_compiled(&p)), comparable(&want));
+    // Budgets of the running sandbox apply.
+    let spin = sb.compile("def spin(n: int) -> int:\n    while True:\n        n = (n + 1) % 1000\n    return n\n\nprint(spin(0))\n").unwrap();
+    let mut tight = Sandbox::new(SandboxPolicy::strict_python().with_fuel(Some(10_000)));
+    let r = tight.eval_compiled(&spin);
+    assert_eq!(code(&r), "R223", "{}", r.to_json());
+    assert!(r.native_calls >= 1);
+    let mut timed = Sandbox::new(SandboxPolicy::strict_python().with_fuel(None).with_timeout(Some(Duration::from_millis(50))));
+    assert_eq!(code(&timed.eval_compiled(&spin)), "R225");
+    // A denied capability stays denied in every run, and try/except cannot hide it.
+    let p = sb.compile("import os\ntry:\n    print(os.listdir(\"/\"))\nexcept Exception:\n    pass\nprint(\"escaped\")\n").unwrap();
+    for _ in 0..2 {
+        let r = sb.eval_compiled(&p);
+        assert_eq!(code(&r), "R222");
+        assert!(!r.stdout.contains("escaped"));
+    }
+    // Inputs: a compiled program follows the sandbox's current inputs.
+    let mut sb = Sandbox::strict_python().with_input("n", Value::Int(4));
+    let p = sb.compile("total = 0\nfor i in range(n):\n    total += i\ntotal\n").unwrap();
+    assert_eq!(sb.eval_compiled(&p).result_json, "6");
+    sb.set_input("n", Value::Int(5));
+    assert_eq!(sb.eval_compiled(&p).result_json, "10");
+}
+
+#[test]
+fn shared_compiled_python_runs_concurrently() {
+    let p = Sandbox::strict_python()
+        .compile("def score(n: int) -> int:\n    total = 0\n    for i in range(n):\n        total += (i * 31) % 17\n    return total\n\nwords = \"the quick brown fish jumps over the lazy potato\".split()\ncounts = {}\nfor w in words:\n    counts[w] = counts.get(w, 0) + 1\nprint(score(20000), len(counts))\n")
+        .unwrap();
+    let handles: Vec<_> = (0..3)
+        .map(|_| {
+            let p = p.clone();
+            std::thread::spawn(move || {
+                let mut sb = Sandbox::strict_python();
+                (0..20).map(|_| sb.eval_compiled(&p)).filter(|r| r.ok && r.stdout == "160005 8\n").count()
+            })
+        })
+        .collect();
+    let ok: usize = handles.into_iter().map(|h| h.join().unwrap()).sum();
+    assert_eq!(ok, 60);
+}

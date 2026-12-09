@@ -4,7 +4,8 @@
 //! addressing `indices` table that points into it. A removed entry leaves a hole (`None`) that
 //! iteration skips; the table is rebuilt (holes dropped, order kept) when holes pile up.
 //! Keys that are equal in Python are the same key (`1`, `1.0`, `True`); the first key stays and
-//! only the value is replaced, as in Python.
+//! only the value is replaced, as in Python. Small dicts (up to 8 entries) skip the table and
+//! scan their entries.
 
 use std::rc::Rc;
 
@@ -13,6 +14,9 @@ use crate::hash::spread;
 use crate::value::Value;
 
 const EMPTY: u32 = u32::MAX;
+/// Dicts with at most this many entries (live or holes) have no index table: a linear scan of
+/// a few cached hashes beats probing, and saves an allocation per dict.
+const SMALL: usize = 8;
 
 #[derive(Clone)]
 struct Entry {
@@ -35,7 +39,8 @@ pub struct Dict(Rc<DictInner>);
 impl DictInner {
     fn find(&self, hash: i64, key: &Value) -> Option<usize> {
         if self.indices.is_empty() {
-            return None;
+            // Small dicts have no table: scan the entries.
+            return self.entries.iter().position(|e| e.as_ref().is_some_and(|e| e.hash == hash && e.key.py_eq(key)));
         }
         let mask = self.indices.len() - 1;
         let mut i = (spread(hash) >> 32) as usize & mask;
@@ -78,6 +83,11 @@ impl DictInner {
     }
 
     fn insert_new(&mut self, hash: i64, key: Value, value: Value) {
+        if self.indices.is_empty() && self.entries.len() < SMALL {
+            self.entries.push(Some(Entry { hash, key, value }));
+            self.len += 1;
+            return;
+        }
         // Every entry (live or hole) owns one index slot; keep the table at most 3/4 full.
         if (self.entries.len() + 1) * 4 > self.indices.len() * 3 {
             self.rebuild(self.len + 1);
@@ -109,6 +119,28 @@ impl DictInner {
 impl Dict {
     pub fn new() -> Dict {
         Dict::default()
+    }
+
+    /// An empty dict with room for `n` entries (no table rebuild until it holds more).
+    pub fn with_capacity(n: usize) -> Dict {
+        let mut inner = DictInner { entries: Vec::with_capacity(n), indices: Vec::new(), len: 0 };
+        if n > SMALL {
+            inner.rebuild(n);
+        }
+        Dict(Rc::new(inner))
+    }
+
+    /// `d[k] = v` with `hash == k.py_hash()` already known (callers that reuse one key for
+    /// many dicts hash it once). Returns the old value.
+    pub fn insert_hashed(&mut self, hash: i64, key: Value, value: Value) -> Option<Value> {
+        debug_assert_eq!(key.py_hash().ok(), Some(hash));
+        let inner = self.make_mut();
+        if let Some(ix) = inner.find(hash, &key) {
+            let e = inner.entries[ix].as_mut().unwrap();
+            return Some(std::mem::replace(&mut e.value, value));
+        }
+        inner.insert_new(hash, key, value);
+        None
     }
 
     pub fn from_pairs(pairs: impl IntoIterator<Item = (Value, Value)>) -> RtResult<Dict> {

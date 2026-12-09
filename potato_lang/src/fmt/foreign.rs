@@ -12,9 +12,25 @@ pub const TYPE_ALIASES: &[(&str, &str)] = &[("float32", "f32"), ("float64", "f64
 /// NumPy methods keep method form; the remaining tensor primitives use function form.
 pub const TENSOR_METHODS: &[&str] = &["sum", "mean", "max", "min", "argmax", "argmin", "prod", "std", "var", "reshape", "transpose", "squeeze", "astype"];
 const MODULES: &[&str] = &["math", "random", "json", "time", "numpy", "torch", "sys", "typing", "torch.nn.functional"];
-fn builtin(n: &str) -> bool {
-    // Read only the name field; signatures/docs are not rewrite policy.
-    include_str!("../../../builtins.toml").lines().any(|l| l.strip_prefix("name = \"").and_then(|s| s.strip_suffix('"')) == Some(n))
+/// Whether `n` is a registered builtin name (`name = "..."` in builtins.toml; signatures and
+/// docs are not rewrite policy). The names are read once.
+pub(crate) fn builtin(n: &str) -> bool {
+    builtin_keywords().contains_key(n)
+}
+/// Every builtin name in builtins.toml with the `keywords = ` lines of its entries.
+fn builtin_keywords() -> &'static std::collections::HashMap<&'static str, Vec<&'static str>> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<&'static str, Vec<&'static str>>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let toml: &'static str = include_str!("../../../builtins.toml");
+        let mut table: std::collections::HashMap<&'static str, Vec<&'static str>> = std::collections::HashMap::new();
+        for entry in toml.split("[[builtin]]") {
+            let keywords: Vec<&'static str> = entry.lines().filter(|l| l.starts_with("keywords = ")).collect();
+            for name in entry.lines().filter_map(|l| l.strip_prefix("name = \"").and_then(|s| s.strip_suffix('"'))) {
+                table.entry(name).or_default().extend(keywords.iter().copied());
+            }
+        }
+        table
+    })
 }
 fn word(t: &Token) -> Option<&str> { match &t.tok { Tok::Name(n) => Some(n), Tok::Kw(k) => Some(k.text()), _ => None } }
 fn op(t: &Token, o: Op) -> bool { t.tok == Tok::Op(o) }
@@ -33,9 +49,8 @@ fn call_keyword(ts: &[Token], i: usize, bound: &BTreeSet<String>, canonical: &st
     let Some(&open) = stack.last() else { return false };
     let callee = if open > 0 { word(&ts[open - 1]).unwrap_or("") } else { "" };
     let method = open >= 2 && op(&ts[open - 2], Op::Dot);
-    let registered = include_str!("../../../builtins.toml").split("[[builtin]]").any(|entry| {
-        entry.lines().any(|l| l == format!("name = \"{}\"", callee)) && entry.lines().any(|l| l.starts_with("keywords = ") && l.contains(&format!("\"{}\"", canonical)))
-    });
+    let quoted = format!("\"{canonical}\"");
+    let registered = builtin_keywords().get(callee).is_some_and(|kws| kws.iter().any(|l| l.contains(&quoted)));
     registered && (method || !bound.contains(callee)) && open > 0 && op(&ts[open], Op::LParen)
         && matches!(ts[open - 1].tok, Tok::Name(_) | Tok::Op(Op::RParen | Op::RBrack))
         && !(open >= 2 && matches!(word(&ts[open - 2]), Some("fn" | "def" | "type")))

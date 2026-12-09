@@ -21,7 +21,7 @@ use crate::builtins::host::Host;
 use crate::builtins::Keywords;
 use crate::{Fault, RtResult, Value};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use ptl_tensor::budget;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -198,7 +198,17 @@ impl Default for SandboxConfig {
 pub struct SandboxState {
     pub config: SandboxConfig,
     start: Instant,
+    /// `coarse_ns()` at the start.
+    coarse_start: u64,
+    /// Total paused time and the start of the current pause (guarded writes; `elapsed` reads
+    /// the two mirrors below without locking).
     paused: Mutex<(Duration, Option<Instant>)>,
+    /// Nanoseconds paused before the current pause.
+    paused_total_ns: AtomicU64,
+    /// Nanoseconds since `start` when the current pause began (`NOT_PAUSED` when running).
+    paused_since_ns: AtomicU64,
+    /// Set once `tripped` holds a fault (so `poll` locks nothing on the fast path).
+    has_tripped: AtomicBool,
     fuel_used: AtomicU64,
     output_bytes: AtomicUsize,
     memory_peak: AtomicUsize,
@@ -223,7 +233,11 @@ impl SandboxState {
         Arc::new(SandboxState {
             config,
             start: Instant::now(),
+            coarse_start: coarse_ns(),
             paused: Mutex::new((Duration::ZERO, None)),
+            paused_total_ns: AtomicU64::new(0),
+            paused_since_ns: AtomicU64::new(NOT_PAUSED),
+            has_tripped: AtomicBool::new(false),
             fuel_used: AtomicU64::new(0),
             output_bytes: AtomicUsize::new(0),
             memory_peak: AtomicUsize::new(0),
@@ -235,22 +249,30 @@ impl SandboxState {
     }
     /// Active time: wall time since the start, minus the time spent paused.
     pub fn elapsed(&self) -> Duration {
-        let p = self.paused.lock().unwrap();
-        let now = Instant::now();
-        let paused = p.0 + p.1.map_or(Duration::ZERO, |since| now - since);
-        (now - self.start).saturating_sub(paused)
+        let now = self.start.elapsed();
+        let now_ns = now.as_nanos() as u64;
+        let since = self.paused_since_ns.load(Ordering::Acquire);
+        let mut paused = self.paused_total_ns.load(Ordering::Acquire);
+        if since != NOT_PAUSED {
+            paused += now_ns.saturating_sub(since);
+        }
+        now.saturating_sub(Duration::from_nanos(paused))
     }
     /// Stop the wall-time clock (the execution waits for its host).
     pub fn pause(&self) {
         let mut p = self.paused.lock().unwrap();
         if p.1.is_none() {
-            p.1 = Some(Instant::now());
+            let now = Instant::now();
+            p.1 = Some(now);
+            self.paused_since_ns.store(now.duration_since(self.start).as_nanos() as u64, Ordering::Release);
         }
     }
     pub fn resume(&self) {
         let mut p = self.paused.lock().unwrap();
         if let Some(since) = p.1.take() {
             p.0 += since.elapsed();
+            self.paused_total_ns.store(p.0.as_nanos() as u64, Ordering::Release);
+            self.paused_since_ns.store(NOT_PAUSED, Ordering::Release);
         }
     }
     /// Ask the execution to stop: every later check fails.
@@ -268,12 +290,17 @@ impl SandboxState {
     }
     /// The first budget or capability fault, if any (sticky).
     pub fn tripped(&self) -> Option<Fault> {
+        if !self.has_tripped.load(Ordering::Acquire) {
+            return None;
+        }
         self.tripped.lock().unwrap().clone()
     }
     /// Record a sticky fault and return it (the first one wins).
     pub fn trip(&self, f: Fault) -> Fault {
         let mut t = self.tripped.lock().unwrap();
-        t.get_or_insert(f).clone()
+        let f = t.get_or_insert(f).clone();
+        self.has_tripped.store(true, Ordering::Release);
+        f
     }
     fn deny(&self, c: Capability, what: &str) -> Fault {
         let entry = format!("{}:{what}", c.name());
@@ -290,7 +317,9 @@ impl SandboxState {
         Fault::new(CAPABILITY_DENIED, format!("capability denied: {what} needs {}", c.name())).with_hint(hint)
     }
     fn note_peak(&self, peak: usize) {
-        self.memory_peak.fetch_max(peak, Ordering::SeqCst);
+        if peak > self.memory_peak.load(Ordering::Relaxed) {
+            self.memory_peak.fetch_max(peak, Ordering::SeqCst);
+        }
     }
     fn poll(&self) -> RtResult<()> {
         if let Some(f) = self.tripped() {
@@ -305,8 +334,11 @@ impl SandboxState {
             return Err(self.trip(memory_fault(self.config.limits.memory_bytes.unwrap_or(0), meter.peak)));
         }
         if let Some(limit) = self.config.limits.wall_time {
-            let elapsed = self.elapsed();
-            if elapsed > limit {
+            // The coarse clock is several times cheaper than `Instant::now` (polls run after
+            // every builtin call); a coarse hit is confirmed with the precise clock.
+            let coarse = Duration::from_nanos(coarse_ns().saturating_sub(self.coarse_start))
+                .saturating_sub(Duration::from_nanos(self.paused_total_ns.load(Ordering::Acquire)));
+            if coarse + COARSE_SLACK > limit && self.elapsed() > limit {
                 return Err(self.trip(
                     Fault::new(TIME_EXCEEDED, format!("wall-time limit of {} ms exceeded", limit.as_millis()))
                         .with_hint("bound the loop, or raise the sandbox timeout deliberately"),
@@ -315,6 +347,41 @@ impl SandboxState {
         }
         Ok(())
     }
+}
+
+const NOT_PAUSED: u64 = u64::MAX;
+/// More than the resolution of the coarse clock (one kernel tick, at most 10 ms).
+const COARSE_SLACK: Duration = Duration::from_millis(20);
+
+/// A cheap monotonic clock in nanoseconds (`CLOCK_MONOTONIC_COARSE` on Linux: a vDSO read with
+/// no timer access, at tick resolution). Only differences are meaningful.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+fn coarse_ns() -> u64 {
+    #[repr(C)]
+    struct Timespec {
+        sec: i64,
+        nsec: i64,
+    }
+    unsafe extern "C" {
+        fn clock_gettime(clock: i32, tp: *mut Timespec) -> i32;
+    }
+    const CLOCK_MONOTONIC_COARSE: i32 = 6;
+    let mut t = Timespec { sec: 0, nsec: 0 };
+    // SAFETY: `t` is a valid, writable timespec for this target.
+    if unsafe { clock_gettime(CLOCK_MONOTONIC_COARSE, &mut t) } != 0 {
+        return fallback_ns();
+    }
+    (t.sec as u64).wrapping_mul(1_000_000_000).wrapping_add(t.nsec as u64)
+}
+
+#[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+fn coarse_ns() -> u64 {
+    fallback_ns()
+}
+
+fn fallback_ns() -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_nanos() as u64
 }
 
 fn memory_fault(limit: usize, used: usize) -> Fault {
@@ -368,6 +435,34 @@ impl Drop for SandboxGuard {
         ptl_tensor::storage::set_thread_cache_bypass(restore_bypass);
         ACTIVE.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// Run host code (an embedder's tool handler) from inside a sandboxed execution on this
+/// thread: until `f` returns, no sandbox is installed and the sandbox's heap meter is paused,
+/// so host work is neither denied nor counted. Both come back afterwards, also on a panic.
+pub fn outside<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore {
+        state: Option<Arc<SandboxState>>,
+        meter: Option<budget::Saved>,
+    }
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(saved) = self.meter.take() {
+                budget::stop(saved);
+            }
+            let state = self.state.take();
+            CURRENT.with(|c| *c.borrow_mut() = state);
+            ptl_tensor::storage::set_thread_cache_bypass(true);
+        }
+    }
+    let state = CURRENT.with(|c| c.borrow_mut().take());
+    if state.is_none() {
+        return f();
+    }
+    // A fresh, unlimited meter; stopping it restores the sandbox's meter exactly.
+    let _restore = Restore { state, meter: Some(budget::start(usize::MAX)) };
+    ptl_tensor::storage::set_thread_cache_bypass(false);
+    f()
 }
 
 /// The sandbox installed on this thread, if any.
@@ -562,8 +657,21 @@ fn pure_names() -> &'static HashSet<&'static str> {
     })
 }
 
-/// The capability a builtin needs, or `None` when it is safe inside a sandbox.
+/// The capability a builtin needs, or `None` when it is safe inside a sandbox. Registered
+/// builtins are classified once (a table lookup per call); other names on every call.
 pub fn classify(name: &str) -> Option<Capability> {
+    static TABLE: OnceLock<HashMap<&'static str, Option<Capability>, crate::builtins::BuildFnv>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let names = crate::builtins::BUILTINS.iter().map(|s| s.name).chain(SAFE_EFFECTS.iter().copied());
+        names.map(|n| (n, classify_slow(n))).collect()
+    });
+    match table.get(name) {
+        Some(c) => *c,
+        None => classify_slow(name),
+    }
+}
+
+fn classify_slow(name: &str) -> Option<Capability> {
     if SAFE_EFFECTS.contains(&name) || name.starts_with("random.") {
         return None;
     }
@@ -658,7 +766,8 @@ pub fn live_bytes() -> usize {
 /// An in-memory filesystem. Paths are normalized lexically (`./a//b/../c` is `a/c`).
 #[derive(Clone, Debug, Default)]
 pub struct VirtualFs {
-    files: BTreeMap<String, Vec<u8>>,
+    /// Contents are shared (cheap clones per execution) and copied on write.
+    files: BTreeMap<String, Arc<[u8]>>,
     read_only: BTreeSet<String>,
     written: BTreeSet<String>,
 }
@@ -696,10 +805,10 @@ impl VirtualFs {
         } else {
             self.read_only.remove(&p);
         }
-        self.files.insert(p, bytes);
+        self.files.insert(p, bytes.into());
     }
     pub fn get(&self, path: &str) -> Option<&[u8]> {
-        self.files.get(&normalize_path(path)).map(Vec::as_slice)
+        self.files.get(&normalize_path(path)).map(|b| &b[..])
     }
     pub fn contains(&self, path: &str) -> bool {
         self.files.contains_key(&normalize_path(path))
@@ -714,7 +823,7 @@ impl VirtualFs {
             return Err(deny(Capability::Filesystem, &format!("write to read-only virtual file {p}")));
         }
         reserve(bytes.len())?;
-        self.files.insert(p.clone(), bytes.to_vec());
+        self.files.insert(p.clone(), bytes.into());
         self.written.insert(p);
         Ok(())
     }
@@ -722,11 +831,12 @@ impl VirtualFs {
     pub fn written(&self) -> Vec<String> {
         self.written.iter().cloned().collect()
     }
-    pub fn files(&self) -> &BTreeMap<String, Vec<u8>> {
-        &self.files
+    /// Every file, sorted by path.
+    pub fn files(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.files.iter().map(|(p, b)| (p.as_str(), &b[..]))
     }
     pub fn into_files(self) -> BTreeMap<String, Vec<u8>> {
-        self.files
+        self.files.into_iter().map(|(p, b)| (p, b.to_vec())).collect()
     }
 }
 

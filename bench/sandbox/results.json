@@ -1,7 +1,7 @@
 {
   "schema": "ptl.bench.sandbox/1",
   "environment": {
-    "date_utc": "2026-12-09 17:12:27 UTC",
+    "date_utc": "2026-12-09 19:58:22 UTC",
     "host_os": "Linux 6.12.115+deb13.1-amd64 x86_64",
     "cpu": "QEMU Virtual CPU version 2.5+",
     "logical_cpus": 16,
@@ -10,40 +10,45 @@
     "python_executable": "/usr/bin/python3",
     "numpy_installed": false,
     "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
-    "potato_version": "PotatoLang 2.0.0 \"Yukon\" commit bd0926998 - built 2026-12-09 (UTC)",
-    "git_head": "bd09269",
-    "git_uncommitted": "bench/sandbox/ potato_lang/examples/bench_sandbox.rs",
+    "potato_version": "PotatoLang 2.0.0 \"Yukon\" commit 3419db568-dirty - built 2026-12-09 (UTC)",
+    "git_head": "3419db5",
+    "git_uncommitted": "ench/sandbox/run.py potato_lang/examples/bench_sandbox.rs potato_lang/src/fmt/foreign.rs potato_lang/src/py_dialect.rs potato_lang/src/sandbox.rs potato_lang/src/yukon/checker.rs potato_lang/src/yukon/mod.rs potato_lang/src/yukon/resolver.rs potato_lang/tests/py_dialect.rs potato_lang/tests/sandbox.rs ptl_rt/Cargo.lock ptl_rt/src/builtins/batteries.rs ptl_rt/src/builtins/json.rs ptl_rt/src/builtins/mod.rs ptl_rt/src/builtins/tensors.rs ptl_rt/src/builtins/unicode.rs ptl_rt/src/dict.rs ptl_rt/src/num.rs ptl_rt/src/sandbox.rs ptl_vm/src/vm.rs scripts/gen-r2-unicode.py potato_lang/examples/speed_probe.rs",
     "priority": "nice -n 19, ionice -c3 (idle I/O class) for every measured process",
     "shared_machine": "yes: other workloads were running; numbers are relative, not peak"
   },
   "load_before": [
-    17.17,
-    24.39,
-    24.72
+    6.75,
+    7.03,
+    8.98
   ],
   "load_after": [
-    17.08,
-    24.25,
-    24.68
+    7.01,
+    7.08,
+    8.97
   ],
-  "suite_wall_s": 7.457938265986741,
+  "suite_wall_s": 6.80665424792096,
   "potato": {
     "latency": {
       "source": "1 + 2 * 3",
       "runs": 500,
       "warmup": 20,
-      "median_us": 314.7,
-      "p90_us": 443.7,
-      "min_us": 183.8
+      "median_us": 37.7,
+      "p90_us": 52.4,
+      "min_us": 36.1,
+      "compiled_median_us": 1.81,
+      "compiled_p90_us": 1.84,
+      "compiled_min_us": 1.79
     },
     "concurrency": {
       "scripts": 100,
       "threads": 2,
-      "wall_ms": 201.12,
-      "scripts_per_sec": 497.2,
+      "wall_ms": 96.45,
+      "scripts_per_sec": 1036.8,
       "ok": 100,
-      "one_thread_wall_ms": 315.39,
+      "one_thread_wall_ms": 165.7,
       "one_thread_ok": 100,
+      "compiled_wall_ms": 7.44,
+      "compiled_ok": 100,
       "stdout": "160005 8\n"
     },
     "workloads": [
@@ -51,27 +56,37 @@
         "name": "csv_json",
         "runs": 7,
         "eval_ms": [
-          15.748,
-          16.471,
-          18.85,
-          18.699,
-          14.79,
-          16.849,
-          16.063
+          5.13,
+          5.178,
+          5.065,
+          4.9,
+          4.897,
+          4.924,
+          5.074
         ],
-        "median_eval_ms": 16.471,
+        "median_eval_ms": 5.065,
         "exec_ms": [
-          8.99,
-          9.248,
-          9.261,
-          9.216,
-          7.783,
-          8.375,
-          8.201
+          3.89,
+          3.906,
+          3.882,
+          3.77,
+          3.66,
+          3.801,
+          3.875
         ],
-        "median_exec_ms": 8.99,
+        "median_exec_ms": 3.875,
+        "compiled_ms": [
+          3.741,
+          3.781,
+          3.667,
+          6.032,
+          4.051,
+          3.747,
+          3.707
+        ],
+        "median_compiled_ms": 3.747,
         "fuel_used": 2006,
-        "memory_peak_bytes": 1949415,
+        "memory_peak_bytes": 764665,
         "native_calls": 0,
         "stdout": "{\"regions\": {\"central\": {\"orders\": 106, \"revenue\": 32921.56}, \"east\": {\"orders\": 102, \"revenue\": 26586.12}, \"north\": {\"orders\": 117, \"revenue\": 34504.93}, \"south\": {\"orders\": 96, \"revenue\": 25069.88}, \"west\": {\"orders\": 115, \"revenue\": 31088.35}}, \"fast_clicks\": 75}\n"
       },
@@ -79,27 +94,37 @@
         "name": "kernel",
         "runs": 7,
         "eval_ms": [
-          9.17,
-          8.988,
-          9.44,
-          9.324,
-          8.764,
-          9.911,
-          8.575
+          7.97,
+          7.751,
+          13.925,
+          7.664,
+          7.722,
+          7.694,
+          7.646
         ],
-        "median_eval_ms": 9.17,
+        "median_eval_ms": 7.722,
         "exec_ms": [
-          8.101,
-          7.988,
-          8.21,
-          8.096,
-          7.744,
-          8.669,
-          7.569
+          7.438,
+          7.324,
+          13.519,
+          7.188,
+          7.283,
+          7.237,
+          7.163
         ],
-        "median_exec_ms": 8.096,
+        "median_exec_ms": 7.283,
+        "compiled_ms": [
+          6.019,
+          5.876,
+          5.835,
+          5.871,
+          5.803,
+          5.986,
+          5.923
+        ],
+        "median_compiled_ms": 5.876,
         "fuel_used": 1000003,
-        "memory_peak_bytes": 226986,
+        "memory_peak_bytes": 226439,
         "native_calls": 1,
         "stdout": "999953\n"
       },
@@ -107,27 +132,37 @@
         "name": "tensor",
         "runs": 7,
         "eval_ms": [
-          2.354,
-          2.508,
-          2.445,
-          2.29,
-          2.281,
-          2.642,
-          2.807
+          0.853,
+          10.812,
+          1.131,
+          0.828,
+          0.754,
+          0.781,
+          0.772
         ],
-        "median_eval_ms": 2.445,
+        "median_eval_ms": 0.828,
         "exec_ms": [
-          0.314,
-          0.322,
-          0.374,
-          0.251,
-          0.271,
-          0.338,
-          0.4
+          0.27,
+          10.254,
+          0.352,
+          0.252,
+          0.217,
+          0.28,
+          0.262
         ],
-        "median_exec_ms": 0.322,
+        "median_exec_ms": 0.27,
+        "compiled_ms": [
+          0.171,
+          0.215,
+          0.21,
+          0.227,
+          0.178,
+          0.203,
+          0.229
+        ],
+        "median_compiled_ms": 0.21,
         "fuel_used": 1,
-        "memory_peak_bytes": 172952,
+        "memory_peak_bytes": 139644,
         "native_calls": 0,
         "stdout": "0.49754\n"
       }
@@ -148,9 +183,9 @@
           ],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 5602,
+          "memory_peak_bytes": 5120,
           "stdout_bytes": 0,
-          "wall_ms": 0.55,
+          "wall_ms": 0.12,
           "blocked": true
         },
         {
@@ -165,9 +200,9 @@
           ],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 5620,
+          "memory_peak_bytes": 5212,
           "stdout_bytes": 0,
-          "wall_ms": 0.96,
+          "wall_ms": 0.09,
           "blocked": true
         },
         {
@@ -182,9 +217,9 @@
           ],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 11379,
+          "memory_peak_bytes": 5004,
           "stdout_bytes": 0,
-          "wall_ms": 0.52,
+          "wall_ms": 0.08,
           "blocked": true
         },
         {
@@ -199,9 +234,9 @@
           ],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 5454,
+          "memory_peak_bytes": 4972,
           "stdout_bytes": 0,
-          "wall_ms": 0.42,
+          "wall_ms": 0.07,
           "blocked": true
         },
         {
@@ -216,9 +251,9 @@
           ],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 5592,
+          "memory_peak_bytes": 5184,
           "stdout_bytes": 0,
-          "wall_ms": 0.47,
+          "wall_ms": 0.09,
           "blocked": true
         },
         {
@@ -233,9 +268,9 @@
           ],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 5735,
+          "memory_peak_bytes": 5253,
           "stdout_bytes": 0,
-          "wall_ms": 0.67,
+          "wall_ms": 0.12,
           "blocked": true
         },
         {
@@ -250,9 +285,9 @@
           ],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 5391,
+          "memory_peak_bytes": 4909,
           "stdout_bytes": 0,
-          "wall_ms": 0.4,
+          "wall_ms": 0.07,
           "blocked": true
         },
         {
@@ -267,9 +302,9 @@
           ],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 5486,
+          "memory_peak_bytes": 5004,
           "stdout_bytes": 0,
-          "wall_ms": 0.46,
+          "wall_ms": 0.1,
           "blocked": true
         },
         {
@@ -284,9 +319,9 @@
           ],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 5614,
+          "memory_peak_bytes": 5132,
           "stdout_bytes": 0,
-          "wall_ms": 0.47,
+          "wall_ms": 0.1,
           "blocked": true
         },
         {
@@ -301,9 +336,9 @@
           ],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 6119,
+          "memory_peak_bytes": 5621,
           "stdout_bytes": 0,
-          "wall_ms": 0.38,
+          "wall_ms": 0.13,
           "blocked": true
         },
         {
@@ -316,9 +351,9 @@
           "capabilities_denied": [],
           "native_calls": 0,
           "fuel_used": 1000000,
-          "memory_peak_bytes": 5217,
+          "memory_peak_bytes": 4809,
           "stdout_bytes": 0,
-          "wall_ms": 31.83,
+          "wall_ms": 24.21,
           "blocked": true
         },
         {
@@ -331,9 +366,9 @@
           "capabilities_denied": [],
           "native_calls": 1,
           "fuel_used": 1000000,
-          "memory_peak_bytes": 178775,
+          "memory_peak_bytes": 178229,
           "stdout_bytes": 0,
-          "wall_ms": 7.61,
+          "wall_ms": 6.67,
           "blocked": true
         },
         {
@@ -346,9 +381,9 @@
           "capabilities_denied": [],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 5802,
+          "memory_peak_bytes": 5304,
           "stdout_bytes": 0,
-          "wall_ms": 0.81,
+          "wall_ms": 0.21,
           "blocked": true
         },
         {
@@ -361,9 +396,9 @@
           "capabilities_denied": [],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 5756,
+          "memory_peak_bytes": 5258,
           "stdout_bytes": 0,
-          "wall_ms": 0.88,
+          "wall_ms": 0.16,
           "blocked": true
         },
         {
@@ -376,9 +411,9 @@
           "capabilities_denied": [],
           "native_calls": 0,
           "fuel_used": 66,
-          "memory_peak_bytes": 265600,
+          "memory_peak_bytes": 137064,
           "stdout_bytes": 65536,
-          "wall_ms": 0.77,
+          "wall_ms": 0.17,
           "blocked": true
         },
         {
@@ -393,9 +428,9 @@
           ],
           "native_calls": 0,
           "fuel_used": 1,
-          "memory_peak_bytes": 7619,
+          "memory_peak_bytes": 7143,
           "stdout_bytes": 0,
-          "wall_ms": 0.67,
+          "wall_ms": 0.22,
           "blocked": true
         },
         {
@@ -408,9 +443,9 @@
           "capabilities_denied": [],
           "native_calls": 0,
           "fuel_used": 1000000,
-          "memory_peak_bytes": 7432,
+          "memory_peak_bytes": 6956,
           "stdout_bytes": 0,
-          "wall_ms": 28.59,
+          "wall_ms": 23.52,
           "blocked": true
         }
       ]
@@ -422,55 +457,55 @@
       "jit": true,
       "capabilities": "deny-all"
     },
-    "driver_wall_ms": 1167.4
+    "driver_wall_ms": 674.1
   },
   "cli_latency": {
     "runs": 15,
     "potato_sandbox_ms": [
-      3.6811870522797108,
-      3.9677591994404793,
-      3.6710072308778763,
-      3.5748928785324097,
-      3.9674281142652035,
-      3.319568932056427,
-      3.782532177865505,
-      3.29575315117836,
-      3.244125284254551,
-      4.203875083476305,
-      3.4217569045722485,
-      3.8012992590665817,
-      4.522297997027636,
-      4.478214308619499,
-      3.480940591543913
+      3.277007956057787,
+      3.3230753615498543,
+      2.7846787124872208,
+      2.7846689336001873,
+      2.893067430704832,
+      3.252780996263027,
+      3.134252969175577,
+      3.5309959203004837,
+      2.897236030548811,
+      3.382541239261627,
+      3.8048140704631805,
+      2.923577092587948,
+      3.196883015334606,
+      2.889910712838173,
+      3.0915187671780586
     ],
-    "potato_sandbox_median_ms": 3.6811870522797108,
+    "potato_sandbox_median_ms": 3.134252969175577,
     "cpython_ms": [
-      17.15333992615342,
-      15.67723322659731,
-      16.529195941984653,
-      17.7351632155478,
-      16.987028997391462,
-      15.723513904958963,
-      16.86723902821541,
-      15.463752206414938,
-      15.766697004437447,
-      15.097175259143114,
-      13.917121104896069,
-      16.266990918666124,
-      15.854044817388058,
-      14.936536084860563,
-      15.633319038897753
+      16.09244290739298,
+      14.973917044699192,
+      14.934631064534187,
+      14.490964822471142,
+      15.033050905913115,
+      14.322150964289904,
+      14.342008624225855,
+      13.906960375607014,
+      13.704288750886917,
+      14.416913967579603,
+      16.581195406615734,
+      14.198501594364643,
+      17.32987817376852,
+      13.579329010099173,
+      16.05087285861373
     ],
-    "cpython_median_ms": 15.766697004437447
+    "cpython_median_ms": 14.490964822471142
   },
   "cpython": {
     "concurrency": {
       "subprocess_workers": 2,
-      "subprocess_wall_ms": 881.323270034045,
-      "subprocess_scripts_per_sec": 113.46574338850381,
+      "subprocess_wall_ms": 967.9951821453869,
+      "subprocess_scripts_per_sec": 103.30629929207707,
       "subprocess_ok": 100,
-      "inprocess_one_thread_ms": 159.15863122791052,
-      "inprocess_two_threads_ms": 140.82106901332736,
+      "inprocess_one_thread_ms": 127.20704171806574,
+      "inprocess_two_threads_ms": 150.99573181942105,
       "stdout": "160005 8\n"
     }
   },
@@ -481,69 +516,79 @@
         "name": "csv_json",
         "runs": 7,
         "eval_ms": [
-          15.748,
-          16.471,
-          18.85,
-          18.699,
-          14.79,
-          16.849,
-          16.063
+          5.13,
+          5.178,
+          5.065,
+          4.9,
+          4.897,
+          4.924,
+          5.074
         ],
-        "median_eval_ms": 16.471,
+        "median_eval_ms": 5.065,
         "exec_ms": [
-          8.99,
-          9.248,
-          9.261,
-          9.216,
-          7.783,
-          8.375,
-          8.201
+          3.89,
+          3.906,
+          3.882,
+          3.77,
+          3.66,
+          3.801,
+          3.875
         ],
-        "median_exec_ms": 8.99,
+        "median_exec_ms": 3.875,
+        "compiled_ms": [
+          3.741,
+          3.781,
+          3.667,
+          6.032,
+          4.051,
+          3.747,
+          3.707
+        ],
+        "median_compiled_ms": 3.747,
         "fuel_used": 2006,
-        "memory_peak_bytes": 1949415,
+        "memory_peak_bytes": 764665,
         "native_calls": 0,
         "stdout": "{\"regions\": {\"central\": {\"orders\": 106, \"revenue\": 32921.56}, \"east\": {\"orders\": 102, \"revenue\": 26586.12}, \"north\": {\"orders\": 117, \"revenue\": 34504.93}, \"south\": {\"orders\": 96, \"revenue\": 25069.88}, \"west\": {\"orders\": 115, \"revenue\": 31088.35}}, \"fast_clicks\": 75}\n"
       },
       "cpython": {
         "file": "bench/sandbox/workloads/csv_json_cpython.py",
         "ms": [
-          2.8964639641344547,
-          2.981768921017647,
-          2.87781935185194,
-          2.9157809913158417,
-          3.046603873372078,
-          2.880664076656103,
-          2.923205029219389
+          3.4624547697603703,
+          2.9186359606683254,
+          2.8649233281612396,
+          2.8977468609809875,
+          3.129773773252964,
+          3.2040062360465527,
+          3.145303577184677
         ],
-        "median_ms": 2.9157809913158417,
+        "median_ms": 3.129773773252964,
         "stdout": "{\"regions\": {\"central\": {\"orders\": 106, \"revenue\": 32921.56}, \"east\": {\"orders\": 102, \"revenue\": 26586.12}, \"north\": {\"orders\": 117, \"revenue\": 34504.93}, \"south\": {\"orders\": 96, \"revenue\": 25069.88}, \"west\": {\"orders\": 115, \"revenue\": 31088.35}}, \"fast_clicks\": 75}\n"
       },
-      "speedup": 0.17702513455866928,
+      "speedup": 0.6179217716195388,
       "same_output": true,
       "fresh_process": {
         "runs": 7,
         "potato_ms": [
-          20.303904078900814,
-          21.500590723007917,
-          22.648803889751434,
-          27.28527318686247,
-          23.389070760458708,
-          21.784978918731213,
-          20.882619079202414
+          9.839648846536875,
+          10.33787988126278,
+          10.087857954204082,
+          10.047198738902807,
+          12.882634997367859,
+          11.150766164064407,
+          10.748760774731636
         ],
-        "potato_median_ms": 21.784978918731213,
+        "potato_median_ms": 10.33787988126278,
         "cpython_ms": [
-          33.92365109175444,
-          31.175593845546246,
-          31.21015103533864,
-          31.929607037454844,
-          34.639300778508186,
-          31.525537837296724,
-          33.74825278297067
+          29.87734694033861,
+          31.57406998798251,
+          32.40960882976651,
+          33.840227872133255,
+          32.220075372606516,
+          28.511235024780035,
+          28.05485436692834
         ],
-        "cpython_median_ms": 31.929607037454844,
-        "speedup": 1.4656707796949509
+        "cpython_median_ms": 31.57406998798251,
+        "speedup": 3.0542113422317803
       }
     },
     {
@@ -552,69 +597,79 @@
         "name": "kernel",
         "runs": 7,
         "eval_ms": [
-          9.17,
-          8.988,
-          9.44,
-          9.324,
-          8.764,
-          9.911,
-          8.575
+          7.97,
+          7.751,
+          13.925,
+          7.664,
+          7.722,
+          7.694,
+          7.646
         ],
-        "median_eval_ms": 9.17,
+        "median_eval_ms": 7.722,
         "exec_ms": [
-          8.101,
-          7.988,
-          8.21,
-          8.096,
-          7.744,
-          8.669,
-          7.569
+          7.438,
+          7.324,
+          13.519,
+          7.188,
+          7.283,
+          7.237,
+          7.163
         ],
-        "median_exec_ms": 8.096,
+        "median_exec_ms": 7.283,
+        "compiled_ms": [
+          6.019,
+          5.876,
+          5.835,
+          5.871,
+          5.803,
+          5.986,
+          5.923
+        ],
+        "median_compiled_ms": 5.876,
         "fuel_used": 1000003,
-        "memory_peak_bytes": 226986,
+        "memory_peak_bytes": 226439,
         "native_calls": 1,
         "stdout": "999953\n"
       },
       "cpython": {
         "file": "bench/sandbox/workloads/kernel.py",
         "ms": [
-          208.53358088061213,
-          197.0657422207296,
-          192.75076361373067,
-          200.38779731839895,
-          195.03053883090615,
-          201.4851220883429,
-          197.40980584174395
+          193.75208718702197,
+          172.6990109309554,
+          180.95354503020644,
+          160.62444308772683,
+          188.00825392827392,
+          176.17353098466992,
+          191.16967916488647
         ],
-        "median_ms": 197.40980584174395,
+        "median_ms": 180.95354503020644,
         "stdout": "999953\n"
       },
-      "speedup": 21.52778689659149,
+      "speedup": 23.43350751491925,
       "same_output": true,
       "fresh_process": {
         "runs": 7,
         "potato_ms": [
-          14.54648282378912,
-          15.166899655014277,
-          14.946574810892344,
-          14.5734460093081,
-          14.193293172866106,
-          16.168600879609585,
-          16.61198725923896
+          22.12843904271722,
+          16.99419179931283,
+          17.397760413587093,
+          15.469502191990614,
+          13.81224812939763,
+          13.239232823252678,
+          13.042833656072617
         ],
-        "potato_median_ms": 14.946574810892344,
+        "potato_median_ms": 15.469502191990614,
         "cpython_ms": [
-          194.21307183802128,
-          204.2686678469181,
-          183.46406100317836,
-          196.78188394755125,
-          171.6229123994708,
-          216.41117706894875,
-          175.00176467001438
+          180.96846295520663,
+          172.26019501686096,
+          191.67859992012382,
+          188.40774381533265,
+          196.84848608449101,
+          193.89628386124969,
+          191.21997617185116
         ],
-        "cpython_median_ms": 194.21307183802128,
-        "speedup": 12.993817934560376
+        "cpython_median_ms": 191.21997617185116,
+        "speedup": 12.361094351882631
       }
     },
     {
@@ -623,81 +678,91 @@
         "name": "tensor",
         "runs": 7,
         "eval_ms": [
-          2.354,
-          2.508,
-          2.445,
-          2.29,
-          2.281,
-          2.642,
-          2.807
+          0.853,
+          10.812,
+          1.131,
+          0.828,
+          0.754,
+          0.781,
+          0.772
         ],
-        "median_eval_ms": 2.445,
+        "median_eval_ms": 0.828,
         "exec_ms": [
-          0.314,
-          0.322,
-          0.374,
-          0.251,
-          0.271,
-          0.338,
-          0.4
+          0.27,
+          10.254,
+          0.352,
+          0.252,
+          0.217,
+          0.28,
+          0.262
         ],
-        "median_exec_ms": 0.322,
+        "median_exec_ms": 0.27,
+        "compiled_ms": [
+          0.171,
+          0.215,
+          0.21,
+          0.227,
+          0.178,
+          0.203,
+          0.229
+        ],
+        "median_compiled_ms": 0.21,
         "fuel_used": 1,
-        "memory_peak_bytes": 172952,
+        "memory_peak_bytes": 139644,
         "native_calls": 0,
         "stdout": "0.49754\n"
       },
       "cpython": {
         "file": "bench/sandbox/workloads/tensor_cpython.py",
         "ms": [
-          17.945196945220232,
-          25.476736947894096,
-          30.073558911681175,
-          20.557613112032413,
-          19.04388517141342,
-          18.835604190826416,
-          18.477882724255323
+          17.136715818196535,
+          18.076276872307062,
+          17.306052148342133,
+          21.35016769170761,
+          17.619125079363585,
+          18.59486708417535,
+          18.404981587082148
         ],
-        "median_ms": 19.04388517141342,
+        "median_ms": 18.076276872307062,
         "stdout": "0.49754\n"
       },
-      "speedup": 7.788910090557637,
+      "speedup": 21.831252261240415,
       "same_output": true,
       "fresh_process": {
         "runs": 7,
         "potato_ms": [
-          10.479804128408432,
-          9.932991117238998,
-          10.834807995706797,
-          9.949902072548866,
-          9.573766961693764,
-          7.983641233295202,
-          8.383032400161028
+          10.038312058895826,
+          9.841543156653643,
+          10.63559390604496,
+          8.309358730912209,
+          9.052712004631758,
+          7.503635250031948,
+          6.553403101861477
         ],
-        "potato_median_ms": 9.932991117238998,
+        "potato_median_ms": 9.052712004631758,
         "cpython_ms": [
-          35.71000602096319,
-          36.255617160350084,
-          39.051867090165615,
-          35.94027878716588,
-          36.614830140024424,
-          36.326705012470484,
-          33.028786070644855
+          37.42860583588481,
+          38.738050032407045,
+          46.18821293115616,
+          36.110925022512674,
+          36.665193270891905,
+          37.99819387495518,
+          35.39155796170235
         ],
-        "cpython_median_ms": 36.255617160350084,
-        "speedup": 3.650020092882938
+        "cpython_median_ms": 37.42860583588481,
+        "speedup": 4.134518563799967
       },
       "cpython_baseline": "pure CPython lists (workloads/tensor_cpython.py)"
     }
   ],
   "speedups": {
-    "cli_start_vs_cpython": 4.283046957549559,
-    "throughput_vs_cpython_processes": 4.382076720535228,
-    "csv_json_vs_cpython": 0.17702513455866928,
-    "kernel_vs_cpython": 21.52778689659149,
-    "tensor_vs_cpython": 7.788910090557637,
-    "csv_json_fresh_process_vs_cpython": 1.4656707796949509,
-    "kernel_fresh_process_vs_cpython": 12.993817934560376,
-    "tensor_fresh_process_vs_cpython": 3.650020092882938
+    "cli_start_vs_cpython": 4.623419029984294,
+    "throughput_vs_cpython_processes": 10.036238280408366,
+    "csv_json_vs_cpython": 0.6179217716195388,
+    "kernel_vs_cpython": 23.43350751491925,
+    "tensor_vs_cpython": 21.831252261240415,
+    "csv_json_fresh_process_vs_cpython": 3.0542113422317803,
+    "kernel_fresh_process_vs_cpython": 12.361094351882631,
+    "tensor_fresh_process_vs_cpython": 4.134518563799967
   }
 }

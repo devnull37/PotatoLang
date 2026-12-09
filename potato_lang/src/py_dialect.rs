@@ -367,6 +367,15 @@ struct Stmt {
     /// The first token (keyword or start of the simple statement).
     head: Tok,
     node: Node,
+    /// Analyses of this statement, computed once (planning asks for them per name).
+    memo: Memo,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Memo {
+    facts: std::cell::OnceCell<Facts>,
+    /// Every name the statement or its nested bodies read or bind.
+    names: std::cell::OnceCell<HashSet<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -692,7 +701,7 @@ impl<'a> Parser<'a> {
                 return;
             }
         };
-        out.stmts.push(Stmt { id, head, node });
+        out.stmts.push(Stmt { id, head, node, memo: Memo::default() });
     }
     fn simple(&mut self, toks: Toks, _indent: usize, _inline: bool) -> Vec<Stmt> {
         let head = toks[0].clone();
@@ -721,7 +730,7 @@ impl<'a> Parser<'a> {
             return vec![];
         }
         let id = self.id();
-        vec![Stmt { id, head, node: Node::Simple(toks) }]
+        vec![Stmt { id, head, node: Node::Simple(toks), memo: Memo::default() }]
     }
 }
 
@@ -853,8 +862,7 @@ fn names_in(toks: &[Tok]) -> HashSet<String> {
 
 /// Names bound by an assignment target (`a`, `a, b`, `(a, [b, c])`, `*rest`).
 fn target_names(toks: &[Tok]) -> Option<Vec<String>> {
-    let toks: Vec<Tok> = toks.to_vec();
-    let mut t = toks.as_slice();
+    let mut t = toks;
     if t.is_empty() {
         return None;
     }
@@ -937,13 +945,17 @@ fn classify(toks: &[Tok]) -> Simple {
 }
 
 /// What a statement binds and reads directly (not in nested bodies).
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 struct Facts {
     binds: Vec<String>,
     reads: HashSet<String>,
 }
 
-fn facts(s: &Stmt) -> Facts {
+fn facts(s: &Stmt) -> &Facts {
+    s.memo.facts.get_or_init(|| compute_facts(s))
+}
+
+fn compute_facts(s: &Stmt) -> Facts {
     let mut f = Facts::default();
     match &s.node {
         Node::Simple(toks) => match classify(toks) {
@@ -1005,8 +1017,21 @@ fn bodies(s: &Stmt) -> Vec<(&Body, Option<String>)> {
 }
 
 fn occurs(s: &Stmt, n: &str) -> bool {
-    let f = facts(s);
-    f.reads.contains(n) || f.binds.iter().any(|b| b == n) || bodies(s).iter().any(|(b, bind)| bind.as_deref() == Some(n) || b.stmts.iter().any(|s| occurs(s, n)))
+    s.memo
+        .names
+        .get_or_init(|| {
+            let f = facts(s);
+            let mut names: HashSet<String> = f.reads.iter().chain(&f.binds).cloned().collect();
+            for (b, bind) in bodies(s) {
+                names.extend(bind);
+                for inner in &b.stmts {
+                    occurs(inner, "");
+                    names.extend(inner.memo.names.get().into_iter().flatten().cloned());
+                }
+            }
+            names
+        })
+        .contains(n)
 }
 
 fn assigned_in(body: &Body, n: &str) -> bool {
@@ -1186,7 +1211,7 @@ const MUTATORS: &[&str] = &[
 
 fn all_binds(body: &Body, out: &mut HashSet<String>) {
     for s in &body.stmts {
-        out.extend(facts(s).binds);
+        out.extend(facts(s).binds.iter().cloned());
         match &s.node {
             Node::Def { name, params, .. } => {
                 out.insert(name.text.clone());
@@ -1375,7 +1400,7 @@ impl Program {
         let mut module_names = HashSet::new();
         for s in &self.body.stmts {
             if !matches!(s.node, Node::Def { .. } | Node::Record { .. }) {
-                module_names.extend(facts(s).binds);
+                module_names.extend(facts(s).binds.iter().cloned());
                 for (b, bind) in bodies(s) {
                     module_names.extend(bind);
                     let mut inner = HashSet::new();
@@ -1420,8 +1445,7 @@ impl Program {
 
 fn collect_reads(body: &Body, out: &mut HashSet<String>) {
     for s in &body.stmts {
-        let f = facts(s);
-        out.extend(f.reads);
+        out.extend(facts(s).reads.iter().cloned());
         for (b, _) in bodies(s) {
             collect_reads(b, out);
         }
@@ -2562,9 +2586,7 @@ enum Member {
 }
 
 fn map_member(module: &str, member: &str) -> Member {
-    let builtin = |n: &str| {
-        include_str!("../../builtins.toml").lines().any(|l| l.strip_prefix("name = \"").and_then(|s| s.strip_suffix('"')) == Some(n))
-    };
+    let builtin = crate::fmt::foreign::builtin;
     match module {
         "numpy" | "numpy.random" | "numpy.linalg" => match member {
             "array" | "asarray" => Member::Name("tensor".into()),

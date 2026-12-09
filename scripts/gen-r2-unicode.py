@@ -30,5 +30,5 @@ for i in range(0x110000):
     try: n=unicodedata.decimal(chr(i))
     except ValueError: continue
     rows.append(f'    {i} => Some({n}),\n')
-rows.append('    _ => None,\n} }\n#[rustfmt::skip]\npub fn decimal_ascii(s: &str) -> String { s.chars().map(|c| decimal(c).and_then(|n|char::from_digit(n,10)).unwrap_or(c)).collect() }\n')
+rows.append('    _ => None,\n} }\n#[rustfmt::skip]\n/// `s` with every Unicode decimal digit as its ASCII digit (borrowed for ASCII text).\npub fn decimal_ascii(s: &str) -> std::borrow::Cow<'_, str> { if s.is_ascii() { return std::borrow::Cow::Borrowed(s); } std::borrow::Cow::Owned(s.chars().map(|c| decimal(c).and_then(|n|char::from_digit(n,10)).unwrap_or(c)).collect()) }\n')
 (root/'ptl_rt/src/builtins/unicode.rs').write_text(''.join(rows))

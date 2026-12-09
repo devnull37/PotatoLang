@@ -7594,4 +7594,5 @@ pub fn decimal(c: char) -> Option<u32> { match c as u32 {
     _ => None,
 } }
 #[rustfmt::skip]
-pub fn decimal_ascii(s: &str) -> String { s.chars().map(|c| decimal(c).and_then(|n|char::from_digit(n,10)).unwrap_or(c)).collect() }
+/// `s` with every Unicode decimal digit as its ASCII digit (borrowed for ASCII text).
+pub fn decimal_ascii(s: &str) -> std::borrow::Cow<'_, str> { if s.is_ascii() { return std::borrow::Cow::Borrowed(s); } std::borrow::Cow::Owned(s.chars().map(|c| decimal(c).and_then(|n|char::from_digit(n,10)).unwrap_or(c)).collect()) }

@@ -7,6 +7,7 @@ use crate::{
     num::{self, Number, NumericFault},
 };
 use std::cmp::Ordering;
+use std::collections::HashMap;
 pub mod host;
 pub mod json;
 mod batteries;
@@ -42,10 +43,91 @@ pub struct BuiltinSpec {
     pub owner: &'static str,
 }
 include!("registry.rs");
+/// The spec of `receiver.name` (`""` receiver for functions): the first registry entry, found
+/// with one hash lookup (calls and method calls look it up every time).
 pub fn lookup(receiver: &str, name: &str) -> Option<&'static BuiltinSpec> {
-    BUILTINS
-        .iter()
-        .find(|s| s.receiver == receiver && s.name == name)
+    static INDEX: std::sync::OnceLock<HashMap<(&'static str, &'static str), &'static BuiltinSpec, BuildFnv>> = std::sync::OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        let mut m = HashMap::with_capacity_and_hasher(BUILTINS.len(), BuildFnv);
+        for s in BUILTINS {
+            m.entry((s.receiver, s.name)).or_insert(s);
+        }
+        m
+    });
+    // Call sites ask for the same few specs over and over: a small cache keyed by the name's
+    // address, verified by content (so a reused address can never return a wrong spec).
+    thread_local! {
+        static RECENT: [std::cell::Cell<Option<&'static BuiltinSpec>>; 64] = const { [const { std::cell::Cell::new(None) }; 64] };
+    }
+    let slot = ((name.as_ptr() as usize >> 3) ^ receiver.len().wrapping_mul(7) ^ name.len()) & 63;
+    let hit = RECENT.with(|r| r[slot].get()).filter(|s| s.name == name && s.receiver == receiver);
+    if hit.is_some() {
+        return hit;
+    }
+    let found = index.get(&(receiver, name)).copied();
+    if let Some(s) = found {
+        RECENT.with(|r| r[slot].set(Some(s)));
+    }
+    found
+}
+
+/// Shares one string value among equal short strings of one parse (CSV fields, JSON values):
+/// categorical columns repeat a few values thousands of times. Strings are immutable, so
+/// sharing is invisible to programs; it saves the allocations and reuses the cached hash.
+pub(crate) struct Interner<'a> {
+    map: HashMap<&'a str, Value, BuildFnv>,
+    hits: usize,
+    misses: usize,
+}
+impl<'a> Interner<'a> {
+    const MAX_LEN: usize = 24;
+    const MAX_ENTRIES: usize = 1024;
+    pub(crate) fn new() -> Self {
+        Interner { map: HashMap::with_capacity_and_hasher(64, BuildFnv), hits: 0, misses: 0 }
+    }
+    pub(crate) fn get(&mut self, s: &'a str) -> Value {
+        // Mostly-unique text (ids, prices) stops the interning: it only costs there.
+        if s.len() > Self::MAX_LEN || (self.misses > 64 && self.misses > 4 * self.hits) {
+            return Value::str(s);
+        }
+        if let Some(v) = self.map.get(s) {
+            self.hits += 1;
+            return v.clone();
+        }
+        self.misses += 1;
+        let v = Value::str(s);
+        if self.map.len() < Self::MAX_ENTRIES {
+            self.map.insert(s, v.clone());
+        }
+        v
+    }
+    pub(crate) fn cow(&mut self, s: &std::borrow::Cow<'a, str>) -> Value {
+        match s {
+            std::borrow::Cow::Borrowed(b) => self.get(b),
+            std::borrow::Cow::Owned(o) => Value::str(o),
+        }
+    }
+}
+
+/// FNV-1a for short, trusted keys such as builtin names (much faster than SipHash there).
+#[derive(Default, Clone, Copy)]
+pub struct BuildFnv;
+pub struct Fnv(u64);
+impl std::hash::BuildHasher for BuildFnv {
+    type Hasher = Fnv;
+    fn build_hasher(&self) -> Fnv {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+}
+impl std::hash::Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0 ^ *b as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
 }
 /// Resolve a builtin function/type to its stable index in this registry.
 pub fn function(name: &str) -> Option<Value> {
@@ -849,7 +931,11 @@ impl<'a> Args<'a> {
                 "{name} missing required arguments"
             )));
         }
-        // Check duplicate positional/keyword parameters using the canonical signature.
+        // Check duplicate positional/keyword parameters using the canonical signature (only a
+        // keyword can duplicate a positional argument).
+        if kwargs.is_empty() {
+            return Ok(Self { args, kwargs });
+        }
         let params = s
             .signature
             .split_once('(')

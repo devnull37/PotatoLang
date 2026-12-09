@@ -23,21 +23,24 @@
 //! assert_eq!((call_id, r.result_json.as_str()), (1, "42"));
 //! ```
 //!
-//! Every program runs on its own worker thread (a large stack, the sandbox installed, the heap
-//! metered) through the Yukon checker, the bytecode VM and, when the policy allows, the
-//! fuel-metered JIT. A host tool call parks the worker thread at the exact call; resuming
-//! hands the value back and the program continues where it stopped.
+//! Programs run through the Yukon checker, the bytecode VM and, when the policy allows, the
+//! fuel-metered JIT, with the sandbox installed and the heap metered. [`Sandbox::eval`] runs on
+//! the calling thread (a worker thread only when the caller's stack is too small);
+//! [`Sandbox::compile`] + [`Sandbox::eval_compiled`] skip parsing and checking on later runs. A
+//! session runs on its own worker thread: a host tool call parks it at the exact call;
+//! resuming hands the value back and the program continues where it stopped.
 //!
 //! Faults: R222 capability denied, R223 fuel, R224 memory, R225 wall time (or cancelled),
 //! R226 output. Budget faults exit with code 4, the others with 1.
 
 use crate::error::Diag;
 use ptl_rt::builtins::{host::Host, json, Runtime};
-use ptl_rt::sandbox::{self as rt_sandbox, SandboxConfig, SandboxHost, SandboxState, VirtualFs};
+use ptl_rt::sandbox::{self as rt_sandbox, SandboxConfig, SandboxHost, SandboxState, ToolHandler, VirtualFs};
 use ptl_rt::thread::{pack, unpack, Packet};
 use ptl_rt::{Fault, Value};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -49,7 +52,6 @@ pub use ptl_rt::sandbox::{Capability, CapabilityPolicy, SandboxLimits};
 /// The file name diagnostics use for sandboxed programs.
 pub const SANDBOX_FILE: &str = "sandbox.ptl";
 const RESULT_NAME: &str = "__sandbox_result";
-const STACK_BYTES: usize = 256 << 20;
 
 // ---------------------------------------------------------------------------------------------
 // policy
@@ -375,6 +377,7 @@ fn values_sha256(values: &[Value]) -> String {
     rt_sandbox::sha256_hex(format!("[{}]", parts.join(",")).as_bytes())
 }
 
+
 // ---------------------------------------------------------------------------------------------
 // the sandbox
 
@@ -427,9 +430,19 @@ impl Sandbox {
     pub fn virtual_fs(&self) -> &VirtualFs {
         &self.vfs
     }
+    /// The virtual filesystem the next execution starts from, to add, replace or remove files
+    /// between executions.
+    pub fn virtual_fs_mut(&mut self) -> &mut VirtualFs {
+        &mut self.vfs
+    }
     /// Bind `name` to `value` as a top-level `let` the checker sees with its precise type.
     /// Values must be data: None, bool, int, float, str, list, tuple, dict, set, range.
     pub fn with_input(mut self, name: &str, value: Value) -> Self {
+        self.set_input(name, value);
+        self
+    }
+    /// [`Sandbox::with_input`] on an existing sandbox (replaces an earlier input of that name).
+    pub fn set_input(&mut self, name: &str, value: Value) -> &mut Self {
         let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
         match literal(&value) {
@@ -467,7 +480,62 @@ impl Sandbox {
 
     /// Check, compile and run `source` to completion. Tool calls without a handler fail with
     /// R222 (use [`Sandbox::start_session`] to answer them asynchronously).
+    ///
+    /// The program runs on the calling thread, on a large per-thread sandbox stack (no thread
+    /// is started), where the platform supports it; elsewhere on a worker thread with the same
+    /// stack size. Both give the same receipt.
     pub fn eval(&mut self, source: &str) -> ExecutionReceipt {
+        match stack::run(|| match self.compile_parts(source) {
+            Ok((compiled, local)) => self.run_inline(&compiled, &local),
+            Err(r) => r,
+        }) {
+            Some(r) => r,
+            None => self.eval_on_worker(source),
+        }
+    }
+
+    /// Parse, check and compile `source` once for this sandbox's dialect and inputs. Run it
+    /// any number of times with [`Sandbox::eval_compiled`], on this or any other sandbox and
+    /// thread: every run gets a fresh VM, heap, host and budget under the running sandbox's
+    /// policy. A program that does not compile gives its receipt as `Err`.
+    pub fn compile(&self, source: &str) -> Result<CompiledProgram, ExecutionReceipt> {
+        // The parser and checker recurse: give them the sandbox stack too.
+        let (inner, local) = stack::run(|| self.compile_parts(source)).unwrap_or_else(|| self.compile_parts(source))?;
+        cache::insert(inner.id, Rc::new(local));
+        Ok(CompiledProgram { inner })
+    }
+
+    /// Run a program from [`Sandbox::compile`] to completion under this sandbox's policy,
+    /// virtual files, inputs and tools. The receipt is the one [`Sandbox::eval`] gives for the
+    /// same source. A program compiled for other inputs (by name or type), another dialect, or
+    /// against other imported virtual files is compiled again first.
+    pub fn eval_compiled(&mut self, program: &CompiledProgram) -> ExecutionReceipt {
+        let inner = &program.inner;
+        if !self.compatible(inner) {
+            return self.eval(&inner.source);
+        }
+        let run = stack::run(|| {
+            let local = match cache::get(inner.id) {
+                Some(l) => l,
+                None => match rebuild(inner) {
+                    Ok(l) => {
+                        let l = Rc::new(l);
+                        cache::insert(inner.id, l.clone());
+                        l
+                    }
+                    Err(e) => return ExecutionReceipt::failed(&inner.source, self.policy.deterministic, e),
+                },
+            };
+            self.run_inline(inner, &local)
+        });
+        match run {
+            Some(r) => r,
+            None => self.eval_on_worker(&inner.source),
+        }
+    }
+
+    /// The old (and fallback) path: compile and run on a worker thread with a large stack.
+    fn eval_on_worker(&mut self, source: &str) -> ExecutionReceipt {
         let mut session = match self.start_session(source) {
             Ok(s) => s,
             Err(r) => return r,
@@ -479,6 +547,59 @@ impl Sandbox {
         }
     }
 
+    fn compatible(&self, c: &CompiledInner) -> bool {
+        self.input_error.is_none()
+            && c.dialect == self.policy.dialect
+            && c.inputs == self.inputs
+            && !c.real_imports
+            && c.imports.iter().all(|(path, bytes)| self.vfs.get(path) == Some(bytes.as_slice()))
+    }
+
+    fn job(&self, source: &str) -> Job {
+        Job {
+            source: source.into(),
+            prelude_lines: self.inputs.len(),
+            prelude: self.inputs.iter().map(|(n, v)| format!("let {n} = {v}\n")).collect(),
+            inputs: self.inputs.clone(),
+            policy: self.policy.clone(),
+            vfs: self.vfs.clone(),
+        }
+    }
+
+    /// Check and compile `source` on this thread.
+    fn compile_parts(&self, source: &str) -> Result<(Arc<CompiledInner>, Local), ExecutionReceipt> {
+        let fail = |e: SandboxError| ExecutionReceipt::failed(source, self.policy.deterministic, e);
+        if let Some(e) = &self.input_error {
+            return Err(fail(e.clone()));
+        }
+        compile_job(&self.job(source)).map_err(fail)
+    }
+
+    /// Run a compiled program on this thread with the sandbox installed around it.
+    fn run_inline(&mut self, c: &Arc<CompiledInner>, local: &Local) -> ExecutionReceipt {
+        let state = SandboxState::new(self.policy.config());
+        let records: Rc<RefCell<Vec<ToolCallRecord>>> = Rc::default();
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = rt_sandbox::attach(state.clone());
+            if let Err(error) = c.facts.check(&self.policy.capabilities, c.offset, c.map.as_deref()) {
+                return Outcome { exit_code: 1, error: Some(error), ..Default::default() };
+            }
+            let tool = inline_tool(self.tools.clone(), self.policy.suspend_tools.clone(), records.clone());
+            execute(&self.policy, &self.vfs, c, local, &state, tool, None)
+        }));
+        let records = std::mem::take(&mut *records.borrow_mut());
+        match run {
+            Ok(outcome) => receipt(&state, outcome, records, &c.source_sha256, self.policy.deterministic),
+            Err(_) => {
+                let mut r = receipt(&state, Outcome::default(), records, &c.source_sha256, self.policy.deterministic);
+                r.ok = false;
+                r.exit_code = 70;
+                r.error = Some(SandboxError::new("I799", "the sandbox stopped without a result"));
+                r
+            }
+        }
+    }
+
     /// Check and compile `source` on a new worker thread; the program starts at the first
     /// [`SandboxSession::step`]. A program that does not compile gives its receipt as `Err`.
     pub fn start_session(&mut self, source: &str) -> Result<SandboxSession, ExecutionReceipt> {
@@ -486,21 +607,14 @@ impl Sandbox {
         if let Some(e) = &self.input_error {
             return Err(ExecutionReceipt::failed(source, deterministic, e.clone()));
         }
-        let prelude: String = self.inputs.iter().map(|(n, v)| format!("let {n} = {v}\n")).collect();
-        let job = Job {
-            source: source.into(),
-            prelude_lines: self.inputs.len(),
-            prelude,
-            policy: self.policy.clone(),
-            vfs: self.vfs.clone(),
-        };
+        let job = self.job(source);
         let state = SandboxState::new(self.policy.config());
         let (event_tx, event_rx) = channel::<Event>();
         let (command_tx, command_rx) = channel::<Command>();
         let worker_state = state.clone();
         let spawned = std::thread::Builder::new()
             .name("potato-sandbox".into())
-            .stack_size(STACK_BYTES)
+            .stack_size(stack::WORKER_BYTES)
             .spawn(move || worker(job, worker_state, event_tx, command_rx));
         if let Err(e) = spawned {
             return Err(ExecutionReceipt::failed(source, deterministic, SandboxError::new("R221", format!("cannot start the sandbox thread: {e}"))));
@@ -529,6 +643,403 @@ impl Sandbox {
                 deterministic,
                 SandboxError::new("I799", "the sandbox worker stopped before the program started"),
             )),
+        }
+    }
+}
+
+/// The tool handler of an inline run: answers every call right here, as `eval` always did
+/// (a registered handler, or R222 for unknown and suspending tools).
+fn inline_tool(tools: Tools, suspend: Vec<String>, records: Rc<RefCell<Vec<ToolCallRecord>>>) -> ToolHandler {
+    let next_id = Cell::new(1u64);
+    Box::new(move |name, args, kwargs| {
+        if !kwargs.is_empty() {
+            return Err(Fault::wrong_type("tool_call takes positional arguments only"));
+        }
+        let args = args
+            .iter()
+            .cloned()
+            .map(|v| pack(v).map(unpack))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|f| Fault::new("R221", format!("tool `{name}`: {}", f.msg)).with_hint("pass plain data (numbers, text, lists, dicts) to host tools"))?;
+        let call_id = next_id.get();
+        next_id.set(call_id + 1);
+        // The host's own work is neither metered nor sandboxed.
+        let (args_sha256, reply) = rt_sandbox::outside(|| {
+            let args_sha256 = values_sha256(&args);
+            let mut tools = tools.borrow_mut();
+            let reply = match tools.get_mut(name) {
+                Some(f) if !suspend.iter().any(|s| s == name) => f(&args, &[]).map_err(|m| ("R218", m)),
+                _ => Err((rt_sandbox::CAPABILITY_DENIED, format!("capability denied: no host tool `{name}` is registered"))),
+            };
+            (args_sha256, reply)
+        });
+        let (ok, result_sha256) = match &reply {
+            Ok(v) => (true, rt_sandbox::sha256_hex(value_json(v).as_bytes())),
+            Err((_, m)) => (false, rt_sandbox::sha256_hex(m.as_bytes())),
+        };
+        records.borrow_mut().push(ToolCallRecord { call_id, name: name.into(), args_sha256, result_sha256, ok, suspended: false });
+        match reply {
+            Ok(v) => pack(v)
+                .map(unpack)
+                .map_err(|f| Fault::new("R221", format!("tool `{name}` returned a value that cannot enter the sandbox: {}", f.msg))),
+            Err(("R218", m)) => Err(Fault::new("R218", format!("tool `{name}` failed: {m}"))),
+            Err((code, msg)) => Err(Fault::new(code, msg)),
+        }
+    })
+}
+
+/// The receipt of a finished execution.
+fn receipt(state: &SandboxState, o: Outcome, tool_calls: Vec<ToolCallRecord>, source_sha256: &str, deterministic: bool) -> ExecutionReceipt {
+    let u = state.usage();
+    let result = o.result.map(unpack);
+    let result_json = result.as_ref().map_or("null".into(), value_json);
+    let error = o.error;
+    let exit_code = match &error {
+        Some(e) if e.is_limit() => 4,
+        Some(_) => 1,
+        None => o.exit_code,
+    };
+    ExecutionReceipt {
+        ok: error.is_none() && exit_code == 0,
+        exit_code,
+        result,
+        result_json,
+        stdout: o.stdout,
+        error,
+        fuel_used: u.fuel_used,
+        memory_peak_bytes: u.memory_peak_bytes,
+        elapsed_ms: o.elapsed.as_secs_f64() * 1000.0,
+        deterministic,
+        source_sha256: source_sha256.into(),
+        tool_calls,
+        capabilities_denied: u.capabilities_denied,
+        virtual_files_written: o.written,
+        files: o.files,
+        native_calls: o.native_calls,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// compiled programs
+
+/// A program parsed, type-checked and compiled to bytecode once (see [`Sandbox::compile`]).
+///
+/// Cheap to clone (`Arc`), `Send` and `Sync`: share one across threads and sandboxes. The
+/// checked program is thread-independent text plus facts; each thread keeps its own bytecode
+/// (and JIT code) for it in a small cache, built on that thread's first run.
+#[derive(Clone)]
+pub struct CompiledProgram {
+    inner: Arc<CompiledInner>,
+}
+
+impl CompiledProgram {
+    /// SHA-256 of the submitted source (as in every receipt).
+    pub fn source_sha256(&self) -> &str {
+        &self.inner.source_sha256
+    }
+    /// The submitted source.
+    pub fn source(&self) -> &str {
+        &self.inner.source
+    }
+    pub fn dialect(&self) -> Dialect {
+        self.inner.dialect
+    }
+}
+
+impl std::fmt::Debug for CompiledProgram {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompiledProgram").field("dialect", &self.inner.dialect).field("source_sha256", &self.inner.source_sha256).finish()
+    }
+}
+
+struct CompiledInner {
+    id: u64,
+    source: String,
+    source_sha256: String,
+    dialect: Dialect,
+    /// The inputs (name, literal) the program was checked with.
+    inputs: Vec<(String, String)>,
+    /// The checked Yukon text: input prelude + program (last expression captured).
+    text: String,
+    offset: usize,
+    capture: bool,
+    map: Option<Arc<crate::py_dialect::Lowering>>,
+    /// Virtual files the program imports, as they were when it was checked.
+    imports: Vec<(String, Vec<u8>)>,
+    /// It imports host files (filesystem capability): always check again.
+    real_imports: bool,
+    facts: StaticFacts,
+}
+
+impl Drop for CompiledInner {
+    fn drop(&mut self) {
+        cache::remove(self.id);
+    }
+}
+
+/// What a thread needs to run a compiled program: the typed HIR, its bytecode and (once a
+/// run asks for it) its JIT tier.
+struct Local {
+    // Declared first so it drops before the program and HIR it borrows.
+    #[cfg(feature = "jit")]
+    tier: RefCell<Option<crate::jit::tier::Tiered<'static>>>,
+    program: Box<ptl_vm::Program>,
+    #[cfg_attr(not(feature = "jit"), allow(dead_code))]
+    hir: Box<crate::yukon::hir::Hir>,
+}
+
+impl Local {
+    fn new(hir: crate::yukon::hir::Hir, program: ptl_vm::Program) -> Self {
+        Local {
+            #[cfg(feature = "jit")]
+            tier: RefCell::new(None),
+            program: Box::new(program),
+            hir: Box::new(hir),
+        }
+    }
+}
+
+/// Check and compile the stored text again on this thread (no repair rounds).
+fn rebuild(c: &CompiledInner) -> Result<Local, SandboxError> {
+    let imports = &c.imports;
+    let mut loader = |p: &std::path::Path| -> Result<String, String> {
+        let path = rt_sandbox::normalize_path(&p.to_string_lossy());
+        match imports.iter().find(|(n, _)| *n == path) {
+            Some((_, b)) => String::from_utf8(b.clone()).map_err(|_| format!("{path} is not UTF-8")),
+            None => Err(format!("R222 capability denied: import of {path} (not in the virtual filesystem)")),
+        }
+    };
+    let checked = crate::yukon::check_typed_fast(&c.text, SANDBOX_FILE, &mut loader);
+    if let Some(d) = checked.diags.iter().find(|d| d.is_error()) {
+        return Err(sandbox_error(d, c.offset, c.map.as_deref()));
+    }
+    let program = crate::vm::yukon::compile_hir(&checked.hir, &c.text, SANDBOX_FILE).map_err(|d| sandbox_error(&d, c.offset, c.map.as_deref()))?;
+    Ok(Local::new(checked.hir, program))
+}
+
+/// Per-thread bytecode of recently run compiled programs (bytecode holds `Rc`s, so each
+/// thread builds its own). Small and most-recent-first; a dropped program leaves the cache
+/// of the thread that drops it.
+mod cache {
+    use super::Local;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const CAPACITY: usize = 16;
+
+    thread_local! {
+        static LOCALS: RefCell<Vec<(u64, Rc<Local>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn next_id() -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+    pub(super) fn get(id: u64) -> Option<Rc<Local>> {
+        LOCALS.with(|c| {
+            let mut c = c.borrow_mut();
+            let i = c.iter().position(|(k, _)| *k == id)?;
+            let e = c.remove(i);
+            let l = e.1.clone();
+            c.insert(0, e);
+            Some(l)
+        })
+    }
+    pub(super) fn insert(id: u64, local: Rc<Local>) {
+        let evicted = LOCALS.with(|c| {
+            let mut c = c.borrow_mut();
+            c.retain(|(k, _)| *k != id);
+            c.insert(0, (id, local));
+            if c.len() > CAPACITY { c.pop() } else { None }
+        });
+        drop(evicted);
+    }
+    pub(super) fn remove(id: u64) {
+        let removed = LOCALS.try_with(|c| c.try_borrow_mut().ok().and_then(|mut c| {
+            let i = c.iter().position(|(k, _)| *k == id)?;
+            Some(c.remove(i))
+        }));
+        drop(removed);
+    }
+}
+
+/// Effects a program declares rather than calls, found once at compile time and checked
+/// against the policy of every run: `extern` FFI and `os.environ`.
+#[derive(Default)]
+struct StaticFacts {
+    /// (position, symbol) of the first `extern` declaration.
+    extern_fn: Option<(crate::yukon::ast::Pos, String)>,
+    /// The first use of `os.environ`.
+    environ: Option<crate::yukon::ast::Pos>,
+}
+
+impl StaticFacts {
+    fn of(checked: &crate::yukon::TypedProgram) -> Self {
+        let extern_fn = checked.hir.program.body.iter().find_map(|s| crate::ffi::declared(s).map(|sig| (s.pos, sig.symbol.to_string())));
+        let mut names: Vec<_> = checked.hir.resolution.builtins.iter().filter(|(_, n)| **n == "os.environ").map(|(p, _)| *p).collect();
+        names.sort_by_key(|p| (p.line, p.col));
+        StaticFacts { extern_fn, environ: names.first().copied() }
+    }
+
+    fn check(&self, policy: &CapabilityPolicy, offset: usize, map: Option<&crate::py_dialect::Lowering>) -> Result<(), SandboxError> {
+        let at = |pos: crate::yukon::ast::Pos, f: Fault| {
+            let mut e = SandboxError::from_fault(&f);
+            e.line = (pos.line as usize).saturating_sub(offset);
+            e.col = pos.col as usize;
+            if let (Some(m), true) = (map, e.line > 0) {
+                (e.line, e.col) = m.python_pos(e.line, e.col);
+            }
+            e
+        };
+        if !policy.native {
+            if let Some((pos, symbol)) = &self.extern_fn {
+                return Err(at(*pos, rt_sandbox::deny(Capability::Native, &format!("extern fn {symbol}"))));
+            }
+        }
+        if !policy.env {
+            if let Some(pos) = self.environ {
+                return Err(at(pos, rt_sandbox::deny(Capability::Env, "os.environ")));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The stack sandboxed programs run on. Deep recursion (VM re-entry through builtins, JIT
+/// frames, nested data walked by `repr`, `==` or JSON) must never overflow the host's stack, so
+/// every program runs on a 256 MiB stack, as the worker threads always did. On x86-64 Linux
+/// the calling thread switches to its own reserved stack (mapped once per thread, committed
+/// only as it is touched) for the run and back: no thread is started. Elsewhere `run` returns
+/// `None` and the caller uses a worker thread.
+mod stack {
+    /// The stack of worker threads and of the per-thread sandbox stack.
+    pub(super) const WORKER_BYTES: usize = 256 << 20;
+
+    /// Run `f` on this thread's sandbox stack (directly when already on it).
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(super) fn run<R>(f: impl FnOnce() -> R) -> Option<R> {
+        use std::cell::{Cell, RefCell};
+        use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+        thread_local! {
+            static STACK: RefCell<Option<Stack>> = const { RefCell::new(None) };
+            static ON_STACK: Cell<bool> = const { Cell::new(false) };
+        }
+        if ON_STACK.with(Cell::get) {
+            return Some(f());
+        }
+        let top = STACK.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.is_none() {
+                *s = Stack::map(WORKER_BYTES);
+            }
+            s.as_ref().map(Stack::top)
+        })?;
+        struct Leave;
+        impl Drop for Leave {
+            fn drop(&mut self) {
+                ON_STACK.with(|c| c.set(false));
+            }
+        }
+        ON_STACK.with(|c| c.set(true));
+        let _leave = Leave;
+        let mut f = Some(f);
+        let mut out = None;
+        // Panics are caught on the sandbox stack and resumed here: nothing unwinds across the
+        // switch.
+        let mut call = || out = Some(catch_unwind(AssertUnwindSafe(|| (f.take().expect("called once"))())));
+        let mut dyn_call: &mut dyn FnMut() = &mut call;
+        // SAFETY: `top` is the 16-byte aligned end of a live mapping owned by this thread (it
+        // outlives the call), and the trampoline never unwinds.
+        unsafe { switch(top, &mut dyn_call) };
+        match out.expect("the sandbox stack ran the closure") {
+            Ok(r) => Some(r),
+            Err(panic) => resume_unwind(panic),
+        }
+    }
+
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    pub(super) fn run<R>(_: impl FnOnce() -> R) -> Option<R> {
+        None
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    unsafe extern "C" fn trampoline(data: *mut u8) {
+        // SAFETY: `switch` passes a pointer to a live `&mut dyn FnMut()`.
+        let f = unsafe { &mut *(data as *mut &mut dyn FnMut()) };
+        f();
+    }
+
+    /// Call `*f` with the stack pointer at `top`, then return to the current stack.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    unsafe fn switch(top: usize, f: &mut &mut dyn FnMut()) {
+        // SAFETY (caller): `top` is valid, aligned stack memory. The old stack pointer is saved
+        // on the new stack; the call is made with a 16-byte aligned stack (SysV ABI).
+        unsafe {
+            std::arch::asm!(
+                "mov rax, rsp",
+                "mov rsp, rsi",
+                "push rax",
+                "sub rsp, 8",
+                "call {tramp}",
+                "add rsp, 8",
+                "pop rsp",
+                tramp = sym trampoline,
+                in("rdi") f as *mut &mut dyn FnMut() as *mut u8,
+                in("rsi") top,
+                clobber_abi("C"),
+            );
+        }
+    }
+
+    /// A reserved stack with a guard region at its low end.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    struct Stack {
+        base: usize,
+        len: usize,
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    mod sys {
+        use std::ffi::c_void;
+        extern "C" {
+            pub fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut c_void;
+            pub fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
+            pub fn munmap(addr: *mut c_void, len: usize) -> i32;
+        }
+        pub const PROT_NONE: i32 = 0;
+        pub const PROT_READ_WRITE: i32 = 1 | 2;
+        pub const MAP_PRIVATE_ANON_NORESERVE_STACK: i32 = 0x02 | 0x20 | 0x4000 | 0x20000;
+        pub const GUARD: usize = 1 << 20;
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    impl Stack {
+        fn map(len: usize) -> Option<Stack> {
+            use sys::*;
+            // SAFETY: a fresh anonymous mapping; the guard region is inside it.
+            unsafe {
+                let p = mmap(std::ptr::null_mut(), len, PROT_READ_WRITE, MAP_PRIVATE_ANON_NORESERVE_STACK, -1, 0);
+                if p as isize == -1 || p.is_null() {
+                    return None;
+                }
+                if mprotect(p, GUARD, PROT_NONE) != 0 {
+                    munmap(p, len);
+                    return None;
+                }
+                Some(Stack { base: p as usize, len })
+            }
+        }
+        fn top(&self) -> usize {
+            (self.base + self.len) & !15
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    impl Drop for Stack {
+        fn drop(&mut self) {
+            // SAFETY: the mapping is ours and nothing runs on it (the thread is exiting).
+            unsafe { sys::munmap(self.base as *mut std::ffi::c_void, self.len) };
         }
     }
 }
@@ -703,33 +1214,7 @@ impl SandboxSession {
     }
 
     fn finish(&mut self, o: Outcome) -> ExecutionReceipt {
-        let u = self.state.usage();
-        let result = o.result.map(unpack);
-        let result_json = result.as_ref().map_or("null".into(), value_json);
-        let error = o.error;
-        let exit_code = match &error {
-            Some(e) if e.is_limit() => 4,
-            Some(_) => 1,
-            None => o.exit_code,
-        };
-        let r = ExecutionReceipt {
-            ok: error.is_none() && exit_code == 0,
-            exit_code,
-            result,
-            result_json,
-            stdout: o.stdout,
-            error,
-            fuel_used: u.fuel_used,
-            memory_peak_bytes: u.memory_peak_bytes,
-            elapsed_ms: o.elapsed.as_secs_f64() * 1000.0,
-            deterministic: self.deterministic,
-            source_sha256: self.source_sha256.clone(),
-            tool_calls: std::mem::take(&mut self.records),
-            capabilities_denied: u.capabilities_denied,
-            virtual_files_written: o.written,
-            files: o.files,
-            native_calls: o.native_calls,
-        };
+        let r = receipt(&self.state, o, std::mem::take(&mut self.records), &self.source_sha256, self.deterministic);
         self.done = Some(r.clone());
         r
     }
@@ -757,13 +1242,15 @@ impl Drop for SandboxSession {
     }
 }
 
+
 // ---------------------------------------------------------------------------------------------
-// the worker thread
+// the worker thread (sessions)
 
 struct Job {
     source: String,
     prelude: String,
     prelude_lines: usize,
+    inputs: Vec<(String, String)>,
     policy: SandboxPolicy,
     vfs: VirtualFs,
 }
@@ -793,9 +1280,13 @@ struct Outcome {
 
 fn worker(job: Job, state: Arc<SandboxState>, events: Sender<Event>, commands: Receiver<Command>) {
     let _guard = rt_sandbox::attach(state.clone());
-    let outcome = match prepare(&job) {
+    let compiled = compile_job(&job).and_then(|(c, local)| {
+        c.facts.check(&job.policy.capabilities, c.offset, c.map.as_deref())?;
+        Ok((c, local))
+    });
+    let outcome = match compiled {
         Err(error) => Outcome { exit_code: 1, error: Some(error), ..Default::default() },
-        Ok(prepared) => {
+        Ok((c, local)) => {
             if events.send(Event::Ready).is_err() {
                 return;
             }
@@ -803,10 +1294,40 @@ fn worker(job: Job, state: Arc<SandboxState>, events: Sender<Event>, commands: R
                 Ok(Command::Start) => {}
                 _ => return,
             }
-            execute(&job, prepared, &state, &events, commands)
+            let view: Rc<RefCell<String>> = Rc::default();
+            let tool = channel_tool(events.clone(), commands, view.clone());
+            execute(&job.policy, &job.vfs, &c, &local, &state, tool, Some(view))
         }
     };
     let _ = events.send(Event::Done(Box::new(outcome)));
+}
+
+/// The tool handler of a session: park this thread until the session answers.
+fn channel_tool(events: Sender<Event>, commands: Receiver<Command>, view: Rc<RefCell<String>>) -> ToolHandler {
+    Box::new(move |name, args, kwargs| {
+        if !kwargs.is_empty() {
+            return Err(Fault::wrong_type("tool_call takes positional arguments only"));
+        }
+        let args = args
+            .iter()
+            .cloned()
+            .map(pack)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|f| Fault::new("R221", format!("tool `{name}`: {}", f.msg)).with_hint("pass plain data (numbers, text, lists, dicts) to host tools"))?;
+        let stdout = view.borrow().clone();
+        if events.send(Event::Tool { name: name.into(), args, stdout }).is_err() {
+            return Err(Fault::new(rt_sandbox::TIME_EXCEEDED, "the sandbox session was dropped"));
+        }
+        match commands.recv() {
+            Ok(Command::Reply(Ok(v))) => Ok(unpack(v)),
+            Ok(Command::Reply(Err((code, msg)))) => {
+                let code: &'static str = code;
+                let f = Fault::new(code, msg);
+                Err(if code == rt_sandbox::TIME_EXCEEDED { rt_sandbox::current().map_or(f.clone(), |s| s.trip(f)) } else { f })
+            }
+            _ => Err(Fault::new(rt_sandbox::TIME_EXCEEDED, "the sandbox session was dropped")),
+        }
+    })
 }
 
 struct Prepared {
@@ -814,7 +1335,9 @@ struct Prepared {
     source: String,
     capture: bool,
     /// Python dialect: the lowering, which maps positions back to the Python source.
-    map: Option<Rc<crate::py_dialect::Lowering>>,
+    map: Option<Arc<crate::py_dialect::Lowering>>,
+    imports: Vec<(String, Vec<u8>)>,
+    real_imports: bool,
 }
 
 /// A diagnostic of the checked text (prelude + program) as a sandbox error in the submitted
@@ -833,30 +1356,86 @@ fn sandbox_error(d: &Diag, offset: usize, map: Option<&crate::py_dialect::Loweri
     }
 }
 
-/// Check the program (with inputs, result capture and static capability checks).
+/// Check and compile a job on this thread.
+fn compile_job(job: &Job) -> Result<(Arc<CompiledInner>, Local), SandboxError> {
+    let prepared = prepare(job)?;
+    let program = crate::vm::yukon::compile_hir(&prepared.checked.hir, &prepared.source, SANDBOX_FILE)
+        .map_err(|d| sandbox_error(&d, job.prelude_lines, prepared.map.as_deref()))?;
+    let inner = Arc::new(CompiledInner {
+        id: cache::next_id(),
+        source: job.source.clone(),
+        source_sha256: rt_sandbox::sha256_hex(job.source.as_bytes()),
+        dialect: job.policy.dialect,
+        inputs: job.inputs.clone(),
+        text: prepared.source,
+        offset: job.prelude_lines,
+        capture: prepared.capture,
+        map: prepared.map,
+        imports: prepared.imports,
+        real_imports: prepared.real_imports,
+        facts: StaticFacts::of(&prepared.checked),
+    });
+    Ok((inner, Local::new(prepared.checked.hir, program)))
+}
+
+/// Check the program (with inputs and result capture).
 fn prepare(job: &Job) -> Result<Prepared, SandboxError> {
     let offset = job.prelude_lines;
-    let vfs = job.vfs.clone();
     let real_fs = job.policy.capabilities.filesystem;
-    let mut loader = move |p: &std::path::Path| -> Result<String, String> {
+    let mut imports: Vec<(String, Vec<u8>)> = vec![];
+    let mut real_imports = false;
+    let mut loader = |p: &std::path::Path| -> Result<String, String> {
         let path = p.to_string_lossy();
-        if let Some(b) = vfs.get(&path) {
+        if let Some(b) = job.vfs.get(&path) {
+            let key = rt_sandbox::normalize_path(&path);
+            if !imports.iter().any(|(n, _)| *n == key) {
+                imports.push((key, b.to_vec()));
+            }
             return String::from_utf8(b.to_vec()).map_err(|_| format!("{path} is not UTF-8"));
         }
         if real_fs {
+            real_imports = true;
             return std::fs::read_to_string(p).map_err(|e| e.to_string());
         }
         Err(format!("R222 capability denied: import of {path} (not in the virtual filesystem)"))
     };
+    // Fix suggestions are not part of sandbox errors, so the checker does not verify them.
     let check = |text: &str, loader: &mut dyn FnMut(&std::path::Path) -> Result<String, String>| {
-        crate::yukon::check_typed_with_loader(text, SANDBOX_FILE, loader)
+        crate::yukon::check_typed_fast(text, SANDBOX_FILE, loader)
     };
-    let (body, map) = match job.policy.dialect {
-        Dialect::Yukon => (job.source.clone(), None),
+    // Check `text` with the result capture when the program ends in an expression, else (or
+    // when the capture does not check) as it is. Returns the checked text and the capture flag.
+    let check_body = |body: &str, loader: &mut dyn FnMut(&std::path::Path) -> Result<String, String>| {
+        if let Some(captured) = capture_last_expression(body) {
+            let text = format!("{}{}", job.prelude, captured);
+            let c = check(&text, loader);
+            if c.ok() {
+                return (c, text, true);
+            }
+        }
+        let text = format!("{}{}", job.prelude, body);
+        let c = check(&text, loader);
+        (c, text, false)
+    };
+    let (checked, source, capture, map) = match job.policy.dialect {
+        Dialect::Yukon => {
+            let (c, text, capture) = check_body(&job.source, &mut loader);
+            (c, text, capture, None)
+        }
         Dialect::Python => {
-            let mut check_text = |text: &str| crate::yukon::check_typed_unverified(&format!("{}{}", job.prelude, text), SANDBOX_FILE, &mut loader);
+            // The repair rounds check the captured text when they can: the round that finds
+            // nothing to repair is then the final check.
+            let mut last: Option<(String, bool)> = None;
+            let mut check_text = |text: &str| {
+                let (c, text, capture) = check_body(text, &mut loader);
+                last = Some((text, capture));
+                c
+            };
             match crate::py_dialect::lower_checked(&job.source, SANDBOX_FILE, offset, &mut check_text) {
-                Ok((lowering, _)) => (lowering.text.clone(), Some(Rc::new(lowering))),
+                Ok((lowering, checked)) => {
+                    let (text, capture) = last.expect("lower_checked checks at least once");
+                    (checked, text, capture, Some(Arc::new(lowering)))
+                }
                 Err(diags) => {
                     let d = diags.iter().find(|d| d.is_error()).cloned().unwrap_or_else(|| Diag::new("E100", "invalid Python program"));
                     return Err(SandboxError::from_diag(&d, 0));
@@ -864,73 +1443,26 @@ fn prepare(job: &Job) -> Result<Prepared, SandboxError> {
             }
         }
     };
-    let plain = format!("{}{}", job.prelude, body);
-    let captured = capture_last_expression(&body).map(|s| format!("{}{}", job.prelude, s));
-    let python = map.is_some();
-    let check = |text: &str, loader: &mut dyn FnMut(&std::path::Path) -> Result<String, String>| {
-        if python { crate::yukon::check_typed_unverified(text, SANDBOX_FILE, loader) } else { check(text, loader) }
-    };
-    let (checked, source, capture) = match captured {
-        Some(text) => {
-            let c = check(&text, &mut loader);
-            if c.ok() {
-                (c, text, true)
-            } else {
-                (check(&plain, &mut loader), plain, false)
-            }
-        }
-        None => (check(&plain, &mut loader), plain, false),
-    };
     if let Some(d) = checked.diags.iter().find(|d| d.is_error()) {
         return Err(sandbox_error(d, offset, map.as_deref()));
     }
-    static_capabilities(&checked, &job.policy.capabilities, offset, map.as_deref())?;
-    Ok(Prepared { checked, source, capture, map })
-}
-
-/// Effects a program declares rather than calls: `extern` FFI and `os.environ`.
-fn static_capabilities(
-    checked: &crate::yukon::TypedProgram,
-    policy: &CapabilityPolicy,
-    offset: usize,
-    map: Option<&crate::py_dialect::Lowering>,
-) -> Result<(), SandboxError> {
-    let at = |pos: crate::yukon::ast::Pos, f: Fault| {
-        let mut e = SandboxError::from_fault(&f);
-        e.line = (pos.line as usize).saturating_sub(offset);
-        e.col = pos.col as usize;
-        if let (Some(m), true) = (map, e.line > 0) {
-            (e.line, e.col) = m.python_pos(e.line, e.col);
-        }
-        e
-    };
-    if !policy.native {
-        for s in &checked.hir.program.body {
-            if let Some(sig) = crate::ffi::declared(s) {
-                let f = rt_sandbox::deny(Capability::Native, &format!("extern fn {}", sig.symbol));
-                return Err(at(s.pos, f));
-            }
-        }
-    }
-    if !policy.env {
-        let mut names: Vec<_> = checked.hir.resolution.builtins.iter().filter(|(_, n)| **n == "os.environ").map(|(p, _)| *p).collect();
-        names.sort_by_key(|p| (p.line, p.col));
-        if let Some(pos) = names.first() {
-            return Err(at(*pos, rt_sandbox::deny(Capability::Env, "os.environ")));
-        }
-    }
-    Ok(())
+    Ok(Prepared { checked, source, capture, map, imports, real_imports })
 }
 
 /// Rewrite the last top-level expression statement into `let __sandbox_result = <expr>`.
 fn capture_last_expression(source: &str) -> Option<String> {
-    use crate::yukon::ast::StmtKind;
+    use crate::yukon::ast::{ExprKind, StmtKind};
     let (program, diags) = crate::yukon::parse_program(source, SANDBOX_FILE);
     if diags.iter().any(Diag::is_error) {
         return None;
     }
     let stmt = program.body.last()?;
-    if !matches!(stmt.kind, StmtKind::Expr(_)) || stmt.pos.col != 1 {
+    let StmtKind::Expr(e) = &stmt.kind else { return None };
+    if stmt.pos.col != 1 {
+        return None;
+    }
+    // `print(...)` gives None: nothing to capture (and a check saved).
+    if matches!(&e.kind, ExprKind::Call { func, .. } if matches!(&func.kind, ExprKind::Name(n) if n == "print")) {
         return None;
     }
     let line = stmt.pos.line as usize;
@@ -940,74 +1472,100 @@ fn capture_last_expression(source: &str) -> Option<String> {
     Some(text)
 }
 
-fn execute(job: &Job, p: Prepared, state: &Arc<SandboxState>, events: &Sender<Event>, commands: Receiver<Command>) -> Outcome {
-    let offset = job.prelude_lines;
-    let program = match crate::vm::yukon::compile_hir(&p.checked.hir, &p.source, SANDBOX_FILE) {
-        Ok(prog) => prog,
-        Err(d) => return Outcome { exit_code: 1, error: Some(sandbox_error(&d, offset, p.map.as_deref())), ..Default::default() },
-    };
-    if job.policy.capabilities.threads {
-        crate::vm::threads::install(&p.source, SANDBOX_FILE);
+/// A borrowed JIT tier as the VM's native executor (the tier outlives the run).
+#[cfg(feature = "jit")]
+struct TierRef<'a, 'p>(&'a mut crate::jit::tier::Tiered<'p>);
+
+#[cfg(feature = "jit")]
+impl ptl_vm::NativeExecutor for TierRef<'_, '_> {
+    fn call(
+        &mut self,
+        proto: &ptl_vm::Proto,
+        args: &[Value],
+        globals: &[Value],
+        live: &[bool],
+        runtime: &mut dyn ptl_rt::builtins::BuiltinContext,
+        depth: usize,
+        max_depth: usize,
+    ) -> Result<Option<ptl_vm::Outcome>, ptl_vm::VmFault> {
+        ptl_vm::NativeExecutor::call(&mut *self.0, proto, args, globals, live, runtime, depth, max_depth)
     }
-    let mut host = SandboxHost::new(&state.config, job.vfs.clone()).with_stdin(&job.policy.stdin);
-    // Tool calls park this thread until the session answers.
-    let tool_events = events.clone();
-    let stdout_view: Rc<RefCell<String>> = Rc::default();
-    let view = stdout_view.clone();
-    host.tools = Some(Box::new(move |name, args, kwargs| {
-        if !kwargs.is_empty() {
-            return Err(Fault::wrong_type("tool_call takes positional arguments only"));
-        }
-        let args = args
-            .iter()
-            .cloned()
-            .map(pack)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|f| Fault::new("R221", format!("tool `{name}`: {}", f.msg)).with_hint("pass plain data (numbers, text, lists, dicts) to host tools"))?;
-        let stdout = view.borrow().clone();
-        if tool_events.send(Event::Tool { name: name.into(), args, stdout }).is_err() {
-            return Err(Fault::new(rt_sandbox::TIME_EXCEEDED, "the sandbox session was dropped"));
-        }
-        match commands.recv() {
-            Ok(Command::Reply(Ok(v))) => Ok(unpack(v)),
-            Ok(Command::Reply(Err((code, msg)))) => {
-                let code: &'static str = code;
-                let f = Fault::new(code, msg);
-                Err(if code == rt_sandbox::TIME_EXCEEDED { rt_sandbox::current().map_or(f.clone(), |s| s.trip(f)) } else { f })
-            }
-            _ => Err(Fault::new(rt_sandbox::TIME_EXCEEDED, "the sandbox session was dropped")),
-        }
-    }));
-    let mut runtime = Runtime::new(ObservedHost { inner: host, view: stdout_view }, job.policy.seed);
-    let paused_before = state.usage().elapsed;
+}
+
+/// Run a compiled program once: fresh host, runtime and VM; the sandbox is installed on this
+/// thread by the caller.
+fn execute(
+    policy: &SandboxPolicy,
+    vfs: &VirtualFs,
+    c: &CompiledInner,
+    local: &Local,
+    state: &Arc<SandboxState>,
+    tool: ToolHandler,
+    view: Option<Rc<RefCell<String>>>,
+) -> Outcome {
+    let offset = c.offset;
+    let program: &ptl_vm::Program = &local.program;
+    if policy.capabilities.threads {
+        crate::vm::threads::install(&c.text, SANDBOX_FILE);
+    }
+    let mut host = SandboxHost::new(&state.config, vfs.clone()).with_stdin(&policy.stdin);
+    host.tools = Some(tool);
+    let mut runtime = Runtime::new(ObservedHost { inner: host, view }, policy.seed);
+    let paused_before = state.elapsed();
     // Count the program's own heap and fuel, not the compiler's.
     rt_sandbox::reset_memory();
     #[allow(unused_mut)]
     let mut native_calls = 0u64;
+    // A cached tier keeps its JIT code across runs; a nested run of the same program (a host
+    // tool that runs it again) gets a fresh one.
+    #[cfg(feature = "jit")]
+    let mut cached_tier = if policy.jit { local.tier.try_borrow_mut().ok() } else { None };
+    #[cfg(feature = "jit")]
+    let mut fresh_tier = None;
     let (run, result) = {
-        let mut vm = ptl_vm::Vm::new(&program);
+        let mut vm = ptl_vm::Vm::new(program);
         vm.max_depth = 1000;
-        vm.truthy = job.policy.dialect == Dialect::Python;
+        vm.truthy = c.dialect == Dialect::Python;
         #[cfg(feature = "jit")]
-        let stats = job.policy.jit.then(|| {
-            let tier = crate::jit::tier::Tiered::new(&program, &p.checked.hir).with_background(false).with_cache_dir(None);
+        let stats = if !policy.jit {
+            None
+        } else if let Some(slot) = cached_tier.as_deref_mut() {
+            let tier = match slot {
+                Some(t) => {
+                    ptl_rt::thread::enable_native();
+                    t
+                }
+                None => {
+                    // SAFETY: `local.program` and `local.hir` are boxed (stable addresses) and
+                    // `Local::tier` is declared before them, so the tier drops first.
+                    let (p, h): (&'static ptl_vm::Program, &'static crate::yukon::hir::Hir) =
+                        unsafe { (&*(&*local.program as *const ptl_vm::Program), &*(&*local.hir as *const crate::yukon::hir::Hir)) };
+                    slot.insert(crate::jit::tier::Tiered::new(p, h).with_background(false).with_cache_dir(None))
+                }
+            };
             let stats = tier.stats.clone();
-            vm.native = Some(Box::new(tier));
-            stats
-        });
+            let before = stats.borrow().native_calls;
+            vm.native = Some(Box::new(TierRef(tier)));
+            Some((stats, before))
+        } else {
+            let tier = fresh_tier.insert(crate::jit::tier::Tiered::new(program, &local.hir).with_background(false).with_cache_dir(None));
+            let stats = tier.stats.clone();
+            vm.native = Some(Box::new(TierRef(tier)));
+            Some((stats, 0))
+        };
         let run = vm.run(&mut runtime);
-        let wanted = if p.capture { RESULT_NAME } else { "result" };
+        let wanted = if c.capture { RESULT_NAME } else { "result" };
         let result = program.globals.iter().position(|n| n == wanted).and_then(|slot| vm.global(slot).cloned());
         #[cfg(feature = "jit")]
-        if let Some(stats) = stats {
-            native_calls = stats.borrow().native_calls as u64;
+        if let Some((stats, before)) = stats {
+            native_calls = (stats.borrow().native_calls - before) as u64;
         }
         (run, result)
     };
-    let elapsed = state.usage().elapsed.saturating_sub(paused_before);
+    let elapsed = state.elapsed().saturating_sub(paused_before);
     let error_from = |e: ptl_vm::VmFault| {
-        let d = crate::vm::yukon::diagnostic(e, &p.source);
-        sandbox_error(&d, offset, p.map.as_deref())
+        let d = crate::vm::yukon::diagnostic(e, &c.text);
+        sandbox_error(&d, offset, c.map.as_deref())
     };
     let (exit_code, error) = match run {
         Ok(code) => (code, None),
@@ -1033,18 +1591,19 @@ fn execute(job: &Job, p: Prepared, state: &Arc<SandboxState>, events: &Sender<Ev
     Outcome { exit_code, result, stdout: host.stdout, error, elapsed, written, files, native_calls }
 }
 
-/// The sandbox host plus a view of its output for suspended receipts.
+/// The sandbox host plus (in sessions) a view of its output for suspended receipts.
 struct ObservedHost {
     inner: SandboxHost,
-    view: Rc<RefCell<String>>,
+    view: Option<Rc<RefCell<String>>>,
 }
 
 impl Host for ObservedHost {
     fn write(&mut self, text: &str) -> ptl_rt::RtResult<()> {
+        let before = self.inner.stdout.len();
         let r = self.inner.write(text);
-        let mut v = self.view.borrow_mut();
-        v.clear();
-        v.push_str(&self.inner.stdout);
+        if let Some(v) = &self.view {
+            v.borrow_mut().push_str(self.inner.stdout.get(before..).unwrap_or_default());
+        }
         r
     }
     fn read_line(&mut self) -> ptl_rt::RtResult<Option<String>> {

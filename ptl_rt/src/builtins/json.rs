@@ -2,7 +2,7 @@
 use super::{Args, integer, text};
 use crate::{Dict, Fault, RtResult, Value};
 pub fn loads(s: &str) -> RtResult<Value> {
-    let mut p = Parser { s, pos: 0 };
+    let mut p = Parser { s, pos: 0, keys: Vec::new(), strings: super::Interner::new() };
     let v = p.value(0)?;
     p.ws();
     if p.pos != s.len() {
@@ -13,8 +13,14 @@ pub fn loads(s: &str) -> RtResult<Value> {
 struct Parser<'a> {
     s: &'a str,
     pos: usize,
+    /// Object keys seen so far (short ones): records of one shape share their key strings and
+    /// the strings' cached hashes.
+    keys: Vec<(&'a str, Value, i64)>,
+    strings: super::Interner<'a>,
 }
-impl Parser<'_> {
+const KEY_CACHE: usize = 64;
+const KEY_CACHE_LEN: usize = 48;
+impl<'a> Parser<'a> {
     fn error(&self, m: &str) -> Fault {
         Fault::new(
             "R219",
@@ -46,6 +52,14 @@ impl Parser<'_> {
         }
         self.ws();
         let rest = &self.s[self.pos..];
+        match rest.as_bytes().first() {
+            Some(b'"') => {
+                let v = self.string()?;
+                return Ok(self.strings.cow(&v));
+            }
+            Some(b'-' | b'0'..=b'9') if !rest.starts_with("-Infinity") => return self.number(),
+            _ => {}
+        }
         for (word, v) in [
             ("null", Value::None),
             ("true", Value::Bool(true)),
@@ -88,12 +102,12 @@ impl Parser<'_> {
                 }
                 loop {
                     self.ws();
-                    let k = self.string()?;
+                    let (k, hash) = self.key()?;
                     if !self.eat(b':') {
                         return Err(self.error("expected colon"));
                     }
                     let v = self.value(depth + 1)?;
-                    d.insert(Value::str(&k), v)?;
+                    d.insert_hashed(hash, k, v);
                     if self.eat(b'}') {
                         break;
                     }
@@ -182,12 +196,41 @@ impl Parser<'_> {
         self.pos = end;
         Ok(n)
     }
-    fn string(&mut self) -> RtResult<String> {
+    /// An object key as a (shared) string value and its hash.
+    fn key(&mut self) -> RtResult<(Value, i64)> {
+        let start = self.pos;
+        let k = self.string()?;
+        let text: &'a str = self.s;
+        let raw = &text[start..self.pos];
+        if let Some((_, v, h)) = self.keys.iter().find(|(r, _, _)| *r == raw) {
+            return Ok((v.clone(), *h));
+        }
+        let v = Value::str(&k);
+        let h = v.py_hash()?;
+        if raw.len() <= KEY_CACHE_LEN && self.keys.len() < KEY_CACHE {
+            self.keys.push((raw, v.clone(), h));
+        }
+        Ok((v, h))
+    }
+    fn string(&mut self) -> RtResult<std::borrow::Cow<'a, str>> {
         if self.s.as_bytes().get(self.pos) != Some(&b'"') {
             return Err(self.error("expected string"));
         }
         self.pos += 1;
-        let mut out = String::new();
+        // Fast path: no escapes, no control characters.
+        let text: &'a str = self.s;
+        let bytes = text.as_bytes();
+        let start = self.pos;
+        let mut i = start;
+        while i < bytes.len() && bytes[i] != b'"' && bytes[i] != b'\\' && bytes[i] >= 0x20 {
+            i += 1;
+        }
+        if bytes.get(i) == Some(&b'"') {
+            self.pos = i + 1;
+            return Ok(std::borrow::Cow::Borrowed(&text[start..i]));
+        }
+        let mut out = String::from(&self.s[start..i]);
+        self.pos = i;
         loop {
             let c = self.s[self.pos..]
                 .chars()
@@ -195,7 +238,7 @@ impl Parser<'_> {
                 .ok_or_else(|| self.error("unterminated string"))?;
             self.pos += c.len_utf8();
             match c {
-                '"' => return Ok(out),
+                '"' => return Ok(std::borrow::Cow::Owned(out)),
                 '\\' => {
                     let c = self
                         .s

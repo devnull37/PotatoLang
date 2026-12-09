@@ -38,6 +38,21 @@ pub fn check_typed_unverified(
     sort_diags(&mut diags);
     TypedProgram { hir, diags }
 }
+/// The sandbox's checker: [`check_typed_unverified`] without fix verification or warning-only
+/// passes. Errors (and the typed HIR) are the same.
+pub fn check_typed_fast(
+    source: &str,
+    file: &str,
+    loader: &mut dyn FnMut(&Path) -> Result<String, String>,
+) -> TypedProgram {
+    let checked = resolver::check_with_loader_fast(source, file, loader);
+    let (hir, mut types) = infer_program(&checked.program, &checked.resolution, source, file);
+    let mut diags = checked.diags;
+    diags.append(&mut types);
+    diags.extend(crate::ffi::validate(&checked.program, file));
+    sort_diags(&mut diags);
+    TypedProgram { hir, diags }
+}
 pub fn check_typed_with_loader(
     source: &str,
     file: &str,

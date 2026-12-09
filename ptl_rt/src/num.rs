@@ -268,9 +268,17 @@ pub fn parse_int(value: &str) -> Result<i64, NumericFault> {
     if s.is_empty() { return Err(NumericFault::BadConversion); }
     let mut chars = s.chars();
     if matches!(chars.next(), Some('+') | Some('-')) && chars.as_str().is_empty() { return Err(NumericFault::BadConversion); }
-    valid_underscores(s)?;
-    let cleaned = s.replace('_', "");
+    let cleaned = without_underscores(s)?;
     cleaned.parse().map_err(|_| NumericFault::BadConversion)
+}
+
+/// `s` without its (valid) digit-separating underscores; borrowed when it has none.
+fn without_underscores(s: &str) -> Result<std::borrow::Cow<'_, str>, NumericFault> {
+    if !s.contains('_') {
+        return Ok(std::borrow::Cow::Borrowed(s));
+    }
+    valid_underscores(s)?;
+    Ok(std::borrow::Cow::Owned(s.replace('_', "")))
 }
 
 pub fn parse_float(value: &str) -> NumericResult {
@@ -278,8 +286,7 @@ pub fn parse_float(value: &str) -> NumericResult {
     if s.eq_ignore_ascii_case("nan") || s.eq_ignore_ascii_case("+nan") || s.eq_ignore_ascii_case("-nan") {
         return Err(NumericFault::OutOfRange);
     }
-    valid_underscores(s)?;
-    let cleaned = s.replace('_', "");
+    let cleaned = without_underscores(s)?;
     let parsed = cleaned.parse::<f64>().map_err(|_| NumericFault::BadConversion)?;
     if parsed.is_infinite() && !matches!(cleaned.to_ascii_lowercase().as_str(), "inf" | "+inf" | "-inf" | "infinity" | "+infinity" | "-infinity") {
         return Err(NumericFault::OutOfRange);

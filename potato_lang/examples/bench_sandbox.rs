@@ -5,7 +5,7 @@
 //!
 //! BENCH_DIR is `bench/sandbox` (it reads `workloads/*.py`); DATA_DIR holds `sales.csv` and
 //! `events.json`, which are mounted as read-only virtual files. Prints one JSON object: in-process
-//! eval latency, 2-thread concurrent throughput, the data/numeric/tensor workloads and the
+//! eval and eval_compiled latency, 2-thread concurrent throughput, the data/numeric/tensor workloads and the
 //! security matrix. The CPython baselines and the CLI process timings live in `run.py`.
 use potatolang::sandbox::{Dialect, ExecutionReceipt, Sandbox, SandboxPolicy};
 use std::time::{Duration, Instant};
@@ -88,31 +88,52 @@ fn latency() -> String {
         us.push(t.elapsed().as_secs_f64() * 1e6);
         assert!(r.ok && r.result_json == "7", "{}", r.to_json());
     }
+    // The same source compiled once (Sandbox::compile), then run with eval_compiled.
+    let program = sb.compile("1 + 2 * 3").unwrap_or_else(|r| panic!("{}", r.to_json()));
+    for _ in 0..LATENCY_WARMUP {
+        assert_eq!(sb.eval_compiled(&program).result_json, "7");
+    }
+    let mut cus = Vec::with_capacity(LATENCY_RUNS);
+    for _ in 0..LATENCY_RUNS {
+        let t = Instant::now();
+        let r = sb.eval_compiled(&program);
+        cus.push(t.elapsed().as_secs_f64() * 1e6);
+        assert!(r.ok && r.result_json == "7", "{}", r.to_json());
+    }
     format!(
-        "{{\"source\":\"1 + 2 * 3\",\"runs\":{},\"warmup\":{},\"median_us\":{:.1},\"p90_us\":{:.1},\"min_us\":{:.1}}}",
+        "{{\"source\":\"1 + 2 * 3\",\"runs\":{},\"warmup\":{},\"median_us\":{:.1},\"p90_us\":{:.1},\"min_us\":{:.1},\"compiled_median_us\":{:.2},\"compiled_p90_us\":{:.2},\"compiled_min_us\":{:.2}}}",
         LATENCY_RUNS,
         LATENCY_WARMUP,
         median(&us),
         percentile(&us, 0.9),
-        us.iter().cloned().fold(f64::INFINITY, f64::min)
+        us.iter().cloned().fold(f64::INFINITY, f64::min),
+        median(&cus),
+        percentile(&cus, 0.9),
+        cus.iter().cloned().fold(f64::INFINITY, f64::min)
     )
 }
 
 // ---------------------------------------------------------------------------------------------
 // b. concurrent throughput
 
-fn run_batch(source: &str, threads: usize) -> (f64, usize, String) {
+fn run_batch(source: &str, threads: usize, compiled: bool) -> (f64, usize, String) {
+    // One program compiled before the clock starts, shared by every thread.
+    let program = compiled.then(|| Sandbox::strict_python().compile(source).unwrap_or_else(|r| panic!("{}", r.to_json())));
     let t = Instant::now();
     let per = CONCURRENT_SCRIPTS / threads;
     let handles: Vec<_> = (0..threads)
         .map(|_| {
             let src = source.to_string();
+            let program = program.clone();
             std::thread::spawn(move || {
                 let mut sb = Sandbox::strict_python();
                 let mut ok = 0;
                 let mut out = String::new();
                 for _ in 0..per {
-                    let r = sb.eval(&src);
+                    let r = match &program {
+                        Some(p) => sb.eval_compiled(p),
+                        None => sb.eval(&src),
+                    };
                     if r.ok {
                         ok += 1;
                         out = r.stdout;
@@ -134,11 +155,14 @@ fn run_batch(source: &str, threads: usize) -> (f64, usize, String) {
 
 fn concurrency(bench: &str) -> String {
     let src = read(&format!("{bench}/workloads/concurrent.py"));
-    run_batch(&src, CONCURRENT_THREADS); // warm the page cache and allocator
-    let (one_ms, one_ok, _) = run_batch(&src, 1);
-    let (two_ms, two_ok, out) = run_batch(&src, CONCURRENT_THREADS);
+    run_batch(&src, CONCURRENT_THREADS, false); // warm the page cache and allocator
+    let (one_ms, one_ok, _) = run_batch(&src, 1, false);
+    let (two_ms, two_ok, out) = run_batch(&src, CONCURRENT_THREADS, false);
+    run_batch(&src, CONCURRENT_THREADS, true);
+    let (c_ms, c_ok, c_out) = run_batch(&src, CONCURRENT_THREADS, true);
+    assert_eq!(c_out, out);
     format!(
-        "{{\"scripts\":{},\"threads\":{},\"wall_ms\":{:.2},\"scripts_per_sec\":{:.1},\"ok\":{},\"one_thread_wall_ms\":{:.2},\"one_thread_ok\":{},\"stdout\":{}}}",
+        "{{\"scripts\":{},\"threads\":{},\"wall_ms\":{:.2},\"scripts_per_sec\":{:.1},\"ok\":{},\"one_thread_wall_ms\":{:.2},\"one_thread_ok\":{},\"compiled_wall_ms\":{:.2},\"compiled_ok\":{},\"stdout\":{}}}",
         CONCURRENT_SCRIPTS,
         CONCURRENT_THREADS,
         two_ms,
@@ -146,6 +170,8 @@ fn concurrency(bench: &str) -> String {
         two_ok,
         one_ms,
         one_ok,
+        c_ms,
+        c_ok,
         jstr(&out)
     )
 }
@@ -171,14 +197,26 @@ fn workload(name: &str, source: &str, data: &str) -> String {
         assert!(r.ok && r.stdout == last.stdout, "{name}: {}", r.to_json());
         last = r;
     }
+    // Compiled once, run again (no parse, check or bytecode compile per run).
+    let program = sb.compile(source).unwrap_or_else(|r| panic!("{name}: {}", r.to_json()));
+    assert_eq!(sb.eval_compiled(&program).stdout, last.stdout);
+    let mut compiled = Vec::new();
+    for _ in 0..WORKLOAD_RUNS {
+        let t = Instant::now();
+        let r = sb.eval_compiled(&program);
+        compiled.push(ms(t.elapsed()));
+        assert!(r.ok && r.stdout == last.stdout, "{name}: {}", r.to_json());
+    }
     format!(
-        "{{\"name\":{},\"runs\":{},\"eval_ms\":{},\"median_eval_ms\":{:.3},\"exec_ms\":{},\"median_exec_ms\":{:.3},\"fuel_used\":{},\"memory_peak_bytes\":{},\"native_calls\":{},\"stdout\":{}}}",
+        "{{\"name\":{},\"runs\":{},\"eval_ms\":{},\"median_eval_ms\":{:.3},\"exec_ms\":{},\"median_exec_ms\":{:.3},\"compiled_ms\":{},\"median_compiled_ms\":{:.3},\"fuel_used\":{},\"memory_peak_bytes\":{},\"native_calls\":{},\"stdout\":{}}}",
         jstr(name),
         WORKLOAD_RUNS,
         jnums(&wall),
         median(&wall),
         jnums(&exec),
         median(&exec),
+        jnums(&compiled),
+        median(&compiled),
         last.fuel_used,
         last.memory_peak_bytes,
         last.native_calls,

@@ -277,6 +277,8 @@ def report(res):
     w("")
     w("A. Cold start and eval latency")
     w(f"  in-process Sandbox::strict_python().eval(\"1 + 2 * 3\")   median {lat['median_us']:.1f} us  p90 {lat['p90_us']:.1f} us  ({lat['runs']} runs, {lat['warmup']} warm-up)")
+    if "compiled_median_us" in lat:
+        w(f"  same, compiled once: eval_compiled(&program)              median {lat['compiled_median_us']:.2f} us  p90 {lat['compiled_p90_us']:.2f} us")
     w(f"  fresh process: potato sandbox -e 'print(1 + 2 * 3)'      median {cli['potato_sandbox_median_ms']:.2f} ms  ({cli['runs']} runs)")
     w(f"  fresh process: python3 -c 'print(1 + 2 * 3)'            median {cli['cpython_median_ms']:.2f} ms  ({cli['runs']} runs)")
     w(f"    raw potato ms:  {', '.join(f'{x:.2f}' for x in cli['potato_sandbox_ms'])}")
@@ -284,6 +286,8 @@ def report(res):
     w("")
     w(f"B. Throughput: {con['scripts']} copies of workloads/concurrent.py")
     w(f"  PotatoLang, {con['threads']} threads in one process, one sandbox per script   {con['wall_ms']:.1f} ms  ({con['scripts_per_sec']:.0f} scripts/s, {con['ok']}/{con['scripts']} ok)")
+    if "compiled_wall_ms" in con:
+        w(f"  PotatoLang, {con['threads']} threads, one shared CompiledProgram       {con['compiled_wall_ms']:.2f} ms  ({con['scripts'] / (con['compiled_wall_ms'] / 1000):.0f} scripts/s, {con['compiled_ok']}/{con['scripts']} ok)")
     w(f"  PotatoLang, 1 thread (reference)                                {con['one_thread_wall_ms']:.1f} ms  (scaling {con['one_thread_wall_ms'] / con['wall_ms']:.2f}x on 2 threads)")
     w(f"  CPython, {cpc['subprocess_workers']} worker processes (one process per script)       {cpc['subprocess_wall_ms']:.1f} ms  ({cpc['subprocess_scripts_per_sec']:.0f} scripts/s, {cpc['subprocess_ok']}/{con['scripts']} ok)")
     w(f"  CPython, one process, no isolation, 1 thread (best case)        {cpc['inprocess_one_thread_ms']:.1f} ms")
@@ -292,11 +296,14 @@ def report(res):
     w("")
     w("C. In-sandbox workloads (Python syntax, zero pip installs)")
     w("  PotatoLang eval_ms = whole Sandbox::eval (parse, type-check, compile, run, receipt).")
+    w("  eval_compiled = the same program compiled once, then run (fresh VM, heap and budgets).")
     w("  CPython ms = compile + exec in a warm interpreter (process startup excluded).")
     for wl in res["workloads"]:
         p, c = wl["potato"], wl["cpython"]
         w(f"  {wl['name']}")
         w(f"    PotatoLang  median eval {p['median_eval_ms']:.3f} ms (exec {p['median_exec_ms']:.3f} ms)  fuel {p['fuel_used']}  native_calls {p['native_calls']}  peak {p['memory_peak_bytes']} B")
+        if "median_compiled_ms" in p:
+            w(f"    PotatoLang  median eval_compiled {p['median_compiled_ms']:.3f} ms (compiled once with Sandbox::compile)")
         w(f"    CPython     median {c['median_ms']:.3f} ms   ({c['file']})")
         if wl.get("numpy"):
             n = wl["numpy"]

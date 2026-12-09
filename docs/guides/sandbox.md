@@ -176,11 +176,18 @@ fn main() {
   strings, lists, tensors, files) enforce the memory budget.
 - `SandboxSession::step`, `resume`, `resume_error` and `cancel` drive a suspended program. Time
   spent suspended does not count against the timeout.
+- `sandbox.compile(src)` parses, type-checks and compiles once and gives a `CompiledProgram`
+  (cheap to clone, `Send` and `Sync`). `sandbox.eval_compiled(&program)` runs it with a fresh VM,
+  heap, host and budget under the running sandbox's policy, files, inputs and tools, and gives the
+  receipt `eval` gives. Share one program across threads and sandboxes; a program compiled for
+  other inputs, another dialect or other imported files is compiled again first.
 
 ## Security model
 
-Every program runs on its own worker thread with the sandbox state attached. The checker and the
-runtime both enforce the policy:
+`eval` and `eval_compiled` run on the calling thread, on a 256 MiB stack that each thread reserves
+once (x86-64 Linux; other platforms use a worker thread with the same stack), with the sandbox
+state attached; sessions run on a worker thread. The checker and the runtime both enforce the
+policy:
 
 - Effects a program declares (FFI `extern` functions, `os.environ`) are refused before it runs.
 - Effects it calls (`read_file`, `os.listdir`, `subprocess.run`, `requests.get`, `spawn`,

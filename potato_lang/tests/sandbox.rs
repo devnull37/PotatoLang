@@ -446,3 +446,224 @@ fn receipt_json_is_well_formed() {
     assert!(failed.to_json().contains("\"error\":{\"code\":\"R216\",\"message\":\"boom\""), "{}", failed.to_json());
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// compiled programs and inline execution
+
+/// A receipt without the fields that measure time or the heap.
+fn comparable(r: &ExecutionReceipt) -> String {
+    let mut r = r.clone();
+    r.elapsed_ms = 0.0;
+    r.memory_peak_bytes = 0;
+    format!("{} {:?} {:?}", r.to_json(), r.files, r.result)
+}
+
+/// Run `f` on a thread with a large stack (sandboxes then run inline on it).
+fn big_stack<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
+    std::thread::Builder::new().stack_size(64 << 20).spawn(f).unwrap().join().unwrap()
+}
+
+const SAMPLES: &[&str] = &[
+    "1 + 2 * 3\n",
+    "var total = 0\nfor i in range(100)\n    total += i * i\nend\nprint(total)\ntotal\n",
+    "fn kernel(n: int) -> int\n    var t = 0\n    for i in range(n)\n        t = (t + i * 7) % 1009\n    end\n    return t\nend\nprint(kernel(20000))\n",
+    "let d = {\"a\": 1, \"b\": 2}\nprint(json.dumps(d))\nwrite_file(\"out.txt\", read_file(\"in.txt\") + \"!\")\nd\n",
+    "print(read_file(\"/etc/passwd\"))\n",
+    "print(\"before\")\nfail(\"boom\")\n",
+    "var i = 0\nwhile True\n    i += 1\nend\n",
+    "print(tool_call(\"double\", 21))\nprint(tool_call(\"nobody\", 1))\n",
+];
+
+fn sample_sandbox() -> Sandbox {
+    Sandbox::new(SandboxPolicy::strict().with_fuel(Some(200_000)))
+        .with_virtual_text("in.txt", "spud")
+        .with_tool("double", |a, _| match a {
+            [Value::Int(n)] => Ok(Value::Int(n * 2)),
+            _ => Err("double needs an int".into()),
+        })
+}
+
+#[test]
+fn compiled_programs_give_the_receipts_of_eval() {
+    for &inline in &[false, true] {
+        let run = move || {
+            let mut sb = sample_sandbox();
+            for src in SAMPLES {
+                let want = sb.eval(src);
+                let program = sb.compile(src).unwrap_or_else(|r| panic!("{src}: {}", r.to_json()));
+                assert_eq!(program.source_sha256(), want.source_sha256);
+                for _ in 0..3 {
+                    let got = sb.eval_compiled(&program);
+                    assert_eq!(comparable(&got), comparable(&want), "{src}");
+                }
+            }
+        };
+        if inline { big_stack(run) } else { run() }
+    }
+}
+
+#[test]
+fn inline_and_worker_runs_agree() {
+    let worker: Vec<String> = SAMPLES.iter().map(|s| comparable(&sample_sandbox().eval(s))).collect();
+    let inline = big_stack(|| SAMPLES.iter().map(|s| comparable(&sample_sandbox().eval(s))).collect::<Vec<_>>());
+    assert_eq!(worker, inline);
+}
+
+#[test]
+fn compiled_runs_share_nothing() {
+    big_stack(|| {
+        let mut sb = sample_sandbox();
+        let p = sb.compile("var log = read_file(\"in.txt\")\nlog = log + \"+\"\nwrite_file(\"in.txt\", log)\nvar xs = [1, 2]\nxs.append(3)\nprint(log, len(xs))\nlog\n").unwrap();
+        for _ in 0..5 {
+            let r = sb.eval_compiled(&p);
+            assert!(r.ok, "{}", r.to_json());
+            // Every run starts from the sandbox's files and fresh globals.
+            assert_eq!(r.stdout, "spud+ 3\n");
+            assert_eq!(r.result_json, "\"spud+\"");
+            assert_eq!(r.files.get("in.txt").map(Vec::as_slice), Some(&b"spud+"[..]));
+        }
+        assert_eq!(sb.virtual_fs().get("in.txt"), Some(&b"spud"[..]));
+    });
+}
+
+#[test]
+fn compiled_programs_see_new_inputs_and_files() {
+    big_stack(|| {
+        let mut sb = Sandbox::strict().with_input("n", Value::Int(2)).with_virtual_text("data.txt", "a");
+        let p = sb.compile("print(read_file(\"data.txt\") * n)\nn * 10\n").unwrap();
+        assert_eq!(sb.eval_compiled(&p).stdout, "aa\n");
+        sb.virtual_fs_mut().insert("data.txt", b"xyz".to_vec(), true);
+        assert_eq!(sb.eval_compiled(&p).stdout, "xyzxyz\n");
+        // New input values (and even new input types) are checked again.
+        sb.set_input("n", Value::Int(3));
+        let r = sb.eval_compiled(&p);
+        assert_eq!((r.stdout.as_str(), r.result_json.as_str()), ("xyzxyzxyz\n", "30"));
+        sb.set_input("n", Value::str("bad"));
+        let r = sb.eval_compiled(&p);
+        assert!(!r.ok && code(&r).starts_with('T'), "{}", r.to_json());
+        // Another sandbox with other inputs runs the same compiled program.
+        let mut other = Sandbox::strict().with_input("n", Value::Int(1)).with_virtual_text("data.txt", "q");
+        assert_eq!(other.eval_compiled(&p).stdout, "q\n");
+    });
+}
+
+#[test]
+fn compiled_programs_keep_every_budget_and_capability() {
+    big_stack(|| {
+        // Compiled under a permissive sandbox, run under strict ones.
+        let loose = Sandbox::new(SandboxPolicy::strict().with_capabilities(CapabilityPolicy::allow_all()));
+        let spin = loose.compile("var i = 0\nwhile True\n    i += 1\nend\n").unwrap();
+        let jit_spin = loose.compile("fn spin(n: int) -> int\n    var x = n\n    while True\n        x = (x + 1) % 7\n    end\n    return x\nend\nprint(spin(1))\n").unwrap();
+        let passwd = loose.compile("print(read_file(\"/etc/passwd\"))\n").unwrap();
+        let env = loose.compile("print(os.environ)\n").unwrap();
+        let ffi = loose.compile("extern \"c\" fn c_getenv(s: str) -> str = \"getenv\"\nend\nprint(c_getenv(\"PATH\"))\n").unwrap();
+        let bomb = loose.compile("let x = \"a\" * 100000000\nprint(len(x))\n").unwrap();
+        let flood = loose.compile("while True\n    print(\"x\" * 1000)\nend\n").unwrap();
+        let mut sb = Sandbox::new(SandboxPolicy::strict().with_fuel(Some(5_000)));
+        for _ in 0..2 {
+            let r = sb.eval_compiled(&spin);
+            assert_fault(&r, "R223");
+            assert_eq!(r.fuel_used, 5_000);
+            let r = sb.eval_compiled(&jit_spin);
+            assert_fault(&r, "R223");
+            assert!(r.native_calls >= 1, "{}", r.to_json());
+            assert_fault(&sb.eval_compiled(&passwd), "R222");
+            let r = sb.eval_compiled(&env);
+            assert_fault(&r, "R222");
+            assert!(r.capabilities_denied.iter().any(|d| d.starts_with("env:")), "{:?}", r.capabilities_denied);
+            let r = sb.eval_compiled(&ffi);
+            assert_fault(&r, "R222");
+            assert!(r.stdout.is_empty());
+            assert_fault(&sb.eval_compiled(&bomb), "R224");
+        }
+        let mut timed = Sandbox::new(SandboxPolicy::strict().with_fuel(None).with_timeout(Some(Duration::from_millis(100))));
+        let t = Instant::now();
+        assert_fault(&timed.eval_compiled(&spin), "R225");
+        assert!(t.elapsed() < Duration::from_secs(5));
+        assert_fault(&Sandbox::strict().eval_compiled(&flood), "R226");
+        // The permissive sandbox still runs them its way.
+        let mut loose = loose;
+        loose.policy_mut().limits.fuel = Some(1_000);
+        assert_fault(&loose.eval_compiled(&spin), "R223");
+    });
+}
+
+#[test]
+fn compiled_programs_run_on_many_threads() {
+    let p = Sandbox::strict()
+        .compile("fn score(n: int) -> int\n    var t = 0\n    for i in range(n)\n        t += (i * 31) % 17\n    end\n    return t\nend\nlet words = \"the quick brown fish jumps over the lazy potato\".split()\nvar counts = {}\nfor w in words\n    counts[w] = counts.get(w, 0) + 1\nend\nprint(score(2000), len(counts))\nscore(10)\n")
+        .unwrap();
+    let want = Sandbox::strict().eval_compiled(&p);
+    assert!(want.ok, "{}", want.to_json());
+    let threads: Vec<_> = (0..4)
+        .map(|i| {
+            let p = p.clone();
+            let want = comparable(&want);
+            // Two threads with a large stack (inline runs) and two with the default stack.
+            let b = std::thread::Builder::new();
+            let b = if i % 2 == 0 { b.stack_size(64 << 20) } else { b };
+            b.spawn(move || {
+                let mut sb = Sandbox::strict();
+                for _ in 0..25 {
+                    assert_eq!(comparable(&sb.eval_compiled(&p)), want);
+                }
+            })
+            .unwrap()
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+}
+
+#[test]
+fn compile_errors_come_back_from_compile() {
+    let sb = Sandbox::strict();
+    let r = sb.compile("let x = \nprint(x)\n").unwrap_err();
+    assert!(!r.ok && r.exit_code == 1);
+    assert!(code(&r).starts_with('E'), "{}", r.to_json());
+    let bad = Sandbox::strict().with_input("1x", Value::Int(1));
+    assert_eq!(code(&bad.compile("1\n").unwrap_err()), "R206");
+}
+
+#[test]
+fn tools_registered_on_the_running_sandbox_answer_compiled_programs() {
+    big_stack(|| {
+        let p = Sandbox::strict().compile("var t = 0\nfor i in range(10)\n    t += tool_call(\"price\", i)\nend\nt\n").unwrap();
+        let mut sb = Sandbox::strict();
+        assert_fault(&sb.eval_compiled(&p), "R222");
+        sb.register_tool("price", |a, _| match a {
+            [Value::Int(n)] => Ok(Value::Int(n * 3)),
+            _ => Err("bad".into()),
+        });
+        let r = sb.eval_compiled(&p);
+        assert_eq!(r.result_json, "135", "{}", r.to_json());
+        assert_eq!(r.tool_calls.len(), 10);
+        // A tool may run another sandbox (nested inline execution) on the same thread.
+        let mut outer = Sandbox::strict();
+        outer.register_tool("inner", move |_, _| Ok(Value::Int(sb.eval_compiled(&p).result.and_then(|v| if let Value::Int(n) = v { Some(n) } else { None }).unwrap_or(-1))));
+        let r = outer.eval("tool_call(\"inner\") + 1\n");
+        assert_eq!(r.result_json, "136", "{}", r.to_json());
+    });
+}
+
+#[test]
+fn deep_recursion_stays_on_the_sandbox_stack() {
+    // Test threads have a small stack; programs (and their re-entry into the VM through
+    // builtins, up to the depth limit) run on the sandbox's own large stack.
+    let src = "def f(n):\n    return sorted([1, 2], key=lambda x: f(n + 1))\n\nprint(f(0))\n";
+    let mut sb = Sandbox::strict_python();
+    assert_fault(&sb.eval(src), "R208");
+    let p = sb.compile(src).unwrap();
+    assert_fault(&sb.eval_compiled(&p), "R208");
+    let (code, exit) = std::thread::Builder::new()
+        .stack_size(256 << 10)
+        .spawn(move || {
+            let r = Sandbox::strict_python().eval_compiled(&p);
+            (r.error.map(|e| e.code), r.exit_code)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!((code.as_deref(), exit), (Some("R208"), 1));
+}

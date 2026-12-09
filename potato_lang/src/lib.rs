@@ -45,7 +45,7 @@ pub use error::{ErrorKind, PotatoError};
 pub use interp::{Interp, Io};
 pub use parser::parse_program;
 pub use py_dialect::{check_source_with_dialect, Dialect};
-pub use sandbox::{ExecutionReceipt, Sandbox, SandboxError, SandboxPolicy, SandboxSession, SessionStep, ToolCallRecord};
+pub use sandbox::{CompiledProgram, ExecutionReceipt, Sandbox, SandboxError, SandboxPolicy, SandboxSession, SessionStep, ToolCallRecord};
 
 use std::collections::VecDeque;
 

@@ -3,6 +3,7 @@
 //! values (str, list, dict), because ptl has no classes. All failures abort with R218.
 use super::{host::Host, json, number, text, Args, Runtime};
 use crate::{fmt, Dict, Fault, RtResult, Value};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -250,7 +251,89 @@ fn delimiter(a: &Args) -> RtResult<char> {
         _ => Err(Fault::wrong_type("delimiter must be one character")),
     }
 }
-fn parse_csv(s: &str, delim: char) -> RtResult<Vec<Vec<String>>> {
+/// CSV text into rows of fields (Python `csv.reader` with the default dialect). Fields that
+/// need no unquoting borrow the text.
+fn parse_csv(s: &str, delim: char) -> RtResult<Vec<Vec<Cow<'_, str>>>> {
+    if !delim.is_ascii() || matches!(delim, '"' | '\n' | '\r') {
+        return Ok(parse_csv_chars(s, delim)?.into_iter().map(|r| r.into_iter().map(Cow::Owned).collect()).collect());
+    }
+    let d = delim as u8;
+    let b = s.as_bytes();
+    let n = b.len();
+    let (mut rows, mut row): (Vec<Vec<Cow<'_, str>>>, Vec<Cow<'_, str>>) = (Vec::new(), Vec::new());
+    let mut started = false;
+    let mut i = 0;
+    loop {
+        // One field: scan plain bytes; a quote hands the rest of the field to the exact
+        // character machine of `parse_csv_chars`.
+        let start = i;
+        while i < n && b[i] != d && b[i] != b'\n' && b[i] != b'\r' && b[i] != b'"' {
+            i += 1;
+        }
+        let field = if i < n && b[i] == b'"' {
+            let mut f = String::from(&s[start..i]);
+            let mut quoted = false;
+            let mut end = n;
+            let mut it = s[i..].char_indices().peekable();
+            while let Some((off, c)) = it.next() {
+                if quoted {
+                    if c == '"' {
+                        if it.peek().map(|p| p.1) == Some('"') {
+                            it.next();
+                            f.push('"');
+                        } else {
+                            quoted = false;
+                        }
+                    } else {
+                        f.push(c);
+                    }
+                } else if c == '"' && f.is_empty() {
+                    quoted = true;
+                } else if c == delim || c == '\n' || c == '\r' {
+                    end = i + off;
+                    break;
+                } else {
+                    f.push(c);
+                }
+            }
+            if quoted {
+                return Err(io("csv: unterminated quoted field"));
+            }
+            i = end;
+            started = true;
+            Cow::Owned(f)
+        } else {
+            if i > start {
+                started = true;
+            }
+            Cow::Borrowed(&s[start..i])
+        };
+        if i >= n {
+            if started || !field.is_empty() {
+                row.push(field);
+                rows.push(row);
+            }
+            return Ok(rows);
+        }
+        if b[i] == d {
+            row.push(field);
+            started = true;
+            i += 1;
+        } else {
+            if b[i] == b'\r' && b.get(i + 1) == Some(&b'\n') {
+                i += 1;
+            }
+            i += 1;
+            if started || !field.is_empty() {
+                row.push(field);
+            }
+            rows.push(std::mem::take(&mut row));
+            started = false;
+        }
+    }
+}
+/// The reference CSV machine (any delimiter), one character at a time.
+fn parse_csv_chars(s: &str, delim: char) -> RtResult<Vec<Vec<String>>> {
     let (mut rows, mut row, mut field) = (Vec::new(), Vec::new(), String::new());
     let (mut quoted, mut started) = (false, false);
     let mut it = s.chars().peekable();
@@ -295,17 +378,32 @@ fn parse_csv(s: &str, delim: char) -> RtResult<Vec<Vec<String>>> {
     }
     Ok(rows)
 }
-fn rows_value(rows: Vec<Vec<String>>) -> Value {
-    Value::list(rows.into_iter().map(|r| Value::list(r.iter().map(|s| Value::str(s)).collect())).collect())
+fn rows_value(rows: Vec<Vec<Cow<'_, str>>>) -> Value {
+    let mut strings = super::Interner::new();
+    Value::list(rows.iter().map(|r| Value::list(r.iter().map(|s| strings.cow(s)).collect())).collect())
 }
-fn dicts_value(rows: Vec<Vec<String>>) -> RtResult<Value> {
+/// `csv.DictReader` rows: every row's dict shares the header's key strings (and their hashes).
+fn dicts_value(rows: Vec<Vec<Cow<'_, str>>>) -> RtResult<Value> {
     let mut it = rows.into_iter();
     let header = it.next().unwrap_or_default();
-    let mut out = Vec::new();
-    for r in it.filter(|r| !r.is_empty()) {
-        out.push(Value::Dict(Dict::from_pairs(header.iter().enumerate().map(|(i, h)| {
-            (Value::str(h), r.get(i).map_or(Value::None, |v| Value::str(v)))
-        }))?));
+    let keys = header
+        .iter()
+        .map(|h| {
+            let k = Value::str(h);
+            let hash = k.py_hash()?;
+            Ok((hash, k))
+        })
+        .collect::<RtResult<Vec<_>>>()?;
+    let rest: Vec<_> = it.collect();
+    // One interner per column: categorical columns share their strings, unique ones opt out.
+    let mut strings: Vec<super::Interner<'_>> = keys.iter().map(|_| super::Interner::new()).collect();
+    let mut out = Vec::with_capacity(rest.len());
+    for r in rest.iter().filter(|r| !r.is_empty()) {
+        let mut d = Dict::with_capacity(keys.len());
+        for (i, (hash, k)) in keys.iter().enumerate() {
+            d.insert_hashed(*hash, k.clone(), r.get(i).map_or(Value::None, |v| strings[i].cow(v)));
+        }
+        out.push(Value::Dict(d));
     }
     Ok(Value::list(out))
 }
@@ -644,4 +742,27 @@ pub fn http_get(url: &str, timeout: std::time::Duration, max_bytes: u64) -> RtRe
 #[cfg(target_arch = "wasm32")]
 pub fn http_get(_url: &str, _timeout: std::time::Duration, _max_bytes: u64) -> RtResult<(i64, String)> {
     Err(io("HTTP needs a native build, not wasm"))
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use super::*;
+
+    #[test]
+    fn fast_csv_matches_the_reference_machine() {
+        let cases = [
+            "", "a", "a,b\n1,2\n", "a,b\r\n1,2\r\n", "a,b\r1,2", "a,\n,b\n,\n", "\n\n", "x,y\n\n1,2",
+            "\"q\",\"a,b\"\n\"he said \"\"hi\"\"\",z\n", "\"multi\nline\",x\n", "ab\"cd,e\n", "\"a\"bc,d", "\"\"\"\",x",
+            "\"\",\"\"\n", "a,\"\"", "é,ü\n\"ß\",x", "1,2,", "a,b\n1", "\"unterminated", "a,\"b\nc",
+        ];
+        for delim in [',', ';', '\t', '|', 'é'] {
+            for case in cases {
+                let text = case.replace(',', &delim.to_string());
+                let fast = parse_csv(&text, delim).map(|rows| rows.into_iter().map(|r| r.into_iter().map(|c| c.into_owned()).collect::<Vec<_>>()).collect::<Vec<_>>());
+                let reference = parse_csv_chars(&text, delim);
+                assert_eq!(fast.as_ref().ok(), reference.as_ref().ok(), "{text:?} with {delim:?}");
+                assert_eq!(fast.is_err(), reference.is_err(), "{text:?} with {delim:?}");
+            }
+        }
+    }
 }
