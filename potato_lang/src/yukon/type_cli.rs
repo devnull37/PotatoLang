@@ -28,10 +28,26 @@ fn check(args: &[String]) -> i32 {
     let mut format = Format::Concise;
     let mut max = crate::error::envelope::DEFAULT_MAX_DIAGNOSTICS;
     let mut paths = Vec::new();
+    // `None` is auto: `.py` files check as Python, everything else as Yukon.
+    let mut dialect: Option<crate::py_dialect::Dialect> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--json" | "--no-color" => {}
+            "--dialect" => {
+                i += 1;
+                let d = args.get(i).map(String::as_str).unwrap_or("");
+                if d != "auto" {
+                    let Some(d) = crate::py_dialect::Dialect::parse(d) else {
+                        return usage(
+                            "--dialect needs py, ptl, yukon or auto",
+                            json,
+                            "potato check agent.py --dialect py --json",
+                        );
+                    };
+                    dialect = Some(d);
+                }
+            }
             "--types" | "--shapes" => types = true,
             "--pretty" => pretty = true,
             "--format" => {
@@ -60,7 +76,7 @@ fn check(args: &[String]) -> i32 {
                 return usage(
                     &format!("unknown checker option {a}"),
                     json,
-                    "potato check FILE [--types] [--json]",
+                    "potato check FILE [--dialect py|ptl|auto] [--types] [--json]",
                 )
             }
             p => paths.push(p),
@@ -80,9 +96,15 @@ fn check(args: &[String]) -> i32 {
     for p in &paths {
         match std::fs::read_to_string(p) {
             Ok(src) => {
-                let checked = check_typed_program(&src, p);
-                diags.extend(checked.diags);
-                hirs.push((*p, checked.hir));
+                let d = dialect.unwrap_or_else(|| crate::py_dialect::Dialect::for_path(p));
+                if d == crate::py_dialect::Dialect::Python {
+                    // Python diagnostics carry Python lines and columns; `--types` is Yukon-only.
+                    diags.extend(crate::py_dialect::check_source_with_dialect(&src, p, d));
+                } else {
+                    let checked = check_typed_program(&src, p);
+                    diags.extend(checked.diags);
+                    hirs.push((*p, checked.hir));
+                }
                 sources.add(*p, src);
             }
             Err(e) => {

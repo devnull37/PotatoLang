@@ -28,6 +28,10 @@ pub mod vm;
 pub mod yukon;
 /// Phase 1: embeddable deny-by-default sandbox with budgets, host tools, sessions and receipts.
 pub mod sandbox;
+/// Phase 3: `potato sandbox`, the sandbox on the command line.
+pub mod sandbox_cli;
+/// Phase 3: `potato code-mode`, a three-tool Code Mode MCP server over the sandbox.
+pub mod code_mode;
 /// Phase 2: the Python 3 dialect (`Dialect::Python`), lowered onto the Yukon pipeline.
 pub mod py_dialect;
 /// P4: typed Yukon HIR lowering and dynamic entry boundaries for the native tier.

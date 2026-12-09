@@ -76,7 +76,7 @@ pub(crate) fn json_list<I: IntoIterator<Item = String>>(items: I) -> String {
     format!("[{}]", v.join(","))
 }
 
-fn fix_json(f: &Fix) -> String {
+pub(crate) fn fix_json(f: &Fix) -> String {
     let edits = json_list(f.edits.iter().map(|e| Obj::new().str("at", &e.at.render()).str("new", &e.new).finish()));
     Obj::new().str("id", &f.id).str("app", f.app.as_str()).str("title", &f.title).raw("edits", &edits).finish()
 }

@@ -1,7 +1,7 @@
 //! A4: opt-in MCP 2025-06-18, hand-written newline-delimited JSON-RPC on stdio.
 //! CLI adapters remain the source of truth for envelopes and guarded operations.
-mod json;
-mod schema;
+pub(crate) mod json;
+pub(crate) mod schema;
 mod tools;
 mod resources;
 
@@ -28,38 +28,12 @@ impl Server {
     }
     /// Notifications have no response. Malformed documents and invalid requests do.
     pub fn handle(&mut self, line: &str) -> Option<String> {
-        let request = match parse(line) {Ok(v) => v, Err(e) => return Some(rpc_error("null", -32700, &e))};
-        let object = match request.object() {Ok(v) => v, Err(_) => return Some(rpc_error("null", -32600, "one JSON-RPC object is required; batches are not supported"))};
-        let id = match object.get("id") {
-            None => None,
-            Some(Json::String(_)) => object.get("id").map(Json::dump),
-            Some(Json::Number(n)) if !n.contains(['.', 'e', 'E']) => object.get("id").map(Json::dump),
-            _ => return Some(rpc_error("null", -32600, "id must be a string or integer")),
-        };
-        // Ignore responses to server messages, and never respond to notifications.
-        if !object.contains_key("method") && (object.contains_key("result") || object.contains_key("error")) {return None;}
-        if request.get("jsonrpc").and_then(Json::text) != Some("2.0") || request.get("method").and_then(Json::text).is_none() {
-            return Some(rpc_error(id.as_deref().unwrap_or("null"), -32600, "expected jsonrpc 2.0 and a method string"));
-        }
-        let method = request.get("method").and_then(Json::text).unwrap();
-        if id.is_none() {
-            if method == "notifications/initialized" && self.initialized { self.ready = true; }
-            return None;
-        }
-        let id = id.unwrap();
-        let empty = Json::Object(BTreeMap::new());
-        let params = request.get("params").unwrap_or(&empty);
-        if params.object().is_err() {return Some(rpc_error(&id, -32602, "params must be an object"));}
-        let result = self.request(method, params);
-        Some(match result {Ok(raw) => Obj::new().str("jsonrpc", "2.0").raw("id", &id).raw("result", &raw).finish(), Err((code, msg)) => rpc_error(&id, code, &msg)})
+        handle_line(self, line)
     }
     fn request(&mut self, method: &str, params: &Json) -> Result<String, (i32, String)> {
         if method == "ping" {return Ok("{}".into());}
         if method == "initialize" {
-            if self.initialized {return Err((-32600, "server is already initialized".into()));}
-            if params.get("protocolVersion").and_then(Json::text).is_none() || params.get("capabilities").is_none_or(|v| v.object().is_err()) || params.get("clientInfo").is_none_or(|v| v.get("name").and_then(Json::text).is_none() || v.get("version").and_then(Json::text).is_none()) {
-                return Err((-32602, "initialize needs protocolVersion, capabilities and clientInfo {name, version}".into()));
-            }
+            check_initialize(self.initialized, params)?;
             self.initialized = true;
             return Ok(Obj::new().str("protocolVersion", PROTOCOL_VERSION)
                 .raw("capabilities", "{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false}}")
@@ -91,18 +65,72 @@ impl Server {
         }
     }
 }
-fn no_cursor(params: &Json) -> Result<(), (i32, String)> {
+impl Rpc for Server {
+    fn notify(&mut self, method: &str) {
+        if method == "notifications/initialized" && self.initialized { self.ready = true; }
+    }
+    fn request(&mut self, method: &str, params: &Json) -> Result<String, (i32, String)> {
+        Server::request(self, method, params)
+    }
+}
+
+/// One stdio JSON-RPC server: `potato mcp` and `potato code-mode` share the framing below.
+pub(crate) trait Rpc {
+    fn notify(&mut self, method: &str);
+    fn request(&mut self, method: &str, params: &Json) -> Result<String, (i32, String)>;
+}
+
+/// Decode one JSON-RPC 2.0 line, route it, and encode the reply. Notifications and responses
+/// to server messages get none; malformed documents and invalid requests do.
+pub(crate) fn handle_line(server: &mut impl Rpc, line: &str) -> Option<String> {
+    let request = match parse(line) {Ok(v) => v, Err(e) => return Some(rpc_error("null", -32700, &e))};
+    let object = match request.object() {Ok(v) => v, Err(_) => return Some(rpc_error("null", -32600, "one JSON-RPC object is required; batches are not supported"))};
+    let id = match object.get("id") {
+        None => None,
+        Some(Json::String(_)) => object.get("id").map(Json::dump),
+        Some(Json::Number(n)) if !n.contains(['.', 'e', 'E']) => object.get("id").map(Json::dump),
+        _ => return Some(rpc_error("null", -32600, "id must be a string or integer")),
+    };
+    if !object.contains_key("method") && (object.contains_key("result") || object.contains_key("error")) {return None;}
+    if request.get("jsonrpc").and_then(Json::text) != Some("2.0") || request.get("method").and_then(Json::text).is_none() {
+        return Some(rpc_error(id.as_deref().unwrap_or("null"), -32600, "expected jsonrpc 2.0 and a method string"));
+    }
+    let method = request.get("method").and_then(Json::text).unwrap();
+    let Some(id) = id else { server.notify(method); return None; };
+    let empty = Json::Object(BTreeMap::new());
+    let params = request.get("params").unwrap_or(&empty);
+    if params.object().is_err() {return Some(rpc_error(&id, -32602, "params must be an object"));}
+    Some(match server.request(method, params) {
+        Ok(raw) => Obj::new().str("jsonrpc", "2.0").raw("id", &id).raw("result", &raw).finish(),
+        Err((code, msg)) => rpc_error(&id, code, &msg),
+    })
+}
+
+/// The shared `initialize` checks: once only, with protocolVersion, capabilities and clientInfo.
+pub(crate) fn check_initialize(already: bool, params: &Json) -> Result<(), (i32, String)> {
+    if already {return Err((-32600, "server is already initialized".into()));}
+    if params.get("protocolVersion").and_then(Json::text).is_none() || params.get("capabilities").is_none_or(|v| v.object().is_err()) || params.get("clientInfo").is_none_or(|v| v.get("name").and_then(Json::text).is_none() || v.get("version").and_then(Json::text).is_none()) {
+        return Err((-32602, "initialize needs protocolVersion, capabilities and clientInfo {name, version}".into()));
+    }
+    Ok(())
+}
+
+pub(crate) fn no_cursor(params: &Json) -> Result<(), (i32, String)> {
     if params.get("cursor").is_some() {Err((-32602, "this list has one page; omit cursor".into()))} else {Ok(())}
 }
-fn rpc_error(id: &str, code: i32, msg: &str) -> String {
+pub(crate) fn rpc_error(id: &str, code: i32, msg: &str) -> String {
     Obj::new().str("jsonrpc", "2.0").raw("id", id).raw("error", &Obj::new().num("code", code).str("message", msg).finish()).finish()
 }
-fn tool_error(code: &str, msg: &str) -> (String, bool) {
+pub(crate) fn tool_error(code: &str, msg: &str) -> (String, bool) {
     (Obj::new().str("schema", "ptl.tool-error/2").bool("ok", false).raw("diags", &format!("[{}]", Diag::new(code, msg).to_json())).finish(), true)
 }
 /// Bounded framing also recovers after an oversized line; stdout contains MCP only.
-pub fn serve(mut input: impl BufRead, mut output: impl Write, executable: PathBuf) -> io::Result<()> {
-    let mut server = Server::new(executable);
+pub fn serve(input: impl BufRead, output: impl Write, executable: PathBuf) -> io::Result<()> {
+    serve_with(&mut Server::new(executable), input, output)
+}
+
+/// Newline-delimited JSON-RPC on `input`/`output` until end of input.
+pub(crate) fn serve_with(server: &mut impl Rpc, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     loop {
         let mut line = Vec::new();
         let mut oversized = false;
@@ -118,7 +146,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write, executable: PathBu
         }
         if line.is_empty() && !oversized {return Ok(());}
         let reply = if oversized {Some(rpc_error("null", -32600, "request exceeds 1 MiB; split it into smaller calls"))}
-            else {match std::str::from_utf8(&line) {Ok(text) => server.handle(text), Err(_) => Some(rpc_error("null", -32700, "request is not UTF-8"))}};
+            else {match std::str::from_utf8(&line) {Ok(text) => handle_line(server, text), Err(_) => Some(rpc_error("null", -32700, "request is not UTF-8"))}};
         if let Some(reply) = reply {writeln!(output, "{reply}")?; output.flush()?;}
     }
 }

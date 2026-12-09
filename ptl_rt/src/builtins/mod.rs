@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 pub mod host;
 pub mod json;
 mod batteries;
+pub use batteries::http_get;
 mod batteries_b2;
 mod batteries_time;
 mod plot;

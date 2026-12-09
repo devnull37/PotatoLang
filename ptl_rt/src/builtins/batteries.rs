@@ -572,9 +572,13 @@ fn request(method: &str, a: &Args) -> RtResult<Value> {
         url.push_str(&form(p));
     }
     let timeout = a.float_opt(usize::MAX, "timeout", 30.0)?;
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::try_from_secs_f64(timeout).map_err(|_| Fault::out_of_range("bad timeout"))?)
-        .build();
+    let mut agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::try_from_secs_f64(timeout).map_err(|_| Fault::out_of_range("bad timeout"))?);
+    // A sandbox that allow-lists hosts must not follow a redirect to a host it did not allow.
+    if crate::sandbox::policy().is_some_and(|p| !p.network) {
+        agent = agent.redirects(0);
+    }
+    let agent = agent.build();
     let mut req = agent.request(method, &url);
     let mut has_type = false;
     if let Some(Value::Dict(h)) = a.kw("headers") {
@@ -619,4 +623,25 @@ fn request(method: &str, a: &Args) -> RtResult<Value> {
         (Value::str("headers"), Value::Dict(headers)),
         (Value::str("url"), Value::str(&url)),
     ])?))
+}
+
+/// Host-side HTTP GET for embedder tools (`potato code-mode` manifest tools). It does not
+/// consult the sandbox: the caller allow-lists `url` first. Redirects are never followed and
+/// the body is capped at `max_bytes`. Returns `(status, body)`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn http_get(url: &str, timeout: std::time::Duration, max_bytes: u64) -> RtResult<(i64, String)> {
+    use std::io::Read;
+    let agent = ureq::AgentBuilder::new().timeout(timeout).redirects(0).build();
+    let res = match agent.get(url).call() {
+        Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+        Err(e) => return Err(io(e)), // ureq names the URL
+    };
+    let status = res.status() as i64;
+    let mut bytes = Vec::new();
+    res.into_reader().take(max_bytes).read_to_end(&mut bytes).map_err(io)?;
+    Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+}
+#[cfg(target_arch = "wasm32")]
+pub fn http_get(_url: &str, _timeout: std::time::Duration, _max_bytes: u64) -> RtResult<(i64, String)> {
+    Err(io("HTTP needs a native build, not wasm"))
 }

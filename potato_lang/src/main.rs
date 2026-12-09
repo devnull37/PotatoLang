@@ -987,6 +987,10 @@ fn usage(style: Style) {
     println!("  potato <file.ptl>               same as run");
     println!("  potato test <file> [--json]     run the program's test blocks");
     println!("  potato check <file>... [--json] look for problems without running anything");
+    println!("                                  (--dialect py|ptl|auto; .py files check as Python)");
+    println!("  potato sandbox [file | -e CODE | -] [--fuel n] [--memory-mb n] [--timeout-ms n]");
+    println!("                                  run Python or ptl with no ambient authority and hard");
+    println!("                                  budgets; --mount, --allow-host, --input, --receipt");
     println!("  potato fmt <file>... [--check]  rewrite programs in the one canonical form");
     println!("  potato outline <file> [--json] symbols, signatures and guarded-edit hashes");
     println!("  potato show [file::]SYMBOL [--json]   one symbol's source (--file FILE)");
@@ -1002,6 +1006,8 @@ fn usage(style: Style) {
     println!("  potato race <file> [--seed n] [--json]   compare interp/VM/JIT/asm");
     println!("  potato repl --json [--keep NAME] JSON-lines Yukon session");
     println!("  potato mcp                      opt-in agent MCP server on stdio");
+    println!("  potato code-mode [policy flags] Code Mode MCP server on stdio: run_code, check_code,");
+    println!("                                  sandbox_info (--tools-manifest FILE for host tools)");
     println!("  potato lsp                      language server (LSP) on stdio");
     println!("  potato new [name] [--force]     create a Yukon project with main.ptl, tests and AGENTS.md");
     println!("  potato examples [name]          list the bundled examples, or run one (--show, --copy)");
@@ -1031,7 +1037,7 @@ fn main() {
 fn dispatch(mut args: Vec<String>, style: Style) -> i32 {
     // `potato FILE` is `potato run FILE`: the default entry point is Yukon, not the legacy runner.
     if let Some(first) = args.first() {
-        if !first.starts_with('-') && (first.ends_with(".ptl") || Path::new(first).is_file()) && !matches!(first.as_str(), "run" | "test" | "check" | "fmt" | "bake" | "race" | "migrate") {
+        if !first.starts_with('-') && (first.ends_with(".ptl") || Path::new(first).is_file()) && !matches!(first.as_str(), "run" | "test" | "check" | "fmt" | "bake" | "race" | "migrate" | "sandbox" | "code-mode") {
             args.insert(0, "run".into());
         }
     }
@@ -1041,6 +1047,8 @@ fn dispatch(mut args: Vec<String>, style: Style) -> i32 {
     if let Some(code) = potatolang::profiler::dispatch(&args) { return code; }
     if let Some(code) = potatolang::tier_race::dispatch(&args) { return code; }
     if let Some(code) = potatolang::mcp::dispatch(&args) { return code; }
+    if let Some(code) = potatolang::sandbox_cli::dispatch(&args) { return code; }
+    if let Some(code) = potatolang::code_mode::dispatch(&args) { return code; }
     if let Some(code) = potatolang::lsp::dispatch(&args) { return code; }
     if let Some(code) = potatolang::pkg::dispatch(&args) { return code; }
     if let Some(code) = potatolang::testing::cli::dispatch(&args) { return code; }
@@ -1187,7 +1195,7 @@ fn dispatch(mut args: Vec<String>, style: Style) -> i32 {
             cmd_run(cmd, &flags, style)
         }
         _ => {
-            let cmds = ["run", "test", "check", "fmt", "spec", "docs", "explain", "migrate", "bake", "race", "repl", "mcp", "lsp", "new", "examples", "fact", "help"];
+            let cmds = ["run", "test", "check", "fmt", "spec", "docs", "explain", "migrate", "bake", "race", "repl", "mcp", "code-mode", "sandbox", "lsp", "new", "examples", "fact", "help"];
             let hint = potatolang::error::suggest(cmd, cmds.iter().copied()).map(|s| format!(" Did you mean '{}'?", s)).unwrap_or_default();
             say(&format!("I don't know the command '{}'.{} Try:  potato help", cmd, hint));
             let _ = style.red("");

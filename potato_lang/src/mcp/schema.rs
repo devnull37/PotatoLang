@@ -1,7 +1,7 @@
 //! Validation of the JSON Schema vocabulary used by the MCP input schemas.
 use super::json::Json;
 
-pub(super) fn validate(value: &Json, schema: &Json) -> Result<(), String> {
+pub(crate) fn validate(value: &Json, schema: &Json) -> Result<(), String> {
     if let Some(expected) = schema.get("const") {
         if value != expected { return Err("unexpected constant value".into()); }
     }
