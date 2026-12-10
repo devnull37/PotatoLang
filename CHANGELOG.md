@@ -19,8 +19,8 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
   argument skip the builtin name dispatch; small GEMMs (up to 96^3) stay on the calling thread.
   The Yukon front end no longer verifies fixes for the sandbox (and verification no longer
   re-verifies its own re-parses), so malformed sources nested 400 blocks deep fail in milliseconds
-  instead of minutes; the legacy parsers stop at 100 nested blocks and 256 nested expressions
-  (`E100`).
+  instead of minutes; code-mode `check_code` verifies fixes only when a program has at most 32
+  of them; the legacy parsers stop at 100 nested blocks and 256 nested expressions (`E100`).
 
 - **Python, Node.js and C packages.** `ptl_sandbox_c` is a C ABI (`libptl_sandbox_c`, header
   `ptl_sandbox.h`): JSON requests in, `ptl.receipt/1` receipts out, compiled programs, host tools

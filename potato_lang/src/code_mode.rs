@@ -28,6 +28,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::time::Duration;
 
+/// `check_code` verifies fixes (one whole-program check each) only up to this many.
+const MAX_VERIFIED_FIXES: usize = 32;
+
 pub const USAGE: &str = "\
 potato code-mode: a Code Mode MCP server on stdio (newline-delimited JSON-RPC)
 
@@ -491,7 +494,21 @@ impl CodeMode {
             let bytes = vfs.get(&path).ok_or_else(|| format!("R222 capability denied: import of {path} (not in the virtual filesystem)"))?;
             String::from_utf8(bytes.to_vec()).map_err(|_| format!("{path} is not UTF-8"))
         };
-        let diags = crate::py_dialect::check_with_loader(code, file, dialect, &mut loader);
+        // Publishing a fix verifies it by checking the whole program again, once per fix. Code
+        // from an agent can carry hundreds of errors (deeply nested broken blocks), so verify
+        // only when there are few fixes; otherwise report the diagnostics without fixes.
+        let diags = match dialect {
+            Dialect::Yukon => {
+                let mut quick = crate::yukon::check_typed_unverified(code, file, &mut loader).diags;
+                if quick.iter().map(|d| d.fixes.len()).sum::<usize>() <= MAX_VERIFIED_FIXES {
+                    crate::py_dialect::check_with_loader(code, file, dialect, &mut loader)
+                } else {
+                    quick.iter_mut().for_each(|d| d.fixes.clear());
+                    quick
+                }
+            }
+            Dialect::Python => crate::py_dialect::check_with_loader(code, file, dialect, &mut loader),
+        };
         let ok = !diags.iter().any(|d| d.is_error());
         let items = diags.iter().map(|d| {
             let (line, col) = d.at.as_ref().map_or((0, 0), |a| (a.line, a.col));

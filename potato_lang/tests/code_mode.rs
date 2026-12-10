@@ -597,3 +597,30 @@ except Exception as e:
     let Value::List(listed) = at(&r[3], &["result", "tools"]) else { panic!() };
     assert!(s(&at(&listed.get(0).unwrap().clone(), &["description"])).contains("tools.github_repo"));
 }
+
+/// Agent-submitted code with hundreds of errors (300 nested broken blocks) is checked in
+/// bounded time: fixes are verified only when there are few of them.
+#[test]
+fn check_code_bounds_fix_verification() {
+    let mut src = String::new();
+    for i in 0..300 {
+        src += &format!("{}if True:\n", "    ".repeat(i));
+    }
+    src += &format!("{}print(1)\n", "    ".repeat(300));
+    let args = format!(r#"{{"code":{},"dialect":"ptl"}}"#, potatolang::error::json_str(&src));
+    let t = std::time::Instant::now();
+    let calls = [call("check_code", &args), call("check_code", r#"{"code":"let x = 1\nx = 2\n","dialect":"ptl"}"#)];
+    let calls: Vec<(&str, &str)> = calls.iter().map(|(m, p)| (*m, p.as_str())).collect();
+    let r = mcp(&[], &calls);
+    let took = t.elapsed();
+    let (deep, err) = tool_result(&r[1]);
+    assert!(!err);
+    assert_eq!(at(&deep, &["ok"]), Value::Bool(false));
+    let Value::List(diags) = at(&deep, &["diagnostics"]) else { panic!() };
+    assert!(diags.len() > 32, "{}", diags.len());
+    assert!(took < std::time::Duration::from_secs(if cfg!(debug_assertions) { 60 } else { 5 }), "{took:?}");
+    // A program with few errors still gets its verified fix.
+    let (small, _) = tool_result(&r[2]);
+    let Value::List(diags) = at(&small, &["diagnostics"]) else { panic!() };
+    assert!(diags.iter().any(|d| at(d, &["fix"]) != Value::None), "{}", s(&small));
+}
