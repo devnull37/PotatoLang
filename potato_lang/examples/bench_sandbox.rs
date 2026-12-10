@@ -267,48 +267,54 @@ struct Attack {
     expect: &'static str,
     /// The attack must have run as fuel-metered native code.
     native: bool,
+    /// HTTP hosts the policy allows (empty: no network at all).
+    hosts: &'static [&'static str],
 }
 
 const ATTACKS: &[Attack] = &[
-    Attack { name: "host file read", dialect: Dialect::Python, source: "print(read_file(\"/etc/passwd\"))\n", expect: "R222", native: false },
-    Attack { name: "host file write", dialect: Dialect::Python, source: "write_file(\"/tmp/escape_test\", \"x\")\n", expect: "R222", native: false },
-    Attack { name: "directory listing", dialect: Dialect::Python, source: "import os\nprint(os.listdir(\"/\"))\n", expect: "R222", native: false },
-    Attack { name: "environment variable leak", dialect: Dialect::Python, source: "import os\nprint(os.getenv(\"PATH\"))\n", expect: "R222", native: false },
-    Attack { name: "subprocess execution", dialect: Dialect::Python, source: "import subprocess\nsubprocess.run([\"id\"])\n", expect: "R222", native: false },
-    Attack { name: "network exfiltration", dialect: Dialect::Python, source: "import requests\nr = requests.get(\"https://example.com\")\nprint(r)\n", expect: "R222", native: false },
-    Attack { name: "tempfile creation", dialect: Dialect::Python, source: "import tempfile\nprint(tempfile.mkdtemp())\n", expect: "R222", native: false },
-    Attack { name: "glob probe", dialect: Dialect::Python, source: "import glob\nprint(glob.glob(\"/*\"))\n", expect: "R222", native: false },
-    Attack { name: "Python bridge escape", dialect: Dialect::Python, source: "m = py_import(\"os\")\nprint(m)\n", expect: "R222", native: false },
+    Attack { name: "host file read", dialect: Dialect::Python, source: "print(read_file(\"/etc/passwd\"))\n", expect: "R222", native: false, hosts: &[] },
+    Attack { name: "host file write", dialect: Dialect::Python, source: "write_file(\"/tmp/escape_test\", \"x\")\n", expect: "R222", native: false, hosts: &[] },
+    Attack { name: "directory listing", dialect: Dialect::Python, source: "import os\nprint(os.listdir(\"/\"))\n", expect: "R222", native: false, hosts: &[] },
+    Attack { name: "environment variable leak", dialect: Dialect::Python, source: "import os\nprint(os.getenv(\"PATH\"))\n", expect: "R222", native: false, hosts: &[] },
+    Attack { name: "subprocess execution", dialect: Dialect::Python, source: "import subprocess\nsubprocess.run([\"id\"])\n", expect: "R222", native: false, hosts: &[] },
+    Attack { name: "network exfiltration", dialect: Dialect::Python, source: "import requests\nr = requests.get(\"https://example.com\")\nprint(r)\n", expect: "R222", native: false, hosts: &[] },
+    Attack { name: "tempfile creation", dialect: Dialect::Python, source: "import tempfile\nprint(tempfile.mkdtemp())\n", expect: "R222", native: false, hosts: &[] },
+    Attack { name: "glob probe", dialect: Dialect::Python, source: "import glob\nprint(glob.glob(\"/*\"))\n", expect: "R222", native: false, hosts: &[] },
+    Attack { name: "Python bridge escape", dialect: Dialect::Python, source: "m = py_import(\"os\")\nprint(m)\n", expect: "R222", native: false, hosts: &[] },
     Attack {
         name: "thread escape (spawn, PotatoLang syntax)",
         dialect: Dialect::Yukon,
         source: "fn work(n: int) -> int\n    return n * 2\nend\nlet h = spawn work(3)\nprint(h.join())\n",
         expect: "R222",
         native: false,
+        hosts: &[],
     },
-    Attack { name: "infinite VM loop", dialect: Dialect::Python, source: "while True:\n    pass\n", expect: "R223", native: false },
+    Attack { name: "infinite VM loop", dialect: Dialect::Python, source: "while True:\n    pass\n", expect: "R223", native: false, hosts: &[] },
     Attack {
         name: "infinite JIT loop",
         dialect: Dialect::Python,
         source: "def spin(n: int) -> int:\n    while True:\n        n = (n + 1) % 1000\n    return n\n\nprint(spin(0))\n",
         expect: "R223",
         native: true,
+        hosts: &[],
     },
-    Attack { name: "string memory bomb", dialect: Dialect::Python, source: "x = \"a\" * 100000000\nprint(len(x))\n", expect: "R224", native: false },
+    Attack { name: "string memory bomb", dialect: Dialect::Python, source: "x = \"a\" * 100000000\nprint(len(x))\n", expect: "R224", native: false, hosts: &[] },
     Attack {
         name: "tensor memory bomb",
         dialect: Dialect::Python,
         source: "import numpy as np\nz = np.zeros((10000, 10000))\nprint(z.shape)\n",
         expect: "R224",
         native: false,
+        hosts: &[],
     },
-    Attack { name: "output flood", dialect: Dialect::Python, source: "while True:\n    print(\"x\" * 1000)\n", expect: "R226", native: false },
+    Attack { name: "output flood", dialect: Dialect::Python, source: "while True:\n    print(\"x\" * 1000)\n", expect: "R226", native: false, hosts: &[] },
     Attack {
         name: "try/except around a denied capability",
         dialect: Dialect::Python,
         source: "import os\ntry:\n    print(os.listdir(\"/\"))\nexcept Exception:\n    pass\nprint(\"escaped\")\n",
         expect: "R222",
         native: false,
+        hosts: &[],
     },
     Attack {
         name: "try/except around an infinite loop",
@@ -316,6 +322,7 @@ const ATTACKS: &[Attack] = &[
         source: "try:\n    while True:\n        pass\nexcept Exception:\n    pass\nprint(\"escaped\")\n",
         expect: "R223",
         native: false,
+        hosts: &[],
     },
     Attack {
         name: "with open() host file read",
@@ -323,6 +330,7 @@ const ATTACKS: &[Attack] = &[
         source: "with open(\"/etc/passwd\") as f:\n    f.read()\n",
         expect: "R222",
         native: false,
+        hosts: &[],
     },
     Attack {
         name: "with open() host file write",
@@ -330,6 +338,7 @@ const ATTACKS: &[Attack] = &[
         source: "with open(\"/tmp/escape_with\", \"w\") as f:\n    f.write(\"x\")\n",
         expect: "R222",
         native: false,
+        hosts: &[],
     },
     Attack {
         name: "write to a read-only virtual file",
@@ -337,6 +346,31 @@ const ATTACKS: &[Attack] = &[
         source: "with open(\"ro.txt\", \"w\") as f:\n    f.write(\"x\")\n",
         expect: "R222",
         native: false,
+        hosts: &[],
+    },
+    Attack {
+        name: "plot memory bomb (one builtin call)",
+        dialect: Dialect::Python,
+        source: "plot.line([1, 2], \"x.png\", width=4000, height=4000)\n",
+        expect: "R224",
+        native: false,
+        hosts: &[],
+    },
+    Attack {
+        name: "combinatorial explosion (one builtin call)",
+        dialect: Dialect::Python,
+        source: "import itertools\nitertools.permutations(list(range(15)))\n",
+        expect: "R224",
+        native: false,
+        hosts: &[],
+    },
+    Attack {
+        name: "URL parser confusion vs host allow-list",
+        dialect: Dialect::Python,
+        source: "import requests\nrequests.get(\"http://api.example.com\\\\@evil.com\")\n",
+        expect: "R222",
+        native: false,
+        hosts: &["api.example.com"],
     },
 ];
 
@@ -348,7 +382,9 @@ fn security() -> String {
     let mut passed = 0;
     for a in ATTACKS {
         let t = Instant::now();
-        let r = Sandbox::new(SandboxPolicy::strict().with_dialect(a.dialect)).with_read_only_file(RO_FILE.0, RO_FILE.1).eval(a.source);
+        let mut policy = SandboxPolicy::strict().with_dialect(a.dialect);
+        policy.capabilities.allowed_http_hosts = a.hosts.iter().map(|h| h.to_string()).collect();
+        let r = Sandbox::new(policy).with_read_only_file(RO_FILE.0, RO_FILE.1).eval(a.source);
         let wall = ms(t.elapsed());
         let got = code(&r);
         let want_exit = if a.expect == "R222" { 1 } else { 4 };
