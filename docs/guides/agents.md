@@ -21,11 +21,13 @@ one short program per task, does loops and filtering inside the sandbox, calls t
 list in the manifest as `tools.NAME(...)`, and gets back only the result. Files, network, environment
 and subprocesses are denied (`R222`); fuel, memory, time and output budgets stop runaway code
 (`R223` to `R226`), and `try`/`except` cannot catch those faults. In the
-[security matrix](../../bench/sandbox/measurements.txt), 20 of 20 escape and exhaustion attacks are
-blocked, including `with open()` on host paths and writes to a read-only virtual file. A repeated
+[security matrix](../../bench/sandbox/measurements.txt), 23 of 23 escape and exhaustion attacks are
+blocked, including `with open()` on host paths, writes to a read-only virtual file, memory and
+combinatorial bombs inside one builtin call, and a URL that tries to slip past the host allow-list. A repeated
 script skips parsing and checking through the server's compiled-program cache; one compiled
-program runs in a median of 1.8 us in process, and 100 small scripts finish in 7.9 ms on two
-threads against 1025.5 ms for two CPython worker processes ([measurements](../../bench/sandbox/measurements.txt)).
+program runs in a median of 1.01 us in process (0.68 us for the value only on a reusable
+`SandboxRunner`), and 100 small scripts finish in 7.30 ms on two threads against 1019.1 ms for
+two CPython worker processes ([measurements](../../bench/sandbox/measurements.txt)).
 
 If your agent harness is itself a program, embed the sandbox instead of starting a server: Python
 (`from potatolang_sandbox import Sandbox`), Node.js (`import { Sandbox } from "@potatolang/sandbox"`)

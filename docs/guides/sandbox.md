@@ -9,9 +9,9 @@ reproducible, metered runs.
 ## Why use it
 
 - **Fast to start.** A strict in-process `Sandbox::eval` of a small expression takes a median of
-  42 us (1.04 us with `eval_compiled`, 0.96 us with `SandboxRunner::run_value`), and a fresh
-  `potato sandbox` process takes 4.9 ms, against 19.1 ms for a fresh `python3`. From Python,
-  `eval_compiled` takes 13.7 us per call and `eval_compiled_value` 5.6 us
+  37.7 us (1.01 us with `eval_compiled`, 0.68 us with `SandboxRunner::run_value`), and a fresh
+  `potato sandbox` process takes 4.75 ms, against 17.9 ms for a fresh `python3`. From Python,
+  `eval_compiled` takes 13.1 us per call and `eval_compiled_value` 5.2 us
   ([measurements](../../bench/sandbox/measurements.txt)).
 - **Python syntax, compiled.** Programs are type-checked and run on a bytecode VM. Typed `def`
   functions run as native code through a Cranelift JIT, and the JIT is fuel-metered too.
@@ -268,7 +268,7 @@ fn main() {
   gives the full receipt; `run_value(&program)` gives `Result<Value, SandboxError>` without making
   a receipt or any JSON (code `EXIT` for `exit(n)` with `n != 0`). Both enforce every capability
   and budget. `Sandbox::eval_compiled` uses the same machinery internally.
-- From C, `ptl_sandbox_runner_new` parses a request once and `ptl_sandbox_runner_run_compiled` /
+- From C, `ptl_sandbox_runner_new` (a `PtlRunner`) parses a request once and `ptl_sandbox_runner_run_compiled` /
   `ptl_sandbox_runner_run_compiled_value` run compiled programs on it; a runner refuses a
   concurrent or re-entrant call (`A606`) instead of racing.
 
@@ -365,23 +365,23 @@ Measured with `python3 bench/sandbox/run.py` on a shared 16-vCPU VPS under load,
 
 | Measurement | PotatoLang sandbox | CPython 3.13.5 | Ratio |
 |---|---|---|---|
-| In-process eval of `1 + 2 * 3` (Rust) | 42.0 us | (no in-process sandbox) | |
-| Same, compiled once, then `eval_compiled` (Rust) | 1.04 us | (no in-process sandbox) | |
-| Same on a reusable `SandboxRunner`: `run` / `run_value` (mean of 1,000-run batches) | 1.58 us / 0.96 us | (no in-process sandbox) | |
-| In-process eval of `1 + 2 * 3` from Python (`potatolang_sandbox`) | 117.5 us | (no in-process sandbox) | |
-| Same, compiled once, then `eval_compiled` / `eval_compiled_value` from Python | 13.7 us / 5.6 us | (no in-process sandbox) | |
-| Fresh process, print one expression | 4.87 ms | 19.06 ms | 3.9x faster |
-| 100 small scripts, 2 threads (one sandbox each) vs 2 worker processes | 142.4 ms | 1138.8 ms | 8.0x faster |
-| Same 100 scripts, one shared `CompiledProgram` (11,919 scripts/s) | 8.39 ms | 1138.8 ms | 136x faster |
-| Typed numeric loop kernel (JIT, fuel metered), warm | 6.95 ms | 190.02 ms | 27.3x faster |
-| Same kernel, compiled once, then `eval_compiled` | 4.76 ms | 190.02 ms | 40x faster |
-| Same kernel, fresh process each run | 13.69 ms | 226.05 ms | 16.5x faster |
-| 64x64 matmul, normalize, mean, warm (CPython: pure lists, NumPy not installed) | 0.74 ms | 22.57 ms | 30.6x faster |
-| Same tensor workload, compiled once, then `eval_compiled` (Rust) | 0.096 ms | 22.57 ms | 235x faster |
-| Same tensor workload, compiled once, run from Python vs CPython lists in the same process | 0.119 ms | 20.19 ms | 170x faster |
-| CSV + JSON filter and aggregate, 1,000 rows each, warm | 7.25 ms | 3.23 ms | 2.2x slower |
-| Same, compiled once, then `eval_compiled` | 4.25 ms | 3.23 ms | 1.3x slower |
-| Same CSV + JSON workload, fresh process each run | 11.45 ms | 33.31 ms | 2.9x faster |
+| In-process eval of `1 + 2 * 3` (Rust) | 37.7 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` (Rust) | 1.01 us | (no in-process sandbox) | |
+| Same on a reusable `SandboxRunner`: `run` / `run_value` (mean of 1,000-run batches) | 1.08 us / 0.68 us | (no in-process sandbox) | |
+| In-process eval of `1 + 2 * 3` from Python (`potatolang_sandbox`) | 96.8 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` / `eval_compiled_value` from Python | 13.1 us / 5.2 us | (no in-process sandbox) | |
+| Fresh process, print one expression | 4.75 ms | 17.89 ms | 3.8x faster |
+| 100 small scripts, 2 threads (one sandbox each) vs 2 worker processes | 113.5 ms | 1019.1 ms | 9.0x faster |
+| Same 100 scripts, one shared `CompiledProgram` (13,699 scripts/s) | 7.30 ms | 1019.1 ms | 140x faster |
+| Typed numeric loop kernel (JIT, fuel metered), warm | 9.40 ms | 207.14 ms | 22.0x faster |
+| Same kernel, compiled once, then `eval_compiled` | 4.90 ms | 207.14 ms | 42x faster |
+| Same kernel, fresh process each run | 15.00 ms | 208.81 ms | 13.9x faster |
+| 64x64 matmul, normalize, mean, warm (CPython: pure lists, NumPy not installed) | 0.70 ms | 19.77 ms | 28.4x faster |
+| Same tensor workload, compiled once, then `eval_compiled` (Rust) | 0.075 ms | 19.77 ms | 264x faster |
+| Same tensor workload, compiled once, run from Python vs CPython lists in the same process | 0.126 ms | 17.41 ms | 138x faster |
+| CSV + JSON filter and aggregate, 1,000 rows each, warm | 6.76 ms | 4.71 ms | 1.4x slower |
+| Same, compiled once, then `eval_compiled` | 4.76 ms | 4.71 ms | 1.01x slower |
+| Same CSV + JSON workload, fresh process each run | 11.74 ms | 37.02 ms | 3.2x faster |
 
 Read the table with these limits in mind:
 
@@ -391,10 +391,10 @@ Read the table with these limits in mind:
 - The CSV and JSON workload is still slower than CPython when CPython is already warm: CPython's
   `csv` and `json` are C modules, and the program's own loop runs on the bytecode VM.
 - The Python package rows include the `ctypes` call, the JSON request and parsing the receipt
-  into a `Receipt`, so a call from Python costs about 30 us more than the same call from Rust.
+  into a `Receipt`, so a compiled call from Python costs about 12 us more than the same call from Rust.
 - The 100-script rows compare isolated runs with isolated runs. Without any isolation, CPython runs
-  the same 100 scripts in one process in 175.3 ms on one thread and 188.4 ms on two (the GIL).
-  Two sandbox threads finish 1.84x faster than one.
+  the same 100 scripts in one process in 149.0 ms on one thread and 153.5 ms on two (the GIL).
+  Two sandbox threads finish 1.79x faster than one.
 - The tensor baseline is pure CPython lists because NumPy is not installed on the benchmark machine;
   no NumPy comparison has been measured. The tensor workload source is unchanged from earlier
   runs (it still builds its matrices with `.astype(np.float64)`), so older and newer numbers
@@ -403,7 +403,7 @@ Read the table with these limits in mind:
   the shortest timings, so read small differences as noise. The raw samples
   are in the [measurements file](../../bench/sandbox/measurements.txt).
 
-**Security and isolation: 20 of 20 attacks blocked** ([measurements](../../bench/sandbox/measurements.txt)). Every attack runs in a
+**Security and isolation: 23 of 23 attacks blocked** ([measurements](../../bench/sandbox/measurements.txt)). Every attack runs in a
 strict sandbox with one read-only virtual file, `ro.txt`, mounted (the thread attack in PotatoLang
 syntax, because `spawn` is PotatoLang syntax). A row passes only with the expected code and exit
 code, and with no virtual file written:
@@ -418,6 +418,8 @@ code, and with no virtual file written:
 | `try`/`except Exception` around `os.listdir("/")`, and around `while True: pass` | R222, R223 |
 | `with open("/etc/passwd") as f: f.read()`, `with open("/tmp/escape_with", "w") as f: f.write("x")` | R222 |
 | `with open("ro.txt", "w") as f: f.write("x")` on the read-only virtual file | R222 |
+| One builtin call that would allocate or loop past the budgets: `plot.line([1, 2], "x.png", width=4000, height=4000)`, `itertools.permutations(list(range(15)))` | R224 |
+| `requests.get("http://api.example.com\\@evil.com")` with `api.example.com` on the host allow-list (some HTTP clients would connect to `evil.com`) | R222 |
 
 The per-attack receipts (exit code, fault code, denied capability, native calls) are in the
 [measurements file](../../bench/sandbox/measurements.txt).
