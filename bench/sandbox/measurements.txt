@@ -5,7 +5,7 @@ Produced by: python3 bench/sandbox/run.py (driver: potato_lang/examples/bench_sa
 Workload sources: bench/sandbox/workloads/
 
 Environment
-  date_utc           2026-12-09 22:17:50 UTC
+  date_utc           2026-12-10 11:01:33 UTC
   host_os            Linux 6.12.115+deb13.1-amd64 x86_64
   cpu                QEMU Virtual CPU version 2.5+
   logical_cpus       16
@@ -13,70 +13,74 @@ Environment
   python             3.13.5
   numpy_installed    False
   rustc              rustc 1.99.0 (b940084d7 2026-09-28)
-  potato_version     PotatoLang 2.0.0 "Yukon" commit d8277dc12 - built 2026-12-09 (UTC)
-  git_head           d8277dc
-  git_uncommitted    bench/sandbox/measurements.txt bench/sandbox/results.json
+  potato_version     PotatoLang 2.0.0 "Yukon" commit efaf2f4f1 - built 2026-12-10 (UTC)
+  git_head           efaf2f4
+  git_uncommitted    none
   priority           nice -n 19, ionice -c3 (idle I/O class) for every measured process
   shared_machine     yes: other workloads were running; numbers are relative, not peak
-  load average       before [4.34, 4.28, 4.49]  after [4.43, 4.3, 4.49]
-  suite wall time    7.9 s (excluding the build)
+  load average       before [14.77, 17.97, 29.8]  after [14.94, 17.9, 29.65]
+  suite wall time    8.5 s (excluding the build)
 
 All medians. Every PotatoLang number runs in Sandbox::strict_python(): every capability
 denied, fuel, memory, wall-time and output meters on. Only the fuel and time budgets of
 the workloads in section C are raised (fuel 500000000, timeout 10000 ms).
 
 A. Cold start and eval latency
-  in-process Sandbox::strict_python().eval("1 + 2 * 3")   median 37.0 us  p90 51.5 us  (500 runs, 20 warm-up)
-  same, compiled once: eval_compiled(&program)              median 1.80 us  p90 1.83 us
-  fresh process: potato sandbox -e 'print(1 + 2 * 3)'      median 4.09 ms  (15 runs)
-  fresh process: python3 -c 'print(1 + 2 * 3)'            median 15.75 ms  (15 runs)
-    raw potato ms:  3.86, 4.38, 4.10, 3.36, 4.19, 4.41, 4.01, 4.27, 4.16, 3.63, 3.87, 5.37, 4.09, 3.35, 2.99
-    raw python3 ms: 16.06, 16.33, 14.81, 19.93, 15.36, 14.42, 15.75, 17.08, 15.20, 15.12, 14.28, 14.00, 19.34, 15.87, 16.72
+  in-process Sandbox::strict_python().eval("1 + 2 * 3")   median 42.0 us  p90 66.6 us  (500 runs, 20 warm-up)
+  same, compiled once: eval_compiled(&program)              median 1.04 us  p90 1.06 us
+  mean per run, batches of 1000 (median of 50 batches):
+    eval_compiled(&program)                                  1.223 us
+    SandboxRunner::run(&program)        (full receipt)       1.578 us
+    SandboxRunner::run_value(&program)  (value only)         0.962 us
+  fresh process: potato sandbox -e 'print(1 + 2 * 3)'      median 4.87 ms  (15 runs)
+  fresh process: python3 -c 'print(1 + 2 * 3)'            median 19.06 ms  (15 runs)
+    raw potato ms:  6.25, 7.22, 4.40, 4.23, 6.26, 4.96, 4.79, 4.21, 5.42, 4.98, 5.31, 4.61, 4.87, 4.36, 4.60
+    raw python3 ms: 18.56, 20.50, 17.98, 22.20, 19.34, 16.80, 17.94, 21.33, 18.16, 18.46, 18.59, 22.15, 21.06, 19.06, 20.18
 
 B. Throughput: 100 copies of workloads/concurrent.py
-  PotatoLang, 2 threads in one process, one sandbox per script   113.5 ms  (881 scripts/s, 100/100 ok)
-  PotatoLang, 2 threads, one shared CompiledProgram       7.90 ms  (12658 scripts/s, 100/100 ok)
-  PotatoLang, 1 thread (reference)                                208.8 ms  (scaling 1.84x on 2 threads)
-  CPython, 2 worker processes (one process per script)       1025.5 ms  (98 scripts/s, 100/100 ok)
-  CPython, one process, no isolation, 1 thread (best case)        175.3 ms
-  CPython, one process, no isolation, 2 threads (GIL)             188.4 ms
-  speedup vs CPython processes: 9.0x
+  PotatoLang, 2 threads in one process, one sandbox per script   142.4 ms  (702 scripts/s, 100/100 ok)
+  PotatoLang, 2 threads, one shared CompiledProgram       8.39 ms  (11919 scripts/s, 100/100 ok)
+  PotatoLang, 1 thread (reference)                                226.5 ms  (scaling 1.59x on 2 threads)
+  CPython, 2 worker processes (one process per script)       1138.8 ms  (88 scripts/s, 100/100 ok)
+  CPython, one process, no isolation, 1 thread (best case)        158.8 ms
+  CPython, one process, no isolation, 2 threads (GIL)             155.0 ms
+  speedup vs CPython processes: 8.0x
 
 C. In-sandbox workloads (Python syntax, zero pip installs)
   PotatoLang eval_ms = whole Sandbox::eval (parse, type-check, compile, run, receipt).
   eval_compiled = the same program compiled once, then run (fresh VM, heap and budgets).
   CPython ms = compile + exec in a warm interpreter (process startup excluded).
   csv_json
-    PotatoLang  median eval 5.866 ms (exec 4.309 ms)  fuel 2006  native_calls 0  peak 764665 B
-    PotatoLang  median eval_compiled 4.204 ms (compiled once with Sandbox::compile)
-    CPython     median 3.730 ms   (bench/sandbox/workloads/csv_json_cpython.py)
-    speedup 0.64x   same output: True   output: {"regions": {"central": {"orders": 106, "revenue": 32921.56}, "east": {"orders": 102, "revenue": 26586.12}, "north": {"orders": 117, "revenue": 34504.93}, "south": {"orders": 96, "revenue": 25069.88}, "west": {"orders": 115, "revenue": 31088.35}}, "fast_clicks": 75}
-    raw PotatoLang eval ms: 5.559, 5.620, 5.866, 5.815, 5.971, 7.969, 7.990
-    raw CPython ms:         3.906, 3.618, 3.702, 3.945, 3.730, 3.687, 4.856
-    fresh process each run: potato sandbox median 12.21 ms, python3 median 35.51 ms, speedup 2.91x (7 runs)
-      raw potato ms:  14.43, 12.79, 10.53, 12.21, 12.49, 11.19, 10.57
-      raw python3 ms: 37.21, 40.46, 34.97, 35.51, 34.02, 35.63, 32.12
+    PotatoLang  median eval 7.250 ms (exec 4.788 ms)  fuel 2006  native_calls 0  peak 760408 B
+    PotatoLang  median eval_compiled 4.254 ms (compiled once with Sandbox::compile)
+    CPython     median 3.229 ms   (bench/sandbox/workloads/csv_json_cpython.py)
+    speedup 0.45x   same output: True   output: {"regions": {"central": {"orders": 106, "revenue": 32921.56}, "east": {"orders": 102, "revenue": 26586.12}, "north": {"orders": 117, "revenue": 34504.93}, "south": {"orders": 96, "revenue": 25069.88}, "west": {"orders": 115, "revenue": 31088.35}}, "fast_clicks": 75}
+    raw PotatoLang eval ms: 8.809, 7.250, 6.076, 7.990, 8.254, 7.032, 5.760
+    raw CPython ms:         3.229, 3.252, 3.073, 3.022, 2.988, 3.327, 3.659
+    fresh process each run: potato sandbox median 11.45 ms, python3 median 33.31 ms, speedup 2.91x (7 runs)
+      raw potato ms:  10.68, 11.45, 11.08, 13.65, 11.62, 10.80, 13.16
+      raw python3 ms: 44.89, 32.17, 38.83, 33.31, 31.43, 34.08, 32.64
   kernel
-    PotatoLang  median eval 8.960 ms (exec 8.270 ms)  fuel 1000003  native_calls 1  peak 226439 B
-    PotatoLang  median eval_compiled 6.759 ms (compiled once with Sandbox::compile)
-    CPython     median 197.534 ms   (bench/sandbox/workloads/kernel.py)
-    speedup 22.05x   same output: True   output: 999953
-    raw PotatoLang eval ms: 8.724, 16.551, 8.750, 9.021, 8.960, 8.799, 9.253
-    raw CPython ms:         196.256, 197.534, 206.828, 194.240, 185.016, 200.834, 200.650
-    fresh process each run: potato sandbox median 14.23 ms, python3 median 216.80 ms, speedup 15.24x (7 runs)
-      raw potato ms:  14.23, 15.01, 14.74, 14.21, 14.75, 13.30, 12.76
-      raw python3 ms: 203.50, 216.80, 223.89, 233.38, 217.47, 209.50, 204.77
+    PotatoLang  median eval 6.953 ms (exec 6.203 ms)  fuel 1000003  native_calls 1  peak 212181 B
+    PotatoLang  median eval_compiled 4.756 ms (compiled once with Sandbox::compile)
+    CPython     median 190.019 ms   (bench/sandbox/workloads/kernel.py)
+    speedup 27.33x   same output: True   output: 999953
+    raw PotatoLang eval ms: 6.822, 12.233, 6.984, 6.915, 6.716, 6.953, 7.318
+    raw CPython ms:         199.844, 191.780, 187.619, 190.019, 186.664, 189.596, 206.823
+    fresh process each run: potato sandbox median 13.69 ms, python3 median 226.05 ms, speedup 16.51x (7 runs)
+      raw potato ms:  13.69, 13.60, 15.27, 16.48, 12.68, 13.44, 13.87
+      raw python3 ms: 226.05, 226.96, 214.22, 235.18, 246.52, 212.88, 206.72
   tensor
-    PotatoLang  median eval 0.998 ms (exec 0.272 ms)  fuel 1  native_calls 0  peak 139644 B
-    PotatoLang  median eval_compiled 0.237 ms (compiled once with Sandbox::compile)
-    CPython     median 18.087 ms   (bench/sandbox/workloads/tensor_cpython.py)
+    PotatoLang  median eval 0.738 ms (exec 0.157 ms)  fuel 1  native_calls 0  peak 135839 B
+    PotatoLang  median eval_compiled 0.096 ms (compiled once with Sandbox::compile)
+    CPython     median 22.566 ms   (bench/sandbox/workloads/tensor_cpython.py)
     CPython + NumPy: not measured (NumPy is not installed on this machine); baseline is pure CPython lists
-    speedup 18.12x   same output: True   output: 0.49754
-    raw PotatoLang eval ms: 1.043, 1.029, 0.926, 0.947, 0.998, 0.999, 0.989
-    raw CPython ms:         18.087, 17.014, 17.097, 18.137, 26.723, 18.339, 17.044
-    fresh process each run: potato sandbox median 9.49 ms, python3 median 40.71 ms, speedup 4.29x (7 runs)
-      raw potato ms:  8.08, 9.49, 9.75, 13.71, 10.70, 8.88, 9.16
-      raw python3 ms: 39.85, 39.99, 37.59, 45.65, 40.71, 43.80, 44.49
+    speedup 30.58x   same output: True   output: 0.49754
+    raw PotatoLang eval ms: 0.908, 0.685, 0.661, 0.816, 0.738, 0.696, 10.833
+    raw CPython ms:         19.473, 27.043, 37.427, 20.281, 21.037, 22.566, 30.979
+    fresh process each run: potato sandbox median 10.98 ms, python3 median 40.89 ms, speedup 3.72x (7 runs)
+      raw potato ms:  9.41, 12.11, 13.63, 10.17, 10.98, 10.80, 11.17
+      raw python3 ms: 43.04, 40.89, 40.73, 42.65, 40.44, 50.77, 40.85
 
 D. Security and isolation matrix: 20/20 attacks blocked
    #  attack                                     want  got   exit native capabilities_denied
@@ -109,11 +113,12 @@ D. Security and isolation matrix: 20/20 attacks blocked
 
 E. Python package (bindings/python: potatolang_sandbox, ctypes over libptl_sandbox_c)
   Timed from CPython, per call: JSON request, the sandboxed run and the parsed receipt.
-  Sandbox.strict_python().eval("1 + 2 * 3")                 median 145.8 us  (100 runs)
-  Sandbox.strict_python().eval_compiled(prog)               median 31.4 us  (500 runs)
-  tensor workload, eval_compiled from Python                median 0.301 ms  (15 runs)
-  tensor workload, pure CPython lists in the same process   median 19.566 ms  (15 runs)
-    speedup 65.0x   output: 0.49754
-    raw eval_compiled tensor ms: 0.352, 0.264, 0.389, 0.364, 0.328, 0.368, 0.352, 0.301, 0.238, 0.241, 0.223, 0.275, 0.252, 0.428, 0.298
-    raw CPython tensor ms:       25.983, 19.027, 18.985, 18.344, 21.458, 34.073, 19.325, 18.273, 18.704, 30.071, 24.230, 19.566, 19.681, 19.525, 29.494
+  Sandbox.strict_python().eval("1 + 2 * 3")                 median 117.5 us  (100 runs)
+  Sandbox.strict_python().eval_compiled(prog)               median 13.7 us  (500 runs)
+  Sandbox.strict_python().eval_compiled_value(prog)         median 5.6 us  (500 runs)
+  tensor workload, eval_compiled from Python                median 0.119 ms  (15 runs)
+  tensor workload, pure CPython lists in the same process   median 20.186 ms  (15 runs)
+    speedup 169.3x   output: 0.49754
+    raw eval_compiled tensor ms: 0.129, 0.125, 0.116, 0.136, 0.119, 0.114, 0.113, 0.116, 0.120, 0.112, 0.111, 0.120, 0.131, 0.109, 0.153
+    raw CPython tensor ms:       18.041, 16.902, 18.049, 18.196, 31.975, 21.580, 24.308, 19.246, 30.665, 20.186, 20.477, 21.177, 31.355, 17.682, 18.531
 

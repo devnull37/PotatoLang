@@ -14,9 +14,10 @@ and evaluation harnesses.** Write standard Python 3 (`--dialect py`, the default
 or classic PotatoLang (`.ptl`). Both run on the same type-checked bytecode VM and fuel-metered JIT,
 with no CPython, no containers and no `pip install`.
 
-- **Fast.** A strict in-process sandbox eval takes a median of 37 us, and 1.8 us for a program
-  compiled once with `Sandbox::compile`; a fresh `potato sandbox` process takes 4.1 ms against 15.8 ms
-  for `python3`. From Python, the `potatolang_sandbox` package runs a compiled program in 31 us
+- **Fast.** A strict in-process sandbox eval takes a median of 42 us, and about 1 us for a program
+  compiled once with `Sandbox::compile` (`SandboxRunner::run_value`: 0.96 us); a fresh
+  `potato sandbox` process takes 4.9 ms against 19.1 ms for `python3`. From Python, the
+  `potatolang_sandbox` package runs a compiled program in 13.7 us (5.6 us for the value only)
   ([sandbox measurements](bench/sandbox/measurements.txt)).
 - **Deny by default.** Files, network, environment, subprocesses, threads, native code and the Python
   bridge are off. Fuel, memory, wall-time and output budgets stop runaway code, and `try`/`except` cannot
@@ -158,21 +159,24 @@ every process at `nice -n 19`; reproduce with `python3 bench/sandbox/run.py`):
 
 | Workload | PotatoLang sandbox | CPython | Ratio |
 |---|---|---|---|
-| In-process eval of `1 + 2 * 3` (Rust `Sandbox::eval`) | 37.0 us | (no in-process sandbox) | |
-| Same, compiled once, then `eval_compiled` (Rust) | 1.80 us | (no in-process sandbox) | |
-| Same from Python (`potatolang_sandbox`): `eval` / `eval_compiled` | 145.8 us / 31.4 us | (no in-process sandbox) | |
-| Fresh process, print one expression | 4.09 ms | 15.75 ms | 3.9x faster |
-| 100 small scripts on 2 threads (one sandbox each) vs 2 worker processes | 113.5 ms | 1025.5 ms | 9.0x faster |
-| The same 100 scripts from one shared compiled program (12,658 scripts/s) | 7.90 ms | 1025.5 ms | 130x faster |
-| Typed numeric loop on the JIT, fuel metered, warm | 8.96 ms | 197.53 ms | 22.0x faster |
-| 64x64 matmul + normalize + mean, warm (CPython uses lists; NumPy was not installed) | 1.00 ms | 18.09 ms | 18.1x faster |
-| The same tensor workload compiled once, run from Python | 0.30 ms | 19.57 ms | 65.0x faster |
-| CSV + JSON filter and aggregate, 1,000 rows each, warm | 5.87 ms | 3.73 ms | 1.6x slower |
-| The same CSV + JSON workload, fresh process each run | 12.21 ms | 35.51 ms | 2.9x faster |
+| In-process eval of `1 + 2 * 3` (Rust `Sandbox::eval`) | 42.0 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` (Rust) | 1.04 us | (no in-process sandbox) | |
+| Same on a reusable `SandboxRunner`, value only (`run_value`) | 0.96 us | (no in-process sandbox) | |
+| Same from Python (`potatolang_sandbox`): `eval` / `eval_compiled` / `eval_compiled_value` | 117.5 us / 13.7 us / 5.6 us | (no in-process sandbox) | |
+| Fresh process, print one expression | 4.87 ms | 19.06 ms | 3.9x faster |
+| 100 small scripts on 2 threads (one sandbox each) vs 2 worker processes | 142.4 ms | 1138.8 ms | 8.0x faster |
+| The same 100 scripts from one shared compiled program (11,919 scripts/s) | 8.39 ms | 1138.8 ms | 136x faster |
+| Typed numeric loop on the JIT, fuel metered, warm | 6.95 ms | 190.02 ms | 27.3x faster |
+| The same loop compiled once, then `eval_compiled` | 4.76 ms | 190.02 ms | 40x faster |
+| 64x64 matmul + normalize + mean, warm (CPython uses lists; NumPy was not installed) | 0.74 ms | 22.57 ms | 30.6x faster |
+| The same tensor workload compiled once, then `eval_compiled` | 0.096 ms | 22.57 ms | 235x faster |
+| The same tensor workload compiled once, run from Python | 0.119 ms | 20.19 ms | 170x faster |
+| CSV + JSON filter and aggregate, 1,000 rows each, warm | 7.25 ms | 3.23 ms | 2.2x slower |
+| The same CSV + JSON workload, fresh process each run | 11.45 ms | 33.31 ms | 2.9x faster |
 
 Sandbox times include parsing, type checking and compiling on every run, except the compiled-program
 rows. Warm CPython already has its C `csv` and `json` modules loaded, which is why it wins the warm
-data row; compiled once, the sandbox still takes 4.20 ms there. The security matrix in the same
+data row; compiled once, the sandbox still takes 4.25 ms there (the time goes to the bytecode VM). The security matrix in the same
 [measurements file](bench/sandbox/measurements.txt) blocks 20 of 20 escape and exhaustion attacks.
 
 **VM and JIT against CPython** (whole-process best time over best time, startup and compilation included;

@@ -9,8 +9,9 @@ reproducible, metered runs.
 ## Why use it
 
 - **Fast to start.** A strict in-process `Sandbox::eval` of a small expression takes a median of
-  37 us (1.8 us with `eval_compiled`), and a fresh `potato sandbox` process takes 4.1 ms, against
-  15.8 ms for a fresh `python3`. From Python, `eval_compiled` takes 31 us per call
+  42 us (1.04 us with `eval_compiled`, 0.96 us with `SandboxRunner::run_value`), and a fresh
+  `potato sandbox` process takes 4.9 ms, against 19.1 ms for a fresh `python3`. From Python,
+  `eval_compiled` takes 13.7 us per call and `eval_compiled_value` 5.6 us
   ([measurements](../../bench/sandbox/measurements.txt)).
 - **Python syntax, compiled.** Programs are type-checked and run on a bytecode VM. Typed `def`
   functions run as native code through a Cranelift JIT, and the JIT is fuel-metered too.
@@ -364,21 +365,23 @@ Measured with `python3 bench/sandbox/run.py` on a shared 16-vCPU VPS under load,
 
 | Measurement | PotatoLang sandbox | CPython 3.13.5 | Ratio |
 |---|---|---|---|
-| In-process eval of `1 + 2 * 3` (Rust) | 37.0 us | (no in-process sandbox) | |
-| Same, compiled once, then `eval_compiled` (Rust) | 1.80 us | (no in-process sandbox) | |
-| In-process eval of `1 + 2 * 3` from Python (`potatolang_sandbox`) | 145.8 us | (no in-process sandbox) | |
-| Same, compiled once, then `eval_compiled` from Python | 31.4 us | (no in-process sandbox) | |
-| Fresh process, print one expression | 4.09 ms | 15.75 ms | 3.9x faster |
-| 100 small scripts, 2 threads (one sandbox each) vs 2 worker processes | 113.5 ms | 1025.5 ms | 9.0x faster |
-| Same 100 scripts, one shared `CompiledProgram` (12,658 scripts/s) | 7.90 ms | 1025.5 ms | 130x faster |
-| Typed numeric loop kernel (JIT, fuel metered), warm | 8.96 ms | 197.53 ms | 22.0x faster |
-| Same kernel, fresh process each run | 14.23 ms | 216.80 ms | 15.2x faster |
-| 64x64 matmul, normalize, mean, warm (CPython: pure lists, NumPy not installed) | 1.00 ms | 18.09 ms | 18.1x faster |
-| Same tensor workload, compiled once, then `eval_compiled` (Rust) | 0.24 ms | 18.09 ms | 76x faster |
-| Same tensor workload, compiled once, run from Python vs CPython lists in the same process | 0.30 ms | 19.57 ms | 65.0x faster |
-| CSV + JSON filter and aggregate, 1,000 rows each, warm | 5.87 ms | 3.73 ms | 1.6x slower |
-| Same, compiled once, then `eval_compiled` | 4.20 ms | 3.73 ms | 1.1x slower |
-| Same CSV + JSON workload, fresh process each run | 12.21 ms | 35.51 ms | 2.9x faster |
+| In-process eval of `1 + 2 * 3` (Rust) | 42.0 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` (Rust) | 1.04 us | (no in-process sandbox) | |
+| Same on a reusable `SandboxRunner`: `run` / `run_value` (mean of 1,000-run batches) | 1.58 us / 0.96 us | (no in-process sandbox) | |
+| In-process eval of `1 + 2 * 3` from Python (`potatolang_sandbox`) | 117.5 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` / `eval_compiled_value` from Python | 13.7 us / 5.6 us | (no in-process sandbox) | |
+| Fresh process, print one expression | 4.87 ms | 19.06 ms | 3.9x faster |
+| 100 small scripts, 2 threads (one sandbox each) vs 2 worker processes | 142.4 ms | 1138.8 ms | 8.0x faster |
+| Same 100 scripts, one shared `CompiledProgram` (11,919 scripts/s) | 8.39 ms | 1138.8 ms | 136x faster |
+| Typed numeric loop kernel (JIT, fuel metered), warm | 6.95 ms | 190.02 ms | 27.3x faster |
+| Same kernel, compiled once, then `eval_compiled` | 4.76 ms | 190.02 ms | 40x faster |
+| Same kernel, fresh process each run | 13.69 ms | 226.05 ms | 16.5x faster |
+| 64x64 matmul, normalize, mean, warm (CPython: pure lists, NumPy not installed) | 0.74 ms | 22.57 ms | 30.6x faster |
+| Same tensor workload, compiled once, then `eval_compiled` (Rust) | 0.096 ms | 22.57 ms | 235x faster |
+| Same tensor workload, compiled once, run from Python vs CPython lists in the same process | 0.119 ms | 20.19 ms | 170x faster |
+| CSV + JSON filter and aggregate, 1,000 rows each, warm | 7.25 ms | 3.23 ms | 2.2x slower |
+| Same, compiled once, then `eval_compiled` | 4.25 ms | 3.23 ms | 1.3x slower |
+| Same CSV + JSON workload, fresh process each run | 11.45 ms | 33.31 ms | 2.9x faster |
 
 Read the table with these limits in mind:
 
