@@ -21,6 +21,8 @@ pub enum ValueRef<'a> {
     Range { start: i64, stop: i64, step: i64 },
     Function(&'a str),
     TensorValue(&'a crate::Tensor),
+    /// Containers nested deeper than `nest::MAX_DEPTH`: printed as `...`.
+    Elided,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -51,7 +53,14 @@ pub fn str_value(value: &ValueRef<'_>) -> String {
 }
 
 pub fn repr_value(value: &ValueRef<'_>) -> String {
+    // A view of a runtime value is bounded already; this bounds a deep hand-made view.
+    let nested = matches!(value, ValueRef::List(_) | ValueRef::Tuple(_) | ValueRef::Dict(_) | ValueRef::Set(_) | ValueRef::Record(..));
+    let _level = match nested.then(crate::nest::enter) {
+        Some(None) => return "...".into(),
+        level => level,
+    };
     match value {
+        ValueRef::Elided => "...".into(),
         ValueRef::TensorValue(t) => t.repr(),
         ValueRef::None => "None".into(),
         ValueRef::Bool(b) => if *b { "True" } else { "False" }.into(),
@@ -84,6 +93,11 @@ pub fn repr_value(value: &ValueRef<'_>) -> String {
 /// Borrow a runtime value as a formatter view. This is the integration point
 /// for the 16-byte R1a `Value`, including nested COW containers and records.
 pub fn view(value: &Value) -> ValueRef<'_> {
+    let nested = matches!(value, Value::List(_) | Value::Tuple(_) | Value::Dict(_) | Value::Set(_) | Value::Record(_));
+    let _level = match nested.then(crate::nest::enter) {
+        Some(None) => return ValueRef::Elided,
+        level => level,
+    };
     match value {
         Value::Tensor(t) => ValueRef::TensorValue(t),
         Value::None => ValueRef::None,
@@ -1174,18 +1188,23 @@ fn align(raw: String, prefix_len: usize, numeric: bool, spec: &Spec) -> String {
     let fill = if spec.zero && spec.fill == ' ' { '0' } else { spec.fill };
     if numeric && alignment == '=' && fill == '0' {
         if let Some(sep) = spec.grouping {
-            let mut raw = raw;
-            while raw.chars().count() < spec.width {
-                let mut next = raw[..prefix_len].to_owned();
-                let body = &raw[prefix_len..];
-                let split = body.find(['.', 'e', 'E', '%']).unwrap_or(body.len());
-                let whole = body[..split].replace(sep, "");
-                let chunk = if matches!(spec.kind, Some('x' | 'X' | 'o' | 'b')) { 4 } else { 3 };
-                next.push_str(&grouped(&format!("0{whole}"), sep, chunk));
-                next.push_str(&body[split..]);
-                raw = next;
+            if raw.chars().count() >= spec.width {
+                return raw;
             }
-            return raw;
+            // Zero digits go in front of the whole part until the grouped text is wide enough:
+            // count them first, then group once (linear in the width).
+            let body = &raw[prefix_len..];
+            let split = body.find(['.', 'e', 'E', '%']).unwrap_or(body.len());
+            let whole = body[..split].replace(sep, "");
+            let chunk = if matches!(spec.kind, Some('x' | 'X' | 'o' | 'b')) { 4 } else { 3 };
+            let fixed = raw[..prefix_len].chars().count() + body[split..].chars().count();
+            let grouped_len = |digits: usize| digits + digits.saturating_sub(1) / chunk;
+            let mut digits = whole.chars().count() + 1;
+            while fixed + grouped_len(digits) < spec.width {
+                digits += 1;
+            }
+            let padded = "0".repeat(digits - whole.chars().count()) + &whole;
+            return format!("{}{}{}", &raw[..prefix_len], grouped(&padded, sep, chunk), &body[split..]);
         }
     }
     let length = raw.chars().count();

@@ -902,9 +902,9 @@ Related: T308.
 
 ## R208 — too deep
 
-Recursion deeper than the call limit.
+Recursion deeper than the call limit, or a value nested deeper than 256 containers in a walk that recurses (`<`, `hash`, thread and tool packets).
 
-The call limit bounds stack use. Add a base case or replace deep recursion with a loop.
+The call limit and the nesting limit bound stack use. Add a base case or replace deep recursion with a loop; flatten deeply nested data.
 
 Wrong:
 

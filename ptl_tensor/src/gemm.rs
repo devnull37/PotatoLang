@@ -7,6 +7,7 @@
 //! everything else uses a portable kernel (auto-vectorised for AVX2 when
 //! available). Output tiles are spread over the thread pool.
 
+#[cfg(target_arch = "x86_64")]
 use crate::cpu::has_avx2_fma;
 use crate::dtype::Num;
 use crate::pool;

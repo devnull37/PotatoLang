@@ -138,21 +138,59 @@ impl CapabilityPolicy {
 }
 
 /// The lower-cased host of an `http://` or `https://` URL (no user info, no port).
+///
+/// The parse is strict, so no HTTP client can read another host out of a URL this accepts:
+/// `None` for control characters, spaces or `\` anywhere (WHATWG parsers drop tabs and
+/// newlines and read `\` as `/`), a non-ASCII authority, more than one `@`, user info with
+/// characters outside RFC 3986, a port that is not 0-65535, an IPv6 literal with anything but
+/// a port after it, or a host name with an empty label (`a..b`, a trailing dot), a label over
+/// 63 bytes or characters other than letters, digits, `-` and `_` (so no `%` escapes).
 pub fn url_host(url: &str) -> Option<String> {
-    let lower = url.trim();
-    let rest = lower
-        .get(..8)
-        .filter(|p| p.eq_ignore_ascii_case("https://"))
-        .map(|_| &lower[8..])
-        .or_else(|| lower.get(..7).filter(|p| p.eq_ignore_ascii_case("http://")).map(|_| &lower[7..]))?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let authority = authority.rsplit('@').next().unwrap_or("");
-    let host = if let Some(v6) = authority.strip_prefix('[') {
-        v6.split(']').next().unwrap_or("")
-    } else {
-        authority.split(':').next().unwrap_or("")
+    if url.bytes().any(|b| b <= b' ' || b == 0x7f || b == b'\\') {
+        return None;
+    }
+    let scheme = |prefix: &str| url.get(..prefix.len()).filter(|p| p.eq_ignore_ascii_case(prefix)).map(|_| &url[prefix.len()..]);
+    let rest = scheme("https://").or_else(|| scheme("http://"))?;
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if !authority.is_ascii() {
+        return None;
+    }
+    let host_port = match authority.split_once('@') {
+        Some((userinfo, host_port)) => {
+            let ok = |b: u8| b.is_ascii_alphanumeric() || b"-._~%!$&'()*+,;=:".contains(&b);
+            if !userinfo.bytes().all(ok) {
+                return None; // a second `@` among them
+            }
+            host_port
+        }
+        None => authority,
     };
-    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+    let (host, port) = match host_port.strip_prefix('[') {
+        Some(v6) => {
+            let (addr, after) = v6.split_once(']')?;
+            addr.parse::<std::net::Ipv6Addr>().ok()?;
+            let port = if after.is_empty() { None } else { Some(after.strip_prefix(':')?) };
+            (addr, port)
+        }
+        None => {
+            let (host, port) = match host_port.split_once(':') {
+                Some((h, p)) => (h, Some(p)),
+                None => (host_port, None),
+            };
+            let label_ok = |l: &str| (1..=63).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            if host.len() > 253 || !host.split('.').all(label_ok) {
+                return None;
+            }
+            (host, port)
+        }
+    };
+    // `host:` (empty port) means the default port.
+    if let Some(p) = port {
+        if !p.is_empty() && !(p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u32>().is_ok_and(|n| n <= 65535)) {
+            return None;
+        }
+    }
+    Some(host.to_ascii_lowercase())
 }
 
 /// Hard budgets. `None` means unlimited.
@@ -544,6 +582,16 @@ pub fn grant(want: u64) -> RtResult<u64> {
         Some(r) => r,
         None => Ok(want),
     }
+}
+
+/// Spend `units` of fuel on work one builtin call does on its own (R223 when the budget runs
+/// out, before the work). Outside a sandbox it is free.
+pub fn charge(units: u64) -> RtResult<()> {
+    let mut left = units;
+    while left > 0 {
+        left -= grant(left)?.min(left);
+    }
+    Ok(())
 }
 
 /// Return fuel that was granted but not used.
@@ -1038,4 +1086,90 @@ impl Host for SandboxHost {
 /// Lower-case hex SHA-256 of `bytes` (receipts hash sources and tool payloads with it).
 pub fn sha256_hex(bytes: &[u8]) -> String {
     crate::builtins::sha256_hex(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn allow_list() -> CapabilityPolicy {
+        CapabilityPolicy { allowed_http_hosts: vec!["api.example.com".into(), "*.potato.dev".into()], ..CapabilityPolicy::deny_all() }
+    }
+
+    #[test]
+    fn url_hosts_parse_strictly() {
+        assert_eq!(url_host("https://API.Example.com/v1?q=1").as_deref(), Some("api.example.com"));
+        assert_eq!(url_host("http://user:pw@api.example.com:8080/x").as_deref(), Some("api.example.com"));
+        assert_eq!(url_host("http://api.example.com:/x").as_deref(), Some("api.example.com"));
+        assert_eq!(url_host("HTTP://[::1]:80/").as_deref(), Some("::1"));
+        assert_eq!(url_host("https://a_b.example.com#frag").as_deref(), Some("a_b.example.com"));
+        for bad in [
+            "",
+            "ftp://api.example.com/",
+            "http:/api.example.com/",
+            "http:///api.example.com/",
+            " http://api.example.com/",
+            "http://api.example.com/ ",
+            "http://api.example.com\\@evil.com/",
+            "http://evil.com\\@api.example.com/",
+            "http://evil.com\\.api.example.com/",
+            "http://api.example.com\r\nHost: evil.com/",
+            "http://api.example.com\t/",
+            "http://api.exa\nmple.com/",
+            "http://api.example.com\x7f/",
+            "http://api.example.com\0/",
+            "http://a@b@api.example.com/",
+            "http://user name@api.example.com/",
+            "http://api.example.com:80:80/",
+            "http://api.example.com:http/",
+            "http://api.example.com:99999/",
+            "http://api.example.com:-1/",
+            "http://api.example.com./",
+            "http://.api.example.com/",
+            "http://api..example.com/",
+            "http://api.example%2ecom/",
+            "http://api.example.com%00.evil.com/",
+            "http://evil.com%2f.api.example.com/",
+            "http://ex\u{0430}mple.potato.dev/",
+            "http://evil.com\u{ff0e}potato.dev/",
+            "http://[::1]evil.com/",
+            "http://[::1/",
+            "http://[evil.com]/",
+            "http://[::1%25eth0]/",
+            "http://@/",
+            "http://:80/",
+            &format!("http://{}.example.com/", "a".repeat(64)),
+        ] {
+            assert_eq!(url_host(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn allow_lists_refuse_parser_differentials() {
+        let p = allow_list();
+        assert!(p.allows_url("https://api.example.com/v1"));
+        assert!(p.allows_url("https://docs.potato.dev/"));
+        for bad in [
+            "http://evil.com\\@api.example.com/",
+            "http://api.example.com\\@evil.com/",
+            "http://evil.com#@api.example.com/",
+            "http://evil.com?@api.example.com/",
+            "http://evil.com/@api.example.com/",
+            "http://api.example.com@evil.com/",
+            "http://api.example.com:443@evil.com/",
+            "http://api.example.com.evil.com/",
+            "http://api.example.com\r\n.evil.com/",
+            "http://evil.com\t.potato.dev/",
+            "http://evil.com%2f.potato.dev/",
+            "http://potato.dev./",
+            "http://docs.potato.dev./",
+            "https://potato.dev/",
+        ] {
+            assert!(!p.allows_url(bad), "{bad:?}");
+        }
+        // Full network access still needs a well-formed http(s) URL.
+        let all = CapabilityPolicy::allow_all();
+        assert!(all.allows_url("http://anything.example/"));
+        assert!(!all.allows_url("http://evil.com\\@api.example.com/"));
+    }
 }

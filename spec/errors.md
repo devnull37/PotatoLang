@@ -47,7 +47,7 @@ One line per code. `potato explain CODE` gives why, wrong/right examples and fix
 - R205 An index outside the list or str, or not an int (names index and length).
 - R206 Wrong type for an operation or builtin (dynamic code).
 - R207 A condition that is not `True`/`False` (dynamic code).
-- R208 Recursion deeper than the call limit.
+- R208 Recursion deeper than the call limit, or a value nested deeper than 256 containers in a walk that recurses (`<`, `hash`, thread and tool packets).
 - R209 An `assert` was false (carries `left`/`right` for `==`).
 - R210 `input()` with no more input.
 - R211 `xs.index(v)` or `xs.remove(v)` with `v` not in the list.

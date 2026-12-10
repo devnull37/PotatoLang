@@ -141,17 +141,33 @@ pub(super) fn call(s: &Str, name: &str, a: &Args) -> RtResult<Value> {
         }
         "format" => return super::pystd::format(t, a.args, a.kwargs),
         "join" => {
-            let xs = a
-                .req(0, "xs")?
-                .iter()?
-                .map(|v| text(&v).map(str::to_owned))
-                .collect::<RtResult<Vec<_>>>()?;
-            Value::str(&xs.join(t))
+            // Items may share one large string many times over: size the result first.
+            let xs = a.req(0, "xs")?.iter()?.collect::<Vec<_>>();
+            let mut size = t.len().saturating_mul(xs.len().saturating_sub(1));
+            for v in &xs {
+                size = size.saturating_add(text(v)?.len());
+            }
+            crate::sandbox::reserve(size)?;
+            let mut out = String::new();
+            out.try_reserve(size).map_err(|_| Fault::out_of_range("string too large"))?;
+            for (i, v) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(t);
+                }
+                out.push_str(text(v)?);
+            }
+            Value::str(&out)
         }
         "replace" => {
             let old = text(a.req(0, "old")?)?;
             let new = text(a.req(1, "new")?)?;
             let count = a.int_opt(2, "count", -1)?;
+            if new.len() > old.len() {
+                // An empty `old` matches between every scalar.
+                let found = if old.is_empty() { t.chars().count() + 1 } else { t.matches(old).count() };
+                let n = if count < 0 { found } else { found.min(count as usize) };
+                crate::sandbox::reserve(t.len().saturating_add(n.saturating_mul(new.len() - old.len())))?;
+            }
             let result = if count < 0 {
                 t.replace(old, new)
             } else {

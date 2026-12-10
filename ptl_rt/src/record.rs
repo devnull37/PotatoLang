@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use crate::error::{Fault, RtResult};
 use crate::string::Str;
+use crate::nest::{drop_all, owns_values};
 use crate::value::{seq_eq, Value};
 
 /// The declaration `type Name(f1, f2, ...)`. Defaults and annotations live in the front end.
@@ -43,6 +44,10 @@ impl Clone for RecordObj {
 impl Drop for RecordObj {
     fn drop(&mut self) {
         crate::py::record_dropped(&self.ty, &self.values);
+        // Nested fields are dropped from a work list, never by recursion (see `nest`).
+        if self.values.iter().any(owns_values) {
+            drop_all(std::mem::take(&mut self.values));
+        }
     }
 }
 
@@ -121,7 +126,18 @@ impl Record {
         Rc::ptr_eq(&a.0.ty, &b.0.ty) || a.0.ty == b.0.ty
     }
 
+    /// Move the field values to `out` when this value is the only owner (iterative drop).
+    /// Records without nested fields (Python handles among them) keep theirs.
+    pub(crate) fn take_owned(&mut self, out: &mut Vec<Value>) {
+        if let Some(obj) = Rc::get_mut(&mut self.0) {
+            if obj.values.iter().any(owns_values) {
+                out.append(&mut obj.values);
+            }
+        }
+    }
+
     pub fn py_hash(&self) -> RtResult<i64> {
+        let _level = crate::nest::level()?;
         let hashes = self.0.values.iter().map(|v| v.py_hash()).collect::<RtResult<Vec<i64>>>()?;
         Ok(crate::hash::tuple(hashes.into_iter()))
     }

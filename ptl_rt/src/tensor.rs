@@ -340,6 +340,7 @@ fn scalar_i64(v: &Value) -> RtResult<i64> {
     }
 }
 fn flatten<'a>(v: &'a Value, flat: &mut Vec<&'a Value>) -> RtResult<Vec<usize>> {
+    let _level = crate::nest::level()?;
     let seq = match v {
         Value::List(l) => Some(l.as_slice()),
         Value::Tuple(t) => Some(t.as_slice()),

@@ -13,3 +13,5 @@ regex = "1"
 # B1 batteries: the blocking HTTP client is absent from wasm builds.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = "2"
+# How much native stack a thread has left (deep walks and VM re-entry stop before overflow).
+stacker = "0.1"

@@ -280,10 +280,13 @@ Both packages have zero dependencies.
 
 ## Security model
 
-`eval` and `eval_compiled` run on the calling thread, on a 256 MiB stack that each thread reserves
-once (x86-64 Linux; other platforms use a worker thread with the same stack), with the sandbox
-state attached; sessions run on a worker thread. The checker and the runtime both enforce the
-policy:
+`eval` and `eval_compiled` run on the calling thread with the sandbox state attached, on every
+platform; sessions (and callers with less than 1 MiB of stack left) use a worker thread with an
+8 MiB stack. Nothing recurses without a bound on the native stack: deeply nested values drop
+iteratively, `==` compares them iteratively, printing elides containers past 256 levels, hashing,
+ordering, JSON and tool arguments stop there with a fault, callbacks stop with `R208` before the
+stack runs low, and the parsers stop deep source with `E100`. The checker and the runtime both
+enforce the policy:
 
 - Effects a program declares (FFI `extern` functions, `os.environ`) are refused before it runs.
 - Effects it calls (`read_file`, `os.listdir`, `subprocess.run`, `requests.get`, `spawn`,

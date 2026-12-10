@@ -27,6 +27,10 @@ impl<'a> Parser<'a> {
             format!("{m} at character {}", self.s[..self.pos].chars().count()),
         )
     }
+    /// One more array or object level (R219 past `nest::MAX_DEPTH`).
+    fn nest(&self) -> RtResult<crate::nest::Level> {
+        crate::nest::enter().ok_or_else(|| self.error("JSON nesting too deep"))
+    }
     fn ws(&mut self) {
         while self
             .s
@@ -47,9 +51,6 @@ impl<'a> Parser<'a> {
         }
     }
     fn value(&mut self, depth: usize) -> RtResult<Value> {
-        if depth > 512 {
-            return Err(self.error("JSON nesting too deep"));
-        }
         self.ws();
         let rest = &self.s[self.pos..];
         match rest.as_bytes().first() {
@@ -78,6 +79,7 @@ impl<'a> Parser<'a> {
         match rest.as_bytes().first() {
             Some(b'"') => Ok(Value::str(&self.string()?)),
             Some(b'[') => {
+                let _level = self.nest()?;
                 self.pos += 1;
                 let mut xs = Vec::new();
                 if self.eat(b']') {
@@ -95,6 +97,7 @@ impl<'a> Parser<'a> {
                 Ok(Value::list(xs))
             }
             Some(b'{') => {
+                let _level = self.nest()?;
                 self.pos += 1;
                 let mut d = Dict::new();
                 if self.eat(b'}') {
@@ -355,9 +358,12 @@ fn quote(s: &str, ascii: bool) -> String {
     out
 }
 fn encode(v: &Value, o: &Options, depth: usize) -> RtResult<String> {
-    if depth > 512 {
-        return Err(Fault::new("R219", "JSON nesting too deep"));
-    }
+    let _level = match v {
+        Value::List(_) | Value::Tuple(_) | Value::Dict(_) => Some(crate::nest::enter().ok_or_else(|| {
+            Fault::new("R219", format!("JSON nesting too deep (more than {} levels)", crate::nest::MAX_DEPTH))
+        })?),
+        _ => None,
+    };
     Ok(match v {
         Value::None => "null".to_owned(),
         Value::Bool(b) => b.to_string(),
@@ -383,7 +389,7 @@ fn encode(v: &Value, o: &Options, depth: usize) -> RtResult<String> {
                 .iter()?
                 .map(|x| encode(&x, o, depth + 1))
                 .collect::<RtResult<Vec<_>>>()?;
-            container(entries, "[", "]", o, depth)
+            container(entries, "[", "]", o, depth)?
         }
         Value::Dict(d) => {
             let mut pairs = d
@@ -407,7 +413,7 @@ fn encode(v: &Value, o: &Options, depth: usize) -> RtResult<String> {
                 };
                 entries.push(quote(&k, o.ascii) + &o.key + &encode(&v, o, depth + 1)?);
             }
-            container(entries, "{", "}", o, depth)
+            container(entries, "{", "}", o, depth)?
         }
         _ => {
             return Err(Fault::wrong_type(format!(
@@ -417,11 +423,16 @@ fn encode(v: &Value, o: &Options, depth: usize) -> RtResult<String> {
         }
     })
 }
-fn container(entries: Vec<String>, open: &str, close: &str, o: &Options, depth: usize) -> String {
+fn container(entries: Vec<String>, open: &str, close: &str, o: &Options, depth: usize) -> RtResult<String> {
     if entries.is_empty() {
-        return open.to_owned() + close;
+        return Ok(open.to_owned() + close);
     }
-    if let Some(indent) = &o.indent {
+    // Indents and separators repeat for every entry: size the text before building it.
+    let pad = o.indent.as_ref().map_or(0, |i| i.len().saturating_mul(depth + 1));
+    let per_entry = o.item.len().saturating_add(pad).saturating_add(1);
+    let size = entries.iter().fold(per_entry.saturating_mul(entries.len()).saturating_add(pad), |n, e| n.saturating_add(e.len()));
+    crate::sandbox::reserve(size)?;
+    Ok(if let Some(indent) = &o.indent {
         let pad = indent.repeat(depth + 1);
         format!(
             "{open}\n{pad}{}\n{}{close}",
@@ -430,5 +441,5 @@ fn container(entries: Vec<String>, open: &str, close: &str, o: &Options, depth: 
         )
     } else {
         open.to_owned() + &entries.join(&o.item) + close
-    }
+    })
 }

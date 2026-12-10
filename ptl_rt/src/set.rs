@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use crate::dict::Dict;
 use crate::error::{Fault, RtResult};
+use crate::nest::{drop_all, owns_values};
 use crate::value::Value;
 
 const MINSIZE: usize = 8;
@@ -536,6 +537,35 @@ impl Set {
     pub fn is_disjoint(&self, other: &Set) -> bool {
         let (big, small) = if other.len() > self.len() { (other, self) } else { (self, other) };
         small.0.active().all(|(h, k)| !big.contains_hashed(k, h))
+    }
+}
+
+impl Set {
+    /// Move the items to `out` when this value is the only owner (iterative drop).
+    pub(crate) fn take_owned(&mut self, out: &mut Vec<Value>) {
+        if let Some(inner) = Rc::get_mut(&mut self.0) {
+            for slot in inner.table.drain(..) {
+                if let Slot::Active(_, v) = slot {
+                    out.push(v);
+                }
+            }
+            inner.fill = 0;
+            inner.used = 0;
+            inner.finger = 0;
+        }
+    }
+}
+
+/// Nested items are dropped from a work list, never by recursion (see `nest`).
+impl Drop for Set {
+    fn drop(&mut self) {
+        let nested = Rc::get_mut(&mut self.0)
+            .is_some_and(|inner| inner.table.iter().any(|s| matches!(s, Slot::Active(_, v) if owns_values(v))));
+        if nested {
+            let mut items = Vec::new();
+            self.take_owned(&mut items);
+            drop_all(items);
+        }
     }
 }
 

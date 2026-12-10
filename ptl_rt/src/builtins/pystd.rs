@@ -19,13 +19,17 @@ fn values(v: &Value) -> RtResult<Vec<Value>> {
     Ok(v.iter()?.collect())
 }
 
-/// Reserve room for `count` tuples of `width` items (R224 before the work, not after).
+/// Reserve room for `count` tuples of `width` items (R224 before the work, not after) and
+/// charge their fuel (R223).
 fn reserve_tuples(count: u128, width: usize) -> RtResult<usize> {
     let item = std::mem::size_of::<Value>() as u128;
     let bytes = count.saturating_mul(item.saturating_mul(width as u128 + 2));
     let bytes = usize::try_from(bytes).map_err(|_| Fault::out_of_range("result is too large"))?;
     crate::sandbox::reserve(bytes)?;
-    usize::try_from(count).map_err(|_| Fault::out_of_range("result is too large"))
+    let count = usize::try_from(count).map_err(|_| Fault::out_of_range("result is too large"))?;
+    // Building the tuples is work the VM never sees: one unit of fuel per tuple, up front.
+    crate::sandbox::charge(count as u64)?;
+    Ok(count)
 }
 
 fn add(a: &Value, b: &Value) -> RtResult<Value> {

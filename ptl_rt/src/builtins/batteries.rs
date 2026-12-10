@@ -642,6 +642,7 @@ fn run_process(a: &Args) -> RtResult<Value> {
 }
 
 // ---- requests ----
+#[cfg(not(target_arch = "wasm32"))]
 fn pct(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -653,6 +654,7 @@ fn pct(s: &str) -> String {
     }
     out
 }
+#[cfg(not(target_arch = "wasm32"))]
 fn form(d: &Dict) -> String {
     d.iter().map(|(k, v)| format!("{}={}", pct(&fmt::str(k)), pct(&fmt::str(v)))).collect::<Vec<_>>().join("&")
 }

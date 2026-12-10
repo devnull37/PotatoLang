@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 use std::rc::Rc;
 
 use crate::error::{Fault, RtResult};
+use crate::nest::{drop_all, owns_values};
 use crate::value::{seq_cmp, seq_eq, Value};
 
 /// A resolved slice: `count` items at `start, start + step, ...`.
@@ -116,8 +117,18 @@ impl List {
     }
 
     /// The vector, without a copy when this value is the only owner.
-    pub fn into_vec(self) -> Vec<Value> {
-        Rc::try_unwrap(self.0).unwrap_or_else(|rc| (*rc).clone())
+    pub fn into_vec(mut self) -> Vec<Value> {
+        match Rc::get_mut(&mut self.0) {
+            Some(items) => std::mem::take(items),
+            None => self.0.to_vec(),
+        }
+    }
+
+    /// Move the items to `out` when this value is the only owner (iterative drop).
+    pub(crate) fn take_owned(&mut self, out: &mut Vec<Value>) {
+        if let Some(items) = Rc::get_mut(&mut self.0) {
+            out.append(items);
+        }
     }
 
     pub fn ptr_eq(a: &List, b: &List) -> bool {
@@ -366,6 +377,17 @@ pub fn stable_sort<T: Clone>(v: &mut Vec<T>, mut cmp: impl FnMut(&T, &T) -> RtRe
     Ok(())
 }
 
+/// Nested items are dropped from a work list, never by recursion (see `nest`).
+impl Drop for List {
+    fn drop(&mut self) {
+        if let Some(items) = Rc::get_mut(&mut self.0) {
+            if items.iter().any(owns_values) {
+                drop_all(std::mem::take(items));
+            }
+        }
+    }
+}
+
 impl PartialEq for List {
     fn eq(&self, other: &List) -> bool {
         List::ptr_eq(self, other) || seq_eq(&self.0, &other.0)
@@ -375,6 +397,7 @@ impl PartialEq for List {
 impl List {
     /// Lexicographic order (Python `<` on lists).
     pub fn py_cmp(&self, other: &List) -> RtResult<Ordering> {
+        let _level = crate::nest::level()?;
         seq_cmp(&self.0, &other.0)
     }
 }
@@ -464,12 +487,33 @@ impl Tuple {
     }
 
     pub fn py_cmp(&self, other: &Tuple) -> RtResult<Ordering> {
+        let _level = crate::nest::level()?;
         seq_cmp(&self.0, &other.0)
     }
 
     pub fn py_hash(&self) -> RtResult<i64> {
+        let _level = crate::nest::level()?;
         let hashes = self.0.iter().map(|v| v.py_hash()).collect::<RtResult<Vec<i64>>>()?;
         Ok(crate::hash::tuple(hashes.into_iter()))
+    }
+}
+
+impl Tuple {
+    /// Move the items to `out` when this value is the only owner (iterative drop).
+    pub(crate) fn take_owned(&mut self, out: &mut Vec<Value>) {
+        if let Some(items) = Rc::get_mut(&mut self.0) {
+            out.append(items);
+        }
+    }
+}
+
+impl Drop for Tuple {
+    fn drop(&mut self) {
+        if let Some(items) = Rc::get_mut(&mut self.0) {
+            if items.iter().any(owns_values) {
+                drop_all(std::mem::take(items));
+            }
+        }
     }
 }
 

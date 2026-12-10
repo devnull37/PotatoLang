@@ -105,6 +105,30 @@ jobs:
         env:
           POTATO_SKIP_BACKENDS: '0'
 
+      # The host packages: the C library (sharing this target directory, so nothing is built
+      # twice), the Python ctypes binding over it and the Node binding over `potato code-mode`.
+      - name: Build the potato binary and the C sandbox library
+        if: matrix.mode == 'test'
+        run: |
+          cargo build --release --locked --bin potato
+          CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked --manifest-path ../ptl_sandbox_c/Cargo.toml
+          test -s target/release/libptl_sandbox_c.so
+
+      - name: Test the Python binding
+        if: matrix.mode == 'test'
+        working-directory: .
+        run: python3 -m unittest discover -s bindings/python/tests -v
+        env:
+          PYTHONPATH: bindings/python
+          PTL_SANDBOX_LIB: ${{ github.workspace }}/potato_lang/target/release/libptl_sandbox_c.so
+
+      - name: Test the Node.js binding
+        if: matrix.mode == 'test'
+        working-directory: .
+        run: node bindings/node/test.mjs
+        env:
+          PTL_BIN: ${{ github.workspace }}/potato_lang/target/release/potato
+
       # Keep cross-platform checks quick. Full backend tests and parity runs stay on Linux,
       # where their native compilers and binutils are available.
       - name: Check VM-only build

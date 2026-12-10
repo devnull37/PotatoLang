@@ -37,6 +37,8 @@ pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResu
             let vals = rows.iter().map(|(_, v)| number(v).map(|n| n.as_float())).collect::<RtResult<Vec<_>>>()?;
             let top = vals.iter().cloned().fold(0.0, f64::max);
             let label_w = rows.iter().map(|(l, _)| l.chars().count()).max().unwrap_or(0);
+            // Every row is padded to the widest label and holds up to `width` 3-byte blocks.
+            crate::sandbox::reserve(rows.len().saturating_mul(label_w.saturating_mul(4).saturating_add(width * 3 + 64)))?;
             const PART: [&str; 8] = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
             let mut out = Vec::new();
             for ((label, v), x) in rows.iter().zip(&vals) {
@@ -61,9 +63,18 @@ pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResu
             let h = a.int_opt(usize::MAX, "height", 360)?.clamp(80, 4000) as usize;
             let lower = path.to_ascii_lowercase();
             if lower.ends_with(".svg") {
+                // About 20 bytes of text per point (and the points' strings while they join).
+                crate::sandbox::reserve(xs.len().saturating_mul(64).saturating_add(4096 + title.len() * 6))?;
+                crate::sandbox::charge(xs.len() as u64)?;
                 rt.host.write_file(path, &svg(&xs, &ys, title, w, h))?;
             } else if lower.ends_with(".png") {
-                rt.host.write_bytes(path, &png(&xs, &ys, w, h))?;
+                // The canvas, the filtered rows, the stored zlib stream, the IDAT chunk and the
+                // file are all live at the end: reserve them before drawing anything.
+                let canvas = w.saturating_mul(h).saturating_mul(3).saturating_add(h);
+                crate::sandbox::reserve(canvas.saturating_mul(5))?;
+                // Filtering, checksums and CRC touch every byte several times.
+                crate::sandbox::charge((canvas / 16) as u64)?;
+                rt.host.write_bytes(path, &png(&xs, &ys, w, h)?)?;
             } else {
                 return Err(bad("plot.line writes .svg or .png files"));
             }
@@ -110,7 +121,7 @@ fn svg(xs: &[f64], ys: &[f64], title: &str, w: usize, h: usize) -> String {
     s.push_str(&format!("<polyline points=\"{pts}\" fill=\"none\" stroke=\"#2a6fdb\" stroke-width=\"2\" stroke-linejoin=\"round\"/>\n</svg>\n"));
     s
 }
-fn png(xs: &[f64], ys: &[f64], w: usize, h: usize) -> Vec<u8> {
+fn png(xs: &[f64], ys: &[f64], w: usize, h: usize) -> RtResult<Vec<u8>> {
     let f = Frame::new(xs, ys, w, h);
     let mut img = vec![255u8; w * h * 3];
     let mut put = |x: i64, y: i64, c: [u8; 3]| {
@@ -119,8 +130,10 @@ fn png(xs: &[f64], ys: &[f64], w: usize, h: usize) -> Vec<u8> {
             img[i..i + 3].copy_from_slice(&c);
         }
     };
-    let mut line = |x0: f64, y0: f64, x1: f64, y1: f64, c: [u8; 3], thick: i64| {
+    let mut line = |x0: f64, y0: f64, x1: f64, y1: f64, c: [u8; 3], thick: i64| -> RtResult<()> {
         let n = ((x1 - x0).abs().max((y1 - y0).abs()).ceil() as usize).max(1);
+        // Long point lists draw many segments: each costs fuel by the pixels it touches.
+        crate::sandbox::charge(((n + 1) as u64 * (thick * thick) as u64).div_ceil(4))?;
         for i in 0..=n {
             let t = i as f64 / n as f64;
             let (x, y) = ((x0 + (x1 - x0) * t).round() as i64, (y0 + (y1 - y0) * t).round() as i64);
@@ -130,21 +143,22 @@ fn png(xs: &[f64], ys: &[f64], w: usize, h: usize) -> Vec<u8> {
                 }
             }
         }
+        Ok(())
     };
     for i in 0..=4 {
         let k = i as f64 / 4.0;
         let (y, x) = (f.t + (f.b - f.t) * k, f.l + (f.r - f.l) * k);
-        line(f.l, y, f.r, y, [229, 229, 229], 1);
-        line(x, f.t, x, f.b, [229, 229, 229], 1);
+        line(f.l, y, f.r, y, [229, 229, 229], 1)?;
+        line(x, f.t, x, f.b, [229, 229, 229], 1)?;
     }
     for (x0, y0, x1, y1) in [(f.l, f.t, f.r, f.t), (f.l, f.b, f.r, f.b), (f.l, f.t, f.l, f.b), (f.r, f.t, f.r, f.b)] {
-        line(x0, y0, x1, y1, [153, 153, 153], 1);
+        line(x0, y0, x1, y1, [153, 153, 153], 1)?;
     }
     for p in xs.windows(2).zip(ys.windows(2)) {
-        line(f.px(p.0[0]), f.py(p.1[0]), f.px(p.0[1]), f.py(p.1[1]), [42, 111, 219], 2);
+        line(f.px(p.0[0]), f.py(p.1[0]), f.px(p.0[1]), f.py(p.1[1]), [42, 111, 219], 2)?;
     }
     if xs.len() == 1 {
-        line(f.px(xs[0]), f.py(ys[0]), f.px(xs[0]), f.py(ys[0]), [42, 111, 219], 5);
+        line(f.px(xs[0]), f.py(ys[0]), f.px(xs[0]), f.py(ys[0]), [42, 111, 219], 5)?;
     }
     // PNG: RGB, filter 0, zlib "stored" blocks (no compressor needed).
     let mut raw = Vec::with_capacity((w * 3 + 1) * h);
@@ -178,7 +192,7 @@ fn png(xs: &[f64], ys: &[f64], w: usize, h: usize) -> Vec<u8> {
         out.extend_from_slice(&body);
         out.extend_from_slice(&crc32(&body).to_be_bytes());
     }
-    out
+    Ok(out)
 }
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;

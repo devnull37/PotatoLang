@@ -69,6 +69,15 @@ jobs:
         working-directory: potato_lang
         run: cargo build --release --locked --target ${{ matrix.target }} --lib --bin potato
 
+      # The C sandbox library shares the target directory, so the runtime is not built twice.
+      # Static musl builds cannot produce a shared library: that archive ships without it.
+      - name: Build the C sandbox library
+        if: matrix.musl != true
+        shell: bash
+        run: |
+          CARGO_TARGET_DIR="$PWD/potato_lang/target" cargo build --release --locked \
+            --target '${{ matrix.target }}' --manifest-path ptl_sandbox_c/Cargo.toml
+
       - name: Package Unix release archive
         if: runner.os != 'Windows'
         shell: bash
@@ -95,6 +104,16 @@ jobs:
             echo "missing ptl_rt static archive for ${target}" >&2
             exit 1
           fi
+          if [ '${{ matrix.musl }}' != 'true' ]; then
+            mkdir -p "$bundle/lib" "$bundle/include"
+            case "$target" in
+              *-apple-darwin) sandbox_lib="libptl_sandbox_c.dylib" ;;
+              *) sandbox_lib="libptl_sandbox_c.so" ;;
+            esac
+            test -s "$target_dir/$sandbox_lib"
+            cp -p "$target_dir/$sandbox_lib" "$bundle/lib/"
+            cp -p ptl_sandbox_c/include/ptl_sandbox.h "$bundle/include/"
+          fi
           tar -C dist -czf "dist/${name}.tar.gz" "$name"
           rm -rf "$bundle"
 
@@ -106,8 +125,11 @@ jobs:
           $name = "potato-$env:GITHUB_REF_NAME-$target"
           $targetDir = "potato_lang/target/$target/release"
           $bundle = "dist/$name"
-          New-Item -ItemType Directory -Force -Path $bundle | Out-Null
+          New-Item -ItemType Directory -Force -Path $bundle, "$bundle/lib", "$bundle/include" | Out-Null
           Copy-Item "$targetDir/potato.exe", "README.md", "LANGUAGE.md", "LICENSE" $bundle
+          # The C sandbox library and its import library, with the header.
+          Copy-Item "$targetDir/ptl_sandbox_c.dll", "$targetDir/ptl_sandbox_c.dll.lib" "$bundle/lib"
+          Copy-Item "ptl_sandbox_c/include/ptl_sandbox.h" "$bundle/include"
           Compress-Archive -Path $bundle -DestinationPath "dist/$name.zip"
           Remove-Item -Recurse -Force $bundle
 

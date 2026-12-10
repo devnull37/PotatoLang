@@ -145,6 +145,9 @@ macro_rules! adam_vector {
                     // the AVX2 CPU feature is checked and every load/store has four lanes.
                     return unsafe { $name(p, g, old_m, old_v, out, m, v, o, c1, c2) };
                 }
+                // No vector unit here: the scalar loop does every element.
+                #[cfg(not(target_arch = "x86_64"))]
+                let _ = (p, g, old_m, old_v, out, m, v, o, c1, c2);
                 0
             }
         }

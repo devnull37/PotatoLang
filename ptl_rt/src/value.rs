@@ -100,6 +100,24 @@ impl Func {
     }
 }
 
+impl Func {
+    /// Move the captures to `out` when this value is the only owner (iterative drop).
+    pub(crate) fn take_owned(&mut self, out: &mut Vec<Value>) {
+        if let Some(obj) = Rc::get_mut(&mut self.0) {
+            out.append(&mut obj.captures);
+        }
+    }
+}
+
+/// Nested captures are dropped from a work list, never by recursion (see `nest`).
+impl Drop for FuncObj {
+    fn drop(&mut self) {
+        if self.captures.iter().any(crate::nest::owns_values) {
+            crate::nest::drop_all(std::mem::take(&mut self.captures));
+        }
+    }
+}
+
 impl PartialEq for Func {
     fn eq(&self, other: &Func) -> bool {
         Rc::ptr_eq(&self.0, &other.0) || (self.0.kind == other.0.kind && seq_eq(&self.0.captures, &other.0.captures))
@@ -199,6 +217,42 @@ impl PartialEq for Range {
 
 // ---------------------------------------------------------------------------------------------
 // sequence helpers (shared by list, tuple, record)
+
+/// One step of `py_eq`: compare `a` and `b` themselves and queue their nested pairs.
+fn eq_step<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a Value)>) -> bool {
+    match (a, b) {
+        (Value::List(x), Value::List(y)) => List::ptr_eq(x, y) || queue_seq(x.as_slice(), y.as_slice(), pending),
+        (Value::Tuple(x), Value::Tuple(y)) => Tuple::ptr_eq(x, y) || queue_seq(x.as_slice(), y.as_slice(), pending),
+        (Value::Record(x), Value::Record(y)) => {
+            Record::ptr_eq(x, y) || (Record::same_type(x, y) && queue_seq(x.values(), y.values(), pending))
+        }
+        (Value::Func(x), Value::Func(y)) => {
+            Rc::ptr_eq(&x.0, &y.0) || (x.kind() == y.kind() && queue_seq(x.captures(), y.captures(), pending))
+        }
+        (Value::Dict(x), Value::Dict(y)) => x.queue_eq(y, pending),
+        (Value::Set(x), Value::Set(y)) => x == y,
+        (Value::List(_) | Value::Tuple(_) | Value::Record(_) | Value::Func(_) | Value::Dict(_) | Value::Set(_), _) => false,
+        _ => a.flat_eq(b),
+    }
+}
+
+/// Same length; flat items equal now, nested ones queued.
+fn queue_seq<'a>(a: &'a [Value], b: &'a [Value], pending: &mut Vec<(&'a Value, &'a Value)>) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mark = pending.len();
+    for (x, y) in a.iter().zip(b) {
+        if crate::nest::owns_values(x) || crate::nest::owns_values(y) {
+            pending.push((x, y));
+        } else if !x.flat_eq(y) {
+            return false;
+        }
+    }
+    // Compare in order: the first nested pair is popped first.
+    pending[mark..].reverse();
+    true
+}
 
 pub(crate) fn seq_eq(a: &[Value], b: &[Value]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.py_eq(y))
@@ -319,18 +373,27 @@ impl Value {
 
     // ---- equality, order, hash ----
 
-    /// `==` (structural, Python rules).
+    /// `==` (structural, Python rules). Nested containers are compared from a work list, so
+    /// values of any depth compare without deep recursion.
     pub fn py_eq(&self, other: &Value) -> bool {
+        let mut pending = Vec::new();
+        if !eq_step(self, other, &mut pending) {
+            return false;
+        }
+        while let Some((a, b)) = pending.pop() {
+            if !eq_step(a, b, &mut pending) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// `==` for values that do not contain other values (containers are compared by `py_eq`).
+    fn flat_eq(&self, other: &Value) -> bool {
         use Value::*;
         match (self, other) {
             (None, None) => true,
             (Str(a), Str(b)) => a == b,
-            (List(a), List(b)) => a == b,
-            (Tuple(a), Tuple(b)) => a == b,
-            (Dict(a), Dict(b)) => a == b,
-            (Set(a), Set(b)) => a == b,
-            (Record(a), Record(b)) => a == b,
-            (Func(a), Func(b)) => a == b,
             (Range(a), Range(b)) => a == b,
             (Tensor(a), Tensor(b)) => a.structural_eq(b),
             _ => match (self.as_num(), other.as_num()) {
@@ -375,6 +438,7 @@ impl Value {
             Value::Record(r) => r.py_hash(),
             Value::Range(r) => Ok(r.py_hash()),
             Value::Func(f) => {
+                let _level = crate::nest::level()?;
                 let k = match f.kind() {
                     FuncKind::User(i) => i as i64,
                     FuncKind::Builtin(i) => -(i as i64) - 2,

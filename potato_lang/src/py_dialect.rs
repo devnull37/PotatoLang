@@ -430,7 +430,13 @@ struct Parser<'a> {
     file: &'a str,
     /// How many `def` bodies enclose the line being parsed.
     def_depth: usize,
+    /// How many indented blocks enclose the line being parsed.
+    block_depth: usize,
 }
+
+/// The deepest block nesting (CPython's tokenizer limit): deeper source is a syntax error, so
+/// the front end, checker and compiler never recurse further.
+const MAX_BLOCK_DEPTH: usize = 100;
 
 /// Index of the first depth-0 `:` that ends a block header (lambda colons skipped).
 fn header_colon(toks: &[Tok]) -> Option<usize> {
@@ -496,6 +502,15 @@ impl<'a> Parser<'a> {
     }
     fn block(&mut self, indent: usize) -> Body {
         let mut body = Body::default();
+        if self.block_depth >= MAX_BLOCK_DEPTH {
+            let t = self.lines[self.pos].toks[0].clone();
+            self.diags.push(syntax(self.file, t.line, t.col, "too many levels of indentation"));
+            while self.lines.get(self.pos).is_some_and(|l| l.indent >= indent) {
+                self.pos += 1;
+            }
+            return body;
+        }
+        self.block_depth += 1;
         while self.pos < self.lines.len() {
             let ind = self.lines[self.pos].indent;
             if ind < indent {
@@ -512,6 +527,7 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             self.statement(line, indent, &mut body);
         }
+        self.block_depth -= 1;
         body
     }
     /// The body of a block header: a one-line suite or the indented lines that follow.
@@ -1395,7 +1411,7 @@ fn mutated_roots(body: &Body, out: &mut HashSet<String>) {
 impl Program {
     fn parse(src: &str, file: &str) -> Result<Program, Vec<Diag>> {
         let (lines, mut diags, next_tok) = tokenize(src, file);
-        let mut p = Parser { lines, pos: 0, next_id: 0, diags: vec![], file, def_depth: 0 };
+        let mut p = Parser { lines, pos: 0, next_id: 0, diags: vec![], file, def_depth: 0, block_depth: 0 };
         let body = if p.lines.is_empty() { Body::default() } else { p.block(p.lines[0].indent) };
         diags.extend(p.diags);
         let mut program = Program {

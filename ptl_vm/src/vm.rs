@@ -446,6 +446,13 @@ impl<'p> Vm<'p> {
         kwargs: &Keywords,
         runtime: &mut dyn BuiltinContext,
     ) -> RtResult<Outcome> {
+        // Callbacks (`sorted(key=f)`, `map`, tools, the JIT) re-enter the VM here, one native
+        // dispatch loop per level: stop with R208 before the native stack runs out, whatever
+        // stack the host gave this thread.
+        if ptl_rt::stack::low(NATIVE_RED_ZONE) {
+            return Err(Fault::new("R208", "maximum call depth exceeded (callbacks nest too deep for the native stack)")
+                .with_hint("reduce recursion through callbacks, or run on a thread with a larger stack"));
+        }
         let depth = self.frames.len();
         self.enter(id, captures, args, kwargs, None)?;
         self.dispatch(runtime, depth)
@@ -1604,6 +1611,10 @@ impl<'p> Vm<'p> {
         Ok(None)
     }
 }
+/// Native stack a VM re-entry keeps free: enough for one more dispatch loop and the builtin
+/// that called it, in debug builds too.
+const NATIVE_RED_ZONE: usize = 256 << 10;
+
 impl Drop for Vm<'_> {
     fn drop(&mut self) {
         // Granted but unused fuel goes back, so receipts count exactly the steps taken.

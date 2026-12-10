@@ -4,6 +4,7 @@
 //! inside a `#[target_feature(enable = "avx2,fma")]` wrapper, so LLVM emits
 //! 8-lane AVX2 code for them. `exp` / `sigmoid` for f32 use hand-written AVX2.
 
+#[cfg(target_arch = "x86_64")]
 use crate::cpu::has_avx2_fma;
 
 #[cfg(target_arch = "x86_64")]

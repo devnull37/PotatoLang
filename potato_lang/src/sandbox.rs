@@ -481,16 +481,16 @@ impl Sandbox {
     /// Check, compile and run `source` to completion. Tool calls without a handler fail with
     /// R222 (use [`Sandbox::start_session`] to answer them asynchronously).
     ///
-    /// The program runs on the calling thread, on a large per-thread sandbox stack (no thread
-    /// is started), where the platform supports it; elsewhere on a worker thread with the same
-    /// stack size. Both give the same receipt.
+    /// The program runs on the calling thread (no thread is started) when it has at least
+    /// [`INLINE_STACK_BYTES`] of stack left; otherwise on a worker thread with an 8 MiB stack.
+    /// Both give the same receipt.
     pub fn eval(&mut self, source: &str) -> ExecutionReceipt {
-        match stack::run(|| match self.compile_parts(source) {
+        if !stack::inline_ok() {
+            return self.eval_on_worker(source);
+        }
+        match self.compile_parts(source) {
             Ok((compiled, local)) => self.run_inline(&compiled, &local),
             Err(r) => r,
-        }) {
-            Some(r) => r,
-            None => self.eval_on_worker(source),
         }
     }
 
@@ -499,8 +499,30 @@ impl Sandbox {
     /// thread: every run gets a fresh VM, heap, host and budget under the running sandbox's
     /// policy. A program that does not compile gives its receipt as `Err`.
     pub fn compile(&self, source: &str) -> Result<CompiledProgram, ExecutionReceipt> {
-        // The parser and checker recurse: give them the sandbox stack too.
-        let (inner, local) = stack::run(|| self.compile_parts(source)).unwrap_or_else(|| self.compile_parts(source))?;
+        if !stack::inline_ok() {
+            // The parser and checker recurse (to a bounded depth): give them a worker's stack.
+            // Bytecode holds `Rc`s and stays on the worker; runs on this thread take the worker
+            // path too.
+            let job = self.job(source);
+            let deterministic = self.policy.deterministic;
+            let input_error = self.input_error.clone();
+            let fail = move |e: SandboxError| ExecutionReceipt::failed(source, deterministic, e);
+            let inner = std::thread::scope(|s| {
+                std::thread::Builder::new()
+                    .name("potato-sandbox".into())
+                    .stack_size(stack::WORKER_BYTES)
+                    .spawn_scoped(s, move || match input_error {
+                        Some(e) => Err(e),
+                        None => compile_job(&job).map(|(inner, _)| inner),
+                    })
+                    .map_err(|e| SandboxError::new("R221", format!("cannot start the sandbox thread: {e}")))?
+                    .join()
+                    .unwrap_or_else(|_| Err(SandboxError::new("I799", "the sandbox compiler stopped without a result")))
+            })
+            .map_err(fail)?;
+            return Ok(CompiledProgram { inner });
+        }
+        let (inner, local) = self.compile_parts(source)?;
         cache::insert(inner.id, Rc::new(local));
         Ok(CompiledProgram { inner })
     }
@@ -514,27 +536,24 @@ impl Sandbox {
         if !self.compatible(inner) {
             return self.eval(&inner.source);
         }
-        let run = stack::run(|| {
-            let local = match cache::get(inner.id) {
-                Some(l) => l,
-                None => match rebuild(inner) {
-                    Ok(l) => {
-                        let l = Rc::new(l);
-                        cache::insert(inner.id, l.clone());
-                        l
-                    }
-                    Err(e) => return ExecutionReceipt::failed(&inner.source, self.policy.deterministic, e),
-                },
-            };
-            self.run_inline(inner, &local)
-        });
-        match run {
-            Some(r) => r,
-            None => self.eval_on_worker(&inner.source),
+        if !stack::inline_ok() {
+            return self.eval_on_worker(&inner.source);
         }
+        let local = match cache::get(inner.id) {
+            Some(l) => l,
+            None => match rebuild(inner) {
+                Ok(l) => {
+                    let l = Rc::new(l);
+                    cache::insert(inner.id, l.clone());
+                    l
+                }
+                Err(e) => return ExecutionReceipt::failed(&inner.source, self.policy.deterministic, e),
+            },
+        };
+        self.run_inline(inner, &local)
     }
 
-    /// The old (and fallback) path: compile and run on a worker thread with a large stack.
+    /// The fallback path for callers with little stack: compile and run on a worker thread.
     fn eval_on_worker(&mut self, source: &str) -> ExecutionReceipt {
         let mut session = match self.start_session(source) {
             Ok(s) => s,
@@ -913,143 +932,30 @@ impl StaticFacts {
     }
 }
 
-/// The stack sandboxed programs run on. Deep recursion (VM re-entry through builtins, JIT
-/// frames, nested data walked by `repr`, `==` or JSON) must never overflow the host's stack, so
-/// every program runs on a 256 MiB stack, as the worker threads always did. On x86-64 Linux
-/// the calling thread switches to its own reserved stack (mapped once per thread, committed
-/// only as it is touched) for the run and back: no thread is started. Elsewhere `run` returns
-/// `None` and the caller uses a worker thread.
+/// Where sandboxed programs run. Nothing a program does recurses without a bound on the native
+/// stack: values drop iteratively, walks over nested values stop at `ptl_rt::nest::MAX_DEPTH`
+/// levels, VM re-entry through callbacks stops with R208 before the stack runs low, and the
+/// parsers stop deep expressions and blocks with E100. So [`Sandbox::eval`] runs on the caller's
+/// own thread whenever it has [`INLINE_STACK_BYTES`] of stack left (a main thread; in release
+/// builds any default Rust thread too); a caller with less gets a worker thread with an 8 MiB
+/// stack, as sessions do. WebAssembly has no threads and cannot tell: it always runs inline.
 mod stack {
-    /// The stack of worker threads and of the per-thread sandbox stack.
-    pub(super) const WORKER_BYTES: usize = 256 << 20;
+    /// The stack of session and fallback worker threads.
+    pub(super) const WORKER_BYTES: usize = 8 << 20;
 
-    /// Run `f` on this thread's sandbox stack (directly when already on it).
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    pub(super) fn run<R>(f: impl FnOnce() -> R) -> Option<R> {
-        use std::cell::{Cell, RefCell};
-        use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-        thread_local! {
-            static STACK: RefCell<Option<Stack>> = const { RefCell::new(None) };
-            static ON_STACK: Cell<bool> = const { Cell::new(false) };
-        }
-        if ON_STACK.with(Cell::get) {
-            return Some(f());
-        }
-        let top = STACK.with(|s| {
-            let mut s = s.borrow_mut();
-            if s.is_none() {
-                *s = Stack::map(WORKER_BYTES);
-            }
-            s.as_ref().map(Stack::top)
-        })?;
-        struct Leave;
-        impl Drop for Leave {
-            fn drop(&mut self) {
-                ON_STACK.with(|c| c.set(false));
-            }
-        }
-        ON_STACK.with(|c| c.set(true));
-        let _leave = Leave;
-        let mut f = Some(f);
-        let mut out = None;
-        // Panics are caught on the sandbox stack and resumed here: nothing unwinds across the
-        // switch.
-        let mut call = || out = Some(catch_unwind(AssertUnwindSafe(|| (f.take().expect("called once"))())));
-        let mut dyn_call: &mut dyn FnMut() = &mut call;
-        // SAFETY: `top` is the 16-byte aligned end of a live mapping owned by this thread (it
-        // outlives the call), and the trampoline never unwinds.
-        unsafe { switch(top, &mut dyn_call) };
-        match out.expect("the sandbox stack ran the closure") {
-            Ok(r) => Some(r),
-            Err(panic) => resume_unwind(panic),
-        }
-    }
-
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-    pub(super) fn run<R>(_: impl FnOnce() -> R) -> Option<R> {
-        None
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    unsafe extern "C" fn trampoline(data: *mut u8) {
-        // SAFETY: `switch` passes a pointer to a live `&mut dyn FnMut()`.
-        let f = unsafe { &mut *(data as *mut &mut dyn FnMut()) };
-        f();
-    }
-
-    /// Call `*f` with the stack pointer at `top`, then return to the current stack.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    unsafe fn switch(top: usize, f: &mut &mut dyn FnMut()) {
-        // SAFETY (caller): `top` is valid, aligned stack memory. The old stack pointer is saved
-        // on the new stack; the call is made with a 16-byte aligned stack (SysV ABI).
-        unsafe {
-            std::arch::asm!(
-                "mov rax, rsp",
-                "mov rsp, rsi",
-                "push rax",
-                "sub rsp, 8",
-                "call {tramp}",
-                "add rsp, 8",
-                "pop rsp",
-                tramp = sym trampoline,
-                in("rdi") f as *mut &mut dyn FnMut() as *mut u8,
-                in("rsi") top,
-                clobber_abi("C"),
-            );
-        }
-    }
-
-    /// A reserved stack with a guard region at its low end.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    struct Stack {
-        base: usize,
-        len: usize,
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    mod sys {
-        use std::ffi::c_void;
-        extern "C" {
-            pub fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut c_void;
-            pub fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
-            pub fn munmap(addr: *mut c_void, len: usize) -> i32;
-        }
-        pub const PROT_NONE: i32 = 0;
-        pub const PROT_READ_WRITE: i32 = 1 | 2;
-        pub const MAP_PRIVATE_ANON_NORESERVE_STACK: i32 = 0x02 | 0x20 | 0x4000 | 0x20000;
-        pub const GUARD: usize = 1 << 20;
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    impl Stack {
-        fn map(len: usize) -> Option<Stack> {
-            use sys::*;
-            // SAFETY: a fresh anonymous mapping; the guard region is inside it.
-            unsafe {
-                let p = mmap(std::ptr::null_mut(), len, PROT_READ_WRITE, MAP_PRIVATE_ANON_NORESERVE_STACK, -1, 0);
-                if p as isize == -1 || p.is_null() {
-                    return None;
-                }
-                if mprotect(p, GUARD, PROT_NONE) != 0 {
-                    munmap(p, len);
-                    return None;
-                }
-                Some(Stack { base: p as usize, len })
-            }
-        }
-        fn top(&self) -> usize {
-            (self.base + self.len) & !15
-        }
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    impl Drop for Stack {
-        fn drop(&mut self) {
-            // SAFETY: the mapping is ours and nothing runs on it (the thread is exiting).
-            unsafe { sys::munmap(self.base as *mut std::ffi::c_void, self.len) };
+    /// Whether this thread has room to run a program inline.
+    pub(super) fn inline_ok() -> bool {
+        match ptl_rt::stack::remaining() {
+            Some(r) => r >= super::INLINE_STACK_BYTES,
+            None => cfg!(target_arch = "wasm32"),
         }
     }
 }
+
+/// The least native stack a caller must have left for [`Sandbox::eval`] to run inline: enough
+/// for the deepest source the parsers accept (100 nested blocks) and the deepest value walk.
+/// Debug builds have frames several times larger.
+pub const INLINE_STACK_BYTES: usize = if cfg!(debug_assertions) { 4 << 20 } else { 1 << 20 };
 
 // ---------------------------------------------------------------------------------------------
 // sessions

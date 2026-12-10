@@ -177,10 +177,9 @@ pub(super) fn returns_chain(f:&Function)->bool {
 }
 
 /// `e` propagates a nonfinite `s` to its result: s appears as an operand of +, -, *, as a division
-/// numerator, or under a negation/absolute value/math function.
-pub(super) fn absorbs(e:&Expr,s:LocalId)->bool {absorbs_via(e,s,&|x|x==s,&|_|None)}
-/// Like `absorbs`, where `same(x)` says local x currently holds the same value as s (a snapshot copy) and
-/// `def(x)` gives the single arithmetic definition of a temporary, whose own operands may carry s.
+/// numerator, or under a negation/absolute value/math function. `same(x)` says local x currently
+/// holds the same value as s (a snapshot copy) and `def(x)` gives the single arithmetic definition
+/// of a temporary, whose own operands may carry s.
 pub(super) fn absorbs_via(e:&Expr,s:LocalId,same:&dyn Fn(LocalId)->bool,def:&dyn Fn(LocalId)->Option<Expr>)->bool {
     use ExprKind::*;
     match &e.kind {

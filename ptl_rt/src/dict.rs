@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use crate::error::{Fault, RtResult};
 use crate::hash::spread;
+use crate::nest::{drop_all, owns_values};
 use crate::value::Value;
 
 const EMPTY: u32 = u32::MAX;
@@ -283,6 +284,50 @@ impl Dict {
             pos += 1;
         }
         None
+    }
+}
+
+impl Dict {
+    /// `==` for `Value::py_eq`: same length and keys now, the value pairs queued.
+    pub(crate) fn queue_eq<'a>(&'a self, other: &'a Dict, pending: &mut Vec<(&'a Value, &'a Value)>) -> bool {
+        if Dict::ptr_eq(self, other) {
+            return true;
+        }
+        if self.len() != other.len() {
+            return false;
+        }
+        for e in self.0.entries.iter().flatten() {
+            match other.0.find(e.hash, &e.key) {
+                Some(ix) => pending.push((&e.value, &other.0.entries[ix].as_ref().unwrap().value)),
+                None => return false,
+            }
+        }
+        true
+    }
+
+    /// Move the keys and values to `out` when this value is the only owner (iterative drop).
+    pub(crate) fn take_owned(&mut self, out: &mut Vec<Value>) {
+        if let Some(inner) = Rc::get_mut(&mut self.0) {
+            for e in inner.entries.drain(..).flatten() {
+                out.push(e.key);
+                out.push(e.value);
+            }
+            inner.indices.clear();
+            inner.len = 0;
+        }
+    }
+}
+
+/// Nested values are dropped from a work list, never by recursion (see `nest`).
+impl Drop for Dict {
+    fn drop(&mut self) {
+        let nested = Rc::get_mut(&mut self.0)
+            .is_some_and(|inner| inner.entries.iter().flatten().any(|e| owns_values(&e.value) || owns_values(&e.key)));
+        if nested {
+            let mut items = Vec::new();
+            self.take_owned(&mut items);
+            drop_all(items);
+        }
     }
 }
 

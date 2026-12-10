@@ -107,6 +107,10 @@ fn cannot_cross(v: &Value) -> Fault {
 
 /// Move a value out of this thread. Uniquely owned lists are taken apart; shared ones are copied.
 pub fn pack(v: Value) -> RtResult<Packet> {
+    let _level = match &v {
+        Value::List(_) | Value::Tuple(_) | Value::Dict(_) | Value::Set(_) | Value::Record(_) | Value::Func(_) => Some(crate::nest::level()?),
+        _ => None,
+    };
     Ok(match v {
         Value::None => Packet::None,
         Value::Int(i) => Packet::Int(i),

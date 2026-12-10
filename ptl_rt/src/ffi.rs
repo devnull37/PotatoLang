@@ -1,7 +1,9 @@
 //! W-FFI: Linux x86-64 SysV calls, explicit byte buffers, and boundary ownership.
 //! No libffi: the assembly shim installs the ABI's integer, SSE and stack arguments.
 use crate::{Fault, RtResult, Value};
-use std::{collections::HashMap, ffi::{c_char, c_int, c_void, CStr, CString}, sync::{Mutex, OnceLock}};
+use std::{collections::HashMap, ffi::{c_char, CStr, CString}, sync::{Mutex, OnceLock}};
+#[cfg(all(target_os="linux",target_arch="x86_64"))]
+use std::ffi::{c_int, c_void};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CType { I64, F64, Bool, I8, I16, I32, U8, U16, U32, U64, Usize, Ptr, Str, Void }

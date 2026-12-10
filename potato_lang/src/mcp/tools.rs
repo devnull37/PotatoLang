@@ -197,9 +197,13 @@ impl Temporary {
     fn source(source: &str) -> Result<Self, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let directory = std::env::temp_dir().join(format!("ptl-mcp-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        { use std::os::unix::fs::DirBuilderExt; builder.mode(0o700); }
+        let builder = {
+            #[cfg_attr(not(unix), allow(unused_mut))]
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            { use std::os::unix::fs::DirBuilderExt; builder.mode(0o700); }
+            builder
+        };
         builder.create(&directory).map_err(|e|e.to_string())?;
         // A hyphen keeps this private entry name outside the import-name grammar.
         let result = Self {path: directory.join("__mcp-code.ptl"), directory};

@@ -521,6 +521,8 @@ impl NativeExecutor for Tiered<'_> {
                 initial_depth: depth.saturating_sub(1) as u32,
                 tier: Some(NonNull::from(&mut *group.state)),
                 fuel: sandboxed.then_some(fuel_refill as ptl_jit::runtime::FuelRefill),
+                // Native frames stop (R208) before the thread's real stack ends.
+                stack_budget: ptl_rt::stack::remaining().map(|r| r.saturating_sub(256 << 10).min(1 << 20)),
                 ..Default::default()
             };
         self.stats.borrow_mut().native_calls += 1;

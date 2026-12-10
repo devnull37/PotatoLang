@@ -15,6 +15,10 @@ pub mod set;
 pub mod record;
 pub mod value;
 
+/// Bounded walks over nested values (iterative drop, depth limit) and the native stack left.
+pub mod nest;
+pub mod stack;
+
 pub use dict::Dict;
 pub use error::{Fault, RtResult};
 pub use list::{List, Tuple};

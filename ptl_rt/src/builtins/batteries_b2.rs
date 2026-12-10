@@ -27,8 +27,11 @@ pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResu
         "hashlib.sha1" => Value::str(&hex(&sha1(arg_text(a, 0, "string")?.as_bytes()))),
         "hashlib.sha256" => Value::str(&hex(&sha256(arg_text(a, 0, "string")?.as_bytes()))),
         "hashlib.sha512" => Value::str(&hex(&sha512(arg_text(a, 0, "string")?.as_bytes()))),
-        "base64.b64encode" => Value::str(&encode64(arg_text(a, 0, "string")?.as_bytes(), false)),
-        "base64.urlsafe_b64encode" => Value::str(&encode64(arg_text(a, 0, "string")?.as_bytes(), true)),
+        "base64.b64encode" | "base64.urlsafe_b64encode" => {
+            let bytes = arg_text(a, 0, "string")?.as_bytes();
+            crate::sandbox::reserve(bytes.len().div_ceil(3).saturating_mul(4))?;
+            Value::str(&encode64(bytes, name == "base64.urlsafe_b64encode"))
+        }
         "base64.b64decode" => Value::str(&decode64(arg_text(a, 0, "string")?, false)?),
         "base64.urlsafe_b64decode" => Value::str(&decode64(arg_text(a, 0, "string")?, true)?),
         "uuid.uuid4" => Value::str(&uuid4(rt)?),
@@ -175,6 +178,7 @@ fn decode64(s: &str, urlsafe: bool) -> RtResult<String> {
     if (pad == 1 && rem != 3) || (pad == 2 && rem != 2) {
         return Err(bad("invalid base64 padding"));
     }
+    crate::sandbox::reserve(core.len() * 3 / 4)?;
     let mut output = Vec::with_capacity(core.len() * 3 / 4);
     let (mut accumulator, mut bits) = (0u32, 0u32);
     for &b in core {

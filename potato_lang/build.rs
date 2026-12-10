@@ -82,18 +82,18 @@ fn registries() {
 
     // Resolver registry (src/yukon/resolver.rs): functions sorted by name (last duplicate wins),
     // methods grouped by name in file order.
-    struct Row { name: String, receiver: String, purity: String, form: String, keywords: Vec<String>, tensor: bool }
+    struct Row { name: String, receiver: String, purity: String, keywords: Vec<String>, tensor: bool }
     let mut funcs: Vec<Row> = Vec::new();
     let mut methods: Vec<(String, Vec<Row>)> = Vec::new();
     for block in &blocks {
-        let mut b = Row { name: String::new(), receiver: String::new(), purity: String::new(), form: String::new(), keywords: Vec::new(), tensor: false };
+        let mut b = Row { name: String::new(), receiver: String::new(), purity: String::new(), keywords: Vec::new(), tensor: false };
         for line in block.lines() {
             let Some((key, value)) = line.split_once('=') else { continue; };
             let value = value.trim();
             let string = || value.trim_matches('"').to_string();
             match key.trim() {
                 "name" => b.name = string(), "receiver" => b.receiver = string(),
-                "purity" => b.purity = string(), "form" => b.form = string(),
+                "purity" => b.purity = string(),
                 "signature" => b.tensor |= value.contains("tensor"),
                 "keywords" => b.keywords = value.trim_matches(['[', ']']).split(',').map(|v| v.trim().trim_matches('"').to_string()).filter(|v| !v.is_empty()).collect(),
                 "overloads" if value.contains("tensor") => {
@@ -118,8 +118,8 @@ fn registries() {
     funcs.sort_by(|a, b| a.name.cmp(&b.name));
     methods.sort_by(|a, b| a.0.cmp(&b.0));
     let row = |b: &Row| format!(
-        "Builtin {{ name: {:?}, receiver: {:?}, purity: {:?}, form: {:?}, keywords: Cow::Borrowed(&{:?}), tensor: {} }}",
-        b.name, b.receiver, b.purity, b.form, b.keywords, b.tensor
+        "Builtin {{ name: {:?}, receiver: {:?}, purity: {:?}, keywords: Cow::Borrowed(&{:?}), tensor: {} }}",
+        b.name, b.receiver, b.purity, b.keywords, b.tensor
     );
     let mut res = String::from("static FUNCTIONS: &[Builtin] = &[\n");
     for f in &funcs { res.push_str(&format!("    {},\n", row(f))); }

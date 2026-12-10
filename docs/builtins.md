@@ -55,9 +55,9 @@
 - `sigmoid(x: tensor) -> tensor` — Yukon tensor operation; shape rule: Preserve (pure).
 - `relu(x: tensor) -> tensor` — Yukon tensor operation; shape rule: Preserve (pure).
 - `gelu(x: tensor) -> tensor` — Yukon tensor operation; shape rule: Preserve (pure).
-- `maximum(x: tensor, y: tensor) -> tensor` — Yukon tensor operation; shape rule: Broadcast (pure).
-- `minimum(x: tensor, y: tensor) -> tensor` — Yukon tensor operation; shape rule: Broadcast (pure).
-- `where(condition: tensor[bool], x: tensor, y: tensor) -> tensor` — Yukon tensor operation; shape rule: Broadcast (pure).
+- `maximum(x: tensor, y: tensor) -> tensor` · `maximum(x: tensor, y: Number) -> tensor` · `maximum(x: Number, y: tensor) -> tensor` — Yukon tensor operation; shape rule: Broadcast (pure).
+- `minimum(x: tensor, y: tensor) -> tensor` · `minimum(x: tensor, y: Number) -> tensor` · `minimum(x: Number, y: tensor) -> tensor` — Yukon tensor operation; shape rule: Broadcast (pure).
+- `where(condition: tensor[bool] | bool, x: tensor | Number, y: tensor | Number) -> tensor` — Yukon tensor operation; shape rule: Broadcast (pure).
 - `clip(x: tensor, lo: Number, hi: Number) -> tensor` — Yukon tensor operation; shape rule: Preserve (pure).
 - `mean(x: tensor, axis: int | str=None, keepdims: bool=False) -> Any` — Yukon tensor operation; shape rule: Reduce (pure).
 - `argmax(x: tensor, axis: int | str=None, keepdims: bool=False) -> Any` — Yukon tensor operation; shape rule: Reduce (pure).
@@ -197,6 +197,12 @@
 - `str.ljust(width: int, fillchar: str=" ") -> str` — Python str.ljust semantics (pure).
 - `str.rjust(width: int, fillchar: str=" ") -> str` — Python str.rjust semantics (pure).
 - `str.partition(sep: str) -> tuple[str, str, str]` — Python str.partition semantics (pure).
+- `str.rsplit(sep: str | None=None, maxsplit: int=-1) -> list[str]` — Python str.rsplit semantics (pure).
+- `str.isnumeric() -> bool` — Python str.isnumeric semantics (pure).
+- `str.isdecimal() -> bool` — Python str.isdecimal semantics (pure).
+- `str.removeprefix(prefix: str) -> str` — Python str.removeprefix semantics (pure).
+- `str.removesuffix(suffix: str) -> str` — Python str.removesuffix semantics (pure).
+- `str.format(*args: Any, **kwargs: Any) -> str` — Python str.format: {}, {0}, {name}, !r/!s and format specs (pure).
 
 ## list
 
@@ -228,6 +234,7 @@
 - `dict.pop(key: K, default: V=None) -> V` — Python dict.pop semantics (mutates).
 - `dict.setdefault(key: K, default: V=None) -> V` — Python dict.setdefault semantics (mutates).
 - `dict.update(other: MappingOrPairs[K, V]) -> None` — Python dict.update semantics (mutates).
+- `dict.most_common(n: int | None=None) -> list[tuple[K, V]]` — collections.Counter.most_common: (key, count) pairs, largest first (pure).
 
 ## set
 
@@ -288,6 +295,7 @@
 - `csv.read_dicts(path: str, delimiter: str=",") -> list[dict[str, Any]]` — Read a CSV file with a header row into dicts of str (csv.DictReader) (effect).
 - `csv.write(path: str, rows: Any, delimiter: str=",") -> None` — Write rows (lists of values) to a CSV file (csv.writer) (effect).
 - `csv.write_dicts(path: str, rows: Any, fieldnames: Any=None, delimiter: str=",") -> None` — Write dicts to a CSV file with a header row (csv.DictWriter); fieldnames default to the keys in order (effect).
+- `csv.loads_dicts(s: str, delimiter: str=",") -> list[dict[str, Any]]` — Parse CSV text with a header row into dicts of str (csv.DictReader over text) (pure).
 
 ## os
 
@@ -410,12 +418,51 @@
 
 ## FFI
 
-- `__ffi_call(signature: str, *args: Any) -> Any` — Private implementation of extern declarations; write extern instead. (effect).
+- `__ffi$call(signature: str, *args: Any) -> Any` — Private implementation of extern declarations; write extern instead. (effect).
 - `ffi_buffer(size: int) -> int` — Allocate a zeroed C byte buffer; release with ffi_free. (effect).
 - `ffi_read(ptr: int, size: int) -> list[int]` — Copy bytes from a live ptl-owned C buffer. (effect).
 - `ffi_write(ptr: int, offset: int, data: list[int]) -> None` — Write bytes 0..255 into a live ptl-owned C buffer. (effect).
 - `ffi_free(ptr: int) -> None` — Free a live ptl-owned C buffer; never free library-owned memory. (effect).
 - `ffi_string(ptr: int) -> str | None` — Copy a borrowed NUL-terminated UTF-8 C string; NULL becomes None. (effect).
+
+## Sandbox
+
+- `tool_call(name: str, *args: Any) -> Any` — Sandbox: call the embedder's host tool `name` with the arguments and return its result (R222 outside a sandbox or for an unknown tool). A session may suspend here until the host resumes it. (effect).
+
+## collections
+
+- `collections.Counter(xs: Iterable[T]=None) -> dict[T, int]` — Count items: a dict of item -> count (dict.most_common sorts it) (pure).
+
+## itertools
+
+- `itertools.chain(*xs: Iterable[T]) -> list[T]` — The items of each iterable in turn (a list) (pure).
+- `itertools.islice(xs: Iterable[T], start: int | None=None, stop: int | None=None, step: int | None=None) -> list[T]` — islice(xs, stop) or islice(xs, start, stop[, step]) (a list) (pure).
+- `itertools.product(*xs: Iterable[Any], repeat: int=1) -> list[tuple]` — Cartesian product as a list of tuples (pure).
+- `itertools.combinations(xs: Iterable[T], r: int) -> list[tuple[T, ...]]` — r-length combinations as a list of tuples (pure).
+- `itertools.permutations(xs: Iterable[T], r: int | None=None) -> list[tuple[T, ...]]` — r-length permutations as a list of tuples (pure).
+- `itertools.accumulate(xs: Iterable[T], func: fn(Any, Any) -> Any=None, initial: Any=None) -> list[Any]` — Running totals (or running func results) as a list (pure).
+- `itertools.groupby(xs: Iterable[T], key: fn(T) -> Any=None) -> list[tuple[Any, list[T]]]` — Consecutive groups as (key, list of items) pairs (pure).
+- `itertools.zip_longest(*xs: Iterable[Any], fillvalue: Any=None) -> list[tuple]` — zip that pads shorter iterables with fillvalue (pure).
+- `itertools.pairwise(xs: Iterable[T]) -> list[tuple[T, T]]` — Overlapping pairs (a, b), (b, c), ... (pure).
+- `itertools.repeat(x: T, times: int) -> list[T]` — x repeated times times (a list) (pure).
+
+## statistics
+
+- `statistics.mean(xs: Iterable[Number]) -> Any` — Arithmetic mean (an int when the mean of ints is exact) (pure).
+- `statistics.fmean(xs: Iterable[Number]) -> float` — Arithmetic mean as a float (pure).
+- `statistics.median(xs: Iterable[Number]) -> Any` — Median (the mean of the middle two for even lengths) (pure).
+- `statistics.median_low(xs: Iterable[Number]) -> Any` — Low median (pure).
+- `statistics.median_high(xs: Iterable[Number]) -> Any` — High median (pure).
+- `statistics.variance(xs: Iterable[Number]) -> Any` — Sample variance (pure).
+- `statistics.pvariance(xs: Iterable[Number]) -> Any` — Population variance (pure).
+- `statistics.stdev(xs: Iterable[Number]) -> float` — Sample standard deviation (pure).
+- `statistics.pstdev(xs: Iterable[Number]) -> float` — Population standard deviation (pure).
+- `statistics.mode(xs: Iterable[T]) -> T` — Most common value (first seen wins a tie) (pure).
+- `statistics.multimode(xs: Iterable[T]) -> list[T]` — Every most common value, in first-seen order (pure).
+
+## functools
+
+- `functools.reduce(f: fn(Any, Any) -> Any, xs: Iterable[Any], initial: Any=None) -> Any` — Fold xs with f from the left (optional initial value) (pure).
 
 `Number` denotes the int/float overload family; `Iterable`, `Sequence`, `Sized`, and `MappingOrPairs` describe accepted input categories. `Any` is checked dynamically.
 

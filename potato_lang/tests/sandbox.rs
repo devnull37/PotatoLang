@@ -107,6 +107,31 @@ fn network_allow_list_matches_hosts() {
     let r = sb.eval("print(requests.get(\"https://example.com/\"))\n");
     assert_fault(&r, "R222");
     assert_eq!(r.capabilities_denied, vec!["network:requests.get https://example.com/".to_string()]);
+    // URLs that HTTP clients could read as another host are denied before any request.
+    for url in [
+        "http://evil.com\\@api.example.com/",
+        "http://api.example.com\\@evil.com/",
+        "http://evil.com\\.potato.dev/",
+        "http://api.example.com\r\n.evil.com/",
+        "http://evil.com\t.potato.dev/",
+        "http://api.example.com:80@evil.com/",
+        "http://a@b@api.example.com/",
+        "http://api.example.com:x/",
+        "http://evil.com%2f.potato.dev/",
+        "http://docs.potato.dev./",
+        " http://api.example.com/",
+    ] {
+        assert!(!p_allows(url), "{url:?}");
+        // `{:?}` writes `\\`, `\r` and `\t` as escapes the language reads back.
+        let r = sb.eval(&format!("print(requests.get({url:?}))\n"));
+        assert_fault(&r, "R222");
+    }
+}
+
+fn p_allows(url: &str) -> bool {
+    let mut p = CapabilityPolicy::deny_all();
+    p.allowed_http_hosts = vec!["api.example.com".into(), "*.potato.dev".into()];
+    p.allows_url(url)
 }
 
 #[test]
@@ -188,6 +213,28 @@ fn memory_bombs_stop_cleanly() {
     assert_fault(&r, "R224");
     let r = strict("print(len(\"x\".ljust(10000000000)))\n");
     assert_fault(&r, "R224");
+    // One builtin call must not allocate or loop past the budgets on its own.
+    let py = |src: &str| Sandbox::strict_python().eval(src);
+    let r = strict("plot.line([1.0, 2.0], \"x.png\", width=4000, height=4000)\n");
+    assert_fault(&r, "R224");
+    assert!(r.files.get("x.png").is_none());
+    let r = py("import itertools\nprint(len(itertools.permutations(list(range(15)))))\n");
+    assert!(code(&r) == "R224" || code(&r) == "R223", "{}", r.to_json());
+    let r = Sandbox::new(SandboxPolicy::strict_python().with_memory(None)).eval("import itertools\nprint(len(itertools.permutations(list(range(15)))))\n");
+    assert_fault(&r, "R223");
+    let r = py("big = \"x\" * 1000000\nprint(len(\"\".join([big] * 1000)))\n");
+    assert_fault(&r, "R224");
+    let r = py("big = \"x\" * 10000\nprint(len(big.replace(\"x\", big)))\n");
+    assert_fault(&r, "R224");
+    let r = py("import json\nprint(len(json.dumps([[[[1]]]] * 1000, indent=1000000)))\n");
+    assert_fault(&r, "R224");
+    // A long point list costs fuel by the pixels it draws.
+    let r = strict("plot.line([0.0, 1000.0] * 2000, \"x.png\", width=1000, height=1000)\n");
+    assert!(code(&r) == "R223" || code(&r) == "R225", "{}", r.to_json());
+    // Small plots still work.
+    let r = strict("plot.line([1.0, 3.0, 2.0], \"x.png\")\nplot.line([1.0, 3.0, 2.0], \"x.svg\")\n");
+    assert!(r.ok, "{}", r.to_json());
+    assert!(r.files.get("x.png").is_some_and(|b| b.starts_with(b"\x89PNG")));
     // The sandbox thread is gone and the process is fine.
     let r = strict("print(\"still here\")\n");
     assert_eq!(r.stdout, "still here\n");
@@ -648,9 +695,9 @@ fn tools_registered_on_the_running_sandbox_answer_compiled_programs() {
 }
 
 #[test]
-fn deep_recursion_stays_on_the_sandbox_stack() {
-    // Test threads have a small stack; programs (and their re-entry into the VM through
-    // builtins, up to the depth limit) run on the sandbox's own large stack.
+fn deep_recursion_stops_cleanly_on_a_tiny_caller_stack() {
+    // Re-entry into the VM through builtins stops with R208, on the test thread and on a
+    // 256 KiB caller (which runs the program on the fallback worker thread).
     let src = "def f(n):\n    return sorted([1, 2], key=lambda x: f(n + 1))\n\nprint(f(0))\n";
     let mut sb = Sandbox::strict_python();
     assert_fault(&sb.eval(src), "R208");
@@ -666,4 +713,111 @@ fn deep_recursion_stays_on_the_sandbox_stack() {
         .join()
         .unwrap();
     assert_eq!((code.as_deref(), exit), (Some("R208"), 1));
+}
+
+/// The parts of a receipt that can leave the thread that ran it.
+struct Outcome {
+    ok: bool,
+    exit_code: i32,
+    code: String,
+    stdout: String,
+    json: String,
+}
+
+/// Run a sandbox on a thread with `bytes` of stack.
+fn on_stack(bytes: usize, f: impl FnOnce() -> ExecutionReceipt + Send + 'static) -> Outcome {
+    std::thread::Builder::new()
+        .stack_size(bytes)
+        .spawn(move || {
+            let r = f();
+            Outcome { ok: r.ok, exit_code: r.exit_code, code: code(&r).to_string(), stdout: r.stdout.clone(), json: r.to_json() }
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[track_caller]
+fn assert_outcome_fault(r: &Outcome, expected: &str) {
+    assert!(!r.ok && r.code == expected && r.exit_code == 1, "expected {expected}: {}", r.json);
+}
+
+/// Thread stacks that run programs inline and on the fallback worker (256 KiB).
+const STACKS: [usize; 2] = [potatolang::sandbox::INLINE_STACK_BYTES + (512 << 10), 256 << 10];
+
+#[test]
+fn deep_recursion_through_callbacks_stops_cleanly_inline() {
+    // A default-sized thread runs the program inline: the VM stops re-entry through callbacks
+    // with R208 before the native stack runs low, in debug builds too.
+    let src = "def f(n):\n    return sorted([1, 2], key=lambda x: f(n + 1))\n\nprint(f(0))\n";
+    for bytes in STACKS {
+        let r = on_stack(bytes, move || Sandbox::strict_python().eval(src));
+        assert_outcome_fault(&r, "R208");
+    }
+    let typed = "fn down(n: int) -> int\n    if n == 0\n        return 0\n    end\n    return 1 + down(n - 1)\nend\nprint(down(100000))\n";
+    for bytes in STACKS {
+        let r = on_stack(bytes, move || Sandbox::new(SandboxPolicy::strict().with_fuel(Some(10_000_000))).eval(typed));
+        assert_outcome_fault(&r, "R208");
+    }
+}
+
+#[test]
+fn deeply_nested_values_print_compare_dump_and_drop_on_small_stacks() {
+    let deep = |n: usize, name: &str| format!("{name} = []\nfor i in range({n}):\n    {name} = [{name}]\n");
+    let policy = || SandboxPolicy::strict_python().with_fuel(Some(10_000_000)).with_memory(Some(256 << 20)).with_timeout(Some(Duration::from_secs(60)));
+    let cases: Vec<(String, Option<&str>, &str)> = vec![
+        // Dropping a 50,000-deep list (at reassignment and at exit) never recurses.
+        (deep(50_000, "x") + "x = []\n" + &deep(50_000, "x") + "print(len(x))\n", None, "1\n"),
+        // `==` walks any depth; `str`/`print` elide past 256 levels.
+        (deep(10_000, "x") + &deep(10_000, "y") + "print(x == y, x != [y])\ns = str(x)\nprint(s[:4], '...' in s, len(s) < 2000)\n", None, "True True\n[[[[ True True\n"),
+        (deep(10_000, "x") + "print(x)\n", None, ""),
+        // JSON stops with a clean fault.
+        (deep(10_000, "x") + "import json\nprint(json.dumps(x))\n", Some("R219"), ""),
+        (deep(10_000, "x") + "print(x < [x])\n", Some("R208"), ""),
+        // A deep value handed to a host tool is refused, not walked.
+        (deep(10_000, "x") + "tool_call(\"echo\", x)\n", Some("R221"), ""),
+    ];
+    for bytes in STACKS {
+        for (src, fault, stdout) in cases.clone() {
+            let r = on_stack(bytes, move || {
+                Sandbox::new(policy()).with_tool("echo", |a, _| Ok(a.first().cloned().unwrap_or(Value::None))).eval(&src)
+            });
+            match fault {
+                Some(f) => assert_outcome_fault(&r, f),
+                None => {
+                    assert!(r.ok, "{bytes}: {}", r.json);
+                    if !stdout.is_empty() {
+                        assert_eq!(r.stdout, stdout, "{bytes}");
+                    } else {
+                        assert!(r.stdout.starts_with("[[[[") && r.stdout.contains("..."), "{bytes}: {}", &r.stdout[..40]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn deeply_nested_source_compiles_or_fails_cleanly_inline() {
+    let parens = |n: usize| format!("print({}1{})\n", "(".repeat(n), ")".repeat(n));
+    let lists = |n: usize| format!("x = {}1{}\nprint(len(x))\n", "[".repeat(n), "]".repeat(n));
+    let blocks = |n: usize| {
+        let mut s = String::new();
+        for i in 0..n {
+            s += &format!("{}if True:\n", "    ".repeat(i));
+        }
+        s + &format!("{}print(1)\n", "    ".repeat(n))
+    };
+    let cases = [(parens(40), true), (parens(5000), false), (lists(40), true), (lists(5000), false), (blocks(99), true), (blocks(400), false)];
+    for bytes in STACKS {
+        for (src, ok) in cases.clone() {
+            let r = on_stack(bytes, move || Sandbox::strict_python().eval(&src));
+            if ok {
+                assert!(r.ok, "{bytes}: {}", r.json);
+            } else {
+                // Too deep for the parser: a clean compile error, never a crash.
+                assert!(!r.ok && r.exit_code == 1, "{bytes}: {}", r.json);
+            }
+        }
+    }
 }
