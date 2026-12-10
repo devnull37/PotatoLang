@@ -20,6 +20,7 @@
 pub mod abi;
 pub mod error;
 pub mod ir;
+pub mod divmagic;
 mod jit;
 mod range;
 pub mod cache;

@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 static ALLOC: ptl_rt::sandbox::TrackingAllocator = ptl_rt::sandbox::TrackingAllocator;
 
 const LATENCY_RUNS: usize = 500;
+/// Sub-microsecond paths are timed in batches (a clock read per run would be a large share).
+const BATCHES: usize = 50;
+const BATCH: usize = 1000;
 const LATENCY_WARMUP: usize = 20;
 const WORKLOAD_RUNS: usize = 7;
 const CONCURRENT_SCRIPTS: usize = 100;
@@ -100,8 +103,33 @@ fn latency() -> String {
         cus.push(t.elapsed().as_secs_f64() * 1e6);
         assert!(r.ok && r.result_json == "7", "{}", r.to_json());
     }
+    // Mean per run over batches of BATCH runs: eval_compiled, and a reusable runner's full
+    // receipt (run) and value-only (run_value) paths.
+    let mut runner = sb.runner();
+    assert_eq!(runner.run(&program).result_json, "7");
+    assert!(matches!(runner.run_value(&program), Ok(ptl_rt::Value::Int(7))));
+    let batches = |f: &mut dyn FnMut()| -> Vec<f64> {
+        (0..BATCHES)
+            .map(|_| {
+                let t = Instant::now();
+                for _ in 0..BATCH {
+                    f();
+                }
+                t.elapsed().as_secs_f64() * 1e6 / BATCH as f64
+            })
+            .collect()
+    };
+    let compiled_batch = batches(&mut || {
+        std::hint::black_box(sb.eval_compiled(&program));
+    });
+    let run_batch = batches(&mut || {
+        std::hint::black_box(runner.run(&program));
+    });
+    let value_batch = batches(&mut || {
+        let _ = std::hint::black_box(runner.run_value(&program));
+    });
     format!(
-        "{{\"source\":\"1 + 2 * 3\",\"runs\":{},\"warmup\":{},\"median_us\":{:.1},\"p90_us\":{:.1},\"min_us\":{:.1},\"compiled_median_us\":{:.2},\"compiled_p90_us\":{:.2},\"compiled_min_us\":{:.2}}}",
+        "{{\"source\":\"1 + 2 * 3\",\"runs\":{},\"warmup\":{},\"median_us\":{:.1},\"p90_us\":{:.1},\"min_us\":{:.1},\"compiled_median_us\":{:.2},\"compiled_p90_us\":{:.2},\"compiled_min_us\":{:.2},\"batches\":{},\"batch\":{},\"compiled_batch_median_us\":{:.3},\"runner_run_batch_median_us\":{:.3},\"runner_value_batch_median_us\":{:.3}}}",
         LATENCY_RUNS,
         LATENCY_WARMUP,
         median(&us),
@@ -109,7 +137,12 @@ fn latency() -> String {
         us.iter().cloned().fold(f64::INFINITY, f64::min),
         median(&cus),
         percentile(&cus, 0.9),
-        cus.iter().cloned().fold(f64::INFINITY, f64::min)
+        cus.iter().cloned().fold(f64::INFINITY, f64::min),
+        BATCHES,
+        BATCH,
+        median(&compiled_batch),
+        median(&run_batch),
+        median(&value_batch)
     )
 }
 

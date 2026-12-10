@@ -8,6 +8,7 @@
 //! `check_program` combines parsing, resolution and compiler verification of published fixes.
 use super::ast::*;
 use super::parse_program;
+use crate::fmt::foreign::parse_program_unverified;
 use crate::error::diag::{sort_diags, App, Diag, Fix, Span};
 use crate::error::suggest;
 use std::collections::{HashMap, HashSet};
@@ -98,7 +99,18 @@ pub fn check_program(source: &str, file: &str) -> CheckedProgram {
 /// Check an in-memory project. The loader receives sibling `.ptl` paths; callers can provide an
 /// editor overlay instead of disk. Imports are cached per check; cycles are E130, never recursion.
 pub fn check_with_loader(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>) -> CheckedProgram {
-    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new() };
+    check_with_loader_impl(source, file, loader, true)
+}
+
+/// [`check_with_loader`] with every pass but fix verification: the same program, resolution
+/// and diagnostics (warnings included), with fixes left unchecked. For front ends that drop
+/// the fixes (the Python dialect's repair rounds).
+pub fn check_with_loader_unverified(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>) -> CheckedProgram {
+    check_with_loader_impl(source, file, loader, false)
+}
+
+fn check_with_loader_impl(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>, verified: bool) -> CheckedProgram {
+    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: !verified };
     let mut checked = ctx.check(source, file);
     // M5 owns this additive diagnostic pass; inference remains in F8.
     let ml = super::ml::warnings(&checked.program, &checked.resolution, source, file);
@@ -108,6 +120,9 @@ pub fn check_with_loader(source: &str, file: &str, loader: &mut dyn FnMut(&Path)
     let tests = crate::testing::warnings::warnings(&checked.program, &checked.resolution, source, file);
     checked.resolution.diags.extend(tests.clone());
     checked.diags.extend(tests);
+    if !verified {
+        return checked;
+    }
     verify(&mut checked.diags, source, file, &mut ctx);
     // Semantic diagnostics carry the same verified fixes as the aggregate diagnostics.
     for d in &mut checked.resolution.diags {
@@ -122,7 +137,7 @@ pub fn check_with_loader(source: &str, file: &str, loader: &mut dyn FnMut(&Path)
 /// errors (the sandbox): no fix verification (it checks the program again per fix) and no
 /// warning-only passes.
 pub fn check_with_loader_fast(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>) -> CheckedProgram {
-    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new() };
+    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: true };
     ctx.check(source, file)
 }
 
@@ -130,7 +145,7 @@ pub fn check_with_loader_fast(source: &str, file: &str, loader: &mut dyn FnMut(&
 /// `check_program` to publish fixes (it verifies them against both stages).
 pub fn resolve_program(program: &Program, source: &str, file: &str) -> Resolution {
     let mut loader = |path: &Path| std::fs::read_to_string(path).map_err(|e| e.to_string());
-    let mut ctx = Project { loader: &mut loader, active: HashSet::new(), cache: HashMap::new() };
+    let mut ctx = Project { loader: &mut loader, active: HashSet::new(), cache: HashMap::new(), fast: false };
     ctx.active.insert(PathBuf::from(file));
     let mut result = Resolver::new(source, file, &mut ctx).run(program);
     verify(&mut result.diags, source, file, &mut ctx);
@@ -141,10 +156,12 @@ struct Project<'a> {
     loader: &'a mut dyn FnMut(&Path) -> Result<String, String>,
     active: HashSet<PathBuf>,
     cache: HashMap<PathBuf, Result<Module, String>>,
+    /// Parse without fix verification (callers that drop fixes, and fix verification itself).
+    fast: bool,
 }
 impl Project<'_> {
     fn check(&mut self, source: &str, file: &str) -> CheckedProgram {
-        let (program, mut diags) = parse_program(source, file);
+        let (program, mut diags) = if self.fast { parse_program_unverified(source, file) } else { parse_program(source, file) };
         let path = PathBuf::from(file);
         let inserted = self.active.insert(path.clone());
         let resolution = Resolver::new(source, file, self).run(&program);
@@ -172,7 +189,13 @@ impl Project<'_> {
 }
 
 fn verify(diags: &mut [Diag], source: &str, file: &str, ctx: &mut Project<'_>) {
+    if diags.iter().all(|d| d.fixes.is_empty()) {
+        return;
+    }
     let baseline: HashMap<String, usize> = counts(diags);
+    // Re-checks read only codes and counts: they skip verifying their own fixes.
+    let was_fast = std::mem::replace(&mut ctx.fast, true);
+    let original_errors = parse_program_unverified(source, file).1.iter().filter(|d| d.is_error()).count();
     for diag in diags {
         let own = baseline.get(&diag.code).copied().unwrap_or(0);
         diag.fixes.retain(|fix| {
@@ -181,14 +204,14 @@ fn verify(diags: &mut [Diag], source: &str, file: &str, ctx: &mut Project<'_>) {
             let Ok(fixed) = fix.apply(file, source) else { return false; };
             let after = ctx.check(&fixed, file);
             // Every fix must parse, even if other independent syntax problems exist.
-            let (_, parser_diags) = parse_program(&fixed, file);
-            let (_, original_parser) = parse_program(source, file);
-            if parser_diags.iter().filter(|d| d.is_error()).count() > original_parser.iter().filter(|d| d.is_error()).count() { return false; }
+            let (_, parser_diags) = parse_program_unverified(&fixed, file);
+            if parser_diags.iter().filter(|d| d.is_error()).count() > original_errors { return false; }
             if fix.app == App::Maybe { return true; }
             after.diags.iter().filter(|d| d.code == diag.code).count() < own
                 && after.diags.iter().filter(|d| d.is_error()).all(|d| after.diags.iter().filter(|v| v.code == d.code).count() <= baseline.get(&d.code).copied().unwrap_or(0))
         });
     }
+    ctx.fast = was_fast;
 }
 fn counts(diags: &[Diag]) -> HashMap<String, usize> {
     let mut counts = HashMap::new();

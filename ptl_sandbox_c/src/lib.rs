@@ -13,14 +13,14 @@
 //! No Rust panic crosses the boundary: each entry point catches unwinds and turns them into an
 //! error receipt (code `I799`).
 
-use potatolang::sandbox::{value_json, CompiledProgram, Dialect, ExecutionReceipt, Sandbox, SandboxError};
+use potatolang::sandbox::{value_json, CompiledProgram, Dialect, ExecutionReceipt, Sandbox, SandboxError, SandboxRunner};
 use potatolang::sandbox_cli::PolicyArgs;
 use ptl_rt::builtins::json::loads;
 use ptl_rt::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Live heap metering for every program this library runs (memory budgets, R224).
@@ -36,6 +36,23 @@ const MAX_MB: u64 = 1 << 20;
 pub struct PtlCompiledProgram {
     program: CompiledProgram,
     sha256: CString,
+}
+
+/// An opaque reusable runner (`PtlRunner*` in C): a policy, files, inputs and tools parsed
+/// once, plus the sandbox state, host and VM storage that every run resets in place.
+pub struct PtlRunner {
+    /// Set while a call runs: a second, concurrent (or re-entrant) call is refused instead of
+    /// racing, so `inner` has one user at a time.
+    busy: AtomicBool,
+    inner: std::cell::UnsafeCell<RunnerInner>,
+}
+
+struct RunnerInner {
+    request: Request,
+    runner: SandboxRunner,
+    dialect: Dialect,
+    cb: PtlToolCallback,
+    user_data: *mut c_void,
 }
 
 /// `reply(reply_ctx, json_or_message, is_error)`: the one way a host tool answers.
@@ -504,6 +521,191 @@ pub unsafe extern "C" fn ptl_sandbox_eval_compiled_with_tools_json(
 ) -> *mut c_char {
     let text = unsafe { arg(request_json) };
     guarded(|| eval_compiled_request(prog, text, cb, user_data))
+}
+
+// ---------------------------------------------------------------------------------------------
+// runners
+
+fn runner_new(request_json: Option<String>, cb: PtlToolCallback, user_data: *mut c_void, err_json_out: *mut *mut c_char) -> *mut PtlRunner {
+    let set_err = |e: SandboxError| {
+        if !err_json_out.is_null() {
+            // SAFETY: the caller passes NULL or a writable `char**`.
+            unsafe { *err_json_out = out(receipt_json(&refused("", e))) };
+        }
+    };
+    let req = match parse_request(request_json.as_deref().unwrap_or("{}")) {
+        Ok(r) => r,
+        Err(e) => {
+            set_err(e);
+            return std::ptr::null_mut();
+        }
+    };
+    if req.code.is_some() {
+        set_err(bad("a runner takes no `code` (compile programs with ptl_sandbox_compile)"));
+        return std::ptr::null_mut();
+    }
+    if cb.is_none() && !req.tools.is_empty() {
+        set_err(bad("`tools` needs ptl_sandbox_runner_new_with_tools and a callback"));
+        return std::ptr::null_mut();
+    }
+    let dialect = req.dialect.unwrap_or(Dialect::Python);
+    let mut sb = req.sandbox(dialect);
+    register_tools(&mut sb, &req.tools, cb, user_data);
+    let runner = sb.into_runner();
+    let inner = RunnerInner { request: req, runner, dialect, cb, user_data };
+    Box::into_raw(Box::new(PtlRunner { busy: AtomicBool::new(false), inner: std::cell::UnsafeCell::new(inner) }))
+}
+
+fn runner_new_guarded(text: Option<String>, cb: PtlToolCallback, user_data: *mut c_void, err_json_out: *mut *mut c_char) -> *mut PtlRunner {
+    if !err_json_out.is_null() {
+        // SAFETY: the caller passes NULL or a writable `char**`.
+        unsafe { *err_json_out = std::ptr::null_mut() };
+    }
+    catch_unwind(AssertUnwindSafe(|| runner_new(text, cb, user_data, err_json_out))).unwrap_or_else(|_| {
+        if !err_json_out.is_null() {
+            unsafe { *err_json_out = out(receipt_json(&refused("", SandboxError::new("I799", "the sandbox library stopped without a result")))) };
+        }
+        std::ptr::null_mut()
+    })
+}
+
+/// Make a reusable runner from a request without `code` (`dialect`, budgets, `inputs`,
+/// `files`, `read_only_files`, `allow_hosts`; NULL means `{}`). Each run of a compiled program
+/// on it is as isolated as `ptl_sandbox_eval_compiled_json` with the same request, without
+/// parsing the request or building a sandbox again. On failure returns NULL and, when
+/// `err_json_out` is not NULL, stores an error receipt there (free it with
+/// `ptl_sandbox_free_string`). Free the runner with `ptl_sandbox_runner_free`.
+///
+/// # Safety
+/// `request_json` is NULL or NUL-terminated; `err_json_out` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_runner_new(request_json: *const c_char, err_json_out: *mut *mut c_char) -> *mut PtlRunner {
+    let text = unsafe { arg(request_json) };
+    runner_new_guarded(text, None, std::ptr::null_mut(), err_json_out)
+}
+
+/// [`ptl_sandbox_runner_new`] with host tools: the program's calls to the names in
+/// `request_json.tools` go to `cb` (with `user_data`) on the calling thread, during runs.
+///
+/// # Safety
+/// As [`ptl_sandbox_runner_new`]; `cb` follows the header contract and, with `user_data`, stays
+/// valid until the runner is freed.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_runner_new_with_tools(
+    request_json: *const c_char,
+    cb: PtlToolCallback,
+    user_data: *mut c_void,
+    err_json_out: *mut *mut c_char,
+) -> *mut PtlRunner {
+    let text = unsafe { arg(request_json) };
+    runner_new_guarded(text, cb, user_data, err_json_out)
+}
+
+/// Holds a runner for one call; `None` while another call uses it.
+struct Busy<'a>(&'a PtlRunner);
+impl<'a> Busy<'a> {
+    fn take(runner: &'a PtlRunner) -> Option<Self> {
+        runner.busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).ok().map(|_| Busy(runner))
+    }
+    fn inner(&mut self) -> &mut RunnerInner {
+        // SAFETY: `busy` is ours until this guard drops, so no other reference to `inner` lives.
+        unsafe { &mut *self.0.inner.get() }
+    }
+}
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+fn concurrent() -> SandboxError {
+    bad("the runner is in use by another call (use one runner per thread, or a lock)")
+}
+
+/// A run of `program` on `r` (held by the caller), as a receipt.
+fn runner_receipt(r: &mut RunnerInner, program: &CompiledProgram) -> ExecutionReceipt {
+    if program.dialect() != r.dialect {
+        // A program of the other dialect runs as `ptl_sandbox_eval_compiled_json` runs it.
+        let mut sb = r.request.sandbox(program.dialect());
+        register_tools(&mut sb, &r.request.tools, r.cb, r.user_data);
+        return sb.eval_compiled(program);
+    }
+    r.runner.run(program)
+}
+
+/// Run a compiled program on a runner. Returns its `ptl.receipt/1` JSON (as
+/// `ptl_sandbox_eval_compiled_json` gives it; free it with `ptl_sandbox_free_string`). Never
+/// NULL. A runner serves one call at a time: a concurrent call gets an `A606` receipt.
+///
+/// # Safety
+/// `runner` and `prog` are NULL or live objects of this library.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled(runner: *mut PtlRunner, prog: *const PtlCompiledProgram) -> *mut c_char {
+    guarded(|| {
+        if runner.is_null() || prog.is_null() {
+            return receipt_json(&refused("", bad(if runner.is_null() { "the runner is NULL" } else { "the program is NULL" })));
+        }
+        // SAFETY: live objects of this library (header contract); `Busy` keeps calls apart.
+        let (r, program) = unsafe { (&*runner, &(*prog).program) };
+        let Some(mut busy) = Busy::take(r) else { return receipt_json(&refused(program.source(), concurrent())) };
+        receipt_json(&runner_receipt(busy.inner(), program))
+    })
+}
+
+/// The result of a run on a runner, or its error.
+fn runner_value(runner: *mut PtlRunner, prog: *const PtlCompiledProgram) -> Result<String, SandboxError> {
+    if runner.is_null() || prog.is_null() {
+        return Err(bad(if runner.is_null() { "the runner is NULL" } else { "the program is NULL" }));
+    }
+    // SAFETY: live objects of this library (header contract); `Busy` keeps calls apart.
+    let (runner, program) = unsafe { (&*runner, &(*prog).program) };
+    let Some(mut busy) = Busy::take(runner) else { return Err(concurrent()) };
+    let r = busy.inner();
+    if program.dialect() == r.dialect {
+        return r.runner.run_value(program).map(|v| value_json(&v));
+    }
+    let receipt = runner_receipt(r, program);
+    match receipt.error {
+        Some(e) => Err(e),
+        None if receipt.exit_code != 0 => {
+            Err(SandboxError::new(potatolang::sandbox::EXIT_CODE, format!("the program exited with code {}", receipt.exit_code)))
+        }
+        None => Ok(receipt.result_json),
+    }
+}
+
+/// Run a compiled program on a runner and return only its result: on success `*ok_out = 1`
+/// and the JSON of the result value (`null` when there is none); on failure `*ok_out = 0` and
+/// the error object (`{"code","message","hint","line","col","symbol"}`; code `EXIT` for
+/// `exit(n)` with `n != 0`). No receipt is made, but every capability and budget holds as in
+/// `ptl_sandbox_runner_run_compiled`. Free the string with `ptl_sandbox_free_string`. Never
+/// NULL.
+///
+/// # Safety
+/// `runner` and `prog` are NULL or live objects of this library; `ok_out` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_value(runner: *mut PtlRunner, prog: *const PtlCompiledProgram, ok_out: *mut c_int) -> *mut c_char {
+    let result = catch_unwind(AssertUnwindSafe(|| runner_value(runner, prog)))
+        .unwrap_or_else(|_| Err(SandboxError::new("I799", "the sandbox library stopped without a result")));
+    if !ok_out.is_null() {
+        // SAFETY: the caller passes NULL or a writable `int*`.
+        unsafe { *ok_out = c_int::from(result.is_ok()) };
+    }
+    out(match result {
+        Ok(json) => json,
+        Err(e) => e.to_json(),
+    })
+}
+
+/// Free a runner (NULL is a no-op).
+///
+/// # Safety
+/// `runner` is NULL or a runner not yet freed, and no call uses it any more.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_runner_free(runner: *mut PtlRunner) {
+    if !runner.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(runner) })));
+    }
 }
 
 /// SHA-256 (hex) of a compiled program's source. Owned by the program: valid until

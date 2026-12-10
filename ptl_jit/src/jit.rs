@@ -2165,6 +2165,11 @@ impl<'a, 'b> Lower<'a, 'b> {
             self.emit_fchecks(v, checks, line);
             return vec![v];
         }
+        if let ExprKind::Binary(BinOp::Mod, a, b) = &e.kind {
+            if let Some(v) = self.mod_accumulate(a, b, line) {
+                return vec![v];
+            }
+        }
         let fl = MemFlagsData::trusted();
         match &e.kind {
             ExprKind::I64(v) => vec![self.b.ins().iconst(types::I64, *v)],
@@ -2728,6 +2733,117 @@ impl<'a, 'b> Lower<'a, 'b> {
         }
     }
 
+    /// `(t + e1 + ... + en) % c` where the range facts prove `0 <= t < c` for a local `t` and
+    /// `e1..en >= 0`: an accumulator kept below a modulus (`total = (total + x) % c`). Then
+    /// `(e1 + ... + en) % c` does not depend on `t`, and the result is `t + that`, minus `c`
+    /// when it reaches `c`: the expensive remainder leaves the loop-carried chain through `t`.
+    /// The checks stay exact: with non-negative terms every partial sum of the original is at
+    /// most the full sum, so it overflows exactly when `e1 + ... + en` or `t + (e1 + ... + en)`
+    /// does (IntOverflow at the same line, as before); the terms are pure integer arithmetic of
+    /// this line, evaluated in their original order. `None`: not this pattern.
+    fn mod_accumulate(&mut self, a: &Expr, b: &Expr, line: Line) -> Option<V> {
+        let ExprKind::I64(c) = self.resolve(b).kind else { return None };
+        // t + (s % c) < 2c must fit, and a modulus of 1 or less is not worth it.
+        if c < 2 || c > i64::MAX / 2 || type_of(self.m, self.f, a) != Some(Ty::I64) {
+            return None;
+        }
+        fn terms<'e>(e: &'e Expr, line: Line, out: &mut Vec<&'e Expr>) {
+            match &e.kind {
+                ExprKind::Binary(BinOp::Add, x, y) if e.line == line => {
+                    terms(x, line, out);
+                    terms(y, line, out);
+                }
+                _ => out.push(e),
+            }
+        }
+        let mut leaves = Vec::new();
+        terms(a, line, &mut leaves);
+        if leaves.len() < 2 {
+            return None;
+        }
+        let facts = &self.integer_facts;
+        let acc = leaves.iter().position(|l| matches!(l.kind, ExprKind::Local(_)) && {
+            let r = facts.get(l);
+            r.lo >= 0 && r.hi < c
+        })?;
+        let ExprKind::Local(t) = leaves[acc].kind else { return None };
+        if self.f.local_ty(t) != Ty::I64 || !leaves.iter().all(|l| facts.get(l).lo >= 0 && self.pure_int(l, line)) {
+            return None;
+        }
+        // s = e1 + ... + en, in order, overflow-checked.
+        let mut flag: Option<V> = None;
+        let mut sum: Option<(V, Range)> = None;
+        for (k, l) in leaves.iter().enumerate() {
+            if k == acc {
+                continue;
+            }
+            let r = self.integer_facts.get(l);
+            let v = self.scalar(l);
+            sum = Some(match sum {
+                None => (v, r),
+                Some((sv, sr)) => {
+                    let (nv, of) = self.integer_op(BinOp::Add, sv, v, None, (sr, r));
+                    if let Some(of) = of {
+                        flag = Some(match flag { Some(f) => self.b.ins().bor(f, of), None => of });
+                    }
+                    (nv, Range { lo: sr.lo.saturating_add(r.lo), hi: sr.hi.saturating_add(r.hi) })
+                }
+            });
+        }
+        let (sv, sr) = sum?;
+        let tv = self.use_local(t)[0];
+        let tr = self.integer_facts.get(leaves[acc]);
+        let (_, of) = self.integer_op(BinOp::Add, tv, sv, None, (tr, sr));
+        for f in [of].into_iter().flatten() {
+            flag = Some(match flag { Some(g) => self.b.ins().bor(g, f), None => f });
+        }
+        if let Some(f) = flag {
+            self.fail_if(f, ErrorKind::IntOverflow, line);
+        }
+        // s % c (s >= 0): off the chain through t.
+        let rem = if sr.hi < c {
+            sv
+        } else if c & (c - 1) == 0 {
+            self.b.ins().band_imm_s(sv, c - 1)
+        } else {
+            let q = self.udiv_const(sv, c);
+            let back = self.b.ins().imul_imm_s(q, c);
+            self.b.ins().isub(sv, back)
+        };
+        let u = self.b.ins().iadd(tv, rem);
+        let wrap = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, u, c);
+        let down = self.b.ins().iadd_imm_s(u, -c);
+        Some(self.b.ins().select(wrap, down, u))
+    }
+
+    /// `e` is integer arithmetic of `line` that can fail only with IntOverflow: literals, int
+    /// locals, `+ - *`, negation, and `%`/`//` by positive constants.
+    fn pure_int(&self, e: &Expr, line: Line) -> bool {
+        if e.line != line {
+            return false;
+        }
+        match &e.kind {
+            ExprKind::I64(_) => true,
+            ExprKind::Local(l) => self.f.local_ty(*l) == Ty::I64,
+            ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, x, y) => self.pure_int(x, line) && self.pure_int(y, line),
+            ExprKind::Binary(BinOp::Mod | BinOp::FloorDiv, x, y) => {
+                matches!(self.resolve(y).kind, ExprKind::I64(k) if k > 0) && self.pure_int(x, line)
+            }
+            ExprKind::Unary(UnOp::Neg, x) => self.pure_int(x, line),
+            _ => false,
+        }
+    }
+
+    /// `x / k` for a dividend proven non-negative and a constant `k >= 2` that is not a power
+    /// of two: one multiply-high and one shift (no division, no zero or sign checks).
+    fn udiv_const(&mut self, x: V, k: i64) -> V {
+        let m = crate::divmagic::UMagic::new(k as u64, 63);
+        debug_assert!(!m.add);
+        let mul = self.b.ins().iconst(types::I64, m.mul as i64);
+        let t = self.b.ins().umulhi(x, mul);
+        if m.shift == 0 { t } else { self.b.ins().ushr_imm_u(t, m.shift as i64) }
+    }
+
     /// Int-valued binary ops on i64 (and `i64 / i64 -> f64`).
     fn binary_int(&mut self, op: BinOp, x: V, y: V, const_rhs: Option<i64>, ranges: (Range, Range), line: Line) -> V {
         let safe_divisor = matches!(const_rhs, Some(k) if k != 0 && k != -1);
@@ -2769,7 +2885,10 @@ impl<'a, 'b> Lower<'a, 'b> {
             }
             BinOp::FloorDiv if matches!(const_rhs, Some(k) if k > 0) => {
                 let k = const_rhs.unwrap();
-                if k & (k - 1) == 0 {
+                if k & (k - 1) != 0 && ranges.0.lo >= 0 {
+                    // A non-negative dividend: the unsigned quotient is the floored one.
+                    self.udiv_const(x, k)
+                } else if k & (k - 1) == 0 {
                     // Floor division by 2**s is an arithmetic shift.
                     self.b.ins().sshr_imm_u(x, k.trailing_zeros() as i64)
                 } else {
@@ -2784,7 +2903,12 @@ impl<'a, 'b> Lower<'a, 'b> {
             }
             BinOp::Mod if matches!(const_rhs, Some(k) if k > 0) => {
                 let k = const_rhs.unwrap();
-                if k & (k - 1) == 0 {
+                if k & (k - 1) != 0 && ranges.0.lo >= 0 {
+                    // A non-negative dividend: the remainder is already Python's (no sign fix).
+                    let q = self.udiv_const(x, k);
+                    let back = self.b.ins().imul_imm_s(q, k);
+                    self.b.ins().isub(x, back)
+                } else if k & (k - 1) == 0 {
                     self.b.ins().band_imm_s(x, k - 1)
                 } else {
                     let q = self.b.ins().sdiv_imm_s(x, k);

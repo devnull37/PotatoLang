@@ -30,7 +30,7 @@ pub fn check_typed_unverified(
     file: &str,
     loader: &mut dyn FnMut(&Path) -> Result<String, String>,
 ) -> TypedProgram {
-    let checked = resolver::check_with_loader(source, file, loader);
+    let checked = resolver::check_with_loader_unverified(source, file, loader);
     let (hir, mut types) = infer_program(&checked.program, &checked.resolution, source, file);
     let mut diags = checked.diags;
     diags.append(&mut types);
@@ -74,7 +74,7 @@ pub fn check_typed_with_loader(
             let Ok(src) = f.apply(file, source) else {
                 return false;
             };
-            let c = resolver::check_with_loader(&src, file, loader);
+            let c = resolver::check_with_loader_unverified(&src, file, loader);
             let (_, ts) = infer_program(&c.program, &c.resolution, &src, file);
             let mut ds = c.diags;
             ds.extend(ts);
@@ -106,7 +106,7 @@ pub fn infer_program(
     // range. If the strict source parses to the same syntax, retain its exact child spans
     // before producing HIR; expression/binding tables must address distinct nodes.
     if has_collapsed_fstring(&program.body) {
-        let (strict, ds) = super::parser::parse_program(source, file);
+        let (strict, ds) = super::parser::parse_program_unverified(source, file);
         if !ds.iter().any(Diag::is_error) && strict.dump() == program.dump() {
             let mut resolved = resolver::resolve_program(&strict, source, file);
             resolved.modules = resolution.modules.clone();

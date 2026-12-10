@@ -260,6 +260,13 @@ impl<H: host::Host> Runtime<H> {
         kwargs: &Keywords,
         caller: &mut dyn Caller,
     ) -> RtResult<CallResult> {
+        if let Some(r) = fast_builtin(name, args, kwargs) {
+            // Pure builtins need no capability; the budget check still follows.
+            if crate::sandbox::active() {
+                crate::sandbox::poll()?;
+            }
+            return r.map(CallResult::Value);
+        }
         if crate::sandbox::active() {
             // Deny-by-default gate, then a budget check after the builtin did its work.
             crate::sandbox::check_builtin(name, args)?;
@@ -1237,6 +1244,28 @@ fn parse_float(s: &str) -> RtResult<f64> {
         .map(Number::as_float)
         .map_err(|e| e.into_fault("float conversion", false))
 }
+/// `int`, `float`, `len` and `str` of one positional, non-tensor argument: the hottest pure
+/// builtins in data scripts. No handler before the general `match` in `call_unchecked` claims
+/// these names (a test checks), so this gives exactly its results and faults without walking
+/// the name dispatch chain.
+#[inline]
+fn fast_builtin(name: &str, args: &[Value], kwargs: &Keywords) -> Option<RtResult<Value>> {
+    let [x] = args else { return None };
+    if !kwargs.is_empty() || matches!(x, Value::Tensor(_)) {
+        return None;
+    }
+    Some(match name {
+        "int" => convert_int(Some(x), None).map(Value::Int),
+        "float" => match x {
+            Value::Str(s) => parse_float(s.as_str()),
+            x => number(x).map(|n| n.as_float()),
+        }
+        .map(Value::Float),
+        "len" => x.len().and_then(size_int).map(Value::Int),
+        "str" => Ok(Value::str(&fmt::str(x))),
+        _ => return None,
+    })
+}
 fn convert_int(x: Option<&Value>, base: Option<&Value>) -> RtResult<i64> {
     let Some(x) = x else {
         return Ok(0);
@@ -1355,5 +1384,63 @@ impl<H: host::Host> BuiltinContext for Runtime<H> {
         kwargs: &Keywords,
     ) -> RtResult<CallResult> {
         Runtime::call_mut(self, name, receiver, args, kwargs)
+    }
+}
+
+#[cfg(test)]
+mod fast_builtin_tests {
+    use super::*;
+
+    const NAMES: [&str; 4] = ["int", "float", "len", "str"];
+
+    fn samples() -> Vec<Value> {
+        let mut d = crate::dict::Dict::default();
+        d.insert(Value::str("a"), Value::Int(1)).unwrap();
+        vec![
+            Value::str("12"), Value::str(" -7 "), Value::str("1_000"), Value::str("x"), Value::str("24.50"),
+            Value::str("inf"), Value::str("1e3"), Value::str(""), Value::str("０１"), Value::Int(-3),
+            Value::Float(2.75), Value::Float(1e300), Value::Bool(true), Value::None,
+            Value::list(vec![Value::Int(1), Value::Int(2)]), Value::tuple(vec![]), Value::Dict(d),
+        ]
+    }
+
+    /// No handler that runs before the general `match` claims the fast names.
+    #[test]
+    fn fast_builtins_are_not_claimed_by_earlier_handlers() {
+        for name in NAMES {
+            for x in samples() {
+                let args = [x];
+                assert!(!crate::thread::handles(name) && !crate::ffi::handles(name) && !crate::model::handles(name));
+                assert!(!crate::training::handles(name) && !tensors::handles(name, &args, &[]));
+                assert!(!batteries_b2::handles(name) && !batteries::handles(name) && !pystd::handles(name));
+                assert!(!matches!(name, "tool_call" | "assert_close" | "grad" | "value_and_grad" | "assert_grad_close"));
+            }
+        }
+    }
+
+    /// The fast path gives exactly the results and faults of the general path.
+    #[test]
+    fn fast_builtins_match_the_general_path() {
+        let mut rt = Runtime::<host::SystemHost>::default();
+        let show = |r: RtResult<Value>| match r {
+            Ok(v) => format!("ok {}", fmt::repr(&v)),
+            Err(f) => format!("err {} {}", f.code, f.msg),
+        };
+        for name in NAMES {
+            for x in samples() {
+                let args = [x];
+                let fast = fast_builtin(name, &args, &[]).expect("fast path");
+                let slow = rt.call_unchecked(name, &args, &[], &mut NoCaller).map(|r| match r {
+                    CallResult::Value(v) => v,
+                    CallResult::Exit(_) => unreachable!(),
+                });
+                assert_eq!(show(fast), show(slow), "{name}({})", fmt::repr(&args[0]));
+            }
+        }
+        // Keywords, other arities and tensors keep the general path.
+        assert!(fast_builtin("int", &[Value::str("ff")], &[("base".into(), Value::Int(16))]).is_none());
+        assert!(fast_builtin("int", &[Value::str("ff"), Value::Int(16)], &[]).is_none());
+        assert!(fast_builtin("int", &[], &[]).is_none());
+        assert!(fast_builtin("abs", &[Value::Int(-1)], &[]).is_none());
     }
 }

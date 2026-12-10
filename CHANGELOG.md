@@ -8,6 +8,20 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
 
 ### Work packages (WPs) done
 
+- **Faster runs, same guarantees.** `SandboxRunner` (`Sandbox::runner`) and the C `PtlRunner`
+  (`ptl_sandbox_runner_new`, `ptl_sandbox_runner_run_compiled`, `..._run_compiled_value`) reuse the
+  sandbox state, host and VM storage and reset them in place before every run; `run_value` skips
+  the receipt. Python: `Sandbox.eval_compiled` runs on a cached runner, and the new
+  `eval_compiled_value` returns just the result (`SandboxError` is now an exception too). The JIT
+  divides non-negative values by constants with a multiply-high (no sign fix-ups), knows the
+  ranges of `%`, `//` and `&`, so proven-safe arithmetic skips overflow checks, and keeps
+  `t = (t + x) % c` accumulators off the slow remainder. `int`, `float`, `len` and `str` of one
+  argument skip the builtin name dispatch; small GEMMs (up to 96^3) stay on the calling thread.
+  The Yukon front end no longer verifies fixes for the sandbox (and verification no longer
+  re-verifies its own re-parses), so malformed sources nested 400 blocks deep fail in milliseconds
+  instead of minutes; the legacy parsers stop at 100 nested blocks and 256 nested expressions
+  (`E100`).
+
 - **Python, Node.js and C packages.** `ptl_sandbox_c` is a C ABI (`libptl_sandbox_c`, header
   `ptl_sandbox.h`): JSON requests in, `ptl.receipt/1` receipts out, compiled programs, host tools
   through a reply callback, live heap metering. `bindings/python` (`potatolang_sandbox`, ctypes) and

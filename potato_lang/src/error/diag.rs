@@ -502,9 +502,15 @@ pub fn line_text(source: &str, line: usize) -> Option<&str> {
 /// The top-level `fn`/`test`/`type` that contains `line`: (header line, symbol). A column-1
 /// `end` between the header and `line` closes it, so top-level code has no symbol.
 pub fn enclosing_symbol(source: &str, line: usize) -> Option<(usize, String)> {
+    // Split once: walking back with `line_text` re-split the source for every line (quadratic
+    // per diagnostic, cubic for a file full of errors).
+    let lines: Vec<&str> = source.split('\n').take(line).map(|t| t.strip_suffix('\r').unwrap_or(t)).collect();
+    if line == 0 || lines.len() < line {
+        return None;
+    }
     let mut l = line;
     while l > 0 {
-        let text = line_text(source, l)?;
+        let text = lines[l - 1];
         if let Some(sym) = header_symbol(text) {
             return Some((l, sym));
         }

@@ -10,7 +10,8 @@ Zero dependencies: the standard library and `ctypes` over `libptl_sandbox_c`.
   (`tools.NAME(...)`), `collections`, `itertools`, `statistics`, `numpy` on SIMD tensors.
 - Every run returns a receipt (`ptl.receipt/1`): result, stdout, fuel, peak memory, tool calls,
   denied capabilities, files written, source SHA-256.
-- Compile once, then run in microseconds with `compile()` + `eval_compiled()`.
+- Compile once, then run in microseconds with `compile()` + `eval_compiled()`, or get just the
+  result with `eval_compiled_value()` (raises `SandboxError` on failure).
 
 ## Build the library
 
@@ -46,7 +47,16 @@ print(r.ok, r.result, r.fuel_used, r.error)
 with sb.compile("sum(range(100))") as prog:   # compile once
     for _ in range(1000):
         sb.eval_compiled(prog)                # fresh state each run, microseconds
+    print(sb.eval_compiled_value(prog))       # 4950: no receipt, every budget still holds
+sb.close()                                    # frees the native runner (also on __del__)
 ```
+
+Compiled runs go through a native runner the `Sandbox` keeps: the policy, files and inputs are
+parsed once, and the sandbox state, host and VM storage are reset in place before every run
+(nothing a run does reaches the next one). Changing the policy, files, inputs or tools makes a
+new runner. `eval_compiled_value` raises `SandboxError` (code `R222`, `R223`, `R224`, ...; `EXIT`
+for `exit(n)` with `n != 0`). One `Sandbox` may be used from several threads; its runner serves
+one call at a time.
 
 ## Test
 

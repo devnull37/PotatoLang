@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-from potatolang_sandbox import CompiledProgram, CompileError, Receipt, Sandbox, SandboxRunError, _load, library_path, version
+from potatolang_sandbox import CompiledProgram, CompileError, Receipt, Sandbox, SandboxError, SandboxRunError, _load, library_path, version
 
 
 SALES_CSV = "region,qty,price\nnorth,3,2.5\nsouth,5,1.0\nnorth,2,4.0\n"
@@ -298,6 +298,159 @@ class CompiledTests(unittest.TestCase):
         lib.ptl_sandbox_free_string(err.value)
         lib.ptl_sandbox_free_program(None)
         lib.ptl_sandbox_free_string(None)
+
+
+class RunnerTests(unittest.TestCase):
+    """Compiled runs go through a native runner the sandbox keeps and resets in place."""
+
+    def test_eval_compiled_value_returns_the_result(self):
+        with Sandbox.strict_python().with_input("n", 4) as sb:
+            with sb.compile("sum(i * i for i in range(n))\n") as prog:
+                self.assertEqual(sb.eval_compiled_value(prog), 14)
+                self.assertEqual(sb.eval_compiled(prog).result, 14)
+            with sb.compile("print('x')\n") as prog:
+                self.assertIsNone(sb.eval_compiled_value(prog))
+            with sb.compile("{'a': [1, 2.5, 'z', None, True]}\n") as prog:
+                self.assertEqual(sb.eval_compiled_value(prog), {"a": [1, 2.5, "z", None, True]})
+
+    def test_eval_compiled_value_raises_sandbox_errors(self):
+        sb = Sandbox.strict_python(fuel=50_000)
+        cases = {
+            "R222": "import os\nos.listdir('/')\n",
+            "R223": "i = 0\nwhile True:\n    i += 1\n",
+            "R224": "x = 'a' * 100_000_000\nlen(x)\n",
+            "EXIT": "exit(3)\n",
+        }
+        for code, src in cases.items():
+            with sb.compile(src) as prog:
+                for _ in range(2):
+                    with self.assertRaises(SandboxError) as cm:
+                        sb.eval_compiled_value(prog)
+                    self.assertEqual(cm.exception.code, code, src)
+                    self.assertIsInstance(cm.exception, Exception)
+        # A fault never outlives its run.
+        with sb.compile("40 + 2\n") as prog:
+            self.assertEqual(sb.eval_compiled_value(prog), 42)
+
+    def test_runs_are_isolated(self):
+        sb = Sandbox.strict_python().with_virtual_text("log.txt", "start\n")
+        src = "import random\nwith open('log.txt', 'a') as f:\n    f.write('run\\n')\nprint(random.random())\nread_file('log.txt')\n"
+        with sb.compile(src) as prog:
+            first = sb.eval_compiled(prog)
+            for _ in range(5):
+                r = sb.eval_compiled(prog)
+                self.assertEqual((r.result, r.stdout, r.files), (first.result, first.stdout, first.files))
+                self.assertEqual(sb.eval_compiled_value(prog), "start\nrun\n")
+
+    def test_policy_changes_rebuild_the_runner(self):
+        sb = Sandbox.strict_python()
+        with sb.compile("i = 0\nwhile i < 10_000:\n    i += 1\ni\n") as prog:
+            self.assertEqual(sb.eval_compiled_value(prog), 10_000)
+            sb.fuel = 1_000
+            with self.assertRaises(SandboxError) as cm:
+                sb.eval_compiled_value(prog)
+            self.assertEqual(cm.exception.code, "R223")
+            sb.fuel = 1_000_000
+            self.assertEqual(sb.eval_compiled(prog).result, 10_000)
+        with sb.with_read_only_file("ro.txt", "abc").compile("read_file('ro.txt')\n") as prog:
+            self.assertEqual(sb.eval_compiled_value(prog), "abc")
+            sb.with_read_only_file("ro.txt", "xyz")
+            self.assertEqual(sb.eval_compiled_value(prog), "xyz")
+        sb.close()
+        sb.close()
+
+    def test_tools_on_the_runner(self):
+        calls = []
+        sb = Sandbox.strict_python().register_tool("double", lambda x: calls.append(x) or 2 * x)
+        with sb.compile("tools.double(3) + tools.double(4)\n") as prog:
+            for _ in range(3):
+                r = sb.eval_compiled(prog)
+                self.assertEqual(r.result, 14, r.raw_json)
+                self.assertEqual([c["call_id"] for c in r.tool_calls], [1, 2])
+                self.assertEqual(sb.eval_compiled_value(prog), 14)
+        self.assertEqual(calls, [3, 4] * 6)
+
+        def stop(_x):
+            raise KeyboardInterrupt
+
+        sb.register_tool("double", stop)
+        with sb.compile("tools.double(1)\n") as prog:
+            with self.assertRaises(KeyboardInterrupt):
+                sb.eval_compiled_value(prog)
+
+    def test_threads_share_one_sandbox(self):
+        import threading
+
+        sb = Sandbox.strict_python()
+        prog = sb.compile("total = 0\nfor i in range(200):\n    total += (i * 31) % 17\ntotal\n")
+        want = sb.eval_compiled_value(prog)
+        errors = []
+
+        def work():
+            try:
+                for _ in range(50):
+                    assert sb.eval_compiled_value(prog) == want
+                    assert sb.eval_compiled(prog).result == want
+            except BaseException as e:  # reported below
+                errors.append(e)
+
+        threads = [threading.Thread(target=work) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        prog.close()
+
+    def test_value_path_is_fast(self):
+        sb = Sandbox.strict_python()
+        with sb.compile("1 + 2 * 3\n") as prog:
+            for _ in range(200):
+                sb.eval_compiled_value(prog)
+            runs = 3000
+            t = time.perf_counter()
+            for _ in range(runs):
+                sb.eval_compiled_value(prog)
+            value_us = (time.perf_counter() - t) / runs * 1e6
+            t = time.perf_counter()
+            for _ in range(runs):
+                sb.eval_compiled(prog)
+            receipt_us = (time.perf_counter() - t) / runs * 1e6
+        print(f"\n    eval_compiled_value {value_us:.1f} us/run, eval_compiled {receipt_us:.1f} us/run (from Python)")
+        self.assertLess(value_us, 1000)
+
+    def test_low_level_runner_api(self):
+        lib = _load()
+        err = ctypes.c_void_p()
+        prog = lib.ptl_sandbox_compile_json(b'{"code": "x + 1", "inputs": {"x": 41}}', ctypes.byref(err))
+        self.assertTrue(prog)
+        # A runner takes no code; unknown fields and bad inputs are refused.
+        for bad in (b'{"code": "1"}', b'{"shell": 1}', b"{not json", b'{"tools": ["t"]}'):
+            runner = lib.ptl_sandbox_runner_new(bad, ctypes.byref(err))
+            self.assertFalse(runner, bad)
+            self.assertEqual(json.loads(ctypes.string_at(err.value))["error"]["code"], "A606")
+            lib.ptl_sandbox_free_string(err.value)
+        runner = lib.ptl_sandbox_runner_new(b'{"inputs": {"x": 41}}', ctypes.byref(err))
+        self.assertTrue(runner)
+        self.assertIsNone(err.value)
+        ok = ctypes.c_int(-1)
+        for _ in range(3):
+            ptr = lib.ptl_sandbox_runner_run_compiled_value(runner, prog, ctypes.byref(ok))
+            self.assertEqual((ok.value, ctypes.string_at(ptr)), (1, b"42"))
+            lib.ptl_sandbox_free_string(ptr)
+            ptr = lib.ptl_sandbox_runner_run_compiled(runner, prog)
+            self.assertEqual(json.loads(ctypes.string_at(ptr))["result"], 42)
+            lib.ptl_sandbox_free_string(ptr)
+        # NULL objects give errors, never crashes.
+        ptr = lib.ptl_sandbox_runner_run_compiled_value(None, prog, ctypes.byref(ok))
+        self.assertEqual((ok.value, json.loads(ctypes.string_at(ptr))["code"]), (0, "A606"))
+        lib.ptl_sandbox_free_string(ptr)
+        ptr = lib.ptl_sandbox_runner_run_compiled(runner, None)
+        self.assertEqual(json.loads(ctypes.string_at(ptr))["error"]["code"], "A606")
+        lib.ptl_sandbox_free_string(ptr)
+        lib.ptl_sandbox_runner_free(runner)
+        lib.ptl_sandbox_runner_free(None)
+        lib.ptl_sandbox_free_program(prog)
 
 
 if __name__ == "__main__":

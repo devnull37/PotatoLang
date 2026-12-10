@@ -116,7 +116,9 @@ impl VmRunner {
 impl Runner for VmRunner {
     #[cfg(feature = "jit")]
     fn enable_native(&self) {
-        if !std::env::var("PTL_THREADS_JIT").is_ok_and(|v| v == "0") {
+        // Read once: every sandboxed run of a compiled program asks.
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*OFF.get_or_init(|| std::env::var("PTL_THREADS_JIT").is_ok_and(|v| v == "0")) {
             self.code.get_or_init(|| Arc::new(CodeCache::default()));
         }
     }

@@ -285,6 +285,26 @@ impl SandboxState {
             log_level: AtomicU8::new(30),
         })
     }
+    /// Start a new execution on this state, in place: clocks, fuel, output, memory peak,
+    /// sticky fault, denied capabilities, cancellation and log level are exactly as
+    /// [`SandboxState::new`] leaves them; the config stays. Reusing a state saves the
+    /// allocation of a new one. Needs exclusive access (`Arc::get_mut`), so no thread or
+    /// guard of an earlier execution can still see it.
+    pub fn reset(&mut self) {
+        self.start = Instant::now();
+        self.coarse_start = coarse_ns();
+        *self.paused.get_mut().unwrap_or_else(|p| p.into_inner()) = (Duration::ZERO, None);
+        *self.paused_total_ns.get_mut() = 0;
+        *self.paused_since_ns.get_mut() = NOT_PAUSED;
+        *self.has_tripped.get_mut() = false;
+        *self.fuel_used.get_mut() = 0;
+        *self.output_bytes.get_mut() = 0;
+        *self.memory_peak.get_mut() = 0;
+        *self.tripped.get_mut().unwrap_or_else(|p| p.into_inner()) = None;
+        self.denied.get_mut().unwrap_or_else(|p| p.into_inner()).clear();
+        *self.cancelled.get_mut() = false;
+        *self.log_level.get_mut() = 30;
+    }
     /// Active time: wall time since the start, minus the time spent paused.
     pub fn elapsed(&self) -> Duration {
         let now = self.start.elapsed();
@@ -318,11 +338,15 @@ impl SandboxState {
         self.cancelled.store(true, Ordering::SeqCst);
     }
     pub fn usage(&self) -> Usage {
+        Usage { elapsed: self.elapsed(), ..self.counters() }
+    }
+    /// [`SandboxState::usage`] without the clock read (`elapsed` is zero).
+    pub fn counters(&self) -> Usage {
         Usage {
             fuel_used: self.fuel_used.load(Ordering::SeqCst),
             memory_peak_bytes: self.memory_peak.load(Ordering::SeqCst),
             output_bytes: self.output_bytes.load(Ordering::SeqCst),
-            elapsed: self.elapsed(),
+            elapsed: Duration::ZERO,
             capabilities_denied: self.denied.lock().unwrap().clone(),
         }
     }
@@ -875,6 +899,10 @@ impl VirtualFs {
         self.written.insert(p);
         Ok(())
     }
+    /// Whether a program wrote any file (so the files differ from how they started).
+    pub fn is_dirty(&self) -> bool {
+        !self.written.is_empty()
+    }
     /// Paths written during the execution, sorted.
     pub fn written(&self) -> Vec<String> {
         self.written.iter().cloned().collect()
@@ -929,6 +957,27 @@ impl SandboxHost {
     pub fn with_stdin(mut self, text: &str) -> Self {
         self.stdin = std::io::Cursor::new(text.as_bytes().to_vec());
         self
+    }
+    /// Prepare this host for a new execution under `config`, in place: empty output, stdin
+    /// rewound, the virtual clock at zero, and the virtual files restored from `pristine`
+    /// when the last execution wrote any (a host that only read them keeps its copy).
+    pub fn reset(&mut self, config: &SandboxConfig, pristine: &VirtualFs) {
+        // A new buffer (not `clear`): output grows the metered heap exactly as in a new host.
+        self.stdout = String::new();
+        self.stdin.set_position(0);
+        if self.vfs.is_dirty() {
+            self.vfs = pristine.clone();
+        }
+        self.real_fs = config.capabilities.filesystem;
+        self.deterministic = config.deterministic;
+        self.epoch = 1_700_000_000.0;
+        self.virtual_elapsed = 0.0;
+        self.max_virtual_sleep = config.max_virtual_sleep;
+        self.wall_time = config.limits.wall_time;
+        // Only real (non-deterministic) clocks read `start`.
+        if !self.deterministic {
+            self.start = Instant::now();
+        }
     }
     fn missing(&self, path: &str) -> Fault {
         if self.real_fs {

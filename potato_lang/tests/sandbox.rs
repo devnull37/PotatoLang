@@ -821,3 +821,133 @@ fn deeply_nested_source_compiles_or_fails_cleanly_inline() {
         }
     }
 }
+
+/// 200 nested Yukon blocks: the well-formed form stops with E100; malformed forms (headers with
+/// `:`, missing `end`s) send the parser into error recovery, which once verified every fix by
+/// re-parsing the file (and each re-parse verified its own fixes again): minutes of work.
+#[test]
+fn deeply_nested_yukon_blocks_fail_fast() {
+    let nested = |n: usize, header: &str, ends: bool| {
+        let mut s = String::new();
+        for i in 0..n {
+            s += &format!("{}{header}\n", "    ".repeat(i));
+        }
+        s += &format!("{}print(1)\n", "    ".repeat(n));
+        if ends {
+            for i in (0..n).rev() {
+                s += &format!("{}end\n", "    ".repeat(i));
+            }
+        }
+        s
+    };
+    // Debug builds parse several times slower than release builds.
+    let budget = Duration::from_millis(if cfg!(debug_assertions) { 1500 } else { 100 });
+    let cases = [
+        (nested(200, "if True", true), Some("E100")),
+        (nested(200, "while True", true), Some("E100")),
+        (nested(200, "if True:", true), None),
+        (nested(200, "if True", false), None),
+        (nested(200, "if True:", false), None),
+        (nested(400, "if True:", false), None),
+    ];
+    for (src, want) in cases {
+        let t = Instant::now();
+        let r = on_stack(64 << 20, move || Sandbox::strict().eval(&src));
+        let took = t.elapsed();
+        assert!(!r.ok && r.exit_code == 1, "{}", r.json);
+        if let Some(c) = want {
+            assert_eq!(r.code, c, "{}", r.json);
+        }
+        assert!(took < budget, "{} took {took:?}", r.code);
+    }
+    // The limit is exact: 99 nested blocks still run.
+    let src = nested(99, "if True", true);
+    let r = on_stack(64 << 20, move || Sandbox::strict().eval(&src));
+    assert!(r.ok && r.stdout == "1\n", "{}", r.json);
+}
+
+// ---------------------------------------------------------------------------------------------
+// reusable runners
+
+/// Every run on one runner gives the receipt a brand-new sandbox gives: whatever ran before it
+/// (writes, prints, faults, tool calls, RNG draws, globals) leaves nothing behind.
+#[test]
+fn runner_runs_are_isolated_from_each_other() {
+    big_stack(|| {
+        let mut extra: Vec<&str> = SAMPLES.to_vec();
+        extra.extend([
+            "import random\nprint(random.random())\nrandom.random()\n",
+            "append_file(\"in.txt\", \"+more\")\nwrite_file(\"new.txt\", \"x\")\nprint(read_file(\"in.txt\"))\n",
+            "print(read_file(\"in.txt\"))\nlet result = 41 + 1\n",
+            "let s = \"x\" * 1000\nprint(len(s))\nexit(3)\n",
+        ]);
+        let programs: Vec<_> = extra.iter().map(|s| sample_sandbox().compile(s).unwrap()).collect();
+        let fresh: Vec<String> = programs.iter().map(|p| comparable(&sample_sandbox().eval_compiled(p))).collect();
+        let mut runner = sample_sandbox().runner();
+        // Forward, backward and interleaved with value-only runs.
+        let order: Vec<usize> = (0..programs.len()).chain((0..programs.len()).rev()).chain((0..programs.len()).step_by(2)).collect();
+        for i in order {
+            assert_eq!(comparable(&runner.run(&programs[i])), fresh[i], "{}", extra[i]);
+            let _ = runner.run_value(&programs[(i + 1) % programs.len()]);
+        }
+        // The sandbox's own cached runner behaves the same way.
+        let mut sb = sample_sandbox();
+        for (i, p) in programs.iter().enumerate().rev() {
+            assert_eq!(comparable(&sb.eval_compiled(p)), fresh[i], "{}", extra[i]);
+        }
+    });
+}
+
+#[test]
+fn runner_values_and_errors() {
+    big_stack(|| {
+        let sb = Sandbox::strict().with_virtual_text("in.txt", "spud");
+        let mut runner = sb.runner();
+        let value = |src: &str, runner: &mut potatolang::sandbox::SandboxRunner| runner.run_value(&sb.compile(src).unwrap());
+        assert!(matches!(value("1 + 2 * 3\n", &mut runner), Ok(Value::Int(7))));
+        assert!(matches!(value("print(1)\n", &mut runner), Ok(Value::None)));
+        match value("[1, 2, read_file(\"in.txt\")]\n", &mut runner) {
+            Ok(Value::List(l)) => assert_eq!(ptl_rt::fmt::repr(&Value::List(l)), "[1, 2, 'spud']"),
+            other => panic!("{:?}", other.map(|v| ptl_rt::fmt::repr(&v))),
+        }
+        let err = |src: &str, runner: &mut potatolang::sandbox::SandboxRunner| value(src, runner).map(|v| ptl_rt::fmt::repr(&v)).unwrap_err().code;
+        assert_eq!(err("print(read_file(\"/etc/passwd\"))\n", &mut runner), "R222");
+        assert_eq!(err("var i = 0\nwhile True\n    i += 1\nend\n", &mut runner), "R223");
+        assert_eq!(err("let x = \"a\" * 100000000\nprint(len(x))\n", &mut runner), "R224");
+        assert_eq!(err("while True\n    print(\"x\" * 1000)\nend\n", &mut runner), "R226");
+        assert_eq!(err("fail(\"boom\")\n", &mut runner), "R216");
+        assert_eq!(err("exit(3)\n", &mut runner), potatolang::sandbox::EXIT_CODE);
+        // A sticky fault never outlives its run.
+        assert!(matches!(value("40 + 2\n", &mut runner), Ok(Value::Int(42))));
+        let mut timed = Sandbox::new(SandboxPolicy::strict().with_fuel(None).with_timeout(Some(Duration::from_millis(50)))).runner();
+        let spin = Sandbox::strict().compile("var i = 0\nwhile True\n    i += 1\nend\n").unwrap();
+        for _ in 0..2 {
+            assert_eq!(timed.run_value(&spin).map(|_| ()).unwrap_err().code, "R225");
+        }
+        // Tools answer, and their call ids restart with every run.
+        let mut tools = Sandbox::strict().runner();
+        tools.register_tool("double", |a, _| match a {
+            [Value::Int(n)] => Ok(Value::Int(n * 2)),
+            _ => Err("double needs an int".into()),
+        });
+        let p = Sandbox::strict().compile("tool_call(\"double\", 4) + tool_call(\"double\", 1)\n").unwrap();
+        for _ in 0..3 {
+            let r = tools.run(&p);
+            assert_eq!(r.result_json, "10", "{}", r.to_json());
+            assert_eq!(r.tool_calls.iter().map(|c| c.call_id).collect::<Vec<_>>(), [1, 2]);
+            assert!(matches!(tools.run_value(&p), Ok(Value::Int(10))));
+        }
+    });
+}
+
+/// With little stack left, runners take the worker-thread path and give the same results.
+#[test]
+fn runner_on_a_small_stack_takes_the_worker_path() {
+    let r = on_stack(256 << 10, || {
+        let p = Sandbox::strict().compile("var t = 0\nfor i in range(10)\n    t += i\nend\nt\n").unwrap();
+        let mut runner = Sandbox::strict().runner();
+        assert!(matches!(runner.run_value(&p), Ok(Value::Int(45))));
+        runner.run(&p)
+    });
+    assert!(r.ok && r.json.contains("\"result\":45"), "{}", r.json);
+}

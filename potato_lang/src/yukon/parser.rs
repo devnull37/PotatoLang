@@ -31,7 +31,7 @@ use crate::error::diag::{App, Diag, Fix, Span};
 
 #[path = "statements.rs"]
 mod statements;
-pub use statements::parse_program;
+pub use statements::{parse_program, parse_program_unverified};
 
 /// The parser gave up on the current expression; a diagnostic was already reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

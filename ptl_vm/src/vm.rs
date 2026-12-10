@@ -97,29 +97,75 @@ pub struct Vm<'p> {
     /// transfer (loop back-edges, calls, returns into earlier code) uses one unit.
     fuel_left: u64,
 }
+/// `PTL_VM_QUICKEN=0` turns quickening off (read once: an environment lookup per VM cost
+/// more than a whole small sandboxed run).
+fn quickening_default() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PTL_VM_QUICKEN").is_none_or(|v| v != "0"))
+}
 /// Fuel units the VM asks for at a time (a sandbox checks its budgets at every refill).
 const FUEL_BATCH: u64 = 1024;
+/// The storage of a finished VM (register file, frame stack, iterator table), empty, kept to
+/// start the next VM without allocating ([`Vm::with_buffers`], [`Vm::into_buffers`]).
+#[derive(Default)]
+pub struct VmBuffers {
+    regs: Vec<Value>,
+    live: Vec<bool>,
+    frames: Vec<Frame<'static>>,
+    iterators: RegMap<ValueIter>,
+}
 impl<'p> Vm<'p> {
     pub fn new(program: &'p Program) -> Self {
+        Self::with_buffers(program, VmBuffers::default())
+    }
+    /// [`Vm::new`] on the storage of an earlier VM. Nothing of that VM is left: every
+    /// register is `None` and every frame, iterator and handler is gone.
+    pub fn with_buffers(program: &'p Program, buffers: VmBuffers) -> Self {
         let n = program.globals.len();
+        let VmBuffers { mut regs, mut live, mut frames, mut iterators } = buffers;
+        regs.clear();
+        regs.resize(n, Value::None);
+        live.clear();
+        live.resize(n, false);
+        frames.clear();
+        frames.reserve(64);
+        iterators.clear();
         Self {
             program,
             max_depth: 1000,
             allow_nonfinite: false,
             truthy: false,
-            quickening: std::env::var_os("PTL_VM_QUICKEN").is_none_or(|v| v != "0"),
+            quickening: quickening_default(),
             profile: None,
             sampler: ptl_tensor::profile::enabled().then(Default::default),
             native: None,
-            regs: vec![Value::None; n],
-            live: vec![false; n],
-            frames: Vec::with_capacity(64),
-            iterators: RegMap::default(),
+            regs,
+            live,
+            // `Frame` is covariant in its lifetime: the empty `'static` stack serves `'p`.
+            frames,
+            iterators,
             handlers: Vec::new(),
             fault: None,
             pending_exit: None,
             checked_writeback: None,
             fuel_left: 0,
+        }
+    }
+    /// Drop every value this VM holds and keep its storage for [`Vm::with_buffers`].
+    pub fn into_buffers(mut self) -> VmBuffers {
+        self.regs.clear();
+        self.live.clear();
+        self.iterators.clear();
+        let mut frames = std::mem::take(&mut self.frames);
+        frames.clear();
+        // Same layout (only the lifetime differs): collecting the empty stack in place keeps
+        // its allocation.
+        let frames: Vec<Frame<'static>> = frames.into_iter().map(|_| unreachable!("the frame stack is empty")).collect();
+        VmBuffers {
+            regs: std::mem::take(&mut self.regs),
+            live: std::mem::take(&mut self.live),
+            frames,
+            iterators: std::mem::take(&mut self.iterators),
         }
     }
     /// Take a new fuel grant from the sandbox (or a large one outside a sandbox).

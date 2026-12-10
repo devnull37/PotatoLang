@@ -205,7 +205,8 @@ impl SandboxError {
     pub fn is_limit(&self) -> bool {
         rt_sandbox::is_limit_code(&self.code)
     }
-    fn to_json(&self) -> String {
+    /// The error as one JSON object (`code`, `message`, `hint`, `line`, `col`, `symbol`).
+    pub fn to_json(&self) -> String {
         format!(
             "{{\"code\":{},\"message\":{},\"hint\":{},\"line\":{},\"col\":{},\"symbol\":{}}}",
             jstr(&self.code),
@@ -392,11 +393,14 @@ pub struct Sandbox {
     inputs: Vec<(String, String)>,
     input_error: Option<SandboxError>,
     tools: Tools,
+    /// The reusable host, runtime and state of [`Sandbox::eval_compiled`] (built on first use;
+    /// dropped when the policy, files or inputs change).
+    core: Option<Box<RunCore>>,
 }
 
 impl Sandbox {
     pub fn new(policy: SandboxPolicy) -> Self {
-        Sandbox { policy, vfs: VirtualFs::new(), inputs: vec![], input_error: None, tools: Rc::default() }
+        Sandbox { policy, vfs: VirtualFs::new(), inputs: vec![], input_error: None, tools: Rc::default(), core: None }
     }
     /// `Sandbox::new(SandboxPolicy::strict())`.
     pub fn strict() -> Self {
@@ -410,10 +414,12 @@ impl Sandbox {
         &self.policy
     }
     pub fn policy_mut(&mut self) -> &mut SandboxPolicy {
+        self.core = None;
         &mut self.policy
     }
     /// Add a read-write virtual file.
     pub fn with_virtual_file(mut self, path: &str, bytes: impl Into<Vec<u8>>) -> Self {
+        self.core = None;
         self.vfs.insert(path, bytes.into(), false);
         self
     }
@@ -423,6 +429,7 @@ impl Sandbox {
     }
     /// Add a read-only virtual file (writes fail with R222).
     pub fn with_read_only_file(mut self, path: &str, bytes: impl Into<Vec<u8>>) -> Self {
+        self.core = None;
         self.vfs.insert(path, bytes.into(), true);
         self
     }
@@ -433,6 +440,7 @@ impl Sandbox {
     /// The virtual filesystem the next execution starts from, to add, replace or remove files
     /// between executions.
     pub fn virtual_fs_mut(&mut self) -> &mut VirtualFs {
+        self.core = None;
         &mut self.vfs
     }
     /// Bind `name` to `value` as a top-level `let` the checker sees with its precise type.
@@ -443,6 +451,7 @@ impl Sandbox {
     }
     /// [`Sandbox::with_input`] on an existing sandbox (replaces an earlier input of that name).
     pub fn set_input(&mut self, name: &str, value: Value) -> &mut Self {
+        self.core = None;
         let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
         match literal(&value) {
@@ -489,7 +498,10 @@ impl Sandbox {
             return self.eval_on_worker(source);
         }
         match self.compile_parts(source) {
-            Ok((compiled, local)) => self.run_inline(&compiled, &local),
+            Ok((compiled, local)) => {
+                let core = self.core.get_or_insert_with(|| Box::new(RunCore::new(&self.policy, &self.vfs, &self.tools)));
+                core.receipt(&self.policy, &self.vfs, &compiled, &local)
+            }
             Err(r) => r,
         }
     }
@@ -539,18 +551,34 @@ impl Sandbox {
         if !stack::inline_ok() {
             return self.eval_on_worker(&inner.source);
         }
-        let local = match cache::get(inner.id) {
-            Some(l) => l,
-            None => match rebuild(inner) {
-                Ok(l) => {
-                    let l = Rc::new(l);
-                    cache::insert(inner.id, l.clone());
-                    l
-                }
-                Err(e) => return ExecutionReceipt::failed(&inner.source, self.policy.deterministic, e),
-            },
+        let local = match local_for(inner) {
+            Ok(l) => l,
+            Err(e) => return ExecutionReceipt::failed(&inner.source, self.policy.deterministic, e),
         };
-        self.run_inline(inner, &local)
+        let core = self.core.get_or_insert_with(|| Box::new(RunCore::new(&self.policy, &self.vfs, &self.tools)));
+        core.receipt(&self.policy, &self.vfs, inner, &local)
+    }
+
+    /// A reusable runner for compiled programs under this sandbox's policy, virtual files,
+    /// inputs and tools (a snapshot: later changes to this sandbox do not reach it; tools
+    /// registered later do). See [`SandboxRunner`].
+    pub fn runner(&self) -> SandboxRunner {
+        SandboxRunner {
+            sandbox: Sandbox {
+                policy: self.policy.clone(),
+                vfs: self.vfs.clone(),
+                inputs: self.inputs.clone(),
+                input_error: self.input_error.clone(),
+                tools: self.tools.clone(),
+                core: None,
+            },
+        }
+    }
+
+    /// [`Sandbox::runner`] that consumes the sandbox.
+    pub fn into_runner(mut self) -> SandboxRunner {
+        self.core = None;
+        SandboxRunner { sandbox: self }
     }
 
     /// The fallback path for callers with little stack: compile and run on a worker thread.
@@ -598,31 +626,6 @@ impl Sandbox {
             return Err(fail(e.clone()));
         }
         compile_job(&self.job(source)).map_err(fail)
-    }
-
-    /// Run a compiled program on this thread with the sandbox installed around it.
-    fn run_inline(&mut self, c: &Arc<CompiledInner>, local: &Local) -> ExecutionReceipt {
-        let state = SandboxState::new(self.policy.config());
-        let records: Rc<RefCell<Vec<ToolCallRecord>>> = Rc::default();
-        let run = catch_unwind(AssertUnwindSafe(|| {
-            let _guard = rt_sandbox::attach(state.clone());
-            if let Err(error) = c.facts.check(&self.policy.capabilities, c.offset, c.map.as_deref()) {
-                return Outcome { exit_code: 1, error: Some(error), ..Default::default() };
-            }
-            let tool = inline_tool(self.tools.clone(), self.policy.suspend_tools.clone(), records.clone());
-            execute(&self.policy, &self.vfs, c, local, &state, tool, None)
-        }));
-        let records = std::mem::take(&mut *records.borrow_mut());
-        match run {
-            Ok(outcome) => receipt(&state, outcome, records, &c.source_sha256, self.policy.deterministic),
-            Err(_) => {
-                let mut r = receipt(&state, Outcome::default(), records, &c.source_sha256, self.policy.deterministic);
-                r.ok = false;
-                r.exit_code = 70;
-                r.error = Some(SandboxError::new("I799", "the sandbox stopped without a result"));
-                r
-            }
-        }
     }
 
     /// Check and compile `source` on a new worker thread; the program starts at the first
@@ -674,8 +677,7 @@ impl Sandbox {
 
 /// The tool handler of an inline run: answers every call right here, as `eval` always did
 /// (a registered handler, or R222 for unknown and suspending tools).
-fn inline_tool(tools: Tools, suspend: Vec<String>, records: Rc<RefCell<Vec<ToolCallRecord>>>) -> ToolHandler {
-    let next_id = Cell::new(1u64);
+fn inline_tool(tools: Tools, suspend: Vec<String>, records: Rc<RefCell<Vec<ToolCallRecord>>>, next_id: Rc<Cell<u64>>) -> ToolHandler {
     Box::new(move |name, args, kwargs| {
         if !kwargs.is_empty() {
             return Err(Fault::wrong_type("tool_call takes positional arguments only"));
@@ -713,9 +715,186 @@ fn inline_tool(tools: Tools, suspend: Vec<String>, records: Rc<RefCell<Vec<ToolC
     })
 }
 
+/// The bytecode of a compiled program on this thread (built on this thread's first run).
+fn local_for(inner: &CompiledInner) -> Result<Rc<Local>, SandboxError> {
+    if let Some(l) = cache::get(inner.id) {
+        return Ok(l);
+    }
+    let l = Rc::new(rebuild(inner)?);
+    cache::insert(inner.id, l.clone());
+    Ok(l)
+}
+
+/// The reusable parts of an inline run: the sandbox state, the host (with its tool handler)
+/// and the runtime. Each run resets them in place to exactly what a new state, host and
+/// runtime would be: counters, clocks, sticky fault and denials zeroed, output emptied, stdin
+/// rewound, virtual files restored when the last run wrote any, the RNG reseeded, tool call
+/// ids restarted. Nothing a run does reaches the next one.
+struct RunCore {
+    tools: Tools,
+    state: Arc<SandboxState>,
+    runtime: Runtime<ObservedHost>,
+    records: Rc<RefCell<Vec<ToolCallRecord>>>,
+    next_call: Rc<Cell<u64>>,
+    /// The VM storage of the last run (emptied).
+    buffers: ptl_vm::VmBuffers,
+    /// The last run panicked: build everything again before the next one.
+    poisoned: bool,
+}
+
+impl RunCore {
+    fn new(policy: &SandboxPolicy, vfs: &VirtualFs, tools: &Tools) -> Self {
+        let state = SandboxState::new(policy.config());
+        let records: Rc<RefCell<Vec<ToolCallRecord>>> = Rc::default();
+        let next_call = Rc::new(Cell::new(1));
+        let mut host = SandboxHost::new(&state.config, vfs.clone()).with_stdin(&policy.stdin);
+        host.tools = Some(inline_tool(tools.clone(), policy.suspend_tools.clone(), records.clone(), next_call.clone()));
+        let runtime = Runtime::new(ObservedHost { inner: host, view: None }, policy.seed);
+        RunCore { tools: tools.clone(), state, runtime, records, next_call, buffers: Default::default(), poisoned: false }
+    }
+
+    /// Reset everything for a new run (see the type's docs).
+    fn reset(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs) {
+        match Arc::get_mut(&mut self.state) {
+            Some(state) => state.reset(),
+            // A thread of the last run still holds the old state: start a new one.
+            None => self.state = SandboxState::new(policy.config()),
+        }
+        self.runtime.host.inner.reset(&self.state.config, vfs);
+        self.runtime.rng = ptl_rt::builtins::rng::Philox::new(policy.seed);
+        self.records.borrow_mut().clear();
+        self.next_call.set(1);
+    }
+
+    /// Run `c` inline with the sandbox installed; `None` when the run panicked.
+    fn run(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs, c: &CompiledInner, local: &Local, timed: bool) -> Option<Run> {
+        if self.poisoned {
+            *self = RunCore::new(policy, vfs, &self.tools.clone());
+        }
+        self.reset(policy, vfs);
+        self.poisoned = true;
+        let state = &self.state;
+        let runtime = &mut self.runtime;
+        let buffers = &mut self.buffers;
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = rt_sandbox::attach(state.clone());
+            if let Err(error) = c.facts.check(&policy.capabilities, c.offset, c.map.as_deref()) {
+                return Run { exit_code: 1, error: Some(error), result: None, elapsed: Duration::ZERO, native_calls: 0 };
+            }
+            run_program(policy, c, local, state, runtime, Some(buffers), true, timed)
+        }))
+        .ok()?;
+        self.poisoned = false;
+        Some(run)
+    }
+
+    /// A full receipt (the one [`Sandbox::eval`] gives).
+    fn receipt(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs, c: &CompiledInner, local: &Local) -> ExecutionReceipt {
+        let run = self.run(policy, vfs, c, local, true);
+        let records = std::mem::take(&mut *self.records.borrow_mut());
+        let Some(run) = run else {
+            let mut r = receipt(&self.state, Outcome::default(), records, &c.source_sha256, policy.deterministic);
+            r.ok = false;
+            r.exit_code = 70;
+            r.error = Some(SandboxError::new("I799", "the sandbox stopped without a result"));
+            return r;
+        };
+        let host = &mut self.runtime.host.inner;
+        let written = host.vfs.written();
+        let files = written.iter().filter_map(|n| host.vfs.get(n).map(|b| (n.clone(), b.to_vec()))).collect();
+        let result = run.result.and_then(|v| pack(v).ok());
+        let outcome = Outcome {
+            exit_code: run.exit_code,
+            result,
+            stdout: std::mem::take(&mut host.stdout),
+            error: run.error,
+            elapsed: run.elapsed,
+            written,
+            files,
+            native_calls: run.native_calls,
+        };
+        receipt(&self.state, outcome, records, &c.source_sha256, policy.deterministic)
+    }
+
+    /// Only the result value (no receipt, no JSON).
+    fn value(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs, c: &CompiledInner, local: &Local) -> Result<Value, SandboxError> {
+        let run = self.run(policy, vfs, c, local, false);
+        let Some(run) = run else {
+            return Err(SandboxError::new("I799", "the sandbox stopped without a result"));
+        };
+        if let Some(e) = run.error {
+            return Err(e);
+        }
+        if run.exit_code != 0 {
+            return Err(SandboxError::new(EXIT_CODE, format!("the program exited with code {}", run.exit_code)));
+        }
+        Ok(match run.result {
+            None => Value::None,
+            // The receipt's result is the value as it leaves the sandbox: plain data, copied.
+            Some(v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_))) => v,
+            Some(v) => pack(v).map(unpack).unwrap_or(Value::None),
+        })
+    }
+}
+
+/// [`SandboxError::code`] of [`SandboxRunner::run_value`] for a program that called `exit(n)`
+/// with `n != 0` (the receipt reports it as `exit_code` without an error).
+pub const EXIT_CODE: &str = "EXIT";
+
+/// Runs compiled programs again and again on one thread with almost no setup: the sandbox
+/// state, host, runtime and tool handler are made once and reset in place before every run
+/// (see [`Sandbox::runner`]). Every run is as isolated as [`Sandbox::eval_compiled`]: same
+/// policy, capabilities and budgets, a fresh view of the virtual files and inputs, empty
+/// output, a reseeded RNG, and no globals, files, output, faults or tool records carried over.
+pub struct SandboxRunner {
+    sandbox: Sandbox,
+}
+
+impl SandboxRunner {
+    /// The full receipt ([`Sandbox::eval_compiled`] gives the same one).
+    pub fn run(&mut self, program: &CompiledProgram) -> ExecutionReceipt {
+        self.sandbox.eval_compiled(program)
+    }
+
+    /// Only the result: the value of the last top-level expression (else of a global
+    /// `result`; `None` when there is neither), or the error. No receipt and no JSON are made,
+    /// but every capability and budget holds exactly as in [`SandboxRunner::run`]. A program
+    /// that calls `exit(n)` with `n != 0` gives an error with code [`EXIT_CODE`].
+    pub fn run_value(&mut self, program: &CompiledProgram) -> Result<Value, SandboxError> {
+        let sb = &mut self.sandbox;
+        let inner = &program.inner;
+        if !sb.compatible(inner) || !stack::inline_ok() {
+            let r = sb.eval_compiled(program);
+            return match r.error {
+                Some(e) => Err(e),
+                None if r.exit_code != 0 => Err(SandboxError::new(EXIT_CODE, format!("the program exited with code {}", r.exit_code))),
+                None => Ok(r.result.unwrap_or(Value::None)),
+            };
+        }
+        let local = local_for(inner)?;
+        let core = sb.core.get_or_insert_with(|| Box::new(RunCore::new(&sb.policy, &sb.vfs, &sb.tools)));
+        core.value(&sb.policy, &sb.vfs, inner, &local)
+    }
+
+    /// The policy every run uses.
+    pub fn policy(&self) -> &SandboxPolicy {
+        self.sandbox.policy()
+    }
+
+    /// Register a synchronous host tool (as [`Sandbox::register_tool`]).
+    pub fn register_tool(
+        &mut self,
+        name: &str,
+        handler: impl FnMut(&[Value], &[(String, Value)]) -> Result<Value, String> + 'static,
+    ) -> &mut Self {
+        self.sandbox.register_tool(name, handler);
+        self
+    }
+}
+
 /// The receipt of a finished execution.
 fn receipt(state: &SandboxState, o: Outcome, tool_calls: Vec<ToolCallRecord>, source_sha256: &str, deterministic: bool) -> ExecutionReceipt {
-    let u = state.usage();
+    let u = state.counters();
     let result = o.result.map(unpack);
     let result_json = result.as_ref().map_or("null".into(), value_json);
     let error = o.error;
@@ -811,15 +990,20 @@ struct Local {
     program: Box<ptl_vm::Program>,
     #[cfg_attr(not(feature = "jit"), allow(dead_code))]
     hir: Box<crate::yukon::hir::Hir>,
+    /// The global that holds the result: the captured last expression, else `result`.
+    result_slot: Option<usize>,
 }
 
 impl Local {
-    fn new(hir: crate::yukon::hir::Hir, program: ptl_vm::Program) -> Self {
+    fn new(hir: crate::yukon::hir::Hir, program: ptl_vm::Program, capture: bool) -> Self {
+        let wanted = if capture { RESULT_NAME } else { "result" };
+        let result_slot = program.globals.iter().position(|n| n == wanted);
         Local {
             #[cfg(feature = "jit")]
             tier: RefCell::new(None),
             program: Box::new(program),
             hir: Box::new(hir),
+            result_slot,
         }
     }
 }
@@ -839,7 +1023,7 @@ fn rebuild(c: &CompiledInner) -> Result<Local, SandboxError> {
         return Err(sandbox_error(d, c.offset, c.map.as_deref()));
     }
     let program = crate::vm::yukon::compile_hir(&checked.hir, &c.text, SANDBOX_FILE).map_err(|d| sandbox_error(&d, c.offset, c.map.as_deref()))?;
-    Ok(Local::new(checked.hir, program))
+    Ok(Local::new(checked.hir, program, c.capture))
 }
 
 /// Per-thread bytecode of recently run compiled programs (bytecode holds `Rc`s, so each
@@ -1288,7 +1472,8 @@ fn compile_job(job: &Job) -> Result<(Arc<CompiledInner>, Local), SandboxError> {
         real_imports: prepared.real_imports,
         facts: StaticFacts::of(&prepared.checked),
     });
-    Ok((inner, Local::new(prepared.checked.hir, program)))
+    let capture = inner.capture;
+    Ok((inner, Local::new(prepared.checked.hir, program, capture)))
 }
 
 /// Check the program (with inputs and result capture).
@@ -1365,7 +1550,7 @@ fn prepare(job: &Job) -> Result<Prepared, SandboxError> {
 /// Rewrite the last top-level expression statement into `let __sandbox_result = <expr>`.
 fn capture_last_expression(source: &str) -> Option<String> {
     use crate::yukon::ast::{ExprKind, StmtKind};
-    let (program, diags) = crate::yukon::parse_program(source, SANDBOX_FILE);
+    let (program, diags) = crate::yukon::parse_program_unverified(source, SANDBOX_FILE);
     if diags.iter().any(Diag::is_error) {
         return None;
     }
@@ -1416,15 +1601,46 @@ fn execute(
     tool: ToolHandler,
     view: Option<Rc<RefCell<String>>>,
 ) -> Outcome {
+    let mut host = SandboxHost::new(&state.config, vfs.clone()).with_stdin(&policy.stdin);
+    host.tools = Some(tool);
+    let mut runtime = Runtime::new(ObservedHost { inner: host, view }, policy.seed);
+    let run = run_program(policy, c, local, state, &mut runtime, None, false, true);
+    let result = run.result.and_then(|v| pack(v).ok());
+    let host = runtime.host.inner;
+    let written = host.vfs.written();
+    let files = written.iter().filter_map(|n| host.vfs.get(n).map(|b| (n.clone(), b.to_vec()))).collect();
+    Outcome { exit_code: run.exit_code, result, stdout: host.stdout, error: run.error, elapsed: run.elapsed, written, files, native_calls: run.native_calls }
+}
+
+/// What the VM decided in one run; the host keeps the output and files.
+struct Run {
+    exit_code: i32,
+    error: Option<SandboxError>,
+    /// The result value (`None` after an error, or when it is `None`).
+    result: Option<Value>,
+    elapsed: Duration,
+    native_calls: u64,
+}
+
+/// Run a compiled program on a ready host and runtime (a new VM, on `buffers` when given;
+/// JIT code is reused). `fresh`: the state was reset just now, so its clock starts here.
+/// `timed`: measure the run's active time (receipts report it).
+fn run_program(
+    policy: &SandboxPolicy,
+    c: &CompiledInner,
+    local: &Local,
+    state: &Arc<SandboxState>,
+    runtime: &mut Runtime<ObservedHost>,
+    mut buffers: Option<&mut ptl_vm::VmBuffers>,
+    fresh: bool,
+    timed: bool,
+) -> Run {
     let offset = c.offset;
     let program: &ptl_vm::Program = &local.program;
     if policy.capabilities.threads {
         crate::vm::threads::install(&c.text, SANDBOX_FILE);
     }
-    let mut host = SandboxHost::new(&state.config, vfs.clone()).with_stdin(&policy.stdin);
-    host.tools = Some(tool);
-    let mut runtime = Runtime::new(ObservedHost { inner: host, view }, policy.seed);
-    let paused_before = state.elapsed();
+    let paused_before = if fresh { Duration::ZERO } else { state.elapsed() };
     // Count the program's own heap and fuel, not the compiler's.
     rt_sandbox::reset_memory();
     #[allow(unused_mut)]
@@ -1436,7 +1652,10 @@ fn execute(
     #[cfg(feature = "jit")]
     let mut fresh_tier = None;
     let (run, result) = {
-        let mut vm = ptl_vm::Vm::new(program);
+        let mut vm = match buffers.as_deref_mut() {
+            Some(b) => ptl_vm::Vm::with_buffers(program, std::mem::take(b)),
+            None => ptl_vm::Vm::new(program),
+        };
         vm.max_depth = 1000;
         vm.truthy = c.dialect == Dialect::Python;
         #[cfg(feature = "jit")]
@@ -1445,7 +1664,10 @@ fn execute(
         } else if let Some(slot) = cached_tier.as_deref_mut() {
             let tier = match slot {
                 Some(t) => {
-                    ptl_rt::thread::enable_native();
+                    // Thread workers run native code only when threads are granted.
+                    if policy.capabilities.threads {
+                        ptl_rt::thread::enable_native();
+                    }
                     t
                 }
                 None => {
@@ -1466,16 +1688,18 @@ fn execute(
             vm.native = Some(Box::new(TierRef(tier)));
             Some((stats, 0))
         };
-        let run = vm.run(&mut runtime);
-        let wanted = if c.capture { RESULT_NAME } else { "result" };
-        let result = program.globals.iter().position(|n| n == wanted).and_then(|slot| vm.global(slot).cloned());
+        let run = vm.run(runtime);
+        let result = local.result_slot.and_then(|slot| vm.global(slot).cloned());
         #[cfg(feature = "jit")]
         if let Some((stats, before)) = stats {
             native_calls = (stats.borrow().native_calls - before) as u64;
         }
+        if let Some(b) = buffers {
+            *b = vm.into_buffers();
+        }
         (run, result)
     };
-    let elapsed = state.elapsed().saturating_sub(paused_before);
+    let elapsed = if timed { state.elapsed().saturating_sub(paused_before) } else { Duration::ZERO };
     let error_from = |e: ptl_vm::VmFault| {
         let d = crate::vm::yukon::diagnostic(e, &c.text);
         sandbox_error(&d, offset, c.map.as_deref())
@@ -1485,7 +1709,8 @@ fn execute(
         Err(e) => (1, Some(error_from(e))),
     };
     // A budget fault reached while unwinding wins over the fault it caused.
-    let error = match (error, rt_sandbox::tripped()) {
+    let tripped = if error.is_some() { rt_sandbox::tripped() } else { None };
+    let error = match (error, tripped) {
         (Some(mut e), Some(t)) if e.code != t.code && (rt_sandbox::is_limit_code(t.code) || t.code == rt_sandbox::CAPABILITY_DENIED) => {
             e.code = t.code.into();
             e.message = t.msg;
@@ -1495,13 +1720,10 @@ fn execute(
         (e, _) => e,
     };
     let result = match (&error, result) {
-        (None, Some(v)) if !v.is_none() => pack(v).ok(),
+        (None, Some(v)) if !v.is_none() => Some(v),
         _ => None,
     };
-    let host = runtime.host.inner;
-    let written = host.vfs.written();
-    let files = written.iter().filter_map(|n| host.vfs.get(n).map(|b| (n.clone(), b.to_vec()))).collect();
-    Outcome { exit_code, result, stdout: host.stdout, error, elapsed, written, files, native_calls }
+    Run { exit_code, error, result, elapsed, native_calls }
 }
 
 /// The sandbox host plus (in sessions) a view of its output for suspended receipts.

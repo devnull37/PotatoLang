@@ -366,13 +366,20 @@ fn format_call(template: &str, args: &[Expr]) -> Option<String> {
 
 /// Public F5 front end. The strict F4 parser remains available as `yukon::parser::parse_program`.
 pub fn parse_program(src: &str, file: &str) -> (Program, Vec<Diag>) {
-    let (program, mut diags) = parse_unverified(src, file);
-    parser::verify_fixes(&mut diags, src, file, |s| parse_unverified(s, file).1);
+    let (program, mut diags) = parse_unverified(src, file, true);
+    // Verification only reads the codes and counts of the re-parse, so the re-parse skips
+    // verifying its own fixes (nested verification grew with the cube of the error count).
+    parser::verify_fixes(&mut diags, src, file, |s| parse_unverified(s, file, false).1);
     (program, diags)
 }
-fn parse_unverified(src: &str, file: &str) -> (Program, Vec<Diag>) {
+/// [`parse_program`] without fix verification: the same program and diagnostics (fixes
+/// unchecked). For front ends that drop fixes, such as the sandbox.
+pub fn parse_program_unverified(src: &str, file: &str) -> (Program, Vec<Diag>) {
+    parse_unverified(src, file, false)
+}
+fn parse_unverified(src: &str, file: &str, verify_inner: bool) -> (Program, Vec<Diag>) {
     let n = normalize(src, file);
-    let (mut program, ds) = parser::parse_program(&n.source, file);
+    let (mut program, ds) = if verify_inner { parser::parse_program(&n.source, file) } else { parser::parse_program_unverified(&n.source, file) };
     let maps: Vec<_> = n.maps.iter().map(|(original, canonical, edits)| SourceMap::new(original, canonical, edits)).collect();
     for map in maps.iter().rev() { super::walk::program(&mut program, &mut |p| *p = map.pos(*p)); }
     let mut diags = n.diags;

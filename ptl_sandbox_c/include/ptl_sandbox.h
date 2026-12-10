@@ -12,6 +12,7 @@
  *     ptl_sandbox_free_string(), never with free(). They are never NULL, except where noted.
  *   - `const char*` results (version, program hash) are owned by the library: never free them.
  *   - Programs from ptl_sandbox_compile*() are released with ptl_sandbox_free_program().
+ *   - Runners from ptl_sandbox_runner_new*() are released with ptl_sandbox_runner_free().
  *   - Host tools answer through `reply` (see PtlToolCallback); the library copies the text
  *     before `reply` returns, so the tool keeps ownership of its own buffer.
  *
@@ -51,6 +52,7 @@ extern "C" {
 #endif
 
 typedef struct PtlCompiledProgram PtlCompiledProgram;
+typedef struct PtlRunner PtlRunner;
 
 /* How a host tool answers. `text` is a JSON value when is_error == 0, else an error message
  * the program sees as a failed tool call (R218). The text is copied before reply returns.
@@ -93,6 +95,36 @@ char *ptl_sandbox_eval_compiled_json(const PtlCompiledProgram *prog, const char 
 char *ptl_sandbox_eval_compiled_with_tools_json(const PtlCompiledProgram *prog,
                                                 const char *request_json, PtlToolCallback cb,
                                                 void *user_data);
+
+/* A reusable runner: a request without `code` (dialect, budgets, inputs, files,
+ * read_only_files, allow_hosts; NULL means "{}") parsed once, plus a sandbox state, host and
+ * VM storage that every run resets in place. Each run is as isolated as
+ * ptl_sandbox_eval_compiled_json with the same request: nothing (globals, files, output,
+ * faults, tool records, RNG state) carries over. Returns NULL on failure and, when
+ * err_json_out != NULL, stores an error receipt there (set to NULL on success).
+ * One call at a time per runner: a concurrent or re-entrant call is refused (A606), never
+ * raced. Use one runner per thread, or a lock. */
+PtlRunner *ptl_sandbox_runner_new(const char *request_json, char **err_json_out);
+
+/* As ptl_sandbox_runner_new; tools.NAME(...) for each NAME in request.tools calls `cb` with
+ * `user_data` (both must stay valid until the runner is freed). */
+PtlRunner *ptl_sandbox_runner_new_with_tools(const char *request_json, PtlToolCallback cb,
+                                             void *user_data, char **err_json_out);
+
+/* Run a compiled program on a runner. Returns the receipt (as ptl_sandbox_eval_compiled_json
+ * gives it; free with ptl_sandbox_free_string). Never NULL. */
+char *ptl_sandbox_runner_run_compiled(PtlRunner *runner, const PtlCompiledProgram *prog);
+
+/* Run a compiled program on a runner and return only the outcome: *ok_out = 1 and the JSON
+ * of the result value (null when there is none), or *ok_out = 0 and the error object
+ * {"code","message","hint","line","col","symbol"} (code "EXIT" for exit(n) with n != 0).
+ * Every capability and budget holds; only the receipt is skipped. Free the string with
+ * ptl_sandbox_free_string. Never NULL. */
+char *ptl_sandbox_runner_run_compiled_value(PtlRunner *runner, const PtlCompiledProgram *prog,
+                                            int *ok_out);
+
+/* Free a runner (NULL is a no-op). No call may use it afterwards. */
+void ptl_sandbox_runner_free(PtlRunner *runner);
 
 /* SHA-256 (hex) of the program source. Owned by the program: valid until it is freed. */
 const char *ptl_sandbox_program_sha256(const PtlCompiledProgram *prog);

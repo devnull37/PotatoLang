@@ -32,6 +32,35 @@ impl Range {
         let (lo, hi) = self.arithmetic(op, b);
         lo >= i64::MIN as i128 && hi <= i64::MAX as i128
     }
+    /// Python `a % b` (the sign of the divisor), on the path where `b != 0`.
+    pub fn modulo(a: Self, b: Self) -> Self {
+        if b.lo > 0 {
+            // [0, b.hi - 1]; a non-negative dividend below every divisor is unchanged.
+            if a.lo >= 0 && a.hi < b.lo { a } else { Self { lo: 0, hi: if a.lo >= 0 { a.hi.min(b.hi - 1) } else { b.hi - 1 } } }
+        } else if b.hi < 0 {
+            Self { lo: b.lo + 1, hi: 0 }
+        } else {
+            Self::FULL
+        }
+    }
+    /// Python `a // b` (rounds toward negative infinity) for positive divisors.
+    pub fn floordiv(a: Self, b: Self) -> Self {
+        if b.lo <= 0 {
+            return Self::FULL;
+        }
+        // Monotonic in `a` for a fixed positive `b`, and in `b` for a fixed sign of `a`.
+        let qs = [a.lo.div_euclid(b.lo), a.lo.div_euclid(b.hi), a.hi.div_euclid(b.lo), a.hi.div_euclid(b.hi)];
+        Self { lo: *qs.iter().min().unwrap(), hi: *qs.iter().max().unwrap() }
+    }
+    /// `a & b`: a non-negative operand bounds the result.
+    pub fn bitand(a: Self, b: Self) -> Self {
+        match (a.lo >= 0, b.lo >= 0) {
+            (true, true) => Self { lo: 0, hi: a.hi.min(b.hi) },
+            (true, false) => Self { lo: 0, hi: a.hi },
+            (false, true) => Self { lo: 0, hi: b.hi },
+            (false, false) => Self::FULL,
+        }
+    }
     fn result(self, op: BinOp, b: Self) -> Self {
         let (lo, hi) = self.arithmetic(op, b);
         let (lo, hi) = (lo.max(i64::MIN as i128), hi.min(i64::MAX as i128));
@@ -137,6 +166,17 @@ impl Analysis<'_> {
                 self.refine(a, *op == BinOp::And, &mut right, 0);
                 self.expr(b, &right);
                 Val::Other
+            }
+            Binary(op @ (BinOp::Mod | BinOp::FloorDiv | BinOp::BitAnd), a, b) => {
+                // Integer operands only (float `%` and `//` share the opcodes).
+                match (self.expr(a, flow), self.expr(b, flow)) {
+                    (Val::Int(x), Val::Int(y)) => match op {
+                        BinOp::Mod => Val::Int(Range::modulo(x, y)),
+                        BinOp::FloorDiv => Val::Int(Range::floordiv(x, y)),
+                        _ => Val::Int(Range::bitand(x, y)),
+                    },
+                    _ => Val::Other,
+                }
             }
             Binary(_, a, b) | Index(a, b) | TensorDim(a, b) => {
                 self.expr(a, flow); self.expr(b, flow); Val::Other
@@ -310,5 +350,52 @@ impl Analysis<'_> {
             }
         } }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Range;
+
+    fn r(lo: i64, hi: i64) -> Range {
+        Range { lo, hi }
+    }
+
+    /// Every result of `f` over small operand ranges lies in the computed interval.
+    fn check(f: fn(i64, i64) -> Option<i64>, interval: fn(Range, Range) -> Range) {
+        let ends = [-9i64, -7, -3, -1, 0, 1, 2, 5, 7, 11];
+        for &alo in &ends {
+            for &ahi in ends.iter().filter(|h| **h >= alo) {
+                for &blo in &ends {
+                    for &bhi in ends.iter().filter(|h| **h >= blo) {
+                        let got = interval(r(alo, ahi), r(blo, bhi));
+                        for x in alo..=ahi {
+                            for y in blo..=bhi {
+                                if let Some(v) = f(x, y) {
+                                    assert!(got.lo <= v && v <= got.hi, "{x} op {y} = {v} outside {got:?}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn modulo_floordiv_and_bitand_intervals_are_sound() {
+        check(|x, y| (y != 0).then(|| {
+            // Python modulo: the sign of the divisor.
+            let m = x % y;
+            if m != 0 && (m < 0) != (y < 0) { m + y } else { m }
+        }), Range::modulo);
+        check(|x, y| (y != 0).then(|| {
+            let q = x / y;
+            if (x % y != 0) && ((x < 0) != (y < 0)) { q - 1 } else { q }
+        }), Range::floordiv);
+        check(|x, y| Some(x & y), Range::bitand);
+        assert_eq!(Range::modulo(r(0, i64::MAX), r(1000003, 1000003)), r(0, 1000002));
+        assert_eq!(Range::modulo(r(0, 5), r(7, 7)), r(0, 5));
+        assert_eq!(Range::floordiv(r(i64::MIN, i64::MAX), r(7, 7)), r(i64::MIN.div_euclid(7), i64::MAX / 7));
     }
 }

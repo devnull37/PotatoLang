@@ -14,7 +14,7 @@ pub mod parser;
 pub mod resolver;
 
 pub use parser::{parse_expr, parse_expr_lines, verify_fixes};
-pub use crate::fmt::foreign::parse_program;
+pub use crate::fmt::foreign::{parse_program, parse_program_unverified};
 pub use resolver::{check_program, check_with_loader, resolve_program, CheckedProgram, Resolution};
 
 // F8 typed HIR and whole-program checker. Resolver-only entry points remain available for

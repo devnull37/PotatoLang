@@ -18,6 +18,11 @@ pub const KEYWORDS: &[&str] = &[
     "or", "not", "true", "false", "nothing",
 ];
 
+/// Deepest block nesting (`if` in `while` in `fn` ...) before E100.
+pub const MAX_BLOCK_DEPTH: usize = 100;
+/// Deepest expression nesting (brackets, unary chains, `^` chains) before E100.
+pub const MAX_EXPR_DEPTH: usize = 256;
+
 /// Calls that are statements, not values: they must sit on a line of their own.
 pub const STATEMENT_CALLS: &[&str] = &["sleep", "exit", "clear", "remove"];
 
@@ -227,6 +232,11 @@ impl Parser {
         if kind == Block::Top {
             return self.block_inner(kind, open_line, open_word);
         }
+        if self.nesting >= MAX_BLOCK_DEPTH {
+            return Err(PotatoError::syntax(open_line, 1, 1, format!("Blocks are nested more than {MAX_BLOCK_DEPTH} levels deep here."))
+                .with_code(codes::SYNTAX)
+                .with_hint("Move the inner blocks into a function."));
+        }
         self.nesting += 1;
         let r = self.block_inner(kind, open_line, open_word);
         self.nesting -= 1;
@@ -331,7 +341,7 @@ impl Parser {
             let (col, len) = self.after_line(line);
             return Err(PotatoError::syntax(line, col, len, format!("I expected {} here, but the line ends.", what)).with_code(codes::UNEXPECTED));
         }
-        let mut ep = ExprParser { toks, i: 0, line, calls: &mut self.calls };
+        let mut ep = ExprParser { toks, i: 0, line, calls: &mut self.calls, depth: 0 };
         let e = ep.expr()?;
         if ep.i < toks.len() {
             let t = &toks[ep.i];
@@ -1072,6 +1082,8 @@ pub struct ExprParser<'t, 'c> {
     i: usize,
     line: usize,
     calls: &'c mut Vec<(String, usize, usize, usize, usize)>,
+    /// Open nested expressions (E100 past [`MAX_EXPR_DEPTH`]).
+    depth: usize,
 }
 
 impl<'t, 'c> ExprParser<'t, 'c> {
@@ -1102,7 +1114,21 @@ impl<'t, 'c> ExprParser<'t, 'c> {
     }
 
     pub fn expr(&mut self) -> PResult<Expr> {
-        self.or()
+        self.nested(Self::or)
+    }
+
+    /// Run `f` one nesting level deeper (E100 past [`MAX_EXPR_DEPTH`]).
+    fn nested(&mut self, f: impl FnOnce(&mut Self) -> PResult<Expr>) -> PResult<Expr> {
+        if self.depth >= MAX_EXPR_DEPTH {
+            let col = self.peek().map_or(1, |t| t.col);
+            return Err(PotatoError::syntax(self.line, col, 1, format!("This expression is nested more than {MAX_EXPR_DEPTH} levels deep."))
+                .with_code(codes::SYNTAX)
+                .with_hint("Split it into steps with 'let' names."));
+        }
+        self.depth += 1;
+        let r = f(self);
+        self.depth -= 1;
+        r
     }
 
     fn or(&mut self) -> PResult<Expr> {
@@ -1241,6 +1267,10 @@ impl<'t, 'c> ExprParser<'t, 'c> {
     }
 
     fn unary(&mut self) -> PResult<Expr> {
+        self.nested(Self::unary_inner)
+    }
+
+    fn unary_inner(&mut self) -> PResult<Expr> {
         let start = self.i;
         if let Some(t) = self.peek() {
             if t.is_sym("-") {
@@ -1347,7 +1377,7 @@ impl<'t, 'c> ExprParser<'t, 'c> {
                             if toks.is_empty() {
                                 return Err(PotatoError::syntax(self.line, *col, 1, "These braces are empty.").with_code(codes::TEXT));
                             }
-                            let mut sub = ExprParser { toks: &toks, i: 0, line: self.line, calls: self.calls };
+                            let mut sub = ExprParser { toks: &toks, i: 0, line: self.line, calls: self.calls, depth: self.depth };
                             let e = sub.expr()?;
                             if sub.i < toks.len() {
                                 let bad = &toks[sub.i];

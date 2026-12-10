@@ -117,6 +117,16 @@ def _load() -> ctypes.CDLL:
             lib.ptl_sandbox_free_program.argtypes = [ctypes.c_void_p]
             lib.ptl_sandbox_free_string.restype = None
             lib.ptl_sandbox_free_string.argtypes = [ctypes.c_void_p]
+            lib.ptl_sandbox_runner_new.restype = ctypes.c_void_p
+            lib.ptl_sandbox_runner_new.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+            lib.ptl_sandbox_runner_new_with_tools.restype = ctypes.c_void_p
+            lib.ptl_sandbox_runner_new_with_tools.argtypes = [ctypes.c_char_p, _TOOL_CB, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+            lib.ptl_sandbox_runner_run_compiled.restype = ctypes.c_void_p
+            lib.ptl_sandbox_runner_run_compiled.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            lib.ptl_sandbox_runner_run_compiled_value.restype = ctypes.c_void_p
+            lib.ptl_sandbox_runner_run_compiled_value.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+            lib.ptl_sandbox_runner_free.restype = None
+            lib.ptl_sandbox_runner_free.argtypes = [ctypes.c_void_p]
             _lib = lib
     return _lib
 
@@ -141,9 +151,12 @@ def version() -> str:
 
 
 @dataclass(frozen=True)
-class SandboxError:
+class SandboxError(Exception):
     """Why a run failed: ``code`` is stable (R222 capability, R223 fuel, R224 memory, R225 time,
-    R226 output, E1xx check errors, ...); ``line``/``col`` point into the submitted source."""
+    R226 output, E1xx check errors, ``EXIT`` for ``exit(n)`` with ``n != 0`` from
+    ``Sandbox.eval_compiled_value``, ...); ``line``/``col`` point into the submitted source.
+
+    It is data in ``Receipt.error`` and the exception ``Sandbox.eval_compiled_value`` raises."""
 
     code: str
     message: str
@@ -182,7 +195,9 @@ class Receipt:
     def from_json(cls, text: str) -> "Receipt":
         d = json.loads(text)
         e = d.get("error")
-        return cls(
+        # The fields directly (a frozen dataclass's __init__ pays a guarded setattr per field).
+        r = object.__new__(cls)
+        r.__dict__.update(
             ok=bool(d.get("ok")),
             exit_code=int(d.get("exit_code", 1)),
             result=d.get("result"),
@@ -196,9 +211,10 @@ class Receipt:
             tool_calls=list(d.get("tool_calls") or []),
             capabilities_denied=list(d.get("capabilities_denied") or []),
             files=dict(d.get("files") or {}),
-            error=SandboxError(**{k: e.get(k) for k in ("code", "message", "hint", "line", "col", "symbol")}) if e else None,
+            error=_error(e) if e else None,
             raw_json=text,
         )
+        return r
 
     @property
     def error_code(self) -> Optional[str]:
@@ -209,6 +225,10 @@ class Receipt:
         if not self.ok:
             raise SandboxRunError(self)
         return self
+
+
+def _error(e: Dict[str, Any]) -> SandboxError:
+    return SandboxError(**{k: e.get(k) for k in ("code", "message", "hint", "line", "col", "symbol")})
 
 
 class SandboxRunError(Exception):
@@ -282,8 +302,18 @@ ToolFn = Callable[..., Any]
 class Sandbox:
     """A sandbox policy plus virtual files, inputs and host tools.
 
-    Builder methods return ``self``, so calls chain. A ``Sandbox`` holds no native state:
-    every ``eval`` gets a fresh VM, heap, virtual filesystem and budget."""
+    Builder methods return ``self``, so calls chain. Every run gets a fresh VM, heap, virtual
+    filesystem and budget. ``eval_compiled`` and ``eval_compiled_value`` run on a native runner
+    the sandbox keeps (made again whenever the policy, files, inputs or tools change); free it
+    with ``close()`` or a ``with`` block (``__del__`` frees it too)."""
+
+    # Changing one of these rebuilds the native runner before the next compiled run.
+    _POLICY = frozenset(("dialect", "fuel", "memory_mb", "timeout_ms", "output_kb", "jit", "deterministic", "seed"))
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        object.__setattr__(self, name, value)
+        if name in Sandbox._POLICY:
+            object.__setattr__(self, "_version", self.__dict__.get("_version", 0) + 1)
 
     def __init__(
         self,
@@ -314,6 +344,11 @@ class Sandbox:
         self._tools: Dict[str, ToolFn] = {}
         self._version = 0  # bumped by every builder call (invalidates the cached request)
         self._compiled_req: Optional[tuple] = None
+        # The native runner of compiled runs: (key, handle, callback kept alive).
+        self._runner: Optional[tuple] = None
+        self._runner_lock = threading.Lock()
+        self._escaped: List[BaseException] = []
+        self._ok = ctypes.c_int(0)
 
     @classmethod
     def strict_python(cls, **limits: Any) -> "Sandbox":
@@ -448,14 +483,121 @@ class Sandbox:
         self._compiled_req = (key, data)
         return data
 
-    def eval_compiled(self, program: CompiledProgram) -> Receipt:
-        """Run a compiled program under this sandbox's policy, files, inputs and tools."""
+    def _eval_compiled_request(self, program: CompiledProgram) -> Receipt:
+        """A compiled run from a request (the path when no runner can be made)."""
         lib = _load()
         data = self._compiled_request()
         ptr = program._ptr()
         if self._tools:
             return self._with_tools(lambda cb: lib.ptl_sandbox_eval_compiled_with_tools_json(ptr, data, cb, None))
         return Receipt.from_json(_take_string(lib, lib.ptl_sandbox_eval_compiled_json(ptr, data)))
+
+    def _runner_handle(self, lib: ctypes.CDLL) -> Optional[int]:
+        """The native runner for the current policy (call with ``_runner_lock`` held), or None
+        when the policy is invalid (the request path then reports why)."""
+        key = self._version
+        if self._runner is not None and self._runner[0] == key:
+            return self._runner[1]
+        self._free_runner()
+        data = json.dumps(self._request()).encode()
+        err = ctypes.c_void_p()
+        cb = None
+        if self._tools:
+            tools = dict(self._tools)
+            escaped = self._escaped
+
+            def dispatch(_user: Any, name: bytes, args_json: bytes, reply: Any, ctx: Any) -> None:
+                try:
+                    fn = tools[name.decode()]
+                    value = fn(*json.loads(args_json.decode()))
+                    text = json.dumps(value)
+                except Exception as e:  # the program sees a failed tool call
+                    reply(ctx, f"{type(e).__name__}: {e}".encode(), 1)
+                    return
+                except BaseException as e:  # KeyboardInterrupt, SystemExit: re-raised after the run
+                    escaped.append(e)
+                    reply(ctx, b"the host interrupted the tool call", 1)
+                    return
+                reply(ctx, text.encode(), 0)
+
+            cb = _TOOL_CB(dispatch)  # kept alive with the runner
+            handle = lib.ptl_sandbox_runner_new_with_tools(data, cb, None, ctypes.byref(err))
+        else:
+            handle = lib.ptl_sandbox_runner_new(data, ctypes.byref(err))
+        if err.value:
+            lib.ptl_sandbox_free_string(err.value)
+        if not handle:
+            return None
+        self._runner = (key, handle, cb)
+        return handle
+
+    def _free_runner(self) -> None:
+        runner, self._runner = self._runner, None
+        if runner is not None and _lib is not None:
+            _lib.ptl_sandbox_runner_free(runner[1])
+
+    def _rethrow(self) -> None:
+        if self._escaped:
+            e = self._escaped[0]
+            self._escaped.clear()
+            raise e
+
+    def eval_compiled(self, program: CompiledProgram) -> Receipt:
+        """Run a compiled program under this sandbox's policy, files, inputs and tools."""
+        lib = _lib or _load()
+        ptr = program._ptr()
+        with self._runner_lock:
+            runner = self._runner
+            handle = runner[1] if runner is not None and runner[0] == self._version else self._runner_handle(lib)
+            if handle is not None:
+                text = _take_string(lib, lib.ptl_sandbox_runner_run_compiled(handle, ptr))
+                if self._escaped:
+                    self._rethrow()
+                return Receipt.from_json(text)
+        return self._eval_compiled_request(program)
+
+    def eval_compiled_value(self, program: CompiledProgram) -> Any:
+        """Run a compiled program and return only its result (the value of the last
+        expression, else of a global ``result``; ``None`` when there is neither). Raises
+        ``SandboxError`` when the run fails. Same policy, capabilities and budgets as
+        ``eval_compiled``, without making or parsing a receipt."""
+        lib = _lib or _load()
+        ptr = program._ptr()
+        with self._runner_lock:
+            runner = self._runner
+            handle = runner[1] if runner is not None and runner[0] == self._version else self._runner_handle(lib)
+            if handle is not None:
+                ok = self._ok
+                text = _take_string(lib, lib.ptl_sandbox_runner_run_compiled_value(handle, ptr, ctypes.byref(ok)))
+                if self._escaped:
+                    self._rethrow()
+                if ok.value:
+                    return json.loads(text)
+                raise _error(json.loads(text))
+        r = self._eval_compiled_request(program)
+        if r.error is not None:
+            raise r.error
+        if r.exit_code != 0:
+            raise SandboxError("EXIT", f"the program exited with code {r.exit_code}")
+        return r.result
+
+    def close(self) -> None:
+        """Free the native runner (the sandbox stays usable; the next compiled run makes a
+        new one)."""
+        with self._runner_lock:
+            self._free_runner()
+
+    def __enter__(self) -> "Sandbox":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self._free_runner()
+        except Exception:
+            pass
 
     def __repr__(self) -> str:
         return (

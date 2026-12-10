@@ -594,8 +594,11 @@ unsafe fn macro_tile<T: GemmElem>(
     })
 }
 
-/// Work (m*n*k) above which GEMM uses the thread pool.
-const PAR_GEMM: usize = 48 * 48 * 48;
+/// Work (m*n*k) above which GEMM uses the thread pool. A 64x64x64 product takes tens of
+/// microseconds on one core, about what waking and joining the pool costs; on a busy machine
+/// the pool made it 1.5x-3x slower (bench/sandbox `tensor`, December 2026), so products up to
+/// 96^3 stay on the calling thread.
+const PAR_GEMM: usize = 96 * 96 * 96;
 
 /// `C = A * B` where A is `m x k`, B is `k x n` (any strides) and C is a
 /// row-major `m x n` buffer with row stride `ldc`. C is overwritten.

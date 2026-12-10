@@ -260,6 +260,16 @@ fn main() {
   heap, host and budget under the running sandbox's policy, files, inputs and tools, and gives the
   receipt `eval` gives. Share one program across threads and sandboxes; a program compiled for
   other inputs, another dialect or other imported files is compiled again first.
+- `sandbox.runner()` (or `into_runner()`) gives a `SandboxRunner` for many runs on one thread. It
+  keeps the sandbox state, host, runtime and VM storage and resets them in place before every run:
+  counters, clocks, sticky faults and denials zeroed, output emptied, stdin rewound, virtual files
+  restored when the last run wrote any, the RNG reseeded, tool call ids restarted. `run(&program)`
+  gives the full receipt; `run_value(&program)` gives `Result<Value, SandboxError>` without making
+  a receipt or any JSON (code `EXIT` for `exit(n)` with `n != 0`). Both enforce every capability
+  and budget. `Sandbox::eval_compiled` uses the same machinery internally.
+- From C, `ptl_sandbox_runner_new` parses a request once and `ptl_sandbox_runner_run_compiled` /
+  `ptl_sandbox_runner_run_compiled_value` run compiled programs on it; a runner refuses a
+  concurrent or re-entrant call (`A606`) instead of racing.
 
 ## Python and Node.js packages
 
@@ -270,7 +280,9 @@ Both packages have zero dependencies.
   `CARGO_TARGET_DIR=potato_lang/target cargo build --release --manifest-path ptl_sandbox_c/Cargo.toml`.
   `Sandbox.strict_python(fuel=..., memory_mb=...)`, `.with_virtual_text`, `.with_read_only_file`,
   `.with_input`, `.allow_host`, `.register_tool(name, fn)` (Python functions as `tools.NAME(...)`),
-  `.eval(code)`, `.compile(code)` and `.eval_compiled(program)` give a `Receipt` dataclass.
+  `.eval(code)`, `.compile(code)` and `.eval_compiled(program)` give a `Receipt` dataclass;
+  `.eval_compiled_value(program)` gives just the result and raises `SandboxError` on failure.
+  Compiled runs reuse a native runner that the `Sandbox` keeps until its policy changes.
 - **Node.js / TypeScript** ([`bindings/node`](../../bindings/node)): `Sandbox.strictPython({...})`
   starts one persistent `potato code-mode` worker and multiplexes `eval`, `check` and `info` calls
   to it. Types are in `index.d.ts`.

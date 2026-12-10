@@ -51,6 +51,8 @@ pub struct Parser {
     known_funcs: HashMap<String, usize>,
     /// Set when the last statement was a `func` definition (it is hoisted, not kept in the block).
     skip_stmt: bool,
+    /// How many blocks are open around the current line.
+    nesting: usize,
 }
 
 /// Parse a whole program.
@@ -67,7 +69,7 @@ pub fn parse_program_with(src: &str, known_funcs: &HashMap<String, usize>) -> PR
             lines.push(Line { no: i + 1, toks });
         }
     }
-    let mut p = Parser { lines, pos: 0, loop_depth: 0, in_func: false, calls: Vec::new(), funcs: Vec::new(), known_funcs: known_funcs.clone(), skip_stmt: false };
+    let mut p = Parser { lines, pos: 0, loop_depth: 0, in_func: false, calls: Vec::new(), funcs: Vec::new(), known_funcs: known_funcs.clone(), skip_stmt: false, nesting: 0 };
     let (stmts, _) = p.block(Block::Top, 0, "")?;
 
     let mut func_map = HashMap::new();
@@ -160,6 +162,20 @@ fn is_closer(toks: &[Token]) -> bool {
 
 impl Parser {
     fn block(&mut self, kind: Block, open_line: usize, open_word: &str) -> PResult<(Vec<Stmt>, Closer)> {
+        if kind == Block::Top {
+            return self.block_inner(kind, open_line, open_word);
+        }
+        if self.nesting >= crate::parser::MAX_BLOCK_DEPTH {
+            return Err(PotatoError::syntax(open_line, 1, 1, format!("Blocks are nested more than {} levels deep here.", crate::parser::MAX_BLOCK_DEPTH))
+                .with_hint("Move the inner blocks into a function."));
+        }
+        self.nesting += 1;
+        let r = self.block_inner(kind, open_line, open_word);
+        self.nesting -= 1;
+        r
+    }
+
+    fn block_inner(&mut self, kind: Block, open_line: usize, open_word: &str) -> PResult<(Vec<Stmt>, Closer)> {
         let mut stmts = Vec::new();
         while self.pos < self.lines.len() {
             let idx = self.pos;
@@ -243,7 +259,7 @@ impl Parser {
         if toks.is_empty() {
             return Err(PotatoError::syntax(line, 0, 0, format!("I expected {} here, but the line ends.", what)));
         }
-        let mut ep = ExprParser { toks, i: 0, line, calls: &mut self.calls };
+        let mut ep = ExprParser { toks, i: 0, line, calls: &mut self.calls, depth: 0 };
         let e = ep.expr()?;
         if ep.i < toks.len() {
             let t = &toks[ep.i];
@@ -732,6 +748,8 @@ pub struct ExprParser<'t, 'c> {
     i: usize,
     line: usize,
     calls: &'c mut Vec<(String, usize, usize, usize, usize)>,
+    /// Open nested expressions (an error past `crate::parser::MAX_EXPR_DEPTH`).
+    depth: usize,
 }
 
 impl<'t, 'c> ExprParser<'t, 'c> {
@@ -762,7 +780,18 @@ impl<'t, 'c> ExprParser<'t, 'c> {
     }
 
     pub fn expr(&mut self) -> PResult<Expr> {
-        self.or()
+        self.nested(Self::or)
+    }
+
+    fn nested(&mut self, f: impl FnOnce(&mut Self) -> PResult<Expr>) -> PResult<Expr> {
+        if self.depth >= crate::parser::MAX_EXPR_DEPTH {
+            let col = self.peek().map_or(1, |t| t.col);
+            return Err(PotatoError::syntax(self.line, col, 1, format!("This expression is nested more than {} levels deep.", crate::parser::MAX_EXPR_DEPTH)));
+        }
+        self.depth += 1;
+        let r = f(self);
+        self.depth -= 1;
+        r
     }
 
     fn or(&mut self) -> PResult<Expr> {
@@ -908,6 +937,10 @@ impl<'t, 'c> ExprParser<'t, 'c> {
     }
 
     fn unary(&mut self) -> PResult<Expr> {
+        self.nested(Self::unary_inner)
+    }
+
+    fn unary_inner(&mut self) -> PResult<Expr> {
         let start = self.i;
         if let Some(t) = self.peek() {
             if t.is_sym("-") {
@@ -1015,7 +1048,7 @@ impl<'t, 'c> ExprParser<'t, 'c> {
                             if toks.is_empty() {
                                 return Err(PotatoError::syntax(self.line, *col, 1, "These braces are empty."));
                             }
-                            let mut sub = ExprParser { toks: &toks, i: 0, line: self.line, calls: self.calls };
+                            let mut sub = ExprParser { toks: &toks, i: 0, line: self.line, calls: self.calls, depth: self.depth };
                             let e = sub.expr()?;
                             if sub.i < toks.len() {
                                 let bad = &toks[sub.i];

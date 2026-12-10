@@ -13,6 +13,13 @@ pub fn parse_program(src: &str, file: &str) -> (Program, Vec<Diag>) {
     (program, diags)
 }
 
+/// [`parse_program`] without fix verification: the same program and diagnostics, but fixes are
+/// not re-parsed. Front ends that drop fixes (the sandbox) use it, and so does fix
+/// verification itself, so a re-parse never verifies its own fixes again.
+pub fn parse_program_unverified(src: &str, file: &str) -> (Program, Vec<Diag>) {
+    parse_unchecked(src, file)
+}
+
 fn parse_unchecked(src: &str, file: &str) -> (Program, Vec<Diag>) {
     let lexed = lex(src, file);
     let lines: Vec<_> = src.split('\n').map(|s| s.strip_suffix('\r').unwrap_or(s)).collect();

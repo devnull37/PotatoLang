@@ -121,6 +121,9 @@ def evc():
     r = sb.eval_compiled(prog)
     assert r.ok and r.result == 7, r.raw_json
 compiled_us = timed(evc, compiled_runs, 20, 1e6)
+def evv():
+    assert sb.eval_compiled_value(prog) == 7
+value_us = timed(evv, compiled_runs, 20, 1e6)
 tsb = Sandbox.strict_python(fuel=500_000_000, timeout_ms=10_000)
 tprog = tsb.compile(tensor_src)
 out = []
@@ -136,7 +139,7 @@ def cpy():
         exec(compile(cpython_src, "tensor_cpython.py", "exec"), {"__name__": "__main__"})
     cout.append(buf.getvalue())
 cpython_ms = timed(cpy, tensor_runs, 2, 1e3)
-print(json.dumps({"version": version(), "eval_us": eval_us, "compiled_us": compiled_us, "tensor_ms": tensor_ms,
+print(json.dumps({"version": version(), "eval_us": eval_us, "compiled_us": compiled_us, "value_us": value_us, "tensor_ms": tensor_ms,
                   "cpython_tensor_ms": cpython_ms, "tensor_stdout": out[-1], "cpython_tensor_stdout": cout[-1]}))
 """
 
@@ -317,6 +320,8 @@ def python_binding():
         "compiled_runs": PY_COMPILED_RUNS,
         "compiled_us": d["compiled_us"],
         "compiled_median_us": median(d["compiled_us"]),
+        "value_us": d["value_us"],
+        "value_median_us": median(d["value_us"]),
         "tensor_runs": PY_TENSOR_RUNS,
         "tensor_ms": d["tensor_ms"],
         "tensor_median_ms": median(d["tensor_ms"]),
@@ -363,6 +368,11 @@ def report(res):
     w(f"  in-process Sandbox::strict_python().eval(\"1 + 2 * 3\")   median {lat['median_us']:.1f} us  p90 {lat['p90_us']:.1f} us  ({lat['runs']} runs, {lat['warmup']} warm-up)")
     if "compiled_median_us" in lat:
         w(f"  same, compiled once: eval_compiled(&program)              median {lat['compiled_median_us']:.2f} us  p90 {lat['compiled_p90_us']:.2f} us")
+    if "runner_value_batch_median_us" in lat:
+        w(f"  mean per run, batches of {lat['batch']} (median of {lat['batches']} batches):")
+        w(f"    eval_compiled(&program)                                  {lat['compiled_batch_median_us']:.3f} us")
+        w(f"    SandboxRunner::run(&program)        (full receipt)       {lat['runner_run_batch_median_us']:.3f} us")
+        w(f"    SandboxRunner::run_value(&program)  (value only)         {lat['runner_value_batch_median_us']:.3f} us")
     w(f"  fresh process: potato sandbox -e 'print(1 + 2 * 3)'      median {cli['potato_sandbox_median_ms']:.2f} ms  ({cli['runs']} runs)")
     w(f"  fresh process: python3 -c 'print(1 + 2 * 3)'            median {cli['cpython_median_ms']:.2f} ms  ({cli['runs']} runs)")
     w(f"    raw potato ms:  {', '.join(f'{x:.2f}' for x in cli['potato_sandbox_ms'])}")
@@ -422,6 +432,8 @@ def report(res):
         w("  Timed from CPython, per call: JSON request, the sandboxed run and the parsed receipt.")
         w(f"  Sandbox.strict_python().eval(\"1 + 2 * 3\")                 median {pb['eval_median_us']:.1f} us  ({pb['eval_runs']} runs)")
         w(f"  Sandbox.strict_python().eval_compiled(prog)               median {pb['compiled_median_us']:.1f} us  ({pb['compiled_runs']} runs)")
+        if "value_median_us" in pb:
+            w(f"  Sandbox.strict_python().eval_compiled_value(prog)         median {pb['value_median_us']:.1f} us  ({pb['compiled_runs']} runs)")
         w(f"  tensor workload, eval_compiled from Python                median {pb['tensor_median_ms']:.3f} ms  ({pb['tensor_runs']} runs)")
         w(f"  tensor workload, pure CPython lists in the same process   median {pb['cpython_tensor_median_ms']:.3f} ms  ({pb['tensor_runs']} runs)")
         w(f"    speedup {pb['tensor_speedup']:.1f}x   output: {pb['tensor_stdout'].strip()}")
