@@ -555,3 +555,42 @@ class WorkspaceTests(unittest.TestCase):
         r = ws.eval("tools.reenter()")
         self.assertEqual(r.result, "A606", r.raw_json)
         holder.clear()
+
+    def test_fake_pyobject_does_not_abort_python_host(self):
+        src = (
+            "class PyObject:\n"
+            "    def __init__(self, a, b):\n"
+            "        self.a = a\n"
+            "        self.b = b\n"
+            "h = PyObject('x', 0)\n"
+            "xs = [h, 1]\n"
+            "print(xs[0] + 1)\n"
+        )
+        r = Sandbox.strict_python().eval(src)
+        self.assertFalse(r.ok)
+        self.assertEqual(r.error_code, "R206", r.raw_json)
+
+    def test_cross_thread_workspace_single_char_strings(self):
+        import threading
+        ws = Sandbox.strict_python().workspace()
+        ws.eval("ch = 'xyz'[1]\nempty = ''").raise_for_error()
+        errors = []
+
+        def worker():
+            try:
+                for _ in range(15):
+                    r = ws.eval("t = [ch, empty, ch]\nlen(t)")
+                    if not r.ok or r.result != 3:
+                        errors.append(r.raw_json)
+            except Exception as exc:
+                errors.append(str(exc))
+
+        t = threading.Thread(target=worker)
+        t.start()
+        other = Sandbox.strict_python()
+        for _ in range(15):
+            r = other.eval("s = 'y' * 64\nlen([s[i % 64] for i in range(64)])")
+            self.assertTrue(r.ok and r.result == 64, r.raw_json)
+        t.join()
+        ws.close()
+        self.assertEqual(errors, [])

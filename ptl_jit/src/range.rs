@@ -300,11 +300,14 @@ impl Analysis<'_> {
             if round == 15 { for l in &writes { head.write(*l,unknown(self.m,self.f.local_ty(*l),false)); } }
         }
         // Only this final, conservative pass supplies expression facts to codegen.
+        // The state after the loop is the head invariant (zero iterations and every
+        // back-edge); with a non-local exit the written locals are already unknown in it.
+        let exit = head.clone();
         if let Some(c) = cond { self.expr(c,&head); self.refine(c,true,&mut head,0); }
         if let Some((l,r)) = counter { head.write(l,Val::Int(r)); }
         self.block(body,&mut head);
         for l in writes {
-            let v=match &head.vals[l.0 as usize] { Val::ListLen(n)=>Val::ListLen(*n),_=>unknown(self.m,self.f.local_ty(l),false) };
+            let v=match &exit.vals[l.0 as usize] { Val::ListLen(n)=>Val::ListLen(*n),_=>unknown(self.m,self.f.local_ty(l),false) };
             flow.write(l,v);
         }
     }

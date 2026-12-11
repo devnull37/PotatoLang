@@ -431,6 +431,46 @@ const ATTACKS: &[Attack] = &[
         native: false,
         hosts: &["api.example.com"],
     },
+    Attack {
+        name: "JIT post-loop list out-of-bounds read",
+        dialect: Dialect::Python,
+        source: "def f(n: int) -> int:\n    xs = [0] * 3\n    for i in range(n):\n        xs = [0] * 10\n    return xs[7]\nprint(f(0))\n",
+        expect: "R205",
+        native: true,
+        hosts: &[],
+    },
+    Attack {
+        name: "channel escape (chan in strict sandbox)",
+        dialect: Dialect::Yukon,
+        source: "let tx, rx = chan()\nprint(tx)\n",
+        expect: "R222",
+        native: false,
+        hosts: &[],
+    },
+    Attack {
+        name: "exponential DAG equality bomb (a == b)",
+        dialect: Dialect::Python,
+        source: "from typing import Any\na: Any = [0]\nb: Any = [0]\nfor _ in range(60):\n    a = [a, a]\n    b = [b, b]\nprint(a == b)\n",
+        expect: "R223",
+        native: false,
+        hosts: &[],
+    },
+    Attack {
+        name: "exponential DAG repr bomb (repr(a))",
+        dialect: Dialect::Python,
+        source: "from typing import Any\na: Any = [0]\nfor _ in range(60):\n    a = [a, a]\nprint(repr(a))\n",
+        expect: "R224",
+        native: false,
+        hosts: &[],
+    },
+    Attack {
+        name: "exponential DAG JSON bomb (json.dumps(a))",
+        dialect: Dialect::Python,
+        source: "from typing import Any\nimport json\na: Any = [0]\nfor _ in range(60):\n    a = [a, a]\nprint(json.dumps(a))\n",
+        expect: "R223",
+        native: false,
+        hosts: &[],
+    },
 ];
 
 /// Every attack runs with this one read-only virtual file mounted (the target of the last row).
@@ -446,7 +486,7 @@ fn security() -> String {
         let r = Sandbox::new(policy).with_read_only_file(RO_FILE.0, RO_FILE.1).eval(a.source);
         let wall = ms(t.elapsed());
         let got = code(&r);
-        let want_exit = if a.expect == "R222" { 1 } else { 4 };
+        let want_exit = if ptl_rt::sandbox::is_limit_code(a.expect) { 4 } else { 1 };
         let blocked = !r.ok
             && got == a.expect
             && r.exit_code == want_exit

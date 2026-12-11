@@ -53,8 +53,24 @@ pub fn str_value(value: &ValueRef<'_>) -> String {
 }
 
 pub fn repr_value(value: &ValueRef<'_>) -> String {
+    let mut steps = 0usize;
+    let mut stopped = false;
+    repr_value_inner(value, &mut steps, &mut stopped)
+}
+
+fn repr_value_inner(value: &ValueRef<'_>, steps: &mut usize, stopped: &mut bool) -> String {
+    if *stopped {
+        return "...".into();
+    }
     // A view of a runtime value is bounded already; this bounds a deep hand-made view.
     let nested = matches!(value, ValueRef::List(_) | ValueRef::Tuple(_) | ValueRef::Dict(_) | ValueRef::Set(_) | ValueRef::Record(..));
+    if nested {
+        *steps += 1;
+        if *steps & 63 == 0 && crate::sandbox::charge(64).is_err() {
+            *stopped = true;
+            return "...".into();
+        }
+    }
     let _level = match nested.then(crate::nest::enter) {
         Some(None) => return "...".into(),
         level => level,
@@ -67,17 +83,32 @@ pub fn repr_value(value: &ValueRef<'_>) -> String {
         ValueRef::Int(n) => n.to_string(),
         ValueRef::Float(n) => float_repr(*n),
         ValueRef::Str(s) => string_repr(s),
-        ValueRef::List(items) => format!("[{}]", join(items, ", ")),
+        ValueRef::List(items) => format!("[{}]", join_inner(items, ", ", steps, stopped)),
         ValueRef::Tuple(items) => {
-            if items.len() == 1 { format!("({},)", repr_value(&items[0])) }
-            else { format!("({})", join(items, ", ")) }
+            if items.len() == 1 { format!("({},)", repr_value_inner(&items[0], steps, stopped)) }
+            else { format!("({})", join_inner(items, ", ", steps, stopped)) }
         }
-        ValueRef::Dict(items) => format!("{{{}}}", items.iter().map(|(k, v)|
-            format!("{}: {}", repr_value(k), repr_value(v))).collect::<Vec<_>>().join(", ")),
+        ValueRef::Dict(items) => {
+            let mut parts = Vec::with_capacity(items.len());
+            for (k, v) in items {
+                if *stopped { break; }
+                let ks = repr_value_inner(k, steps, stopped);
+                if *stopped { break; }
+                let vs = repr_value_inner(v, steps, stopped);
+                parts.push(format!("{ks}: {vs}"));
+            }
+            format!("{{{}}}", parts.join(", "))
+        }
         ValueRef::Set(items) => if items.is_empty() { "set()".into() }
-            else { format!("{{{}}}", join(items, ", ")) },
-        ValueRef::Record(name, fields) => format!("{}({})", name, fields.iter().map(|(k, v)|
-            format!("{}={}", k, repr_value(v))).collect::<Vec<_>>().join(", ")),
+            else { format!("{{{}}}", join_inner(items, ", ", steps, stopped)) },
+        ValueRef::Record(name, fields) => {
+            let mut parts = Vec::with_capacity(fields.len());
+            for (k, v) in fields {
+                if *stopped { break; }
+                parts.push(format!("{}={}", k, repr_value_inner(v, steps, stopped)));
+            }
+            format!("{}({})", name, parts.join(", "))
+        }
         ValueRef::Tensor { dtype, shape, elements } => {
             let body = tensor_elements(shape, elements, 0, elements.len() > 1_000);
             format!("tensor({body}, {dtype})")
@@ -93,7 +124,23 @@ pub fn repr_value(value: &ValueRef<'_>) -> String {
 /// Borrow a runtime value as a formatter view. This is the integration point
 /// for the 16-byte R1a `Value`, including nested COW containers and records.
 pub fn view(value: &Value) -> ValueRef<'_> {
+    let mut steps = 0usize;
+    let mut stopped = false;
+    view_inner(value, &mut steps, &mut stopped)
+}
+
+fn view_inner<'a>(value: &'a Value, steps: &mut usize, stopped: &mut bool) -> ValueRef<'a> {
+    if *stopped {
+        return ValueRef::Elided;
+    }
     let nested = matches!(value, Value::List(_) | Value::Tuple(_) | Value::Dict(_) | Value::Set(_) | Value::Record(_));
+    if nested {
+        *steps += 1;
+        if *steps & 63 == 0 && crate::sandbox::charge(64).is_err() {
+            *stopped = true;
+            return ValueRef::Elided;
+        }
+    }
     let _level = match nested.then(crate::nest::enter) {
         Some(None) => return ValueRef::Elided,
         level => level,
@@ -105,12 +152,49 @@ pub fn view(value: &Value) -> ValueRef<'_> {
         Value::Int(n) => ValueRef::Int(*n),
         Value::Float(n) => ValueRef::Float(*n),
         Value::Str(s) => ValueRef::Str(s.as_str()),
-        Value::List(xs) => ValueRef::List(xs.iter().map(view).collect()),
-        Value::Tuple(xs) => ValueRef::Tuple(xs.iter().map(view).collect()),
-        Value::Dict(d) => ValueRef::Dict(d.iter().map(|(k, v)| (view(k), view(v))).collect()),
-        Value::Set(s) => ValueRef::Set(s.iter().map(view).collect()),
-        Value::Record(r) => ValueRef::Record(r.type_name(), r.fields()
-            .map(|(name, value)| (name.as_str(), view(value))).collect()),
+        Value::List(xs) => {
+            let mut out = Vec::with_capacity(xs.len());
+            for v in xs.iter() {
+                if *stopped { break; }
+                out.push(view_inner(v, steps, stopped));
+            }
+            ValueRef::List(out)
+        }
+        Value::Tuple(xs) => {
+            let mut out = Vec::with_capacity(xs.len());
+            for v in xs.iter() {
+                if *stopped { break; }
+                out.push(view_inner(v, steps, stopped));
+            }
+            ValueRef::Tuple(out)
+        }
+        Value::Dict(d) => {
+            let mut out = Vec::with_capacity(d.len());
+            for (k, v) in d.iter() {
+                if *stopped { break; }
+                let kv = view_inner(k, steps, stopped);
+                if *stopped { break; }
+                let vv = view_inner(v, steps, stopped);
+                out.push((kv, vv));
+            }
+            ValueRef::Dict(out)
+        }
+        Value::Set(s) => {
+            let mut out = Vec::with_capacity(s.len());
+            for v in s.iter() {
+                if *stopped { break; }
+                out.push(view_inner(v, steps, stopped));
+            }
+            ValueRef::Set(out)
+        }
+        Value::Record(r) => {
+            let mut out = Vec::new();
+            for (name, value) in r.fields() {
+                if *stopped { break; }
+                out.push((name.as_str(), view_inner(value, steps, stopped)));
+            }
+            ValueRef::Record(r.type_name(), out)
+        }
         Value::Range(r) => ValueRef::Range { start: r.start(), stop: r.stop(), step: r.step() },
         Value::Func(f) => ValueRef::Function(f.name().as_str()),
     }
@@ -137,8 +221,13 @@ fn tensor_elements(shape: &[usize], elements: &[ValueRef<'_>], offset: usize, su
     format!("[{}]", parts.join(", "))
 }
 
-fn join(items: &[ValueRef<'_>], sep: &str) -> String {
-    items.iter().map(repr_value).collect::<Vec<_>>().join(sep)
+fn join_inner(items: &[ValueRef<'_>], sep: &str, steps: &mut usize, stopped: &mut bool) -> String {
+    let mut parts = Vec::with_capacity(items.len());
+    for v in items {
+        if *stopped { break; }
+        parts.push(repr_value_inner(v, steps, stopped));
+    }
+    parts.join(sep)
 }
 
 pub fn string_repr(s: &str) -> String {

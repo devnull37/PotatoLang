@@ -53,14 +53,6 @@ fn utf8_width(b: u8) -> usize {
     }
 }
 
-thread_local! {
-    static EMPTY: Str = Str::flat(String::new().into_boxed_str(), 0);
-    static ASCII: [Str; 128] = std::array::from_fn(|i| {
-        let s = ((i as u8) as char).to_string();
-        Str::flat(s.into_boxed_str(), 1)
-    });
-}
-
 impl Str {
     fn flat(data: Box<str>, char_len: usize) -> Str {
         Str(Rc::new(StrNode {
@@ -78,16 +70,13 @@ impl Str {
     }
 
     pub fn empty() -> Str {
-        EMPTY.with(|e| e.clone())
+        Str::flat(String::new().into_boxed_str(), 0)
     }
 
-    /// A one-scalar string (shared for ASCII).
+    /// A one-scalar string (standalone allocation so values moved across threads never share
+    /// a thread-local `Rc`).
     pub fn from_char(c: char) -> Str {
-        if c.is_ascii() {
-            ASCII.with(|t| t[c as usize].clone())
-        } else {
-            Str::flat(c.to_string().into_boxed_str(), 1)
-        }
+        Str::flat(c.to_string().into_boxed_str(), 1)
     }
 
     /// The text. Flattens a rope node on first call.

@@ -571,7 +571,7 @@ fn take_error(a: &'static Api) -> Fault {
 // handles
 
 pub fn is_handle(v: &Value) -> bool {
-    matches!(v, Value::Record(r) if r.type_name() == HANDLE_TYPE && r.values().len() == 2)
+    matches!(v, Value::Record(r) if is_handle_type(r.ty(), r.values()).is_some())
 }
 
 /// True for the one record type this module made (a user `type PyObject(..)` is not a handle).

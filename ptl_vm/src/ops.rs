@@ -269,6 +269,9 @@ pub fn compare(op: Compare, a: &Value, b: &Value) -> RtResult<Value> {
         Gt => a.py_cmp(b)? == Ordering::Greater,
         Ge => a.py_cmp(b)? != Ordering::Less,
     };
+    if let Some(f) = ptl_rt::sandbox::tripped() {
+        return Err(f);
+    }
     Ok(Value::Bool(r))
 }
 pub fn integer(v: &Value) -> RtResult<i64> {
@@ -323,46 +326,200 @@ pub fn del_slice(v: &mut Value, a: &Value, b: &Value, c: &Value) -> RtResult<()>
     }
 }
 
+fn container_ptr(v: &Value) -> Option<usize> {
+    match v {
+        Value::List(xs) => Some(xs.as_slice().as_ptr() as usize ^ (xs.len().wrapping_mul(31))),
+        Value::Tuple(xs) => Some(xs.as_slice().as_ptr() as usize ^ (xs.len().wrapping_mul(37)) ^ 1),
+        Value::Record(r) => Some(r.values().as_ptr() as usize ^ (r.values().len().wrapping_mul(41)) ^ 2),
+        _ => None,
+    }
+}
+
 fn has_tensor(v: &Value) -> bool {
     match v {
-        Value::Tensor(_) => true,
-        Value::List(xs) => xs.iter().any(has_tensor),
-        Value::Tuple(xs) => xs.iter().any(has_tensor),
-        Value::Record(r) => r.values().iter().any(has_tensor),
-        _ => false,
+        Value::Tensor(_) => return true,
+        Value::List(_) | Value::Tuple(_) | Value::Record(_) => {}
+        _ => return false,
     }
+    let mut stack = vec![v];
+    let mut seen: Option<std::collections::HashSet<usize>> = None;
+    let mut steps: usize = 0;
+    while let Some(cur) = stack.pop() {
+        match cur {
+            Value::Tensor(_) => return true,
+            Value::List(xs) => {
+                steps += 1;
+                if steps > 64 {
+                    if let Some(p) = container_ptr(cur) {
+                        if !seen.get_or_insert_with(Default::default).insert(p) {
+                            continue;
+                        }
+                    }
+                    if steps & 63 == 0 && ptl_rt::sandbox::charge(64).is_err() {
+                        return false;
+                    }
+                }
+                for item in xs.iter() {
+                    if matches!(item, Value::Tensor(_) | Value::List(_) | Value::Tuple(_) | Value::Record(_)) {
+                        stack.push(item);
+                    }
+                }
+            }
+            Value::Tuple(xs) => {
+                steps += 1;
+                if steps > 64 {
+                    if let Some(p) = container_ptr(cur) {
+                        if !seen.get_or_insert_with(Default::default).insert(p) {
+                            continue;
+                        }
+                    }
+                    if steps & 63 == 0 && ptl_rt::sandbox::charge(64).is_err() {
+                        return false;
+                    }
+                }
+                for item in xs.iter() {
+                    if matches!(item, Value::Tensor(_) | Value::List(_) | Value::Tuple(_) | Value::Record(_)) {
+                        stack.push(item);
+                    }
+                }
+            }
+            Value::Record(r) => {
+                steps += 1;
+                if steps > 64 {
+                    if let Some(p) = container_ptr(cur) {
+                        if !seen.get_or_insert_with(Default::default).insert(p) {
+                            continue;
+                        }
+                    }
+                    if steps & 63 == 0 && ptl_rt::sandbox::charge(64).is_err() {
+                        return false;
+                    }
+                }
+                for item in r.values() {
+                    if matches!(item, Value::Tensor(_) | Value::List(_) | Value::Tuple(_) | Value::Record(_)) {
+                        stack.push(item);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 #[inline]
 fn finite_value(v: &Value) -> RtResult<bool> {
-    Ok(match v {
-        Value::Float(n) => n.is_finite(),
-        Value::Tensor(t) => t.raw().all_finite(),
-        Value::List(xs) => {
-            for v in xs.iter() {
-                if !finite_value(v)? {
+    match v {
+        Value::Float(n) => return Ok(n.is_finite()),
+        Value::Tensor(t) => return Ok(t.raw().all_finite()),
+        Value::List(_) | Value::Tuple(_) | Value::Record(_) => {}
+        _ => return Ok(true),
+    }
+    let mut stack = vec![v];
+    let mut seen: Option<std::collections::HashSet<usize>> = None;
+    let mut steps: usize = 0;
+    while let Some(cur) = stack.pop() {
+        match cur {
+            Value::Float(n) => {
+                if !n.is_finite() {
                     return Ok(false);
                 }
             }
-            true
-        }
-        Value::Tuple(xs) => {
-            for v in xs.iter() {
-                if !finite_value(v)? {
+            Value::Tensor(t) => {
+                if !t.raw().all_finite() {
                     return Ok(false);
                 }
             }
-            true
-        }
-        Value::Record(r) => {
-            for v in r.values() {
-                if !finite_value(v)? {
-                    return Ok(false);
+            Value::List(xs) => {
+                steps += 1;
+                if steps > 64 {
+                    if let Some(p) = container_ptr(cur) {
+                        if !seen.get_or_insert_with(Default::default).insert(p) {
+                            continue;
+                        }
+                    }
+                    if steps & 63 == 0 {
+                        ptl_rt::sandbox::charge(64)?;
+                    }
+                }
+                for item in xs.iter() {
+                    match item {
+                        Value::Float(n) => {
+                            if !n.is_finite() {
+                                return Ok(false);
+                            }
+                        }
+                        Value::Tensor(t) => {
+                            if !t.raw().all_finite() {
+                                return Ok(false);
+                            }
+                        }
+                        Value::List(_) | Value::Tuple(_) | Value::Record(_) => stack.push(item),
+                        _ => {}
+                    }
                 }
             }
-            true
+            Value::Tuple(xs) => {
+                steps += 1;
+                if steps > 64 {
+                    if let Some(p) = container_ptr(cur) {
+                        if !seen.get_or_insert_with(Default::default).insert(p) {
+                            continue;
+                        }
+                    }
+                    if steps & 63 == 0 {
+                        ptl_rt::sandbox::charge(64)?;
+                    }
+                }
+                for item in xs.iter() {
+                    match item {
+                        Value::Float(n) => {
+                            if !n.is_finite() {
+                                return Ok(false);
+                            }
+                        }
+                        Value::Tensor(t) => {
+                            if !t.raw().all_finite() {
+                                return Ok(false);
+                            }
+                        }
+                        Value::List(_) | Value::Tuple(_) | Value::Record(_) => stack.push(item),
+                        _ => {}
+                    }
+                }
+            }
+            Value::Record(r) => {
+                steps += 1;
+                if steps > 64 {
+                    if let Some(p) = container_ptr(cur) {
+                        if !seen.get_or_insert_with(Default::default).insert(p) {
+                            continue;
+                        }
+                    }
+                    if steps & 63 == 0 {
+                        ptl_rt::sandbox::charge(64)?;
+                    }
+                }
+                for item in r.values() {
+                    match item {
+                        Value::Float(n) => {
+                            if !n.is_finite() {
+                                return Ok(false);
+                            }
+                        }
+                        Value::Tensor(t) => {
+                            if !t.raw().all_finite() {
+                                return Ok(false);
+                            }
+                        }
+                        Value::List(_) | Value::Tuple(_) | Value::Record(_) => stack.push(item),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
         }
-        _ => true,
-    })
+    }
+    Ok(true)
 }
 #[inline]
 pub fn finite_result<'a>(

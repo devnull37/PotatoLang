@@ -260,9 +260,16 @@ pub(crate) fn seq_eq(a: &[Value], b: &[Value]) -> bool {
 
 /// Python's sequence order: the first pair that is not `==` decides with `<`; else the length.
 pub(crate) fn seq_cmp(a: &[Value], b: &[Value]) -> RtResult<Ordering> {
+    crate::sandbox::charge(1)?;
     for (x, y) in a.iter().zip(b) {
         if !x.py_eq(y) {
+            if let Some(f) = crate::sandbox::tripped() {
+                return Err(f);
+            }
             return x.py_cmp(y);
+        }
+        if let Some(f) = crate::sandbox::tripped() {
+            return Err(f);
         }
     }
     Ok(a.len().cmp(&b.len()))
@@ -380,7 +387,12 @@ impl Value {
         if !eq_step(self, other, &mut pending) {
             return false;
         }
+        let mut steps: usize = 0;
         while let Some((a, b)) = pending.pop() {
+            steps += 1;
+            if steps & 63 == 0 && crate::sandbox::charge(64).is_err() {
+                return false;
+            }
             if !eq_step(a, b, &mut pending) {
                 return false;
             }
@@ -434,8 +446,14 @@ impl Value {
             Value::Bool(b) => Ok(hash::bool(*b)),
             Value::Float(f) => Ok(hash::float(*f)),
             Value::Str(s) => Ok(s.py_hash()),
-            Value::Tuple(t) => t.py_hash(),
-            Value::Record(r) => r.py_hash(),
+            Value::Tuple(t) => {
+                crate::sandbox::charge(1)?;
+                t.py_hash()
+            }
+            Value::Record(r) => {
+                crate::sandbox::charge(1)?;
+                r.py_hash()
+            }
             Value::Range(r) => Ok(r.py_hash()),
             Value::Func(f) => {
                 let _level = crate::nest::level()?;
@@ -478,8 +496,16 @@ impl Value {
                 Value::Str(n) => Ok(s.contains(n)),
                 v => Err(Fault::wrong_type(format!("'in <str>' needs a str on the left, found {}", v.type_name()))),
             },
-            Value::List(l) => Ok(l.contains(item)),
-            Value::Tuple(t) => Ok(t.contains(item)),
+            Value::List(l) => {
+                let found = l.contains(item);
+                if let Some(f) = crate::sandbox::tripped() { return Err(f); }
+                Ok(found)
+            }
+            Value::Tuple(t) => {
+                let found = t.contains(item);
+                if let Some(f) = crate::sandbox::tripped() { return Err(f); }
+                Ok(found)
+            }
             Value::Dict(d) => d.contains(item),
             Value::Set(s) => s.contains(item),
             Value::Range(r) => Ok(match item {

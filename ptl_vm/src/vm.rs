@@ -1742,6 +1742,9 @@ impl<'p> Vm<'p> {
                 let text = fmt::format(value, &spec, conv == b'r').map_err(|e| {
                     Fault::new(e.code(), format!("invalid format spec {spec:?}: {e:?}"))
                 })?;
+                if let Some(f) = ptl_rt::sandbox::tripped() {
+                    return Err(f);
+                }
                 self.put(base + d as usize, Value::str(&text));
             }
             Concat(d, s) => {
@@ -1750,6 +1753,9 @@ impl<'p> Vm<'p> {
                     return Err(Fault::wrong_type("invalid f-string"));
                 };
                 let b = Str::new(&fmt::str(&self.regs[base + s as usize]));
+                if let Some(f) = ptl_rt::sandbox::tripped() {
+                    return Err(f);
+                }
                 self.put(base + d as usize, Value::Str(Str::concat(&a, &b)));
             }
             Assert(r, i) => {

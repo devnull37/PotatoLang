@@ -777,7 +777,7 @@ const SAFE_EFFECTS: &[&str] = &[
     "randint", "load_npy", "save_npy", "load_csv", "load_json", "batches", "dropout", "fails",
     "assert_close", "json.load", "json.dump", "csv.read", "csv.read_dicts", "csv.write",
     "csv.write_dicts", "plot.line", "uuid.uuid4", "logging.basicConfig", "logging.debug",
-    "logging.info", "logging.warning", "logging.error", "chan", "tool_call", "append_file",
+    "logging.info", "logging.warning", "logging.error", "tool_call", "append_file",
 ];
 
 fn effect_names() -> &'static HashSet<&'static str> {
@@ -828,7 +828,7 @@ fn classify_slow(name: &str) -> Option<Capability> {
         || name.starts_with("__ffi$")
     {
         Some(Capability::Native)
-    } else if matches!(name, "spawn" | "par_map" | "par_for") {
+    } else if matches!(name, "spawn" | "par_map" | "par_for" | "chan") {
         Some(Capability::Threads)
     } else if matches!(name, "os.getenv" | "os.environ" | "os.putenv" | "os.unsetenv") {
         Some(Capability::Env)

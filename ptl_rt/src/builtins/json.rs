@@ -324,7 +324,8 @@ pub(super) fn dumps(v: &Value, a: &Args) -> RtResult<String> {
         key,
         allow_nan: a.bool_kw("allow_nan", true)?,
     };
-    encode(v, &opts, 0)
+    let mut steps = 0usize;
+    encode(v, &opts, 0, &mut steps)
 }
 /// Default Python `json.dumps` options, useful to hosts and tier adapters.
 pub fn dumps_default(v: &Value) -> RtResult<String> {
@@ -360,7 +361,11 @@ fn quote(s: &str, ascii: bool) -> String {
     out.push('"');
     out
 }
-fn encode(v: &Value, o: &Options, depth: usize) -> RtResult<String> {
+fn encode(v: &Value, o: &Options, depth: usize, steps: &mut usize) -> RtResult<String> {
+    *steps += 1;
+    if *steps & 63 == 0 {
+        crate::sandbox::charge(64)?;
+    }
     let _level = match v {
         Value::List(_) | Value::Tuple(_) | Value::Dict(_) => Some(crate::nest::enter().ok_or_else(|| {
             Fault::new("R219", format!("JSON nesting too deep (more than {} levels)", crate::nest::MAX_DEPTH))
@@ -390,7 +395,7 @@ fn encode(v: &Value, o: &Options, depth: usize) -> RtResult<String> {
         Value::List(_) | Value::Tuple(_) => {
             let entries = v
                 .iter()?
-                .map(|x| encode(&x, o, depth + 1))
+                .map(|x| encode(&x, o, depth + 1, steps))
                 .collect::<RtResult<Vec<_>>>()?;
             container(entries, "[", "]", o, depth)?
         }
@@ -407,14 +412,14 @@ fn encode(v: &Value, o: &Options, depth: usize) -> RtResult<String> {
                 let k = match k {
                     Value::Str(s) => s.as_str().to_owned(),
                     Value::Int(n) => n.to_string(),
-                    Value::Float(_) | Value::Bool(_) | Value::None => encode(&k, o, depth + 1)?,
+                    Value::Float(_) | Value::Bool(_) | Value::None => encode(&k, o, depth + 1, steps)?,
                     _ => {
                         return Err(Fault::wrong_type(
                             "JSON dict keys must be str, int, float, bool or None",
                         ));
                     }
                 };
-                entries.push(quote(&k, o.ascii) + &o.key + &encode(&v, o, depth + 1)?);
+                entries.push(quote(&k, o.ascii) + &o.key + &encode(&v, o, depth + 1, steps)?);
             }
             container(entries, "{", "}", o, depth)?
         }

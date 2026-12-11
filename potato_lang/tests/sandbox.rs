@@ -976,3 +976,102 @@ fn playground_receipt_runs_python_and_yukon_and_blocks_attacks() {
     let r = playground_receipt("var t = 0\nfor i in range(10)\n    t += i\nend\nt\n", Dialect::Yukon, 0, "");
     assert!(r.contains("\"ok\":true") && r.contains("\"result\":45"), "{r}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// security audit regression tests (7 critical/high findings)
+
+#[test]
+fn jit_post_loop_list_bounds_stay_checked() {
+    let cases = [
+        "def f(n: int) -> int:\n    xs = [0] * 3\n    for i in range(n):\n        xs = [0] * 10\n    return xs[7]\nprint(f(0))\n",
+        "def f(n: int) -> int:\n    xs = [0] * 1\n    for i in range(n):\n        xs = [0] * 1000000\n    return xs[999999]\nprint(f(0))\n",
+        "def f(n: int) -> int:\n    xs = [0] * 1\n    ys = [7] * 4\n    for i in range(n):\n        xs = [0] * 64\n    xs[40] = 1094795585\n    return ys[0] + xs[40]\nprint(f(0))\n",
+        "def f(n: int) -> int:\n    xs = [0] * 10\n    for i in range(n):\n        xs = [0] * 3\n        if i == 0:\n            break\n        xs = [0] * 10\n    return xs[7]\nprint(f(5))\n",
+        "def f(n: int) -> int:\n    xs = [0] * 3\n    i = 0\n    while i < n:\n        xs = [0] * 10\n        i += 1\n    return xs[7]\nprint(f(0))\n",
+    ];
+    for src in cases {
+        for jit in [true, false] {
+            let r = Sandbox::new(SandboxPolicy::strict_python().with_jit(jit)).eval(src);
+            assert!(!r.ok, "jit={jit} unexpectedly succeeded: {}", r.to_json());
+            assert_eq!(code(&r), "R205", "jit={jit}: {}", r.to_json());
+        }
+    }
+}
+
+#[test]
+fn fake_pyobject_class_does_not_load_cpython() {
+    let src = "class PyObject:\n    def __init__(self, a, b):\n        self.a = a\n        self.b = b\nh = PyObject(\"x\", 0)\nxs = [h, 1]\nprint(xs[0] + 1)\n";
+    let r = Sandbox::strict_python().eval(src);
+    assert!(!r.ok);
+    assert_eq!(code(&r), "R206", "{}", r.to_json());
+    let msg = r.error.as_ref().map(|e| e.message.as_str()).unwrap_or("");
+    assert!(!msg.contains("Python object"), "fake PyObject hit py.rs: {msg}");
+}
+
+#[test]
+fn chan_is_denied_in_strict_sandbox() {
+    let r = Sandbox::strict().eval("let tx, rx = chan()\nprint(tx)\n");
+    assert!(!r.ok && code(&r) == "R222", "{}", r.to_json());
+    assert!(r.capabilities_denied.iter().any(|c| c.contains("threads:chan")), "{:?}", r.capabilities_denied);
+}
+
+#[test]
+fn deep_list_copy_does_not_overflow_finite_value() {
+    let src = "x = []\nfor i in range(60000):\n    x = [x]\ny = x.copy()\nprint(len(y))\n";
+    let r = Sandbox::strict_python().eval(src);
+    assert!(r.ok && r.stdout == "1\n", "{}", r.to_json());
+}
+
+#[test]
+fn shared_dag_dos_stops_on_budget() {
+    let setup = "from typing import Any\na: Any = [0]\nb: Any = [0]\nfor _ in range(60):\n    a = [a, a]\n    b = [b, b]\n";
+    for tail in [
+        "print(a == b)\n",
+        "print(a < b)\n",
+        "print(repr(a))\n",
+        "import json\nprint(json.dumps(a))\n",
+    ] {
+        let src = format!("{setup}{tail}");
+        let t = Instant::now();
+        let r = Sandbox::new(SandboxPolicy::strict_python().with_fuel(Some(200_000))).eval(&src);
+        assert!(!r.ok, "DAG walk succeeded for {tail}: {}", r.to_json());
+        assert!(matches!(code(&r), "R223" | "R224" | "R225"), "tail={tail} got {}", r.to_json());
+        assert!(t.elapsed() < Duration::from_secs(3), "DAG walk hung for {tail}: {:?}", t.elapsed());
+    }
+    let tup_src = "from typing import Any\na: Any = (0,)\nfor _ in range(60):\n    a = (a, a)\nd = {a: 1}\nprint(len(d))\n";
+    let t = Instant::now();
+    let r = Sandbox::new(SandboxPolicy::strict_python().with_fuel(Some(200_000))).eval(tup_src);
+    assert!(!r.ok && matches!(code(&r), "R223" | "R224" | "R225"), "tuple hash DAG got {}", r.to_json());
+    assert!(t.elapsed() < Duration::from_secs(3), "tuple hash DAG hung: {:?}", t.elapsed());
+}
+
+#[test]
+fn ptl_import_never_reads_host_lockfile() {
+    let dir = std::env::temp_dir().join(format!("ptl_sec_fs_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("secret")).unwrap();
+    std::fs::write(dir.join("secret/key.txt"), "hunter2\n").unwrap();
+    std::fs::write(
+        dir.join("potato.lock"),
+        format!("[[package]]\nname = \"probe\"\nsha256 = \"{}\"\n", dir.join("secret").display()),
+    ).unwrap();
+    // Run resolver check with a virtual loader pointing inside `dir`: it must never touch `potato.lock`.
+    let virtual_file = dir.join("sandbox.ptl").to_string_lossy().into_owned();
+    let checked = potatolang::yukon::resolver::check_with_loader_fast(
+        "import probe\n",
+        &virtual_file,
+        &mut |p| Err(format!("R222 capability denied: import of {} (not in the virtual filesystem)", p.display())),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let joined: String = checked.diags.iter().map(|d| d.msg.as_str()).collect::<Vec<_>>().join(" | ");
+    assert!(joined.contains("R222"), "unexpected diag: {joined}");
+    assert!(!joined.contains("hash mismatch") && !joined.contains("locked"), "leaked host lockfile: {joined}");
+    // Also verify pkg::resolve_import itself rejects non-hex sha256 values.
+    let dir2 = std::env::temp_dir().join(format!("ptl_sec_pkg_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir2);
+    std::fs::create_dir_all(&dir2).unwrap();
+    std::fs::write(dir2.join("potato.lock"), "[[package]]\nname = \"evil\"\nsha256 = \"/etc\"\n").unwrap();
+    let res = potatolang::pkg::resolve_import(&dir2.join("main.ptl").to_string_lossy(), "evil");
+    let _ = std::fs::remove_dir_all(&dir2);
+    assert!(matches!(res, Some(Err(ref m)) if m.contains("invalid sha256")), "got {res:?}");
+}

@@ -397,6 +397,9 @@ pub fn resolve_import(from_file: &str, name: &str) -> Option<Result<PathBuf, Str
         }
         found?.into_iter().find(|l| l.name == name)?.sha256
     };
+    if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Some(Err(format!("invalid sha256 in lockfile for package `{name}`")));
+    }
     let dir = root.join(&hash);
     if !dir.is_dir() { return Some(Err(format!("package `{name}` is locked but not installed; run `potato install`"))); }
     match hash_dir(&dir) {

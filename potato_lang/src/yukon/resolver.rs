@@ -93,24 +93,24 @@ impl CheckedProgram {
 
 /// Check source with sibling imports loaded from disk. This is the entry point for F8/R3/P1.
 pub fn check_program(source: &str, file: &str) -> CheckedProgram {
-    check_with_loader(source, file, &mut |path| std::fs::read_to_string(path).map_err(|e| e.to_string()))
+    check_with_loader_impl(source, file, &mut |path| std::fs::read_to_string(path).map_err(|e| e.to_string()), true, true)
 }
 
 /// Check an in-memory project. The loader receives sibling `.ptl` paths; callers can provide an
 /// editor overlay instead of disk. Imports are cached per check; cycles are E130, never recursion.
 pub fn check_with_loader(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>) -> CheckedProgram {
-    check_with_loader_impl(source, file, loader, true)
+    check_with_loader_impl(source, file, loader, true, false)
 }
 
 /// [`check_with_loader`] with every pass but fix verification: the same program, resolution
 /// and diagnostics (warnings included), with fixes left unchecked. For front ends that drop
 /// the fixes (the Python dialect's repair rounds).
 pub fn check_with_loader_unverified(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>) -> CheckedProgram {
-    check_with_loader_impl(source, file, loader, false)
+    check_with_loader_impl(source, file, loader, false, false)
 }
 
-fn check_with_loader_impl(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>, verified: bool) -> CheckedProgram {
-    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: !verified };
+fn check_with_loader_impl(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>, verified: bool, host_fs: bool) -> CheckedProgram {
+    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: !verified, host_fs };
     let mut checked = ctx.check(source, file);
     // M5 owns this additive diagnostic pass; inference remains in F8.
     let ml = super::ml::warnings(&checked.program, &checked.resolution, source, file);
@@ -137,7 +137,7 @@ fn check_with_loader_impl(source: &str, file: &str, loader: &mut dyn FnMut(&Path
 /// errors (the sandbox): no fix verification (it checks the program again per fix) and no
 /// warning-only passes.
 pub fn check_with_loader_fast(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>) -> CheckedProgram {
-    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: true };
+    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: true, host_fs: false };
     ctx.check(source, file)
 }
 
@@ -145,7 +145,7 @@ pub fn check_with_loader_fast(source: &str, file: &str, loader: &mut dyn FnMut(&
 /// `check_program` to publish fixes (it verifies them against both stages).
 pub fn resolve_program(program: &Program, source: &str, file: &str) -> Resolution {
     let mut loader = |path: &Path| std::fs::read_to_string(path).map_err(|e| e.to_string());
-    let mut ctx = Project { loader: &mut loader, active: HashSet::new(), cache: HashMap::new(), fast: false };
+    let mut ctx = Project { loader: &mut loader, active: HashSet::new(), cache: HashMap::new(), fast: false, host_fs: true };
     ctx.active.insert(PathBuf::from(file));
     let mut result = Resolver::new(source, file, &mut ctx).run(program);
     verify(&mut result.diags, source, file, &mut ctx);
@@ -158,6 +158,8 @@ struct Project<'a> {
     cache: HashMap<PathBuf, Result<Module, String>>,
     /// Parse without fix verification (callers that drop fixes, and fix verification itself).
     fast: bool,
+    /// True only when imports come from the real host filesystem (never for sandbox loaders).
+    host_fs: bool,
 }
 impl Project<'_> {
     fn check(&mut self, source: &str, file: &str) -> CheckedProgram {
@@ -963,7 +965,7 @@ impl<'s, 'p, 'a> Resolver<'s, 'p, 'a> {
     }
     fn load_import(&mut self, name: &str, pos: Pos) {
         let mut path = Path::new(self.file).parent().unwrap_or(Path::new("")).join(format!("{name}.ptl"));
-        if !path.exists() {
+        if self.project.host_fs && !path.exists() {
             // W-PKG: no sibling file, so resolve through potato.lock (hash-verified).
             match crate::pkg::resolve_import(self.file, name) {
                 Some(Ok(p)) => path = p,
