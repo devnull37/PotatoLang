@@ -21,9 +21,9 @@ one short program per task, does loops and filtering inside the sandbox, calls t
 list in the manifest as `tools.NAME(...)`, and gets back only the result. Files, network, environment
 and subprocesses are denied (`R222`); fuel, memory, time and output budgets stop runaway code
 (`R223` to `R226`), and `try`/`except` cannot catch those faults. In the
-[security matrix](../../bench/sandbox/measurements.txt), 23 of 23 escape and exhaustion attacks are
-blocked, including `with open()` on host paths, writes to a read-only virtual file, memory and
-combinatorial bombs inside one builtin call, and a URL that tries to slip past the host allow-list. A repeated
+[security matrix](../../bench/sandbox/measurements.txt), 28 of 28 escape and exhaustion attacks are
+blocked, including `with open()` on host paths, writes to a read-only virtual file, memory,
+combinatorial and exponential DAG bombs, JIT post-loop bounds checks, and a URL that tries to slip past the host allow-list. A repeated
 script skips parsing and checking through the server's compiled-program cache; one compiled
 program runs in a median of 0.95 us in process (0.54 us for the value only on a reusable
 `SandboxRunner`), and 100 small scripts finish in 4.76 ms on two threads against 941.9 ms for

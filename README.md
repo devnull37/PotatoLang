@@ -27,7 +27,7 @@ with no CPython, no containers and no `pip install`.
   ([sandbox measurements](bench/sandbox/measurements.txt)).
 - **Deny by default.** Files, network, environment, subprocesses, threads, native code and the Python
   bridge are off. Fuel, memory, wall-time and output budgets stop runaway code, and `try`/`except` cannot
-  catch those faults. 23 of 23 escape and exhaustion attacks are blocked in the
+  catch those faults. 28 of 28 escape and exhaustion attacks are blocked in the
   [security matrix](bench/sandbox/measurements.txt).
 - **Batteries included.** `json`, `csv`, `re`, `math`, `random`, `hashlib`, `datetime` (with `datetime.date`),
   `heapq`, `bisect`, `operator` and NumPy-style SIMD tensors are built in. Python classes with
@@ -191,8 +191,8 @@ rows. Compiled once, the CSV + JSON workload beats warm CPython, which already h
 `json` modules loaded; with parse, check and compile on every run it is still 1.14x slower. The
 snapshot and fork rows time one call each; the values are shared, and the first write on either
 side copies only what it changes. The security matrix in the same
-[measurements file](bench/sandbox/measurements.txt) blocks 23 of 23 escape and exhaustion attacks, including memory and combinatorial bombs
-inside one builtin call and a URL that HTTP clients could read as a host outside the allow-list.
+[measurements file](bench/sandbox/measurements.txt) blocks 28 of 28 escape and exhaustion attacks, including memory, combinatorial and exponential DAG bombs,
+JIT post-loop bounds checks, and a URL that HTTP clients could read as a host outside the allow-list.
 
 **VM and JIT against CPython** (whole-process best time over best time, startup and compilation included;
 `bench/perf` from the [VM/JIT measurements](potato_lang/tests/yukon_p5/measurements.txt), `bench/speed` from the

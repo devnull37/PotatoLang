@@ -479,7 +479,7 @@ Read the table with these limits in mind:
   the shortest timings, so read small differences as noise. The raw samples
   are in the [measurements file](../../bench/sandbox/measurements.txt).
 
-**Security and isolation: 23 of 23 attacks blocked** ([measurements](../../bench/sandbox/measurements.txt)). Every attack runs in a
+**Security and isolation: 28 of 28 attacks blocked** ([measurements](../../bench/sandbox/measurements.txt)). Every attack runs in a
 strict sandbox with one read-only virtual file, `ro.txt`, mounted (the thread attack in PotatoLang
 syntax, because `spawn` is PotatoLang syntax). A row passes only with the expected code and exit
 code, and with no virtual file written:
@@ -496,6 +496,9 @@ code, and with no virtual file written:
 | `with open("ro.txt", "w") as f: f.write("x")` on the read-only virtual file | R222 |
 | One builtin call that would allocate or loop past the budgets: `plot.line([1, 2], "x.png", width=4000, height=4000)`, `itertools.permutations(list(range(15)))` | R224 |
 | `requests.get("http://api.example.com\\@evil.com")` with `api.example.com` on the host allow-list (some HTTP clients would connect to `evil.com`) | R222 |
+| JIT post-loop list out-of-bounds read after a zero-iteration loop (`native_calls` 1) | R205 |
+| Channel escape (`chan()` in a strict sandbox, PotatoLang syntax) | R222 |
+| Exponential shared-DAG bombs (`a = [a, a]` 60 times): `a == b`, `repr(a)`, `json.dumps(a)` | R223, R224 |
 
 The per-attack receipts (exit code, fault code, denied capability, native calls) are in the
 [measurements file](../../bench/sandbox/measurements.txt).
