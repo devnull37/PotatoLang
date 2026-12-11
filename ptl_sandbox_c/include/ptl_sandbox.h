@@ -123,6 +123,13 @@ char *ptl_sandbox_runner_run_compiled(PtlRunner *runner, const PtlCompiledProgra
 char *ptl_sandbox_runner_run_compiled_value(PtlRunner *runner, const PtlCompiledProgram *prog,
                                             int *ok_out);
 
+/* As ptl_sandbox_runner_run_compiled_value, but the JSON goes into the caller's buffer when it
+ * fits: then it is written NUL-terminated into buf (cap bytes) and the call returns NULL (no
+ * string to free). Otherwise the call returns the JSON as an owned string (free it with
+ * ptl_sandbox_free_string) and leaves buf alone. buf may be NULL when cap is 0. */
+char *ptl_sandbox_runner_run_compiled_value_buf(PtlRunner *runner, const PtlCompiledProgram *prog,
+                                                int *ok_out, char *buf, size_t cap);
+
 /* Free a runner (NULL is a no-op). No call may use it afterwards. */
 void ptl_sandbox_runner_free(PtlRunner *runner);
 

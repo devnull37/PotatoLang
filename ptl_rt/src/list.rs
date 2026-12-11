@@ -127,7 +127,10 @@ impl List {
     /// Move the items to `out` when this value is the only owner (iterative drop).
     pub(crate) fn take_owned(&mut self, out: &mut Vec<Value>) {
         if let Some(items) = Rc::get_mut(&mut self.0) {
-            out.append(items);
+            // Flat items drop with their vector (no recursion): only containers go on the list.
+            if items.iter().any(owns_values) {
+                out.append(items);
+            }
         }
     }
 
@@ -502,7 +505,10 @@ impl Tuple {
     /// Move the items to `out` when this value is the only owner (iterative drop).
     pub(crate) fn take_owned(&mut self, out: &mut Vec<Value>) {
         if let Some(items) = Rc::get_mut(&mut self.0) {
-            out.append(items);
+            // Flat items drop with their vector (no recursion): only containers go on the list.
+            if items.iter().any(owns_values) {
+                out.append(items);
+            }
         }
     }
 }

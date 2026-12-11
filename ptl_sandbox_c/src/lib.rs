@@ -662,7 +662,7 @@ fn runner_value(runner: *mut PtlRunner, prog: *const PtlCompiledProgram) -> Resu
     let Some(mut busy) = Busy::take(runner) else { return Err(concurrent()) };
     let r = busy.inner();
     if program.dialect() == r.dialect {
-        return r.runner.run_value(program).map(|v| value_json(&v));
+        return r.runner.run_value(program).map(|v| result_json(&v));
     }
     let receipt = runner_receipt(r, program);
     match receipt.error {
@@ -672,6 +672,23 @@ fn runner_value(runner: *mut PtlRunner, prog: *const PtlCompiledProgram) -> Resu
         }
         None => Ok(receipt.result_json),
     }
+}
+
+/// `value_json` for a run's result. Scalars are written straight into one buffer with room
+/// for the C terminator, so `out` needs no second allocation.
+fn result_json(v: &Value) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(32);
+    match v {
+        Value::None => s.push_str("null"),
+        Value::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
+        Value::Int(n) => {
+            let _ = write!(s, "{n}");
+        }
+        Value::Float(f) if f.is_finite() => s.push_str(&ptl_rt::fmt::float_repr(*f)),
+        _ => return value_json(v),
+    }
+    s
 }
 
 /// Run a compiled program on a runner and return only its result: on success `*ok_out = 1`
@@ -695,6 +712,45 @@ pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_value(runner: *mut PtlR
         Ok(json) => json,
         Err(e) => e.to_json(),
     })
+}
+
+/// [`ptl_sandbox_runner_run_compiled_value`] that writes the JSON NUL-terminated into the
+/// caller's `buf` (`cap` bytes) when it fits, and then returns NULL: no string to free (one
+/// call fewer per run for bindings). A JSON that does not fit comes back as an owned string
+/// (free it with `ptl_sandbox_free_string`) and `buf` is not touched.
+///
+/// # Safety
+/// As `ptl_sandbox_runner_run_compiled_value`; `buf` is NULL with `cap == 0`, or writable for
+/// `cap` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_value_buf(
+    runner: *mut PtlRunner,
+    prog: *const PtlCompiledProgram,
+    ok_out: *mut c_int,
+    buf: *mut c_char,
+    cap: usize,
+) -> *mut c_char {
+    let result = catch_unwind(AssertUnwindSafe(|| runner_value(runner, prog)))
+        .unwrap_or_else(|_| Err(SandboxError::new("I799", "the sandbox library stopped without a result")));
+    if !ok_out.is_null() {
+        // SAFETY: the caller passes NULL or a writable `int*`.
+        unsafe { *ok_out = c_int::from(result.is_ok()) };
+    }
+    let json = match result {
+        Ok(json) => json,
+        Err(e) => e.to_json(),
+    };
+    // JSON escapes every control character, so a NUL byte means: take the owned path (which
+    // replaces it) rather than cut the text short.
+    if !buf.is_null() && json.len() < cap && !json.as_bytes().contains(&0) {
+        // SAFETY: `buf` is writable for `cap > json.len()` bytes and does not overlap `json`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(json.as_ptr(), buf.cast::<u8>(), json.len());
+            *buf.add(json.len()) = 0;
+        }
+        return std::ptr::null_mut();
+    }
+    out(json)
 }
 
 /// Free a runner (NULL is a no-op).

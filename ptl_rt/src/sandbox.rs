@@ -235,9 +235,11 @@ impl Default for SandboxConfig {
 #[derive(Debug)]
 pub struct SandboxState {
     pub config: SandboxConfig,
-    start: Instant,
-    /// `coarse_ns()` at the start.
-    coarse_start: u64,
+    /// The start of the wall clock (`Instant`, and `coarse_ns()` at the same moment). It starts
+    /// lazily, at the first poll, pause, elapsed-time read or explicit [`SandboxState::start_clock`]
+    /// after `new`/`reset`, so a short run that never polls reads no clock at all (see
+    /// [`grant_initial`] for the one poll that does not start it).
+    clock: OnceLock<(Instant, u64)>,
     /// Total paused time and the start of the current pause (guarded writes; `elapsed` reads
     /// the two mirrors below without locking).
     paused: Mutex<(Duration, Option<Instant>)>,
@@ -270,8 +272,7 @@ impl SandboxState {
     pub fn new(config: SandboxConfig) -> Arc<Self> {
         Arc::new(SandboxState {
             config,
-            start: Instant::now(),
-            coarse_start: coarse_ns(),
+            clock: OnceLock::new(),
             paused: Mutex::new((Duration::ZERO, None)),
             paused_total_ns: AtomicU64::new(0),
             paused_since_ns: AtomicU64::new(NOT_PAUSED),
@@ -291,8 +292,7 @@ impl SandboxState {
     /// allocation of a new one. Needs exclusive access (`Arc::get_mut`), so no thread or
     /// guard of an earlier execution can still see it.
     pub fn reset(&mut self) {
-        self.start = Instant::now();
-        self.coarse_start = coarse_ns();
+        self.clock = OnceLock::new();
         *self.paused.get_mut().unwrap_or_else(|p| p.into_inner()) = (Duration::ZERO, None);
         *self.paused_total_ns.get_mut() = 0;
         *self.paused_since_ns.get_mut() = NOT_PAUSED;
@@ -305,9 +305,19 @@ impl SandboxState {
         *self.cancelled.get_mut() = false;
         *self.log_level.get_mut() = 30;
     }
+    /// Start the wall clock now unless it already runs (receipts that report the elapsed time
+    /// start it before the program runs).
+    #[inline]
+    pub fn start_clock(&self) {
+        self.clock();
+    }
+    #[inline]
+    fn clock(&self) -> &(Instant, u64) {
+        self.clock.get_or_init(|| (Instant::now(), coarse_ns()))
+    }
     /// Active time: wall time since the start, minus the time spent paused.
     pub fn elapsed(&self) -> Duration {
-        let now = self.start.elapsed();
+        let now = self.clock().0.elapsed();
         let now_ns = now.as_nanos() as u64;
         let since = self.paused_since_ns.load(Ordering::Acquire);
         let mut paused = self.paused_total_ns.load(Ordering::Acquire);
@@ -320,9 +330,10 @@ impl SandboxState {
     pub fn pause(&self) {
         let mut p = self.paused.lock().unwrap();
         if p.1.is_none() {
+            self.clock();
             let now = Instant::now();
             p.1 = Some(now);
-            self.paused_since_ns.store(now.duration_since(self.start).as_nanos() as u64, Ordering::Release);
+            self.paused_since_ns.store(now.duration_since(self.clock().0).as_nanos() as u64, Ordering::Release);
         }
     }
     pub fn resume(&self) {
@@ -384,6 +395,23 @@ impl SandboxState {
         }
     }
     fn poll(&self) -> RtResult<()> {
+        self.poll_budgets()?;
+        if let Some(limit) = self.config.limits.wall_time {
+            // The coarse clock is several times cheaper than `Instant::now` (polls run after
+            // every builtin call); a coarse hit is confirmed with the precise clock.
+            let coarse = Duration::from_nanos(coarse_ns().saturating_sub(self.clock().1))
+                .saturating_sub(Duration::from_nanos(self.paused_total_ns.load(Ordering::Acquire)));
+            if coarse + COARSE_SLACK > limit && self.elapsed() > limit {
+                return Err(self.trip(
+                    Fault::new(TIME_EXCEEDED, format!("wall-time limit of {} ms exceeded", limit.as_millis()))
+                        .with_hint("bound the loop, or raise the sandbox timeout deliberately"),
+                ));
+            }
+        }
+        Ok(())
+    }
+    /// [`SandboxState::poll`] without the wall-time check: sticky faults, cancellation, memory.
+    fn poll_budgets(&self) -> RtResult<()> {
         if let Some(f) = self.tripped() {
             return Err(f);
         }
@@ -394,18 +422,6 @@ impl SandboxState {
         self.note_peak(meter.peak);
         if meter.over {
             return Err(self.trip(memory_fault(self.config.limits.memory_bytes.unwrap_or(0), meter.peak)));
-        }
-        if let Some(limit) = self.config.limits.wall_time {
-            // The coarse clock is several times cheaper than `Instant::now` (polls run after
-            // every builtin call); a coarse hit is confirmed with the precise clock.
-            let coarse = Duration::from_nanos(coarse_ns().saturating_sub(self.coarse_start))
-                .saturating_sub(Duration::from_nanos(self.paused_total_ns.load(Ordering::Acquire)));
-            if coarse + COARSE_SLACK > limit && self.elapsed() > limit {
-                return Err(self.trip(
-                    Fault::new(TIME_EXCEEDED, format!("wall-time limit of {} ms exceeded", limit.as_millis()))
-                        .with_hint("bound the loop, or raise the sandbox timeout deliberately"),
-                ));
-            }
         }
         Ok(())
     }
@@ -467,7 +483,9 @@ pub struct SandboxGuard {
 
 /// Install a new sandbox on the current thread.
 pub fn enter(config: SandboxConfig) -> SandboxGuard {
-    attach(SandboxState::new(config))
+    let state = SandboxState::new(config);
+    state.start_clock();
+    attach(state)
 }
 
 /// Install an existing sandbox on the current thread (a child thread of a sandboxed program).
@@ -580,9 +598,27 @@ pub fn tripped() -> Option<Fault> {
 /// Reserve up to `want` units of fuel. Returns the granted amount (>= 1), or R223 when none is
 /// left, or another budget fault. Outside a sandbox it grants `want` without bookkeeping.
 pub fn grant(want: u64) -> RtResult<u64> {
+    grant_with(want, false)
+}
+
+/// [`grant`] for the first fuel an interpreter takes when it starts a program, before the
+/// program did any work: it checks every budget except the wall clock, and does not start
+/// the clock when no one started it yet. The clock then starts at the next poll (the next
+/// grant, or the poll after any builtin call), so the time not counted is at most one fuel
+/// grant of builtin-free straight-line code, and a run that ends inside its first grant
+/// reads no clock at all. Once the clock runs, this is exactly [`grant`].
+pub fn grant_initial(want: u64) -> RtResult<u64> {
+    grant_with(want, true)
+}
+
+fn grant_with(want: u64, initial: bool) -> RtResult<u64> {
     let want = want.max(1);
     match with(|s| {
-        s.poll()?;
+        if initial && s.clock.get().is_none() {
+            s.poll_budgets()?;
+        } else {
+            s.poll()?;
+        }
         let Some(limit) = s.config.limits.fuel else {
             s.fuel_used.fetch_add(want, Ordering::SeqCst);
             return Ok(want);
@@ -1143,6 +1179,53 @@ mod tests {
 
     fn allow_list() -> CapabilityPolicy {
         CapabilityPolicy { allowed_http_hosts: vec!["api.example.com".into(), "*.potato.dev".into()], ..CapabilityPolicy::deny_all() }
+    }
+
+    /// The wall clock starts at the first poll, not at `new`/`reset`; the interpreter's first
+    /// grant does not start it, every later poll does, and the limit holds from there.
+    #[test]
+    fn wall_clock_starts_lazily_and_still_trips() {
+        let config = SandboxConfig {
+            limits: SandboxLimits { wall_time: Some(Duration::from_millis(30)), fuel: Some(1 << 40), ..Default::default() },
+            ..Default::default()
+        };
+        let mut state = SandboxState::new(config.clone());
+        assert!(state.clock.get().is_none());
+        {
+            let _g = attach(state.clone());
+            assert_eq!(grant_initial(10).unwrap(), 10);
+            assert!(state.clock.get().is_none(), "the first grant reads no clock");
+            assert_eq!(grant(10).unwrap(), 10);
+            assert!(state.clock.get().is_some(), "the next grant starts the clock");
+            // Once the clock runs, an initial grant is a full poll.
+            std::thread::sleep(Duration::from_millis(60));
+            assert_eq!(grant_initial(10).unwrap_err().code, TIME_EXCEEDED);
+            assert_eq!(poll().unwrap_err().code, TIME_EXCEEDED);
+        }
+        // `reset` stops the clock and clears the fault.
+        let st = Arc::get_mut(&mut state).unwrap();
+        st.reset();
+        assert!(st.clock.get().is_none());
+        assert!(st.elapsed() < Duration::from_secs(1));
+        assert!(st.clock.get().is_some(), "elapsed() starts the clock");
+        // `enter` starts the clock at once (callers that time the whole scope).
+        let g = enter(config);
+        assert!(g.state().clock.get().is_some());
+        drop(g);
+        // A loop of polls with no initial grant trips once the limit passes.
+        let _g = attach(SandboxState::new(SandboxConfig {
+            limits: SandboxLimits { wall_time: Some(Duration::from_millis(20)), ..Default::default() },
+            ..Default::default()
+        }));
+        let t = Instant::now();
+        let err = loop {
+            if let Err(e) = poll() {
+                break e;
+            }
+            assert!(t.elapsed() < Duration::from_secs(5));
+        };
+        assert_eq!(err.code, TIME_EXCEEDED);
+        assert!(t.elapsed() >= Duration::from_millis(20));
     }
 
     #[test]

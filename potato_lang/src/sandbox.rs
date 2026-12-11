@@ -637,6 +637,8 @@ impl Sandbox {
         }
         let job = self.job(source);
         let state = SandboxState::new(self.policy.config());
+        // A session's wall time counts from its start, compilation on the worker included.
+        state.start_clock();
         let (event_tx, event_rx) = channel::<Event>();
         let (command_tx, command_rx) = channel::<Command>();
         let worker_state = state.clone();
@@ -1639,6 +1641,10 @@ fn run_program(
     let program: &ptl_vm::Program = &local.program;
     if policy.capabilities.threads {
         crate::vm::threads::install(&c.text, SANDBOX_FILE);
+    }
+    // A receipt reports the run's time: start the clock now (else the first poll starts it).
+    if timed {
+        state.start_clock();
     }
     let paused_before = if fresh { Duration::ZERO } else { state.elapsed() };
     // Count the program's own heap and fuel, not the compiler's.

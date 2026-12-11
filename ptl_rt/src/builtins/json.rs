@@ -2,7 +2,7 @@
 use super::{Args, integer, text};
 use crate::{Dict, Fault, RtResult, Value};
 pub fn loads(s: &str) -> RtResult<Value> {
-    let mut p = Parser { s, pos: 0, keys: Vec::new(), strings: super::Interner::new() };
+    let mut p = Parser { s, pos: 0, keys: Vec::new(), strings: super::Interner::new(), shape: 0 };
     let v = p.value(0)?;
     p.ws();
     if p.pos != s.len() {
@@ -17,6 +17,8 @@ struct Parser<'a> {
     /// the strings' cached hashes.
     keys: Vec<(&'a str, Value, i64)>,
     strings: super::Interner<'a>,
+    /// Size of the last object parsed: records of one shape allocate their entries once.
+    shape: usize,
 }
 const KEY_CACHE: usize = 64;
 const KEY_CACHE_LEN: usize = 48;
@@ -99,10 +101,10 @@ impl<'a> Parser<'a> {
             Some(b'{') => {
                 let _level = self.nest()?;
                 self.pos += 1;
-                let mut d = Dict::new();
                 if self.eat(b'}') {
-                    return Ok(Value::Dict(d));
+                    return Ok(Value::Dict(Dict::new()));
                 }
+                let mut d = Dict::with_capacity(self.shape.min(8));
                 loop {
                     self.ws();
                     let (k, hash) = self.key()?;
@@ -118,6 +120,7 @@ impl<'a> Parser<'a> {
                         return Err(self.error("expected comma"));
                     }
                 }
+                self.shape = d.len();
                 Ok(Value::Dict(d))
             }
             Some(b'-' | b'0'..=b'9') => self.number(),

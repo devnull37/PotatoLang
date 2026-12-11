@@ -96,6 +96,8 @@ pub struct Vm<'p> {
     /// Sandbox fuel granted to this VM and not used yet. Every backward or frame-changing
     /// transfer (loop back-edges, calls, returns into earlier code) uses one unit.
     fuel_left: u64,
+    /// This VM took a grant already (its first one does not start the sandbox clock).
+    refueled: bool,
 }
 /// `PTL_VM_QUICKEN=0` turns quickening off (read once: an environment lookup per VM cost
 /// more than a whole small sandboxed run).
@@ -149,6 +151,7 @@ impl<'p> Vm<'p> {
             pending_exit: None,
             checked_writeback: None,
             fuel_left: 0,
+            refueled: false,
         }
     }
     /// Drop every value this VM holds and keep its storage for [`Vm::with_buffers`].
@@ -173,7 +176,11 @@ impl<'p> Vm<'p> {
     #[inline(never)]
     fn refuel(&mut self) -> RtResult<()> {
         self.fuel_left = if ptl_rt::sandbox::active() {
-            ptl_rt::sandbox::grant(FUEL_BATCH)?
+            if std::mem::replace(&mut self.refueled, true) {
+                ptl_rt::sandbox::grant(FUEL_BATCH)?
+            } else {
+                ptl_rt::sandbox::grant_initial(FUEL_BATCH)?
+            }
         } else {
             1 << 20
         };
@@ -186,6 +193,61 @@ impl<'p> Vm<'p> {
             self.live.resize(n, false);
         }
     }
+    /// `int(x)`, `float(x)`, `len(x)` or `str(x)` of one small scalar (a number, a bool,
+    /// `None`, or a str of at most 64 bytes) with a scalar result, straight from the register:
+    /// no argument vectors. The work is as small as one instruction's, so, like one, it needs
+    /// no budget poll of its own (the next fuel grant polls); a pure builtin needs no
+    /// capability, and a scalar result needs no finite-result check (only tensor results
+    /// fail it). Faults take the generic path, which reports them. `None`: the generic path.
+    #[inline]
+    fn scalar_builtin(&self, c: &crate::bytecode::Call, base: usize) -> Option<Value> {
+        let Callee::Builtin(name) = &c.callee else { return None };
+        let [(r, false)] = c.args[..] else { return None };
+        if !c.kwargs.is_empty() || self.profile.is_some() {
+            return None;
+        }
+        let x = &self.regs[base + r as usize];
+        let small = match x {
+            Value::None | Value::Int(_) | Value::Float(_) | Value::Bool(_) => true,
+            Value::Str(s) => s.byte_len() <= 64,
+            _ => false,
+        };
+        if !small {
+            return None;
+        }
+        match ptl_rt::builtins::fast_builtin(name, std::slice::from_ref(x), &[])? {
+            Ok(v @ (Value::Int(_) | Value::Float(_) | Value::Str(_))) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// `d.get(k)` / `d.get(k, default)` on a dict with a str key and a plain (non-container)
+    /// result, without the generic method call: no argument vectors, keyword parsing or
+    /// method lookup. Such a result cannot be a new non-finite value, and the call allocates
+    /// nothing, so the finite-result check and the budget poll of the generic path have
+    /// nothing to find. `None` means: take the generic path.
+    #[inline]
+    fn dict_get(&self, c: &crate::bytecode::Call, base: usize) -> Option<Value> {
+        let Callee::Method { receiver, name } = &c.callee else { return None };
+        if name != "get" || !c.kwargs.is_empty() || self.profile.is_some() {
+            return None;
+        }
+        let default = match c.args[..] {
+            [(_, false)] => None,
+            [(_, false), (r, false)] => Some(r),
+            _ => return None,
+        };
+        let (Value::Dict(m), Value::Str(k)) = (&self.regs[base + *receiver as usize], &self.regs[base + c.args[0].0 as usize]) else {
+            return None;
+        };
+        let v = match (m.get_str(k), default) {
+            (Some(v), _) => v,
+            (None, Some(r)) => &self.regs[base + r as usize],
+            (None, None) => return Some(Value::None),
+        };
+        matches!(v, Value::None | Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_)).then(|| v.clone())
+    }
+
     #[inline]
     fn put(&mut self, r: usize, v: Value) {
         if is_heap(&v) {
@@ -720,26 +782,32 @@ impl<'p> Vm<'p> {
                     if let Some(cache) = adaptive {
                         cache.binary(site, o, d, a, b, &self.regs[base + a as usize], &self.regs[base + b as usize]);
                     }
-                    if let (Value::Int(x), Value::Int(y)) =
-                        (&self.regs[base + a as usize], &self.regs[base + b as usize])
-                    {
+                    let (x, y) = (&self.regs[base + a as usize], &self.regs[base + b as usize]);
+                    if let (Value::Int(x), Value::Int(y)) = (x, y) {
                         if let Some(n) = ops::int_binary(o, *x, *y) {
                             self.put(base + d as usize, Value::Int(n));
                             continue;
                         }
+                    }
+                    // An int and a float (`qty * price`): the generic numeric path's own
+                    // arithmetic, without its dispatch. A fault takes the generic path.
+                    if let Some(v) = mixed_number(o, x, y) {
+                        self.put(base + d as usize, v);
+                        continue;
                     }
                 }
                 Compare(o, d, a, b) => {
                     if let Some(cache) = adaptive {
                         cache.compare(site, o, d, a, b, &self.regs[base + a as usize], &self.regs[base + b as usize]);
                     }
-                    if let (Value::Int(x), Value::Int(y)) =
-                        (&self.regs[base + a as usize], &self.regs[base + b as usize])
-                    {
-                        if let Some(v) = ops::int_compare(o, *x, *y) {
-                            self.put(base + d as usize, Value::Bool(v));
-                            continue;
-                        }
+                    let v = match (&self.regs[base + a as usize], &self.regs[base + b as usize]) {
+                        (Value::Int(x), Value::Int(y)) => ops::int_compare(o, *x, *y),
+                        (Value::Str(x), Value::Str(y)) => text_compare(o, x, y),
+                        _ => None,
+                    };
+                    if let Some(v) = v {
+                        self.put(base + d as usize, Value::Bool(v));
+                        continue;
                     }
                 }
                 GlobalCached(d, s) if self.live[s as usize] => {
@@ -904,7 +972,7 @@ impl<'p> Vm<'p> {
                 }
                 CompareText(o,d,a,b) => {
                     if let (Value::Str(x),Value::Str(y)) = (&self.regs[base+a as usize], &self.regs[base+b as usize]) {
-                        if let Some(v) = scalar_compare(o,x.as_str().cmp(y.as_str())) {
+                        if let Some(v) = text_compare(o,x,y) {
                             self.put(base+d as usize,Value::Bool(v)); continue;
                         }
                     }
@@ -954,6 +1022,44 @@ impl<'p> Vm<'p> {
                         continue;
                     }
                 }
+                Index(d, s, i) => {
+                    // `dict[str]` and `list[int]`: no generic dispatch, no hashing (the str
+                    // caches its hash). A miss or any other type takes the checked path.
+                    let v = match (&self.regs[base + s as usize], &self.regs[base + i as usize]) {
+                        (Value::Dict(m), Value::Str(k)) => m.get_str(k).cloned(),
+                        (Value::List(l), Value::Int(n)) => l.get(*n).ok().cloned(),
+                        _ => None,
+                    };
+                    if let Some(v) = v {
+                        self.put(base + d as usize, v);
+                        continue;
+                    }
+                }
+                SetIndex(s, i, v) => {
+                    if let (Value::Dict(_), Value::Str(k)) = (&self.regs[base + s as usize], &self.regs[base + i as usize]) {
+                        let k = k.clone();
+                        let v = self.regs[base + v as usize].clone();
+                        if let Value::Dict(m) = &mut self.regs[base + s as usize] {
+                            m.insert_str(&k, v);
+                        }
+                        continue;
+                    }
+                }
+                Bool(d, s) => {
+                    if let Value::Bool(v) = self.regs[base + s as usize] {
+                        self.put(base + d as usize, Value::Bool(v));
+                        continue;
+                    }
+                }
+                Next(d, i, t) => {
+                    if let Some(it) = self.iterators.get_mut(&(base + i as usize)) {
+                        match it.next() {
+                            Some(v) => self.put(base + d as usize, v),
+                            None => pc = t as usize,
+                        }
+                        continue;
+                    }
+                }
                 Clear(start, end) => {
                     if self.frames.last().unwrap().heap {
                         for v in &mut self.regs[base + start as usize..base + end as usize] {
@@ -986,9 +1092,37 @@ impl<'p> Vm<'p> {
                         self.put(root, self.regs[base + r as usize].clone());
                         continue;
                     }
+                    // `d[k] = v` with a str key on an unguarded dict binding: insert in place
+                    // (the binding is the dict's only owner unless a copy shares it).
+                    if let ([Segment::Item(k)], None, true) = (&p.parts[..], p.guard, self.live[root]) {
+                        if let (Value::Dict(_), Value::Str(key)) = (&self.regs[root], &self.regs[base + *k as usize]) {
+                            let key = key.clone();
+                            let value = self.regs[base + r as usize].clone();
+                            let mut v = std::mem::replace(&mut self.regs[root], Value::None);
+                            if let Value::Dict(m) = &mut v {
+                                m.insert_str(&key, value);
+                            }
+                            self.put(root, v);
+                            continue;
+                        }
+                    }
                 }
                 Call(i) => {
                     let c = &proto.calls[i as usize];
+                    if let Some(v) = self.scalar_builtin(c, base) {
+                        self.put(base + c.dst as usize, v);
+                        continue;
+                    }
+                    if let Some(v) = self.dict_get(c, base) {
+                        // A read-only method: the receiver place is not written back.
+                        if let Callee::Method { receiver, .. } = &c.callee {
+                            if matches!(proto.code.get(pc), Some(Op::PlaceSet(_, r)) if r == receiver) {
+                                pc += 1;
+                            }
+                        }
+                        self.put(base + c.dst as usize, v);
+                        continue;
+                    }
                     if let Some(cache) = adaptive {
                         if cache.ready(site) && c.kwargs.is_empty() && c.args.iter().all(|(_,spread)| !*spread) {
                             match c.callee {
@@ -1939,6 +2073,37 @@ fn boundary_fault(v: &Value, expected: &str) -> Fault {
     .with_hint("validate dynamic data before passing it to typed code")
 }
 
+/// `x op y` for `+ - * /` of an int and a float (either order) as the generic numeric path
+/// computes it; `None` for other operands and on a fault (the generic path reports it). A
+/// scalar result needs no finite-result check (only tensor results fail it).
+#[inline]
+fn mixed_number(op: crate::bytecode::Binary, x: &Value, y: &Value) -> Option<Value> {
+    use crate::bytecode::Binary::*;
+    use ptl_rt::num::Number;
+    let (a, b) = match (x, y) {
+        (Value::Int(a), Value::Float(b)) => (Number::Int(*a), Number::Float(*b)),
+        (Value::Float(a), Value::Int(b)) => (Number::Float(*a), Number::Int(*b)),
+        _ => return None,
+    };
+    let r = match op {
+        Add => a.add(b),
+        Sub => a.sub(b),
+        Mul => a.mul(b),
+        Div => a.true_div(b),
+        _ => return None,
+    };
+    r.ok().map(Number::into_value)
+}
+/// `==`/`!=` on two str values by `Str::eq` (pointer, length and cached hash before the
+/// bytes); the orderings by byte order (code-point order, as in Python).
+#[inline]
+fn text_compare(op: Compare, x: &Str, y: &Str) -> Option<bool> {
+    match op {
+        Compare::Eq => Some(x == y),
+        Compare::Ne => Some(x != y),
+        _ => scalar_compare(op, x.as_str().cmp(y.as_str())),
+    }
+}
 #[inline]
 fn scalar_compare(op: Compare, ordering: std::cmp::Ordering) -> Option<bool> {
     use std::cmp::Ordering::*;

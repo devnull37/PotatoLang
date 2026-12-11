@@ -574,6 +574,7 @@ impl Jit {
                     osr: self.osr,
                     profiling: self.profiling,
                     fuel_checks: self.fuel_checks,
+                    fuel: None,
                     resume: None,
                     resume_dispatch: None,
                     resume_sites: Vec::new(),
@@ -587,6 +588,7 @@ impl Jit {
                     assigned: (0..f.n_params as u32).map(|n| (LocalId(n), 0)).collect(),
                     depth: 0,
                     nonneg: Vec::new(),
+                    inductions: Vec::new(),
                     local_accesses: local_accesses(f),
                     deferred_overflow: false,
                     pending_overflow: None,
@@ -814,6 +816,45 @@ struct ListFact {
     unique: bool,
 }
 
+/// A remainder of a counted loop's variable kept up to date across iterations
+/// (induction-variable strength reduction): `r == (var * k) % c` for `for var in range(n)`
+/// (start 0, step 1, `var` never written in the body), with `0 <= k` and `1 <= c <= 2^31`.
+#[derive(Clone, Copy)]
+struct Induction {
+    var: LocalId,
+    counter: Variable,
+    k: i64,
+    c: i64,
+    r: Variable,
+}
+
+/// Largest modulus an [`Induction`] takes: its recomputation on a resumed continuation
+/// multiplies two remainders, which must stay below 2^63.
+const INDUCTION_MAX_C: i64 = 1 << 31;
+
+/// `(k, c)` when `e` is `var % c` or `(var * k) % c` (either operand order of the product)
+/// with literal `k >= 0` and `1 <= c <= INDUCTION_MAX_C`. A power-of-two `c` with `k == 1`
+/// is left alone (a single `and` beats a loop-carried remainder).
+fn induction_mod(e: &Expr, var: LocalId) -> Option<(i64, i64)> {
+    let ExprKind::Binary(BinOp::Mod, a, b) = &e.kind else { return None };
+    let ExprKind::I64(c) = b.kind else { return None };
+    if !(1..=INDUCTION_MAX_C).contains(&c) {
+        return None;
+    }
+    let k = match &a.kind {
+        ExprKind::Local(l) if *l == var => 1,
+        ExprKind::Binary(BinOp::Mul, x, y) => match (&x.kind, &y.kind) {
+            (ExprKind::Local(l), ExprKind::I64(k)) | (ExprKind::I64(k), ExprKind::Local(l)) if *l == var && *k >= 0 => *k,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    if k == 1 && c & (c - 1) == 0 {
+        return None;
+    }
+    Some((k, c))
+}
+
 #[derive(Default, Clone, Copy)]
 struct ListUse {
     bad: bool,
@@ -919,6 +960,10 @@ struct Lower<'a, 'b> {
     osr: bool,
     profiling: bool,
     fuel_checks: bool,
+    /// With `fuel_checks`: the function's fuel counter, kept in a register. `ctx.fuel` is
+    /// exact only at sync points: it is stored before every call and return (and reloaded
+    /// after every call), so callees, refills and the embedder see the precise count.
+    fuel: Option<Variable>,
     resume: Option<V>,
     resume_dispatch: Option<ir::Block>,
     resume_sites: Vec<(ir::Block, Vec<usize>)>,
@@ -936,6 +981,8 @@ struct Lower<'a, 'b> {
     depth: u32,
     /// Integer locals known to be non-negative (counted-loop variables).
     nonneg: Vec<LocalId>,
+    /// Loop-carried remainders of the counted loops being lowered, innermost last.
+    inductions: Vec<Induction>,
     local_accesses: Vec<(usize, usize)>,
     deferred_overflow: bool,
     pending_overflow: Option<(V, Line)>,
@@ -958,6 +1005,12 @@ impl<'a, 'b> Lower<'a, 'b> {
         let params = self.b.block_params(entry).to_vec();
         self.ctx = params[0];
         self.resume = Some(params[1]);
+        if self.fuel_checks {
+            let fuel = self.b.declare_var(types::I64);
+            let n = self.b.ins().load(types::I64, MemFlagsData::trusted(), self.ctx, runtime::OFF_FUEL);
+            self.b.def_var(fuel, n);
+            self.fuel = Some(fuel);
+        }
         let mut k = 2;
         for (i, loc) in self.f.locals.iter().enumerate() {
             let mut vs = Vec::new();
@@ -1159,6 +1212,14 @@ impl<'a, 'b> Lower<'a, 'b> {
 
     /// Call an `extern "C"` helper by address.
     fn call_rt(&mut self, fptr: usize, params: &[ir::Type], rets: &[ir::Type], args: &[V]) -> Vec<V> {
+        self.fuel_out();
+        let r = self.call_rt_raw(fptr, params, rets, args);
+        self.fuel_in();
+        r
+    }
+
+    /// [`Lower::call_rt`] without the fuel sync (the refill itself).
+    fn call_rt_raw(&mut self, fptr: usize, params: &[ir::Type], rets: &[ir::Type], args: &[V]) -> Vec<V> {
         let sig = self.sig_ref(params, rets, false);
         let p = self.address(fptr);
         let inst = self.b.ins().call_indirect(sig, p, args);
@@ -1272,6 +1333,7 @@ impl<'a, 'b> Lower<'a, 'b> {
 
     /// Return `(dummy, status)`.
     fn return_status(&mut self, status: i64) {
+        self.fuel_out();
         let st = self.b.ins().iconst(types::I8, status);
         let mut vals = match self.f.ret {
             Some(t) => self.zeros(t),
@@ -1282,6 +1344,7 @@ impl<'a, 'b> Lower<'a, 'b> {
     }
 
     fn emit_return(&mut self, v: Option<Vec<V>>) {
+        self.fuel_out();
         if let Some(d) = self.entry_depth {
             self.b.ins().store(MemFlagsData::trusted(), d, self.ctx, OFF_DEPTH);
         }
@@ -1461,22 +1524,40 @@ impl<'a, 'b> Lower<'a, 'b> {
         }
     }
 
-    /// Sandbox fuel: `ctx.fuel -= 1`, and below zero call the refill (which may raise).
+    /// Sandbox fuel: `fuel -= 1` (in a register), and below zero call the refill (which may
+    /// raise). The refill sets `ctx.fuel` to the new grant minus this step.
     fn fuel_tick(&mut self, line: Line) {
-        if !self.fuel_checks { return; }
-        let n = self.b.ins().load(types::I64, MemFlagsData::trusted(), self.ctx, runtime::OFF_FUEL);
+        let Some(fuel) = self.fuel else { return };
+        let n = self.b.use_var(fuel);
         let n = self.b.ins().iadd_imm_s(n, -1);
-        self.b.ins().store(MemFlagsData::trusted(), n, self.ctx, runtime::OFF_FUEL);
+        self.b.def_var(fuel, n);
         let empty = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, n, 0);
         let refill = self.b.create_block();
         let next = self.b.create_block();
         self.b.set_cold_block(refill);
         self.b.ins().brif(empty, refill, &[], next, &[]);
         self.b.switch_to_block(refill);
-        self.call_rt(fnptr!(runtime::rt_fuel), &[self.ptr_ty], &[], &[self.ctx]);
+        self.call_rt_raw(fnptr!(runtime::rt_fuel), &[self.ptr_ty], &[], &[self.ctx]);
+        self.fuel_in();
         self.check_flag(line);
         self.b.ins().jump(next, &[]);
         self.b.switch_to_block(next);
+    }
+
+    /// Store the register fuel counter to `ctx.fuel` (before a call or a return).
+    fn fuel_out(&mut self) {
+        if let Some(fuel) = self.fuel {
+            let n = self.b.use_var(fuel);
+            self.b.ins().store(MemFlagsData::trusted(), n, self.ctx, runtime::OFF_FUEL);
+        }
+    }
+
+    /// Reload the register fuel counter from `ctx.fuel` (after a call).
+    fn fuel_in(&mut self) {
+        if let Some(fuel) = self.fuel {
+            let n = self.b.ins().load(types::I64, MemFlagsData::trusted(), self.ctx, runtime::OFF_FUEL);
+            self.b.def_var(fuel, n);
+        }
     }
 
     fn tier_tick(&mut self, loops: bool) {
@@ -1545,6 +1626,7 @@ impl<'a, 'b> Lower<'a, 'b> {
         for ty in self.f.param_types() { args.extend(self.zeros(ty)); }
         let sig = internal_sig(self.module, self.tys, self.ptr_ty, &self.f.param_types(), self.f.ret);
         let sig = self.b.import_signature(sig);
+        self.fuel_out();
         let call = self.b.ins().call_indirect(sig, target, &args);
         let values = self.b.inst_results(call).to_vec();
         // The continuation owns all locals and restores the original depth.
@@ -1711,6 +1793,26 @@ impl<'a, 'b> Lower<'a, 'b> {
         self.b.def_var(bound, ev);
         let stride = self.b.declare_var(types::I64);
         self.b.def_var(stride, stv);
+        // Remainders `(var * k) % c` of the body become loop-carried registers: start at 0,
+        // and each step adds `k % c` and subtracts `c` once when the sum reaches it.
+        let inductions_start = self.inductions.len();
+        if matches!(self.resolve(start).kind, ExprKind::I64(0)) && const_step == Some(1) && !writes_local(body, var) {
+            let mut found: Vec<(i64, i64)> = Vec::new();
+            for s in body {
+                any_stmt_expr(s, &mut |e| {
+                    if let Some(kc) = induction_mod(e, var) {
+                        if !found.contains(&kc) { found.push(kc); }
+                    }
+                    false
+                });
+            }
+            for (k, c) in found {
+                let r = self.b.declare_var(types::I64);
+                let zero = self.b.ins().iconst(types::I64, 0);
+                self.b.def_var(r, zero);
+                self.inductions.push(Induction { var, counter, k, c, r });
+            }
+        }
         let state_start = self.loop_state.len();
         self.loop_state.extend([counter, bound, stride]);
         self.active_state.extend(state_start..state_start + 3);
@@ -1746,13 +1848,34 @@ impl<'a, 'b> Lower<'a, 'b> {
         self.fuel_tick(line);
         let resume = self.loop_osr();
         self.range_advance(counter, stride, const_step, exit);
+        for ind in self.inductions[inductions_start..].to_vec() {
+            let step = ind.k % ind.c;
+            if step != 0 {
+                let r = self.b.use_var(ind.r);
+                let n = self.b.ins().iadd_imm_s(r, step);
+                let wrap = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, n, ind.c);
+                let down = self.b.ins().iadd_imm_s(n, -ind.c);
+                let next = self.b.ins().select(wrap, down, n);
+                self.b.def_var(ind.r, next);
+            }
+        }
         let again = self.range_cond(counter, bound, stride, const_step, const_end);
         self.b.ins().brif(again, bb, &[], exit, &[]);
         if let Some(resume) = resume {
             self.b.switch_to_block(resume);
             self.range_advance(counter, stride, const_step, exit);
+            // A resumed continuation restores the counters, not the remainders: recompute
+            // every active one (enclosing loops too) from its counter (>= 0 here).
+            for ind in self.inductions.clone() {
+                let i = self.b.use_var(ind.counter);
+                let r = self.b.ins().urem_imm_u(i, ind.c);
+                let r = self.b.ins().imul_imm_s(r, ind.k % ind.c);
+                let r = self.b.ins().urem_imm_u(r, ind.c);
+                self.b.def_var(ind.r, r);
+            }
             self.b.ins().jump(header, &[]);
         }
+        self.inductions.truncate(inductions_start);
         self.b.switch_to_block(exit);
         self.leave_lists(hoisted);
         self.active_state.truncate(self.active_state.len() - 3);
@@ -2166,6 +2289,9 @@ impl<'a, 'b> Lower<'a, 'b> {
             return vec![v];
         }
         if let ExprKind::Binary(BinOp::Mod, a, b) = &e.kind {
+            if let Some(v) = self.induction_rem(a, b) {
+                return vec![v];
+            }
             if let Some(v) = self.mod_accumulate(a, b, line) {
                 return vec![v];
             }
@@ -2231,6 +2357,7 @@ impl<'a, 'b> Lower<'a, 'b> {
                         r
                     }
                 };
+                self.fuel_out();
                 let inst = if self.tiered {
                     let tier = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), self.ctx, runtime::OFF_TIER);
                     let table = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), tier, runtime::TIER_FUNCTIONS);
@@ -2240,6 +2367,7 @@ impl<'a, 'b> Lower<'a, 'b> {
                     self.b.ins().call_indirect(sref, ptr, &vals)
                 } else { self.b.ins().call(fref, &vals) };
                 let mut res = self.b.inst_results(inst).to_vec();
+                self.fuel_in();
                 let status = res.pop().expect("status");
                 let pb = self.prop_block();
                 let cont = self.b.create_block();
@@ -2284,8 +2412,11 @@ impl<'a, 'b> Lower<'a, 'b> {
                     if let Some(r) = h.ret { sig.returns.push(host_param(r, self.ptr_ty)); }
                     let sref = self.b.import_signature(sig);
                     let fptr = self.address(self.host_ptrs[id.0 as usize]);
+                    self.fuel_out();
                     let inst = self.b.ins().call_indirect(sref, fptr, if foreign { &vals[1..] } else { &vals });
-                    self.b.inst_results(inst).to_vec()
+                    let res = self.b.inst_results(inst).to_vec();
+                    self.fuel_in();
+                    res
                 };
                 for rel in rels {
                     self.release_later(rel);
@@ -2814,6 +2945,46 @@ impl<'a, 'b> Lower<'a, 'b> {
         let wrap = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, u, c);
         let down = self.b.ins().iadd_imm_s(u, -c);
         Some(self.b.ins().select(wrap, down, u))
+    }
+
+    /// `a % b` read from a loop-carried remainder ([`Induction`]) of an enclosing counted loop.
+    /// The product `var * k` is not computed, but its overflow check is kept exactly: it
+    /// overflows iff `var > i64::MAX / k` (`var >= 0`), with the same deferral as `owned`
+    /// gives the operand (IntOverflow at the operand's line).
+    fn induction_rem(&mut self, a: &Expr, b: &Expr) -> Option<V> {
+        let ExprKind::I64(c) = self.resolve(b).kind else { return None };
+        let a = self.resolve(a);
+        let (l, k, x) = match &a.kind {
+            ExprKind::Local(l) => (*l, 1, a),
+            ExprKind::Binary(BinOp::Mul, x, y) => match (&self.resolve(x).kind, &self.resolve(y).kind) {
+                (ExprKind::Local(l), ExprKind::I64(k)) => (*l, *k, &**x),
+                (ExprKind::I64(k), ExprKind::Local(l)) => (*l, *k, &**y),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let ind = *self.inductions.iter().rev().find(|d| d.var == l && d.k == k && d.c == c)?;
+        // The operand `var * k` of `owned`: same overflow flag, same pending-flag handling.
+        let line = a.line;
+        if !checked_tree(a, line) {
+            return None;
+        }
+        let flag = if k >= 2 && self.integer_facts.get(x).hi > i64::MAX / k {
+            let v = self.use_local(l)[0];
+            Some(self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, v, i64::MAX / k))
+        } else {
+            None
+        };
+        let overflow = match (self.pending_overflow.take(), flag) {
+            (Some((p, _)), Some(f)) => Some(self.b.ins().bor(p, f)),
+            (Some((p, _)), None) => Some(p),
+            (None, f) => f,
+        };
+        if let Some(overflow) = overflow {
+            if self.deferred_overflow { self.pending_overflow = Some((overflow, line)); }
+            else { self.fail_if(overflow, ErrorKind::IntOverflow, line); }
+        }
+        Some(self.b.use_var(ind.r))
     }
 
     /// `e` is integer arithmetic of `line` that can fail only with IntOverflow: literals, int

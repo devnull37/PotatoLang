@@ -326,7 +326,9 @@ fn parse_csv(s: &str, delim: char) -> RtResult<Vec<Vec<Cow<'_, str>>>> {
             if started || !field.is_empty() {
                 row.push(field);
             }
-            rows.push(std::mem::take(&mut row));
+            // The next row most likely has as many fields: one allocation, no regrowth.
+            let width = row.len();
+            rows.push(std::mem::replace(&mut row, Vec::with_capacity(width)));
             started = false;
         }
     }
@@ -397,7 +399,17 @@ fn dicts_value(rows: Vec<Vec<Cow<'_, str>>>) -> RtResult<Value> {
     // One interner per column: categorical columns share their strings, unique ones opt out.
     let mut strings: Vec<super::Interner<'_>> = keys.iter().map(|_| super::Interner::new()).collect();
     let mut out = Vec::with_capacity(rest.len());
+    // A header of distinct names builds each row without lookups; a repeated name keeps the
+    // first position and the last value, as `insert` gives (csv.DictReader).
+    let distinct = keys.iter().enumerate().all(|(i, (_, a))| keys[..i].iter().all(|(_, b)| !a.py_eq(b)));
     for r in rest.iter().filter(|r| !r.is_empty()) {
+        if distinct {
+            let cells = keys.iter().zip(strings.iter_mut()).enumerate().map(|(i, ((hash, k), interner))| {
+                (*hash, k.clone(), r.get(i).map_or(Value::None, |v| interner.cow(v)))
+            });
+            out.push(Value::Dict(Dict::from_distinct_hashed(cells)));
+            continue;
+        }
         let mut d = Dict::with_capacity(keys.len());
         for (i, (hash, k)) in keys.iter().enumerate() {
             d.insert_hashed(*hash, k.clone(), r.get(i).map_or(Value::None, |v| strings[i].cow(v)));
@@ -748,6 +760,34 @@ pub fn http_get(_url: &str, _timeout: std::time::Duration, _max_bytes: u64) -> R
 #[cfg(test)]
 mod csv_tests {
     use super::*;
+
+    /// Rows under distinct and repeated header names: as `insert` one key at a time gives.
+    #[test]
+    fn dict_rows_match_one_insert_at_a_time() {
+        for text in ["a,b,c\n1,2,3\n4,5\n\n6,7,8,9\n", "a,b,a\nx,y,z\n1,2\n", "k\nv\n", "a,b\n", ""] {
+            let Value::List(rows) = dicts_value(parse_csv(text, ',').unwrap()).unwrap() else { panic!() };
+            let parsed = parse_csv(text, ',').unwrap();
+            let header = parsed.first().cloned().unwrap_or_default();
+            let want: Vec<Dict> = parsed[1.min(parsed.len())..]
+                .iter()
+                .filter(|r| !r.is_empty())
+                .map(|r| {
+                    let mut d = Dict::new();
+                    for (i, h) in header.iter().enumerate() {
+                        d.insert(Value::str(h), r.get(i).map_or(Value::None, |v| Value::str(v))).unwrap();
+                    }
+                    d
+                })
+                .collect();
+            assert_eq!(rows.len(), want.len(), "{text:?}");
+            for (got, want) in rows.as_slice().iter().zip(&want) {
+                let Value::Dict(got) = got else { panic!() };
+                assert!(got == want, "{text:?}: {got:?} != {want:?}");
+                let order = |d: &Dict| d.iter().map(|(k, v)| format!("{k:?}={v:?}")).collect::<Vec<_>>();
+                assert_eq!(order(got), order(want), "{text:?}");
+            }
+        }
+    }
 
     #[test]
     fn fast_csv_matches_the_reference_machine() {

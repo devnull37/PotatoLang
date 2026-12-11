@@ -30,6 +30,8 @@ pub mod num;
 pub mod refinterp;
 pub mod runtime;
 pub mod verify;
+#[cfg(test)]
+mod strength_tests;
 
 pub use error::{CallError, ErrorKind, JitError, RuntimeError};
 pub use ir::{Module, Ty, Value};

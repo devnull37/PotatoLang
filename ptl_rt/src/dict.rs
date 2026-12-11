@@ -12,6 +12,7 @@ use std::rc::Rc;
 use crate::error::{Fault, RtResult};
 use crate::hash::spread;
 use crate::nest::{drop_all, owns_values};
+use crate::string::Str;
 use crate::value::Value;
 
 const EMPTY: u32 = u32::MAX;
@@ -54,6 +55,29 @@ impl DictInner {
                 if e.hash == hash && e.key.py_eq(key) {
                     return Some(ix as usize);
                 }
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    /// [`DictInner::find`] for a `str` key: the cached hash, then pointer equality (keys shared
+    /// by CSV/JSON rows and literals), then the bytes. Only a `str` key equals a `str`.
+    #[inline]
+    fn find_str(&self, key: &Str) -> Option<usize> {
+        let hash = key.py_hash();
+        let hit = |e: &Entry| e.hash == hash && matches!(&e.key, Value::Str(k) if k == key);
+        if self.indices.is_empty() {
+            return self.entries.iter().position(|e| e.as_ref().is_some_and(hit));
+        }
+        let mask = self.indices.len() - 1;
+        let mut i = (spread(hash) >> 32) as usize & mask;
+        loop {
+            let ix = self.indices[i];
+            if ix == EMPTY {
+                return None;
+            }
+            if self.entries[ix as usize].as_ref().is_some_and(hit) {
+                return Some(ix as usize);
             }
             i = (i + 1) & mask;
         }
@@ -144,6 +168,26 @@ impl Dict {
         None
     }
 
+    /// A dict of `(hash, key, value)` triples whose keys are pairwise distinct (no two equal
+    /// in Python) and whose hashes are `key.py_hash()`: no lookups while it is built (CSV rows
+    /// under a header of distinct names).
+    pub(crate) fn from_distinct_hashed(items: impl ExactSizeIterator<Item = (i64, Value, Value)>) -> Dict {
+        let n = items.len();
+        let mut inner = DictInner { entries: Vec::with_capacity(n), indices: Vec::new(), len: 0 };
+        inner.entries.extend(items.map(|(hash, key, value)| {
+            debug_assert_eq!(key.py_hash().ok(), Some(hash));
+            Some(Entry { hash, key, value })
+        }));
+        inner.len = inner.entries.len();
+        if inner.len > SMALL {
+            inner.rebuild(inner.len);
+        }
+        debug_assert!(inner.entries.iter().enumerate().all(|(i, a)| inner.entries[..i]
+            .iter()
+            .all(|b| !a.as_ref().unwrap().key.py_eq(&b.as_ref().unwrap().key))));
+        Dict(Rc::new(inner))
+    }
+
     pub fn from_pairs(pairs: impl IntoIterator<Item = (Value, Value)>) -> RtResult<Dict> {
         let mut d = Dict::new();
         for (k, v) in pairs {
@@ -176,6 +220,26 @@ impl Dict {
     pub fn get(&self, key: &Value) -> RtResult<Option<&Value>> {
         let h = key.py_hash()?;
         Ok(self.0.find(h, key).map(|ix| &self.0.entries[ix].as_ref().unwrap().value))
+    }
+
+    /// `d.get(k)` for a `str` key (never fails: a `str` is hashable, its hash is cached).
+    #[inline]
+    pub fn get_str(&self, key: &Str) -> Option<&Value> {
+        self.0.find_str(key).map(|ix| &self.0.entries[ix].as_ref().unwrap().value)
+    }
+
+    /// `d[k] = v` for a `str` key, in place when this dict is the only owner. Returns the old
+    /// value.
+    #[inline]
+    pub fn insert_str(&mut self, key: &Str, value: Value) -> Option<Value> {
+        let inner = self.make_mut();
+        if let Some(ix) = inner.find_str(key) {
+            let e = inner.entries[ix].as_mut().unwrap();
+            return Some(std::mem::replace(&mut e.value, value));
+        }
+        let hash = key.py_hash();
+        inner.insert_new(hash, Value::Str(key.clone()), value);
+        None
     }
 
     /// `d[k]`: R214 when absent.
@@ -308,9 +372,14 @@ impl Dict {
     /// Move the keys and values to `out` when this value is the only owner (iterative drop).
     pub(crate) fn take_owned(&mut self, out: &mut Vec<Value>) {
         if let Some(inner) = Rc::get_mut(&mut self.0) {
+            // Flat keys and values drop right here (no recursion): only containers go on the list.
             for e in inner.entries.drain(..).flatten() {
-                out.push(e.key);
-                out.push(e.value);
+                if owns_values(&e.key) {
+                    out.push(e.key);
+                }
+                if owns_values(&e.value) {
+                    out.push(e.value);
+                }
             }
             inner.indices.clear();
             inner.len = 0;
@@ -367,6 +436,36 @@ mod tests {
         let (k, v) = d.iter().next().unwrap();
         assert!(matches!(k, Value::Int(1)));
         assert!(v.py_eq(&Value::str("c")));
+    }
+
+    #[test]
+    fn str_paths_match_the_generic_ones() {
+        for n in [0usize, 3, 8, 9, 40] {
+            let mut a = Dict::new();
+            let mut b = Dict::new();
+            for i in 0..n {
+                let k = Str::from(format!("key{i}"));
+                assert!(a.insert_str(&k, Value::Int(i as i64)).is_none());
+                b.insert(Value::Str(k), Value::Int(i as i64)).unwrap();
+            }
+            // Mixed keys: an int key never matches a str lookup.
+            a.insert(Value::Int(7), Value::Int(-1)).unwrap();
+            assert!(a.get_str(&Str::from("7")).is_none());
+            for i in 0..n + 2 {
+                let k = Str::from(format!("key{i}"));
+                let want = b.get(&Value::Str(k.clone())).unwrap().cloned();
+                assert_eq!(a.get_str(&k).cloned().map(|v| v.py_eq(&want.clone().unwrap())), want.as_ref().map(|_| true));
+            }
+            // Replacing keeps the first key and the order; a shared copy is not touched.
+            let copy = a.clone();
+            if n > 0 {
+                let old = a.insert_str(&Str::from("key0"), Value::Int(100));
+                assert!(matches!(old, Some(Value::Int(0))));
+                assert!(matches!(copy.get_str(&Str::from("key0")), Some(Value::Int(0))));
+                assert!(matches!(a.get_str(&Str::from("key0")), Some(Value::Int(100))));
+                assert_eq!(a.len(), n + 1);
+            }
+        }
     }
 
     #[test]

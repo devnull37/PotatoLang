@@ -76,6 +76,9 @@ pub fn lookup(receiver: &str, name: &str) -> Option<&'static BuiltinSpec> {
 /// categorical columns repeat a few values thousands of times. Strings are immutable, so
 /// sharing is invisible to programs; it saves the allocations and reuses the cached hash.
 pub(crate) struct Interner<'a> {
+    /// The first few distinct texts, checked before any hashing: categorical columns (a
+    /// region, a status) have only a handful of values.
+    recent: Vec<(&'a str, Value)>,
     map: HashMap<&'a str, Value, BuildFnv>,
     hits: usize,
     misses: usize,
@@ -84,12 +87,23 @@ impl<'a> Interner<'a> {
     const MAX_LEN: usize = 24;
     const MAX_ENTRIES: usize = 1024;
     pub(crate) fn new() -> Self {
-        Interner { map: HashMap::with_capacity_and_hasher(64, BuildFnv), hits: 0, misses: 0 }
+        Interner { recent: Vec::new(), map: HashMap::with_hasher(BuildFnv), hits: 0, misses: 0 }
     }
+    const RECENT: usize = 8;
     pub(crate) fn get(&mut self, s: &'a str) -> Value {
         // Mostly-unique text (ids, prices) stops the interning: it only costs there.
         if s.len() > Self::MAX_LEN || (self.misses > 64 && self.misses > 4 * self.hits) {
             return Value::str(s);
+        }
+        if let Some((_, v)) = self.recent.iter().find(|(k, _)| k.len() == s.len() && *k == s) {
+            self.hits += 1;
+            return v.clone();
+        }
+        if self.recent.len() < Self::RECENT {
+            self.misses += 1;
+            let v = Value::str(s);
+            self.recent.push((s, v.clone()));
+            return v;
         }
         if let Some(v) = self.map.get(s) {
             self.hits += 1;
@@ -1247,9 +1261,9 @@ fn parse_float(s: &str) -> RtResult<f64> {
 /// `int`, `float`, `len` and `str` of one positional, non-tensor argument: the hottest pure
 /// builtins in data scripts. No handler before the general `match` in `call_unchecked` claims
 /// these names (a test checks), so this gives exactly its results and faults without walking
-/// the name dispatch chain.
+/// the name dispatch chain. `None`: not one of these (take the general path).
 #[inline]
-fn fast_builtin(name: &str, args: &[Value], kwargs: &Keywords) -> Option<RtResult<Value>> {
+pub fn fast_builtin(name: &str, args: &[Value], kwargs: &Keywords) -> Option<RtResult<Value>> {
     let [x] = args else { return None };
     if !kwargs.is_empty() || matches!(x, Value::Tensor(_)) {
         return None;

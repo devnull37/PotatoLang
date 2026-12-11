@@ -125,6 +125,12 @@ def _load() -> ctypes.CDLL:
             lib.ptl_sandbox_runner_run_compiled.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
             lib.ptl_sandbox_runner_run_compiled_value.restype = ctypes.c_void_p
             lib.ptl_sandbox_runner_run_compiled_value.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+            try:
+                f = lib.ptl_sandbox_runner_run_compiled_value_buf
+                f.restype = ctypes.c_void_p
+                f.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_size_t]
+            except AttributeError:  # an older library: the owned-string call only
+                pass
             lib.ptl_sandbox_runner_free.restype = None
             lib.ptl_sandbox_runner_free.argtypes = [ctypes.c_void_p]
             _lib = lib
@@ -139,6 +145,24 @@ def _take_string(lib: ctypes.CDLL, ptr: Optional[int]) -> str:
         return ctypes.string_at(ptr).decode("utf-8", errors="replace")
     finally:
         lib.ptl_sandbox_free_string(ptr)
+
+
+# Bytes of the per-sandbox buffer for eval_compiled_value results (longer ones are allocated).
+_VALUE_BUF = 256
+
+_JSON_CONSTANTS = {"null": None, "true": True, "false": False}
+
+
+def _result_value(text: str) -> Any:
+    """``json.loads`` for a result, with the common scalars (``null``, booleans, ASCII
+    integers) parsed directly: ``json.loads`` costs about a microsecond even for ``"7"``."""
+    v = _JSON_CONSTANTS.get(text, _JSON_CONSTANTS)
+    if v is not _JSON_CONSTANTS:
+        return v
+    digits = text[1:] if text[:1] == "-" else text
+    if digits.isascii() and digits.isdigit():
+        return int(text)
+    return json.loads(text)
 
 
 def version() -> str:
@@ -349,6 +373,9 @@ class Sandbox:
         self._runner_lock = threading.Lock()
         self._escaped: List[BaseException] = []
         self._ok = ctypes.c_int(0)
+        self._ok_ref = ctypes.byref(self._ok)
+        # Results that fit come back in this buffer: no string to free (one C call fewer).
+        self._value_buf = ctypes.create_string_buffer(_VALUE_BUF)
 
     @classmethod
     def strict_python(cls, **limits: Any) -> "Sandbox":
@@ -562,17 +589,24 @@ class Sandbox:
         ``SandboxError`` when the run fails. Same policy, capabilities and budgets as
         ``eval_compiled``, without making or parsing a receipt."""
         lib = _lib or _load()
-        ptr = program._ptr()
+        ptr = program._handle
+        if ptr is None:
+            raise ValueError("the compiled program is closed")
         with self._runner_lock:
             runner = self._runner
             handle = runner[1] if runner is not None and runner[0] == self._version else self._runner_handle(lib)
             if handle is not None:
-                ok = self._ok
-                text = _take_string(lib, lib.ptl_sandbox_runner_run_compiled_value(handle, ptr, ctypes.byref(ok)))
+                buf = self._value_buf
+                run = getattr(lib, "ptl_sandbox_runner_run_compiled_value_buf", None)
+                if run is not None:
+                    owned = run(handle, ptr, self._ok_ref, buf, _VALUE_BUF)
+                    text = _take_string(lib, owned) if owned else buf.value.decode("utf-8", errors="replace")
+                else:
+                    text = _take_string(lib, lib.ptl_sandbox_runner_run_compiled_value(handle, ptr, self._ok_ref))
                 if self._escaped:
                     self._rethrow()
-                if ok.value:
-                    return json.loads(text)
+                if self._ok.value:
+                    return _result_value(text)
                 raise _error(json.loads(text))
         r = self._eval_compiled_request(program)
         if r.error is not None:
