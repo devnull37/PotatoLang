@@ -4,7 +4,7 @@
 
   // ---------------------------------------------------------------- helpers
   var $ = function (id) { return document.getElementById(id); };
-  var KEYS = { source: 'potato-source', stdin: 'potato-stdin', theme: 'potato-theme' };
+  var KEYS = { source: 'potato-source', sourcePy: 'potato-source-py', stdin: 'potato-stdin', theme: 'potato-theme', mode: 'potato-mode', fuel: 'potato-fuel' };
   var store = {
     get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
@@ -25,6 +25,13 @@
       ''
     ].join('\n'),
     stdin: ''
+  }];
+
+  var FALLBACK_SANDBOX = [{
+    name: 'hello_py',
+    title: 'Hello, sandbox',
+    description: 'Python 3 in the capability sandbox',
+    source: 'names = ["russet", "yukon", "purple"]\nfor n in names:\n    print(f"hello, {n}")\nlen(names)\n'
   }];
 
   var POTATO_FACTS = [
@@ -105,6 +112,11 @@
   var stopBtn = $('stop');
   var examplesSel = $('examples');
   var versionChip = $('version');
+  var fuelSel = $('fuel');
+  var receiptBox = $('receipt');
+  var modeBtns = Array.prototype.slice.call(document.querySelectorAll('[data-mode]'));
+  var mode = store.get(KEYS.mode) === 'classic' ? 'classic' : 'python';
+  var SANDBOX_FILES = (window.POTATO_SANDBOX_FILES && typeof window.POTATO_SANDBOX_FILES === 'object') ? window.POTATO_SANDBOX_FILES : {};
 
   // ---------------------------------------------------------------- theme
   var darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -166,6 +178,15 @@
     'draw potato and or not'
   ).split(' '));
   var LITERALS = new Set(['true', 'false', 'nothing']);
+  var PY_KEYWORDS = new Set((
+    'def class return if elif else for while in not and or is import from as with try except ' +
+    'finally raise lambda pass break continue yield global nonlocal assert del async await'
+  ).split(' '));
+  var PY_LITERALS = new Set(['True', 'False', 'None', 'self']);
+  var PY_BUILTINS = new Set((
+    'print len range sum min max sorted list dict set tuple int float str bool abs round enumerate ' +
+    'zip map filter any all isinstance open reversed super'
+  ).split(' '));
   var BUILTINS = new Set((
     'len upper lower trim split join contains replace starts_with ends_with chars index_of slice ' +
     'number int float text round floor ceil abs sqrt min max random time range sort reverse copy pop pick ' +
@@ -203,10 +224,14 @@
       } else if (/[A-Za-z_]/.test(c)) {
         var w = /^[A-Za-z_][A-Za-z0-9_]*/.exec(line.slice(i))[0];
         var after = line.slice(i + w.length).match(/^\s*\(/);
-        if (LITERALS.has(w)) out += tok('lit', w);
-        else if (after && BUILTINS.has(w)) out += tok('fn', w);
-        else if (KEYWORDS.has(w)) out += tok('kw', w);
-        else if (BUILTINS.has(w)) out += tok('fn', w);
+        var py = mode === 'python';
+        var lits = py ? PY_LITERALS : LITERALS;
+        var kws = py ? PY_KEYWORDS : KEYWORDS;
+        var fns = py ? PY_BUILTINS : BUILTINS;
+        if (lits.has(w)) out += tok('lit', w);
+        else if (after && fns.has(w)) out += tok('fn', w);
+        else if (kws.has(w)) out += tok('kw', w);
+        else if (fns.has(w) && !py) out += tok('fn', w);
         else out += escapeHtml(w);
         i += w.length;
       } else {
@@ -340,8 +365,8 @@
   }
   function saveNow() {
     clearTimeout(saveTimer);
-    store.set(KEYS.source, src.value);
-    store.set(KEYS.stdin, stdinEl.value);
+    store.set(mode === 'python' ? KEYS.sourcePy : KEYS.source, src.value);
+    if (mode === 'classic') store.set(KEYS.stdin, stdinEl.value);
   }
   src.addEventListener('input', function () {
     refreshEditor();
@@ -524,6 +549,11 @@
       case 'error':
         if (running) printErr(msg.text);
         break;
+      case 'receipt':
+        if (!running) break;
+        finishRun();
+        showReceipt(msg.receipt, msg.json, msg.ms);
+        break;
       case 'done':
         if (!running) break;
         finishRun();
@@ -570,9 +600,62 @@
     clearOutput();
     setRunning(true);
     runStartedAt = performance.now();
+    if (mode === 'python') {
+      receiptBox.hidden = true;
+      setStatus('Running in the sandbox…');
+      worker.postMessage({ type: 'sandbox', source: src.value, files: SANDBOX_FILES, dialect: 'python', fuel: Number(fuelSel.value) || 0 });
+      return;
+    }
     setStatus('Cooking…');
     worker.postMessage({ type: 'run', source: src.value, stdin: stdinEl.value, seed: 0 });
   }
+
+  // ---------------------------------------------------------------- sandbox receipt
+  var lastReceiptJson = '';
+  function groupDigits(n) {
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+  function showReceipt(r, json, ms) {
+    r = r || {};
+    if (r.stdout) printOut(r.stdout);
+    var err = r.error;
+    if (r.result !== null && r.result !== undefined) {
+      if (!outputEndsWithNewline()) appendOutput('\n');
+      printNote('=> ' + JSON.stringify(r.result) + '\n');
+    }
+    if (err) {
+      var where = err.line ? ' (line ' + err.line + (err.col ? ', col ' + err.col : '') + ')' : '';
+      var text = err.code + where + ': ' + err.message + (err.hint ? '\n  hint: ' + err.hint : '');
+      printErr(text);
+    }
+    var denied = r.capabilities_denied || [];
+    $('r-status').textContent = r.ok ? 'ok' : (err ? err.code : 'exit ' + r.exit_code);
+    $('r-status').className = 'rchip ' + (r.ok ? 'good' : 'fault');
+    $('r-fuel').textContent = groupDigits(r.fuel_used || 0);
+    $('r-time').textContent = typeof r.elapsed_ms === 'number' ? r.elapsed_ms.toFixed(r.elapsed_ms < 10 ? 2 : 1) : String(ms);
+    $('r-denied').textContent = denied.length ? denied.join(', ') : 'none';
+    $('r-caps').className = 'rchip' + (denied.length ? ' fault' : '');
+    try { lastReceiptJson = JSON.stringify(JSON.parse(json), null, 2); } catch (e) { lastReceiptJson = String(json || ''); }
+    $('r-json').textContent = lastReceiptJson;
+    receiptBox.hidden = false;
+    if (r.ok) {
+      setStatus('Sandbox run ok in ' + ms + ' ms', 'ok');
+    } else if (err && err.code === 'R222') {
+      setStatus('Blocked: ' + err.code + ' capability denied (' + (denied[0] || 'effect') + ')', 'bad');
+    } else if (err && /^R22[3-6]$/.test(err.code)) {
+      setStatus('Stopped by a budget: ' + err.code, 'bad');
+    } else {
+      setStatus('Failed: ' + (err ? err.code : 'exit ' + r.exit_code), 'bad');
+    }
+  }
+  $('r-copy').addEventListener('click', function () {
+    copyText(lastReceiptJson).then(function (ok) { toast(ok ? 'Receipt JSON copied' : 'Could not copy, select the JSON by hand'); });
+  });
+  fuelSel.addEventListener('change', function () { store.set(KEYS.fuel, fuelSel.value); });
+  (function () {
+    var f = store.get(KEYS.fuel);
+    if (f && fuelSel.querySelector('option[value="' + f + '"]')) fuelSel.value = f;
+  })();
 
   function stop() {
     if (!running) return;
@@ -680,7 +763,8 @@
   // ---------------------------------------------------------------- share
   function shareUrl() {
     var hash = '#code=' + toBase64Url(src.value);
-    if (stdinEl.value) hash += '&in=' + toBase64Url(stdinEl.value);
+    if (mode === 'python') hash += '&mode=py';
+    else if (stdinEl.value) hash += '&in=' + toBase64Url(stdinEl.value);
     return location.href.split('#')[0] + hash;
   }
   $('share').addEventListener('click', function () {
@@ -703,7 +787,8 @@
     try {
       return {
         source: fromBase64Url(parts.code || ''),
-        stdin: parts['in'] ? fromBase64Url(parts['in']) : ''
+        stdin: parts['in'] ? fromBase64Url(parts['in']) : '',
+        mode: parts.mode === 'py' ? 'python' : 'classic'
       };
     } catch (e) {
       toast('That share link looks squashed, could not read it');
@@ -713,6 +798,7 @@
   window.addEventListener('hashchange', function () {
     var shared = readHash();
     if (shared) {
+      if (shared.mode !== mode) setMode(shared.mode, true);
       replaceAll(shared.source);
       stdinEl.value = shared.stdin;
       if (shared.stdin) stdinBox.open = true;
@@ -720,17 +806,25 @@
     }
   });
 
-  // ---------------------------------------------------------------- examples
-  var examples = Array.isArray(window.POTATO_EXAMPLES) && window.POTATO_EXAMPLES.length
+  // ---------------------------------------------------------------- examples & mode
+  var classicExamples = Array.isArray(window.POTATO_EXAMPLES) && window.POTATO_EXAMPLES.length
     ? window.POTATO_EXAMPLES
     : FALLBACK_EXAMPLES;
-  examples.forEach(function (ex, i) {
-    var opt = document.createElement('option');
-    opt.value = String(i);
-    opt.textContent = ex.title || ex.name;
-    if (ex.description) opt.title = ex.description;
-    examplesSel.appendChild(opt);
-  });
+  var sandboxExamples = Array.isArray(window.POTATO_SANDBOX_EXAMPLES) && window.POTATO_SANDBOX_EXAMPLES.length
+    ? window.POTATO_SANDBOX_EXAMPLES
+    : FALLBACK_SANDBOX;
+  var examples = mode === 'python' ? sandboxExamples : classicExamples;
+
+  function fillExamples() {
+    while (examplesSel.options.length > 1) examplesSel.remove(1);
+    examples.forEach(function (ex, i) {
+      var opt = document.createElement('option');
+      opt.value = String(i);
+      opt.textContent = ex.title || ex.name;
+      if (ex.description) opt.title = ex.description;
+      examplesSel.appendChild(opt);
+    });
+  }
   examplesSel.addEventListener('change', function () {
     var ex = examples[Number(examplesSel.value)];
     examplesSel.value = '';
@@ -744,11 +838,45 @@
     src.focus();
   });
 
+  /* Switch between the Python sandbox and classic PotatoLang. Each mode keeps its own code. */
+  function setMode(next, quiet) {
+    if (next !== 'python' && next !== 'classic') next = 'python';
+    if (running) stop();
+    if (!quiet && next !== mode) saveNow();
+    mode = next;
+    store.set(KEYS.mode, mode);
+    document.body.classList.toggle('mode-python', mode === 'python');
+    document.body.classList.toggle('mode-classic', mode === 'classic');
+    modeBtns.forEach(function (b) {
+      b.setAttribute('aria-checked', b.getAttribute('data-mode') === mode ? 'true' : 'false');
+    });
+    src.setAttribute('aria-label', mode === 'python' ? 'Python source code' : 'PotatoLang source code');
+    examples = mode === 'python' ? sandboxExamples : classicExamples;
+    fillExamples();
+    switchTab('output');
+    receiptBox.hidden = true;
+    bakeCache = {};
+    if (!quiet) {
+      var saved = store.get(mode === 'python' ? KEYS.sourcePy : KEYS.source);
+      src.value = saved ? saved : (examples[0].source || '');
+      stdinEl.value = mode === 'classic' ? (store.get(KEYS.stdin) || examples[0].stdin || '') : '';
+      src.scrollTop = 0;
+      refreshEditor();
+      clearOutput();
+      setStatus(mode === 'python' ? 'Python sandbox: deny-by-default, with a receipt for every run.' : 'Classic PotatoLang: ready to cook.');
+    }
+  }
+  modeBtns.forEach(function (b) {
+    b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); });
+  });
+
   // ---------------------------------------------------------------- startup
   (function init() {
     var shared = readHash();
-    var savedSrc = store.get(KEYS.source);
-    var savedIn = store.get(KEYS.stdin);
+    if (shared) mode = shared.mode;
+    setMode(mode, true);
+    var savedSrc = store.get(mode === 'python' ? KEYS.sourcePy : KEYS.source);
+    var savedIn = mode === 'classic' ? store.get(KEYS.stdin) : '';
     if (shared) {
       src.value = shared.source;
       stdinEl.value = shared.stdin;

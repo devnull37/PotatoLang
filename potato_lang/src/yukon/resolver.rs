@@ -653,7 +653,7 @@ impl<'s, 'p, 'a> Resolver<'s, 'p, 'a> {
         if let Some(id) = self.lookup(name) { self.use_binding(id, pos, true); }
         else if registry().function(name).is_some() || is_module(name) || matches!(name, "inf" | "f32" | "f64" | "i32" | "i64" | "Any") {
             let key = registry().function(name).map(|b| b.name).unwrap_or_else(|| match name {
-                "math" => "math", "random" => "random", "json" => "json", "time" => "time", "csv" | "re" | "os" | "glob" | "sys" | "requests" | "subprocess" | "datetime" | "plot" | "hashlib" | "base64" | "uuid" | "logging" | "shutil" | "tempfile" | "collections" | "itertools" | "statistics" | "functools" => batteries_module(name).unwrap(), "inf" => "inf", "f32" => "f32", "f64" => "f64", "i32" => "i32", "i64" => "i64", _ => "Any"
+                "math" => "math", "random" => "random", "json" => "json", "time" => "time", "csv" | "re" | "os" | "glob" | "sys" | "requests" | "subprocess" | "datetime" | "plot" | "hashlib" | "base64" | "uuid" | "logging" | "shutil" | "tempfile" | "collections" | "itertools" | "statistics" | "functools" | "heapq" | "bisect" | "operator" => batteries_module(name).unwrap(), "inf" => "inf", "f32" => "f32", "f64" => "f64", "i32" => "i32", "i64" => "i64", _ => "Any"
             });
             self.result.builtins.insert(pos, key);
         } else if !self.missing.contains(&(self.scope, name.to_string())) {
@@ -1055,7 +1055,7 @@ fn qualified(e: &Expr) -> Option<String> {
 fn is_module(name: &str) -> bool { matches!(name, "math" | "random" | "json" | "time") || batteries_module(name).is_some() }
 /// B1 battery modules (`re`, `os`, ...); the returned name is the same, but `'static`.
 fn batteries_module(name: &str) -> Option<&'static str> {
-    ["csv", "re", "os", "glob", "sys", "requests", "subprocess", "datetime", "plot", "hashlib", "base64", "uuid", "logging", "shutil", "tempfile", "collections", "itertools", "statistics", "functools"].into_iter().find(|m| *m == name)
+    ["csv", "re", "os", "glob", "sys", "requests", "subprocess", "datetime", "plot", "hashlib", "base64", "uuid", "logging", "shutil", "tempfile", "collections", "itertools", "statistics", "functools", "heapq", "bisect", "operator"].into_iter().find(|m| *m == name)
 }
 fn chain_root(e: &Expr) -> Option<&str> {
     match &e.kind { ExprKind::Name(n) => Some(n), ExprKind::Attr { obj, .. } => chain_root(obj), _ => None }

@@ -193,6 +193,35 @@ code { font-family: var(--mono); font-size: 0.92em; }
   padding: 8px 16px;
 }
 .group { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Mode switch: Python sandbox or classic PotatoLang. */
+.mode {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 2px;
+  background: var(--surface-2);
+}
+.mode-btn {
+  font: inherit;
+  font-size: 14px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mode-btn:hover { color: var(--ink); }
+.mode-btn[aria-checked="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+.mode-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+body.mode-python .classic-only { display: none !important; }
+body.mode-classic .sandbox-only { display: none !important; }
 .group-label { color: var(--muted); font-size: 14px; margin: 0 2px 0 6px; }
 .hint { color: var(--muted); font-size: 12px; margin-left: auto; }
 
@@ -357,6 +386,49 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .terminal .note { color: #C9B08A; }
 .terminal:empty::before { content: "Press \"Cook it\" to run your program."; color: #8C7A66; }
 .copy { position: absolute; top: 8px; right: 12px; z-index: 1; opacity: 0.9; }
+
+.tab-note { color: var(--muted); font-size: 12.5px; align-self: center; margin-left: 8px; }
+.tab-note code { font-size: 12px; }
+
+/* Receipt bar (sandbox runs). */
+.receipt {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 6px 8px;
+  font: 12.5px/1.4 var(--mono);
+}
+.receipt[hidden] { display: none !important; }
+.receipt-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rchip {
+  display: inline-flex;
+  gap: 5px;
+  align-items: baseline;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.rchip b { font-weight: 600; color: var(--muted); }
+.rchip.good { background: var(--hl-str); border-color: var(--hl-str); color: var(--surface); font-weight: 700; }
+.rchip.fault { border-color: var(--err); color: var(--err); font-weight: 700; }
+.receipt-row .btn { margin-left: auto; }
+.receipt-raw summary { cursor: pointer; color: var(--muted); margin-top: 4px; }
+.receipt-json {
+  margin: 6px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--term-bg);
+  color: #EBDDC6;
+  border-radius: 8px;
+  white-space: pre;
+  font: 12px/1.45 var(--mono);
+}
 
 .status {
   flex: none;

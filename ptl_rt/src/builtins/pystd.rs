@@ -1,12 +1,16 @@
-//! Pure Python standard-library helpers: `collections`, `itertools`, `statistics`, `functools`.
+//! Pure Python standard-library helpers: `collections`, `itertools`, `statistics`, `functools`,
+//! `heapq`, `bisect` and `operator`. The heap and `insort` operations that change a list are
+//! list methods (`h.heappush(x)`), so they work in place on a `var` list in O(log n); the
+//! Python dialect lowers `heapq.heappush(h, x)` to them.
 //! Names and results follow Python; iterators are returned as materialized lists (like the
 //! other ptl builtins). Nothing here touches the host, so every function is sandbox-safe.
 //! Results that can grow combinatorially reserve their size against the memory budget first.
 use super::{integer, number, Args, BuiltinContext, Caller};
 use crate::num::Number;
-use crate::{fmt, Dict, Fault, RtResult, Value};
+use crate::{fmt, Dict, Fault, List, RtResult, Value};
+use std::cmp::Ordering;
 
-const PREFIXES: &[&str] = &["collections.", "itertools.", "statistics.", "functools."];
+const PREFIXES: &[&str] = &["collections.", "itertools.", "statistics.", "functools.", "heapq.", "bisect.", "operator."];
 
 pub fn handles(name: &str) -> bool {
     PREFIXES.iter().any(|p| name.starts_with(p))
@@ -413,8 +417,222 @@ pub(crate) fn call(rt: &mut dyn BuiltinContext, name: &str, a: &Args, caller: &m
             }
             acc
         }
+        // heapq ---------------------------------------------------------------------------
+        "heapq.nlargest" | "heapq.nsmallest" => {
+            let n = integer(a.req(0, "n")?)?;
+            let xs = values(a.req(1, "xs")?)?;
+            crate::sandbox::charge(xs.len() as u64 / 4)?;
+            let mut l = List::from_vec(xs);
+            let reverse = name == "heapq.nlargest";
+            match a.opt(2, "key").filter(|k| !k.is_none()) {
+                Some(k) => {
+                    let keys = l.iter().map(|v| caller.call_in(rt, k, std::slice::from_ref(v))).collect::<RtResult<Vec<_>>>()?;
+                    l.sort_by_keys(keys, reverse)?;
+                }
+                None => l.sort(reverse)?,
+            }
+            let mut v = l.into_vec();
+            v.truncate(n.max(0) as usize);
+            Value::list(v)
+        }
+        "heapq.merge" => {
+            let mut all = Vec::new();
+            for x in args {
+                all.extend(values(x)?);
+            }
+            crate::sandbox::charge(all.len() as u64 / 4)?;
+            let mut l = List::from_vec(all);
+            let reverse = a.bool_kw("reverse", false)?;
+            match a.kw("key").filter(|k| !k.is_none()) {
+                Some(k) => {
+                    let keys = l.iter().map(|v| caller.call_in(rt, k, std::slice::from_ref(v))).collect::<RtResult<Vec<_>>>()?;
+                    l.sort_by_keys(keys, reverse)?;
+                }
+                None => l.sort(reverse)?,
+            }
+            Value::List(l)
+        }
+        // bisect --------------------------------------------------------------------------
+        "bisect.bisect_left" | "bisect.bisect_right" => {
+            let xs = a.req(0, "a")?;
+            let items: Vec<Value> = values(xs)?;
+            let (lo, hi) = bounds(a, 2, items.len())?;
+            let key = a.opt(4, "key").filter(|k| !k.is_none());
+            Value::Int(bisect(rt, caller, &items, a.req(1, "x")?, lo, hi, key, name == "bisect.bisect_right")? as i64)
+        }
+        // operator ------------------------------------------------------------------------
+        "operator.add" => add(a.req(0, "a")?, a.req(1, "b")?)?,
+        "operator.mul" => {
+            let (x, y) = (a.req(0, "a")?, a.req(1, "b")?);
+            match (x, y) {
+                (Value::Str(s), Value::Int(n)) | (Value::Int(n), Value::Str(s)) => {
+                    let n = (*n).max(0) as usize;
+                    crate::sandbox::reserve(s.as_str().len().saturating_mul(n))?;
+                    Value::str(&s.as_str().repeat(n))
+                }
+                (Value::List(l), Value::Int(n)) | (Value::Int(n), Value::List(l)) => {
+                    crate::sandbox::reserve(l.len().saturating_mul((*n).max(0) as usize).saturating_mul(std::mem::size_of::<Value>()))?;
+                    Value::List(l.repeat(*n)?)
+                }
+                _ => number(x)?.mul(number(y)?).map(Number::into_value).map_err(|e| e.into_fault(name, true))?,
+            }
+        }
+        "operator.sub" | "operator.truediv" | "operator.floordiv" | "operator.mod" | "operator.pow" => {
+            let (x, y) = (number(a.req(0, "a")?)?, number(a.req(1, "b")?)?);
+            let r = match name {
+                "operator.sub" => x.sub(y),
+                "operator.truediv" => x.true_div(y),
+                "operator.floordiv" => x.floor_div(y),
+                "operator.mod" => x.modulo(y),
+                _ => x.pow(y),
+            };
+            r.map(Number::into_value).map_err(|e| e.into_fault(name, true))?
+        }
+        "operator.neg" => number(a.req(0, "a")?)?.neg().map(Number::into_value).map_err(|e| e.into_fault(name, true))?,
+        "operator.pos" => number(a.req(0, "a")?)?.into_value(),
         _ => return Err(Fault::wrong_type(format!("unknown builtin {name}"))),
     })
+}
+
+/// `lo` and `hi` of a `bisect`/`insort` call (positions `at`, `at + 1`), checked like Python.
+fn bounds(a: &Args, at: usize, len: usize) -> RtResult<(usize, usize)> {
+    let lo = match a.opt(at, "lo").filter(|v| !v.is_none()) {
+        Some(v) => integer(v)?,
+        None => 0,
+    };
+    if lo < 0 {
+        return Err(Fault::new("R213", "lo must be non-negative"));
+    }
+    let hi = match a.opt(at + 1, "hi").filter(|v| !v.is_none()) {
+        Some(v) => integer(v)?.max(0) as usize,
+        None => len,
+    };
+    Ok((lo as usize, hi.min(len)))
+}
+
+/// Python's `bisect_left` / `bisect_right` over `items[lo..hi]` (`key` applies to the items).
+#[allow(clippy::too_many_arguments)]
+fn bisect(rt: &mut dyn BuiltinContext, caller: &mut dyn Caller, items: &[Value], x: &Value, mut lo: usize, mut hi: usize, key: Option<&Value>, right: bool) -> RtResult<usize> {
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let item = match key {
+            Some(k) => caller.call_in(rt, k, std::slice::from_ref(&items[mid]))?,
+            None => items[mid].clone(),
+        };
+        let go_left = if right { x.py_cmp(&item)? == Ordering::Less } else { item.py_cmp(x)? != Ordering::Less };
+        if go_left {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    Ok(lo)
+}
+
+fn lt(a: &Value, b: &Value) -> RtResult<bool> {
+    Ok(a.py_cmp(b)? == Ordering::Less)
+}
+
+/// CPython's `_siftdown`, with swaps (a comparison fault leaves a permutation of the items).
+fn sift_down(h: &mut [Value], start: usize, mut pos: usize) -> RtResult<()> {
+    while pos > start {
+        let parent = (pos - 1) >> 1;
+        if lt(&h[pos], &h[parent])? {
+            h.swap(pos, parent);
+            pos = parent;
+        } else {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// CPython's `_siftup`: move the smaller child up to a leaf, then sift the item down.
+fn sift_up(h: &mut [Value], mut pos: usize) -> RtResult<()> {
+    let (end, start) = (h.len(), pos);
+    let mut child = 2 * pos + 1;
+    while child < end {
+        let right = child + 1;
+        if right < end && !lt(&h[child], &h[right])? {
+            child = right;
+        }
+        h.swap(pos, child);
+        pos = child;
+        child = 2 * pos + 1;
+    }
+    sift_down(h, start, pos)
+}
+
+fn log2_fuel(n: usize) -> u64 {
+    (usize::BITS - n.leading_zeros()) as u64
+}
+
+/// The list methods behind `heapq` and `bisect.insort*` (they change the list in place).
+pub(crate) fn list_method(rt: &mut dyn BuiltinContext, l: &mut List, name: &str, a: &Args, caller: &mut dyn Caller) -> RtResult<Value> {
+    let empty = || Fault::new("R205", "index out of range").with_hint("the heap is empty: check `len(h) > 0` first");
+    match name {
+        "heapify" => {
+            crate::sandbox::charge(l.len() as u64)?;
+            let h = l.make_mut();
+            for i in (0..h.len() / 2).rev() {
+                sift_up(h, i)?;
+            }
+            Ok(Value::None)
+        }
+        "heappush" => {
+            crate::sandbox::charge(log2_fuel(l.len()))?;
+            let h = l.make_mut();
+            h.push(a.req(0, "item")?.clone());
+            let last = h.len() - 1;
+            sift_down(h, 0, last)?;
+            Ok(Value::None)
+        }
+        "heappop" => {
+            crate::sandbox::charge(log2_fuel(l.len()))?;
+            let h = l.make_mut();
+            let last = h.pop().ok_or_else(empty)?;
+            if h.is_empty() {
+                return Ok(last);
+            }
+            let top = std::mem::replace(&mut h[0], last);
+            sift_up(h, 0)?;
+            Ok(top)
+        }
+        "heapreplace" => {
+            crate::sandbox::charge(log2_fuel(l.len()))?;
+            if l.is_empty() {
+                return Err(empty());
+            }
+            let h = l.make_mut();
+            let top = std::mem::replace(&mut h[0], a.req(0, "item")?.clone());
+            sift_up(h, 0)?;
+            Ok(top)
+        }
+        "heappushpop" => {
+            crate::sandbox::charge(log2_fuel(l.len()))?;
+            let mut item = a.req(0, "item")?.clone();
+            if !l.is_empty() && lt(&l.as_slice()[0], &item)? {
+                let h = l.make_mut();
+                item = std::mem::replace(&mut h[0], item);
+                sift_up(h, 0)?;
+            }
+            Ok(item)
+        }
+        "insort_left" | "insort_right" => {
+            crate::sandbox::charge(log2_fuel(l.len()))?;
+            let x = a.req(0, "x")?.clone();
+            let (lo, hi) = bounds(a, 1, l.len())?;
+            let key = a.opt(3, "key").filter(|k| !k.is_none());
+            let k = match key {
+                Some(f) => caller.call_in(rt, f, std::slice::from_ref(&x))?,
+                None => x.clone(),
+            };
+            let at = bisect(rt, caller, l.as_slice(), &k, lo, hi, key, name == "insort_right")?;
+            l.make_mut().insert(at, x);
+            Ok(Value::None)
+        }
+        _ => Err(Fault::wrong_type(format!("unknown list method {name}"))),
+    }
 }
 
 /// `dict.most_common(n=None)`: (key, count) pairs, largest count first; ties keep insertion

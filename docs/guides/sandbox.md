@@ -375,23 +375,38 @@ they change are written back), bare assignment, Python truthiness, value-returni
 `a and b` (the right side runs only when needed), `if`/`elif`/`else`, `for`/`while` with
 `break`/`continue`, list, dict and set literals and comprehensions, generator expressions in calls,
 `lambda`, keyword and default arguments, tuple unpacking, slicing, f-strings and `str.format`,
-`@dataclass` classes with typed fields, `try`/`except`/`raise`, `with open(path, mode) as f` on
+`@dataclass` classes with typed fields, classes with `__init__`, methods, `@staticmethod` and class
+attributes (see below), `try`/`except`/`raise`, `with open(path, mode) as f` on
 virtual files (`r`, `w`, `a`; `read`, `readline`, `readlines`, iteration, `write`, `writelines`,
 `json.load`/`json.dump`, `csv.reader`/`csv.DictReader`/`csv.writer`, `print(..., file=f)`),
 `import numpy as np` (mapped onto built-in tensors), the modules listed above plus `collections`
-(`Counter`, `defaultdict`), `itertools`, `statistics`, `functools.reduce` and `string`, and
-`tools.NAME(...)` for host tools.
+(`Counter`, `defaultdict`), `itertools`, `statistics`, `functools.reduce`, `string`, `heapq`
+(`heapify`, `heappush`, `heappop`, `heappushpop`, `heapreplace`, `nlargest`, `nsmallest`; they
+change the list in place, in O(log n)), `bisect` (`bisect_left`, `bisect_right`, `insort*`),
+`operator` (`itemgetter`, `attrgetter`, `add`, `sub`, `mul`, `truediv`, `floordiv`, `mod`, `neg`),
+`datetime.date` and `datetime.timedelta`, and `tools.NAME(...)` for host tools.
+
+Classes become a record plus functions. An object is a value, like every ptl value: `b = a` is a
+copy, and passing an object to a function passes a copy. A method that changes `self` changes the
+object it is called on (`c.inc()` writes the new object back to `c`, also for `xs[0].inc()` and
+`self.child.inc()`); such a call cannot run inside a lambda, comprehension, conditional
+expression, `or`/`and`, `elif` or `while` condition (E126). Inheritance, metaclasses,
+`@property`, `@classmethod`, `__getattr__` and special methods other than `__init__` are E126.
+
+Dates are ISO text (`"2024-01-15"`), so they print, compare, sort and go through JSON like
+Python's `str(date)`; `d.year`, `d.weekday()`, `d.isoformat()`, `d.strftime(...)`,
+`date.fromisoformat(...)`, `d + timedelta(days=7)`, `d2 - d1` and `td.days` /
+`td.total_seconds()` work. A `timedelta` prints as `timedelta(days=7, seconds=0, microseconds=0)`.
 
 `open()` uses the same rules as `read_file`/`write_file`: paths outside the virtual filesystem and
 writes to read-only mounts are R222, and file contents count against the memory budget (R224).
 
 Not supported yet (each gives a clear error with the Python line number):
 
-- classes with methods (only `@dataclass` classes with typed fields), `global`/`nonlocal`
+- class inheritance, `@property`, special methods except `__init__`, `global`/`nonlocal`
 - `yield` and generators, `async`/`await`, `with` on anything but `open()`, `match`, the walrus
   operator `:=`, `*args`
-- binary files (`"rb"`, `"wb"`) and read-write (`"r+"`) files, modules outside the built-in list,
-  `datetime.date`
+- binary files (`"rb"`, `"wb"`) and read-write (`"r+"`) files, modules outside the built-in list
 - a nested `def` that changes an outer list or dict cannot be called inside a lambda,
   comprehension, `or`/`and`, conditional expression, `elif` or `while` condition
 - NumPy is a subset mapped onto the built-in tensors; float tensors use the ptl default `f32`

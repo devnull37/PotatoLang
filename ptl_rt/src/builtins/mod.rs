@@ -828,6 +828,9 @@ impl<H: host::Host> Runtime<H> {
                     Ok(Value::None)
                 }
                 "copy" => Ok(Value::List(l.clone())),
+                "heapify" | "heappush" | "heappop" | "heappushpop" | "heapreplace" | "insort_left" | "insort_right" => {
+                    pystd::list_method(self, l, name, &a, caller)
+                }
                 _ => unreachable!(),
             },
             Value::Tuple(t) => {

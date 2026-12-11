@@ -1987,7 +1987,7 @@ fn scalar_block(b: &[Stmt], name: &str, param: &str) -> bool {
 fn battery_path(e: &Expr) -> Option<String> {
     fn go(e: &Expr, root: bool) -> Option<String> {
         match &e.kind {
-            ExprKind::Name(n) if root => ["csv", "re", "os", "glob", "sys", "requests", "subprocess", "datetime", "plot", "hashlib", "base64", "uuid", "logging", "shutil", "tempfile", "collections", "itertools", "statistics", "functools"].contains(&n.as_str()).then(|| n.clone()),
+            ExprKind::Name(n) if root => ["csv", "re", "os", "glob", "sys", "requests", "subprocess", "datetime", "plot", "hashlib", "base64", "uuid", "logging", "shutil", "tempfile", "collections", "itertools", "statistics", "functools", "heapq", "bisect", "operator"].contains(&n.as_str()).then(|| n.clone()),
             ExprKind::Attr { obj, name, .. } => Some(format!("{}.{name}", go(obj, true)?)),
             _ => None,
         }

@@ -107,6 +107,8 @@ pub struct Known {
     pub aliases: Vec<(String, String)>,
     /// `name -> qualified builtin` (`sqrt -> math.sqrt`).
     pub imported: Vec<(String, String)>,
+    /// Python classes (records with methods) that already exist.
+    pub classes: Vec<PyClass>,
 }
 
 /// Whether `name` is module-level state the lowering declares for `try`/`except`
@@ -184,7 +186,9 @@ pub fn lower_checked_known(
         let lowering = program.emit(&overrides);
         let checked = check(&lowering.text);
         round += 1;
-        if round >= 8 || !overrides.learn(&checked.diags, &lowering, line_offset) {
+        let learned = overrides.learn(&checked.diags, &lowering, line_offset);
+        let typed = lowering.dates && overrides.learn_typed(&checked, &lowering, line_offset);
+        if round >= 8 || !(learned || typed) {
             return Ok((lowering, checked));
         }
     }
@@ -506,6 +510,53 @@ struct Parser<'a> {
     def_depth: usize,
     /// How many indented blocks enclose the line being parsed.
     block_depth: usize,
+    /// Parsing the body of a `class` (not inside one of its methods).
+    in_class: bool,
+    /// Classes with methods, by the id of their placeholder statement.
+    classes: HashMap<usize, ClassDef>,
+}
+
+/// A `class` with methods (or class attributes), before it becomes a record and functions.
+#[derive(Clone, Debug)]
+struct ClassDef {
+    head: Tok,
+    name: Tok,
+    /// Class-level `name: T`, `name: T = v` and `name = v` statements.
+    fields: Vec<Toks>,
+    /// The methods, each with whether it is a `@staticmethod`.
+    methods: Vec<(bool, Stmt)>,
+}
+
+/// How a lowered method treats its object (ptl records are values, so a method that changes
+/// `self` returns the new object and the call writes it back).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MethodKind {
+    /// Reads `self` only: `C__m(obj, args)`.
+    Plain,
+    /// Changes `self` and returns nothing: `obj = C__m(obj, args)`.
+    Mutates,
+    /// Changes `self` and returns a value: `C__m(obj, args)` is `(new_obj, value)`.
+    MutatesValue,
+    /// `@staticmethod`: `C__m(args)`.
+    Static,
+}
+
+/// A Python class lowered to a Yukon record `C` plus functions `C__method` (and `__init_C`
+/// when it has an `__init__`). Kept across workspace turns so later turns can call it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PyClass {
+    pub name: String,
+    /// `C(...)` calls `__init_C(...)` (else it is the record constructor).
+    pub init: bool,
+    /// `(name, Yukon annotation)` of each field, in order.
+    pub fields: Vec<(String, String)>,
+    pub methods: Vec<(String, MethodKind)>,
+}
+
+impl PyClass {
+    fn method(&self, m: &str) -> Option<MethodKind> {
+        self.methods.iter().find(|(n, _)| n == m).map(|(_, k)| *k)
+    }
 }
 
 /// The deepest block nesting (CPython's tokenizer limit): deeper source is a syntax error, so
@@ -645,8 +696,26 @@ impl<'a> Parser<'a> {
         let head = toks[0].clone();
         let word = head.name().unwrap_or("");
         if head.is("@") {
-            // Decorators: only `@dataclass` (with a following class) is understood.
+            // Decorators: `@dataclass` (with a following class) and, in a class body,
+            // `@staticmethod` are understood.
             let deco: String = toks[1..].iter().map(|t| t.text.as_str()).collect();
+            if self.in_class && self.def_depth == 0 {
+                match deco.as_str() {
+                    "staticmethod" => {
+                        let id = self.id();
+                        out.stmts.push(Stmt { id, head, node: Node::Simple(toks), memo: Memo::default() });
+                    }
+                    "property" | "functools.cached_property" | "cached_property" => {
+                        self.err(&head, "properties are not supported", "use a method (`def area(self): ...`) and call `obj.area()`")
+                    }
+                    d if d.ends_with(".setter") || d.ends_with(".getter") || d.ends_with(".deleter") => {
+                        self.err(&head, "properties are not supported", "use a method (`def set_x(self, v): ...`)")
+                    }
+                    "classmethod" => self.err(&head, "`@classmethod` is not supported", "use `@staticmethod` and name the class"),
+                    _ => self.err(&head, "decorators are not supported", "call the function explicitly"),
+                }
+                return;
+            }
             if !matches!(deco.as_str(), "dataclass" | "dataclasses.dataclass" | "dataclass()") {
                 self.err(&head, "decorators are not supported", "call the function explicitly");
             }
@@ -721,13 +790,15 @@ impl<'a> Parser<'a> {
                 }
             }
             "def" => {
-                if indent > 0 && self.def_depth == 0 {
+                if indent > 0 && self.def_depth == 0 && !self.in_class {
                     self.err(&head, "a def inside a block is only supported inside another def", "move the def to the top level");
                     self.suite(&rest, indent, &head);
                     return;
                 }
                 self.def_depth += 1;
+                let in_class = std::mem::replace(&mut self.in_class, false);
                 let body = self.suite(&rest, indent, &head);
+                self.in_class = in_class;
                 self.def_depth -= 1;
                 let name = h.first().cloned();
                 let open = h.iter().position(|t| t.is("("));
@@ -783,28 +854,69 @@ impl<'a> Parser<'a> {
                 Node::Try { body, handlers, orelse, finally }
             }
             "class" => {
+                const HINT: &str = "a class holds typed fields, an `__init__` and methods; use composition instead of inheritance";
                 let name = h.first().cloned().filter(|t| t.k == K::Name);
-                let before = self.diags.len();
-                let body = self.suite(&rest, indent, &head);
-                if self.diags.len() > before {
-                    self.diags.truncate(before);
-                    self.err(&head, "classes are not supported (only data classes with typed fields)", "use a dict, a tuple, or `@dataclass` with only `name: type` fields");
-                    return;
-                }
-                let mut fields = Vec::new();
-                let mut ok = name.is_some() && indent == 0;
-                for s in &body.stmts {
-                    match &s.node {
-                        Node::Simple(t) if t.len() == 1 && (t[0].k == K::Str || t[0].is("pass") || t[0].is("...")) => {}
-                        Node::Simple(t) if t.len() >= 3 && t[0].k == K::Name && t[1].is(":") => fields.push(t.clone()),
-                        _ => ok = false,
+                // `class C:`, `class C():` and `class C(object):` only.
+                let mut header: Option<(Tok, String, &str)> = None;
+                if h.len() > 1 {
+                    let inner = if h[1].is("(") && matching(&h, 1) == Some(h.len() - 1) { Some(&h[2..h.len() - 1]) } else { None };
+                    match inner {
+                        None => header = Some((h[1].clone(), "expected `class Name:` or `class Name(object):`".into(), "")),
+                        Some(inner) => {
+                            if let Some(m) = inner.iter().find(|t| t.is("metaclass")) {
+                                header = Some((m.clone(), "metaclasses are not supported".into(), HINT));
+                            } else if !inner.is_empty() && !(inner.len() == 1 && inner[0].is("object")) {
+                                header = Some((inner[0].clone(), format!("class inheritance is not supported (`{}` is a base class)", inner.iter().map(|t| t.text.as_str()).collect::<String>()), "keep the other object in a field (composition), or copy the methods you need"));
+                            }
+                        }
                     }
                 }
-                if !ok {
-                    self.err(&head, "classes are not supported (only data classes with typed fields)", "use a dict, a tuple, or `@dataclass` with only `name: type` fields");
+                let in_class = std::mem::replace(&mut self.in_class, true);
+                let body = self.suite(&rest, indent, &head);
+                self.in_class = in_class;
+                if let Some((t, msg, hint)) = header {
+                    self.err(&t, msg, hint);
                     return;
                 }
-                Node::Record { name: name.unwrap(), fields }
+                let Some(name) = name.filter(|_| indent == 0) else {
+                    self.err(&head, "classes must be defined at the top level", HINT);
+                    return;
+                };
+                let mut fields = Vec::new();
+                let mut methods = Vec::new();
+                let mut is_static = false;
+                let mut typed_only = true;
+                for s in body.stmts {
+                    match &s.node {
+                        Node::Simple(t) if t[0].is("@") => is_static = true,
+                        Node::Simple(t) if t.len() == 1 && (t[0].k == K::Str || t[0].is("pass") || t[0].is("...")) => {}
+                        Node::Simple(t) if t.len() >= 3 && t[0].k == K::Name && t[1].is(":") => {
+                            typed_only &= !has_top(t, "=");
+                            fields.push(t.clone());
+                        }
+                        Node::Simple(t) if t.len() >= 3 && t[0].k == K::Name && t[1].is("=") && split_top(t, "=").len() == 2 => {
+                            typed_only = false;
+                            fields.push(t.clone());
+                        }
+                        Node::Def { name: m, .. } => {
+                            let n = m.text.as_str();
+                            if matches!(n, "__getattr__" | "__getattribute__" | "__setattr__" | "__delattr__") {
+                                self.err(m, format!("`{n}` is not supported: an object has the fields its class declares"), "declare every field (`name: type`) and read it as `obj.name`");
+                            } else if n.starts_with("__") && n.ends_with("__") && n != "__init__" {
+                                self.err(m, format!("the special method `{n}` is not supported (only `__init__`)"), "write a normal method and call it (`obj.describe()`)");
+                            }
+                            methods.push((std::mem::take(&mut is_static), s));
+                        }
+                        _ => self.err(&s.head, "a class body may only hold fields (`name: type = value`), methods and a docstring", HINT),
+                    }
+                }
+                if methods.is_empty() && typed_only {
+                    // A data class: a plain record, as before.
+                    Node::Record { name, fields }
+                } else {
+                    self.classes.insert(id, ClassDef { head: head.clone(), name: name.clone(), fields, methods });
+                    Node::Record { name, fields: vec![] }
+                }
             }
             "with" => {
                 let body = self.suite(&rest, indent, &head);
@@ -1397,12 +1509,18 @@ struct Program {
     bool_fns: HashSet<String>,
     /// Module-level names an earlier turn declared (see [`Known`]).
     known: HashSet<String>,
+    /// Python classes in force (earlier turns' and this program's).
+    classes: Vec<PyClass>,
+    /// Lowered method functions: def name -> (class, name of the `self` parameter).
+    method_of: HashMap<String, (String, String)>,
+    /// Functions and records earlier turns defined.
+    known_defs: HashSet<String>,
 }
 
 const MODULES: &[&str] = &[
     "math", "json", "csv", "re", "random", "time", "hashlib", "base64", "uuid", "datetime", "os", "os.path", "shutil",
     "tempfile", "glob", "subprocess", "requests", "logging", "sys", "numpy", "typing", "dataclasses", "__future__",
-    "collections", "itertools", "statistics", "functools", "string",
+    "collections", "itertools", "statistics", "functools", "string", "heapq", "bisect", "operator",
 ];
 const MUTATORS: &[&str] = &[
     "append", "extend", "insert", "pop", "remove", "sort", "reverse", "clear", "update", "add", "discard", "setdefault",
@@ -1473,6 +1591,20 @@ fn mutated_roots(body: &Body, out: &mut HashSet<String>) {
                     out.insert(t[i].text.clone());
                 }
             }
+            for i in 0..t.len().saturating_sub(2) {
+                let m = t[i + 1].text.as_str();
+                // `self.items.append(...)`, `rows[0].tags.add(...)`: the root changes.
+                if t[i].is(".") && t[i + 1].k == K::Name && t[i + 2].is("(") && (MUTATORS.contains(&m) || INPLACE_FNS.contains(&m)) {
+                    let root = &t[primary_start(&t[..i])..i];
+                    if root.len() > 1 && root[0].k == K::Name && !root.iter().any(|u| u.is("(")) {
+                        out.insert(root[0].text.clone());
+                    }
+                }
+                // `heapq.heappush(h, x)` changes `h` (it is `h.heappush(x)`).
+                if t[i].k == K::Name && INPLACE_FNS.contains(&t[i].text.as_str()) && t[i + 1].is("(") && t[i + 2].k == K::Name {
+                    out.insert(t[i + 2].text.clone());
+                }
+            }
         }
         if let Node::For { target, .. } = &s.node {
             out.extend(target_names(target).unwrap_or_default());
@@ -1487,9 +1619,10 @@ fn mutated_roots(body: &Body, out: &mut HashSet<String>) {
 impl Program {
     fn parse_known(src: &str, file: &str, known: Option<&Known>) -> Result<Program, Vec<Diag>> {
         let (lines, mut diags, next_tok) = tokenize(src, file);
-        let mut p = Parser { lines, pos: 0, next_id: 0, diags: vec![], file, def_depth: 0, block_depth: 0 };
+        let mut p = Parser { lines, pos: 0, next_id: 0, diags: vec![], file, def_depth: 0, block_depth: 0, in_class: false, classes: HashMap::new() };
         let body = if p.lines.is_empty() { Body::default() } else { p.block(p.lines[0].indent) };
         diags.extend(p.diags);
+        let class_defs = p.classes;
         let mut program = Program {
             body,
             file: file.into(),
@@ -1507,10 +1640,15 @@ impl Program {
             pass_diags: Vec::new(),
             bool_fns: HashSet::new(),
             known: HashSet::new(),
+            classes: Vec::new(),
+            method_of: HashMap::new(),
+            known_defs: HashSet::new(),
         };
         if let Some(k) = known {
             program.aliases.extend(k.aliases.iter().cloned());
             program.imported.extend(k.imported.iter().cloned());
+            program.classes.extend(k.classes.iter().cloned());
+            program.known_defs.extend(k.defs.iter().cloned());
             for g in &k.globals {
                 // `end_` is how an earlier turn spelled the Python name `end`.
                 let python = g.strip_suffix('_').filter(|b| YUKON_ONLY_KEYWORDS.contains(b)).unwrap_or(g);
@@ -1519,10 +1657,14 @@ impl Program {
             }
             program.bound.extend(k.defs.iter().cloned());
         }
+        program.lower_classes(class_defs);
         program.hoist_nested_defs();
         diags.append(&mut program.pass_diags);
         reset_memos(&mut program.body);
         program.imports(&mut diags);
+        program.lower_calls();
+        diags.append(&mut program.pass_diags);
+        reset_memos(&mut program.body);
         program.sugar();
         reset_memos(&mut program.body);
         if diags.iter().any(Diag::is_error) {
@@ -1551,7 +1693,7 @@ impl Program {
                     diags.push(
                         Diag::new("E126", format!("module `{m}` is not available"))
                             .at(Span::new(&file, t.line as usize, t.col as usize, t.end_line as usize, t.end_col as usize))
-                            .hint("built-in modules: math json csv re random time hashlib base64 uuid datetime os os.path shutil tempfile glob subprocess requests logging sys numpy collections itertools statistics functools string"),
+                            .hint("built-in modules: math json csv re random time hashlib base64 uuid datetime os os.path shutil tempfile glob subprocess requests logging sys numpy collections itertools statistics functools string heapq bisect operator"),
                     );
                 };
                 if w == "import" {
@@ -1587,8 +1729,11 @@ impl Program {
                         }
                         match m.as_str() {
                             "typing" | "dataclasses" | "__future__" => {}
-                            "datetime" if n.text == "datetime" || n.text == "date" => {
+                            "datetime" if n.text == "datetime" => {
                                 this.aliases.insert(alias, "datetime".into());
+                            }
+                            "datetime" if n.text == "date" => {
+                                this.aliases.insert(alias, "datetime.date".into());
                             }
                             "os" if n.text == "path" => {
                                 this.aliases.insert(alias, "os.path".into());
@@ -1686,6 +1831,8 @@ struct Overrides {
     decls: HashMap<String, (String, Option<String>)>,
     /// `def id:name` parameters that must be `var`.
     var_params: HashSet<String>,
+    /// Token id -> replacement text (typed rewrites: `d + td` -> `__py_dt_add(d, td)`).
+    ops: HashMap<u32, String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1742,6 +1889,11 @@ pub struct Lowering {
     pub aliases: Vec<(String, String)>,
     /// The `from m import name` bindings in force at the end (`name -> m.name`), sorted.
     pub imported: Vec<(String, String)>,
+    /// The Python classes in force at the end (earlier turns' and this program's).
+    pub classes: Vec<PyClass>,
+    /// The program uses `datetime` dates or `timedelta` (the typed repair rounds rewrite date
+    /// arithmetic and attributes).
+    dates: bool,
 }
 
 impl Lowering {
@@ -1979,8 +2131,17 @@ impl Program {
             e.line(vec![synth("let __py_try__ = \"\"", false, (1, 1))], (1, 1));
             e.line(vec![synth("var __py_caught__ = (\"\", \"\", \"\", \"\")", false, (1, 1))], (1, 1));
         }
+        if self.uses_dates() && !self.known_defs.contains("__py_td") && !self.bound.contains("timedelta") {
+            for l in DATE_PRELUDE.lines() {
+                e.line(vec![synth(l, false, (1, 1))], (1, 1));
+            }
+        }
         e.block(&self.body, false);
         e.finish()
+    }
+    /// The program uses `datetime` (dates are ISO `str`, `timedelta` is a record).
+    fn uses_dates(&self) -> bool {
+        self.aliases.values().any(|m| m.starts_with("datetime")) || self.imported.values().any(|q| q.starts_with("datetime."))
     }
     fn uses_try_any(&self) -> bool {
         fn any(b: &Body) -> bool {
@@ -2104,6 +2265,10 @@ impl<'a> Emitter<'a> {
     }
 
     fn tok(&self, t: &Tok, sp: bool) -> OTok {
+        if let Some(r) = self.o.ops.get(&t.id) {
+            let sp = sp && !r.starts_with([',', ')']) && !r.is_empty();
+            return OTok { text: r.clone(), sp, id: Some(t.id), exact: None, anchor: (t.line, t.col) };
+        }
         let text = if t.k == K::Str { double_quoted(&t.text).unwrap_or_else(|| t.text.clone()) } else { t.text.clone() };
         let sp = sp && !(t.k == K::Raw && t.text.starts_with(['.', ')', ',', ']', ':']));
         let exact = (!t.synth).then_some((t.line, t.col));
@@ -2518,8 +2683,11 @@ impl<'a> Emitter<'a> {
             }
             let sp = i == 0 || !toks[i - 1].adjacent(t);
             let start = out.len();
-            for ((a, _), (pre, _)) in self.o.wraps.iter() {
-                if *a == t.id {
+            // Outer wraps first (they end later).
+            let mut pres: Vec<(u32, &String)> = self.o.wraps.iter().filter(|((a, _), _)| *a == t.id).map(|((_, b), (pre, _))| (*b, pre)).collect();
+            pres.sort_by(|x, y| y.0.cmp(&x.0));
+            for (_, pre) in pres {
+                if !pre.is_empty() {
                     out.push(synth(pre.clone(), sp, (t.line, t.col)));
                 }
             }
@@ -2583,8 +2751,11 @@ impl<'a> Emitter<'a> {
                 }
             };
             let last_id = toks[last].id;
-            for ((_, b), (_, post)) in self.o.wraps.iter() {
-                if *b == last_id && (start..out.len()).any(|k| out[k].id.is_some()) {
+            // Inner wraps first (they start later).
+            let mut posts: Vec<(u32, &String)> = self.o.wraps.iter().filter(|((_, b), _)| *b == last_id).map(|((a, _), (_, post))| (*a, post)).collect();
+            posts.sort_by(|x, y| y.0.cmp(&x.0));
+            for (_, post) in posts {
+                if !post.is_empty() && (start..out.len()).any(|k| out[k].id.is_some()) {
                     out.push(synth(post.clone(), false, (toks[last].end_line, toks[last].end_col)));
                 }
             }
@@ -2625,112 +2796,157 @@ impl<'a> Emitter<'a> {
             }
             return Some(i + 4);
         }
-        if let Some(module) = self.p.aliases.get(&t.text).filter(|_| !shadowed(&t.text) || self.p.aliases.get(&t.text).is_some_and(|m| m == &t.text)) {
+        let (module_name, member, next) = if let Some(module) = self.p.aliases.get(&t.text).filter(|_| !shadowed(&t.text) || self.p.aliases.get(&t.text).is_some_and(|m| m == &t.text)) {
             if !dot_member {
+                // `from datetime import date`: `date(2024, 1, 15)`.
+                if module == "datetime.date" && toks.get(i + 1).is_some_and(|u| u.is("(")) {
+                    let mut o = synth("datetime.date", sp, at);
+                    o.id = Some(t.id);
+                    out.push(o);
+                    return Some(i + 1);
+                }
                 return None;
             }
             let module = module.clone();
             let mut member = toks[i + 2].text.clone();
             let mut next = i + 3;
             let mut module_name = module.clone();
-            // np.random.randn, os.path.join, datetime.datetime.now
+            // np.random.randn, os.path.join, datetime.datetime.now, datetime.date.today
             if toks.get(next).is_some_and(|u| u.is(".")) && toks.get(next + 1).is_some_and(|u| u.k == K::Name) {
                 let sub = format!("{module}.{member}");
                 if matches!(sub.as_str(), "numpy.random" | "numpy.linalg" | "os.path" | "datetime.datetime" | "datetime.date") {
-                    module_name = if sub.starts_with("datetime") { "datetime".into() } else { sub };
+                    module_name = if sub == "datetime.datetime" { "datetime".into() } else { sub };
                     member = toks[next + 1].text.clone();
                     next += 2;
                 }
             }
-            let call = toks.get(next).is_some_and(|u| u.is("("));
-            let mapped = map_member(&module_name, &member);
-            let mut o = synth("", sp, at);
-            o.id = Some(t.id);
-            match mapped {
-                Member::Name(text) => {
-                    o.text = text;
-                    out.push(o);
-                    // np.zeros((3, 4)) -> zeros(3, 4)
-                    if call && module_name.starts_with("numpy") && SHAPE_FNS.contains(&member.as_str()) {
-                        if let Some(close) = matching(toks, next) {
-                            if toks.get(next + 1).is_some_and(|u| u.is("(")) {
-                                if let Some(inner) = matching(toks, next + 1) {
-                                    if inner + 1 == close || toks.get(inner + 1).is_some_and(|u| u.is(",")) {
-                                        skip.insert(toks[next + 1].id);
-                                        skip.insert(toks[inner].id);
-                                    }
+            (module_name, member, next)
+        } else if let Some(q) = self.p.imported.get(&t.text).filter(|_| !shadowed(&t.text)) {
+            let (m, member) = q.rsplit_once('.').unwrap_or(("", q));
+            (m.to_string(), member.to_string(), i + 1)
+        } else {
+            return None;
+        };
+        self.member_use(toks, t, &module_name, &member, next, out, sp, skip)
+    }
+
+    /// Lower `module.member` (or an imported name) whose tokens end before `next`.
+    #[allow(clippy::too_many_arguments)]
+    fn member_use(&mut self, toks: &[Tok], t: &Tok, module_name: &str, member: &str, next: usize, out: &mut Vec<OTok>, sp: bool, skip: &mut HashSet<u32>) -> Option<usize> {
+        let at = (t.line, t.col);
+        let call = toks.get(next).is_some_and(|u| u.is("("));
+        let mapped = map_member(module_name, member);
+        let mut o = synth("", sp, at);
+        o.id = Some(t.id);
+        match mapped {
+            Member::Name(text) => {
+                o.text = text;
+                out.push(o);
+                // np.zeros((3, 4)) -> zeros(3, 4)
+                if call && module_name.starts_with("numpy") && SHAPE_FNS.contains(&member) {
+                    if let Some(close) = matching(toks, next) {
+                        if toks.get(next + 1).is_some_and(|u| u.is("(")) {
+                            if let Some(inner) = matching(toks, next + 1) {
+                                if inner + 1 == close || toks.get(inner + 1).is_some_and(|u| u.is(",")) {
+                                    skip.insert(toks[next + 1].id);
+                                    skip.insert(toks[inner].id);
                                 }
                             }
                         }
                     }
-                    Some(next)
                 }
-                Member::MatMul if call => {
-                    let close = matching(toks, next)?;
-                    let args = split_top(&toks[next + 1..close], ",");
-                    if args.len() != 2 {
-                        return None;
-                    }
-                    o.text = "((".into();
-                    out.push(o);
-                    self.expr_tight(&args[0], out);
-                    out.push(synth(") @ (", false, at));
-                    self.expr_tight(&args[1], out);
-                    out.push(synth("))", false, at));
-                    Some(close + 1)
-                }
-                Member::Reshape if call => {
-                    let close = matching(toks, next)?;
-                    let args = split_top(&toks[next + 1..close], ",");
-                    if args.len() < 2 {
-                        return None;
-                    }
-                    o.text = "(".into();
-                    out.push(o);
-                    self.expr_tight(&args[0], out);
-                    out.push(synth(").reshape((", false, at));
-                    let shape = &toks[next + 1 + args[0].len() + 1..close];
-                    let shape: Vec<Tok> = if shape.first().is_some_and(|u| u.is("(")) && matching(shape, 0) == Some(shape.len() - 1) { shape[1..shape.len() - 1].to_vec() } else { shape.to_vec() };
-                    self.expr_tight(&shape, out);
-                    let literal = shape.iter().all(|u| u.k == K::Num || u.is("-"));
-                    out.push(synth(if literal && !has_top(&shape, ",") { ",))" } else { "))" }, false, at));
-                    Some(close + 1)
-                }
-                Member::Method(m) if call => {
-                    let close = matching(toks, next)?;
-                    let args = split_top(&toks[next + 1..close], ",");
-                    if args.first().is_none_or(|a| a.is_empty()) {
-                        return None;
-                    }
-                    o.text = "(".into();
-                    out.push(o);
-                    self.expr_tight(&args[0], out);
-                    out.push(synth(format!(").{m}("), false, at));
-                    let rest: Vec<Tok> = toks[next + 1 + args[0].len()..close].iter().skip(1).cloned().collect();
-                    if !rest.is_empty() {
-                        self.expr_tight(&rest, out);
-                    }
-                    out.push(synth(")", false, at));
-                    Some(close + 1)
-                }
-                Member::Keep | Member::MatMul | Member::Reshape | Member::Method(_) => {
-                    o.text = format!("{module_name}.{member}");
-                    out.push(o);
-                    Some(next)
-                }
+                Some(next)
             }
-        } else if let Some(q) = self.p.imported.get(&t.text).filter(|_| !shadowed(&t.text)) {
-            let (m, member) = q.rsplit_once('.').unwrap_or(("", q));
-            let text = match map_member(m, member) {
-                Member::Name(s) => s,
-                _ => q.clone(),
-            };
-            let mut o = synth(text, sp, at);
-            o.id = Some(t.id);
-            out.push(o);
-            Some(i + 1)
-        } else {
-            None
+            Member::MatMul if call => {
+                let close = matching(toks, next)?;
+                let args = split_top(&toks[next + 1..close], ",");
+                if args.len() != 2 {
+                    return None;
+                }
+                o.text = "((".into();
+                out.push(o);
+                self.expr_tight(&args[0], out);
+                out.push(synth(") @ (", false, at));
+                self.expr_tight(&args[1], out);
+                out.push(synth("))", false, at));
+                Some(close + 1)
+            }
+            Member::Reshape if call => {
+                let close = matching(toks, next)?;
+                let args = split_top(&toks[next + 1..close], ",");
+                if args.len() < 2 {
+                    return None;
+                }
+                o.text = "(".into();
+                out.push(o);
+                self.expr_tight(&args[0], out);
+                out.push(synth(").reshape((", false, at));
+                let shape = &toks[next + 1 + args[0].len() + 1..close];
+                let shape: Vec<Tok> = if shape.first().is_some_and(|u| u.is("(")) && matching(shape, 0) == Some(shape.len() - 1) { shape[1..shape.len() - 1].to_vec() } else { shape.to_vec() };
+                self.expr_tight(&shape, out);
+                let literal = shape.iter().all(|u| u.k == K::Num || u.is("-"));
+                out.push(synth(if literal && !has_top(&shape, ",") { ",))" } else { "))" }, false, at));
+                Some(close + 1)
+            }
+            // np.var(a, ...) -> (a).var(...); heapq.heappush(h, x) -> h.heappush(x), which
+            // changes `h` in place as Python does (a non-place argument is a temporary).
+            Member::Method(m) | Member::InPlace(m) if call => {
+                let close = matching(toks, next)?;
+                let args = split_top(&toks[next + 1..close], ",");
+                if args.first().is_none_or(|a| a.is_empty()) {
+                    return None;
+                }
+                let place = matches!(mapped, Member::InPlace(_)) && is_place(&args[0]);
+                o.text = if place { String::new() } else { "(".into() };
+                out.push(o);
+                self.expr_tight(&args[0], out);
+                out.push(synth(format!("{}.{m}(", if place { "" } else { ")" }), false, at));
+                let rest: Vec<Tok> = toks[next + 1 + args[0].len()..close].iter().skip(1).cloned().collect();
+                if !rest.is_empty() {
+                    self.expr_tight(&rest, out);
+                }
+                out.push(synth(")", false, at));
+                Some(close + 1)
+            }
+            // operator.itemgetter(k) -> (lambda __py_g: __py_g[k]); several keys give a tuple.
+            Member::ItemGetter | Member::AttrGetter if call => {
+                let close = matching(toks, next)?;
+                let args: Vec<Toks> = split_top(&toks[next + 1..close], ",").into_iter().filter(|a| !a.is_empty()).collect();
+                if args.is_empty() {
+                    return None;
+                }
+                o.text = "(lambda __py_g: ".into();
+                out.push(o);
+                if args.len() > 1 {
+                    out.push(synth("(", false, at));
+                }
+                for (k, a) in args.iter().enumerate() {
+                    if k > 0 {
+                        out.push(synth(",", false, at));
+                    }
+                    if matches!(mapped, Member::AttrGetter) {
+                        let name = a.iter().map(|u| u.text.trim_matches(|c| c == '"' || c == '\'')).collect::<String>();
+                        out.push(synth(format!("__py_g.{name}"), k > 0, at));
+                    } else {
+                        out.push(synth("__py_g[", k > 0, at));
+                        self.expr_tight(a, out);
+                        out.push(synth("]", false, at));
+                    }
+                }
+                out.push(synth(if args.len() > 1 { "))" } else { ")" }, false, at));
+                Some(close + 1)
+            }
+            // operator.add as a value: a lambda (a call is the builtin).
+            Member::Operator(op, unary) if !call => {
+                o.text = if unary { format!("(lambda __py_a: {op}__py_a)") } else { format!("(lambda __py_a, __py_b: __py_a {op} __py_b)") };
+                out.push(o);
+                Some(next)
+            }
+            Member::Keep | Member::MatMul | Member::Reshape | Member::Method(_) | Member::InPlace(_) | Member::ItemGetter | Member::AttrGetter | Member::Operator(..) => {
+                o.text = format!("{module_name}.{member}");
+                out.push(o);
+                Some(next)
+            }
         }
     }
 
@@ -2771,7 +2987,7 @@ impl<'a> Emitter<'a> {
         aliases.sort();
         let mut imported: Vec<(String, String)> = self.p.imported.iter().map(|(a, m)| (a.clone(), m.clone())).collect();
         imported.sort();
-        Lowering { text, file: self.p.file.clone(), lines, src_lines: self.p.src_lines.clone(), def_params: self.def_params, aliases, imported }
+        Lowering { text, file: self.p.file.clone(), lines, src_lines: self.p.src_lines.clone(), def_params: self.def_params, aliases, imported, classes: self.p.classes.clone(), dates: self.p.uses_dates() }
     }
 }
 
@@ -2823,6 +3039,60 @@ fn typing_alias(n: &str) -> Option<&'static str> {
     })
 }
 
+/// `datetime.timedelta` for the Python dialect: a record (normalized like Python's: whole
+/// days, seconds in a day, microseconds) and the arithmetic the typed repair rounds call. Dates
+/// and datetimes are ISO `str` values, so they print, compare, sort and serialize like Python's.
+const DATE_PRELUDE: &str = "type timedelta(days: int = 0, seconds: int = 0, microseconds: int = 0)
+fn __py_td_us(us: int) -> timedelta
+    let p = datetime.td_parts(us)
+    return timedelta(p[0], p[1], p[2])
+end
+fn __py_td(days: float = 0.0, seconds: float = 0.0, microseconds: float = 0.0, milliseconds: float = 0.0, minutes: float = 0.0, hours: float = 0.0, weeks: float = 0.0) -> timedelta
+    return __py_td_us(datetime.td_micros(days, seconds, microseconds, milliseconds, minutes, hours, weeks))
+end
+fn __py_td_total(t: timedelta) -> int
+    return (t.days * 86400 + t.seconds) * 1000000 + t.microseconds
+end
+fn __py_td_seconds(t: timedelta) -> float
+    return __py_td_total(t) / 1000000
+end
+fn __py_dt_add(d: str, t: timedelta) -> str
+    return datetime.shift(d, __py_td_total(t))
+end
+fn __py_dt_radd(t: timedelta, d: str) -> str
+    return datetime.shift(d, __py_td_total(t))
+end
+fn __py_dt_sub(d: str, t: timedelta) -> str
+    return datetime.shift(d, -__py_td_total(t))
+end
+fn __py_dt_diff(a: str, b: str) -> timedelta
+    return __py_td_us(datetime.diff_us(a, b))
+end
+fn __py_td_add(a: timedelta, b: timedelta) -> timedelta
+    return __py_td_us(__py_td_total(a) + __py_td_total(b))
+end
+fn __py_td_sub(a: timedelta, b: timedelta) -> timedelta
+    return __py_td_us(__py_td_total(a) - __py_td_total(b))
+end
+fn __py_td_mul(t: timedelta, k: float) -> timedelta
+    return __py_td_us(round(__py_td_total(t) * k))
+end
+fn __py_td_rmul(k: float, t: timedelta) -> timedelta
+    return __py_td_us(round(__py_td_total(t) * k))
+end
+fn __py_td_div(a: timedelta, b: timedelta) -> float
+    return __py_td_total(a) / __py_td_total(b)
+end
+fn __py_td_divn(t: timedelta, k: float) -> timedelta
+    return __py_td_us(round(__py_td_total(t) / k))
+end
+fn __py_td_floordiv(a: timedelta, b: timedelta) -> int
+    return __py_td_total(a) // __py_td_total(b)
+end
+fn __py_td_neg(t: timedelta) -> timedelta
+    return __py_td_us(-__py_td_total(t))
+end";
+
 /// NumPy constructors that take a shape: `np.zeros((3, 4))` is `zeros(3, 4)`.
 const SHAPE_FNS: &[&str] = &["zeros", "ones", "randn", "rand", "empty"];
 
@@ -2835,6 +3105,14 @@ enum Member {
     Reshape,
     /// `np.var(a, ...)` -> `(a).var(...)` (the function name is a Yukon keyword).
     Method(&'static str),
+    /// `heapq.heappush(h, x)` -> `h.heappush(x)`: a list method that changes `h` in place.
+    InPlace(&'static str),
+    /// `operator.itemgetter(k)` -> `(lambda __py_g: __py_g[k])`.
+    ItemGetter,
+    /// `operator.attrgetter("x")` -> `(lambda __py_g: __py_g.x)`.
+    AttrGetter,
+    /// `operator.add` used as a value -> `(lambda __py_a, __py_b: __py_a + __py_b)`.
+    Operator(&'static str, bool),
     /// Keep `module.member` (a built-in module function).
     Keep,
 }
@@ -2883,6 +3161,43 @@ fn map_member(module: &str, member: &str) -> Member {
             _ => Member::Keep,
         },
         "collections" if member == "OrderedDict" => Member::Name("dict".into()),
+        "datetime" => match member {
+            "timedelta" => Member::Name("__py_td".into()),
+            _ => Member::Keep,
+        },
+        "datetime.date" => match member {
+            "today" => Member::Name("datetime.today".into()),
+            "fromisoformat" => Member::Name("datetime.date_fromisoformat".into()),
+            _ => Member::Keep,
+        },
+        "heapq" => match member {
+            "heapify" => Member::InPlace("heapify"),
+            "heappush" => Member::InPlace("heappush"),
+            "heappop" => Member::InPlace("heappop"),
+            "heappushpop" => Member::InPlace("heappushpop"),
+            "heapreplace" => Member::InPlace("heapreplace"),
+            _ => Member::Keep,
+        },
+        "bisect" => match member {
+            "insort" | "insort_right" => Member::InPlace("insort_right"),
+            "insort_left" => Member::InPlace("insort_left"),
+            "bisect" => Member::Name("bisect.bisect_right".into()),
+            _ => Member::Keep,
+        },
+        "operator" => match member {
+            "itemgetter" => Member::ItemGetter,
+            "attrgetter" => Member::AttrGetter,
+            "add" => Member::Operator("+", false),
+            "sub" => Member::Operator("-", false),
+            "mul" => Member::Operator("*", false),
+            "truediv" => Member::Operator("/", false),
+            "floordiv" => Member::Operator("//", false),
+            "mod" => Member::Operator("%", false),
+            "pow" => Member::Operator("**", false),
+            "neg" => Member::Operator("-", true),
+            "pos" => Member::Operator("+", true),
+            _ => Member::Keep,
+        },
         "typing" => Member::Name(typing_alias(member).unwrap_or(member).into()),
         "" => Member::Name(member.into()),
         _ => Member::Keep,
@@ -4494,5 +4809,1345 @@ fn extract_defs(b: &mut Body, out: &mut Vec<Stmt>) {
             Node::Simple(_) | Node::Def { .. } | Node::Record { .. } => {}
         }
         b.stmts.push(s);
+    }
+}
+
+// =============================================================================================
+// classes
+//
+// `class C:` with `__init__` and methods becomes a Yukon record `C` (every field has a default,
+// so `C()` is an empty object) plus top-level functions: `__init_C(args) -> C` builds one, and
+// `C__m(self: C, args)` is a method. ptl records are values, so a method that changes `self`
+// returns the new object (`-> C`, or `-> tuple[C, T]` with its result) and the call site writes
+// it back: `c.inc(5)` is `c = Counter__inc(c, 5)`, and `x = c.inc(5)` evaluates the call into
+// a temporary first. `b = a` stays a copy, as with every ptl value.
+
+/// Functions that change their first argument in place (`heapq.heappush(self.h, x)`).
+const INPLACE_FNS: &[&str] = &["heapify", "heappush", "heappop", "heappushpop", "heapreplace", "insort", "insort_left", "insort_right"];
+
+/// One field of a lowered class: its annotation and default as Yukon text.
+#[derive(Debug, Clone)]
+struct FieldSpec {
+    name: String,
+    ann: String,
+    default: Option<Toks>,
+    default_text: String,
+    /// The annotation was inferred from an `int` value (it may widen to `float`).
+    inferred_int: bool,
+}
+
+/// Where a token list sits, for calls that must run before their statement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ctx {
+    /// A simple statement: calls may run first, and a lone call may become an assignment.
+    Stmt,
+    /// An `if` condition or `for` iterable: calls may run first.
+    Pre,
+    /// An `elif` or `while` condition or a default value: nothing may run first.
+    NoPre,
+}
+
+/// Read-only [`each_toks`].
+fn walk_toks(b: &Body, f: &mut dyn FnMut(&Toks, Slot)) {
+    for s in &b.stmts {
+        match &s.node {
+            Node::Simple(t) => f(t, Slot::Stmt),
+            Node::If { arms, otherwise } => {
+                for (_, c, body) in arms {
+                    f(c, Slot::Cond);
+                    walk_toks(body, f);
+                }
+                if let Some((_, body)) = otherwise {
+                    walk_toks(body, f);
+                }
+            }
+            Node::While { cond, body } => {
+                f(cond, Slot::Cond);
+                walk_toks(body, f);
+            }
+            Node::For { iter, body, .. } => {
+                f(iter, Slot::Iter);
+                walk_toks(body, f);
+            }
+            Node::Try { body, handlers, orelse, finally } => {
+                walk_toks(body, f);
+                for h in handlers {
+                    walk_toks(&h.body, f);
+                }
+                for b in [orelse, finally].into_iter().flatten() {
+                    walk_toks(b, f);
+                }
+            }
+            Node::With { items, body } => {
+                for it in items {
+                    f(&it.path, Slot::Stmt);
+                }
+                walk_toks(body, f);
+            }
+            Node::Def { .. } | Node::Record { .. } => {}
+        }
+    }
+}
+
+/// The index of the `(`/`[`/`{` that the closer at `close` matches.
+fn matching_back(toks: &[Tok], close: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    for i in (0..=close).rev() {
+        let t = &toks[i];
+        if closes(t) {
+            depth += 1;
+        } else if opens(t) {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+    }
+    None
+}
+
+/// Where the primary expression that ends `toks` starts (`a.b[i](x)` in `y = a.b[i](x)`).
+fn primary_start(toks: &[Tok]) -> usize {
+    let mut j = toks.len();
+    loop {
+        let Some(t) = j.checked_sub(1).map(|k| &toks[k]) else { return 0 };
+        if closes(t) {
+            let Some(o) = matching_back(toks, j - 1) else { return j };
+            j = o;
+            let trailer = !t.is("}") && o > 0 && {
+                let p = &toks[o - 1];
+                (p.k == K::Name && !PY_KEYWORDS.contains(&p.text.as_str())) || p.k == K::Raw || p.k == K::Str || p.is(")") || p.is("]")
+            };
+            if !trailer {
+                return j;
+            }
+            continue;
+        }
+        let atom = match t.k {
+            K::Name => !PY_KEYWORDS.contains(&t.text.as_str()) || matches!(t.text.as_str(), "None" | "True" | "False"),
+            K::Raw | K::Str | K::Num => true,
+            K::Op => false,
+        };
+        if !atom {
+            return j;
+        }
+        j -= 1;
+        if j > 0 && toks[j - 1].is(".") {
+            j -= 1;
+            continue;
+        }
+        return j;
+    }
+}
+
+/// `name`, `name.field`, `name[i].field`, ...: an expression a value can be written back to.
+fn is_place(t: &[Tok]) -> bool {
+    let Some(first) = t.first() else { return false };
+    if first.k != K::Name || PY_KEYWORDS.contains(&first.text.as_str()) {
+        return false;
+    }
+    let mut i = 1;
+    while i < t.len() {
+        if t[i].is(".") && t.get(i + 1).is_some_and(|u| u.k == K::Name) {
+            i += 2;
+        } else if t[i].is("[") {
+            let Some(c) = matching(t, i) else { return false };
+            if t[i + 1..c].iter().any(|u| u.is("(")) {
+                return false;
+            }
+            i = c + 1;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// A type annotation as Yukon text (`List[int]` is `list[int]`, `"Counter"` is `Counter`).
+fn ann_text(toks: &[Tok]) -> String {
+    let mut s = String::new();
+    for (i, t) in toks.iter().enumerate() {
+        let mut text = t.text.clone();
+        if t.k == K::Str {
+            text = text.trim_matches(|c| c == '"' || c == '\'').to_string();
+        } else if t.k == K::Name && toks.get(i + 1).is_some_and(|u| u.is("[")) {
+            if let Some(l) = typing_alias(&text) {
+                text = l.into();
+            }
+        }
+        if t.is("|") {
+            s.push_str(" | ");
+            continue;
+        }
+        s.push_str(&text);
+        if t.is(",") {
+            s.push(' ');
+        }
+    }
+    s.trim().to_string()
+}
+
+/// The type of a literal-looking value (`0` int, `""` str, `[]` list[Any], ...).
+fn guess_type(v: &[Tok]) -> Option<String> {
+    Some(
+        match guess_value(v)?.as_str() {
+            "0" => "int",
+            "0.0" => "float",
+            "\"\"" => "str",
+            "False" => "bool",
+            "[]" => "list[Any]",
+            "{}" => "dict[Any, Any]",
+            "set()" => "set[Any]",
+            _ => return None,
+        }
+        .to_string(),
+    )
+}
+
+/// Whether a value expression is float-valued by its look (`0.5`, `x / 2`, `float(s)`).
+fn floatish(v: &[Tok]) -> bool {
+    v.iter().any(|t| {
+        (t.k == K::Num && {
+            let s = t.text.to_ascii_lowercase();
+            !s.starts_with("0x") && (s.contains('.') || s.contains('e'))
+        }) || t.is("/")
+            || t.is("float")
+    })
+}
+
+/// Whether `body` has a `return <value>` (not `return` / `return None`).
+fn returns_value(body: &Body) -> bool {
+    let mut found = false;
+    walk_toks(body, &mut |t, slot| {
+        if slot == Slot::Stmt && t[0].is("return") && !(t.len() == 1 || t.len() == 2 && t[1].is("None")) {
+            found = true;
+        }
+    });
+    found
+}
+
+/// The first parameter's name (`self`) and the tokens after it.
+fn split_self(params: &[Tok]) -> Option<(Tok, Toks)> {
+    let parts = split_top(params, ",");
+    let first = parts.first()?.first()?.clone();
+    if first.k != K::Name || first.is("*") {
+        return None;
+    }
+    let comma = params.iter().enumerate().scan(0i32, |d, (i, t)| {
+        if opens(t) {
+            *d += 1;
+        } else if closes(t) {
+            *d -= 1;
+        }
+        Some((i, *d, t.is(",")))
+    });
+    let rest = match comma.into_iter().find(|(_, d, c)| *d == 0 && *c) {
+        Some((i, _, _)) => params[i + 1..].to_vec(),
+        None => vec![],
+    };
+    Some((first, rest))
+}
+
+fn builtin_method(m: &str) -> bool {
+    ["str", "list", "dict", "set", "tuple", "tensor"].iter().any(|r| ptl_rt::builtins::lookup(r, m).is_some())
+}
+
+impl Program {
+    /// Turn every parsed class with methods into a record and functions (see above).
+    fn lower_classes(&mut self, mut defs: HashMap<usize, ClassDef>) {
+        if defs.is_empty() {
+            return;
+        }
+        let ids: Vec<usize> = self.body.stmts.iter().filter(|s| defs.contains_key(&s.id)).map(|s| s.id).collect();
+        // Every class this program can see, so fields and methods can name each other.
+        let mut names: HashSet<String> = self.classes.iter().map(|c| c.name.clone()).collect();
+        names.extend(ids.iter().map(|id| defs[id].name.text.clone()));
+        let mut specs: HashMap<usize, Vec<FieldSpec>> = HashMap::new();
+        for id in &ids {
+            let c = &defs[id];
+            let fields = self.class_fields(c, &names);
+            let methods = c
+                .methods
+                .iter()
+                .filter_map(|(st, m)| {
+                    let n = def_name(m)?;
+                    (n != "__init__").then(|| (n, if *st { MethodKind::Static } else { MethodKind::Plain }))
+                })
+                .collect();
+            let init = c.methods.iter().any(|(_, m)| def_name(m).as_deref() == Some("__init__"));
+            let class = PyClass { name: c.name.text.clone(), init, fields: fields.iter().map(|f| (f.name.clone(), f.ann.clone())).collect(), methods };
+            self.classes.retain(|k| k.name != class.name);
+            self.classes.push(class);
+            specs.insert(*id, fields);
+        }
+        // Which methods change `self` (directly, or through a method that does).
+        loop {
+            let mut changed = false;
+            for id in &ids {
+                let c = &defs[id];
+                let cname = c.name.text.clone();
+                for (st, m) in &c.methods {
+                    let Node::Def { name, params, body, .. } = &m.node else { continue };
+                    if *st || name.text == "__init__" {
+                        continue;
+                    }
+                    let Some((sname, _)) = split_self(params) else { continue };
+                    let own = self.classes.iter().find(|k| k.name == cname).cloned().unwrap();
+                    if own.method(&name.text) != Some(MethodKind::Plain) || !self.mutates_self(body, &sname.text, &own) {
+                        continue;
+                    }
+                    let kind = if returns_value(body) { MethodKind::MutatesValue } else { MethodKind::Mutates };
+                    let k = self.classes.iter_mut().find(|k| k.name == cname).unwrap();
+                    for (n, mk) in &mut k.methods {
+                        if *n == name.text {
+                            *mk = kind;
+                        }
+                    }
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        // Emit.
+        let stmts = std::mem::take(&mut self.body.stmts);
+        for s in stmts {
+            let Some(c) = defs.remove(&s.id) else {
+                self.body.stmts.push(s);
+                continue;
+            };
+            let cname = c.name.text.clone();
+            let class = self.classes.iter().find(|k| k.name == cname).cloned().unwrap();
+            let at = c.head.clone();
+            let mut fields = Vec::new();
+            for f in specs.remove(&s.id).unwrap_or_default() {
+                let mut t = vec![self.raw(&f.name, &at), self.raw(&format!(": {} =", f.ann), &at)];
+                match f.default {
+                    Some(d) => t.extend(d),
+                    None => t.push(self.raw(&f.default_text, &at)),
+                }
+                fields.push(t);
+            }
+            self.body.stmts.push(Stmt { id: s.id, head: s.head.clone(), node: Node::Record { name: c.name.clone(), fields }, memo: Memo::default() });
+            for (st, m) in c.methods {
+                let lowered = self.lower_method(&class, &names, st, m);
+                if let Some(m) = lowered {
+                    self.body.stmts.push(m);
+                }
+            }
+        }
+    }
+
+    /// The fields of a class: class-level declarations first, then each `self.x = ...` in its
+    /// methods (`__init__` first), typed from annotations, parameters or the value's look.
+    fn class_fields(&mut self, c: &ClassDef, classes: &HashSet<String>) -> Vec<FieldSpec> {
+        let mut out: Vec<FieldSpec> = Vec::new();
+        let at = c.head.clone();
+        let typed = |ann: String| -> (String, String) {
+            let ann = ann.trim().to_string();
+            if let Some(z) = zero(&ann) {
+                return (ann, z.to_string());
+            }
+            if ann == "Any" || ann.starts_with("Optional") || ann.split('|').any(|p| p.trim() == "None") {
+                return (ann, "None".into());
+            }
+            if classes.contains(&ann) {
+                return (ann.clone(), format!("{ann}()"));
+            }
+            ("Any".into(), "None".into())
+        };
+        for t in &c.fields {
+            match classify(t) {
+                Simple::Declare { target, ann } => {
+                    let (ann, d) = typed(ann_text(&ann));
+                    out.push(FieldSpec { name: target.text.clone(), ann, default: None, default_text: d, inferred_int: false });
+                }
+                Simple::Assign { targets, ann, value } if targets.len() == 1 && targets[0].len() == 1 => {
+                    let name = targets[0][0].text.clone();
+                    let (ann, inferred) = match ann {
+                        Some(a) => (typed(ann_text(&a)).0, false),
+                        None => match guess_type(&value) {
+                            Some(t) => (t.clone(), t == "int"),
+                            None => ("Any".to_string(), false),
+                        },
+                    };
+                    out.push(FieldSpec { name, ann, default: Some(value), default_text: String::new(), inferred_int: inferred });
+                }
+                _ => {
+                    let msg = "a class field is `name: type`, `name: type = value` or `name = value`";
+                    self.pass_diags.push(Diag::new("E126", msg).at(Span::new(&self.file, t[0].line as usize, t[0].col as usize, t[0].end_line as usize, t[0].end_col as usize)));
+                }
+            }
+        }
+        // `self.x = ...` in the methods, `__init__` first.
+        let mut methods: Vec<&Stmt> = c.methods.iter().filter(|(st, _)| !st).map(|(_, m)| m).collect();
+        methods.sort_by_key(|m| def_name(m).as_deref() != Some("__init__"));
+        // Per field: whether some value written to it looks like a float.
+        let mut floats: HashMap<String, bool> = HashMap::new();
+        for m in methods {
+            let Node::Def { params, body, .. } = &m.node else { continue };
+            let Some((sname, _)) = split_self(params) else { continue };
+            let mut param_info: HashMap<String, (Option<Toks>, Option<Toks>)> = HashMap::new();
+            for p in split_top(params, ",").iter().skip(1) {
+                let Some(n) = p.first().filter(|t| t.k == K::Name) else { continue };
+                let ann = (p.len() > 2 && p[1].is(":")).then(|| {
+                    let end = p.iter().position(|t| t.is("=")).unwrap_or(p.len());
+                    p[2..end].to_vec()
+                });
+                let default = p.iter().position(|t| t.is("=")).map(|e| p[e + 1..].to_vec());
+                param_info.insert(n.text.clone(), (ann, default));
+            }
+            let float_param = |v: &[Tok]| v.iter().any(|u| u.k == K::Name && param_info.get(&u.text).is_some_and(|(a, _)| a.as_ref().is_some_and(|a| ann_text(a) == "float")));
+            walk_toks(body, &mut |t, slot| {
+                if slot != Slot::Stmt {
+                    return;
+                }
+                let is_field = |tg: &Toks| tg.len() == 3 && tg[0].text == sname.text && tg[0].k == K::Name && tg[1].is(".") && tg[2].k == K::Name;
+                match classify(t) {
+                    Simple::Assign { targets, ann, value } => {
+                        for tg in targets.iter().filter(|tg| is_field(tg)) {
+                            let f = tg[2].text.clone();
+                            *floats.entry(f.clone()).or_default() |= floatish(&value) || float_param(&value);
+                            if out.iter().any(|x| x.name == f) {
+                                continue;
+                            }
+                            let from_param = (value.len() == 1 && value[0].k == K::Name).then(|| param_info.get(&value[0].text)).flatten();
+                            let ctor = (value.len() >= 3 && value[0].k == K::Name && classes.contains(&value[0].text) && value[1].is("(") && matching(&value, 1) == Some(value.len() - 1)).then(|| value[0].text.clone());
+                            let (ann, inferred) = if let Some(a) = &ann {
+                                (typed(ann_text(a)).0, false)
+                            } else if let Some((Some(a), _)) = from_param {
+                                (typed(ann_text(a)).0, false)
+                            } else if let Some((None, Some(d))) = from_param {
+                                match guess_type(d) {
+                                    Some(t) => (t.clone(), t == "int"),
+                                    None => ("Any".into(), false),
+                                }
+                            } else if let Some(cl) = ctor {
+                                (cl, false)
+                            } else {
+                                match guess_type(&value) {
+                                    Some(t) => (t.clone(), t == "int"),
+                                    None => ("Any".into(), false),
+                                }
+                            };
+                            let (ann, d) = typed(ann);
+                            out.push(FieldSpec { name: f, ann, default: None, default_text: d, inferred_int: inferred });
+                        }
+                    }
+                    Simple::AugAssign { target, value, .. } if is_field(&target) => {
+                        *floats.entry(target[2].text.clone()).or_default() |= floatish(&value) || float_param(&value);
+                    }
+                    _ => {}
+                }
+            });
+        }
+        for f in &mut out {
+            if f.inferred_int && floats.get(&f.name).copied().unwrap_or(false) {
+                f.ann = "float".into();
+                f.default_text = "0.0".into();
+                if let Some(d) = &mut f.default {
+                    if d.len() == 1 && d[0].k == K::Num {
+                        let text = format!("{}.0", d[0].text);
+                        d[0] = self.raw(&text, &at);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether a method body changes its `self` (`self.x = ...`, `self.xs.append(...)`,
+    /// `heapq.heappush(self.h, ...)`, or a call of a method that does).
+    fn mutates_self(&self, body: &Body, sname: &str, own: &PyClass) -> bool {
+        let mut found = false;
+        let rooted = |t: &[Tok]| t.first().is_some_and(|f| f.k == K::Name && f.text == sname);
+        walk_toks(body, &mut |t, slot| {
+            if found {
+                return;
+            }
+            if slot == Slot::Stmt {
+                match classify(t) {
+                    Simple::Assign { targets, .. } => {
+                        if targets.iter().any(|tg| rooted(tg) && tg.len() > 1) {
+                            found = true;
+                        }
+                    }
+                    Simple::AugAssign { target, .. } if rooted(&target) && target.len() > 1 => found = true,
+                    _ => {}
+                }
+                if t[0].is("del") && t.len() > 2 && t[1].text == sname {
+                    found = true;
+                }
+            }
+            for i in 0..t.len() {
+                let u = &t[i];
+                if u.k != K::Name || !t.get(i + 1).is_some_and(|p| p.is("(")) {
+                    continue;
+                }
+                let m = u.text.as_str();
+                if i > 0 && t[i - 1].is(".") {
+                    let recv = &t[primary_start(&t[..i - 1])..i - 1];
+                    if !rooted(recv) {
+                        // `heapq.heappush(self.h, x)`
+                        if INPLACE_FNS.contains(&m) && t.get(i + 2).is_some_and(|a| a.text == sname) {
+                            found = true;
+                        }
+                        continue;
+                    }
+                    if recv.len() == 1 {
+                        if matches!(own.method(m), Some(MethodKind::Mutates | MethodKind::MutatesValue)) {
+                            found = true;
+                        }
+                    } else if MUTATORS.contains(&m)
+                        || INPLACE_FNS.contains(&m)
+                        || self.classes.iter().any(|c| matches!(c.method(m), Some(MethodKind::Mutates | MethodKind::MutatesValue)))
+                    {
+                        found = true;
+                    }
+                } else if INPLACE_FNS.contains(&m) && t.get(i + 2).is_some_and(|a| a.text == sname) {
+                    found = true;
+                }
+            }
+        });
+        found
+    }
+
+    /// One method as a top-level function (None when it cannot be lowered; the error is
+    /// recorded).
+    fn lower_method(&mut self, class: &PyClass, classes: &HashSet<String>, is_static: bool, mut m: Stmt) -> Option<Stmt> {
+        let at = m.head.clone();
+        let cname = class.name.clone();
+        let err = |this: &mut Program, t: &Tok, msg: &str, hint: &str| {
+            this.pass_diags.push(Diag::new("E126", msg).at(Span::new(&this.file, t.line as usize, t.col as usize, t.end_line as usize, t.end_col as usize)).hint(hint));
+        };
+        let Node::Def { name, params, ret, body } = &mut m.node else { return None };
+        // Quoted class names in annotations (`other: "Counter"`).
+        for t in params.iter_mut().chain(ret.iter_mut()) {
+            if t.k == K::Str {
+                let inner = t.text.trim_matches(|c| c == '"' || c == '\'');
+                if classes.contains(inner) {
+                    t.text = inner.to_string();
+                    t.k = K::Raw;
+                }
+            }
+        }
+        let mname = name.text.clone();
+        if is_static {
+            name.text = format!("{cname}__{mname}");
+            return Some(m);
+        }
+        let Some((sname, rest)) = split_self(params) else {
+            err(self, name, &format!("method `{mname}` needs a `self` parameter"), "add `self` as the first parameter, or mark it `@staticmethod`");
+            return None;
+        };
+        let s = sname.text.clone();
+        let kind = if mname == "__init__" { MethodKind::Mutates } else { class.method(&mname).unwrap_or(MethodKind::Plain) };
+        if mname == "__init__" {
+            name.text = format!("__init_{cname}");
+            *params = rest;
+            // self = C() first; every return gives the object.
+            let mut first = vec![sname.clone()];
+            first.push(self.synth(K::Op, "=", &at));
+            first.push(self.raw(&format!("{cname}()"), &at));
+            let st = self.simple_stmt(first);
+            body.stmts.insert(0, st);
+            *ret = vec![self.raw(&cname, &at)];
+        } else {
+            name.text = format!("{cname}__{mname}");
+            let mut ps = vec![sname.clone(), self.raw(&format!(": {cname}"), &at)];
+            if !rest.is_empty() {
+                ps.push(self.synth(K::Op, ",", &at));
+                ps.extend(rest);
+            }
+            *params = ps;
+            match kind {
+                MethodKind::Mutates => *ret = vec![self.raw(&cname, &at)],
+                MethodKind::MutatesValue => {
+                    let r = ann_text(ret);
+                    *ret = if ret.is_empty() || r == "None" { vec![] } else { vec![self.raw(&format!("tuple[{cname}, {r}]"), &at)] };
+                }
+                _ => {}
+            }
+        }
+        let new_name = name.text.clone();
+        if matches!(kind, MethodKind::Mutates | MethodKind::MutatesValue) {
+            let value = kind == MethodKind::MutatesValue;
+            let falls_through = !always_returns(body);
+            each_toks(body, &mut |t, slot| {
+                if slot != Slot::Stmt || !t[0].is("return") {
+                    return;
+                }
+                let r = t[0].clone();
+                let bare = t.len() == 1 || t.len() == 2 && t[1].is("None");
+                let mut out = vec![r.clone()];
+                if !value {
+                    out.push(self.synth(K::Name, &s, &r));
+                } else if bare {
+                    out.push(self.raw("(", &r));
+                    out.push(self.synth(K::Name, &s, &r));
+                    out.push(self.raw(", None)", &r));
+                } else {
+                    // Rewritten below: the value first (it may change `self`).
+                    return;
+                }
+                *t = out;
+            });
+            if value {
+                self.value_returns(body, &s);
+            }
+            if falls_through {
+                let r = self.synth(K::Name, "return", &at);
+                let mut tail = vec![r.clone()];
+                if value {
+                    tail.push(self.raw("(", &r));
+                    tail.push(self.synth(K::Name, &s, &r));
+                    tail.push(self.raw(", None)", &r));
+                } else {
+                    tail.push(self.synth(K::Name, &s, &r));
+                }
+                let st = self.simple_stmt(tail);
+                body.stmts.push(st);
+            }
+        }
+        self.method_of.insert(new_name, (cname, s));
+        Some(m)
+    }
+
+    /// `return expr` -> `__py_rvN = expr` then `return (self, __py_rvN)`: the value is computed
+    /// before the tuple takes `self`, since computing it may change `self`.
+    fn value_returns(&mut self, b: &mut Body, sname: &str) {
+        let stmts = std::mem::take(&mut b.stmts);
+        for mut s in stmts {
+            match &mut s.node {
+                // (`return (self, None)` from a bare return starts with a synthesized `(`.)
+                Node::Simple(t) if t[0].is("return") && t.len() > 1 && t[1].k != K::Raw && !(t.len() == 2 && t[1].is("None")) => {
+                    let r = t[0].clone();
+                    self.files += 1;
+                    let v = format!("__py_rv{}", self.files);
+                    let mut first = vec![self.synth(K::Name, &v, &r), self.synth(K::Op, "=", &r)];
+                    first.extend(t[1..].iter().cloned());
+                    b.stmts.push(self.simple_stmt(first));
+                    let back = vec![r.clone(), self.raw("(", &r), self.synth(K::Name, sname, &r), self.raw(", ", &r), self.synth(K::Name, &v, &r), self.raw(")", &r)];
+                    b.stmts.push(self.simple_stmt(back));
+                    continue;
+                }
+                Node::If { arms, otherwise } => {
+                    for (_, _, body) in arms {
+                        self.value_returns(body, sname);
+                    }
+                    if let Some((_, body)) = otherwise {
+                        self.value_returns(body, sname);
+                    }
+                }
+                Node::While { body, .. } | Node::For { body, .. } | Node::With { body, .. } => self.value_returns(body, sname),
+                Node::Try { body, handlers, orelse, finally } => {
+                    self.value_returns(body, sname);
+                    for h in handlers {
+                        self.value_returns(&mut h.body, sname);
+                    }
+                    for b in [orelse, finally].into_iter().flatten() {
+                        self.value_returns(b, sname);
+                    }
+                }
+                _ => {}
+            }
+            b.stmts.push(s);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // calls of classes and methods
+
+    /// `C(args)` -> `__init_C(args)`, `C.static(args)` -> `C__static(args)`, `obj.m(args)` ->
+    /// `C__m(obj, args)`, with the write-back for methods that change their object.
+    fn lower_calls(&mut self) {
+        if self.classes.is_empty() {
+            return;
+        }
+        let classes = self.classes.clone();
+        let mut body = std::mem::take(&mut self.body);
+        let ev = self.evidence(&body, &[], None, &classes);
+        self.calls_in(&mut body, &ev, &classes);
+        for s in &mut body.stmts {
+            if let Node::Def { name, params, body: b, .. } = &mut s.node {
+                let own = self.method_of.get(&name.text).cloned();
+                let ev = self.evidence(b, params, own.as_ref(), &classes);
+                self.calls_in(b, &ev, &classes);
+                let old = std::mem::take(params);
+                *params = self.call_toks(&old, Ctx::NoPre, &ev, &classes, &mut Vec::new());
+            }
+        }
+        self.body = body;
+    }
+
+    /// Which variables of a scope hold which class (`c = Counter()`, `c: Counter`, params).
+    fn evidence(&self, body: &Body, params: &[Tok], own: Option<&(String, String)>, classes: &[PyClass]) -> HashMap<String, String> {
+        let mut ev: HashMap<String, Option<String>> = HashMap::new();
+        let is_class = |n: &str| classes.iter().any(|c| c.name == n);
+        let mut add = |n: &str, c: &str| {
+            let e = ev.entry(n.to_string()).or_insert_with(|| Some(c.to_string()));
+            if e.as_deref() != Some(c) {
+                *e = None;
+            }
+        };
+        if let Some((c, s)) = own {
+            add(s, c);
+        }
+        for p in split_top(params, ",") {
+            if p.len() >= 2 && p[0].k == K::Name && (p.len() >= 3 && p[1].is(":") || p[1].k == K::Raw && p[1].text.starts_with(':')) {
+                let a = if p[1].k == K::Raw { p[1].text.trim_start_matches(':').trim().to_string() } else { ann_text(&p[2..p.iter().position(|t| t.is("=")).unwrap_or(p.len())]) };
+                if is_class(&a) {
+                    add(&p[0].text, &a);
+                }
+            }
+        }
+        walk_toks(body, &mut |t, slot| {
+            if slot != Slot::Stmt {
+                return;
+            }
+            match classify(t) {
+                Simple::Assign { targets, ann, value } => {
+                    for tg in &targets {
+                        let [n] = tg.as_slice() else { continue };
+                        if n.k != K::Name {
+                            continue;
+                        }
+                        if let Some(a) = ann.as_ref().map(|a| ann_text(a)).filter(|a| is_class(a)) {
+                            add(&n.text, &a);
+                        } else if value.len() >= 3 && value[0].k == K::Name && is_class(&value[0].text) && value[1].is("(") && matching(&value, 1) == Some(value.len() - 1) {
+                            add(&n.text, &value[0].text);
+                        }
+                    }
+                }
+                Simple::Declare { target, ann } => {
+                    let a = ann_text(&ann);
+                    if is_class(&a) {
+                        add(&target.text, &a);
+                    }
+                }
+                _ => {}
+            }
+        });
+        ev.into_iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect()
+    }
+
+    fn calls_in(&mut self, body: &mut Body, ev: &HashMap<String, String>, classes: &[PyClass]) {
+        let stmts = std::mem::take(&mut body.stmts);
+        for mut s in stmts {
+            let mut pre = Vec::new();
+            match &mut s.node {
+                Node::Simple(t) => {
+                    let old = std::mem::take(t);
+                    *t = self.call_toks(&old, Ctx::Stmt, ev, classes, &mut pre);
+                }
+                Node::If { arms, otherwise } => {
+                    for (k, (_, c, b)) in arms.iter_mut().enumerate() {
+                        let old = std::mem::take(c);
+                        *c = self.call_toks(&old, if k == 0 { Ctx::Pre } else { Ctx::NoPre }, ev, classes, &mut pre);
+                        self.calls_in(b, ev, classes);
+                    }
+                    if let Some((_, b)) = otherwise {
+                        self.calls_in(b, ev, classes);
+                    }
+                }
+                Node::While { cond, body } => {
+                    let old = std::mem::take(cond);
+                    *cond = self.call_toks(&old, Ctx::NoPre, ev, classes, &mut pre);
+                    self.calls_in(body, ev, classes);
+                }
+                Node::For { iter, body, .. } => {
+                    let old = std::mem::take(iter);
+                    *iter = self.call_toks(&old, Ctx::Pre, ev, classes, &mut pre);
+                    self.calls_in(body, ev, classes);
+                }
+                Node::With { items, body } => {
+                    for it in items {
+                        let old = std::mem::take(&mut it.path);
+                        it.path = self.call_toks(&old, Ctx::Pre, ev, classes, &mut pre);
+                    }
+                    self.calls_in(body, ev, classes);
+                }
+                Node::Try { body, handlers, orelse, finally } => {
+                    self.calls_in(body, ev, classes);
+                    for h in handlers {
+                        self.calls_in(&mut h.body, ev, classes);
+                    }
+                    for b in [orelse, finally].into_iter().flatten() {
+                        self.calls_in(b, ev, classes);
+                    }
+                }
+                Node::Def { .. } | Node::Record { .. } => {}
+            }
+            body.stmts.extend(pre);
+            if let Node::Simple(t) = &s.node {
+                if t.is_empty() {
+                    continue;
+                }
+            }
+            body.stmts.push(s);
+        }
+    }
+
+    /// Which class's method `recv.m(...)` calls.
+    fn resolve(&mut self, recv: &[Tok], m: &Tok, ev: &HashMap<String, String>, classes: &[PyClass]) -> Option<(String, MethodKind)> {
+        let cands: Vec<&PyClass> = classes.iter().filter(|c| c.method(&m.text).is_some()).collect();
+        if cands.is_empty() {
+            return None;
+        }
+        let by_name = |c: &str| classes.iter().find(|x| x.name == c).and_then(|x| x.method(&m.text).map(|k| (x.name.clone(), k)));
+        // `x`, `x.f`, `x.f.g` where `x` has a known class and each field has a class type.
+        if let Some(r) = recv.first().filter(|r| r.k == K::Name) {
+            if let Some(mut c) = ev.get(&r.text).cloned() {
+                let mut k = 1;
+                let mut known = true;
+                while k < recv.len() {
+                    let field = (recv[k].is(".") && recv.get(k + 1).is_some_and(|f| f.k == K::Name)).then(|| recv[k + 1].text.clone());
+                    let next = field.and_then(|f| classes.iter().find(|x| x.name == c)?.fields.iter().find(|(n, _)| *n == f).map(|(_, a)| a.clone()));
+                    match next.filter(|a| classes.iter().any(|x| x.name == *a)) {
+                        Some(a) => c = a,
+                        None => {
+                            known = false;
+                            break;
+                        }
+                    }
+                    k += 2;
+                }
+                if known {
+                    return by_name(&c);
+                }
+            }
+        }
+        if let [r] = recv {
+            // `Counter.static(...)` is handled before; a class name here is an unbound call.
+            if classes.iter().any(|c| c.name == r.text) {
+                return None;
+            }
+        }
+        if cands.len() == 1 {
+            if builtin_method(&m.text) {
+                return None;
+            }
+            return Some((cands[0].name.clone(), cands[0].method(&m.text).unwrap()));
+        }
+        let names: Vec<&str> = cands.iter().map(|c| c.name.as_str()).collect();
+        self.pass_diags.push(
+            Diag::new("E126", format!("cannot tell which class's `{}` this calls ({} define it)", m.text, names.join(", ")))
+                .at(Span::new(&self.file, m.line as usize, m.col as usize, m.end_line as usize, m.end_col as usize))
+                .hint(format!("give the object a type: `obj: {} = ...` or a typed parameter", names[0])),
+        );
+        None
+    }
+
+    /// Rewrite the class and method calls in one token list. Calls that change their object
+    /// and are not a whole statement run first, into a temporary (`pre`).
+    fn call_toks(&mut self, t: &[Tok], ctx: Ctx, ev: &HashMap<String, String>, classes: &[PyClass], pre: &mut Vec<Stmt>) -> Toks {
+        let mut out: Toks = Vec::with_capacity(t.len());
+        let guarded = ctx == Ctx::NoPre || t.iter().any(|u| u.k == K::Name && matches!(u.text.as_str(), "lambda" | "for" | "if" | "else"));
+        let mut i = 0;
+        while i < t.len() {
+            let u = &t[i];
+            let after_dot = i > 0 && t[i - 1].is(".");
+            if u.k == K::Name && !after_dot {
+                if let Some(c) = classes.iter().find(|c| c.name == u.text) {
+                    // C(args) with an __init__
+                    if c.init && t.get(i + 1).is_some_and(|p| p.is("(")) {
+                        let mut n = u.clone();
+                        n.text = format!("__init_{}", c.name);
+                        out.push(n);
+                        i += 1;
+                        continue;
+                    }
+                    if t.get(i + 1).is_some_and(|d| d.is(".")) && t.get(i + 2).is_some_and(|m| m.k == K::Name) {
+                        let m = &t[i + 2];
+                        // C.m(args): a static method (or an unbound call `C.m(obj, ...)`)
+                        if c.method(&m.text).is_some() && t.get(i + 3).is_some_and(|p| p.is("(")) {
+                            let mut n = u.clone();
+                            n.text = format!("{}__{}", c.name, m.text);
+                            out.push(n);
+                            i += 3;
+                            continue;
+                        }
+                        // C.field: a class attribute, read from a fresh object
+                        if c.fields.iter().any(|(f, _)| *f == m.text) {
+                            out.push(self.raw(&format!("{}()", c.name), u));
+                            i += 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            // recv.m(args)
+            if u.is(".") && t.get(i + 1).is_some_and(|m| m.k == K::Name) && t.get(i + 2).is_some_and(|p| p.is("(")) && !out.is_empty() {
+                let start = primary_start(&out);
+                let recv: Toks = out[start..].to_vec();
+                if !recv.is_empty() {
+                    let m = t[i + 1].clone();
+                    if let Some((class, kind)) = self.resolve(&recv, &m, ev, classes) {
+                        let Some(close) = matching(t, i + 2) else {
+                            out.push(u.clone());
+                            i += 1;
+                            continue;
+                        };
+                        let args = self.call_toks(&t[i + 3..close], ctx, ev, classes, pre);
+                        let mut f = m.clone();
+                        f.text = format!("{class}__{}", m.text);
+                        let mut call = vec![f, t[i + 2].clone()];
+                        if kind != MethodKind::Static {
+                            call.extend(recv.iter().cloned());
+                            if !args.is_empty() {
+                                call.push(self.raw(",", &m));
+                            }
+                        }
+                        call.extend(args);
+                        call.push(t[close].clone());
+                        out.truncate(start);
+                        match kind {
+                            MethodKind::Plain | MethodKind::Static => out.extend(call),
+                            MethodKind::Mutates | MethodKind::MutatesValue => {
+                                let value = kind == MethodKind::MutatesValue;
+                                let whole = ctx == Ctx::Stmt && start == 0 && close + 1 == t.len();
+                                if !is_place(&recv) {
+                                    out.extend(call);
+                                    if value {
+                                        out.push(self.raw("[1]", &m));
+                                    }
+                                } else if whole {
+                                    // obj.m(args)  ->  obj = C__m(obj, args)[0]
+                                    out.extend(recv.iter().cloned());
+                                    out.push(self.synth(K::Op, "=", &m));
+                                    out.extend(call);
+                                    if value {
+                                        out.push(self.raw("[0]", &m));
+                                    }
+                                } else if guarded || t[..i].iter().any(|x| is_kw(x, "or") || is_kw(x, "and")) {
+                                    let obj: String = recv.iter().map(|x| x.text.as_str()).collect();
+                                    self.pass_diags.push(
+                                        Diag::new("E126", format!("`{obj}.{}(...)` changes `{obj}`, so it cannot run inside a lambda, comprehension, conditional expression, `or`/`and`, an `elif` or a `while` condition", m.text))
+                                            .at(Span::new(&self.file, m.line as usize, m.col as usize, m.end_line as usize, m.end_col as usize))
+                                            .hint(format!("call it in its own statement first (`r = {obj}.{}(...)`) and use the result", m.text)),
+                                    );
+                                    out.extend(call);
+                                } else {
+                                    // tmp = C__m(obj, args); obj = tmp[0]; ... tmp[1] ...
+                                    self.files += 1;
+                                    let tmp = self.synth(K::Name, &format!("__py_m{}", self.files), &m);
+                                    let mut first = vec![tmp.clone(), self.synth(K::Op, "=", &m)];
+                                    first.extend(call);
+                                    pre.push(self.simple_stmt(first));
+                                    let mut back = recv.clone();
+                                    back.push(self.synth(K::Op, "=", &m));
+                                    back.push(tmp.clone());
+                                    if value {
+                                        back.push(self.raw("[0]", &m));
+                                    }
+                                    pre.push(self.simple_stmt(back));
+                                    if value {
+                                        out.push(tmp);
+                                        out.push(self.raw("[1]", &m));
+                                    } else {
+                                        out.push(self.raw("None", &m));
+                                    }
+                                }
+                            }
+                        }
+                        i = close + 1;
+                        continue;
+                    }
+                }
+            }
+            out.push(u.clone());
+            i += 1;
+        }
+        // A lone `None` left by a call that was the whole statement is dropped.
+        if ctx == Ctx::Stmt && out.len() == 1 && out[0].k == K::Raw && out[0].text == "None" && t.len() > 1 {
+            out.clear();
+        }
+        out
+    }
+}
+
+// =============================================================================================
+// typed repair: dates and timedeltas
+//
+// Dates are ISO `str` values and `timedelta` is a record, so `d + timedelta(days=7)` would be
+// string concatenation and `d.year` a missing attribute. After a check, the operand types are
+// known: these expressions are rewritten to the date helpers (by Python token id, like the
+// truthiness repairs) and the program is checked again.
+
+use crate::yukon::ast::{BinOp, CmpOp, Expr, ExprKind, FPart, FSpec, Stmt as YStmt, StmtKind, UnaryOp};
+use crate::yukon::hir::Ty;
+
+fn visit_block(b: &[YStmt], f: &mut dyn FnMut(&Expr, bool)) {
+    for s in b {
+        visit_stmt(s, f);
+    }
+}
+
+fn visit_stmt(s: &YStmt, f: &mut dyn FnMut(&Expr, bool)) {
+    match &s.kind {
+        StmtKind::Bind { value, .. } => visit_expr(value, f, false),
+        StmtKind::Assign { target, value } | StmtKind::AugAssign { target, value, .. } => {
+            visit_expr(target, f, false);
+            visit_expr(value, f, false);
+        }
+        StmtKind::Del(e) | StmtKind::Fail(e) | StmtKind::Expr(e) => visit_expr(e, f, false),
+        StmtKind::Assert { cond, message } => {
+            visit_expr(cond, f, false);
+            if let Some(m) = message {
+                visit_expr(m, f, false);
+            }
+        }
+        StmtKind::Return(e) => {
+            if let Some(e) = e {
+                visit_expr(e, f, false);
+            }
+        }
+        StmtKind::If { arms, otherwise } => {
+            for a in arms {
+                visit_expr(&a.cond, f, false);
+                visit_block(&a.body, f);
+            }
+            if let Some(b) = otherwise {
+                visit_block(b, f);
+            }
+        }
+        StmtKind::While { cond, body } => {
+            visit_expr(cond, f, false);
+            visit_block(body, f);
+        }
+        StmtKind::For { iter, body, .. } => {
+            visit_expr(iter, f, false);
+            visit_block(body, f);
+        }
+        StmtKind::Fn { params, body, .. } => {
+            for p in params {
+                if let Some(d) = &p.default {
+                    visit_expr(d, f, false);
+                }
+            }
+            visit_block(body, f);
+        }
+        StmtKind::Test { body, .. } => visit_block(body, f),
+        _ => {}
+    }
+}
+
+/// Visit `e` and every expression in it; the flag says whether `e` is the callee of a call.
+fn visit_expr(e: &Expr, f: &mut dyn FnMut(&Expr, bool), callee: bool) {
+    f(e, callee);
+    let mut v = |x: &Expr| visit_expr(x, f, false);
+    match &e.kind {
+        ExprKind::Unary { operand, .. } => v(operand),
+        ExprKind::Binary { left, right, .. } => {
+            v(left);
+            v(right);
+        }
+        ExprKind::BoolOp { values, .. } | ExprKind::Tuple(values) | ExprKind::List(values) | ExprKind::Set(values) => values.iter().for_each(v),
+        ExprKind::Compare { first, rest, .. } => {
+            v(first);
+            rest.iter().for_each(v);
+        }
+        ExprKind::IfExp { cond, then, other } => {
+            v(cond);
+            v(then);
+            v(other);
+        }
+        ExprKind::Lambda { params, body } => {
+            for p in params {
+                if let Some(d) = &p.default {
+                    v(d);
+                }
+            }
+            v(body);
+        }
+        ExprKind::Call { func, args, kwargs } => {
+            visit_expr(func, f, true);
+            for a in args {
+                visit_expr(a, f, false);
+            }
+            for k in kwargs {
+                visit_expr(&k.value, f, false);
+            }
+        }
+        ExprKind::Attr { obj, .. } => v(obj),
+        ExprKind::Index { obj, index } => {
+            v(obj);
+            v(index);
+        }
+        ExprKind::Slice { lo, hi, step } => {
+            for x in [lo, hi, step].into_iter().flatten() {
+                v(x);
+            }
+        }
+        ExprKind::Dict(items) => {
+            for it in items {
+                match it {
+                    crate::yukon::ast::DictItem::Pair(a, b) => {
+                        v(a);
+                        v(b);
+                    }
+                    crate::yukon::ast::DictItem::Spread(a) => v(a),
+                }
+            }
+        }
+        ExprKind::Starred(x) => v(x),
+        ExprKind::Comp { elt, gens, .. } => {
+            v(elt);
+            for g in gens {
+                v(&g.iter);
+                g.conds.iter().for_each(&mut v);
+            }
+        }
+        ExprKind::DictComp { key, value, gens } => {
+            v(key);
+            v(value);
+            for g in gens {
+                v(&g.iter);
+                g.conds.iter().for_each(&mut v);
+            }
+        }
+        ExprKind::FStr { parts, .. } => fstr_parts(parts, &mut v),
+        _ => {}
+    }
+}
+
+fn fstr_parts(parts: &[FPart], v: &mut dyn FnMut(&Expr)) {
+    for p in parts {
+        if let FPart::Field(fl) = p {
+            v(&fl.expr);
+            if let Some(FSpec::Dynamic(ps)) = &fl.spec {
+                fstr_parts(ps, v);
+            }
+        }
+    }
+}
+
+impl Lowering {
+    fn line_chars(&self, line: usize) -> Vec<char> {
+        self.text.lines().nth(line.saturating_sub(1)).map(|l| l.chars().collect()).unwrap_or_default()
+    }
+    /// The Python token id of the lowered segment that starts at `col`.
+    fn id_starting(&self, line: usize, col: u32) -> Option<u32> {
+        self.lines.get(line.checked_sub(1)?)?.segs.iter().find(|s| s.start == col && s.end > s.start)?.id
+    }
+    /// The Python token id of the lowered segment that ends at `end_col` (exclusive).
+    fn id_ending(&self, line: usize, end_col: u32) -> Option<u32> {
+        self.lines.get(line.checked_sub(1)?)?.segs.iter().rev().find(|s| s.end == end_col && s.end > s.start)?.id
+    }
+    /// The segment (id, start, end) that holds `col` past its first character (inside a token,
+    /// like a field of an f-string).
+    fn seg_inside(&self, line: usize, col: u32) -> Option<(u32, u32, u32)> {
+        let s = self.lines.get(line.checked_sub(1)?)?.segs.iter().find(|s| s.start < col && col < s.end)?;
+        Some((s.id?, s.start, s.end))
+    }
+    /// The Python token id of the segment between `from` and `to` whose text is `text`.
+    fn id_between(&self, line: usize, from: u32, to: u32, text: &str) -> Option<u32> {
+        let chars = self.line_chars(line);
+        let info = self.lines.get(line.checked_sub(1)?)?;
+        info.segs
+            .iter()
+            .filter(|s| s.start >= from && s.end <= to && s.end > s.start)
+            .find(|s| chars.get(s.start as usize - 1..s.end as usize - 1).is_some_and(|c| c.iter().collect::<String>() == text))?
+            .id
+    }
+}
+
+impl Overrides {
+    /// Learn the date rewrites from one checked round (see above).
+    fn learn_typed(&mut self, checked: &TypedProgram, low: &Lowering, offset: usize) -> bool {
+        let types = &checked.hir.expressions;
+        // The last-expression capture (`let __sandbox_result = ...`) shifts its line.
+        let mut shift: HashMap<u32, u32> = HashMap::new();
+        if let Some(YStmt { kind: StmtKind::Bind { target: crate::yukon::ast::Target::Name(n, _), value, .. }, pos }) = checked.hir.program.body.last() {
+            if n == "__sandbox_result" && value.pos.line == pos.line {
+                shift.insert(pos.line, value.pos.col.saturating_sub(1));
+            }
+        }
+        let local = |line: u32| -> Option<usize> { (line as usize).checked_sub(offset).filter(|l| *l > 0) };
+        let start = |e: &Expr| -> Option<u32> {
+            let l = local(e.pos.line)?;
+            low.id_starting(l, e.pos.col.checked_sub(*shift.get(&e.pos.line).unwrap_or(&0))?)
+        };
+        let end = |e: &Expr| -> Option<u32> {
+            let l = local(e.pos.end_line)?;
+            low.id_ending(l, e.pos.end_col.checked_sub(*shift.get(&e.pos.end_line).unwrap_or(&0))?)
+        };
+        let between = |line: u32, from: u32, to: u32, text: &str| -> Option<u32> {
+            let s = *shift.get(&line).unwrap_or(&0);
+            low.id_between(local(line)?, from.checked_sub(s)?, to.checked_sub(s)?, text)
+        };
+        let ty = |e: &Expr| types.get(&e.pos);
+        let td = |t: Option<&Ty>| matches!(t, Some(Ty::Record(n)) if n == "timedelta");
+        let st = |t: Option<&Ty>| matches!(t, Some(Ty::Str));
+        let num = |t: Option<&Ty>| matches!(t, Some(Ty::Int | Ty::Float));
+        let mut wraps: Vec<((u32, u32), (String, String))> = Vec::new();
+        let mut ops: Vec<(u32, String)> = Vec::new();
+        // Edits inside one token (an f-string field): (line, from col, to col, text, span).
+        let mut splices: Vec<(u32, u32, u32, String, u32)> = Vec::new();
+        let local_col = |line: u32, col: u32| col.saturating_sub(*shift.get(&line).unwrap_or(&0));
+        let inside = |e: &Expr| -> bool { local(e.pos.line).is_some_and(|l| e.pos.line == e.pos.end_line && low.seg_inside(l, local_col(e.pos.line, e.pos.col)).is_some()) };
+        let span = |e: &Expr| e.pos.end_col.saturating_sub(e.pos.col);
+        // The column of `text` between two columns of a line (for operators inside f-strings).
+        let find = |line: u32, from: u32, to: u32, text: &str| -> Option<u32> {
+            let l = local(line)?;
+            let chars = low.line_chars(l);
+            let (a, b) = (local_col(line, from) as usize, local_col(line, to) as usize);
+            let t: Vec<char> = text.chars().collect();
+            (a..b.saturating_sub(t.len() - 1)).find(|&c| chars.get(c - 1..c - 1 + t.len()) == Some(&t[..])).map(|c| c as u32 + *shift.get(&line).unwrap_or(&0))
+        };
+        visit_block(&checked.hir.program.body, &mut |e, callee| match &e.kind {
+            ExprKind::Binary { op, left, right } => {
+                let (a, b) = (ty(left), ty(right));
+                let helper = match op {
+                    BinOp::Add if st(a) && td(b) => "__py_dt_add",
+                    BinOp::Add if td(a) && st(b) => "__py_dt_radd",
+                    BinOp::Sub if st(a) && td(b) => "__py_dt_sub",
+                    BinOp::Sub if st(a) && st(b) => "__py_dt_diff",
+                    BinOp::Add if td(a) && td(b) => "__py_td_add",
+                    BinOp::Sub if td(a) && td(b) => "__py_td_sub",
+                    BinOp::Mul if td(a) && num(b) => "__py_td_mul",
+                    BinOp::Mul if num(a) && td(b) => "__py_td_rmul",
+                    BinOp::Div if td(a) && td(b) => "__py_td_div",
+                    BinOp::Div if td(a) && num(b) => "__py_td_divn",
+                    BinOp::FloorDiv if td(a) && td(b) => "__py_td_floordiv",
+                    _ => return,
+                };
+                if left.pos.end_line != right.pos.line {
+                    return;
+                }
+                if inside(e) {
+                    let Some(o) = find(left.pos.line, left.pos.end_col, right.pos.col, op.symbol()) else { return };
+                    let n = op.symbol().chars().count() as u32;
+                    splices.push((e.pos.line, left.pos.col, left.pos.col, format!("{helper}("), span(e)));
+                    splices.push((e.pos.line, o, o + n, ",".into(), span(e)));
+                    splices.push((e.pos.line, right.pos.end_col, right.pos.end_col, ")".into(), span(e)));
+                    return;
+                }
+                let (Some(x), Some(y), Some(o)) = (start(left), end(right), between(left.pos.end_line, left.pos.end_col, right.pos.col, op.symbol())) else { return };
+                wraps.push(((x, y), (format!("{helper}("), ")".into())));
+                ops.push((o, ",".into()));
+            }
+            ExprKind::Unary { op: UnaryOp::Neg, operand } if td(ty(operand)) => {
+                if inside(e) {
+                    splices.push((e.pos.line, e.pos.col, e.pos.col + 1, "__py_td_neg(".into(), span(e)));
+                    splices.push((e.pos.line, operand.pos.end_col, operand.pos.end_col, ")".into(), span(e)));
+                    return;
+                }
+                let (Some(o), Some(y)) = (start(e), end(operand)) else { return };
+                wraps.push(((o, y), ("__py_td_neg(".into(), ")".into())));
+                ops.push((o, String::new()));
+            }
+            ExprKind::Compare { first, ops: cmps, rest } => {
+                let mut prev = first.as_ref();
+                for (c, r) in cmps.iter().zip(rest) {
+                    if matches!(c, CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge) && td(ty(prev)) && td(ty(r)) {
+                        for x in [prev, r] {
+                            if inside(x) {
+                                splices.push((x.pos.line, x.pos.col, x.pos.col, "__py_td_total(".into(), span(x)));
+                                splices.push((x.pos.line, x.pos.end_col, x.pos.end_col, ")".into(), span(x)));
+                            } else if let (Some(a), Some(b)) = (start(x), end(x)) {
+                                wraps.push(((a, b), ("__py_td_total(".into(), ")".into())));
+                            }
+                        }
+                    }
+                    prev = r;
+                }
+            }
+            // d.year, dt.hour, ...
+            ExprKind::Attr { obj, name, name_pos } if !callee && st(ty(obj)) && matches!(name.as_str(), "year" | "month" | "day" | "hour" | "minute" | "second" | "microsecond") => {
+                if inside(e) {
+                    splices.push((e.pos.line, obj.pos.col, obj.pos.col, format!("datetime.{name}("), span(e)));
+                    splices.push((e.pos.line, obj.pos.end_col, name_pos.end_col, ")".into(), span(e)));
+                    return;
+                }
+                let (Some(a), Some(b), Some(d), Some(n)) = (start(obj), end(obj), between(obj.pos.end_line, obj.pos.end_col, name_pos.col, "."), start(&Expr { kind: ExprKind::Error, pos: *name_pos })) else { return };
+                wraps.push(((a, b), (format!("datetime.{name}("), ")".into())));
+                ops.push((d, String::new()));
+                ops.push((n, String::new()));
+            }
+            // d.isoformat(), d.strftime(f), td.total_seconds(), ...
+            ExprKind::Call { func, args, kwargs } => {
+                let ExprKind::Attr { obj, name, name_pos } = &func.kind else { return };
+                let f = if st(ty(obj)) {
+                    match name.as_str() {
+                        "isoformat" | "weekday" | "isoweekday" | "strftime" | "toordinal" | "timestamp" => format!("datetime.{name}"),
+                        _ => return,
+                    }
+                } else if td(ty(obj)) && name == "total_seconds" {
+                    "__py_td_seconds".into()
+                } else {
+                    return;
+                };
+                let line = name_pos.end_line;
+                let paren_end = e.pos.end_col.max(name_pos.end_col + 1);
+                if inside(e) {
+                    let Some(p) = find(line, name_pos.end_col, paren_end, "(") else { return };
+                    let sep = if args.is_empty() && kwargs.is_empty() { "" } else { "," };
+                    splices.push((e.pos.line, obj.pos.col, obj.pos.col, format!("{f}("), span(e)));
+                    splices.push((e.pos.line, obj.pos.end_col, p + 1, sep.into(), span(e)));
+                    return;
+                }
+                let (Some(a), Some(b), Some(d), Some(n), Some(p)) = (
+                    start(obj),
+                    end(obj),
+                    between(obj.pos.end_line, obj.pos.end_col, name_pos.col, "."),
+                    start(&Expr { kind: ExprKind::Error, pos: *name_pos }),
+                    between(line, name_pos.end_col, if e.pos.end_line == line { paren_end } else { u32::MAX }, "("),
+                ) else {
+                    return;
+                };
+                wraps.push(((a, b), (format!("{f}("), String::new())));
+                ops.push((d, String::new()));
+                ops.push((n, String::new()));
+                ops.push((p, if args.is_empty() && kwargs.is_empty() { String::new() } else { ",".into() }));
+            }
+            _ => {}
+        });
+        let mut changed = false;
+        // Splices: rebuild each touched token's text (it already holds earlier rounds' edits).
+        let mut by_seg: HashMap<(usize, u32), (u32, u32, Vec<(u32, u32, String, u32)>)> = HashMap::new();
+        for (line, from, to, text, sp) in splices {
+            let Some(l) = local(line) else { continue };
+            let (f, t) = (local_col(line, from), local_col(line, to));
+            let Some((id, st, en)) = low.seg_inside(l, f.max(1)) else { continue };
+            if t > en {
+                continue;
+            }
+            by_seg.entry((l, id)).or_insert((st, en, Vec::new())).2.push((f, t, text, sp));
+        }
+        for ((l, id), (st, en, mut edits)) in by_seg {
+            let chars = low.line_chars(l);
+            let Some(seg) = chars.get(st as usize - 1..en as usize - 1) else { continue };
+            let mut text: Vec<char> = seg.to_vec();
+            // Right to left; at one column the inner (shorter) expression first, so the outer
+            // one's text ends up in front.
+            edits.sort_by(|a, b| b.0.cmp(&a.0).then(a.3.cmp(&b.3)));
+            for (f, t, ins, _) in edits {
+                let (a, b) = ((f - st) as usize, (t - st) as usize);
+                if b > text.len() || a > b {
+                    continue;
+                }
+                text.splice(a..b, ins.chars());
+            }
+            let text: String = text.into_iter().collect();
+            if self.ops.get(&id) != Some(&text) {
+                self.ops.insert(id, text);
+                changed = true;
+            }
+        }
+        for (k, v) in wraps {
+            if !self.wraps.contains_key(&k) {
+                self.wraps.insert(k, v);
+                changed = true;
+            }
+        }
+        for (k, v) in ops {
+            if !self.ops.contains_key(&k) {
+                self.ops.insert(k, v);
+                changed = true;
+            }
+        }
+        changed
     }
 }

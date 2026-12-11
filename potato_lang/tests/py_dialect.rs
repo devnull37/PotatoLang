@@ -705,7 +705,7 @@ fn static_errors_report_python_lines_and_json() {
 #[test]
 fn unsupported_python_gets_a_clear_error() {
     for (src, line) in [
-        ("x = 1\nclass A:\n    def f(self):\n        return 1\n", 2),
+        ("x = 1\nclass A(dict):\n    def f(self):\n        return 1\n", 2),
         ("lock = 1\nwith lock:\n    pass\n", 2),
         ("with open('f', 'rb') as fh:\n    pass\n", 1),
         ("if True:\n    def g():\n        return 1\n", 2),
@@ -1172,4 +1172,302 @@ print(read_file("out/summary.json"), regions.most_common(1), statistics.mean([3,
     assert_eq!(code(&sb.eval_compiled(&p)), "R222");
     let p = sb.compile("with open(\"notes.txt\", \"w\") as f:\n    f.write(\"x\")\n").unwrap();
     assert_eq!(code(&sb.eval_compiled(&p)), "R222");
+}
+
+// ---------------------------------------------------------------------------------------------
+// classes with __init__ and methods
+
+const COUNTER: &str = r#"
+class Counter:
+    """Counts things."""
+    def __init__(self, start: int = 0):
+        self.count = start
+    def inc(self, n: int = 1) -> int:
+        self.count += n
+        return self.count
+    def value(self) -> int:
+        return self.count
+    def reset(self):
+        self.count = 0
+    @staticmethod
+    def starting_at(n: int) -> "Counter":
+        return Counter(n)
+"#;
+
+#[test]
+fn classes_with_init_default_args_and_methods() {
+    out(
+        &format!(
+            "{COUNTER}
+a = Counter()
+a.inc()
+x = a.inc(5)
+print(a.value(), x, a.count)
+c = Counter.starting_at(10)
+c.reset()
+c.inc(n=2)
+print(c.value(), [Counter(i).value() for i in range(3)])
+if a.inc() > 6:
+    print(\"big\", a.count)
+total = 0
+for k in range(3):
+    total += a.inc(k)
+print(total, a.count)
+"
+        ),
+        "6 6 6\n2 [0, 1, 2]\nbig 7\n25 10\n",
+    );
+}
+
+#[test]
+fn class_instances_are_values_copied_on_assignment() {
+    // `b = a` is a copy (ptl values), and each object changes only through its own calls.
+    out(
+        &format!(
+            "{COUNTER}
+a = Counter(1)
+b = a
+b.inc(100)
+xs = [Counter(), Counter(5)]
+xs[1].inc()
+ys = xs
+ys[0].inc(7)
+print(a.value(), b.value(), xs[0].value(), xs[1].value(), ys[0].value())
+def bump(c: Counter) -> int:
+    c.inc(1000)
+    return c.value()
+print(bump(a), a.value())
+"
+        ),
+        "1 101 0 6 7\n1001 1\n",
+    );
+}
+
+#[test]
+fn classes_hold_lists_nested_objects_and_class_attributes() {
+    out(
+        r#"from dataclasses import dataclass
+from typing import List
+
+class Stats:
+    def __init__(self):
+        self.n = 0
+        self.total = 0
+        self.items = []
+    def add(self, x: float):
+        self.n += 1
+        self.total += x
+        self.items.append(x)
+    def mean(self) -> float:
+        return self.total / self.n if self.n else 0.0
+
+class Inventory:
+    LIMIT = 3
+    def __init__(self, name: str):
+        self.name = name
+        self.stats = Stats()
+        self.tags: List[str] = []
+    def record(self, x: float) -> bool:
+        if len(self.tags) >= Inventory.LIMIT:
+            return False
+        self.stats.add(x)
+        self.tags.append(f"t{x}")
+        return True
+
+@dataclass
+class Point:
+    x: float
+    y: float
+    def norm2(self) -> float:
+        return self.x * self.x + self.y * self.y
+    def scale(self, k: float):
+        self.x *= k
+        self.y *= k
+
+inv = Inventory("spuds")
+for v in [1.5, 2.5, 3.0, 4.0]:
+    print(inv.record(v), end=" ")
+print()
+print(inv.name, inv.stats.n, round(inv.stats.mean(), 4), inv.tags, inv.stats.items)
+p = Point(3.0, 4.0)
+p.scale(2)
+print(p.norm2(), p)
+pts = [Point(1.0, 1.0), Point(2.0, 0.0)]
+pts[0].scale(3)
+print(pts[0].x, sum(q.norm2() for q in pts))
+"#,
+        "True True True False \nspuds 3 2.3333 ['t1.5', 't2.5', 't3.0'] [1.5, 2.5, 3.0]\n100.0 Point(x=6.0, y=8.0)\n3.0 22.0\n",
+    );
+}
+
+#[test]
+fn methods_that_change_self_call_each_other() {
+    out(
+        r#"class Account:
+    fee: float = 0.5
+    def __init__(self, owner: str, balance: float = 0.0):
+        self.owner = owner
+        self.balance = balance
+        self.log = []
+    def deposit(self, amount: float):
+        self.balance += amount
+        self.log.append(("in", amount))
+    def withdraw(self, amount: float) -> bool:
+        if amount + self.fee > self.balance:
+            return False
+        self.balance -= amount + self.fee
+        self.log.append(("out", amount))
+        return True
+    def transfer_in(self, amounts):
+        for a in amounts:
+            self.deposit(a)
+        return len(self.log)
+
+acct = Account("spud")
+n = acct.transfer_in([10.0, 5.0])
+ok = acct.withdraw(4.0)
+bad = acct.withdraw(100.0)
+print(n, ok, bad, acct.balance, acct.log)
+"#,
+        "2 True False 10.5 [('in', 10.0), ('in', 5.0), ('out', 4.0)]\n",
+    );
+}
+
+#[test]
+fn unsupported_class_features_are_e126_at_the_python_line() {
+    for (src, line, what) in [
+        ("class A:\n    pass\nclass B(A):\n    def f(self):\n        return 1\n", 3, "inheritance"),
+        ("class C(metaclass=type):\n    x = 1\n", 1, "metaclass"),
+        ("class P:\n    def __init__(self):\n        self.v = 1\n    @property\n    def double(self):\n        return self.v * 2\n", 4, "properties"),
+        ("x = 0\nclass G:\n    def __getattr__(self, n):\n        return 1\n", 3, "__getattr__"),
+        ("class R:\n    def __repr__(self):\n        return \"r\"\n", 2, "special method"),
+        ("class S:\n    @classmethod\n    def make(cls):\n        return 1\n", 2, "classmethod"),
+        // A method that changes its object cannot run inside a comprehension.
+        (&format!("{COUNTER}\nc = Counter()\nxs = [c.inc() for _ in range(3)]\n"), 18, "changes `c`"),
+    ] {
+        let r = fault(src, "E126");
+        let e = r.error.as_ref().unwrap();
+        assert_eq!(e.line, line, "{src}: {}", r.to_json());
+        assert!(e.message.contains(what), "{src}: {}", r.to_json());
+    }
+}
+
+#[test]
+fn class_lowering_is_a_record_and_functions() {
+    let text = lowered(&format!("{COUNTER}\nc = Counter(2)\nc.inc()\nv = c.value()\n"));
+    let squeezed: String = text.chars().filter(|c| *c != ' ').collect();
+    for want in ["type Counter(count: int = 0)", "fn __init_Counter(start: int = 0) -> Counter", "fn Counter__inc(var self: Counter, n: int = 1) -> tuple[Counter, int]", "fn Counter__value(self: Counter) -> int", "fn Counter__reset(var self: Counter) -> Counter", "fn Counter__starting_at(n: int) -> Counter", "c = Counter__inc(c)[0]", "Counter__value(c)"] {
+        let w: String = want.chars().filter(|c| *c != ' ').collect();
+        assert!(squeezed.contains(&w), "missing `{want}` in:\n{text}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// heapq, bisect, operator, datetime
+
+#[test]
+fn heapq_updates_lists_in_place() {
+    out(
+        r#"import heapq
+from heapq import heappush, heappop
+h = [5, 1, 8, 3, 9, 2]
+heapq.heapify(h)
+print(h)
+heapq.heappush(h, 0)
+heappush(h, 7)
+smallest = heapq.heappop(h)
+nxt = heappop(h)
+print(smallest, nxt, h)
+print(heapq.heappushpop(h, 4), heapq.heapreplace(h, 10), h)
+print(heapq.nlargest(3, [4, 1, 7, 3, 9]), heapq.nsmallest(2, [4, 1, 7, 3, 9]), heapq.nlargest(2, ["bb", "a", "ccc"], key=len))
+def topk(xs, k):
+    hp = []
+    for x in xs:
+        heapq.heappush(hp, x)
+        if len(hp) > k:
+            heapq.heappop(hp)
+    return sorted(hp)
+print(topk([5, 2, 9, 1, 7, 3], 3))
+class Queue:
+    def __init__(self):
+        self.h = []
+    def push(self, pri: int, item: str):
+        heapq.heappush(self.h, (pri, item))
+    def pop(self) -> str:
+        return heapq.heappop(self.h)[1]
+q = Queue()
+q.push(3, "c")
+q.push(1, "a")
+q.push(2, "b")
+print(q.pop(), q.pop(), len(q.h))
+"#,
+        "[1, 3, 2, 5, 9, 8]\n0 1 [2, 3, 7, 5, 9, 8]\n2 3 [4, 5, 7, 10, 9, 8]\n[9, 7, 4] [1, 3] ['ccc', 'bb']\n[5, 7, 9]\na b 1\n",
+    );
+    // Popping an empty heap is IndexError (R205), which `except IndexError` catches.
+    out("import heapq\nh = []\ntry:\n    heapq.heappop(h)\nexcept IndexError:\n    print('empty')\n", "empty\n");
+}
+
+#[test]
+fn bisect_and_insort() {
+    out(
+        r#"import bisect
+a = [1, 3, 3, 7]
+print(bisect.bisect_left(a, 3), bisect.bisect_right(a, 3), bisect.bisect(a, 4), bisect.bisect_left(a, 0), bisect.bisect_right(a, 99))
+bisect.insort(a, 5)
+bisect.insort_left(a, 3)
+bisect.insort_right(a, 0)
+print(a)
+grades = "FDCBA"
+print([grades[bisect.bisect([60, 70, 80, 90], s)] for s in [33, 99, 77, 70, 89, 90, 100]])
+"#,
+        "1 3 3 0 4\n[0, 1, 3, 3, 3, 5, 7]\n['F', 'A', 'C', 'C', 'B', 'A', 'A']\n",
+    );
+}
+
+#[test]
+fn operator_itemgetter_and_arithmetic() {
+    out(
+        r#"import operator, functools
+from operator import itemgetter
+rows = [{"name": "a", "score": 3}, {"name": "b", "score": 9}, {"name": "c", "score": 5}]
+print([r["name"] for r in sorted(rows, key=operator.itemgetter("score"))])
+pairs = [(1, "z"), (0, "y"), (2, "x")]
+print(sorted(pairs, key=itemgetter(1)), max(pairs, key=itemgetter(0)), sorted(pairs, key=itemgetter(1, 0))[0])
+print(operator.add(2, 3), operator.mul(4, 2.5), operator.sub(9, 4), operator.truediv(7, 2), operator.floordiv(7, 2), operator.mod(7, 3), operator.neg(5))
+print(operator.add("po", "tato"), operator.mul("ab", 3))
+print(functools.reduce(operator.add, [1, 2, 3, 4]), functools.reduce(operator.mul, [1, 2, 3, 4], 10))
+"#,
+        "['a', 'c', 'b']\n[(2, 'x'), (0, 'y'), (1, 'z')] (2, 'x') (2, 'x')\n5 10.0 5 3.5 3 1 -5\npotato ababab\n10 240\n",
+    );
+}
+
+#[test]
+fn datetime_dates_and_timedeltas() {
+    out(
+        r#"import datetime
+from datetime import date, timedelta
+
+d = datetime.date(2024, 1, 15)
+e = date.fromisoformat("2024-03-01")
+print(d, e.isoformat(), d.year, d.month, d.day, d.weekday(), d.isoweekday(), d.strftime("%d %b %Y"))
+week = timedelta(days=7)
+n = d + week
+p = d - timedelta(days=3)
+gap = e - d
+print(n, p, gap.days, gap.total_seconds(), d < e, d == date(2024, 1, 15), max([e, d]), sorted([e, d, n])[0])
+t2 = timedelta(hours=36) + timedelta(minutes=30)
+print(t2.days, t2.seconds, (week * 2).days, week < t2, timedelta(weeks=1) == week, (-week).days, (t2 - week).days)
+deadline = d + timedelta(weeks=2, days=1)
+print(f"due {deadline} ({(deadline - d).days} days, {deadline.year})")
+print(date(2024, 2, 28) + timedelta(days=1), date(2023, 12, 31) + timedelta(days=1), (date(2025, 1, 1) - date(2024, 1, 1)).days)
+"#,
+        "2024-01-15 2024-03-01 2024 1 15 0 1 15 Jan 2024\n\
+         2024-01-22 2024-01-12 46 3974400.0 True True 2024-03-01 2024-01-15\n\
+         1 45000 14 False True -7 -6\n\
+         due 2024-01-30 (15 days, 2024)\n\
+         2024-02-29 2024-01-01 366\n",
+    );
+    // An impossible date is ValueError (R213).
+    let r = fault("from datetime import date\nd = date(2024, 2, 30)\n", "R213");
+    assert_eq!(r.error.as_ref().unwrap().line, 2);
 }

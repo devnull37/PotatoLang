@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PotatoLang Playground</title>
-<meta name="description" content="Write and run PotatoLang, the chatty potato-themed programming language, right in your browser.">
+<meta name="description" content="Run Python 3 in PotatoLang's capability sandbox, or write classic PotatoLang, right in your browser. Every sandbox run comes with a ptl.receipt/1 receipt.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="spud.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -16,7 +16,7 @@
   } catch (e) {}
 </script>
 </head>
-<body>
+<body class="mode-python">
 <header class="topbar">
   <button id="spud" class="spud-btn" type="button" title="Hi, I am Spud!" aria-label="Spud the potato">
     <svg class="spud" viewBox="0 0 64 64" width="44" height="44" aria-hidden="true" focusable="false">
@@ -50,19 +50,32 @@
 </header>
 
 <nav class="toolbar" aria-label="Playground actions">
+  <span class="mode" role="radiogroup" aria-label="Playground mode">
+    <button class="mode-btn" type="button" role="radio" data-mode="python" aria-checked="true" title="Python 3 in the deny-by-default capability sandbox, with a receipt for every run">&#128737; Python Sandbox</button>
+    <button class="mode-btn" type="button" role="radio" data-mode="classic" aria-checked="false" title="The classic PotatoLang language: say, draw potato, Spud">&#129364; Classic PotatoLang (.ptl)</button>
+  </span>
   <select id="examples" class="select" aria-label="Load an example">
     <option value="">Examples&hellip;</option>
   </select>
   <button id="run" class="btn primary" type="button" title="Run the program (Ctrl+Enter)">&#9654; Cook it</button>
   <button id="stop" class="btn" type="button" disabled title="Stop the running program">&#9632; Stop</button>
-  <span class="group" role="group" aria-label="Bake (transpile)">
+  <label class="group sandbox-only" title="Instruction budget: the sandbox stops the program with R223 when it runs out">
+    <span class="group-label">Fuel:</span>
+    <select id="fuel" class="select" aria-label="Fuel budget">
+      <option value="100000">100k</option>
+      <option value="1000000" selected>1M</option>
+      <option value="10000000">10M</option>
+      <option value="100000000">100M</option>
+    </select>
+  </label>
+  <span class="group classic-only" role="group" aria-label="Bake (transpile)">
     <span class="group-label">Bake:</span>
     <button class="btn" type="button" data-bake="rust" title="Transpile to Rust">Rust</button>
     <button class="btn" type="button" data-bake="javascript" title="Transpile to JavaScript">JavaScript</button>
     <button class="btn" type="button" data-bake="python" title="Transpile to Python">Python</button>
     <button class="btn" type="button" data-bake="asm" title="Compile to x86-64 assembly (Linux, no libc)">x86-64</button>
   </span>
-  <button id="tidy" class="btn" type="button" title="Format the code (potato fmt)">Fmt</button>
+  <button id="tidy" class="btn classic-only" type="button" title="Format the code (potato fmt)">Fmt</button>
   <button id="share" class="btn" type="button" title="Copy a link to this program">Share</button>
   <span class="hint">Ctrl+Enter to cook</span>
 </nav>
@@ -77,7 +90,7 @@
           autocapitalize="off" aria-label="PotatoLang source code"></textarea>
       </div>
     </div>
-    <details class="stdin" id="stdin-box">
+    <details class="stdin classic-only" id="stdin-box">
       <summary>Input for <code>in con</code> / <code>ask</code> (one answer per line)</summary>
       <textarea id="stdin" rows="4" wrap="off" spellcheck="false" autocomplete="off"
         placeholder="42&#10;Spud" aria-label="Program input, one answer per line"></textarea>
@@ -87,10 +100,11 @@
   <section class="right" aria-label="Results">
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" type="button" data-tab="output" aria-selected="true">Output</button>
-      <button class="tab" role="tab" type="button" data-tab="rust" aria-selected="false">Rust</button>
-      <button class="tab" role="tab" type="button" data-tab="javascript" aria-selected="false">JavaScript</button>
-      <button class="tab" role="tab" type="button" data-tab="python" aria-selected="false">Python</button>
-      <button class="tab" role="tab" type="button" data-tab="asm" aria-selected="false">x86-64</button>
+      <button class="tab classic-only" role="tab" type="button" data-tab="rust" aria-selected="false">Rust</button>
+      <button class="tab classic-only" role="tab" type="button" data-tab="javascript" aria-selected="false">JavaScript</button>
+      <button class="tab classic-only" role="tab" type="button" data-tab="python" aria-selected="false">Python</button>
+      <button class="tab classic-only" role="tab" type="button" data-tab="asm" aria-selected="false">x86-64</button>
+      <span class="tab-note sandbox-only">Deny by default: no disk, network, env or subprocess. Data file: <code>sales.csv</code> (read-only).</span>
     </div>
     <div class="panels">
       <div class="panel" data-panel="output" role="tabpanel">
@@ -113,6 +127,19 @@
         <pre class="baked" tabindex="0"><code></code></pre>
       </div>
     </div>
+    <div id="receipt" class="receipt sandbox-only" hidden>
+      <div class="receipt-row" aria-live="polite">
+        <span class="rchip" id="r-status" title="ok, or the fault code that stopped the program">ok</span>
+        <span class="rchip" title="Fuel used: VM instructions plus native loop ticks"><b>fuel</b> <span id="r-fuel">0</span></span>
+        <span class="rchip" title="Wall time inside the sandbox"><b>time</b> <span id="r-time">0</span> ms</span>
+        <span class="rchip" id="r-caps" title="Effects the policy denied"><b>denied</b> <span id="r-denied">none</span></span>
+        <button id="r-copy" class="btn small" type="button" title="Copy the receipt JSON">Copy</button>
+      </div>
+      <details class="receipt-raw">
+        <summary>Raw <code>ptl.receipt/1</code> JSON</summary>
+        <pre id="r-json" class="receipt-json" tabindex="0"></pre>
+      </details>
+    </div>
     <div id="status" class="status" role="status">Ready to cook.</div>
   </section>
 </main>
@@ -121,6 +148,8 @@
   <a href="https://github.com/devnull37/PotatoLang">PotatoLang on GitHub</a>
   <span aria-hidden="true">&middot;</span>
   <a href="https://github.com/devnull37/PotatoLang/blob/main/LANGUAGE.md">Language reference</a>
+  <span aria-hidden="true">&middot;</span>
+  <a href="https://github.com/devnull37/PotatoLang/blob/main/docs/guides/sandbox.md">Sandbox guide</a>
   <span aria-hidden="true">&middot;</span>
   <button id="fact" class="fact" type="button" title="Another potato fact, please"></button>
 </footer>

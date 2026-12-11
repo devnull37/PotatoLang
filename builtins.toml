@@ -4928,3 +4928,521 @@ owner = "Q-B"
 module = "functools"
 overloads = ["functools.reduce(f: fn(Any, Any) -> Any, xs: Iterable[Any], initial: Any=None) -> Any"]
 form = "function"
+
+[[builtin]]
+name = "heapq.nlargest"
+receiver = ""
+signature = "heapq.nlargest(n: int, xs: Iterable[T], key: fn(T) -> Any=None) -> list[T]"
+purity = "pure"
+doc = "The n largest items, largest first (sorted(xs, key=key, reverse=True)[:n])"
+min_args = 2
+max_args = 3
+keywords = ["n", "xs", "key"]
+owner = "TW3"
+module = "heapq"
+overloads = ["heapq.nlargest(n: int, xs: Iterable[T], key: fn(T) -> Any=None) -> list[T]"]
+form = "function"
+
+[[builtin]]
+name = "heapq.nsmallest"
+receiver = ""
+signature = "heapq.nsmallest(n: int, xs: Iterable[T], key: fn(T) -> Any=None) -> list[T]"
+purity = "pure"
+doc = "The n smallest items, smallest first (sorted(xs, key=key)[:n])"
+min_args = 2
+max_args = 3
+keywords = ["n", "xs", "key"]
+owner = "TW3"
+module = "heapq"
+overloads = ["heapq.nsmallest(n: int, xs: Iterable[T], key: fn(T) -> Any=None) -> list[T]"]
+form = "function"
+
+[[builtin]]
+name = "heapq.merge"
+receiver = ""
+signature = "heapq.merge(*xs: Iterable[T], key: fn(T) -> Any=None, reverse: bool=False) -> list[T]"
+purity = "pure"
+doc = "Merge sorted inputs into one sorted list (stable)"
+min_args = 0
+max_args = 65535
+keywords = ["key", "reverse"]
+owner = "TW3"
+module = "heapq"
+overloads = ["heapq.merge(*xs: Iterable[T], key: fn(T) -> Any=None, reverse: bool=False) -> list[T]"]
+form = "function"
+
+[[builtin]]
+name = "heapify"
+receiver = "list"
+signature = "list.heapify() -> None"
+purity = "mutates"
+doc = "heapq.heapify: rearrange the list into a min-heap, in place"
+min_args = 0
+max_args = 0
+keywords = []
+owner = "TW3"
+module = "Functions"
+overloads = ["list.heapify() -> None"]
+form = "method"
+
+[[builtin]]
+name = "heappush"
+receiver = "list"
+signature = "list.heappush(item: T) -> None"
+purity = "mutates"
+doc = "heapq.heappush: add an item to the heap, in place (O(log n))"
+min_args = 1
+max_args = 1
+keywords = ["item"]
+owner = "TW3"
+module = "Functions"
+overloads = ["list.heappush(item: T) -> None"]
+form = "method"
+
+[[builtin]]
+name = "heappop"
+receiver = "list"
+signature = "list.heappop() -> T"
+purity = "mutates"
+doc = "heapq.heappop: remove and return the smallest item (R205 on an empty heap)"
+min_args = 0
+max_args = 0
+keywords = []
+owner = "TW3"
+module = "Functions"
+overloads = ["list.heappop() -> T"]
+form = "method"
+
+[[builtin]]
+name = "heappushpop"
+receiver = "list"
+signature = "list.heappushpop(item: T) -> T"
+purity = "mutates"
+doc = "heapq.heappushpop: push, then pop the smallest item"
+min_args = 1
+max_args = 1
+keywords = ["item"]
+owner = "TW3"
+module = "Functions"
+overloads = ["list.heappushpop(item: T) -> T"]
+form = "method"
+
+[[builtin]]
+name = "heapreplace"
+receiver = "list"
+signature = "list.heapreplace(item: T) -> T"
+purity = "mutates"
+doc = "heapq.heapreplace: pop the smallest item, then push (R205 on an empty heap)"
+min_args = 1
+max_args = 1
+keywords = ["item"]
+owner = "TW3"
+module = "Functions"
+overloads = ["list.heapreplace(item: T) -> T"]
+form = "method"
+
+[[builtin]]
+name = "bisect.bisect_left"
+receiver = ""
+signature = "bisect.bisect_left(a: Sequence[T], x: Any, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> int"
+purity = "pure"
+doc = "Insertion point for x in the sorted sequence a (left of equal items)"
+min_args = 2
+max_args = 4
+keywords = ["a", "x", "lo", "hi", "key"]
+owner = "TW3"
+module = "bisect"
+overloads = ["bisect.bisect_left(a: Sequence[T], x: Any, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> int"]
+form = "function"
+
+[[builtin]]
+name = "bisect.bisect_right"
+receiver = ""
+signature = "bisect.bisect_right(a: Sequence[T], x: Any, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> int"
+purity = "pure"
+doc = "Insertion point for x in the sorted sequence a (right of equal items)"
+min_args = 2
+max_args = 4
+keywords = ["a", "x", "lo", "hi", "key"]
+owner = "TW3"
+module = "bisect"
+overloads = ["bisect.bisect_right(a: Sequence[T], x: Any, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> int"]
+form = "function"
+
+[[builtin]]
+name = "insort_left"
+receiver = "list"
+signature = "list.insort_left(x: T, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> None"
+purity = "mutates"
+doc = "bisect.insort_left: insert x into the sorted list, in place (left of equal items)"
+min_args = 1
+max_args = 3
+keywords = ["x", "lo", "hi", "key"]
+owner = "TW3"
+module = "Functions"
+overloads = ["list.insort_left(x: T, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> None"]
+form = "method"
+
+[[builtin]]
+name = "insort_right"
+receiver = "list"
+signature = "list.insort_right(x: T, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> None"
+purity = "mutates"
+doc = "bisect.insort_right: insert x into the sorted list, in place (right of equal items)"
+min_args = 1
+max_args = 3
+keywords = ["x", "lo", "hi", "key"]
+owner = "TW3"
+module = "Functions"
+overloads = ["list.insort_right(x: T, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> None"]
+form = "method"
+
+[[builtin]]
+name = "operator.add"
+receiver = ""
+signature = "operator.add(a: Any, b: Any) -> Any"
+purity = "pure"
+doc = "a + b"
+min_args = 2
+max_args = 2
+keywords = ["a", "b"]
+owner = "TW3"
+module = "operator"
+overloads = ["operator.add(a: Any, b: Any) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "operator.sub"
+receiver = ""
+signature = "operator.sub(a: Any, b: Any) -> Any"
+purity = "pure"
+doc = "a - b"
+min_args = 2
+max_args = 2
+keywords = ["a", "b"]
+owner = "TW3"
+module = "operator"
+overloads = ["operator.sub(a: Any, b: Any) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "operator.mul"
+receiver = ""
+signature = "operator.mul(a: Any, b: Any) -> Any"
+purity = "pure"
+doc = "a * b"
+min_args = 2
+max_args = 2
+keywords = ["a", "b"]
+owner = "TW3"
+module = "operator"
+overloads = ["operator.mul(a: Any, b: Any) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "operator.truediv"
+receiver = ""
+signature = "operator.truediv(a: Any, b: Any) -> Any"
+purity = "pure"
+doc = "a / b"
+min_args = 2
+max_args = 2
+keywords = ["a", "b"]
+owner = "TW3"
+module = "operator"
+overloads = ["operator.truediv(a: Any, b: Any) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "operator.floordiv"
+receiver = ""
+signature = "operator.floordiv(a: Any, b: Any) -> Any"
+purity = "pure"
+doc = "a // b"
+min_args = 2
+max_args = 2
+keywords = ["a", "b"]
+owner = "TW3"
+module = "operator"
+overloads = ["operator.floordiv(a: Any, b: Any) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "operator.mod"
+receiver = ""
+signature = "operator.mod(a: Any, b: Any) -> Any"
+purity = "pure"
+doc = "a % b"
+min_args = 2
+max_args = 2
+keywords = ["a", "b"]
+owner = "TW3"
+module = "operator"
+overloads = ["operator.mod(a: Any, b: Any) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "operator.pow"
+receiver = ""
+signature = "operator.pow(a: Any, b: Any) -> Any"
+purity = "pure"
+doc = "a ** b"
+min_args = 2
+max_args = 2
+keywords = ["a", "b"]
+owner = "TW3"
+module = "operator"
+overloads = ["operator.pow(a: Any, b: Any) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "operator.neg"
+receiver = ""
+signature = "operator.neg(a: Any) -> Any"
+purity = "pure"
+doc = "-a"
+min_args = 1
+max_args = 1
+keywords = ["a"]
+owner = "TW3"
+module = "operator"
+overloads = ["operator.neg(a: Any) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "operator.pos"
+receiver = ""
+signature = "operator.pos(a: Any) -> Any"
+purity = "pure"
+doc = "+a"
+min_args = 1
+max_args = 1
+keywords = ["a"]
+owner = "TW3"
+module = "operator"
+overloads = ["operator.pos(a: Any) -> Any"]
+form = "function"
+
+[[builtin]]
+name = "datetime.date"
+receiver = ""
+signature = "datetime.date(year: int, month: int, day: int) -> str"
+purity = "pure"
+doc = "A date as ISO text \"YYYY-MM-DD\" (dates are ISO str; R218 for an invalid date)"
+min_args = 3
+max_args = 3
+keywords = ["year", "month", "day"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.date(year: int, month: int, day: int) -> str"]
+form = "function"
+
+[[builtin]]
+name = "datetime.date_fromisoformat"
+receiver = ""
+signature = "datetime.date_fromisoformat(s: str) -> str"
+purity = "pure"
+doc = "Validate \"YYYY-MM-DD\" text (date.fromisoformat)"
+min_args = 1
+max_args = 1
+keywords = ["s"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.date_fromisoformat(s: str) -> str"]
+form = "function"
+
+[[builtin]]
+name = "datetime.isoformat"
+receiver = ""
+signature = "datetime.isoformat(dt: str) -> str"
+purity = "pure"
+doc = "A date or datetime in its ISO form (d.isoformat())"
+min_args = 1
+max_args = 1
+keywords = ["dt"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.isoformat(dt: str) -> str"]
+form = "function"
+
+[[builtin]]
+name = "datetime.year"
+receiver = ""
+signature = "datetime.year(dt: str) -> int"
+purity = "pure"
+doc = "The year of a date or datetime (d.year)"
+min_args = 1
+max_args = 1
+keywords = ["dt"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.year(dt: str) -> int"]
+form = "function"
+
+[[builtin]]
+name = "datetime.month"
+receiver = ""
+signature = "datetime.month(dt: str) -> int"
+purity = "pure"
+doc = "The month of a date or datetime (d.month)"
+min_args = 1
+max_args = 1
+keywords = ["dt"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.month(dt: str) -> int"]
+form = "function"
+
+[[builtin]]
+name = "datetime.day"
+receiver = ""
+signature = "datetime.day(dt: str) -> int"
+purity = "pure"
+doc = "The day of a date or datetime (d.day)"
+min_args = 1
+max_args = 1
+keywords = ["dt"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.day(dt: str) -> int"]
+form = "function"
+
+[[builtin]]
+name = "datetime.hour"
+receiver = ""
+signature = "datetime.hour(dt: str) -> int"
+purity = "pure"
+doc = "The hour of a date or datetime (d.hour)"
+min_args = 1
+max_args = 1
+keywords = ["dt"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.hour(dt: str) -> int"]
+form = "function"
+
+[[builtin]]
+name = "datetime.minute"
+receiver = ""
+signature = "datetime.minute(dt: str) -> int"
+purity = "pure"
+doc = "The minute of a date or datetime (d.minute)"
+min_args = 1
+max_args = 1
+keywords = ["dt"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.minute(dt: str) -> int"]
+form = "function"
+
+[[builtin]]
+name = "datetime.second"
+receiver = ""
+signature = "datetime.second(dt: str) -> int"
+purity = "pure"
+doc = "The second of a date or datetime (d.second)"
+min_args = 1
+max_args = 1
+keywords = ["dt"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.second(dt: str) -> int"]
+form = "function"
+
+[[builtin]]
+name = "datetime.microsecond"
+receiver = ""
+signature = "datetime.microsecond(dt: str) -> int"
+purity = "pure"
+doc = "The microsecond of a date or datetime (d.microsecond)"
+min_args = 1
+max_args = 1
+keywords = ["dt"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.microsecond(dt: str) -> int"]
+form = "function"
+
+[[builtin]]
+name = "datetime.isoweekday"
+receiver = ""
+signature = "datetime.isoweekday(dt: str) -> int"
+purity = "pure"
+doc = "Day of week, Monday is 1"
+min_args = 1
+max_args = 1
+keywords = ["dt"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.isoweekday(dt: str) -> int"]
+form = "function"
+
+[[builtin]]
+name = "datetime.toordinal"
+receiver = ""
+signature = "datetime.toordinal(dt: str) -> int"
+purity = "pure"
+doc = "Proleptic Gregorian ordinal (0001-01-01 is 1)"
+min_args = 1
+max_args = 1
+keywords = ["dt"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.toordinal(dt: str) -> int"]
+form = "function"
+
+[[builtin]]
+name = "datetime.shift"
+receiver = ""
+signature = "datetime.shift(dt: str, micros: int) -> str"
+purity = "pure"
+doc = "A date plus whole days of a span, or a datetime plus the span (d + timedelta)"
+min_args = 2
+max_args = 2
+keywords = ["dt", "micros"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.shift(dt: str, micros: int) -> str"]
+form = "function"
+
+[[builtin]]
+name = "datetime.diff_us"
+receiver = ""
+signature = "datetime.diff_us(a: str, b: str) -> int"
+purity = "pure"
+doc = "Microseconds from b to a (a - b as a timedelta)"
+min_args = 2
+max_args = 2
+keywords = ["a", "b"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.diff_us(a: str, b: str) -> int"]
+form = "function"
+
+[[builtin]]
+name = "datetime.td_micros"
+receiver = ""
+signature = "datetime.td_micros(days: Number=0, seconds: Number=0, microseconds: Number=0, milliseconds: Number=0, minutes: Number=0, hours: Number=0, weeks: Number=0) -> int"
+purity = "pure"
+doc = "A timedelta's length in microseconds (rounded half to even, like Python)"
+min_args = 0
+max_args = 7
+keywords = ["days", "seconds", "microseconds", "milliseconds", "minutes", "hours", "weeks"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.td_micros(days: Number=0, seconds: Number=0, microseconds: Number=0, milliseconds: Number=0, minutes: Number=0, hours: Number=0, weeks: Number=0) -> int"]
+form = "function"
+
+[[builtin]]
+name = "datetime.td_parts"
+receiver = ""
+signature = "datetime.td_parts(micros: int) -> tuple[int, int, int]"
+purity = "pure"
+doc = "Microseconds as Python's normalized (days, seconds, microseconds)"
+min_args = 1
+max_args = 1
+keywords = ["micros"]
+owner = "TW3"
+module = "datetime"
+overloads = ["datetime.td_parts(micros: int) -> tuple[int, int, int]"]
+form = "function"

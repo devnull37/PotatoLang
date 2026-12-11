@@ -4,6 +4,7 @@
 //! - R1b (numerics and formatting): `num`, `fmt`.
 
 pub mod num;
+pub mod clock;
 pub mod fmt;
 
 pub mod error;

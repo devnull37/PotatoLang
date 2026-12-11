@@ -1,7 +1,8 @@
 //! Effects are injected so interpreters, test capture, and wasm share builtin semantics.
 use crate::{Fault, RtResult};
 use std::io::{BufRead, Read, Write};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use crate::clock::Instant;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub trait Host {
     fn write(&mut self, text: &str) -> RtResult<()>;
     fn read_line(&mut self) -> RtResult<Option<String>>;

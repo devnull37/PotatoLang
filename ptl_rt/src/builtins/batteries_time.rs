@@ -1,6 +1,7 @@
 //! B1 date and time basics. A datetime is an ISO 8601 string in UTC (`2026-10-10T08:30:00`),
 //! so it prints, sorts, compares and goes through JSON like any `str`.
-use super::{host::Host, number, text, Args, Runtime};
+use super::{host::Host, integer, number, text, Args, Runtime};
+use crate::num::Number;
 use crate::{Fault, RtResult, Value};
 
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -224,6 +225,18 @@ fn micros_of(t: f64) -> RtResult<i64> {
     let us = (t * 1e6).round();
     if us.is_finite() && us.abs() < 2.5e17 { Ok(us as i64) } else { Err(Fault::out_of_range("timestamp out of range")) }
 }
+const DAY_US: i64 = 86_400_000_000;
+fn overflow() -> Fault {
+    Fault::out_of_range("date value out of range")
+}
+/// "YYYY-MM-DD" with nothing after it.
+fn is_date(s: &str) -> bool {
+    let t = s.trim();
+    t.len() == 10 && t.as_bytes()[4] == b'-' && t.as_bytes()[7] == b'-'
+}
+fn date_text(dt: &Dt) -> String {
+    format!("{:04}-{:02}-{:02}", dt.y, dt.mo, dt.d)
+}
 fn iso_arg(a: &Args, i: usize, k: &str) -> RtResult<Dt> {
     parse_iso(text(a.req(i, k)?)?)
 }
@@ -262,6 +275,92 @@ pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResu
             Value::str(&Dt::from_micros(dt.micros() + micros_of(secs)?).iso())
         }
         "datetime.diff" => Value::Float((iso_arg(a, 0, "a")?.micros() - iso_arg(a, 1, "b")?.micros()) as f64 / 1e6),
+        // Dates (ISO "YYYY-MM-DD" text) and the Python dialect's `timedelta` support.
+        "datetime.date" => {
+            let (y, m, d) = (integer(a.req(0, "year")?)?, integer(a.req(1, "month")?)?, integer(a.req(2, "day")?)?);
+            let dt = Dt { y, mo: m, d, h: 0, mi: 0, s: 0, us: 0 };
+            if !(1..=9999).contains(&y) {
+                return Err(Fault::new("R213", format!("year {y} is out of range")));
+            }
+            if !(1..=12).contains(&m) {
+                return Err(Fault::new("R213", "month must be in 1..12"));
+            }
+            if !dt.valid() {
+                return Err(Fault::new("R213", "day is out of range for month"));
+            }
+            Value::str(&date_text(&dt))
+        }
+        "datetime.date_fromisoformat" => {
+            let s = text(a.req(0, "s")?)?;
+            let dt = parse_iso(s).ok().filter(|_| is_date(s)).ok_or_else(|| Fault::new("R213", format!("Invalid isoformat string: {s:?}")))?;
+            Value::str(&date_text(&dt))
+        }
+        "datetime.isoformat" => {
+            let s = text(a.req(0, "dt")?)?;
+            let dt = parse_iso(s)?;
+            Value::str(&if is_date(s) { date_text(&dt) } else { dt.iso() })
+        }
+        "datetime.year" => Value::Int(iso_arg(a, 0, "dt")?.y),
+        "datetime.month" => Value::Int(iso_arg(a, 0, "dt")?.mo),
+        "datetime.day" => Value::Int(iso_arg(a, 0, "dt")?.d),
+        "datetime.hour" => Value::Int(iso_arg(a, 0, "dt")?.h),
+        "datetime.minute" => Value::Int(iso_arg(a, 0, "dt")?.mi),
+        "datetime.second" => Value::Int(iso_arg(a, 0, "dt")?.s),
+        "datetime.microsecond" => Value::Int(iso_arg(a, 0, "dt")?.us),
+        "datetime.isoweekday" => Value::Int(iso_arg(a, 0, "dt")?.weekday() + 1),
+        "datetime.toordinal" => {
+            let dt = iso_arg(a, 0, "dt")?;
+            Value::Int(days_from_civil(dt.y, dt.mo, dt.d) + 719_163)
+        }
+        "datetime.shift" => {
+            let s = text(a.req(0, "dt")?)?;
+            let dt = parse_iso(s)?;
+            let us = integer(a.req(1, "micros")?)?;
+            let out = if is_date(s) {
+                // date + timedelta uses the span's whole days (Python's `td.days`).
+                let days = days_from_civil(dt.y, dt.mo, dt.d).checked_add(us.div_euclid(DAY_US)).ok_or_else(overflow)?;
+                Dt::from_micros(days.checked_mul(DAY_US).ok_or_else(overflow)?)
+            } else {
+                Dt::from_micros(dt.micros().checked_add(us).ok_or_else(overflow)?)
+            };
+            if !(1..=9999).contains(&out.y) {
+                return Err(overflow());
+            }
+            Value::str(&if is_date(s) { date_text(&out) } else { out.iso() })
+        }
+        "datetime.diff_us" => Value::Int(iso_arg(a, 0, "a")?.micros() - iso_arg(a, 1, "b")?.micros()),
+        "datetime.td_micros" => {
+            const UNITS: [(&str, i128); 7] = [("days", 86_400_000_000), ("seconds", 1_000_000), ("microseconds", 1), ("milliseconds", 1_000), ("minutes", 60_000_000), ("hours", 3_600_000_000), ("weeks", 604_800_000_000)];
+            let (mut exact, mut float, mut any_float) = (0i128, 0f64, false);
+            for (i, (k, unit)) in UNITS.iter().enumerate() {
+                match a.opt(i, k).filter(|v| !v.is_none()).map(number).transpose()? {
+                    Some(Number::Int(n)) => exact += n as i128 * unit,
+                    Some(Number::Float(f)) => {
+                        any_float = true;
+                        float += f * *unit as f64;
+                    }
+                    None => {}
+                }
+            }
+            let total = if any_float {
+                let t = exact as f64 + float;
+                if !t.is_finite() {
+                    return Err(overflow());
+                }
+                t.round_ties_even() as i128
+            } else {
+                exact
+            };
+            if total.abs() >= 999_999_999 * DAY_US as i128 + DAY_US as i128 {
+                return Err(Fault::out_of_range("days must be in -999999999..999999999"));
+            }
+            Value::Int(total as i64)
+        }
+        "datetime.td_parts" => {
+            let us = integer(a.req(0, "micros")?)?;
+            let rem = us.rem_euclid(DAY_US);
+            Value::tuple(vec![Value::Int(us.div_euclid(DAY_US)), Value::Int(rem / 1_000_000), Value::Int(rem % 1_000_000)])
+        }
         _ => return Err(Fault::wrong_type(format!("{name} is not implemented"))),
     })
 }

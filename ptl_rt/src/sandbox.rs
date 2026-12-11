@@ -25,7 +25,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use ptl_tensor::budget;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use crate::clock::Instant;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Capability denied (a side effect the policy does not grant).
 pub const CAPABILITY_DENIED: &str = "R222";

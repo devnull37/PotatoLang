@@ -8,6 +8,20 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
 
 ### Work packages (WPs) done
 
+- **Python classes, more of the standard library, a sandbox playground.** The Python dialect
+  lowers classes with `__init__`, methods, `@staticmethod` and class attributes to a record plus
+  functions (`__init_C`, `C__method`); objects stay values (`b = a` copies), and a method that
+  changes `self` writes the new object back at the call (`c.inc()`, `xs[0].inc()`,
+  `self.child.inc()`). Inheritance, metaclasses, `@property`, `@classmethod`, `__getattr__` and
+  other special methods are `E126` at the Python line. New pure modules: `heapq` (in-place list
+  methods `heappush`/`heappop`/`heapify`/..., O(log n), plus `nlargest`/`nsmallest`/`merge`),
+  `bisect`, `operator` (`itemgetter`, `attrgetter`, arithmetic) and `datetime.date` /
+  `timedelta` (dates are ISO `str`; date arithmetic, attributes and methods are rewritten from
+  the checker's types). The browser playground has a Python Sandbox mode next to classic
+  PotatoLang: `potato_sandbox` runs the strict sandbox in WebAssembly (no JIT; a wasm-safe clock)
+  and shows the `ptl.receipt/1` receipt for every run. The shape checker no longer rejects `@`
+  with an `Any` operand (it may hold a tensor).
+
 - **Faster runs, same guarantees.** `SandboxRunner` (`Sandbox::runner`) and the C `PtlRunner`
   (`ptl_sandbox_runner_new`, `ptl_sandbox_runner_run_compiled`, `..._run_compiled_value`) reuse the
   sandbox state, host and VM storage and reset them in place before every run; `run_value` skips

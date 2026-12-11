@@ -123,6 +123,26 @@ pub unsafe extern "C" fn potato_fmt(src_ptr: *const u8, src_len: usize) -> i32 {
     }
 }
 
+fn host_now_ms() -> f64 {
+    unsafe { host_time() }
+}
+
+/// Run `src` in the strict capability sandbox (no JIT in the browser) and leave the
+/// `ptl.receipt/1` JSON in the result buffer. `dialect`: 0 Python, 1 Yukon. `files`:
+/// read-only virtual files as `path\0text\0...`. Returns 0 when the program succeeded, else 1.
+#[no_mangle]
+pub unsafe extern "C" fn potato_sandbox(src_ptr: *const u8, src_len: usize, files_ptr: *const u8, files_len: usize, dialect: i32, fuel: f64) -> i32 {
+    ptl_rt::clock::set_wasm_clock(host_now_ms);
+    let src = read_str(src_ptr, src_len);
+    let files = read_str(files_ptr, files_len);
+    let dialect = if dialect == 1 { crate::sandbox::Dialect::Yukon } else { crate::sandbox::Dialect::Python };
+    let fuel = if fuel.is_finite() && fuel >= 1.0 { fuel.min(1e12) as u64 } else { 0 };
+    let json = crate::sandbox::playground_receipt(&src, dialect, fuel, &files);
+    let ok = json.starts_with("{\"schema\":\"ptl.receipt/1\",\"ok\":true");
+    set_result(json);
+    if ok { 0 } else { 1 }
+}
+
 #[no_mangle]
 pub extern "C" fn potato_version() -> i32 {
     set_result(format!("PotatoLang {} \"{}\"", crate::VERSION, crate::CODENAME));

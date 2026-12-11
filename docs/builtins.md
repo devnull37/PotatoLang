@@ -217,6 +217,13 @@
 - `list.reverse() -> None` — Python list.reverse semantics (mutates).
 - `list.clear() -> None` — Emit the terminal clear-screen escape (mutates).
 - `list.copy() -> list[T]` — Python list.copy semantics (pure).
+- `list.heapify() -> None` — heapq.heapify: rearrange the list into a min-heap, in place (mutates).
+- `list.heappush(item: T) -> None` — heapq.heappush: add an item to the heap, in place (O(log n)) (mutates).
+- `list.heappop() -> T` — heapq.heappop: remove and return the smallest item (R205 on an empty heap) (mutates).
+- `list.heappushpop(item: T) -> T` — heapq.heappushpop: push, then pop the smallest item (mutates).
+- `list.heapreplace(item: T) -> T` — heapq.heapreplace: pop the smallest item, then push (R205 on an empty heap) (mutates).
+- `list.insort_left(x: T, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> None` — bisect.insort_left: insert x into the sorted list, in place (left of equal items) (mutates).
+- `list.insort_right(x: T, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> None` — bisect.insort_right: insert x into the sorted list, in place (right of equal items) (mutates).
 
 ## tuple
 
@@ -362,6 +369,22 @@
 - `datetime.weekday(dt: str) -> int` — Day of week, Monday is 0 (pure).
 - `datetime.add(dt: str, weeks: Number=0, days: Number=0, hours: Number=0, minutes: Number=0, seconds: Number=0) -> str` — ISO text plus a time span (dt + timedelta(...)) (pure).
 - `datetime.diff(a: str, b: str) -> float` — Seconds from b to a ((a - b).total_seconds()) (pure).
+- `datetime.date(year: int, month: int, day: int) -> str` — A date as ISO text "YYYY-MM-DD" (dates are ISO str; R218 for an invalid date) (pure).
+- `datetime.date_fromisoformat(s: str) -> str` — Validate "YYYY-MM-DD" text (date.fromisoformat) (pure).
+- `datetime.isoformat(dt: str) -> str` — A date or datetime in its ISO form (d.isoformat()) (pure).
+- `datetime.year(dt: str) -> int` — The year of a date or datetime (d.year) (pure).
+- `datetime.month(dt: str) -> int` — The month of a date or datetime (d.month) (pure).
+- `datetime.day(dt: str) -> int` — The day of a date or datetime (d.day) (pure).
+- `datetime.hour(dt: str) -> int` — The hour of a date or datetime (d.hour) (pure).
+- `datetime.minute(dt: str) -> int` — The minute of a date or datetime (d.minute) (pure).
+- `datetime.second(dt: str) -> int` — The second of a date or datetime (d.second) (pure).
+- `datetime.microsecond(dt: str) -> int` — The microsecond of a date or datetime (d.microsecond) (pure).
+- `datetime.isoweekday(dt: str) -> int` — Day of week, Monday is 1 (pure).
+- `datetime.toordinal(dt: str) -> int` — Proleptic Gregorian ordinal (0001-01-01 is 1) (pure).
+- `datetime.shift(dt: str, micros: int) -> str` — A date plus whole days of a span, or a datetime plus the span (d + timedelta) (pure).
+- `datetime.diff_us(a: str, b: str) -> int` — Microseconds from b to a (a - b as a timedelta) (pure).
+- `datetime.td_micros(days: Number=0, seconds: Number=0, microseconds: Number=0, milliseconds: Number=0, minutes: Number=0, hours: Number=0, weeks: Number=0) -> int` — A timedelta's length in microseconds (rounded half to even, like Python) (pure).
+- `datetime.td_parts(micros: int) -> tuple[int, int, int]` — Microseconds as Python's normalized (days, seconds, microseconds) (pure).
 
 ## plot
 
@@ -463,6 +486,29 @@
 ## functools
 
 - `functools.reduce(f: fn(Any, Any) -> Any, xs: Iterable[Any], initial: Any=None) -> Any` — Fold xs with f from the left (optional initial value) (pure).
+
+## heapq
+
+- `heapq.nlargest(n: int, xs: Iterable[T], key: fn(T) -> Any=None) -> list[T]` — The n largest items, largest first (sorted(xs, key=key, reverse=True)[:n]) (pure).
+- `heapq.nsmallest(n: int, xs: Iterable[T], key: fn(T) -> Any=None) -> list[T]` — The n smallest items, smallest first (sorted(xs, key=key)[:n]) (pure).
+- `heapq.merge(*xs: Iterable[T], key: fn(T) -> Any=None, reverse: bool=False) -> list[T]` — Merge sorted inputs into one sorted list (stable) (pure).
+
+## bisect
+
+- `bisect.bisect_left(a: Sequence[T], x: Any, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> int` — Insertion point for x in the sorted sequence a (left of equal items) (pure).
+- `bisect.bisect_right(a: Sequence[T], x: Any, lo: int=0, hi: int | None=None, key: fn(T) -> Any=None) -> int` — Insertion point for x in the sorted sequence a (right of equal items) (pure).
+
+## operator
+
+- `operator.add(a: Any, b: Any) -> Any` — a + b (pure).
+- `operator.sub(a: Any, b: Any) -> Any` — a - b (pure).
+- `operator.mul(a: Any, b: Any) -> Any` — a * b (pure).
+- `operator.truediv(a: Any, b: Any) -> Any` — a / b (pure).
+- `operator.floordiv(a: Any, b: Any) -> Any` — a // b (pure).
+- `operator.mod(a: Any, b: Any) -> Any` — a % b (pure).
+- `operator.pow(a: Any, b: Any) -> Any` — a ** b (pure).
+- `operator.neg(a: Any) -> Any` — -a (pure).
+- `operator.pos(a: Any) -> Any` — +a (pure).
 
 `Number` denotes the int/float overload family; `Iterable`, `Sequence`, `Sized`, and `MappingOrPairs` describe accepted input categories. `Any` is checked dynamically.
 

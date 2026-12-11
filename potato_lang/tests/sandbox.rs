@@ -951,3 +951,28 @@ fn runner_on_a_small_stack_takes_the_worker_path() {
     });
     assert!(r.ok && r.json.contains("\"result\":45"), "{}", r.json);
 }
+
+// ---------------------------------------------------------------------------------------------
+// the browser playground's entry point (`potato_sandbox` in the WebAssembly build)
+
+#[test]
+fn playground_receipt_runs_python_and_yukon_and_blocks_attacks() {
+    use potatolang::sandbox::{playground_receipt, Dialect};
+    let r = playground_receipt("import os\nprint('listing')\nfiles = os.listdir('/')\n", Dialect::Python, 0, "");
+    assert!(r.starts_with("{\"schema\":\"ptl.receipt/1\",\"ok\":false"), "{r}");
+    assert!(r.contains("\"code\":\"R222\""), "{r}");
+    assert!(r.contains("\"capabilities_denied\":[\"filesystem:os.listdir /\"]"), "{r}");
+    assert!(r.contains("\"line\":3"), "{r}");
+    // Read-only mounts are readable; results, stdout and fuel are reported.
+    let r = playground_receipt("import csv\nwith open('data.csv') as f:\n    rows = list(csv.DictReader(f))\nprint(len(rows))\nsum(int(r['n']) for r in rows)\n", Dialect::Python, 0, "data.csv\0n\n1\n2\n3\n");
+    assert!(r.starts_with("{\"schema\":\"ptl.receipt/1\",\"ok\":true"), "{r}");
+    assert!(r.contains("\"result\":6") && r.contains("\"stdout\":\"3\\n\""), "{r}");
+    // Writing a read-only mount is denied.
+    let r = playground_receipt("with open('data.csv', 'w') as f:\n    f.write('x')\n", Dialect::Python, 0, "data.csv\0a\n");
+    assert!(r.contains("\"code\":\"R222\""), "{r}");
+    // The fuel budget is the caller's.
+    let r = playground_receipt("while True:\n    pass\n", Dialect::Python, 5000, "");
+    assert!(r.contains("\"code\":\"R223\""), "{r}");
+    let r = playground_receipt("var t = 0\nfor i in range(10)\n    t += i\nend\nt\n", Dialect::Yukon, 0, "");
+    assert!(r.contains("\"ok\":true") && r.contains("\"result\":45"), "{r}");
+}

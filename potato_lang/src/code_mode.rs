@@ -70,7 +70,7 @@ Manifest: {\"tools\": [
 /// MCP revisions this server speaks, newest first.
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const INSTRUCTIONS: &str = "Write one short program per task and call run_code; do loops, joins and filtering in code, and return only what you need as the last expression. Python 3 by default. Files: with open(p) as f (modes r, w, a), read_file(p), csv.read(p), json.load(p). Host tools: tools.NAME(...). No real disk, network, env or subprocess (R222); budgets stop runaway code (R223-R226). Pass session_id to keep variables, functions and files across calls (a failed call changes nothing); session_manage snapshots, forks and restores sessions. check_code finds errors without running; sandbox_info lists limits, modules and host tools.";
-const MODULES: [&str; 15] = ["json", "csv", "re", "math", "random", "hashlib", "base64", "uuid", "datetime", "numpy", "collections", "itertools", "statistics", "functools", "string"];
+const MODULES: [&str; 18] = ["json", "csv", "re", "math", "random", "hashlib", "base64", "uuid", "datetime", "numpy", "collections", "itertools", "statistics", "functools", "string", "heapq", "bisect", "operator"];
 const MAX_HTTP_BODY: u64 = 1 << 20;
 const MAX_HTTP_TIMEOUT_MS: u64 = 30_000;
 /// Compiled programs `run_code` keeps (least recently used is dropped first).

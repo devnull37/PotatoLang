@@ -23,10 +23,21 @@ use std::sync::{Mutex, OnceLock};
 
 type P = *mut c_void;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[link(name = "dl")]
 unsafe extern "C" {
     fn dlopen(path: *const c_char, flags: c_int) -> P;
     fn dlsym(h: P, name: *const c_char) -> P;
+}
+
+// WebAssembly has no shared libraries: libpython is never found (`py_import` reports it).
+#[cfg(target_arch = "wasm32")]
+unsafe fn dlopen(_path: *const c_char, _flags: c_int) -> P {
+    std::ptr::null_mut()
+}
+#[cfg(target_arch = "wasm32")]
+unsafe fn dlsym(_h: P, _name: *const c_char) -> P {
+    std::ptr::null_mut()
 }
 
 const RTLD_NOW_GLOBAL: c_int = 0x2 | 0x100;

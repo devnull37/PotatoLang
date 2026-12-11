@@ -1882,3 +1882,18 @@ fn quote(s: &str) -> String {
     o.push('"');
     o
 }
+
+/// One strict, JIT-free run of `source` and its `ptl.receipt/1` JSON: the browser playground's
+/// entry point (`potato_sandbox` in the WebAssembly build). `files` mounts read-only virtual
+/// files, given as `path\0text\0path\0text...`; `fuel` of 0 keeps the strict default.
+pub fn playground_receipt(source: &str, dialect: Dialect, fuel: u64, files: &str) -> String {
+    let fuel = if fuel == 0 { SandboxPolicy::strict().limits.fuel } else { Some(fuel) };
+    let mut sb = Sandbox::new(SandboxPolicy::strict().with_dialect(dialect).with_fuel(fuel).with_jit(false));
+    let mut parts = files.split('\0');
+    while let (Some(path), Some(text)) = (parts.next(), parts.next()) {
+        if !path.is_empty() {
+            sb = sb.with_read_only_file(path, text.as_bytes().to_vec());
+        }
+    }
+    sb.eval(source).to_json()
+}

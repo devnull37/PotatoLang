@@ -32,7 +32,7 @@
 //! values are records of a type that a later turn redefines is dropped by that turn.
 
 use super::*;
-use crate::py_dialect::Known;
+use crate::py_dialect::{Known, PyClass};
 use crate::yukon::ast::{StmtKind, Target};
 use crate::yukon::hir::Ty;
 use crate::yukon::resolver::BindingKind;
@@ -65,6 +65,7 @@ struct State {
     defs: Rc<Vec<Def>>,
     aliases: Rc<Vec<(String, String)>>,
     imported: Rc<Vec<(String, String)>>,
+    classes: Rc<Vec<PyClass>>,
     rng: Philox,
     turns: u64,
 }
@@ -105,6 +106,7 @@ impl Sandbox {
             defs: Rc::default(),
             aliases: Rc::default(),
             imported: Rc::default(),
+            classes: Rc::default(),
             rng: Philox::new(self.policy.seed),
             turns: 0,
         };
@@ -245,13 +247,22 @@ impl SandboxWorkspace {
                     defs: st.defs.iter().map(|d| d.name.clone()).collect(),
                     aliases: (*st.aliases).clone(),
                     imported: (*st.imported).clone(),
+                    classes: (*st.classes).clone(),
                 };
                 let names = crate::py_dialect::lower_known(code, SANDBOX_FILE, Some(&k)).map(|l| top_level_names(&l.text)).unwrap_or_default();
                 known = Some(Arc::new(k));
                 names
             }
         };
-        let redefined: HashSet<&str> = st.defs.iter().filter(|d| d.record && declared.contains(&d.name)).map(|d| d.name.as_str()).collect();
+        // A redefined record (or Python class) replaces its old methods and constructor too.
+        let mut declared = declared;
+        let records: Vec<String> = st.defs.iter().filter(|d| d.record && declared.contains(&d.name)).map(|d| d.name.clone()).collect();
+        for d in st.defs.iter() {
+            if records.iter().any(|r| d.name == format!("__init_{r}") || d.name.starts_with(&format!("{r}__"))) {
+                declared.insert(d.name.clone());
+            }
+        }
+        let redefined: HashSet<&str> = records.iter().map(String::as_str).collect();
 
         // The prelude: inputs, kept definitions, then the typed declarations of kept variables.
         let mut prelude: String = self.shared.inputs.iter().map(|(n, v)| format!("let {n} = {v}\n")).collect();
@@ -368,9 +379,13 @@ impl SandboxWorkspace {
         let new_defs = definitions_in(&inner.text, &local.hir.program.body, prelude_lines);
         defs.retain(|d| !new_defs.iter().any(|n| n.name == d.name));
         defs.extend(new_defs);
-        let (aliases, imported) = match &inner.map {
-            Some(m) => (Rc::new(m.aliases.clone()), Rc::new(m.imported.clone())),
-            None => (st.aliases.clone(), st.imported.clone()),
+        let (aliases, imported, classes) = match &inner.map {
+            Some(m) => (Rc::new(m.aliases.clone()), Rc::new(m.imported.clone()), Rc::new(m.classes.clone())),
+            None => {
+                // A Yukon turn that redefines a record drops the Python class of that name.
+                let classes: Vec<PyClass> = st.classes.iter().filter(|c| !declared.contains(&c.name)).cloned().collect();
+                (st.aliases.clone(), st.imported.clone(), Rc::new(classes))
+            }
         };
         let turns = st.turns + 1;
         let mut vfs = std::mem::take(&mut runtime.host.inner.vfs);
@@ -381,6 +396,7 @@ impl SandboxWorkspace {
             defs: Rc::new(defs),
             aliases,
             imported,
+            classes,
             rng: runtime.rng.clone(),
             turns,
         };

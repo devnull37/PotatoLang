@@ -3,13 +3,16 @@
  *
  * page -> worker:
  *   { type: 'init', module }                  compiled WebAssembly.Module
- *   { type: 'run', source, stdin, seed }      run a program (one at a time)
+ *   { type: 'run', source, stdin, seed }      run a classic program (one at a time)
+ *   { type: 'sandbox', source, files, dialect, fuel }
+ *                                             run in the capability sandbox
  * worker -> page:
  *   { type: 'ready' }                         after 'init'
  *   { type: 'out', text }                     program output (buffered, may hold partial lines)
  *   { type: 'clear' }                         program cleared the screen
  *   { type: 'error', text }                   rendered error report (plain text)
  *   { type: 'done', code, ms, crashed }       finished; exit code and wall time in ms
+ *   { type: 'receipt', receipt, json, ms }    a sandbox run finished (ptl.receipt/1)
  */
 'use strict';
 importScripts('potato-host.js');
@@ -91,6 +94,20 @@ self.onmessage = async function (e) {
   if (msg.type === 'init') {
     wasmModule = msg.module;
     postMessage({ type: 'ready' });
+    return;
+  }
+  if (msg.type === 'sandbox') {
+    var started = performance.now();
+    try {
+      if (!wasmModule) throw new Error('potato.wasm is not loaded yet');
+      var sb = await PotatoHost.create(wasmModule, {});
+      started = performance.now();
+      var r = sb.sandbox(String(msg.source || ''), msg.files || {}, msg.dialect || 'python', msg.fuel || 0);
+      postMessage({ type: 'receipt', receipt: r.receipt, json: r.json, ms: Math.round(performance.now() - started) });
+    } catch (err) {
+      postMessage({ type: 'error', text: crashText(err) });
+      postMessage({ type: 'done', code: 1, ms: Math.round(performance.now() - started), crashed: true });
+    }
     return;
   }
   if (msg.type !== 'run') return;

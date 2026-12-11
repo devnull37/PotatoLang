@@ -312,3 +312,48 @@ fn yukon_workspace_from_policy() {
     assert_eq!(result(&mut ws, "let base = 20\nadd(5)"), "25");
     assert_eq!(result(&mut ws, "base"), "20");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Python classes across turns
+
+const COUNTER: &str = "class Counter:\n    def __init__(self, start: int = 0):\n        self.count = start\n        self.history = []\n    def inc(self, n: int = 1) -> int:\n        self.count += n\n        self.history.append(n)\n        return self.count\n    def value(self) -> int:\n        return self.count\n";
+
+#[test]
+fn python_class_instances_persist_snapshot_and_fork() {
+    let mut ws = python();
+    ok(&mut ws, &format!("{COUNTER}c = Counter(10)\nc.inc()\n"));
+    assert_eq!(ws.variables(), vec!["c"]);
+    // The class's record and functions are kept; internal helpers stay hidden.
+    assert_eq!(ws.definitions(), vec!["Counter", "Counter__inc", "Counter__value"]);
+    // A later turn calls methods of a kept instance and builds new instances.
+    assert_eq!(result(&mut ws, "c.inc(5)\nd = Counter(1)\nd.inc(2)\n[c.value(), d.value(), c.history]"), "[16, 3, [1, 5]]");
+    let snap = ws.snapshot();
+    let mut a = snap.fork();
+    let mut b = snap.fork();
+    ok(&mut a, "c.inc(100)\nlog = c.history");
+    ok(&mut b, "for i in range(3):\n    c.inc(i)\n");
+    assert_eq!(result(&mut a, "[c.value(), len(log)]"), "[116, 3]");
+    assert_eq!(result(&mut b, "[c.value(), c.history]"), "[19, [1, 5, 0, 1, 2]]");
+    // Neither fork touched the snapshot or the original workspace.
+    assert_eq!(result(&mut ws, "[c.value(), d.value(), len(c.history)]"), "[16, 3, 2]");
+    assert_eq!(result(&mut snap.fork(), "c.value()"), "16");
+    // `b = a` is a copy across turns too.
+    ok(&mut ws, "e = c");
+    ok(&mut ws, "e.inc(1000)");
+    assert_eq!(result(&mut ws, "[c.value(), e.value()]"), "[16, 1016]");
+    // A failed turn rolls back an object it changed.
+    fails(&mut ws, "c.inc(1)\nx = 1 / 0", "R201");
+    assert_eq!(result(&mut ws, "c.value()"), "16");
+}
+
+#[test]
+fn redefining_a_python_class_replaces_its_methods() {
+    let mut ws = python();
+    ok(&mut ws, &format!("{COUNTER}c = Counter(2)\n"));
+    // A new definition with another field and other methods: old instances of the class are
+    // dropped (their type changed), the new class works, and stale methods are gone.
+    ok(&mut ws, "class Counter:\n    def __init__(self, label: str):\n        self.label = label\n        self.hits = 0\n    def hit(self):\n        self.hits += 1\nk = Counter(\"spud\")\nk.hit()\nk.hit()\n");
+    assert_eq!(ws.definitions(), vec!["Counter", "Counter__hit"]);
+    assert_eq!(result(&mut ws, "[k.label, k.hits]"), "[\"spud\", 2]");
+    assert!(!ws.variables().contains(&"c".to_string()), "{:?}", ws.variables());
+}

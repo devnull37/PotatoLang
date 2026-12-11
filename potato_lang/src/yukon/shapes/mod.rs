@@ -441,6 +441,8 @@ impl<'a> Check<'a> {
                 if matches!(ty, Ty::Float) && matches!(tensor.dtype.as_deref(), Some("i32" | "i64" | "bool")) {
                     self.emit("X403", p, "float scalar cannot promote an integer tensor", tensor, &TensorShape { dtype: Some("f64".into()), dims: Some(vec![]) }, Some(self.fix("X403", if b.tensor().is_some() { right.pos } else { left.pos }, format!("({}).astype(f64)", self.text(if b.tensor().is_some() { right.pos } else { left.pos })), "cast the tensor explicitly")));
                 }
+                // An `Any` operand (a record field, a dict value) may be a tensor: checked at run time.
+                if op == BinOp::MatMul && matches!(ty, Ty::Any | Ty::Unknown) { return Value::Tensor(TensorShape::unknown()); }
                 if op == BinOp::MatMul { self.emit("X401", p, "matmul needs two tensors of rank at least one", tensor, &TensorShape { dtype: None, dims: Some(vec![]) }, Some(self.fix("X401", scalar.pos, format!("tensor([{}])", self.text(scalar.pos)), "make a tensor operand"))); return Value::Tensor(TensorShape::unknown()); }
                 let mut t = tensor.clone(); if op == BinOp::Div && matches!(t.dtype.as_deref(), Some("i32" | "i64")) { t.dtype = Some("f64".into()); } Value::Tensor(t)
             }

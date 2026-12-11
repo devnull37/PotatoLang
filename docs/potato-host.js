@@ -1,7 +1,8 @@
 /* PotatoLang playground: tiny glue around potato.wasm.
  * Shared by the page (bake / tidy / version) and worker.js (running programs).
  * No wasm-bindgen: the module imports four functions from "env" and exports a
- * small C-style API. */
+ * small C-style API (potato_run for classic programs, potato_sandbox for the
+ * capability sandbox that returns a ptl.receipt/1 JSON receipt). */
 (function (root) {
   'use strict';
 
@@ -10,6 +11,7 @@
     'potato_fmt', 'potato_version', 'potato_result_ptr', 'potato_result_len'
   ];
   var TARGETS = { rust: 0, javascript: 1, python: 2, asm: 3 };
+  var DIALECTS = { python: 0, yukon: 1 };
   var encoder = new TextEncoder();
 
   function noop() {}
@@ -95,9 +97,28 @@
       version: function () {
         ex.potato_version();
         return result();
+      },
+      /* Whether this potato.wasm has the capability sandbox (potato_sandbox). */
+      hasSandbox: function () {
+        return typeof ex.potato_sandbox === 'function';
+      },
+      /* Run src in the strict capability sandbox. files: { path: text } mounted read-only.
+       * dialect: 'python' or 'yukon'. fuel: instruction budget (0 = the default 1,000,000).
+       * Returns { code, receipt } where receipt is the parsed ptl.receipt/1 object. */
+      sandbox: function (src, files, dialect, fuel) {
+        if (typeof ex.potato_sandbox !== 'function') {
+          throw new Error('this potato.wasm has no sandbox: rebuild it with `bash scripts/build-wasm.sh`');
+        }
+        var packed = '';
+        Object.keys(files || {}).forEach(function (k) { packed += k + '\0' + files[k] + '\0'; });
+        var code = withStrings([src, packed], function (h) {
+          return ex.potato_sandbox(h[0][0], h[0][1], h[1][0], h[1][1], dialect === 'yukon' ? 1 : 0, Number(fuel) || 0);
+        });
+        var text = result();
+        return { code: code, json: text, receipt: JSON.parse(text) };
       }
     };
   }
 
-  root.PotatoHost = { create: create, REQUIRED: REQUIRED, TARGETS: TARGETS };
+  root.PotatoHost = { create: create, REQUIRED: REQUIRED, TARGETS: TARGETS, DIALECTS: DIALECTS };
 })(typeof self !== 'undefined' ? self : globalThis);
