@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-from potatolang_sandbox import CompiledProgram, CompileError, Receipt, Sandbox, SandboxError, SandboxRunError, _load, library_path, version
+from potatolang_sandbox import CompiledProgram, CompileError, Receipt, Sandbox, SandboxError, SandboxRunError, Workspace, WorkspaceSnapshot, _load, library_path, version
 
 
 SALES_CSV = "region,qty,price\nnorth,3,2.5\nsouth,5,1.0\nnorth,2,4.0\n"
@@ -455,3 +455,103 @@ class RunnerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkspaceTests(unittest.TestCase):
+    def test_turns_keep_variables_functions_and_files(self):
+        with Sandbox.strict_python().with_virtual_text("data.csv", "a,b\n1,2\n3,4\n").workspace() as ws:
+            self.assertIsInstance(ws, Workspace)
+            r = ws.eval("import numpy as np\nrows = csv.read_dicts('data.csv')\nw = np.ones((4, 4))")
+            self.assertTrue(r.ok, r.raw_json)
+            r = ws.eval("def score(xs): return len(xs) * float(np.mean(w))\nscore(rows)")
+            self.assertEqual(r.result, 2.0, r.raw_json)
+            r = ws.eval("with open('out.txt', 'w') as f: f.write(str(score(rows)))")
+            self.assertTrue(r.ok, r.raw_json)
+            self.assertEqual(r.files, {"out.txt": "2.0"})
+            self.assertEqual(ws.eval("read_file('out.txt') + '!'").result, "2.0!")
+            self.assertEqual(ws.variables(), ["rows", "w", "f"])
+            # A turn in PotatoLang syntax sees the same state.
+            self.assertEqual(ws.eval("len(rows) + 1", dialect="ptl").result, 3)
+
+    def test_failed_turns_roll_back(self):
+        ws = Sandbox.strict_python(fuel=50_000).workspace()
+        ws.eval("xs = [1, 2]\nd = {'k': 1}").raise_for_error()
+        for bad, code in (
+            ("1 // 0", "R201"),
+            ("open('/etc/hostname').read()", "R222"),
+            ("while True:\n    pass", "R223"),
+            ("big = 'a' * 100000000", "R224"),
+            ("syntax error here", None),
+        ):
+            r = ws.eval(f"xs.append(3)\nd['k'] = 2\nwith open('n.txt', 'w') as fh: fh.write('x')\n{bad}")
+            self.assertFalse(r.ok, bad)
+            if code:
+                self.assertEqual(r.error_code, code, r.raw_json)
+            self.assertEqual(ws.eval("[xs, d]").result, [[1, 2], {"k": 1}], bad)
+            self.assertFalse(ws.eval("read_file('n.txt')").ok, "the file write rolled back")
+        ws.close()
+        self.assertTrue(ws.closed)
+
+    def test_snapshot_fork_restore_reset(self):
+        ws = Sandbox.strict_python().workspace()
+        ws.eval("import numpy as np\nxs = [0]\nm = np.zeros((2, 2))").raise_for_error()
+        snap = ws.snapshot()
+        self.assertIsInstance(snap, WorkspaceSnapshot)
+        forks = [snap.fork() for _ in range(5)]
+        for i, f in enumerate(forks):
+            f.eval(f"xs.append({i})\nm[0, 0] = {i}.0\nwith open('f.txt', 'w') as fh: fh.write('{i}')").raise_for_error()
+        for i, f in enumerate(forks):
+            self.assertEqual(f.eval("[xs, float(m[0, 0]), read_file('f.txt')]").result, [[0, i], float(i), str(i)])
+            f.close()
+        self.assertEqual(ws.eval("[xs, float(np.sum(m))]").result, [[0], 0.0])
+        ws.eval("xs.append(99)\ny = 1").raise_for_error()
+        ws.restore(snap)
+        self.assertEqual(ws.eval("xs").result, [0])
+        self.assertEqual(ws.variables(), ["xs", "m"])
+        ws.reset()
+        self.assertEqual(ws.variables(), [])
+        self.assertFalse(ws.eval("xs").ok)
+        # Snapshots of another workspace cannot be restored here.
+        other = Sandbox.strict_python().workspace()
+        with self.assertRaises(ValueError):
+            other.restore(snap)
+        snap.close()
+        with self.assertRaises(ValueError):
+            snap.fork()
+        t = time.perf_counter()
+        for _ in range(200):
+            ws.snapshot().close()
+        per = (time.perf_counter() - t) / 200
+        self.assertLess(per, 0.005, f"snapshot+close took {per * 1e6:.1f} us")
+
+    def test_tools_in_workspaces_and_forks(self):
+        calls = []
+
+        def price(i):
+            calls.append(i)
+            return i * 10
+
+        ws = Sandbox.strict_python().register_tool("price", price).workspace()
+        ws.eval("total = tools.price(1)").raise_for_error()
+        fork = ws.snapshot().fork()
+        r = fork.eval("total += tools.price(2)\ntotal")
+        self.assertEqual(r.result, 30, r.raw_json)
+        self.assertEqual(ws.eval("total").result, 10)
+        self.assertEqual(calls, [1, 2])
+        # A failing tool fails (and rolls back) the turn.
+        r = ws.eval("total = 0\ntools.missing()")
+        self.assertEqual(r.error_code, "R222", r.raw_json)
+        self.assertEqual(ws.eval("total").result, 10)
+
+    def test_a_tool_cannot_reenter_its_workspace(self):
+        holder = {}
+
+        def reenter():
+            r = holder["ws"].eval("1")
+            return r.error_code
+
+        ws = Sandbox.strict_python().register_tool("reenter", reenter).workspace()
+        holder["ws"] = ws
+        r = ws.eval("tools.reenter()")
+        self.assertEqual(r.result, "A606", r.raw_json)
+        holder.clear()

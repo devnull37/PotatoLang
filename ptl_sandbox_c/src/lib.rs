@@ -7,13 +7,15 @@
 //! Memory rules (no allocator is ever shared across the boundary):
 //! - Strings this library returns are freed with [`ptl_sandbox_free_string`], never `free`.
 //! - Programs from [`ptl_sandbox_compile`] are freed with [`ptl_sandbox_free_program`].
+//! - Workspaces and snapshots are freed with [`ptl_sandbox_workspace_free`] and
+//!   [`ptl_sandbox_snapshot_free`].
 //! - A host tool answers through the `reply` function it is handed; the library copies the text
 //!   before `reply` returns, so the caller keeps ownership of its own buffer.
 //!
 //! No Rust panic crosses the boundary: each entry point catches unwinds and turns them into an
 //! error receipt (code `I799`).
 
-use potatolang::sandbox::{value_json, CompiledProgram, Dialect, ExecutionReceipt, Sandbox, SandboxError, SandboxRunner};
+use potatolang::sandbox::{value_json, CompiledProgram, Dialect, ExecutionReceipt, Sandbox, SandboxError, SandboxRunner, SandboxWorkspace, WorkspaceSnapshot};
 use potatolang::sandbox_cli::PolicyArgs;
 use ptl_rt::builtins::json::loads;
 use ptl_rt::Value;
@@ -21,7 +23,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Live heap metering for every program this library runs (memory budgets, R224).
 /// It lives in this cdylib only, so it never meets the allocator of `potato` or its tests.
@@ -798,4 +800,358 @@ pub unsafe extern "C" fn ptl_sandbox_free_string(s: *mut c_char) {
     if !s.is_null() {
         drop(unsafe { CString::from_raw(s) });
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// workspaces and snapshots
+
+/// One lock for a workspace and every snapshot and fork that came from it: they share values
+/// whose reference counts are not atomic, so only one call may touch the family at a time.
+/// Calls that find it busy are refused (A606 / NULL / 0); frees wait, or (inside a host tool
+/// callback of the same family) run when the busy call ends.
+struct Family {
+    busy: AtomicBool,
+    owner: AtomicU64,
+    deferred: Mutex<Vec<Deferred>>,
+}
+
+/// A handle freed while its family was busy on this thread.
+enum Deferred {
+    Workspace(usize),
+    Snapshot(usize),
+}
+
+fn thread_tag() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    thread_local! { static TAG: u64 = NEXT.fetch_add(1, Ordering::Relaxed); }
+    TAG.with(|t| *t)
+}
+
+/// The family lock, held for one call.
+struct Held(Arc<Family>);
+
+impl Family {
+    fn new() -> Arc<Family> {
+        Arc::new(Family { busy: AtomicBool::new(false), owner: AtomicU64::new(0), deferred: Mutex::new(vec![]) })
+    }
+    fn try_hold(self: &Arc<Self>) -> Option<Held> {
+        self.busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).ok()?;
+        self.owner.store(thread_tag(), Ordering::Relaxed);
+        Some(Held(self.clone()))
+    }
+    /// Wait for the lock; `None` when this thread holds it already (a host tool callback).
+    fn hold(self: &Arc<Self>) -> Option<Held> {
+        loop {
+            if let Some(h) = self.try_hold() {
+                return Some(h);
+            }
+            if self.owner.load(Ordering::Relaxed) == thread_tag() && self.busy.load(Ordering::Acquire) {
+                return None;
+            }
+            std::thread::yield_now();
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        loop {
+            let items = std::mem::take(&mut *self.0.deferred.lock().unwrap_or_else(|e| e.into_inner()));
+            if items.is_empty() {
+                break;
+            }
+            for d in items {
+                // SAFETY: the handles were live when freed, and nothing uses them any more.
+                let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
+                    match d {
+                        Deferred::Workspace(p) => drop(Box::from_raw(p as *mut PtlWorkspace)),
+                        Deferred::Snapshot(p) => drop(Box::from_raw(p as *mut PtlSnapshot)),
+                    }
+                }));
+            }
+        }
+        self.0.owner.store(0, Ordering::Relaxed);
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+/// An opaque stateful workspace (`PtlWorkspace*` in C).
+pub struct PtlWorkspace {
+    family: Arc<Family>,
+    inner: std::cell::UnsafeCell<WorkspaceInner>,
+}
+
+struct WorkspaceInner {
+    ws: SandboxWorkspace,
+    dialect: Dialect,
+}
+
+/// An opaque workspace snapshot (`PtlSnapshot*` in C).
+pub struct PtlSnapshot {
+    family: Arc<Family>,
+    snap: WorkspaceSnapshot,
+    dialect: Dialect,
+}
+
+fn family_busy() -> SandboxError {
+    bad("the workspace (or a snapshot or fork of it) is in use by another call; use one family per thread, or a lock")
+}
+
+fn workspace_new(text: Option<String>, cb: PtlToolCallback, user_data: *mut c_void, err_json_out: *mut *mut c_char) -> *mut PtlWorkspace {
+    if !err_json_out.is_null() {
+        // SAFETY: the caller passes NULL or a writable `char**`.
+        unsafe { *err_json_out = std::ptr::null_mut() };
+    }
+    let set_err = |e: SandboxError| {
+        if !err_json_out.is_null() {
+            // SAFETY: as above.
+            unsafe { *err_json_out = out(receipt_json(&refused("", e))) };
+        }
+    };
+    let req = match parse_request(text.as_deref().unwrap_or("{}")) {
+        Ok(r) => r,
+        Err(e) => {
+            set_err(e);
+            return std::ptr::null_mut();
+        }
+    };
+    if req.code.is_some() {
+        set_err(bad("a workspace takes no `code` (run turns with ptl_sandbox_workspace_eval)"));
+        return std::ptr::null_mut();
+    }
+    if cb.is_none() && !req.tools.is_empty() {
+        set_err(bad("`tools` needs ptl_sandbox_workspace_new_with_tools and a callback"));
+        return std::ptr::null_mut();
+    }
+    let dialect = req.dialect.unwrap_or(Dialect::Python);
+    let mut sb = req.sandbox(dialect);
+    register_tools(&mut sb, &req.tools, cb, user_data);
+    let inner = WorkspaceInner { ws: sb.workspace(), dialect };
+    Box::into_raw(Box::new(PtlWorkspace { family: Family::new(), inner: std::cell::UnsafeCell::new(inner) }))
+}
+
+fn workspace_new_guarded(text: Option<String>, cb: PtlToolCallback, user_data: *mut c_void, err_json_out: *mut *mut c_char) -> *mut PtlWorkspace {
+    catch_unwind(AssertUnwindSafe(|| workspace_new(text, cb, user_data, err_json_out))).unwrap_or_else(|_| {
+        if !err_json_out.is_null() {
+            unsafe { *err_json_out = out(receipt_json(&refused("", SandboxError::new("I799", "the sandbox library stopped without a result")))) };
+        }
+        std::ptr::null_mut()
+    })
+}
+
+/// Make a stateful workspace from a policy request without `code` (`dialect`, budgets,
+/// `inputs`, `files`, `read_only_files`, `allow_hosts`; NULL means `{}`). On failure returns
+/// NULL and, when `err_json_out` is not NULL, stores an error receipt there.
+///
+/// # Safety
+/// `policy_json` is NULL or NUL-terminated; `err_json_out` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_workspace_new(policy_json: *const c_char, err_json_out: *mut *mut c_char) -> *mut PtlWorkspace {
+    let text = unsafe { arg(policy_json) };
+    workspace_new_guarded(text, None, std::ptr::null_mut(), err_json_out)
+}
+
+/// [`ptl_sandbox_workspace_new`] with host tools for the names in `policy_json.tools`. Forks
+/// of this workspace call the same `cb` with the same `user_data`: both must stay valid until
+/// the workspace and every snapshot and fork of it are freed.
+///
+/// # Safety
+/// As [`ptl_sandbox_workspace_new`]; `cb` follows the header contract.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_workspace_new_with_tools(
+    policy_json: *const c_char,
+    cb: PtlToolCallback,
+    user_data: *mut c_void,
+    err_json_out: *mut *mut c_char,
+) -> *mut PtlWorkspace {
+    let text = unsafe { arg(policy_json) };
+    workspace_new_guarded(text, cb, user_data, err_json_out)
+}
+
+/// Run one turn (`dialect`: `"py"`, `"ptl"` or NULL for the workspace's). Returns the
+/// `ptl.receipt/1` JSON plus `files` (free it with `ptl_sandbox_free_string`). Never NULL. A
+/// failed turn leaves the workspace exactly as it was.
+///
+/// # Safety
+/// `ws` is NULL or a live workspace; `code`/`dialect` are NULL or NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_workspace_eval(ws: *mut PtlWorkspace, code: *const c_char, dialect: *const c_char) -> *mut c_char {
+    let code = unsafe { arg(code) };
+    let dialect = unsafe { arg(dialect) };
+    guarded(|| {
+        let Some(code) = code else { return receipt_json(&refused("", bad("the code is NULL"))) };
+        if ws.is_null() {
+            return receipt_json(&refused(&code, bad("the workspace is NULL")));
+        }
+        // SAFETY: a live workspace (header contract); the family lock keeps calls apart.
+        let w = unsafe { &*ws };
+        let Some(held) = w.family.try_hold() else { return receipt_json(&refused(&code, family_busy())) };
+        let inner = unsafe { &mut *w.inner.get() };
+        let dialect = match dialect.as_deref().map(|d| Dialect::parse(d).ok_or(d)) {
+            None => inner.dialect,
+            Some(Ok(d)) => d,
+            Some(Err(d)) => return receipt_json(&refused(&code, bad(format!("dialect must be py or ptl, got `{d}`")))),
+        };
+        let r = receipt_json(&inner.ws.eval_with_dialect(&code, dialect));
+        drop(held);
+        r
+    })
+}
+
+/// The names of the workspace's variables as a JSON array (free it with
+/// `ptl_sandbox_free_string`); NULL when `ws` is NULL or busy.
+///
+/// # Safety
+/// `ws` is NULL or a live workspace.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_workspace_variables(ws: *mut PtlWorkspace) -> *mut c_char {
+    if ws.is_null() {
+        return std::ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let w = unsafe { &*ws };
+        let held = w.family.try_hold()?;
+        let inner = unsafe { &*w.inner.get() };
+        let names = inner.ws.variables().iter().map(|n| jstr(n)).collect::<Vec<_>>().join(",");
+        drop(held);
+        Some(out(format!("[{names}]")))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Snapshot the workspace in O(1) (free it with `ptl_sandbox_snapshot_free`); NULL when `ws`
+/// is NULL or busy.
+///
+/// # Safety
+/// `ws` is NULL or a live workspace.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_workspace_snapshot(ws: *mut PtlWorkspace) -> *mut PtlSnapshot {
+    if ws.is_null() {
+        return std::ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let w = unsafe { &*ws };
+        let held = w.family.try_hold()?;
+        let inner = unsafe { &*w.inner.get() };
+        let snap = PtlSnapshot { family: w.family.clone(), snap: inner.ws.snapshot(), dialect: inner.dialect };
+        drop(held);
+        Some(Box::into_raw(Box::new(snap)))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// A new independent workspace that starts from `snap` (O(1); free it with
+/// `ptl_sandbox_workspace_free`). It belongs to the same family (one call at a time across the
+/// family) and calls the same host tools as the original workspace. NULL when `snap` is NULL
+/// or the family is busy.
+///
+/// # Safety
+/// `snap` is NULL or a live snapshot.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_snapshot_fork(snap: *const PtlSnapshot) -> *mut PtlWorkspace {
+    if snap.is_null() {
+        return std::ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let s = unsafe { &*snap };
+        let held = s.family.try_hold()?;
+        let inner = WorkspaceInner { ws: s.snap.fork(), dialect: s.dialect };
+        let w = PtlWorkspace { family: s.family.clone(), inner: std::cell::UnsafeCell::new(inner) };
+        drop(held);
+        Some(Box::into_raw(Box::new(w)))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Rewind `ws` to `snap` (variables, definitions, files). 1 on success; 0 when either is NULL,
+/// the family is busy, or `snap` comes from another family (another `workspace_new`).
+///
+/// # Safety
+/// `ws` and `snap` are NULL or live objects of this library.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_workspace_restore(ws: *mut PtlWorkspace, snap: *const PtlSnapshot) -> c_int {
+    if ws.is_null() || snap.is_null() {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let (w, s) = unsafe { (&*ws, &*snap) };
+        if !Arc::ptr_eq(&w.family, &s.family) {
+            return 0;
+        }
+        let Some(held) = w.family.try_hold() else { return 0 };
+        let inner = unsafe { &mut *w.inner.get() };
+        inner.ws.restore(&s.snap);
+        drop(held);
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// Reset `ws` to the state it was made with (mounted files and inputs only). 1 on success; 0
+/// when `ws` is NULL or busy.
+///
+/// # Safety
+/// `ws` is NULL or a live workspace.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_workspace_reset(ws: *mut PtlWorkspace) -> c_int {
+    if ws.is_null() {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let w = unsafe { &*ws };
+        let Some(held) = w.family.try_hold() else { return 0 };
+        unsafe { &mut *w.inner.get() }.ws.reset();
+        drop(held);
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// Free a workspace (NULL is a no-op). Waits while another thread uses its family; from a host
+/// tool callback of the same family, the free happens when the running call ends.
+///
+/// # Safety
+/// `ws` is NULL or a workspace not yet freed; no later call uses it.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_workspace_free(ws: *mut PtlWorkspace) {
+    if ws.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let family = unsafe { (*ws).family.clone() };
+        match family.hold() {
+            Some(held) => {
+                drop(unsafe { Box::from_raw(ws) });
+                drop(held);
+            }
+            None => family.deferred.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::Workspace(ws as usize)),
+        }
+    }));
+}
+
+/// Free a snapshot (NULL is a no-op); as [`ptl_sandbox_workspace_free`] for busy families.
+///
+/// # Safety
+/// `snap` is NULL or a snapshot not yet freed; no later call uses it.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_snapshot_free(snap: *mut PtlSnapshot) {
+    if snap.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let family = unsafe { (*snap).family.clone() };
+        match family.hold() {
+            Some(held) => {
+                drop(unsafe { Box::from_raw(snap) });
+                drop(held);
+            }
+            None => family.deferred.lock().unwrap_or_else(|e| e.into_inner()).push(Deferred::Snapshot(snap as usize)),
+        }
+    }));
 }

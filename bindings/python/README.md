@@ -58,6 +58,27 @@ new runner. `eval_compiled_value` raises `SandboxError` (code `R222`, `R223`, `R
 for `exit(n)` with `n != 0`). One `Sandbox` may be used from several threads; its runner serves
 one call at a time.
 
+### Stateful workspaces
+
+```python
+with Sandbox.strict_python().with_virtual_text("data.csv", "a,b\n1,2\n").workspace() as ws:
+    ws.eval("import numpy as np\nrows = csv.read_dicts('data.csv')\nw = np.ones((4, 4))")
+    ws.eval("def score(xs): return len(xs) * float(np.mean(w))")
+    print(ws.eval("score(rows)").result)          # 1.0: variables and functions persist
+    r = ws.eval("rows = []\n1 // 0")               # a failed turn changes nothing
+    print(r.error_code, ws.eval("len(rows)").result)   # R201 1
+    with ws.snapshot() as snap:                    # O(1), copy-on-write
+        branch = snap.fork()                       # an independent workspace
+        branch.eval("rows.append({'a': '3', 'b': '4'})")
+        ws.restore(snap)                           # rewind
+    print(ws.variables())                          # ['rows', 'w']
+```
+
+Each turn gets fresh fuel, time, output and memory budgets under the same policy. A failed turn
+(compile error, runtime error, R222 to R226) rolls back variables, functions and virtual files.
+A workspace and its snapshots and forks share host tools and one lock (calls from several
+threads wait for each other; a tool that calls back into its own workspace gets `A606`).
+
 ## Test
 
 ```sh

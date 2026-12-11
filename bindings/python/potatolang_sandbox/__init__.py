@@ -8,6 +8,10 @@ Zero dependencies: the standard library and ``ctypes`` over ``libptl_sandbox_c``
     r = sb.eval("rows = csv.read('sales.csv')[1:]\\nsum(int(r[1]) for r in rows)")
     assert r.ok and r.result == 3
 
+Stateful sessions: ``ws = sb.workspace()`` keeps variables, functions and virtual files across
+``ws.eval(...)`` turns (a failed turn changes nothing); ``ws.snapshot()``, ``snap.fork()`` and
+``ws.restore(snap)`` are O(1) copy-on-write.
+
 Every run is deny-by-default (no real disk, network, env, subprocess or FFI: error R222) and
 stops at hard budgets: fuel (R223), live heap memory (R224), wall time (R225), output (R226).
 ``try``/``except`` inside the program can never catch these.
@@ -29,6 +33,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 __all__ = [
     "Sandbox",
+    "Workspace",
+    "WorkspaceSnapshot",
     "CompiledProgram",
     "Receipt",
     "SandboxError",
@@ -133,6 +139,27 @@ def _load() -> ctypes.CDLL:
                 pass
             lib.ptl_sandbox_runner_free.restype = None
             lib.ptl_sandbox_runner_free.argtypes = [ctypes.c_void_p]
+            if hasattr(lib, "ptl_sandbox_workspace_new"):
+                lib.ptl_sandbox_workspace_new.restype = ctypes.c_void_p
+                lib.ptl_sandbox_workspace_new.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+                lib.ptl_sandbox_workspace_new_with_tools.restype = ctypes.c_void_p
+                lib.ptl_sandbox_workspace_new_with_tools.argtypes = [ctypes.c_char_p, _TOOL_CB, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+                lib.ptl_sandbox_workspace_eval.restype = ctypes.c_void_p
+                lib.ptl_sandbox_workspace_eval.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+                lib.ptl_sandbox_workspace_variables.restype = ctypes.c_void_p
+                lib.ptl_sandbox_workspace_variables.argtypes = [ctypes.c_void_p]
+                lib.ptl_sandbox_workspace_snapshot.restype = ctypes.c_void_p
+                lib.ptl_sandbox_workspace_snapshot.argtypes = [ctypes.c_void_p]
+                lib.ptl_sandbox_snapshot_fork.restype = ctypes.c_void_p
+                lib.ptl_sandbox_snapshot_fork.argtypes = [ctypes.c_void_p]
+                lib.ptl_sandbox_workspace_restore.restype = ctypes.c_int
+                lib.ptl_sandbox_workspace_restore.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                lib.ptl_sandbox_workspace_reset.restype = ctypes.c_int
+                lib.ptl_sandbox_workspace_reset.argtypes = [ctypes.c_void_p]
+                lib.ptl_sandbox_workspace_free.restype = None
+                lib.ptl_sandbox_workspace_free.argtypes = [ctypes.c_void_p]
+                lib.ptl_sandbox_snapshot_free.restype = None
+                lib.ptl_sandbox_snapshot_free.argtypes = [ctypes.c_void_p]
             _lib = lib
     return _lib
 
@@ -615,6 +642,26 @@ class Sandbox:
             raise SandboxError("EXIT", f"the program exited with code {r.exit_code}")
         return r.result
 
+    def workspace(self) -> "Workspace":
+        """A stateful ``Workspace`` with this sandbox's policy, files, inputs and tools (a copy:
+        later changes to the sandbox do not reach it). Its default turn dialect is the
+        sandbox's."""
+        lib = _load()
+        if not hasattr(lib, "ptl_sandbox_workspace_new"):
+            raise RuntimeError("the loaded libptl_sandbox_c has no workspaces; rebuild it")
+        data = json.dumps(self._request()).encode()
+        family = _Family()
+        err = ctypes.c_void_p()
+        if self._tools:
+            family.cb = _TOOL_CB(_dispatcher(dict(self._tools), family.escaped))
+            handle = lib.ptl_sandbox_workspace_new_with_tools(data, family.cb, None, ctypes.byref(err))
+        else:
+            handle = lib.ptl_sandbox_workspace_new(data, ctypes.byref(err))
+        if not handle:
+            receipt = Receipt.from_json(_take_string(lib, err.value))
+            raise receipt.error or SandboxError("A606", "the workspace could not be made")
+        return Workspace(handle, lib, family)
+
     def close(self) -> None:
         """Free the native runner (the sandbox stays usable; the next compiled run makes a
         new one)."""
@@ -638,3 +685,180 @@ class Sandbox:
             f"<Sandbox {self.dialect} fuel={self.fuel} memory_mb={self.memory_mb} timeout_ms={self.timeout_ms}"
             f" files={len(self._files) + len(self._read_only)} tools={list(self._tools)}>"
         )
+
+
+# ---------------------------------------------------------------------------------------------
+# stateful workspaces
+
+
+def _dispatcher(tools: Dict[str, ToolFn], escaped: List[BaseException]) -> Callable[..., None]:
+    """The C tool callback body: JSON arguments in, JSON result (or error) out."""
+
+    def dispatch(_user: Any, name: bytes, args_json: bytes, reply: Any, ctx: Any) -> None:
+        try:
+            fn = tools[name.decode()]
+            value = fn(*json.loads(args_json.decode()))
+            text = json.dumps(value)
+        except Exception as e:  # the program sees a failed tool call
+            reply(ctx, f"{type(e).__name__}: {e}".encode(), 1)
+            return
+        except BaseException as e:  # KeyboardInterrupt, SystemExit: re-raised after the run
+            escaped.append(e)
+            reply(ctx, b"the host interrupted the tool call", 1)
+            return
+        reply(ctx, text.encode(), 0)
+
+    return dispatch
+
+
+class _Family:
+    """What a workspace and its snapshots and forks share: the tool callback (alive while any
+    of them is), escaped exceptions, and one lock (the native family serves one call at a
+    time; the lock makes threads wait instead of being refused)."""
+
+    def __init__(self) -> None:
+        self.cb: Any = None
+        self.escaped: List[BaseException] = []
+        self.lock = threading.RLock()
+
+    def rethrow(self) -> None:
+        if self.escaped:
+            e = self.escaped[0]
+            self.escaped.clear()
+            raise e
+
+
+def _busy() -> SandboxError:
+    return SandboxError("A606", "the workspace family is busy (a call from inside a host tool?)")
+
+
+class Workspace:
+    """A stateful sandbox: each ``eval`` continues from the variables, functions, imports and
+    virtual files the last successful turn left. A failed turn (compile error, runtime error,
+    R222-R226) changes nothing. Each turn gets fresh fuel, time, output and memory budgets.
+
+    ``snapshot()`` is O(1) and copy-on-write; ``WorkspaceSnapshot.fork()`` makes an independent
+    workspace from it. Free with ``close()`` or a ``with`` block (``__del__`` frees it too)."""
+
+    def __init__(self, handle: int, lib: ctypes.CDLL, family: _Family):
+        self._handle: Optional[int] = handle
+        self._lib = lib
+        self._family = family
+
+    @property
+    def closed(self) -> bool:
+        return self._handle is None
+
+    def _ptr(self) -> int:
+        if self._handle is None:
+            raise ValueError("the workspace is closed")
+        return self._handle
+
+    def eval(self, code: str, dialect: Optional[str] = None) -> Receipt:
+        """Run one turn (``dialect``: ``"py"``, ``"ptl"`` or ``None`` for the workspace's)."""
+        if dialect is not None and dialect not in ("py", "ptl"):
+            raise ValueError("dialect must be 'py' or 'ptl'")
+        with self._family.lock:
+            text = _take_string(self._lib, self._lib.ptl_sandbox_workspace_eval(self._ptr(), code.encode(), dialect.encode() if dialect else None))
+            self._family.rethrow()
+        return Receipt.from_json(text)
+
+    def variables(self) -> List[str]:
+        """The names of the kept variables, in declaration order."""
+        with self._family.lock:
+            ptr = self._lib.ptl_sandbox_workspace_variables(self._ptr())
+            if not ptr:
+                raise _busy()
+            return json.loads(_take_string(self._lib, ptr))
+
+    def snapshot(self) -> "WorkspaceSnapshot":
+        """The workspace's state now, in O(1)."""
+        with self._family.lock:
+            handle = self._lib.ptl_sandbox_workspace_snapshot(self._ptr())
+        if not handle:
+            raise _busy()
+        return WorkspaceSnapshot(handle, self._lib, self._family)
+
+    def restore(self, snap: "WorkspaceSnapshot") -> None:
+        """Rewind to ``snap`` (it must come from this workspace or a fork of it)."""
+        with self._family.lock:
+            if snap._family is not self._family:
+                raise ValueError("the snapshot belongs to another workspace family")
+            if not self._lib.ptl_sandbox_workspace_restore(self._ptr(), snap._ptr()):
+                raise _busy()
+
+    def reset(self) -> None:
+        """Back to the state the workspace was made with (its files and inputs only)."""
+        with self._family.lock:
+            if not self._lib.ptl_sandbox_workspace_reset(self._ptr()):
+                raise _busy()
+
+    def close(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle:
+            with self._family.lock:
+                self._lib.ptl_sandbox_workspace_free(handle)
+
+    def __enter__(self) -> "Workspace":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def __repr__(self) -> str:
+        return "<Workspace closed>" if self.closed else f"<Workspace {self.variables()}>"
+
+
+class WorkspaceSnapshot:
+    """The complete state of a ``Workspace`` at one moment (O(1), copy-on-write). ``fork()``
+    makes a new independent workspace from it; ``Workspace.restore`` rewinds to it. Free with
+    ``close()`` or a ``with`` block (``__del__`` frees it too)."""
+
+    def __init__(self, handle: int, lib: ctypes.CDLL, family: _Family):
+        self._handle: Optional[int] = handle
+        self._lib = lib
+        self._family = family
+
+    @property
+    def closed(self) -> bool:
+        return self._handle is None
+
+    def _ptr(self) -> int:
+        if self._handle is None:
+            raise ValueError("the snapshot is closed")
+        return self._handle
+
+    def fork(self) -> Workspace:
+        """A new workspace that starts from this snapshot (same host tools)."""
+        with self._family.lock:
+            handle = self._lib.ptl_sandbox_snapshot_fork(self._ptr())
+        if not handle:
+            raise _busy()
+        return Workspace(handle, self._lib, self._family)
+
+    def close(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle:
+            with self._family.lock:
+                self._lib.ptl_sandbox_snapshot_free(handle)
+
+    def __enter__(self) -> "WorkspaceSnapshot":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def __repr__(self) -> str:
+        return "<WorkspaceSnapshot closed>" if self.closed else "<WorkspaceSnapshot>"

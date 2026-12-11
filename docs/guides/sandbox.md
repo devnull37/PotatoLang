@@ -134,12 +134,14 @@ Exit codes: 0 ok, 1 error or capability denied, 2 bad usage, 4 budget exceeded.
 
 ## Code Mode MCP server
 
-`potato code-mode` is a stdio MCP server with three small tools (the whole tool catalog stays under
-2 KB, and a test checks that):
+`potato code-mode` is a stdio MCP server with four small tools (the whole tool catalog stays under
+3.2 KB, and a test checks that):
 
-- `run_code`: run Python 3 (or PotatoLang) in the sandbox and return the receipt.
+- `run_code`: run Python 3 (or PotatoLang) in the sandbox and return the receipt. With
+  `session_id` it runs in a stateful session (see below).
 - `check_code`: diagnostics without running.
-- `sandbox_info`: the limits, the built-in modules and the host tools.
+- `session_manage`: snapshot, fork, restore, reset, delete and list sessions.
+- `sandbox_info`: the limits, the built-in modules, the host tools and the session counts.
 
 The agent writes one short program per task and does its loops, joins and filtering inside the
 sandbox, so only the final result goes back into its context. Server flags set the maximum budgets;
@@ -216,6 +218,31 @@ directly. Each run still gets a fresh VM, heap, virtual filesystem and budget, s
 share no state. Every receipt from `run_code` has `"cache": "hit"` or `"miss"`, and
 `sandbox_info` reports `compiled_cache` (capacity, entries, hits, misses).
 
+### Stateful sessions
+
+`run_code` with a `session_id` runs the code in a named workspace that keeps what the call left at
+the top level: variables (numbers, strings, lists, dicts, sets, tuples, records, tensors),
+functions, `@dataclass` types, imports and virtual files. The first call with a new id makes the
+session with the server's policy, mounts and host tools (its `inputs` are bound then). A call that
+fails (compile error, runtime error, R222 to R226) changes nothing: the session stays exactly as
+it was. Every call still gets its own fuel, time, output and memory budget, at most the server's
+(the memory budget limits what one call allocates; state kept from earlier calls does not count).
+Receipts of session calls carry `"session": {"id", "turns", "variables"}`.
+
+```text
+run_code {"session_id": "s1", "code": "import numpy as np\nrows = csv.read_dicts(\"data.csv\")\nw = np.ones((4, 4))"}
+run_code {"session_id": "s1", "code": "def score(xs): return len(xs) * float(np.mean(w))\nscore(rows)"}
+session_manage {"action": "snapshot", "session_id": "s1", "snapshot_id": "cp1"}
+session_manage {"action": "fork", "snapshot_id": "cp1", "new_session_id": "s2"}
+session_manage {"action": "restore", "session_id": "s1", "snapshot_id": "cp1"}
+```
+
+Snapshots and forks are copy-on-write and take constant time (about a microsecond): they share
+every value, file and definition, and the first write on either side copies only what it
+changes, so a fork never affects the session, the snapshot or other forks. A server holds at most
+32 sessions and 64 snapshots; past that, calls fail with `A606` until `session_manage` deletes
+some. A variable that holds a function value (a lambda) is not kept.
+
 ## Embedding in Rust
 
 [`potato_lang/examples/embed_sandbox.rs`](../../potato_lang/examples/embed_sandbox.rs) is a complete
@@ -271,6 +298,19 @@ fn main() {
 - From C, `ptl_sandbox_runner_new` (a `PtlRunner`) parses a request once and `ptl_sandbox_runner_run_compiled` /
   `ptl_sandbox_runner_run_compiled_value` run compiled programs on it; a runner refuses a
   concurrent or re-entrant call (`A606`) instead of racing.
+- `sandbox.workspace()` (or `SandboxWorkspace::new(policy)`) gives a stateful
+  `SandboxWorkspace`. `ws.eval(code)` / `ws.eval_with_dialect(code, dialect)` run one turn and
+  keep its top-level variables, functions, record types, imports and virtual files; a failed
+  turn (compile error, runtime error, R222 to R226, `exit(n)` with `n != 0`) rolls back
+  completely. `ws.snapshot()` gives a `WorkspaceSnapshot` in constant time, `snap.fork()` an
+  independent workspace, `ws.restore(&snap)` rewinds and `ws.reset()` goes back to the mounted
+  files. `ws.variables()`, `ws.definitions()` and `ws.get(name)` read the state. Each turn is
+  checked after a typed prelude that declares the kept state, and the VM starts with the kept
+  values already in their global slots, so nothing is copied or serialized between turns.
+- From C, `ptl_sandbox_workspace_new` / `_eval` / `_snapshot`, `ptl_sandbox_snapshot_fork`,
+  `ptl_sandbox_workspace_restore` / `_reset` and the matching `_free` calls do the same. A
+  workspace and its snapshots and forks share one lock: one call at a time per family (a
+  concurrent or re-entrant call is refused with `A606`).
 
 ## Python and Node.js packages
 
@@ -284,9 +324,12 @@ Both packages have zero dependencies.
   `.eval(code)`, `.compile(code)` and `.eval_compiled(program)` give a `Receipt` dataclass;
   `.eval_compiled_value(program)` gives just the result and raises `SandboxError` on failure.
   Compiled runs reuse a native runner that the `Sandbox` keeps until its policy changes.
+  `sb.workspace()` gives a stateful `Workspace` (`eval(code, dialect=None)`, `snapshot()`,
+  `restore(snap)`, `reset()`, `variables()`); `WorkspaceSnapshot.fork()` gives a new one.
 - **Node.js / TypeScript** ([`bindings/node`](../../bindings/node)): `Sandbox.strictPython({...})`
   starts one persistent `potato code-mode` worker and multiplexes `eval`, `check` and `info` calls
-  to it. Types are in `index.d.ts`.
+  to it. `sb.session("s1")` is a stateful session (`eval`, `snapshot`, `restore`, `reset`,
+  `delete`), and `sb.fork("cp1", "s2")` forks a snapshot into a new one. Types are in `index.d.ts`.
 - **C and other languages**: [`ptl_sandbox_c/include/ptl_sandbox.h`](../../ptl_sandbox_c/include/ptl_sandbox.h)
   is the C ABI. Requests and receipts are JSON text. Host tools answer through a `reply` function,
   so no memory is freed across the boundary.

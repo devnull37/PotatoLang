@@ -9,6 +9,15 @@
 //   const r = await sb.eval("sum(x * x for x in range(10))");
 //   console.log(r.ok, r.result);   // true 285
 //   await sb.close();
+//
+// Stateful sessions keep variables, functions and virtual files across calls (a failed call
+// changes nothing), with O(1) copy-on-write snapshots and forks in the worker:
+//
+//   const ws = sb.session("s1");
+//   await ws.eval("xs = [1, 2]");
+//   await ws.snapshot("cp1");
+//   const b2 = await sb.fork("cp1", "s2");   // an independent session
+//   await ws.restore("cp1");
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync, statSync } from "node:fs";
@@ -187,7 +196,7 @@ export class CodeModeClient {
     return { result: r.structuredContent, isError: !!r.isError };
   }
 
-  /** The three tools the worker offers (`run_code`, `check_code`, `sandbox_info`). */
+  /** The tools the worker offers (`run_code`, `check_code`, `session_manage`, `sandbox_info`). */
   async listTools() {
     await this.ready;
     return (await this.request("tools/list", {})).tools;
@@ -200,11 +209,12 @@ export class CodeModeClient {
    */
   async runCode(code, opts = {}) {
     const args = { code };
-    for (const k of ["dialect", "inputs", "files", "fuel", "memory_mb", "timeout_ms", "seed"]) {
+    for (const k of ["dialect", "session_id", "inputs", "files", "fuel", "memory_mb", "timeout_ms", "seed"]) {
       if (opts[k] !== undefined) args[k] = opts[k];
     }
     if (opts.memoryMb !== undefined) args.memory_mb = opts.memoryMb;
     if (opts.timeoutMs !== undefined) args.timeout_ms = opts.timeoutMs;
+    if (opts.sessionId !== undefined) args.session_id = opts.sessionId;
     const { result } = await this.callTool("run_code", args);
     if (!result || result.schema !== "ptl.receipt/1") {
       const d = result?.diags?.[0];
@@ -220,6 +230,42 @@ export class CodeModeClient {
     const { result, isError } = await this.callTool("check_code", args);
     if (isError) throw new CodeModeError("check_code failed", { data: result });
     return result;
+  }
+
+  /**
+   * One `session_manage` call (`action`: snapshot, fork, restore, reset, delete, list).
+   * Resolves with the `ptl.session/1` result; rejects with CodeModeError (A606) on failure.
+   */
+  async sessionManage(action, args = {}) {
+    const { result, isError } = await this.callTool("session_manage", { action, ...args });
+    if (isError) {
+      const d = result?.diags?.[0];
+      throw new CodeModeError(d ? `${d.code} ${d.msg || d.message}` : `session_manage ${action} failed`, { data: result });
+    }
+    return result;
+  }
+
+  /** A handle on the named session (made by its first `eval`). */
+  session(id, opts = {}) {
+    return new Session(this, id, opts);
+  }
+
+  /** Fork snapshot `snapshotId` into a new session `newId`; resolves with its handle. */
+  async fork(snapshotId, newId, opts = {}) {
+    const args = { snapshot_id: snapshotId, new_session_id: newId };
+    if (opts.dialect) args.dialect = opts.dialect;
+    await this.sessionManage("fork", args);
+    return new Session(this, newId, opts);
+  }
+
+  /** Every live session (id, dialect, turns, variables) and snapshot id, with the caps. */
+  sessions() {
+    return this.sessionManage("list");
+  }
+
+  /** Delete a snapshot (frees its place under the snapshot cap). */
+  deleteSnapshot(snapshotId) {
+    return this.sessionManage("delete", { snapshot_id: snapshotId });
   }
 
   /** Limits, capabilities, modules, host tools and cache statistics of the worker. */
@@ -245,6 +291,45 @@ export class CodeModeClient {
 
   async [Symbol.asyncDispose]() {
     await this.close();
+  }
+}
+
+/** A named stateful session in the worker (see `CodeModeClient.session`). */
+export class Session {
+  constructor(client, id, opts = {}) {
+    this.client = client;
+    this.id = id;
+    this.options = opts;
+  }
+
+  /** Run one turn; resolves with its receipt (plus `session: {id, turns, variables}`). */
+  eval(code, opts = {}) {
+    return this.client.runCode(code, { ...this.options, ...opts, session_id: this.id });
+  }
+
+  /** Save this session's state as snapshot `snapshotId` (O(1)). */
+  snapshot(snapshotId) {
+    return this.client.sessionManage("snapshot", { session_id: this.id, snapshot_id: snapshotId });
+  }
+
+  /** Rewind this session to snapshot `snapshotId`. */
+  restore(snapshotId) {
+    return this.client.sessionManage("restore", { session_id: this.id, snapshot_id: snapshotId });
+  }
+
+  /** Back to the server's mounts only (no variables, functions or written files). */
+  reset() {
+    return this.client.sessionManage("reset", { session_id: this.id });
+  }
+
+  /** Delete this session (frees its place under the session cap). */
+  delete() {
+    return this.client.sessionManage("delete", { session_id: this.id });
+  }
+
+  /** Fork snapshot `snapshotId` into a new session `newId`. */
+  fork(snapshotId, newId, opts = {}) {
+    return this.client.fork(snapshotId, newId, opts);
   }
 }
 

@@ -40,6 +40,23 @@ await sb.close();
 (`r.ok === false`, `r.error.code`). It rejects with `CodeModeError` only for invalid
 arguments or a dead worker.
 
+### Stateful sessions
+
+```js
+const ws = sb.session("s1");
+await ws.eval("import numpy as np\nrows = csv.read_dicts('data.csv')\nw = np.ones((4, 4))", { files: { "data.csv": "a,b\n1,2\n" } });
+await ws.eval("def score(xs): return len(xs) * float(np.mean(w))");
+(await ws.eval("score(rows)")).result;      // 1.0: variables and functions persist
+await ws.snapshot("cp1");                   // O(1), copy-on-write
+const b2 = await sb.fork("cp1", "s2");      // an independent session
+await ws.restore("cp1");
+await ws.reset();
+await b2.delete();
+```
+
+A failed call changes nothing in its session. The worker holds at most 32 sessions and 64
+snapshots (`CodeModeError` with `A606` past that; `delete` and `sb.deleteSnapshot(id)` free them).
+
 The worker binary is `$PTL_BIN`, else `potato_lang/target/release/potato` (or `debug`) in
 the repository, else `potato` on `PATH`. Build it with
 `cargo build --release --bin potato` in `potato_lang/`.

@@ -19,10 +19,46 @@ describe("Sandbox over potato code-mode", () => {
     await sb.close();
   });
 
-  test("finds the binary and lists three tools", async () => {
+  test("finds the binary and lists four tools", async () => {
     assert.ok(findPotato().endsWith("potato") || findPotato().endsWith("potato.exe"));
     const tools = await sb.listTools();
-    assert.deepEqual(tools.map((t) => t.name), ["run_code", "check_code", "sandbox_info"]);
+    assert.deepEqual(tools.map((t) => t.name), ["run_code", "check_code", "session_manage", "sandbox_info"]);
+  });
+
+  test("sessions keep state; snapshot, fork, restore and reset", async () => {
+    const ws = sb.session("s1");
+    let r = await ws.eval("import numpy as np\nrows = csv.read_dicts('data.csv')\nw = np.ones((4, 4))", { files: { "data.csv": "a,b\n1,2\n3,4\n" } });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual(r.session.variables, ["rows", "w"]);
+    r = await ws.eval("def score(xs): return len(xs) * float(np.mean(w))\nscore(rows)");
+    assert.equal(r.result, 2.0, JSON.stringify(r));
+    // A failed turn changes nothing.
+    r = await ws.eval("rows = []\n1 // 0");
+    assert.equal(r.ok, false);
+    assert.equal(r.error.code, "R201");
+    assert.equal((await ws.eval("len(rows)")).result, 2);
+
+    const snap = await ws.snapshot("cp1");
+    assert.equal(snap.schema, "ptl.session/1");
+    await ws.eval("rows.append({'a': '5', 'b': '6'})");
+    const b2 = await sb.fork("cp1", "s2");
+    assert.equal((await b2.eval("len(rows)")).result, 2, "the fork starts from the snapshot");
+    await b2.eval("rows.pop()\nwith open('b2.txt', 'w') as f: f.write('only in s2')");
+    assert.equal((await ws.eval("len(rows)")).result, 3, "forks never touch the original");
+    assert.equal((await ws.eval("read_file('b2.txt')")).ok, false);
+    await ws.restore("cp1");
+    assert.equal((await ws.eval("len(rows)")).result, 2);
+    await ws.reset();
+    assert.equal((await ws.eval("len(rows)")).ok, false);
+
+    const list = await sb.sessions();
+    assert.deepEqual(list.sessions.map((x) => x.id), ["s1", "s2"]);
+    assert.deepEqual(list.snapshots, ["cp1"]);
+    assert.equal((await sb.info()).sessions.live, 2);
+    await assert.rejects(sb.fork("nope", "s3"), (e) => e instanceof CodeModeError && /A606/.test(e.message));
+    await b2.delete();
+    await sb.deleteSnapshot("cp1");
+    assert.deepEqual((await sb.sessions()).snapshots, []);
   });
 
   test("runs Python and returns a ptl.receipt/1 receipt", async () => {

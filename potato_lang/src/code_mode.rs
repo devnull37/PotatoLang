@@ -15,11 +15,17 @@
 //! (source SHA-256, dialect, input names and values, virtual file names): a repeated call skips
 //! parsing, checking and compiling and runs the bytecode directly. Every run still gets a fresh
 //! VM, heap, virtual filesystem and budget, so cached runs share no state.
+//!
+//! Stateful sessions: `run_code` with a `session_id` runs in a named [`SandboxWorkspace`]
+//! (made on first use with the server's policy, mounts and tools) that keeps variables,
+//! functions and virtual files across calls and rolls a failed call back. `session_manage`
+//! takes O(1) snapshots and forks, restores, resets, deletes and lists them, within fixed
+//! caps ([`MAX_SESSIONS`], [`MAX_SNAPSHOTS`]) so callers cannot exhaust the server's memory.
 
 use crate::error::render::{fix_json, json_list, Obj};
 use crate::mcp::json::{parse, Json};
 use crate::mcp::{check_initialize, no_cursor, schema, serve_with, Rpc};
-use crate::sandbox::{CompiledProgram, Dialect};
+use crate::sandbox::{CompiledProgram, Dialect, SandboxWorkspace, WorkspaceSnapshot};
 use crate::sandbox_cli::{flag_name, flag_value, json_value, PolicyArgs};
 use ptl_rt::sandbox::{normalize_path, CapabilityPolicy};
 use ptl_rt::Value;
@@ -36,8 +42,10 @@ potato code-mode: a Code Mode MCP server on stdio (newline-delimited JSON-RPC)
 
 Usage: potato code-mode [flags]
 
-Agents get three tools: run_code (Python 3 or PotatoLang in the sandbox; returns a
-ptl.receipt/1 receipt), check_code (diagnostics without running) and sandbox_info.
+Agents get four tools: run_code (Python 3 or PotatoLang in the sandbox; returns a
+ptl.receipt/1 receipt; with session_id it keeps state across calls), check_code
+(diagnostics without running), session_manage (snapshot, fork, restore, reset, delete,
+list sessions) and sandbox_info.
 Calls may lower the budgets below these server maximums, never raise them.
 
   --fuel N                  max fuel per call (default 1000000)
@@ -61,12 +69,16 @@ Manifest: {\"tools\": [
 
 /// MCP revisions this server speaks, newest first.
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const INSTRUCTIONS: &str = "Write one short program per task and call run_code; do loops, joins and filtering in code, and return only what you need as the last expression. Python 3 by default. Files: with open(p) as f (modes r, w, a), read_file(p), csv.read(p), json.load(p). Host tools: tools.NAME(...). No real disk, network, env or subprocess (R222); budgets stop runaway code (R223-R226). check_code finds errors without running; sandbox_info lists limits, modules and host tools.";
+const INSTRUCTIONS: &str = "Write one short program per task and call run_code; do loops, joins and filtering in code, and return only what you need as the last expression. Python 3 by default. Files: with open(p) as f (modes r, w, a), read_file(p), csv.read(p), json.load(p). Host tools: tools.NAME(...). No real disk, network, env or subprocess (R222); budgets stop runaway code (R223-R226). Pass session_id to keep variables, functions and files across calls (a failed call changes nothing); session_manage snapshots, forks and restores sessions. check_code finds errors without running; sandbox_info lists limits, modules and host tools.";
 const MODULES: [&str; 15] = ["json", "csv", "re", "math", "random", "hashlib", "base64", "uuid", "datetime", "numpy", "collections", "itertools", "statistics", "functools", "string"];
 const MAX_HTTP_BODY: u64 = 1 << 20;
 const MAX_HTTP_TIMEOUT_MS: u64 = 30_000;
 /// Compiled programs `run_code` keeps (least recently used is dropped first).
 pub const CACHE_CAPACITY: usize = 64;
+/// Live sessions (`run_code` with `session_id`, and forks) a server holds at most.
+pub const MAX_SESSIONS: usize = 32;
+/// Live snapshots a server holds at most.
+pub const MAX_SNAPSHOTS: usize = 64;
 
 // ---------------------------------------------------------------------------------------------
 // host tools from the manifest
@@ -336,6 +348,43 @@ impl CompileCache {
 }
 
 // ---------------------------------------------------------------------------------------------
+// sessions
+
+struct Session {
+    ws: SandboxWorkspace,
+    /// The dialect of calls that name none.
+    dialect: Dialect,
+}
+
+#[derive(Default)]
+struct Sessions {
+    live: BTreeMap<String, Session>,
+    snapshots: BTreeMap<String, (WorkspaceSnapshot, Dialect)>,
+}
+
+/// Session and snapshot ids: 1-64 letters, digits, `-`, `_` or `.`.
+fn session_name<'a>(args: &'a Json, key: &str) -> Result<Option<&'a str>, String> {
+    match args.get(key) {
+        None | Some(Json::Null) => Ok(None),
+        Some(v) => {
+            let id = v.text().ok_or_else(|| format!("`{key}` must be a string"))?;
+            if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+                return Err(format!("`{key}` must be 1-64 letters, digits, `-`, `_` or `.`"));
+            }
+            Ok(Some(id))
+        }
+    }
+}
+
+fn need<'a>(id: Option<&'a str>, key: &str, action: &str) -> Result<&'a str, String> {
+    id.ok_or_else(|| format!("session_manage {action} needs `{key}`"))
+}
+
+fn dialect_name(d: Dialect) -> &'static str {
+    if d == Dialect::Python { "py" } else { "ptl" }
+}
+
+// ---------------------------------------------------------------------------------------------
 // the server
 
 /// The Code Mode MCP server: a policy ceiling, host tools and the MCP lifecycle.
@@ -346,6 +395,7 @@ pub struct CodeMode {
     initialized: bool,
     ready: bool,
     cache: RefCell<CompileCache>,
+    sessions: RefCell<Sessions>,
 }
 
 fn catalog(tools: &[HostTool]) -> String {
@@ -355,8 +405,12 @@ fn catalog(tools: &[HostTool]) -> String {
         let names = tools.iter().map(|t| format!("tools.{}", t.name)).collect::<Vec<_>>().join(", ");
         run.push_str(&format!(" Host tools: {names} (see sandbox_info)."));
     }
+    let id = r#"{"type":"string"}"#;
     let run_schema = format!(
-        r#"{{"type":"object","properties":{{"code":{{"type":"string"}},"dialect":{dialect},"inputs":{{"type":"object","description":"name -> JSON value, bound before the code runs"}},"files":{{"type":"object","description":"virtual path -> text"}},"fuel":{{"type":"integer","minimum":1}},"memory_mb":{{"type":"integer","minimum":1}},"timeout_ms":{{"type":"integer","minimum":1}},"seed":{{"type":"integer","minimum":0}}}},"required":["code"],"additionalProperties":false}}"#
+        r#"{{"type":"object","properties":{{"code":{{"type":"string"}},"dialect":{dialect},"session_id":{{"type":"string","description":"keep variables, functions and files across calls (a failed call changes nothing)"}},"inputs":{{"type":"object","description":"name -> JSON value, bound before the code runs"}},"files":{{"type":"object","description":"virtual path -> text"}},"fuel":{{"type":"integer","minimum":1}},"memory_mb":{{"type":"integer","minimum":1}},"timeout_ms":{{"type":"integer","minimum":1}},"seed":{{"type":"integer","minimum":0}}}},"required":["code"],"additionalProperties":false}}"#
+    );
+    let manage_schema = format!(
+        r#"{{"type":"object","properties":{{"action":{{"type":"string","enum":["snapshot","fork","restore","reset","delete","list"]}},"session_id":{id},"snapshot_id":{id},"new_session_id":{id},"dialect":{dialect}}},"required":["action"],"additionalProperties":false}}"#
     );
     let check_schema = format!(
         r#"{{"type":"object","properties":{{"code":{{"type":"string"}},"dialect":{dialect}}},"required":["code"],"additionalProperties":false}}"#
@@ -367,6 +421,11 @@ fn catalog(tools: &[HostTool]) -> String {
     let list = [
         tool("run_code", &run, &run_schema),
         tool("check_code", "Check a program without running it: errors with line, col, hint and fix.", &check_schema),
+        tool(
+            "session_manage",
+            &format!("O(1) copy-on-write session state: snapshot (session_id, snapshot_id), fork (snapshot_id, new_session_id), restore (session_id, snapshot_id), reset, delete, list. Max {MAX_SESSIONS} sessions, {MAX_SNAPSHOTS} snapshots."),
+            &manage_schema,
+        ),
         tool("sandbox_info", "Budgets, capabilities, built-in modules and host tools of this sandbox.", r#"{"type":"object","properties":{},"additionalProperties":false}"#),
     ];
     format!("{{\"tools\":{}}}", json_list(list))
@@ -377,7 +436,7 @@ type ToolResult = Result<(String, bool), String>;
 impl CodeMode {
     pub fn new(policy: PolicyArgs, tools: Vec<HostTool>) -> Self {
         let catalog = parse(&catalog(&tools)).expect("valid Code Mode tool catalog");
-        CodeMode { policy, tools, catalog, initialized: false, ready: false, cache: RefCell::default() }
+        CodeMode { policy, tools, catalog, initialized: false, ready: false, cache: RefCell::default(), sessions: RefCell::default() }
     }
 
     /// Handle one JSON-RPC line (for tests and embedders); `None` for notifications.
@@ -389,6 +448,7 @@ impl CodeMode {
         match name {
             "run_code" => self.run_code(args),
             "check_code" => self.check_code(args),
+            "session_manage" => self.session_manage(args),
             "sandbox_info" => Ok((self.info(), false)),
             _ => Err(format!("unknown tool `{name}`")),
         }
@@ -421,6 +481,9 @@ impl CodeMode {
         p.timeout_ms = Self::clamp(args, "timeout_ms", p.timeout_ms);
         if let Some(Json::Number(n)) = args.get("seed") {
             p.seed = n.parse().map_err(|_| "seed must be a whole number below 2^64")?;
+        }
+        if let Some(id) = session_name(args, "session_id")? {
+            return self.run_in_session(id, code, args, &p);
         }
         let mut sb = p.sandbox(dialect);
         let mut key = CacheKey {
@@ -459,6 +522,155 @@ impl CodeMode {
         json.pop();
         json.push_str(&format!(",\"limits\":{},\"cache\":\"{}\"}}", p.limits_json(), if hit { "hit" } else { "miss" }));
         Ok((json, !receipt.ok))
+    }
+
+    /// The files of a call, checked (never a server mount).
+    fn call_files<'a>(&self, args: &'a Json) -> Result<Vec<(String, &'a str)>, String> {
+        let mut out = vec![];
+        if let Some(files) = args.get("files") {
+            for (path, text) in files.object()? {
+                let text = text.text().ok_or_else(|| format!("files.{path} must be a string"))?;
+                let normal = normalize_path(path);
+                if normal.is_empty() || self.policy.mounts.iter().any(|m| m.path == normal) {
+                    return Err(format!("files.{path}: the path is empty or a server mount"));
+                }
+                out.push((normal, text));
+            }
+        }
+        Ok(out)
+    }
+
+    /// A new workspace with the server's mounts and tools, plus the call's inputs.
+    fn new_workspace(&self, p: &PolicyArgs, dialect: Dialect, args: &Json) -> Result<SandboxWorkspace, String> {
+        let mut sb = p.sandbox(dialect);
+        if let Some(inputs) = args.get("inputs") {
+            for (name, value) in inputs.object()? {
+                let value = json_value(&value.dump()).map_err(|e| format!("inputs.{name}: {e}"))?;
+                sb = sb.with_input(name, value);
+            }
+        }
+        for tool in &self.tools {
+            let tool = tool.clone();
+            sb.register_tool(&tool.name.clone(), move |args, _| tool.call(args));
+        }
+        Ok(sb.workspace())
+    }
+
+    /// `run_code` with a `session_id`: one turn in that session (made on first use).
+    fn run_in_session(&self, id: &str, code: &str, args: &Json, p: &PolicyArgs) -> ToolResult {
+        let files = self.call_files(args)?;
+        let mut sessions = self.sessions.borrow_mut();
+        if !sessions.live.contains_key(id) {
+            if sessions.live.len() >= MAX_SESSIONS {
+                return Err(format!("too many sessions (at most {MAX_SESSIONS}); delete one with session_manage"));
+            }
+            let dialect = Self::dialect(args)?;
+            let ws = self.new_workspace(p, dialect, args)?;
+            sessions.live.insert(id.to_string(), Session { ws, dialect });
+        } else if args.get("inputs").is_some() {
+            return Err("`inputs` bind only when a call makes its session (use files or code to add data)".into());
+        }
+        let session = sessions.live.get_mut(id).expect("the session exists");
+        let dialect = match args.get("dialect") {
+            Some(_) => Self::dialect(args)?,
+            None => session.dialect,
+        };
+        let ws = &mut session.ws;
+        // The call's budgets (never above the server's) hold for this turn.
+        ws.policy_mut().limits = p.policy(dialect).limits;
+        for (path, text) in files {
+            ws.virtual_fs_mut().insert(&path, text.as_bytes().to_vec(), false);
+        }
+        let receipt = ws.eval_with_dialect(code, dialect);
+        let variables = json_list(ws.variables().iter().map(|v| crate::error::json_str(v)));
+        let mut json = receipt.to_json();
+        json.pop();
+        let session = Obj::new().str("id", id).num("turns", ws.turns()).raw("variables", &variables).finish();
+        json.push_str(&format!(",\"limits\":{},\"session\":{session}}}", p.limits_json()));
+        Ok((json, !receipt.ok))
+    }
+
+    fn session_manage(&self, args: &Json) -> ToolResult {
+        let action = args.get("action").and_then(Json::text).ok_or("session_manage needs `action`")?;
+        let session_id = session_name(args, "session_id")?;
+        let snapshot_id = session_name(args, "snapshot_id")?;
+        let new_id = session_name(args, "new_session_id")?;
+        let dialect = args.get("dialect").map(|_| Self::dialect(args)).transpose()?;
+        let mut guard = self.sessions.borrow_mut();
+        let s = &mut *guard;
+        let unknown_session = |id: &str| format!("unknown session `{id}`");
+        let unknown_snapshot = |id: &str| format!("unknown snapshot `{id}`");
+        let mut out = Obj::new().str("schema", "ptl.session/1").bool("ok", true).str("action", action);
+        match action {
+            "snapshot" => {
+                let id = need(session_id, "session_id", action)?;
+                let snap_id = need(snapshot_id, "snapshot_id", action)?;
+                let session = s.live.get(id).ok_or_else(|| unknown_session(id))?;
+                if !s.snapshots.contains_key(snap_id) && s.snapshots.len() >= MAX_SNAPSHOTS {
+                    return Err(format!("too many snapshots (at most {MAX_SNAPSHOTS}); delete one with session_manage"));
+                }
+                let snap = session.ws.snapshot();
+                out = out.str("session_id", id).str("snapshot_id", snap_id).raw("variables", &json_list(snap.variables().iter().map(|v| crate::error::json_str(v))));
+                s.snapshots.insert(snap_id.to_string(), (snap, session.dialect));
+            }
+            "fork" => {
+                let snap_id = need(snapshot_id, "snapshot_id", action)?;
+                let new = need(new_id, "new_session_id", action)?;
+                let (snap, d) = s.snapshots.get(snap_id).ok_or_else(|| unknown_snapshot(snap_id))?;
+                if s.live.contains_key(new) {
+                    return Err(format!("session `{new}` already exists"));
+                }
+                if s.live.len() >= MAX_SESSIONS {
+                    return Err(format!("too many sessions (at most {MAX_SESSIONS}); delete one with session_manage"));
+                }
+                let session = Session { ws: snap.fork(), dialect: dialect.unwrap_or(*d) };
+                out = out.str("snapshot_id", snap_id).str("session_id", new).str("dialect", dialect_name(session.dialect));
+                s.live.insert(new.to_string(), session);
+            }
+            "restore" => {
+                let id = need(session_id, "session_id", action)?;
+                let snap_id = need(snapshot_id, "snapshot_id", action)?;
+                let (snap, _) = s.snapshots.get(snap_id).ok_or_else(|| unknown_snapshot(snap_id))?;
+                let session = s.live.get_mut(id).ok_or_else(|| unknown_session(id))?;
+                session.ws.restore(snap);
+                out = out.str("session_id", id).str("snapshot_id", snap_id).raw("variables", &json_list(session.ws.variables().iter().map(|v| crate::error::json_str(v))));
+            }
+            "reset" => {
+                let id = need(session_id, "session_id", action)?;
+                let session = s.live.get_mut(id).ok_or_else(|| unknown_session(id))?;
+                session.ws.reset();
+                if let Some(d) = dialect {
+                    session.dialect = d;
+                }
+                out = out.str("session_id", id);
+            }
+            "delete" => {
+                if session_id.is_none() && snapshot_id.is_none() {
+                    return Err("session_manage delete needs `session_id` or `snapshot_id`".into());
+                }
+                if let Some(id) = session_id {
+                    s.live.remove(id).ok_or_else(|| unknown_session(id))?;
+                    out = out.str("session_id", id);
+                }
+                if let Some(id) = snapshot_id {
+                    s.snapshots.remove(id).ok_or_else(|| unknown_snapshot(id))?;
+                    out = out.str("snapshot_id", id);
+                }
+            }
+            "list" => {}
+            other => return Err(format!("unknown action `{other}` (snapshot, fork, restore, reset, delete, list)")),
+        }
+        let sessions = json_list(s.live.iter().map(|(id, x)| {
+            Obj::new()
+                .str("id", id)
+                .str("dialect", dialect_name(x.dialect))
+                .num("turns", x.ws.turns())
+                .raw("variables", &json_list(x.ws.variables().iter().map(|v| crate::error::json_str(v))))
+                .finish()
+        }));
+        let snapshots = json_list(s.snapshots.keys().map(|k| crate::error::json_str(k)));
+        out = out.raw("sessions", &sessions).raw("snapshots", &snapshots).num("max_sessions", MAX_SESSIONS).num("max_snapshots", MAX_SNAPSHOTS);
+        Ok((out.finish(), false))
     }
 
     /// Run `code` from the compiled cache (`true`), or compile, cache and run it (`false`).
@@ -563,6 +775,10 @@ impl CodeMode {
             .raw("mounts", &mounts)
             .raw("tools", &tools)
             .raw("compiled_cache", &self.cache.borrow().json())
+            .raw("sessions", &{
+                let s = self.sessions.borrow();
+                Obj::new().num("live", s.live.len()).num("max", MAX_SESSIONS).num("snapshots", s.snapshots.len()).num("max_snapshots", MAX_SNAPSHOTS).finish()
+            })
             .str("files", "with open(p) as f (r, w, a), read_file(p), write_file(p, s), csv.read(p), json.load(p) on virtual files")
             .str("result", "the last top-level expression (else a global `result`)")
             .finish()
@@ -631,7 +847,7 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
     if args.first().map(String::as_str) != Some("code-mode") {
         return None;
     }
-    let server = match configure(&args[1..]) {
+    let (policy, tools) = match configure(&args[1..]) {
         Ok(Some(s)) => s,
         Ok(None) => {
             print!("{USAGE}");
@@ -647,7 +863,8 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
             .name("potato-code-mode".into())
             .stack_size(64 << 20)
             .spawn(move || {
-                let mut server = server;
+                // Made on the server thread: sessions hold thread-local (`Rc`) values.
+                let mut server = CodeMode::new(policy, tools);
                 serve_with(&mut server, io::stdin().lock(), io::stdout().lock())
             })
             .map_or(70, |t| match t.join() {
@@ -661,8 +878,8 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
     )
 }
 
-/// The server for these flags; `Ok(None)` for `--help`.
-fn configure(args: &[String]) -> Result<Option<CodeMode>, String> {
+/// The server's policy and host tools for these flags; `Ok(None)` for `--help`.
+fn configure(args: &[String]) -> Result<Option<(PolicyArgs, Vec<HostTool>)>, String> {
     let mut policy = PolicyArgs::default();
     let mut tools = vec![];
     let mut i = 0;
@@ -680,5 +897,5 @@ fn configure(args: &[String]) -> Result<Option<CodeMode>, String> {
         }
         i += 1;
     }
-    Ok(Some(CodeMode::new(policy, tools)))
+    Ok(Some((policy, tools)))
 }

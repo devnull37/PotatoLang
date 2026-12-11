@@ -39,6 +39,9 @@ export interface ToolsManifest {
 
 export interface RunOptions {
   dialect?: Dialect;
+  /** Run inside this named stateful session (made on first use). */
+  session_id?: string;
+  sessionId?: string;
   /** name -> JSON value, bound as typed globals before the code runs. */
   inputs?: Record<string, unknown>;
   /** Writable virtual files for this call: path -> text. */
@@ -88,7 +91,24 @@ export interface Receipt {
   virtual_files_written: string[];
   native_calls: number;
   limits: { fuel: number; memory_mb: number; timeout_ms: number; output_kb: number };
-  cache: "hit" | "miss";
+  /** Stateless calls: whether the compiled-program cache had the program. */
+  cache?: "hit" | "miss";
+  /** Session calls: the session after the call. */
+  session?: { id: string; turns: number; variables: string[] };
+}
+
+/** `ptl.session/1`: the outcome of a `session_manage` call. */
+export interface SessionResult {
+  schema: "ptl.session/1";
+  ok: true;
+  action: "snapshot" | "fork" | "restore" | "reset" | "delete" | "list";
+  session_id?: string;
+  snapshot_id?: string;
+  variables?: string[];
+  sessions: Array<{ id: string; dialect: Dialect; turns: number; variables: string[] }>;
+  snapshots: string[];
+  max_sessions: number;
+  max_snapshots: number;
 }
 
 export interface Diagnostic {
@@ -121,6 +141,7 @@ export interface SandboxInfo {
   mounts: Array<{ path: string; bytes: number; writable: boolean }>;
   tools: Array<{ name: string; call: string; kind: string; description: string }>;
   compiled_cache: { capacity: number; entries: number; hits: number; misses: number };
+  sessions: { live: number; max: number; snapshots: number; max_snapshots: number };
   [key: string]: unknown;
 }
 
@@ -144,8 +165,29 @@ export declare class CodeModeClient {
   runCode(code: string, opts?: RunOptions): Promise<Receipt>;
   checkCode(code: string, opts?: { dialect?: Dialect }): Promise<CheckResult>;
   sandboxInfo(): Promise<SandboxInfo>;
+  sessionManage(action: SessionResult["action"], args?: Record<string, unknown>): Promise<SessionResult>;
+  /** A handle on the named stateful session (made by its first eval). */
+  session(id: string, opts?: RunOptions): Session;
+  /** Fork snapshot `snapshotId` into a new session `newId`. */
+  fork(snapshotId: string, newId: string, opts?: { dialect?: Dialect }): Promise<Session>;
+  sessions(): Promise<SessionResult>;
+  deleteSnapshot(snapshotId: string): Promise<SessionResult>;
   close(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
+}
+
+/** A named stateful session in the worker: variables, functions and files persist across
+ * eval calls; a failed call changes nothing. Snapshots and forks are O(1) copy-on-write. */
+export declare class Session {
+  constructor(client: CodeModeClient, id: string, opts?: RunOptions);
+  readonly client: CodeModeClient;
+  readonly id: string;
+  eval(code: string, opts?: RunOptions): Promise<Receipt>;
+  snapshot(snapshotId: string): Promise<SessionResult>;
+  restore(snapshotId: string): Promise<SessionResult>;
+  reset(): Promise<SessionResult>;
+  delete(): Promise<SessionResult>;
+  fork(snapshotId: string, newId: string, opts?: { dialect?: Dialect }): Promise<Session>;
 }
 
 export declare class Sandbox extends CodeModeClient {

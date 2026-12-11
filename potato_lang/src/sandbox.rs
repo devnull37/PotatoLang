@@ -47,6 +47,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use crate::py_dialect::Dialect;
+pub use workspace::{SandboxWorkspace, WorkspaceSnapshot};
+
+#[path = "sandbox_workspace.rs"]
+mod workspace;
 pub use ptl_rt::sandbox::{Capability, CapabilityPolicy, SandboxLimits};
 
 /// The file name diagnostics use for sandboxed programs.
@@ -616,6 +620,8 @@ impl Sandbox {
             inputs: self.inputs.clone(),
             policy: self.policy.clone(),
             vfs: self.vfs.clone(),
+            known: None,
+            skip: None,
         }
     }
 
@@ -783,7 +789,7 @@ impl RunCore {
             if let Err(error) = c.facts.check(&policy.capabilities, c.offset, c.map.as_deref()) {
                 return Run { exit_code: 1, error: Some(error), result: None, elapsed: Duration::ZERO, native_calls: 0 };
             }
-            run_program(policy, c, local, state, runtime, Some(buffers), true, timed)
+            run_program(policy, c, local, state, runtime, Some(buffers), true, timed, None)
         }))
         .ok()?;
         self.poisoned = false;
@@ -1352,6 +1358,11 @@ struct Job {
     inputs: Vec<(String, String)>,
     policy: SandboxPolicy,
     vfs: VirtualFs,
+    /// Python dialect in a workspace: the names and imports earlier turns left.
+    known: Option<Arc<crate::py_dialect::Known>>,
+    /// Prelude lines (1-based, inclusive) whose top-level statements are checked but not
+    /// compiled: a workspace's typed declarations of variables it seeds before the run.
+    skip: Option<(usize, usize)>,
 }
 
 enum Event {
@@ -1457,7 +1468,10 @@ fn sandbox_error(d: &Diag, offset: usize, map: Option<&crate::py_dialect::Loweri
 
 /// Check and compile a job on this thread.
 fn compile_job(job: &Job) -> Result<(Arc<CompiledInner>, Local), SandboxError> {
-    let prepared = prepare(job)?;
+    let mut prepared = prepare(job)?;
+    if let Some((first, last)) = job.skip {
+        prepared.checked.hir.program.body.retain(|s| !(first..=last).contains(&(s.pos.line as usize)));
+    }
     let program = crate::vm::yukon::compile_hir(&prepared.checked.hir, &prepared.source, SANDBOX_FILE)
         .map_err(|d| sandbox_error(&d, job.prelude_lines, prepared.map.as_deref()))?;
     let inner = Arc::new(CompiledInner {
@@ -1531,7 +1545,7 @@ fn prepare(job: &Job) -> Result<Prepared, SandboxError> {
                 last = Some((text, capture));
                 c
             };
-            match crate::py_dialect::lower_checked(&job.source, SANDBOX_FILE, offset, &mut check_text) {
+            match crate::py_dialect::lower_checked_known(&job.source, SANDBOX_FILE, offset, job.known.as_deref(), &mut check_text) {
                 Ok((lowering, checked)) => {
                     let (text, capture) = last.expect("lower_checked checks at least once");
                     (checked, text, capture, Some(Arc::new(lowering)))
@@ -1606,7 +1620,7 @@ fn execute(
     let mut host = SandboxHost::new(&state.config, vfs.clone()).with_stdin(&policy.stdin);
     host.tools = Some(tool);
     let mut runtime = Runtime::new(ObservedHost { inner: host, view }, policy.seed);
-    let run = run_program(policy, c, local, state, &mut runtime, None, false, true);
+    let run = run_program(policy, c, local, state, &mut runtime, None, false, true, None);
     let result = run.result.and_then(|v| pack(v).ok());
     let host = runtime.host.inner;
     let written = host.vfs.written();
@@ -1624,9 +1638,22 @@ struct Run {
     native_calls: u64,
 }
 
+/// Globals a workspace turn hands to the VM before the run and takes back after it.
+#[derive(Default)]
+struct GlobalIo {
+    /// (slot, value) to set before the program starts.
+    seed: Vec<(usize, Value)>,
+    /// Slots to read after the run.
+    capture: Vec<usize>,
+    /// The values of `capture` after the run (`None`: never assigned).
+    out: Vec<Option<Value>>,
+}
+
 /// Run a compiled program on a ready host and runtime (a new VM, on `buffers` when given;
 /// JIT code is reused). `fresh`: the state was reset just now, so its clock starts here.
-/// `timed`: measure the run's active time (receipts report it).
+/// `timed`: measure the run's active time (receipts report it). `io`: globals to seed and
+/// capture (workspaces).
+#[allow(clippy::too_many_arguments)]
 fn run_program(
     policy: &SandboxPolicy,
     c: &CompiledInner,
@@ -1636,6 +1663,7 @@ fn run_program(
     mut buffers: Option<&mut ptl_vm::VmBuffers>,
     fresh: bool,
     timed: bool,
+    mut io: Option<&mut GlobalIo>,
 ) -> Run {
     let offset = c.offset;
     let program: &ptl_vm::Program = &local.program;
@@ -1664,6 +1692,20 @@ fn run_program(
         };
         vm.max_depth = 1000;
         vm.truthy = c.dialect == Dialect::Python;
+        if let Some(io) = io.as_deref_mut() {
+            if !io.seed.is_empty() {
+                let n = program.globals.len();
+                let mut values = vec![Value::None; n];
+                let mut live = vec![false; n];
+                for (slot, v) in std::mem::take(&mut io.seed) {
+                    if slot < n {
+                        values[slot] = v;
+                        live[slot] = true;
+                    }
+                }
+                vm.restore_globals(&values, &live);
+            }
+        }
         #[cfg(feature = "jit")]
         let stats = if !policy.jit {
             None
@@ -1696,6 +1738,9 @@ fn run_program(
         };
         let run = vm.run(runtime);
         let result = local.result_slot.and_then(|slot| vm.global(slot).cloned());
+        if let Some(io) = io.as_deref_mut() {
+            io.out = io.capture.iter().map(|&slot| vm.global(slot).cloned()).collect();
+        }
         #[cfg(feature = "jit")]
         if let Some((stats, before)) = stats {
             native_calls = (stats.borrow().native_calls - before) as u64;

@@ -13,6 +13,8 @@
  *   - `const char*` results (version, program hash) are owned by the library: never free them.
  *   - Programs from ptl_sandbox_compile*() are released with ptl_sandbox_free_program().
  *   - Runners from ptl_sandbox_runner_new*() are released with ptl_sandbox_runner_free().
+ *   - Workspaces (ptl_sandbox_workspace_new*(), ptl_sandbox_snapshot_fork()) are released with
+ *     ptl_sandbox_workspace_free(); snapshots with ptl_sandbox_snapshot_free().
  *   - Host tools answer through `reply` (see PtlToolCallback); the library copies the text
  *     before `reply` returns, so the tool keeps ownership of its own buffer.
  *
@@ -42,10 +44,14 @@
  *   "native_calls":..,"files":{path: text written by the program}}
  *
  * THREADS: every call is independent and may run on any thread. A PtlCompiledProgram is
- * immutable and may be shared by concurrent calls on several threads.
+ * immutable and may be shared by concurrent calls on several threads. A workspace and every
+ * snapshot and fork made from it form one "family" that shares values: one call at a time
+ * per family (a concurrent or re-entrant call is refused with A606 / NULL / 0, never raced).
  */
 #ifndef PTL_SANDBOX_H
 #define PTL_SANDBOX_H
+
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -53,6 +59,8 @@ extern "C" {
 
 typedef struct PtlCompiledProgram PtlCompiledProgram;
 typedef struct PtlRunner PtlRunner;
+typedef struct PtlWorkspace PtlWorkspace;
+typedef struct PtlSnapshot PtlSnapshot;
 
 /* How a host tool answers. `text` is a JSON value when is_error == 0, else an error message
  * the program sees as a failed tool call (R218). The text is copied before reply returns.
@@ -138,6 +146,53 @@ const char *ptl_sandbox_program_sha256(const PtlCompiledProgram *prog);
 
 /* Free a compiled program (NULL is a no-op). No call may use it afterwards. */
 void ptl_sandbox_free_program(PtlCompiledProgram *prog);
+
+/* ---- Stateful workspaces ----------------------------------------------------------------
+ * A workspace runs one program ("turn") after another. A successful turn keeps its top-level
+ * variables (scalars, strings, lists, dicts, sets, tuples, records, tensors), functions,
+ * record types, imports and virtual files for later turns; a failed turn (compile error,
+ * runtime error, R222-R226, exit(n != 0)) changes nothing. Every turn gets fresh fuel,
+ * wall-time, output and memory budgets under the same policy. Snapshots and forks are O(1)
+ * and copy on write: a fork's changes never reach the workspace, the snapshot or other forks.
+ * Variables that hold function values (lambdas) are not kept. */
+
+/* A workspace from a policy request without `code` (dialect = default turn dialect, budgets,
+ * inputs, files, read_only_files, allow_hosts; NULL means "{}"). NULL on failure, with an
+ * error receipt in *err_json_out when err_json_out != NULL (set to NULL on success). */
+PtlWorkspace *ptl_sandbox_workspace_new(const char *policy_json, char **err_json_out);
+
+/* As ptl_sandbox_workspace_new; tools.NAME(...) for each NAME in policy_json.tools calls `cb`.
+ * Forks made from this workspace's snapshots call the same `cb` with the same `user_data`:
+ * both must stay valid until the workspace and all its snapshots and forks are freed. */
+PtlWorkspace *ptl_sandbox_workspace_new_with_tools(const char *policy_json, PtlToolCallback cb,
+                                                   void *user_data, char **err_json_out);
+
+/* Run one turn. `dialect`: "py", "ptl" or NULL (the workspace's). Returns the receipt plus
+ * "files" (free with ptl_sandbox_free_string). Never NULL. */
+char *ptl_sandbox_workspace_eval(PtlWorkspace *ws, const char *code, const char *dialect);
+
+/* The names of the workspace's variables as a JSON array (free with ptl_sandbox_free_string);
+ * NULL when ws is NULL or its family is busy. */
+char *ptl_sandbox_workspace_variables(PtlWorkspace *ws);
+
+/* O(1) snapshot of the workspace (free with ptl_sandbox_snapshot_free); NULL if busy. */
+PtlSnapshot *ptl_sandbox_workspace_snapshot(PtlWorkspace *ws);
+
+/* A new independent workspace starting from `snap` (O(1); free with
+ * ptl_sandbox_workspace_free). Same family and same host tools as the original. NULL if busy. */
+PtlWorkspace *ptl_sandbox_snapshot_fork(const PtlSnapshot *snap);
+
+/* Rewind ws to snap. 1 on success; 0 if either is NULL, the family is busy, or snap belongs to
+ * another family. */
+int ptl_sandbox_workspace_restore(PtlWorkspace *ws, const PtlSnapshot *snap);
+
+/* Back to the state the workspace was made with. 1 on success; 0 if NULL or busy. */
+int ptl_sandbox_workspace_reset(PtlWorkspace *ws);
+
+/* Free a workspace / snapshot (NULL is a no-op). A free waits while another thread uses the
+ * family; from a host tool callback of the same family it happens when that call ends. */
+void ptl_sandbox_workspace_free(PtlWorkspace *ws);
+void ptl_sandbox_snapshot_free(PtlSnapshot *snap);
 
 /* Free a string this library returned (NULL is a no-op). */
 void ptl_sandbox_free_string(char *s);

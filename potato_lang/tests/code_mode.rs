@@ -247,7 +247,7 @@ const MANIFEST: &str = r#"{"tools": [
 ]}"#;
 
 #[test]
-fn code_mode_serves_three_compact_tools() {
+fn code_mode_serves_four_compact_tools() {
     let manifest = write("manifest.json", MANIFEST);
     let calls: Vec<(&str, String)> = vec![
         ("tools/list", "{}".into()),
@@ -276,9 +276,9 @@ fn code_mode_serves_three_compact_tools() {
 
     let Value::List(tools) = at(&r[1], &["result", "tools"]) else { panic!("no tools") };
     let names: Vec<String> = tools.iter().map(|t| s(&at(t, &["name"]))).collect();
-    assert_eq!(names, ["run_code", "check_code", "sandbox_info"]);
+    assert_eq!(names, ["run_code", "check_code", "session_manage", "sandbox_info"]);
     let listing = s(&r[1]).len();
-    assert!(listing < 2000, "the tool catalog must stay small ({listing} bytes)");
+    assert!(listing < 3200, "the tool catalog must stay small ({listing} bytes)");
     assert!(s(&at(&tools.get(0).unwrap().clone(), &["description"])).contains("tools.lookup_item"));
 
     let (info, err) = tool_result(&r[2]);
@@ -623,4 +623,116 @@ fn check_code_bounds_fix_verification() {
     let (small, _) = tool_result(&r[2]);
     let Value::List(diags) = at(&small, &["diagnostics"]) else { panic!() };
     assert!(diags.iter().any(|d| at(d, &["fix"]) != Value::None), "{}", s(&small));
+}
+
+/// The run_code receipt (or error) and the session block of a reply.
+fn session_of(reply: &Value) -> (Value, bool) {
+    tool_result(reply)
+}
+
+#[test]
+fn code_mode_sessions_keep_state_and_fork_from_snapshots() {
+    let mut calls: Vec<(&str, String)> = vec![
+        // 1-3: a session keeps variables, functions, imports and files across calls.
+        call("run_code", r#"{"code":"import numpy as np\nrows = csv.read_dicts(\"data.csv\")\nw = np.ones((4, 4))","session_id":"s1","files":{"data.csv":"a,b\n1,2\n3,4\n"}}"#),
+        call("run_code", r#"{"code":"def score(xs): return len(xs) * float(np.mean(w))\nscore(rows)","session_id":"s1"}"#),
+        call("run_code", r#"{"code":"with open(\"out.txt\", \"w\") as f: f.write(str(score(rows)))\nread_file(\"out.txt\")","session_id":"s1"}"#),
+        // 4: a failed call changes nothing.
+        call("run_code", r#"{"code":"rows = []\nwhile True:\n    pass","session_id":"s1","fuel":1000}"#),
+        call("run_code", r#"{"code":"len(rows)","session_id":"s1"}"#),
+        // 6-9: snapshot, change, fork from the snapshot, restore.
+        call("session_manage", r#"{"action":"snapshot","session_id":"s1","snapshot_id":"cp1"}"#),
+        call("run_code", r#"{"code":"rows.append({\"a\": \"5\", \"b\": \"6\"})\nlen(rows)","session_id":"s1"}"#),
+        call("session_manage", r#"{"action":"fork","snapshot_id":"cp1","new_session_id":"s2"}"#),
+        call("run_code", r#"{"code":"len(rows)","session_id":"s2"}"#),
+        call("session_manage", r#"{"action":"restore","session_id":"s1","snapshot_id":"cp1"}"#),
+        call("run_code", r#"{"code":"len(rows)","session_id":"s1"}"#),
+        // 12-13: reset, then the old names are gone.
+        call("session_manage", r#"{"action":"reset","session_id":"s2"}"#),
+        call("run_code", r#"{"code":"len(rows)","session_id":"s2"}"#),
+        // 14-15: list, info.
+        call("session_manage", r#"{"action":"list"}"#),
+        call("sandbox_info", "{}"),
+        // 16-18: errors are A606 tool errors.
+        call("session_manage", r#"{"action":"fork","snapshot_id":"nope","new_session_id":"s3"}"#),
+        call("run_code", r#"{"code":"1","session_id":"bad id!"}"#),
+        call("run_code", r#"{"code":"1","session_id":"s1","inputs":{"x":1}}"#),
+        // 19: a stateless call still uses the compiled cache and sees no session state.
+        call("run_code", r#"{"code":"len(rows)"}"#),
+    ];
+    // 20-52: the session cap (32): s1 and s2 exist, so 30 more fit and the 31st fails.
+    for i in 0..31 {
+        calls.push(call("run_code", &format!(r#"{{"code":"x = {i}","session_id":"cap{i}"}}"#)));
+    }
+    // The snapshot cap (64): cp1 exists, so 63 more fit and the 64th fails.
+    for i in 0..64 {
+        calls.push(call("session_manage", &format!(r#"{{"action":"snapshot","session_id":"s1","snapshot_id":"snap{i}"}}"#)));
+    }
+    calls.push(call("session_manage", r#"{"action":"delete","session_id":"cap0","snapshot_id":"snap0"}"#));
+    calls.push(call("run_code", r#"{"code":"y = 1","session_id":"after_delete"}"#));
+    let calls: Vec<(&str, &str)> = calls.iter().map(|(m, p)| (*m, p.as_str())).collect();
+    let r = mcp(&[], &calls);
+
+    let (t1, err) = session_of(&r[1]);
+    assert!(!err, "{}", s(&t1));
+    assert_eq!(s(&at(&t1, &["session", "variables"])), "['rows', 'w']");
+    let (t2, _) = session_of(&r[2]);
+    assert_eq!(s(&at(&t2, &["result"])), "2.0", "{}", s(&t2));
+    let (t3, _) = session_of(&r[3]);
+    assert_eq!(s(&at(&t3, &["result"])), "2.0", "{}", s(&t3));
+    assert_eq!(int(&at(&t3, &["session", "turns"])), 3);
+    let (t4, err) = session_of(&r[4]);
+    assert!(err);
+    assert_eq!(error_code(&t4), "R223");
+    let (t5, _) = session_of(&r[5]);
+    assert_eq!(int(&at(&t5, &["result"])), 2, "{}", s(&t5));
+
+    let (snap, err) = session_of(&r[6]);
+    assert!(!err, "{}", s(&snap));
+    assert_eq!(s(&at(&snap, &["schema"])), "ptl.session/1");
+    let (t7, _) = session_of(&r[7]);
+    assert_eq!(int(&at(&t7, &["result"])), 3);
+    let (fork, err) = session_of(&r[8]);
+    assert!(!err, "{}", s(&fork));
+    let (t9, _) = session_of(&r[9]);
+    assert_eq!(int(&at(&t9, &["result"])), 2, "the fork starts from the snapshot");
+    let (_, err) = session_of(&r[10]);
+    assert!(!err);
+    let (t11, _) = session_of(&r[11]);
+    assert_eq!(int(&at(&t11, &["result"])), 2, "restore rewinds");
+    let (_, err) = session_of(&r[12]);
+    assert!(!err);
+    let (t13, err) = session_of(&r[13]);
+    assert!(err, "reset forgets variables: {}", s(&t13));
+
+    let (list, _) = session_of(&r[14]);
+    assert_eq!(s(&at(&list, &["snapshots"])), "['cp1']");
+    assert_eq!(int(&at(&list, &["max_sessions"])), 32);
+    let (info, _) = session_of(&r[15]);
+    assert_eq!(int(&at(&info, &["sessions", "live"])), 2);
+    assert_eq!(int(&at(&info, &["sessions", "max_snapshots"])), 64);
+
+    for i in [16, 17, 18] {
+        let (e, err) = session_of(&r[i]);
+        assert!(err && s(&e).contains("A606"), "{}", s(&e));
+    }
+    let (stateless, err) = session_of(&r[19]);
+    assert!(err, "no session state leaks into stateless calls: {}", s(&stateless));
+
+    for i in 0..30 {
+        let (ok, err) = session_of(&r[20 + i]);
+        assert!(!err, "{}", s(&ok));
+    }
+    let (full, err) = session_of(&r[50]);
+    assert!(err && s(&full).contains("A606") && s(&full).contains("too many sessions"), "{}", s(&full));
+    for i in 0..63 {
+        let (ok, err) = session_of(&r[51 + i]);
+        assert!(!err, "{}", s(&ok));
+    }
+    let (full, err) = session_of(&r[114]);
+    assert!(err && s(&full).contains("A606") && s(&full).contains("too many snapshots"), "{}", s(&full));
+    let (deleted, err) = session_of(&r[115]);
+    assert!(!err, "{}", s(&deleted));
+    let (after, err) = session_of(&r[116]);
+    assert!(!err, "a deleted session frees its place: {}", s(&after));
 }

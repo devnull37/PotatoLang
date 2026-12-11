@@ -975,6 +975,11 @@ impl VirtualFs {
     pub fn is_dirty(&self) -> bool {
         !self.written.is_empty()
     }
+    /// Forget which files were written (the current contents become the new starting point,
+    /// as a stateful workspace does after a turn it keeps).
+    pub fn mark_clean(&mut self) {
+        self.written.clear();
+    }
     /// Paths written during the execution, sorted.
     pub fn written(&self) -> Vec<String> {
         self.written.iter().cloned().collect()

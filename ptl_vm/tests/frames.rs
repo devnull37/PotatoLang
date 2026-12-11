@@ -37,7 +37,9 @@ fn program(functions: Vec<Function>) -> Program {
 #[test]
 fn deep_recursion_uses_no_native_call_stack() {
     std::thread::Builder::new()
-        .stack_size(128 * 1024)
+        // Above the 256 KiB `stacker` red zone, and still far too small for 20,000 native
+        // frames: the VM must not grow the native stack per call.
+        .stack_size(512 * 1024)
         .spawn(|| {
             let p = program(vec![function(Proto {
                 name: "depth".into(),

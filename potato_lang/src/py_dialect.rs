@@ -91,8 +91,71 @@ pub fn check_with_loader(
 
 /// Lower Python source to Yukon source (no checker rounds; truthiness is not rewritten).
 pub fn lower(src: &str, file: &str) -> Result<Lowering, Vec<Diag>> {
-    let program = Program::parse(src, file)?;
+    lower_known(src, file, None)
+}
+
+/// What earlier turns of a stateful workspace left behind for the next Python turn: the
+/// module-level names that already exist (declared in a prelude before the lowered program, so
+/// `x = ...` assigns them instead of declaring them again) and the import aliases in force.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    /// Yukon names of module-level variables that already exist.
+    pub globals: Vec<String>,
+    /// Names of functions and records that already exist (they shadow builtins).
+    pub defs: Vec<String>,
+    /// `alias -> module` (`np -> numpy`).
+    pub aliases: Vec<(String, String)>,
+    /// `name -> qualified builtin` (`sqrt -> math.sqrt`).
+    pub imported: Vec<(String, String)>,
+}
+
+/// Whether `name` is module-level state the lowering declares for `try`/`except`
+/// (`__py_try__`, `__py_caught__`), which lowered functions read.
+pub fn is_lowering_state(name: &str) -> bool {
+    matches!(name, "__py_try__" | "__py_caught__")
+}
+
+/// [`lower`] for a program that continues earlier ones (see [`Known`]).
+pub fn lower_known(src: &str, file: &str, known: Option<&Known>) -> Result<Lowering, Vec<Diag>> {
+    let program = Program::parse_known(src, file, known)?;
     Ok(program.emit(&Overrides::default()))
+}
+
+/// Of `candidates` (names that already exist), the ones this program binds afresh at module
+/// level before it reads or changes them: its first top-level use is a plain `name = value`
+/// whose value does not read the name. Such a binding starts a new variable (it may change the
+/// type), as it would in a fresh Python module.
+pub fn fresh_rebinds(src: &str, file: &str, candidates: &[String]) -> Vec<String> {
+    let Ok(program) = Program::parse_known(src, file, None) else { return vec![] };
+    let wanted: HashSet<&str> = candidates.iter().map(String::as_str).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut fresh = Vec::new();
+    for s in &program.body.stmts {
+        if let Node::Def { .. } | Node::Record { .. } = s.node {
+            continue;
+        }
+        if let Node::Simple(t) = &s.node {
+            if let Simple::Assign { targets, value, .. } = classify(t) {
+                if let [target] = targets.as_slice() {
+                    if let [name] = target.as_slice() {
+                        let n = name.text.as_str();
+                        if name.k == K::Name && wanted.contains(n) && !seen.contains(n) && !names_in(&value).contains(n) {
+                            fresh.push(n.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let f = facts(s);
+        seen.extend(f.reads.iter().cloned());
+        seen.extend(f.binds.iter().cloned());
+        for (b, bind) in bodies(s) {
+            seen.extend(bind);
+            all_binds(b, &mut seen);
+            collect_reads(b, &mut seen);
+        }
+    }
+    fresh
 }
 
 /// Lower and repair with the checker. `check` checks a complete Yukon text whose first
@@ -103,7 +166,18 @@ pub fn lower_checked(
     line_offset: usize,
     check: &mut dyn FnMut(&str) -> TypedProgram,
 ) -> Result<(Lowering, TypedProgram), Vec<Diag>> {
-    let program = Program::parse(src, file)?;
+    lower_checked_known(src, file, line_offset, None, check)
+}
+
+/// [`lower_checked`] for a program that continues earlier ones (see [`Known`]).
+pub fn lower_checked_known(
+    src: &str,
+    file: &str,
+    line_offset: usize,
+    known: Option<&Known>,
+    check: &mut dyn FnMut(&str) -> TypedProgram,
+) -> Result<(Lowering, TypedProgram), Vec<Diag>> {
+    let program = Program::parse_known(src, file, known)?;
     let mut overrides = Overrides::default();
     let mut round = 0;
     loop {
@@ -1321,6 +1395,8 @@ struct Program {
     pass_diags: Vec<Diag>,
     /// Functions annotated `-> bool` (their calls are bool operands for `or`/`and`).
     bool_fns: HashSet<String>,
+    /// Module-level names an earlier turn declared (see [`Known`]).
+    known: HashSet<String>,
 }
 
 const MODULES: &[&str] = &[
@@ -1409,7 +1485,7 @@ fn mutated_roots(body: &Body, out: &mut HashSet<String>) {
 }
 
 impl Program {
-    fn parse(src: &str, file: &str) -> Result<Program, Vec<Diag>> {
+    fn parse_known(src: &str, file: &str, known: Option<&Known>) -> Result<Program, Vec<Diag>> {
         let (lines, mut diags, next_tok) = tokenize(src, file);
         let mut p = Parser { lines, pos: 0, next_id: 0, diags: vec![], file, def_depth: 0, block_depth: 0 };
         let body = if p.lines.is_empty() { Body::default() } else { p.block(p.lines[0].indent) };
@@ -1430,7 +1506,19 @@ impl Program {
             files: 0,
             pass_diags: Vec::new(),
             bool_fns: HashSet::new(),
+            known: HashSet::new(),
         };
+        if let Some(k) = known {
+            program.aliases.extend(k.aliases.iter().cloned());
+            program.imported.extend(k.imported.iter().cloned());
+            for g in &k.globals {
+                // `end_` is how an earlier turn spelled the Python name `end`.
+                let python = g.strip_suffix('_').filter(|b| YUKON_ONLY_KEYWORDS.contains(b)).unwrap_or(g);
+                program.known.insert(python.to_string());
+                program.bound.insert(python.to_string());
+            }
+            program.bound.extend(k.defs.iter().cloned());
+        }
         program.hoist_nested_defs();
         diags.append(&mut program.pass_diags);
         reset_memos(&mut program.body);
@@ -1650,6 +1738,10 @@ pub struct Lowering {
     lines: Vec<LineInfo>,
     src_lines: Vec<String>,
     def_params: HashMap<usize, Vec<String>>,
+    /// The import aliases in force at the end (`alias -> module`), sorted.
+    pub aliases: Vec<(String, String)>,
+    /// The `from m import name` bindings in force at the end (`name -> m.name`), sorted.
+    pub imported: Vec<(String, String)>,
 }
 
 impl Lowering {
@@ -1881,7 +1973,8 @@ fn synth(text: impl Into<String>, sp: bool, at: (u32, u32)) -> OTok {
 
 impl Program {
     fn emit(&self, o: &Overrides) -> Lowering {
-        let mut e = Emitter { p: self, o, out: vec![], depth: 0, scopes: vec![HashMap::new()], def: None, handlers: vec![], counter: 0, def_params: HashMap::new() };
+        let module: HashMap<String, String> = self.known.iter().map(|n| (n.clone(), format!("known:{n}"))).collect();
+        let mut e = Emitter { p: self, o, out: vec![], depth: 0, scopes: vec![module], def: None, handlers: vec![], counter: 0, def_params: HashMap::new() };
         if self.uses_try_any() {
             e.line(vec![synth("let __py_try__ = \"\"", false, (1, 1))], (1, 1));
             e.line(vec![synth("var __py_caught__ = (\"\", \"\", \"\", \"\")", false, (1, 1))], (1, 1));
@@ -2674,7 +2767,11 @@ impl<'a> Emitter<'a> {
             text.push('\n');
             lines.push(info);
         }
-        Lowering { text, file: self.p.file.clone(), lines, src_lines: self.p.src_lines.clone(), def_params: self.def_params }
+        let mut aliases: Vec<(String, String)> = self.p.aliases.iter().map(|(a, m)| (a.clone(), m.clone())).collect();
+        aliases.sort();
+        let mut imported: Vec<(String, String)> = self.p.imported.iter().map(|(a, m)| (a.clone(), m.clone())).collect();
+        imported.sort();
+        Lowering { text, file: self.p.file.clone(), lines, src_lines: self.p.src_lines.clone(), def_params: self.def_params, aliases, imported }
     }
 }
 
