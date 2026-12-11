@@ -5,9 +5,9 @@
 //!
 //! BENCH_DIR is `bench/sandbox` (it reads `workloads/*.py`); DATA_DIR holds `sales.csv` and
 //! `events.json`, which are mounted as read-only virtual files. Prints one JSON object: in-process
-//! eval and eval_compiled latency, 2-thread concurrent throughput, the data/numeric/tensor workloads and the
-//! security matrix. The CPython baselines and the CLI process timings live in `run.py`.
-use potatolang::sandbox::{Dialect, ExecutionReceipt, Sandbox, SandboxPolicy};
+//! eval and eval_compiled latency, 2-thread concurrent throughput, the data/numeric/tensor workloads, the
+//! security matrix and SandboxWorkspace snapshot/fork timings. The CPython baselines and the CLI process timings live in `run.py`.
+use potatolang::sandbox::{Dialect, ExecutionReceipt, Sandbox, SandboxPolicy, SandboxWorkspace};
 use std::time::{Duration, Instant};
 
 // Meter the live heap so the memory budget (R224) holds for everything a program allocates.
@@ -25,6 +25,12 @@ const CONCURRENT_THREADS: usize = 2;
 /// Workloads keep every meter on; only the fuel and time budgets are raised from `strict()`.
 const WORKLOAD_FUEL: u64 = 500_000_000;
 const WORKLOAD_TIMEOUT: Duration = Duration::from_secs(10);
+/// Snapshot and fork calls timed one by one on the workspace below.
+const WORKSPACE_RUNS: usize = 500;
+/// The workspace state for the snapshot/fork timings (run.py times the Python package on the same state).
+const WORKSPACE_STATE: &str = "import numpy as np\nxs = list(range(100000))\nd = {\"k\" + str(i): i for i in range(10000)}\nm = np.zeros((256, 256))\n";
+const WORKSPACE_CHECK: &str = "[len(xs), xs[0], xs[-1], len(d), d[\"k0\"], float(np.sum(m))]";
+const WORKSPACE_MUTATE: &str = "xs[0] = -1\nxs.append(7)\nd[\"k0\"] = -1\nd[\"new\"] = 1\nm[0, 0] = 5.0\n";
 
 fn median(xs: &[f64]) -> f64 {
     let mut v = xs.to_vec();
@@ -258,6 +264,59 @@ fn workload(name: &str, source: &str, data: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------------------------
+// e. workspace snapshot and fork (run after the security matrix)
+
+#[track_caller]
+fn ws_result(ws: &mut SandboxWorkspace, code: &str) -> String {
+    let r = ws.eval(code);
+    assert!(r.ok, "{code}: {}", r.to_json());
+    r.result_json
+}
+
+fn workspace() -> String {
+    let mut ws = Sandbox::strict_python().workspace();
+    let r = ws.eval(WORKSPACE_STATE);
+    assert!(r.ok, "{}", r.to_json());
+    let base = ws_result(&mut ws, WORKSPACE_CHECK);
+    assert_eq!(base, "[100000, 0, 99999, 10000, 0, 0.0]");
+    for _ in 0..LATENCY_WARMUP {
+        std::hint::black_box(ws.snapshot().fork());
+    }
+    let mut snap_us = Vec::with_capacity(WORKSPACE_RUNS);
+    for _ in 0..WORKSPACE_RUNS {
+        let t = Instant::now();
+        let snap = ws.snapshot();
+        snap_us.push(t.elapsed().as_secs_f64() * 1e6);
+        drop(std::hint::black_box(snap));
+    }
+    let snap = ws.snapshot();
+    let mut fork_us = Vec::with_capacity(WORKSPACE_RUNS);
+    for _ in 0..WORKSPACE_RUNS {
+        let t = Instant::now();
+        let fork = snap.fork();
+        fork_us.push(t.elapsed().as_secs_f64() * 1e6);
+        drop(std::hint::black_box(fork));
+    }
+    // A fork that writes to every value leaves the snapshot and the original untouched.
+    let mut fork = snap.fork();
+    let r = fork.eval(WORKSPACE_MUTATE);
+    assert!(r.ok, "{}", r.to_json());
+    assert_eq!(ws_result(&mut fork, WORKSPACE_CHECK), "[100001, -1, 7, 10001, -1, 5.0]");
+    let isolated = ws_result(&mut snap.fork(), WORKSPACE_CHECK) == base && ws_result(&mut ws, WORKSPACE_CHECK) == base;
+    assert!(isolated, "a fork's writes reached the snapshot or the original");
+    format!(
+        "{{\"state\":{},\"runs\":{},\"snapshot_median_us\":{:.3},\"snapshot_p90_us\":{:.3},\"fork_median_us\":{:.3},\"fork_p90_us\":{:.3},\"fork_isolated\":{}}}",
+        jstr(WORKSPACE_STATE),
+        WORKSPACE_RUNS,
+        median(&snap_us),
+        percentile(&snap_us, 0.9),
+        median(&fork_us),
+        percentile(&fork_us, 0.9),
+        isolated
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
 // d. security matrix
 
 struct Attack {
@@ -432,8 +491,9 @@ fn main() {
         .map(|n| workload(n, &read(&format!("{bench}/workloads/{n}.py")), data))
         .collect::<Vec<_>>();
     let security = security();
+    let workspace = workspace();
     println!(
-        "{{\"latency\":{latency},\"concurrency\":{concurrency},\"workloads\":[{}],\"security\":{security},\"workload_policy\":{{\"fuel\":{WORKLOAD_FUEL},\"timeout_ms\":{},\"memory_mb\":32,\"jit\":true,\"capabilities\":\"deny-all\"}},\"driver_wall_ms\":{:.1}}}",
+        "{{\"latency\":{latency},\"concurrency\":{concurrency},\"workloads\":[{}],\"security\":{security},\"workspace\":{workspace},\"workload_policy\":{{\"fuel\":{WORKLOAD_FUEL},\"timeout_ms\":{},\"memory_mb\":32,\"jit\":true,\"capabilities\":\"deny-all\"}},\"driver_wall_ms\":{:.1}}}",
         workloads.join(","),
         WORKLOAD_TIMEOUT.as_millis(),
         ms(started.elapsed())

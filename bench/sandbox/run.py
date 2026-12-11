@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Sandbox benchmark and security proof suite.
 
-Builds `potato` and the `bench_sandbox` example in release mode, runs the PotatoLang side
-(in-process latency, 2-thread throughput, data/numeric/tensor workloads, security matrix),
-times the Python package (bindings/python over libptl_sandbox_c.so), runs the CPython
-baselines on the same machine, and writes:
+Builds `potato`, the `bench_sandbox` example and libptl_sandbox_c.so in release mode (one
+build at a time), runs the PotatoLang side (in-process latency, 2-thread throughput,
+data/numeric/tensor workloads, security matrix, workspace snapshot/fork), times the Python
+package (bindings/python over libptl_sandbox_c.so), runs the CPython baselines on the same
+machine, and writes:
 
   bench/sandbox/results.json        structured results (raw numbers included)
   bench/sandbox/measurements.txt    human-readable report
@@ -12,7 +13,7 @@ baselines on the same machine, and writes:
 Usage: python3 bench/sandbox/run.py [--skip-build]
 
 The suite is polite on shared machines: every child runs under `nice -n 19 ionice -c3`,
-builds use one job, multi-threaded tests use at most 2 threads, and the whole run takes well
+builds use one job and 16 codegen units (low peak RAM), multi-threaded tests use at most 2 threads, and the whole run takes well
 under a minute once the binaries are built. Scratch data goes to ~/.cache/ptl-bench-sandbox.
 """
 import argparse
@@ -49,6 +50,11 @@ CONCURRENT_WORKERS = 2
 PY_EVAL_RUNS = 100
 PY_COMPILED_RUNS = 500
 PY_TENSOR_RUNS = 15
+PY_WORKSPACE_RUNS = 500
+# The same workspace state the Rust driver uses (bench_sandbox.rs WORKSPACE_STATE).
+WORKSPACE_STATE = 'import numpy as np\nxs = list(range(100000))\nd = {"k" + str(i): i for i in range(10000)}\nm = np.zeros((256, 256))\n'
+WORKSPACE_CHECK = '[len(xs), xs[0], xs[-1], len(d), d["k0"], float(np.sum(m))]'
+WORKSPACE_MUTATE = 'xs[0] = -1\nxs.append(7)\nd["k0"] = -1\nd["new"] = 1\nm[0, 0] = 5.0\n'
 
 # Runs a workload in a fresh CPython process: one warm-up, then timed runs that each compile
 # and exec the source with fresh globals (PotatoLang's eval also checks and compiles each time).
@@ -143,6 +149,44 @@ print(json.dumps({"version": version(), "eval_us": eval_us, "compiled_us": compi
                   "cpython_tensor_ms": cpython_ms, "tensor_stdout": out[-1], "cpython_tensor_stdout": cout[-1]}))
 """
 
+# Workspace.snapshot() and WorkspaceSnapshot.fork() timed from CPython, one call at a time, on the
+# state above; closing the handle is outside the clock. A mutated fork must leave the snapshot
+# and the original as they were.
+PY_WORKSPACE = r"""
+import json, statistics, sys, time
+from potatolang_sandbox import Sandbox
+runs, state, check, mutate = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+ws = Sandbox.strict_python().workspace()
+assert ws.eval(state).ok
+def result(w, code):
+    r = w.eval(code)
+    assert r.ok, r.raw_json
+    return r.result
+base = result(ws, check)
+assert base == [100000, 0, 99999, 10000, 0, 0.0], base
+for _ in range(20):
+    ws.snapshot().fork().close()
+snap_us = []
+for _ in range(runs):
+    t = time.perf_counter()
+    s = ws.snapshot()
+    snap_us.append((time.perf_counter() - t) * 1e6)
+    s.close()
+snap = ws.snapshot()
+fork_us = []
+for _ in range(runs):
+    t = time.perf_counter()
+    f = snap.fork()
+    fork_us.append((time.perf_counter() - t) * 1e6)
+    f.close()
+f = snap.fork()
+assert f.eval(mutate).ok
+assert result(f, check) == [100001, -1, 7, 10001, -1, 5.0]
+isolated = result(snap.fork(), check) == base and result(ws, check) == base
+assert isolated, "a fork's writes reached the snapshot or the original"
+print(json.dumps({"snapshot_us": snap_us, "fork_us": fork_us, "fork_isolated": isolated}))
+"""
+
 
 def sh(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
@@ -202,13 +246,22 @@ def loadavg():
 
 
 def build():
-    env = dict(os.environ, CARGO_BUILD_JOBS="1")
+    """One cargo build at a time, one job, 16 codegen units: low peak RAM on a shared machine.
+    libptl_sandbox_c.so shares the crate's target directory, so it reuses the compiled crates."""
+    env = dict(os.environ, CARGO_BUILD_JOBS="1", CARGO_PROFILE_RELEASE_CODEGEN_UNITS="16",
+               CARGO_TARGET_DIR=os.path.join(CRATE, "target"))
     env["PATH"] = os.path.join(os.path.expanduser("~"), ".cargo", "bin") + os.pathsep + env.get("PATH", "")
-    cmd = POLITE + ["cargo", "build", "--release", "--bin", "potato", "--example", "bench_sandbox"]
-    print("building:", " ".join(cmd), flush=True)
-    r = subprocess.run(cmd, cwd=CRATE, env=env)
-    if r.returncode != 0:
-        sys.exit("build failed")
+    steps = [
+        (CRATE, ["--bin", "potato"]),
+        (CRATE, ["--example", "bench_sandbox"]),
+        (os.path.join(ROOT, "ptl_sandbox_c"), []),
+    ]
+    for cwd, what in steps:
+        cmd = POLITE + ["cargo", "build", "--release"] + what
+        print("building:", " ".join(cmd), "in", os.path.relpath(cwd, ROOT), flush=True)
+        r = subprocess.run(cmd, cwd=cwd, env=env)
+        if r.returncode != 0:
+            sys.exit("build failed")
 
 
 def make_data():
@@ -332,6 +385,25 @@ def python_binding():
     }
 
 
+def python_workspace():
+    """Time Workspace.snapshot() and WorkspaceSnapshot.fork() from CPython (see PY_WORKSPACE)."""
+    if not os.path.exists(CLIB):
+        return {"skipped": f"missing {os.path.relpath(CLIB, ROOT)}"}
+    env = dict(os.environ, PYTHONPATH=BINDINGS, PTL_SANDBOX_LIB=CLIB)
+    r = sh(POLITE + [sys.executable, "-c", PY_WORKSPACE, str(PY_WORKSPACE_RUNS), WORKSPACE_STATE, WORKSPACE_CHECK, WORKSPACE_MUTATE], env=env)
+    if r.returncode != 0:
+        sys.exit(f"python workspace benchmark failed:\n{r.stderr}")
+    d = json.loads(r.stdout)
+    return {
+        "runs": PY_WORKSPACE_RUNS,
+        "snapshot_us": d["snapshot_us"],
+        "snapshot_median_us": median(d["snapshot_us"]),
+        "fork_us": d["fork_us"],
+        "fork_median_us": median(d["fork_us"]),
+        "fork_isolated": d["fork_isolated"],
+    }
+
+
 def same_output(a, b, name):
     if a == b:
         return True
@@ -440,6 +512,24 @@ def report(res):
         w(f"    raw eval_compiled tensor ms: {', '.join(f'{x:.3f}' for x in pb['tensor_ms'])}")
         w(f"    raw CPython tensor ms:       {', '.join(f'{x:.3f}' for x in pb['cpython_tensor_ms'])}")
     w("")
+    ws, pws = res["potato"].get("workspace"), res.get("python_workspace", {})
+    if ws:
+        w("F. Stateful workspace: copy-on-write snapshot and fork")
+        w("  State: a 100,000-element list, a 10,000-entry dict and a 256x256 tensor, kept by one turn:")
+        for line in ws["state"].strip().splitlines():
+            w(f"    {line}")
+        w(f"  Each call timed alone ({ws['runs']} calls); freeing each handle is outside the clock.")
+        w(f"  Rust   SandboxWorkspace::snapshot()     median {ws['snapshot_median_us']:.3f} us  p90 {ws['snapshot_p90_us']:.3f} us")
+        w(f"  Rust   WorkspaceSnapshot::fork()        median {ws['fork_median_us']:.3f} us  p90 {ws['fork_p90_us']:.3f} us")
+        if "skipped" in pws:
+            w(f"  Python: not measured: {pws['skipped']}")
+        elif pws:
+            w(f"  Python Workspace.snapshot()             median {pws['snapshot_median_us']:.2f} us  ({pws['runs']} calls)")
+            w(f"  Python WorkspaceSnapshot.fork()         median {pws['fork_median_us']:.2f} us  ({pws['runs']} calls)")
+        iso = ws["fork_isolated"] and pws.get("fork_isolated", True)
+        w(f"  A fork that writes to the list, the dict and the tensor leaves the snapshot and the")
+        w(f"  original unchanged: {iso}")
+        w("")
     return "\n".join(L)
 
 
@@ -463,6 +553,7 @@ def main():
     cli = cli_latency()
     cpy_con = cpython_concurrency()
     pybind = python_binding()
+    pyws = python_workspace()
     numpy = importlib.util.find_spec("numpy") is not None
     workloads = []
     for wl in potato["workloads"]:
@@ -499,6 +590,7 @@ def main():
         "cli_latency": cli,
         "cpython": {"concurrency": cpy_con},
         "python_binding": pybind,
+        "python_workspace": pyws,
         "workloads": workloads,
         "speedups": {
             "cli_start_vs_cpython": cli["cpython_median_ms"] / cli["potato_sandbox_median_ms"],
