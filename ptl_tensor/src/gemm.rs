@@ -86,6 +86,8 @@ pub trait GemmElem: Num {
     const KC: usize;
     const MC: usize;
     const NC: usize;
+    /// Target multiply-adds (`m*n*k`) per active worker thread when scaling parallelism.
+    const PAR_WORK_PER_THREAD: usize = 2 * 1024 * 1024;
     /// `C[0..mr, 0..nr] (+)= Apanel * Bpanel` for a `kc`-deep product.
     ///
     /// # Safety
@@ -283,45 +285,97 @@ unsafe fn kernel_f64_avx2(
     let mut c51 = _mm256_setzero_pd();
     let mut ap = a;
     let mut bp = b;
-    macro_rules! step_f64 {
-        () => {{
-            let b0 = _mm256_load_pd(bp);
-            let b1 = _mm256_load_pd(bp.add(4));
-            let a0 = _mm256_broadcast_sd(&*ap);
+    macro_rules! step_f64_off {
+        ($aoff:expr, $boff:expr) => {{
+            let b0 = _mm256_load_pd(bp.add($boff));
+            let b1 = _mm256_load_pd(bp.add($boff + 4));
+            let a0 = _mm256_broadcast_sd(&*ap.add($aoff));
             c00 = _mm256_fmadd_pd(a0, b0, c00);
             c01 = _mm256_fmadd_pd(a0, b1, c01);
-            let a1 = _mm256_broadcast_sd(&*ap.add(1));
+            let a1 = _mm256_broadcast_sd(&*ap.add($aoff + 1));
             c10 = _mm256_fmadd_pd(a1, b0, c10);
             c11 = _mm256_fmadd_pd(a1, b1, c11);
-            let a2 = _mm256_broadcast_sd(&*ap.add(2));
+            let a2 = _mm256_broadcast_sd(&*ap.add($aoff + 2));
             c20 = _mm256_fmadd_pd(a2, b0, c20);
             c21 = _mm256_fmadd_pd(a2, b1, c21);
-            let a3 = _mm256_broadcast_sd(&*ap.add(3));
+            let a3 = _mm256_broadcast_sd(&*ap.add($aoff + 3));
             c30 = _mm256_fmadd_pd(a3, b0, c30);
             c31 = _mm256_fmadd_pd(a3, b1, c31);
-            let a4 = _mm256_broadcast_sd(&*ap.add(4));
+            let a4 = _mm256_broadcast_sd(&*ap.add($aoff + 4));
             c40 = _mm256_fmadd_pd(a4, b0, c40);
             c41 = _mm256_fmadd_pd(a4, b1, c41);
-            let a5 = _mm256_broadcast_sd(&*ap.add(5));
+            let a5 = _mm256_broadcast_sd(&*ap.add($aoff + 5));
             c50 = _mm256_fmadd_pd(a5, b0, c50);
             c51 = _mm256_fmadd_pd(a5, b1, c51);
-            ap = ap.add(6);
-            bp = bp.add(8);
         }};
     }
     let mut p = 0;
     while p + 4 <= kc {
         _mm_prefetch(bp.add(8 * 8) as *const i8, _MM_HINT_T0);
+        _mm_prefetch(bp.add(8 * 10) as *const i8, _MM_HINT_T0);
         _mm_prefetch(ap.add(6 * 8) as *const i8, _MM_HINT_T0);
-        step_f64!();
-        step_f64!();
-        step_f64!();
-        step_f64!();
+        step_f64_off!(0, 0);
+        step_f64_off!(6, 8);
+        step_f64_off!(12, 16);
+        step_f64_off!(18, 24);
+        ap = ap.add(24);
+        bp = bp.add(32);
         p += 4;
     }
     while p < kc {
-        step_f64!();
+        step_f64_off!(0, 0);
+        ap = ap.add(6);
+        bp = bp.add(8);
         p += 1;
+    }
+    if mr == 6 && nr == 8 {
+        let bias_vecs = epilogue.and_then(|ep| ep.bias).map(|bias| {
+            (_mm256_loadu_pd(bias.as_ptr()), _mm256_loadu_pd(bias.as_ptr().add(4)))
+        });
+        let do_relu = epilogue.is_some_and(|ep| ep.activation == GemmActivation::Relu);
+        let zero = _mm256_setzero_pd();
+        let sign = _mm256_set1_pd(-0.0);
+        let inf = _mm256_set1_pd(f64::INFINITY);
+        let mut bad_v = _mm256_setzero_pd();
+        let check = bad_out.is_some();
+        let mut cp = c;
+        macro_rules! store_row_f64 {
+            ($r0:expr, $r1:expr) => {{
+                let mut v0 = if accumulate { _mm256_add_pd(_mm256_loadu_pd(cp), $r0) } else { $r0 };
+                let mut v1 = if accumulate { _mm256_add_pd(_mm256_loadu_pd(cp.add(4)), $r1) } else { $r1 };
+                if let Some((bv0, bv1)) = bias_vecs {
+                    v0 = _mm256_add_pd(v0, bv0);
+                    v1 = _mm256_add_pd(v1, bv1);
+                }
+                if do_relu {
+                    v0 = _mm256_and_pd(v0, _mm256_cmp_pd(v0, zero, _CMP_GT_OQ));
+                    v1 = _mm256_and_pd(v1, _mm256_cmp_pd(v1, zero, _CMP_GT_OQ));
+                }
+                if check {
+                    bad_v = _mm256_or_pd(bad_v, _mm256_cmp_pd(_mm256_andnot_pd(sign, v0), inf, _CMP_NLT_UQ));
+                    bad_v = _mm256_or_pd(bad_v, _mm256_cmp_pd(_mm256_andnot_pd(sign, v1), inf, _CMP_NLT_UQ));
+                }
+                _mm256_storeu_pd(cp, v0);
+                _mm256_storeu_pd(cp.add(4), v1);
+            }};
+        }
+        store_row_f64!(c00, c01);
+        cp = cp.add(ldc);
+        store_row_f64!(c10, c11);
+        cp = cp.add(ldc);
+        store_row_f64!(c20, c21);
+        cp = cp.add(ldc);
+        store_row_f64!(c30, c31);
+        cp = cp.add(ldc);
+        store_row_f64!(c40, c41);
+        cp = cp.add(ldc);
+        store_row_f64!(c50, c51);
+        if let Some(flag) = bad_out {
+            if _mm256_movemask_pd(bad_v) != 0 {
+                *flag = true;
+            }
+        }
+        return;
     }
     let rows = [[c00, c01], [c10, c11], [c20, c21], [c30, c31], [c40, c41], [c50, c51]];
     if nr == 8 {
@@ -436,45 +490,97 @@ unsafe fn kernel_f32_avx2(
     let mut c51 = _mm256_setzero_ps();
     let mut ap = a;
     let mut bp = b;
-    macro_rules! step {
-        () => {{
-            let b0 = _mm256_load_ps(bp);
-            let b1 = _mm256_load_ps(bp.add(8));
-            let a0 = _mm256_broadcast_ss(&*ap);
+    macro_rules! step_off {
+        ($aoff:expr, $boff:expr) => {{
+            let b0 = _mm256_load_ps(bp.add($boff));
+            let b1 = _mm256_load_ps(bp.add($boff + 8));
+            let a0 = _mm256_broadcast_ss(&*ap.add($aoff));
             c00 = _mm256_fmadd_ps(a0, b0, c00);
             c01 = _mm256_fmadd_ps(a0, b1, c01);
-            let a1 = _mm256_broadcast_ss(&*ap.add(1));
+            let a1 = _mm256_broadcast_ss(&*ap.add($aoff + 1));
             c10 = _mm256_fmadd_ps(a1, b0, c10);
             c11 = _mm256_fmadd_ps(a1, b1, c11);
-            let a2 = _mm256_broadcast_ss(&*ap.add(2));
+            let a2 = _mm256_broadcast_ss(&*ap.add($aoff + 2));
             c20 = _mm256_fmadd_ps(a2, b0, c20);
             c21 = _mm256_fmadd_ps(a2, b1, c21);
-            let a3 = _mm256_broadcast_ss(&*ap.add(3));
+            let a3 = _mm256_broadcast_ss(&*ap.add($aoff + 3));
             c30 = _mm256_fmadd_ps(a3, b0, c30);
             c31 = _mm256_fmadd_ps(a3, b1, c31);
-            let a4 = _mm256_broadcast_ss(&*ap.add(4));
+            let a4 = _mm256_broadcast_ss(&*ap.add($aoff + 4));
             c40 = _mm256_fmadd_ps(a4, b0, c40);
             c41 = _mm256_fmadd_ps(a4, b1, c41);
-            let a5 = _mm256_broadcast_ss(&*ap.add(5));
+            let a5 = _mm256_broadcast_ss(&*ap.add($aoff + 5));
             c50 = _mm256_fmadd_ps(a5, b0, c50);
             c51 = _mm256_fmadd_ps(a5, b1, c51);
-            ap = ap.add(6);
-            bp = bp.add(16);
         }};
     }
     let mut p = 0;
     while p + 4 <= kc {
         _mm_prefetch(bp.add(16 * 8) as *const i8, _MM_HINT_T0);
+        _mm_prefetch(bp.add(16 * 10) as *const i8, _MM_HINT_T0);
         _mm_prefetch(ap.add(6 * 8) as *const i8, _MM_HINT_T0);
-        step!();
-        step!();
-        step!();
-        step!();
+        step_off!(0, 0);
+        step_off!(6, 16);
+        step_off!(12, 32);
+        step_off!(18, 48);
+        ap = ap.add(24);
+        bp = bp.add(64);
         p += 4;
     }
     while p < kc {
-        step!();
+        step_off!(0, 0);
+        ap = ap.add(6);
+        bp = bp.add(16);
         p += 1;
+    }
+    if mr == 6 && nr == 16 {
+        let bias_vecs = epilogue.and_then(|ep| ep.bias).map(|bias| {
+            (_mm256_loadu_ps(bias.as_ptr()), _mm256_loadu_ps(bias.as_ptr().add(8)))
+        });
+        let do_relu = epilogue.is_some_and(|ep| ep.activation == GemmActivation::Relu);
+        let zero = _mm256_setzero_ps();
+        let sign = _mm256_set1_ps(-0.0);
+        let inf = _mm256_set1_ps(f32::INFINITY);
+        let mut bad_v = _mm256_setzero_ps();
+        let check = bad_out.is_some();
+        let mut cp = c;
+        macro_rules! store_row_f32 {
+            ($r0:expr, $r1:expr) => {{
+                let mut v0 = if accumulate { _mm256_add_ps(_mm256_loadu_ps(cp), $r0) } else { $r0 };
+                let mut v1 = if accumulate { _mm256_add_ps(_mm256_loadu_ps(cp.add(8)), $r1) } else { $r1 };
+                if let Some((bv0, bv1)) = bias_vecs {
+                    v0 = _mm256_add_ps(v0, bv0);
+                    v1 = _mm256_add_ps(v1, bv1);
+                }
+                if do_relu {
+                    v0 = _mm256_and_ps(v0, _mm256_cmp_ps(v0, zero, _CMP_GT_OQ));
+                    v1 = _mm256_and_ps(v1, _mm256_cmp_ps(v1, zero, _CMP_GT_OQ));
+                }
+                if check {
+                    bad_v = _mm256_or_ps(bad_v, _mm256_cmp_ps(_mm256_andnot_ps(sign, v0), inf, _CMP_NLT_UQ));
+                    bad_v = _mm256_or_ps(bad_v, _mm256_cmp_ps(_mm256_andnot_ps(sign, v1), inf, _CMP_NLT_UQ));
+                }
+                _mm256_storeu_ps(cp, v0);
+                _mm256_storeu_ps(cp.add(8), v1);
+            }};
+        }
+        store_row_f32!(c00, c01);
+        cp = cp.add(ldc);
+        store_row_f32!(c10, c11);
+        cp = cp.add(ldc);
+        store_row_f32!(c20, c21);
+        cp = cp.add(ldc);
+        store_row_f32!(c30, c31);
+        cp = cp.add(ldc);
+        store_row_f32!(c40, c41);
+        cp = cp.add(ldc);
+        store_row_f32!(c50, c51);
+        if let Some(flag) = bad_out {
+            if _mm256_movemask_ps(bad_v) != 0 {
+                *flag = true;
+            }
+        }
+        return;
     }
     let rows = [[c00, c01], [c10, c11], [c20, c21], [c30, c31], [c40, c41], [c50, c51]];
     if nr == 16 {
@@ -948,16 +1054,31 @@ unsafe fn gemv_vecmat_f32_avx2(n: usize, k: usize, a: MatRef<f32>, b: MatRef<f32
 /// Uses 12 YMM accumulators (cutting B loads by 33% vs 4x8), 4x K-unroll, clean 4x8 + 1x8
 /// row tails, and optional fused in-register non-finite checking during store.
 #[cfg(target_arch = "x86_64")]
+#[repr(align(64))]
+#[allow(dead_code)]
+struct StackB64([f64; 96 * 8]);
+
+#[cfg(target_arch = "x86_64")]
+#[repr(align(64))]
+#[allow(dead_code)]
+struct StackB32([f32; 96 * 16]);
+
+/// Stack-packed AVX2+FMA 6x8 f64 GEMM for small matrices (m, n, k <= 96; a.cs == 1; b.cs == 1 or b.rs == 1).
+/// Packs each k x 8 B-panel once into a 64B-aligned stack buffer (zero heap alloc, zero L1d conflict misses),
+/// then sweeps all M strips with 12 YMM accumulators, 4x K-unroll, and fused finite checking.
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 #[allow(clippy::too_many_arguments)]
 unsafe fn gemm_small_f64_avx2(m: usize, n: usize, k: usize, a: MatRef<f64>, b: MatRef<f64>, c: *mut f64, ldc: usize, check_finite: bool) -> bool {
     use std::arch::x86_64::*;
+    debug_assert!(k <= 96);
     let ars = a.rs;
-    let brs = b.rs;
     let sign = _mm256_set1_pd(-0.0);
     let inf = _mm256_set1_pd(f64::INFINITY);
     let mut bad_v = _mm256_setzero_pd();
     let mut bad_s = false;
+    let mut b_buf = std::mem::MaybeUninit::<StackB64>::uninit();
+    let b_pack = b_buf.as_mut_ptr() as *mut f64;
     macro_rules! check_pd {
         ($v:expr) => {
             if check_finite {
@@ -967,15 +1088,16 @@ unsafe fn gemm_small_f64_avx2(m: usize, n: usize, k: usize, a: MatRef<f64>, b: M
     }
     let mut j = 0;
     while j + 8 <= n {
+        pack_b_panel_f64_avx2(b, 0, k, j, 8, b_pack);
         let mut i = 0;
         while i + 6 <= m {
             let a0 = a.ptr.offset(i as isize * ars);
-            let a1 = a.ptr.offset((i + 1) as isize * ars);
-            let a2 = a.ptr.offset((i + 2) as isize * ars);
-            let a3 = a.ptr.offset((i + 3) as isize * ars);
-            let a4 = a.ptr.offset((i + 4) as isize * ars);
-            let a5 = a.ptr.offset((i + 5) as isize * ars);
-            let mut bp = b.ptr.add(j);
+            let a1 = a0.offset(ars);
+            let a2 = a1.offset(ars);
+            let a3 = a2.offset(ars);
+            let a4 = a3.offset(ars);
+            let a5 = a4.offset(ars);
+            let mut bp = b_pack as *const f64;
             let (mut c00, mut c01) = (_mm256_setzero_pd(), _mm256_setzero_pd());
             let (mut c10, mut c11) = (_mm256_setzero_pd(), _mm256_setzero_pd());
             let (mut c20, mut c21) = (_mm256_setzero_pd(), _mm256_setzero_pd());
@@ -983,9 +1105,9 @@ unsafe fn gemm_small_f64_avx2(m: usize, n: usize, k: usize, a: MatRef<f64>, b: M
             let (mut c40, mut c41) = (_mm256_setzero_pd(), _mm256_setzero_pd());
             let (mut c50, mut c51) = (_mm256_setzero_pd(), _mm256_setzero_pd());
             macro_rules! step_6x8 {
-                ($p:expr) => {{
-                    let b0 = _mm256_loadu_pd(bp);
-                    let b1 = _mm256_loadu_pd(bp.add(4));
+                ($p:expr, $boff:expr) => {{
+                    let b0 = _mm256_load_pd(bp.add($boff));
+                    let b1 = _mm256_load_pd(bp.add($boff + 4));
                     let v0 = _mm256_broadcast_sd(&*a0.add($p));
                     c00 = _mm256_fmadd_pd(v0, b0, c00);
                     c01 = _mm256_fmadd_pd(v0, b1, c01);
@@ -1004,19 +1126,20 @@ unsafe fn gemm_small_f64_avx2(m: usize, n: usize, k: usize, a: MatRef<f64>, b: M
                     let v5 = _mm256_broadcast_sd(&*a5.add($p));
                     c50 = _mm256_fmadd_pd(v5, b0, c50);
                     c51 = _mm256_fmadd_pd(v5, b1, c51);
-                    bp = bp.offset(brs);
                 }};
             }
             let mut p = 0;
             while p + 4 <= k {
-                step_6x8!(p);
-                step_6x8!(p + 1);
-                step_6x8!(p + 2);
-                step_6x8!(p + 3);
+                step_6x8!(p, 0);
+                step_6x8!(p + 1, 8);
+                step_6x8!(p + 2, 16);
+                step_6x8!(p + 3, 24);
+                bp = bp.add(32);
                 p += 4;
             }
             while p < k {
-                step_6x8!(p);
+                step_6x8!(p, 0);
+                bp = bp.add(8);
                 p += 1;
             }
             check_pd!(c00); check_pd!(c01);
@@ -1025,148 +1148,165 @@ unsafe fn gemm_small_f64_avx2(m: usize, n: usize, k: usize, a: MatRef<f64>, b: M
             check_pd!(c30); check_pd!(c31);
             check_pd!(c40); check_pd!(c41);
             check_pd!(c50); check_pd!(c51);
-            _mm256_storeu_pd(c.add(i * ldc + j), c00);
-            _mm256_storeu_pd(c.add(i * ldc + j + 4), c01);
-            _mm256_storeu_pd(c.add((i + 1) * ldc + j), c10);
-            _mm256_storeu_pd(c.add((i + 1) * ldc + j + 4), c11);
-            _mm256_storeu_pd(c.add((i + 2) * ldc + j), c20);
-            _mm256_storeu_pd(c.add((i + 2) * ldc + j + 4), c21);
-            _mm256_storeu_pd(c.add((i + 3) * ldc + j), c30);
-            _mm256_storeu_pd(c.add((i + 3) * ldc + j + 4), c31);
-            _mm256_storeu_pd(c.add((i + 4) * ldc + j), c40);
-            _mm256_storeu_pd(c.add((i + 4) * ldc + j + 4), c41);
-            _mm256_storeu_pd(c.add((i + 5) * ldc + j), c50);
-            _mm256_storeu_pd(c.add((i + 5) * ldc + j + 4), c51);
+            let mut cp = c.add(i * ldc + j);
+            _mm256_storeu_pd(cp, c00); _mm256_storeu_pd(cp.add(4), c01); cp = cp.add(ldc);
+            _mm256_storeu_pd(cp, c10); _mm256_storeu_pd(cp.add(4), c11); cp = cp.add(ldc);
+            _mm256_storeu_pd(cp, c20); _mm256_storeu_pd(cp.add(4), c21); cp = cp.add(ldc);
+            _mm256_storeu_pd(cp, c30); _mm256_storeu_pd(cp.add(4), c31); cp = cp.add(ldc);
+            _mm256_storeu_pd(cp, c40); _mm256_storeu_pd(cp.add(4), c41); cp = cp.add(ldc);
+            _mm256_storeu_pd(cp, c50); _mm256_storeu_pd(cp.add(4), c51);
             i += 6;
         }
         while i + 4 <= m {
             let a0 = a.ptr.offset(i as isize * ars);
-            let a1 = a.ptr.offset((i + 1) as isize * ars);
-            let a2 = a.ptr.offset((i + 2) as isize * ars);
-            let a3 = a.ptr.offset((i + 3) as isize * ars);
-            let mut bp = b.ptr.add(j);
+            let a1 = a0.offset(ars);
+            let a2 = a1.offset(ars);
+            let a3 = a2.offset(ars);
+            let mut bp = b_pack as *const f64;
             let (mut c00, mut c01) = (_mm256_setzero_pd(), _mm256_setzero_pd());
             let (mut c10, mut c11) = (_mm256_setzero_pd(), _mm256_setzero_pd());
             let (mut c20, mut c21) = (_mm256_setzero_pd(), _mm256_setzero_pd());
             let (mut c30, mut c31) = (_mm256_setzero_pd(), _mm256_setzero_pd());
-            for p in 0..k {
-                let b0 = _mm256_loadu_pd(bp);
-                let b1 = _mm256_loadu_pd(bp.add(4));
-                let v0 = _mm256_broadcast_sd(&*a0.add(p));
-                c00 = _mm256_fmadd_pd(v0, b0, c00);
-                c01 = _mm256_fmadd_pd(v0, b1, c01);
-                let v1 = _mm256_broadcast_sd(&*a1.add(p));
-                c10 = _mm256_fmadd_pd(v1, b0, c10);
-                c11 = _mm256_fmadd_pd(v1, b1, c11);
-                let v2 = _mm256_broadcast_sd(&*a2.add(p));
-                c20 = _mm256_fmadd_pd(v2, b0, c20);
-                c21 = _mm256_fmadd_pd(v2, b1, c21);
-                let v3 = _mm256_broadcast_sd(&*a3.add(p));
-                c30 = _mm256_fmadd_pd(v3, b0, c30);
-                c31 = _mm256_fmadd_pd(v3, b1, c31);
-                bp = bp.offset(brs);
+            macro_rules! step_4x8 {
+                ($p:expr, $boff:expr) => {{
+                    let b0 = _mm256_load_pd(bp.add($boff));
+                    let b1 = _mm256_load_pd(bp.add($boff + 4));
+                    let v0 = _mm256_broadcast_sd(&*a0.add($p));
+                    c00 = _mm256_fmadd_pd(v0, b0, c00);
+                    c01 = _mm256_fmadd_pd(v0, b1, c01);
+                    let v1 = _mm256_broadcast_sd(&*a1.add($p));
+                    c10 = _mm256_fmadd_pd(v1, b0, c10);
+                    c11 = _mm256_fmadd_pd(v1, b1, c11);
+                    let v2 = _mm256_broadcast_sd(&*a2.add($p));
+                    c20 = _mm256_fmadd_pd(v2, b0, c20);
+                    c21 = _mm256_fmadd_pd(v2, b1, c21);
+                    let v3 = _mm256_broadcast_sd(&*a3.add($p));
+                    c30 = _mm256_fmadd_pd(v3, b0, c30);
+                    c31 = _mm256_fmadd_pd(v3, b1, c31);
+                }};
+            }
+            let mut p = 0;
+            while p + 4 <= k {
+                step_4x8!(p, 0);
+                step_4x8!(p + 1, 8);
+                step_4x8!(p + 2, 16);
+                step_4x8!(p + 3, 24);
+                bp = bp.add(32);
+                p += 4;
+            }
+            while p < k {
+                step_4x8!(p, 0);
+                bp = bp.add(8);
+                p += 1;
             }
             check_pd!(c00); check_pd!(c01);
             check_pd!(c10); check_pd!(c11);
             check_pd!(c20); check_pd!(c21);
             check_pd!(c30); check_pd!(c31);
-            _mm256_storeu_pd(c.add(i * ldc + j), c00);
-            _mm256_storeu_pd(c.add(i * ldc + j + 4), c01);
-            _mm256_storeu_pd(c.add((i + 1) * ldc + j), c10);
-            _mm256_storeu_pd(c.add((i + 1) * ldc + j + 4), c11);
-            _mm256_storeu_pd(c.add((i + 2) * ldc + j), c20);
-            _mm256_storeu_pd(c.add((i + 2) * ldc + j + 4), c21);
-            _mm256_storeu_pd(c.add((i + 3) * ldc + j), c30);
-            _mm256_storeu_pd(c.add((i + 3) * ldc + j + 4), c31);
+            let mut cp = c.add(i * ldc + j);
+            _mm256_storeu_pd(cp, c00); _mm256_storeu_pd(cp.add(4), c01); cp = cp.add(ldc);
+            _mm256_storeu_pd(cp, c10); _mm256_storeu_pd(cp.add(4), c11); cp = cp.add(ldc);
+            _mm256_storeu_pd(cp, c20); _mm256_storeu_pd(cp.add(4), c21); cp = cp.add(ldc);
+            _mm256_storeu_pd(cp, c30); _mm256_storeu_pd(cp.add(4), c31);
             i += 4;
         }
         while i < m {
             let a0 = a.ptr.offset(i as isize * ars);
-            let mut bp = b.ptr.add(j);
+            let mut bp = b_pack as *const f64;
             let (mut c00, mut c01) = (_mm256_setzero_pd(), _mm256_setzero_pd());
             for p in 0..k {
                 let v0 = _mm256_broadcast_sd(&*a0.add(p));
-                c00 = _mm256_fmadd_pd(v0, _mm256_loadu_pd(bp), c00);
-                c01 = _mm256_fmadd_pd(v0, _mm256_loadu_pd(bp.add(4)), c01);
-                bp = bp.offset(brs);
+                c00 = _mm256_fmadd_pd(v0, _mm256_load_pd(bp), c00);
+                c01 = _mm256_fmadd_pd(v0, _mm256_load_pd(bp.add(4)), c01);
+                bp = bp.add(8);
             }
             check_pd!(c00); check_pd!(c01);
-            _mm256_storeu_pd(c.add(i * ldc + j), c00);
-            _mm256_storeu_pd(c.add(i * ldc + j + 4), c01);
+            let cp = c.add(i * ldc + j);
+            _mm256_storeu_pd(cp, c00);
+            _mm256_storeu_pd(cp.add(4), c01);
             i += 1;
         }
         j += 8;
     }
-    if j + 4 <= n {
-        let mut i = 0;
-        while i + 4 <= m {
-            let a0 = a.ptr.offset(i as isize * ars);
-            let a1 = a.ptr.offset((i + 1) as isize * ars);
-            let a2 = a.ptr.offset((i + 2) as isize * ars);
-            let a3 = a.ptr.offset((i + 3) as isize * ars);
-            let mut bp = b.ptr.add(j);
-            let (mut c0, mut c1, mut c2, mut c3) = (_mm256_setzero_pd(), _mm256_setzero_pd(), _mm256_setzero_pd(), _mm256_setzero_pd());
-            for p in 0..k {
-                let b0 = _mm256_loadu_pd(bp);
-                c0 = _mm256_fmadd_pd(_mm256_broadcast_sd(&*a0.add(p)), b0, c0);
-                c1 = _mm256_fmadd_pd(_mm256_broadcast_sd(&*a1.add(p)), b0, c1);
-                c2 = _mm256_fmadd_pd(_mm256_broadcast_sd(&*a2.add(p)), b0, c2);
-                c3 = _mm256_fmadd_pd(_mm256_broadcast_sd(&*a3.add(p)), b0, c3);
-                bp = bp.offset(brs);
+    if j < n {
+        let rem = n - j;
+        pack_b_panel_f64_avx2(b, 0, k, j, rem, b_pack);
+        let mut col_off = 0;
+        if rem >= 4 {
+            let mut i = 0;
+            while i + 4 <= m {
+                let a0 = a.ptr.offset(i as isize * ars);
+                let a1 = a0.offset(ars);
+                let a2 = a1.offset(ars);
+                let a3 = a2.offset(ars);
+                let mut bp = b_pack as *const f64;
+                let (mut c0, mut c1, mut c2, mut c3) = (_mm256_setzero_pd(), _mm256_setzero_pd(), _mm256_setzero_pd(), _mm256_setzero_pd());
+                for p in 0..k {
+                    let b0 = _mm256_load_pd(bp);
+                    c0 = _mm256_fmadd_pd(_mm256_broadcast_sd(&*a0.add(p)), b0, c0);
+                    c1 = _mm256_fmadd_pd(_mm256_broadcast_sd(&*a1.add(p)), b0, c1);
+                    c2 = _mm256_fmadd_pd(_mm256_broadcast_sd(&*a2.add(p)), b0, c2);
+                    c3 = _mm256_fmadd_pd(_mm256_broadcast_sd(&*a3.add(p)), b0, c3);
+                    bp = bp.add(8);
+                }
+                check_pd!(c0); check_pd!(c1); check_pd!(c2); check_pd!(c3);
+                let mut cp = c.add(i * ldc + j);
+                _mm256_storeu_pd(cp, c0); cp = cp.add(ldc);
+                _mm256_storeu_pd(cp, c1); cp = cp.add(ldc);
+                _mm256_storeu_pd(cp, c2); cp = cp.add(ldc);
+                _mm256_storeu_pd(cp, c3);
+                i += 4;
             }
-            check_pd!(c0); check_pd!(c1); check_pd!(c2); check_pd!(c3);
-            _mm256_storeu_pd(c.add(i * ldc + j), c0);
-            _mm256_storeu_pd(c.add((i + 1) * ldc + j), c1);
-            _mm256_storeu_pd(c.add((i + 2) * ldc + j), c2);
-            _mm256_storeu_pd(c.add((i + 3) * ldc + j), c3);
-            i += 4;
+            while i < m {
+                let a0 = a.ptr.offset(i as isize * ars);
+                let mut bp = b_pack as *const f64;
+                let mut c0 = _mm256_setzero_pd();
+                for p in 0..k {
+                    c0 = _mm256_fmadd_pd(_mm256_broadcast_sd(&*a0.add(p)), _mm256_load_pd(bp), c0);
+                    bp = bp.add(8);
+                }
+                check_pd!(c0);
+                _mm256_storeu_pd(c.add(i * ldc + j), c0);
+                i += 1;
+            }
+            col_off = 4;
         }
-        while i < m {
-            let a0 = a.ptr.offset(i as isize * ars);
-            let mut bp = b.ptr.add(j);
-            let mut c0 = _mm256_setzero_pd();
-            for p in 0..k {
-                c0 = _mm256_fmadd_pd(_mm256_broadcast_sd(&*a0.add(p)), _mm256_loadu_pd(bp), c0);
-                bp = bp.offset(brs);
+        while col_off < rem {
+            for i in 0..m {
+                let a0 = a.ptr.offset(i as isize * ars);
+                let mut bp = (b_pack as *const f64).add(col_off);
+                let mut s = 0.0f64;
+                for p in 0..k {
+                    s = (*a0.add(p)).mul_add(*bp, s);
+                    bp = bp.add(8);
+                }
+                if check_finite && !s.is_finite() {
+                    bad_s = true;
+                }
+                *c.add(i * ldc + j + col_off) = s;
             }
-            check_pd!(c0);
-            _mm256_storeu_pd(c.add(i * ldc + j), c0);
-            i += 1;
+            col_off += 1;
         }
-        j += 4;
-    }
-    while j < n {
-        for i in 0..m {
-            let a0 = a.ptr.offset(i as isize * ars);
-            let mut bp = b.ptr.add(j);
-            let mut s = 0.0f64;
-            for p in 0..k {
-                s = (*a0.add(p)).mul_add(*bp, s);
-                bp = bp.offset(brs);
-            }
-            if check_finite && !s.is_finite() {
-                bad_s = true;
-            }
-            *c.add(i * ldc + j) = s;
-        }
-        j += 1;
     }
     check_finite && (bad_s || _mm256_movemask_pd(bad_v) != 0)
 }
 
-/// Zero-pack direct AVX2+FMA 6x16 f32 GEMM for small row-major matrices (m, n, k <= 64).
-/// Uses 12 YMM accumulators, 4x K-unroll, clean 4x16 + 1x16 row tails, and fused finite checking.
+/// Stack-packed AVX2+FMA 6x16 f32 GEMM for small matrices (m, n, k <= 96; a.cs == 1; b.cs == 1 or b.rs == 1).
+/// Packs each k x 16 B-panel once into a 64B-aligned stack buffer (zero heap alloc, zero L1d conflict misses),
+/// then sweeps all M strips with 12 YMM accumulators, 4x K-unroll, and fused finite checking.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 #[allow(clippy::too_many_arguments)]
 unsafe fn gemm_small_f32_avx2(m: usize, n: usize, k: usize, a: MatRef<f32>, b: MatRef<f32>, c: *mut f32, ldc: usize, check_finite: bool) -> bool {
     use std::arch::x86_64::*;
+    debug_assert!(k <= 96);
     let ars = a.rs;
-    let brs = b.rs;
     let sign = _mm256_set1_ps(-0.0);
     let inf = _mm256_set1_ps(f32::INFINITY);
     let mut bad_v = _mm256_setzero_ps();
     let mut bad_s = false;
+    let mut b_buf = std::mem::MaybeUninit::<StackB32>::uninit();
+    let b_pack = b_buf.as_mut_ptr() as *mut f32;
     macro_rules! check_ps {
         ($v:expr) => {
             if check_finite {
@@ -1176,15 +1316,16 @@ unsafe fn gemm_small_f32_avx2(m: usize, n: usize, k: usize, a: MatRef<f32>, b: M
     }
     let mut j = 0;
     while j + 16 <= n {
+        pack_b_panel_f32_avx2(b, 0, k, j, 16, b_pack);
         let mut i = 0;
         while i + 6 <= m {
             let a0 = a.ptr.offset(i as isize * ars);
-            let a1 = a.ptr.offset((i + 1) as isize * ars);
-            let a2 = a.ptr.offset((i + 2) as isize * ars);
-            let a3 = a.ptr.offset((i + 3) as isize * ars);
-            let a4 = a.ptr.offset((i + 4) as isize * ars);
-            let a5 = a.ptr.offset((i + 5) as isize * ars);
-            let mut bp = b.ptr.add(j);
+            let a1 = a0.offset(ars);
+            let a2 = a1.offset(ars);
+            let a3 = a2.offset(ars);
+            let a4 = a3.offset(ars);
+            let a5 = a4.offset(ars);
+            let mut bp = b_pack as *const f32;
             let (mut c00, mut c01) = (_mm256_setzero_ps(), _mm256_setzero_ps());
             let (mut c10, mut c11) = (_mm256_setzero_ps(), _mm256_setzero_ps());
             let (mut c20, mut c21) = (_mm256_setzero_ps(), _mm256_setzero_ps());
@@ -1192,9 +1333,9 @@ unsafe fn gemm_small_f32_avx2(m: usize, n: usize, k: usize, a: MatRef<f32>, b: M
             let (mut c40, mut c41) = (_mm256_setzero_ps(), _mm256_setzero_ps());
             let (mut c50, mut c51) = (_mm256_setzero_ps(), _mm256_setzero_ps());
             macro_rules! step_6x16 {
-                ($p:expr) => {{
-                    let b0 = _mm256_loadu_ps(bp);
-                    let b1 = _mm256_loadu_ps(bp.add(8));
+                ($p:expr, $boff:expr) => {{
+                    let b0 = _mm256_load_ps(bp.add($boff));
+                    let b1 = _mm256_load_ps(bp.add($boff + 8));
                     let v0 = _mm256_broadcast_ss(&*a0.add($p));
                     c00 = _mm256_fmadd_ps(v0, b0, c00);
                     c01 = _mm256_fmadd_ps(v0, b1, c01);
@@ -1213,19 +1354,20 @@ unsafe fn gemm_small_f32_avx2(m: usize, n: usize, k: usize, a: MatRef<f32>, b: M
                     let v5 = _mm256_broadcast_ss(&*a5.add($p));
                     c50 = _mm256_fmadd_ps(v5, b0, c50);
                     c51 = _mm256_fmadd_ps(v5, b1, c51);
-                    bp = bp.offset(brs);
                 }};
             }
             let mut p = 0;
             while p + 4 <= k {
-                step_6x16!(p);
-                step_6x16!(p + 1);
-                step_6x16!(p + 2);
-                step_6x16!(p + 3);
+                step_6x16!(p, 0);
+                step_6x16!(p + 1, 16);
+                step_6x16!(p + 2, 32);
+                step_6x16!(p + 3, 48);
+                bp = bp.add(64);
                 p += 4;
             }
             while p < k {
-                step_6x16!(p);
+                step_6x16!(p, 0);
+                bp = bp.add(16);
                 p += 1;
             }
             check_ps!(c00); check_ps!(c01);
@@ -1234,131 +1376,145 @@ unsafe fn gemm_small_f32_avx2(m: usize, n: usize, k: usize, a: MatRef<f32>, b: M
             check_ps!(c30); check_ps!(c31);
             check_ps!(c40); check_ps!(c41);
             check_ps!(c50); check_ps!(c51);
-            _mm256_storeu_ps(c.add(i * ldc + j), c00);
-            _mm256_storeu_ps(c.add(i * ldc + j + 8), c01);
-            _mm256_storeu_ps(c.add((i + 1) * ldc + j), c10);
-            _mm256_storeu_ps(c.add((i + 1) * ldc + j + 8), c11);
-            _mm256_storeu_ps(c.add((i + 2) * ldc + j), c20);
-            _mm256_storeu_ps(c.add((i + 2) * ldc + j + 8), c21);
-            _mm256_storeu_ps(c.add((i + 3) * ldc + j), c30);
-            _mm256_storeu_ps(c.add((i + 3) * ldc + j + 8), c31);
-            _mm256_storeu_ps(c.add((i + 4) * ldc + j), c40);
-            _mm256_storeu_ps(c.add((i + 4) * ldc + j + 8), c41);
-            _mm256_storeu_ps(c.add((i + 5) * ldc + j), c50);
-            _mm256_storeu_ps(c.add((i + 5) * ldc + j + 8), c51);
+            let mut cp = c.add(i * ldc + j);
+            _mm256_storeu_ps(cp, c00); _mm256_storeu_ps(cp.add(8), c01); cp = cp.add(ldc);
+            _mm256_storeu_ps(cp, c10); _mm256_storeu_ps(cp.add(8), c11); cp = cp.add(ldc);
+            _mm256_storeu_ps(cp, c20); _mm256_storeu_ps(cp.add(8), c21); cp = cp.add(ldc);
+            _mm256_storeu_ps(cp, c30); _mm256_storeu_ps(cp.add(8), c31); cp = cp.add(ldc);
+            _mm256_storeu_ps(cp, c40); _mm256_storeu_ps(cp.add(8), c41); cp = cp.add(ldc);
+            _mm256_storeu_ps(cp, c50); _mm256_storeu_ps(cp.add(8), c51);
             i += 6;
         }
         while i + 4 <= m {
             let a0 = a.ptr.offset(i as isize * ars);
-            let a1 = a.ptr.offset((i + 1) as isize * ars);
-            let a2 = a.ptr.offset((i + 2) as isize * ars);
-            let a3 = a.ptr.offset((i + 3) as isize * ars);
-            let mut bp = b.ptr.add(j);
+            let a1 = a0.offset(ars);
+            let a2 = a1.offset(ars);
+            let a3 = a2.offset(ars);
+            let mut bp = b_pack as *const f32;
             let (mut c00, mut c01) = (_mm256_setzero_ps(), _mm256_setzero_ps());
             let (mut c10, mut c11) = (_mm256_setzero_ps(), _mm256_setzero_ps());
             let (mut c20, mut c21) = (_mm256_setzero_ps(), _mm256_setzero_ps());
             let (mut c30, mut c31) = (_mm256_setzero_ps(), _mm256_setzero_ps());
-            for p in 0..k {
-                let b0 = _mm256_loadu_ps(bp);
-                let b1 = _mm256_loadu_ps(bp.add(8));
-                let v0 = _mm256_broadcast_ss(&*a0.add(p));
-                c00 = _mm256_fmadd_ps(v0, b0, c00);
-                c01 = _mm256_fmadd_ps(v0, b1, c01);
-                let v1 = _mm256_broadcast_ss(&*a1.add(p));
-                c10 = _mm256_fmadd_ps(v1, b0, c10);
-                c11 = _mm256_fmadd_ps(v1, b1, c11);
-                let v2 = _mm256_broadcast_ss(&*a2.add(p));
-                c20 = _mm256_fmadd_ps(v2, b0, c20);
-                c21 = _mm256_fmadd_ps(v2, b1, c21);
-                let v3 = _mm256_broadcast_ss(&*a3.add(p));
-                c30 = _mm256_fmadd_ps(v3, b0, c30);
-                c31 = _mm256_fmadd_ps(v3, b1, c31);
-                bp = bp.offset(brs);
+            macro_rules! step_4x16 {
+                ($p:expr, $boff:expr) => {{
+                    let b0 = _mm256_load_ps(bp.add($boff));
+                    let b1 = _mm256_load_ps(bp.add($boff + 8));
+                    let v0 = _mm256_broadcast_ss(&*a0.add($p));
+                    c00 = _mm256_fmadd_ps(v0, b0, c00);
+                    c01 = _mm256_fmadd_ps(v0, b1, c01);
+                    let v1 = _mm256_broadcast_ss(&*a1.add($p));
+                    c10 = _mm256_fmadd_ps(v1, b0, c10);
+                    c11 = _mm256_fmadd_ps(v1, b1, c11);
+                    let v2 = _mm256_broadcast_ss(&*a2.add($p));
+                    c20 = _mm256_fmadd_ps(v2, b0, c20);
+                    c21 = _mm256_fmadd_ps(v2, b1, c21);
+                    let v3 = _mm256_broadcast_ss(&*a3.add($p));
+                    c30 = _mm256_fmadd_ps(v3, b0, c30);
+                    c31 = _mm256_fmadd_ps(v3, b1, c31);
+                }};
+            }
+            let mut p = 0;
+            while p + 4 <= k {
+                step_4x16!(p, 0);
+                step_4x16!(p + 1, 16);
+                step_4x16!(p + 2, 32);
+                step_4x16!(p + 3, 48);
+                bp = bp.add(64);
+                p += 4;
+            }
+            while p < k {
+                step_4x16!(p, 0);
+                bp = bp.add(16);
+                p += 1;
             }
             check_ps!(c00); check_ps!(c01);
             check_ps!(c10); check_ps!(c11);
             check_ps!(c20); check_ps!(c21);
             check_ps!(c30); check_ps!(c31);
-            _mm256_storeu_ps(c.add(i * ldc + j), c00);
-            _mm256_storeu_ps(c.add(i * ldc + j + 8), c01);
-            _mm256_storeu_ps(c.add((i + 1) * ldc + j), c10);
-            _mm256_storeu_ps(c.add((i + 1) * ldc + j + 8), c11);
-            _mm256_storeu_ps(c.add((i + 2) * ldc + j), c20);
-            _mm256_storeu_ps(c.add((i + 2) * ldc + j + 8), c21);
-            _mm256_storeu_ps(c.add((i + 3) * ldc + j), c30);
-            _mm256_storeu_ps(c.add((i + 3) * ldc + j + 8), c31);
+            let mut cp = c.add(i * ldc + j);
+            _mm256_storeu_ps(cp, c00); _mm256_storeu_ps(cp.add(8), c01); cp = cp.add(ldc);
+            _mm256_storeu_ps(cp, c10); _mm256_storeu_ps(cp.add(8), c11); cp = cp.add(ldc);
+            _mm256_storeu_ps(cp, c20); _mm256_storeu_ps(cp.add(8), c21); cp = cp.add(ldc);
+            _mm256_storeu_ps(cp, c30); _mm256_storeu_ps(cp.add(8), c31);
             i += 4;
         }
         while i < m {
             let a0 = a.ptr.offset(i as isize * ars);
-            let mut bp = b.ptr.add(j);
+            let mut bp = b_pack as *const f32;
             let (mut c00, mut c01) = (_mm256_setzero_ps(), _mm256_setzero_ps());
             for p in 0..k {
                 let v0 = _mm256_broadcast_ss(&*a0.add(p));
-                c00 = _mm256_fmadd_ps(v0, _mm256_loadu_ps(bp), c00);
-                c01 = _mm256_fmadd_ps(v0, _mm256_loadu_ps(bp.add(8)), c01);
-                bp = bp.offset(brs);
+                c00 = _mm256_fmadd_ps(v0, _mm256_load_ps(bp), c00);
+                c01 = _mm256_fmadd_ps(v0, _mm256_load_ps(bp.add(8)), c01);
+                bp = bp.add(16);
             }
             check_ps!(c00); check_ps!(c01);
-            _mm256_storeu_ps(c.add(i * ldc + j), c00);
-            _mm256_storeu_ps(c.add(i * ldc + j + 8), c01);
+            let cp = c.add(i * ldc + j);
+            _mm256_storeu_ps(cp, c00);
+            _mm256_storeu_ps(cp.add(8), c01);
             i += 1;
         }
         j += 16;
     }
-    if j + 8 <= n {
-        let mut i = 0;
-        while i + 4 <= m {
-            let a0 = a.ptr.offset(i as isize * ars);
-            let a1 = a.ptr.offset((i + 1) as isize * ars);
-            let a2 = a.ptr.offset((i + 2) as isize * ars);
-            let a3 = a.ptr.offset((i + 3) as isize * ars);
-            let mut bp = b.ptr.add(j);
-            let (mut c0, mut c1, mut c2, mut c3) = (_mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps());
-            for p in 0..k {
-                let b0 = _mm256_loadu_ps(bp);
-                c0 = _mm256_fmadd_ps(_mm256_broadcast_ss(&*a0.add(p)), b0, c0);
-                c1 = _mm256_fmadd_ps(_mm256_broadcast_ss(&*a1.add(p)), b0, c1);
-                c2 = _mm256_fmadd_ps(_mm256_broadcast_ss(&*a2.add(p)), b0, c2);
-                c3 = _mm256_fmadd_ps(_mm256_broadcast_ss(&*a3.add(p)), b0, c3);
-                bp = bp.offset(brs);
+    if j < n {
+        let rem = n - j;
+        pack_b_panel_f32_avx2(b, 0, k, j, rem, b_pack);
+        let mut col_off = 0;
+        if rem >= 8 {
+            let mut i = 0;
+            while i + 4 <= m {
+                let a0 = a.ptr.offset(i as isize * ars);
+                let a1 = a0.offset(ars);
+                let a2 = a1.offset(ars);
+                let a3 = a2.offset(ars);
+                let mut bp = b_pack as *const f32;
+                let (mut c0, mut c1, mut c2, mut c3) = (_mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps());
+                for p in 0..k {
+                    let b0 = _mm256_load_ps(bp);
+                    c0 = _mm256_fmadd_ps(_mm256_broadcast_ss(&*a0.add(p)), b0, c0);
+                    c1 = _mm256_fmadd_ps(_mm256_broadcast_ss(&*a1.add(p)), b0, c1);
+                    c2 = _mm256_fmadd_ps(_mm256_broadcast_ss(&*a2.add(p)), b0, c2);
+                    c3 = _mm256_fmadd_ps(_mm256_broadcast_ss(&*a3.add(p)), b0, c3);
+                    bp = bp.add(16);
+                }
+                check_ps!(c0); check_ps!(c1); check_ps!(c2); check_ps!(c3);
+                let mut cp = c.add(i * ldc + j);
+                _mm256_storeu_ps(cp, c0); cp = cp.add(ldc);
+                _mm256_storeu_ps(cp, c1); cp = cp.add(ldc);
+                _mm256_storeu_ps(cp, c2); cp = cp.add(ldc);
+                _mm256_storeu_ps(cp, c3);
+                i += 4;
             }
-            check_ps!(c0); check_ps!(c1); check_ps!(c2); check_ps!(c3);
-            _mm256_storeu_ps(c.add(i * ldc + j), c0);
-            _mm256_storeu_ps(c.add((i + 1) * ldc + j), c1);
-            _mm256_storeu_ps(c.add((i + 2) * ldc + j), c2);
-            _mm256_storeu_ps(c.add((i + 3) * ldc + j), c3);
-            i += 4;
+            while i < m {
+                let a0 = a.ptr.offset(i as isize * ars);
+                let mut bp = b_pack as *const f32;
+                let mut c0 = _mm256_setzero_ps();
+                for p in 0..k {
+                    c0 = _mm256_fmadd_ps(_mm256_broadcast_ss(&*a0.add(p)), _mm256_load_ps(bp), c0);
+                    bp = bp.add(16);
+                }
+                check_ps!(c0);
+                _mm256_storeu_ps(c.add(i * ldc + j), c0);
+                i += 1;
+            }
+            col_off = 8;
         }
-        while i < m {
-            let a0 = a.ptr.offset(i as isize * ars);
-            let mut bp = b.ptr.add(j);
-            let mut c0 = _mm256_setzero_ps();
-            for p in 0..k {
-                c0 = _mm256_fmadd_ps(_mm256_broadcast_ss(&*a0.add(p)), _mm256_loadu_ps(bp), c0);
-                bp = bp.offset(brs);
+        while col_off < rem {
+            for i in 0..m {
+                let a0 = a.ptr.offset(i as isize * ars);
+                let mut bp = (b_pack as *const f32).add(col_off);
+                let mut s = 0.0f32;
+                for p in 0..k {
+                    s = (*a0.add(p)).mul_add(*bp, s);
+                    bp = bp.add(16);
+                }
+                if check_finite && !s.is_finite() {
+                    bad_s = true;
+                }
+                *c.add(i * ldc + j + col_off) = s;
             }
-            check_ps!(c0);
-            _mm256_storeu_ps(c.add(i * ldc + j), c0);
-            i += 1;
+            col_off += 1;
         }
-        j += 8;
-    }
-    while j < n {
-        for i in 0..m {
-            let a0 = a.ptr.offset(i as isize * ars);
-            let mut bp = b.ptr.add(j);
-            let mut s = 0.0f32;
-            for p in 0..k {
-                s = (*a0.add(p)).mul_add(*bp, s);
-                bp = bp.offset(brs);
-            }
-            if check_finite && !s.is_finite() {
-                bad_s = true;
-            }
-            *c.add(i * ldc + j) = s;
-        }
-        j += 1;
     }
     check_finite && (bad_s || _mm256_movemask_ps(bad_v) != 0)
 }
@@ -1368,6 +1524,24 @@ unsafe fn gemm_small_f32_avx2(m: usize, n: usize, k: usize, a: MatRef<f32>, b: M
 #[target_feature(enable = "avx2")]
 unsafe fn pack_a_f64_avx2(a: MatRef<f64>, i0: usize, mc: usize, pc: usize, kc: usize, dst: *mut f64) {
     use std::arch::x86_64::*;
+    if a.rs == 1 {
+        // Transposed A (`A^T @ B`): 6 rows at column `pc + p` are contiguous in memory.
+        let mut d = dst;
+        let mut ir = 0;
+        while ir + 6 <= mc {
+            for p in 0..kc {
+                let s = a.at(i0 + ir, pc + p);
+                _mm256_storeu_pd(d, _mm256_loadu_pd(s));
+                _mm_storeu_pd(d.add(4), _mm_loadu_pd(s.add(4)));
+                d = d.add(6);
+            }
+            ir += 6;
+        }
+        if ir < mc {
+            pack_a(a, i0 + ir, mc - ir, pc, kc, d);
+        }
+        return;
+    }
     if a.cs != 1 {
         return pack_a(a, i0, mc, pc, kc, dst);
     }
@@ -1432,6 +1606,24 @@ unsafe fn pack_a_f64_avx2(a: MatRef<f64>, i0: usize, mc: usize, pc: usize, kc: u
 #[target_feature(enable = "avx2")]
 unsafe fn pack_a_f32_avx2(a: MatRef<f32>, i0: usize, mc: usize, pc: usize, kc: usize, dst: *mut f32) {
     use std::arch::x86_64::*;
+    if a.rs == 1 {
+        let mut d = dst;
+        let mut ir = 0;
+        while ir + 6 <= mc {
+            for p in 0..kc {
+                let s = a.at(i0 + ir, pc + p);
+                _mm_storeu_ps(d, _mm_loadu_ps(s));
+                *d.add(4) = *s.add(4);
+                *d.add(5) = *s.add(5);
+                d = d.add(6);
+            }
+            ir += 6;
+        }
+        if ir < mc {
+            pack_a(a, i0 + ir, mc - ir, pc, kc, d);
+        }
+        return;
+    }
     if a.cs != 1 {
         return pack_a(a, i0, mc, pc, kc, dst);
     }
@@ -1818,7 +2010,7 @@ impl GemmElem for f32 {
             if m == 1 && b.cs == 1 {
                 return Some(gemv_vecmat_f32_avx2(n, k, a, b, c, check_finite));
             }
-            if m <= 64 && n <= 64 && k <= 64 && a.cs == 1 && b.cs == 1 {
+            if m <= 96 && n <= 96 && k <= 96 && m * n * k < PAR_GEMM && a.cs == 1 && (b.cs == 1 || b.rs == 1) {
                 return Some(gemm_small_f32_avx2(m, n, k, a, b, c, ldc, check_finite));
             }
         }
@@ -1830,9 +2022,10 @@ impl GemmElem for f32 {
     }
     const MR: usize = 6;
     const NR: usize = 16;
-    const KC: usize = 512;
+    const KC: usize = 256;
     const MC: usize = 144;
     const NC: usize = 2048;
+    const PAR_WORK_PER_THREAD: usize = 2 * 1024 * 1024;
     #[inline]
     unsafe fn kernel(kc: usize, a: *const f32, b: *const f32, c: *mut f32, ldc: usize, acc: bool, mr: usize, nr: usize) {
         #[cfg(target_arch = "x86_64")]
@@ -1928,7 +2121,7 @@ impl GemmElem for f64 {
             if m == 1 && b.cs == 1 {
                 return Some(gemv_vecmat_f64_avx2(n, k, a, b, c, check_finite));
             }
-            if m <= 64 && n <= 64 && k <= 64 && a.cs == 1 && b.cs == 1 {
+            if m <= 96 && n <= 96 && k <= 96 && m * n * k < PAR_GEMM && a.cs == 1 && (b.cs == 1 || b.rs == 1) {
                 return Some(gemm_small_f64_avx2(m, n, k, a, b, c, ldc, check_finite));
             }
         }
@@ -1940,9 +2133,10 @@ impl GemmElem for f64 {
     }
     const MR: usize = 6;
     const NR: usize = 8;
-    const KC: usize = 512;
-    const MC: usize = 96;
+    const KC: usize = 256;
+    const MC: usize = 72;
     const NC: usize = 1024;
+    const PAR_WORK_PER_THREAD: usize = 2 * 1024 * 1024;
     #[inline]
     unsafe fn kernel(kc: usize, a: *const f64, b: *const f64, c: *mut f64, ldc: usize, acc: bool, mr: usize, nr: usize) {
         #[cfg(target_arch = "x86_64")]
@@ -2265,7 +2459,7 @@ unsafe fn gemm_execute<T: GemmElem>(
     // every scratch allocation stays accounted to the sandbox's thread-local meter.
     let avail_threads = if crate::budget::is_active() { 1 } else { pool::num_threads() };
     let use_threads = if avail_threads > 1 && work >= PAR_GEMM {
-        (work / (64 * 64 * 64)).clamp(2, avail_threads)
+        (work / T::PAR_WORK_PER_THREAD).clamp(2, avail_threads)
     } else {
         1
     };
@@ -2304,9 +2498,12 @@ unsafe fn gemm_execute<T: GemmElem>(
                 let check_now = check_finite && is_last_k;
 
                 // Pack B[pc..pc+kce, jc..jc+nce] ONCE for all M blocks!
-                if par && n_panels >= 4 && nce * kce >= 16_384 {
-                    let tasks = n_panels.min(use_threads);
-                    pool::global().parallel_for_limited(tasks, use_threads, &|t| {
+                // Only pay a parallel barrier for B-packing when B exceeds 1 MiB (otherwise
+                // single-threaded L2/L3 copy is faster than waking/joining workers twice).
+                if par && n_panels >= 8 && nce * kce * sz >= 1_048_576 {
+                    let b_threads = use_threads.min(8);
+                    let tasks = n_panels.min(b_threads * 2);
+                    pool::global().parallel_for_limited(tasks, b_threads, &|t| {
                         let p0 = t * n_panels / tasks;
                         let p1 = (t + 1) * n_panels / tasks;
                         for panel in p0..p1 {
@@ -2320,11 +2517,19 @@ unsafe fn gemm_execute<T: GemmElem>(
                 }
 
                 if tn_sub == 1 {
-                    // 1D balanced M-split: exactly `tm` tasks (== use_threads), zero idle tail waves.
-                    // Each task sub-blocks its rows into <= T::MC chunks so A_packed stays L2-resident.
+                    // 1D dynamic work-stealing M-split: break M into ~2-3 chunks per thread
+                    // (bounded by T::MC) so every row of A is still packed exactly once while
+                    // minimizing load imbalance and preemption tail latency on shared hosts.
+                    let max_chunk_tiles = (T::MC / mr).max(1);
+                    let (chunk_tiles, n_tasks) = if par && tm > 1 {
+                        let ct = (m_tiles / (use_threads * 2)).clamp(2, max_chunk_tiles);
+                        (ct, m_tiles.div_ceil(ct))
+                    } else {
+                        (m_tiles.max(1), 1)
+                    };
                     let run_m_task = |ti: usize| {
-                        let t0 = ti * m_tiles / tm;
-                        let t1 = (ti + 1) * m_tiles / tm;
+                        let t0 = ti * chunk_tiles;
+                        let t1 = (t0 + chunk_tiles).min(m_tiles);
                         if t0 >= t1 {
                             return;
                         }
@@ -2364,8 +2569,8 @@ unsafe fn gemm_execute<T: GemmElem>(
                             any_bad.store(true, Ordering::Relaxed);
                         }
                     };
-                    if par && tm > 1 {
-                        pool::global().parallel_for_limited(tm, use_threads, &run_m_task);
+                    if par && n_tasks > 1 {
+                        pool::global().parallel_for_limited(n_tasks, use_threads, &run_m_task);
                     } else {
                         run_m_task(0);
                     }
@@ -2600,6 +2805,91 @@ mod tests {
                 let s: i32 = (0..k).map(|p| a[i * k + p] * b[p * n + j]).sum();
                 assert_eq!(c[i * n + j], s);
             }
+        }
+    }
+
+    #[test]
+    fn gemm_f64_256_parallel_and_small_packed_transposed() {
+        let mut rng = crate::rng::Rng::new(42);
+        // 1. Small stack-packed GEMM (64x64 and non-multiple 67x71x65) for both A@B and A@B^T.
+        for &(m, n, k) in &[(64, 64, 64), (67, 71, 65), (96, 64, 80)] {
+            let a: Vec<f64> = (0..m * k).map(|_| rng.normal()).collect();
+            let b: Vec<f64> = (0..k * n).map(|_| rng.normal()).collect();
+            let mut bt = vec![0.0f64; n * k];
+            for p in 0..k {
+                for j in 0..n {
+                    bt[j * k + p] = b[p * n + j];
+                }
+            }
+            let want = naive(m, n, k, &a, &b);
+            let mut c_ab = vec![0.0f64; m * n];
+            let mut c_abt = vec![0.0f64; m * n];
+            gemm_slices(m, n, k, &a, &b, &mut c_ab);
+            unsafe {
+                gemm(
+                    m,
+                    n,
+                    k,
+                    MatRef { ptr: a.as_ptr(), rs: k as isize, cs: 1 },
+                    MatRef { ptr: bt.as_ptr(), rs: 1, cs: k as isize },
+                    c_abt.as_mut_ptr(),
+                    n,
+                );
+            }
+            for i in 0..m * n {
+                assert!((c_ab[i] - want[i]).abs() < 1e-10, "small A@B {m}x{n}x{k}");
+                assert!((c_abt[i] - want[i]).abs() < 1e-10, "small A@B.T {m}x{n}x{k}");
+            }
+        }
+        // 2. Parallel 256x256 f64 GEMM (A@B, A@B.T, A.T@B) verified against single-thread reference.
+        let (m, n, k) = (256, 256, 256);
+        let a: Vec<f64> = (0..m * k).map(|_| rng.normal() * 0.1).collect();
+        let b: Vec<f64> = (0..k * n).map(|_| rng.normal() * 0.1).collect();
+        let mut at = vec![0.0f64; k * m];
+        let mut bt = vec![0.0f64; n * k];
+        for i in 0..m {
+            for p in 0..k {
+                at[p * m + i] = a[i * k + p];
+            }
+        }
+        for p in 0..k {
+            for j in 0..n {
+                bt[j * k + p] = b[p * n + j];
+            }
+        }
+        let mut c_ab = vec![0.0f64; m * n];
+        let mut c_abt = vec![0.0f64; m * n];
+        let mut c_atb = vec![0.0f64; m * n];
+        gemm_slices(m, n, k, &a, &b, &mut c_ab);
+        unsafe {
+            gemm(
+                m,
+                n,
+                k,
+                MatRef { ptr: a.as_ptr(), rs: k as isize, cs: 1 },
+                MatRef { ptr: bt.as_ptr(), rs: 1, cs: k as isize },
+                c_abt.as_mut_ptr(),
+                n,
+            );
+            gemm(
+                m,
+                n,
+                k,
+                MatRef { ptr: at.as_ptr(), rs: 1, cs: m as isize },
+                MatRef { ptr: b.as_ptr(), rs: n as isize, cs: 1 },
+                c_atb.as_mut_ptr(),
+                n,
+            );
+        }
+        for idx in (0..m * n).step_by(17) {
+            let (i, j) = (idx / n, idx % n);
+            let mut want = 0.0f64;
+            for p in 0..k {
+                want += a[i * k + p] * b[p * n + j];
+            }
+            assert!((c_ab[idx] - want).abs() < 1e-11, "256x256 A@B at {idx}");
+            assert!((c_abt[idx] - want).abs() < 1e-11, "256x256 A@B.T at {idx}");
+            assert!((c_atb[idx] - want).abs() < 1e-11, "256x256 A.T@B at {idx}");
         }
     }
 }

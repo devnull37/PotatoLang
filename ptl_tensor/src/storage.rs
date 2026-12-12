@@ -258,7 +258,7 @@ impl<T: Copy> ABuf<T> {
         len.checked_mul(std::mem::size_of::<T>()).expect("tensor too large")
     }
 
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         ABuf { ptr: NonNull::dangling(), len: 0, block: None, _m: PhantomData }
     }
 

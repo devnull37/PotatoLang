@@ -74,6 +74,13 @@ fn par_elems(n: usize, f: impl Fn(usize, usize) + Sync) {
     par_range_aligned(n, par_min_elems() / 2, 64, f)
 }
 
+/// Parallel range for compute-heavy transcendentals (`exp`, `gelu`, `log`, `tanh`, `sigmoid`),
+/// which have a lower parallel crossover than simple add/mul (~8k elements per chunk).
+#[inline]
+fn par_heavy_elems(n: usize, f: impl Fn(usize, usize) + Sync) {
+    par_range_aligned(n, (par_min_elems() / 4).max(4096), 64, f)
+}
+
 /// True if any element satisfies `pred` (typed scan, no allocation).
 fn any_elem<T: Elem>(t: &Tensor, pred: impl Fn(T) -> bool) -> bool {
     let d = t.data::<T>();
@@ -845,6 +852,14 @@ fn map_unary<S: Elem, D: Elem>(x: &Tensor, run: impl Fn(&mut [D], &[S]) + Sync) 
 
 /// Zero-zeroing unary map into `ABuf::from_uninit_fn` for `D: Num` (skips `calloc` memset!).
 fn map_unary_num<S: Elem, D: Num>(x: &Tensor, run_ptr: impl Fn(*mut D, &[S]) + Sync) -> Tensor {
+    map_unary_num_with(x, |n, f| par_elems(n, f), run_ptr)
+}
+
+fn map_unary_num_with<S: Elem, D: Num>(
+    x: &Tensor,
+    par_fn: fn(usize, &(dyn Fn(usize, usize) + Sync)),
+    run_ptr: impl Fn(*mut D, &[S]) + Sync,
+) -> Tensor {
     let n = x.numel();
     let src = x.data::<S>();
     if x.is_contiguous() {
@@ -852,7 +867,7 @@ fn map_unary_num<S: Elem, D: Num>(x: &Tensor, run_ptr: impl Fn(*mut D, &[S]) + S
         let out = unsafe {
             ABuf::<D>::from_uninit_fn(n, |optr| {
                 let optr_s = SyncPtr(optr);
-                par_elems(n, |s, e| {
+                par_fn(n, &|s, e| {
                     run_ptr(optr_s.get().add(s), &src[base + s..base + e]);
                 });
             })
@@ -863,7 +878,7 @@ fn map_unary_num<S: Elem, D: Num>(x: &Tensor, run_ptr: impl Fn(*mut D, &[S]) + S
     let out = unsafe {
         ABuf::<D>::from_uninit_fn(n, |optr| {
             let optr_s = SyncPtr(optr);
-            par_elems(n, |s, e| {
+            par_fn(n, &|s, e| {
                 let mut tmp: Vec<S> = Vec::new();
                 walk_range(
                     x.shape(),
@@ -936,19 +951,29 @@ fn un_float_checked<T: Float>(x: &Tensor, op: UnOp, check_finite: bool) -> (Tens
         }
         UnOp::Exp | UnOp::Sigmoid | UnOp::Log | UnOp::Tanh | UnOp::Gelu => {
             let any_bad = AtomicBool::new(false);
-            let out = map_unary_num::<T, T>(x, |o, a| unsafe {
-                match op {
-                    UnOp::Exp => T::exp_ptr(a.as_ptr(), o, a.len()),
-                    UnOp::Sigmoid => T::sigmoid_ptr(a.as_ptr(), o, a.len()),
-                    UnOp::Log => T::log_ptr(a.as_ptr(), o, a.len()),
-                    UnOp::Tanh => T::tanh_ptr(a.as_ptr(), o, a.len()),
-                    UnOp::Gelu => T::gelu_ptr(a.as_ptr(), o, a.len()),
-                    _ => unreachable!(),
-                }
-                if check_finite && T::simd_bad_slice(std::slice::from_raw_parts(o, a.len())) {
-                    any_bad.store(true, Ordering::Relaxed);
-                }
-            });
+            let out = map_unary_num_with::<T, T>(
+                x,
+                |n, f| par_heavy_elems(n, f),
+                |o, a| unsafe {
+                    let bad = match op {
+                        UnOp::Exp => T::exp_checked_ptr(a.as_ptr(), o, a.len(), check_finite),
+                        UnOp::Sigmoid => T::sigmoid_checked_ptr(a.as_ptr(), o, a.len(), check_finite),
+                        UnOp::Gelu => T::gelu_checked_ptr(a.as_ptr(), o, a.len(), check_finite),
+                        UnOp::Log => {
+                            T::log_ptr(a.as_ptr(), o, a.len());
+                            check_finite && T::simd_bad_slice(std::slice::from_raw_parts(o, a.len()))
+                        }
+                        UnOp::Tanh => {
+                            T::tanh_ptr(a.as_ptr(), o, a.len());
+                            check_finite && T::simd_bad_slice(std::slice::from_raw_parts(o, a.len()))
+                        }
+                        _ => unreachable!(),
+                    };
+                    if bad {
+                        any_bad.store(true, Ordering::Relaxed);
+                    }
+                },
+            );
             (out, any_bad.load(Ordering::Relaxed))
         }
     }
@@ -976,16 +1001,26 @@ pub(crate) fn cast(x: &Tensor, dt: DType) -> Tensor {
     if x.dtype() == dt {
         return x.detach();
     }
-    // Fast uninitialized numeric cast paths for common conversions (i64->f64, i32->f64, f32<->f64).
+    // Fast uninitialized numeric cast paths for common conversions (i64<->f64, i32<->f32, i32->f64, f32<->f64).
     match (x.dtype(), dt) {
         (DType::I64, DType::F64) => {
-            return map_unary_num::<i64, f64>(x, |o, a| {
-                // SAFETY: `cast_i64_to_f64` overwrites every element in `0..a.len()`;
-                // use pointer-based loop or slice? Use AVX2 ptr write via MaybeUninit helper:
-                unsafe {
-                    let out = std::slice::from_raw_parts_mut(o as *mut std::mem::MaybeUninit<f64>, a.len());
-                    cast_i64_to_f64_uninit(a, out);
-                }
+            return map_unary_num::<i64, f64>(x, |o, a| unsafe {
+                simd::cast_i64_to_f64_ptr(a.as_ptr(), o, a.len());
+            });
+        }
+        (DType::F64, DType::I64) => {
+            return map_unary_num::<f64, i64>(x, |o, a| unsafe {
+                simd::cast_f64_to_i64_ptr(a.as_ptr(), o, a.len());
+            });
+        }
+        (DType::I32, DType::F32) => {
+            return map_unary_num::<i32, f32>(x, |o, a| unsafe {
+                simd::cast_i32_to_f32_ptr(a.as_ptr(), o, a.len());
+            });
+        }
+        (DType::F32, DType::I32) => {
+            return map_unary_num::<f32, i32>(x, |o, a| unsafe {
+                simd::cast_f32_to_i32_ptr(a.as_ptr(), o, a.len());
             });
         }
         (DType::I32, DType::F64) => {
@@ -1008,21 +1043,6 @@ pub(crate) fn cast(x: &Tensor, dt: DType) -> Tensor {
 }
 
 #[inline]
-fn cast_i64_to_f64_uninit(a: &[i64], o: &mut [std::mem::MaybeUninit<f64>]) {
-    #[cfg(target_arch = "x86_64")]
-    if crate::cpu::has_avx2_fma() {
-        unsafe {
-            // Write via raw *mut f64 directly into MaybeUninit storage (zero UB!).
-            cast_i64_to_f64_avx2_ptr(a.as_ptr(), o.as_mut_ptr() as *mut f64, a.len());
-        }
-        return;
-    }
-    for (dst, &v) in o.iter_mut().zip(a) {
-        dst.write(v as f64);
-    }
-}
-
-#[inline]
 fn cast_i32_to_f64_uninit(a: &[i32], o: &mut [std::mem::MaybeUninit<f64>]) {
     #[cfg(target_arch = "x86_64")]
     if crate::cpu::has_avx2_fma() {
@@ -1033,34 +1053,6 @@ fn cast_i32_to_f64_uninit(a: &[i32], o: &mut [std::mem::MaybeUninit<f64>]) {
     }
     for (dst, &v) in o.iter_mut().zip(a) {
         dst.write(v as f64);
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-unsafe fn cast_i64_to_f64_avx2_ptr(a: *const i64, o: *mut f64, n: usize) {
-    use std::arch::x86_64::*;
-    let offset_i = _mm256_set1_epi64x(1i64 << 51);
-    let mask_hi = _mm256_set1_epi64x(!((1i64 << 52) - 1));
-    let magic_bits = _mm256_set1_epi64x(0x4330_0000_0000_0000u64 as i64);
-    let magic_sub = _mm256_set1_pd(f64::from_bits(0x4338_0000_0000_0000));
-    let mut i = 0;
-    while i + 4 <= n {
-        let v = _mm256_loadu_si256(a.add(i) as *const __m256i);
-        let biased = _mm256_add_epi64(v, offset_i);
-        if _mm256_testz_si256(biased, mask_hi) != 0 {
-            let f = _mm256_sub_pd(_mm256_castsi256_pd(_mm256_or_si256(biased, magic_bits)), magic_sub);
-            _mm256_storeu_pd(o.add(i), f);
-        } else {
-            for k in 0..4 {
-                o.add(i + k).write(*a.add(i + k) as f64);
-            }
-        }
-        i += 4;
-    }
-    while i < n {
-        o.add(i).write(*a.add(i) as f64);
-        i += 1;
     }
 }
 
@@ -1127,6 +1119,28 @@ pub(crate) fn split_axis(
 /// Elements per leaf of the sum/product tree.
 const RED_BLOCK: usize = 1024;
 
+/// Parallel-capable `max(|x|)` for `f64` (stays on a single direct AVX2 pass below `par_min_elems`).
+#[inline]
+pub(crate) fn par_abs_max_f64(x: &[f64]) -> f64 {
+    if x.len() < par_min_elems() || num_threads() <= 1 || crate::budget::is_active() {
+        return simd::abs_max_f64(x);
+    }
+    tree_fold_with(x, 0.0f64, simd::abs_max_f64, |a, b| {
+        if a.is_nan() || b.is_nan() { f64::NAN } else if a > b { a } else { b }
+    })
+}
+
+/// Parallel-capable `max(|x|)` for `f32` (stays on a single direct AVX2 pass below `par_min_elems`).
+#[inline]
+pub(crate) fn par_abs_max_f32(x: &[f32]) -> f32 {
+    if x.len() < par_min_elems() || num_threads() <= 1 || crate::budget::is_active() {
+        return simd::abs_max_f32(x);
+    }
+    tree_fold_with(x, 0.0f32, simd::abs_max_f32, |a, b| {
+        if a.is_nan() || b.is_nan() { f32::NAN } else if a > b { a } else { b }
+    })
+}
+
 /// Deterministic tree reduction of a contiguous run: leaves of `RED_BLOCK`
 /// elements are folded with SIMD, leaves are combined pairwise. Uses a stack
 /// buffer for <= 64 blocks (up to 65,536 elements, zero heap allocation).
@@ -1174,12 +1188,26 @@ pub(crate) fn tree_fold_op<T: Num>(x: &[T], init: T, op: RedOp) -> T {
         RedOp::Sum => {
             if TypeId::of::<T>() == TypeId::of::<f32>() {
                 let xs = unsafe { &*(x as *const [T] as *const [f32]) };
-                let r = tree_fold_with(xs, 0.0f32, simd::sum_f32, |a, b| a + b);
+                let nb = xs.len().div_ceil(RED_BLOCK).max(1);
+                let r = if nb <= 64 && (xs.len() < par_min_elems() || num_threads() <= 1 || crate::budget::is_active()) {
+                    let mut parts = [0.0f32; 64];
+                    simd::sum_leaves_f32(xs, RED_BLOCK, &mut parts[..nb]);
+                    pairwise(&parts[..nb], |a, b| a + b)
+                } else {
+                    tree_fold_with(xs, 0.0f32, simd::sum_f32, |a, b| a + b)
+                };
                 return unsafe { std::mem::transmute_copy(&r) };
             }
             if TypeId::of::<T>() == TypeId::of::<f64>() {
                 let xs = unsafe { &*(x as *const [T] as *const [f64]) };
-                let r = tree_fold_with(xs, 0.0f64, simd::sum_f64, |a, b| a + b);
+                let nb = xs.len().div_ceil(RED_BLOCK).max(1);
+                let r = if nb <= 64 && (xs.len() < par_min_elems() || num_threads() <= 1 || crate::budget::is_active()) {
+                    let mut parts = [0.0f64; 64];
+                    simd::sum_leaves_f64(xs, RED_BLOCK, &mut parts[..nb]);
+                    pairwise(&parts[..nb], |a, b| a + b)
+                } else {
+                    tree_fold_with(xs, 0.0f64, simd::sum_f64, |a, b| a + b)
+                };
                 return unsafe { std::mem::transmute_copy(&r) };
             }
             tree_fold_with(x, init, |s| simd::fold(s, init, |a, b| a.add(b)), |a, b| a.add(b))
@@ -1476,7 +1504,13 @@ pub(crate) fn softmax_last_checked(x: &Tensor, log: bool, check_finite: bool) ->
 
 fn softmax_typed<T: Float>(x: &Tensor, log: bool, check_finite: bool) -> (Tensor, bool) {
     let n = *x.shape().last().unwrap();
-    let xc = x.contiguous();
+    let owned;
+    let xc = if x.is_contiguous() {
+        x
+    } else {
+        owned = x.contiguous();
+        &owned
+    };
     let src = xc.contig_slice::<T>();
     let any_bad = AtomicBool::new(false);
     let out = unsafe {
@@ -1484,15 +1518,15 @@ fn softmax_typed<T: Float>(x: &Tensor, log: bool, check_finite: bool) -> (Tensor
             if n > 0 {
                 let rows = src.len() / n;
                 let optr_s = SyncPtr(optr);
-                par_range(rows, (par_min_elems() / 8 / n).max(1), |s, e| {
-                    let mut bad_local = false;
-                    for r in s..e {
-                        let o = optr_s.get().add(r * n);
-                        softmax_row_ptr(&src[r * n..(r + 1) * n], o, log);
-                        if check_finite && T::simd_bad_slice(std::slice::from_raw_parts(o, n)) {
-                            bad_local = true;
-                        }
-                    }
+                par_range(rows, (par_min_elems() / 4 / n).max(1), |s, e| {
+                    let bad_local = T::softmax_rows_checked(
+                        src.as_ptr().add(s * n),
+                        optr_s.get().add(s * n),
+                        e - s,
+                        n,
+                        log,
+                        check_finite,
+                    );
                     if bad_local {
                         any_bad.store(true, Ordering::Relaxed);
                     }
@@ -1500,23 +1534,7 @@ fn softmax_typed<T: Float>(x: &Tensor, log: bool, check_finite: bool) -> (Tensor
             }
         })
     };
-    (Tensor::from_buf(out, x.shape().to_vec()), any_bad.load(Ordering::Relaxed))
-}
-
-unsafe fn softmax_row_ptr<T: Float>(x: &[T], o: *mut T, log: bool) {
-    let mut m = T::simd_max(x, x[0]);
-    if m == T::neg_infinity() {
-        m = T::zero();
-    }
-    let n = x.len();
-    let s = T::exp_sub_sum_ptr(x.as_ptr(), o, n, m);
-    if log {
-        let logsum = s.ln();
-        simd::map1_ptr(o, x.as_ptr(), n, |v: T| v.sub(m).sub(logsum));
-    } else {
-        let inv = T::one().div(s);
-        simd::map1_ptr(o, o as *const T, n, |v: T| v.mul(inv));
-    }
+    (Tensor::from_buf(out, x.shape()), any_bad.load(Ordering::Relaxed))
 }
 
 // ------------------------------------------------------------------ copies and gathers

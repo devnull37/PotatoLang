@@ -483,7 +483,13 @@ fn layer_norm_typed<T: Float>(
     n: usize,
     tracked: bool,
 ) -> Result<(Tensor, Vec<T>, Vec<T>)> {
-    let xc = x.contiguous();
+    let x_owned;
+    let xc = if x.is_contiguous() {
+        x
+    } else {
+        x_owned = x.contiguous();
+        &x_owned
+    };
     let xv = xc.contig_slice::<T>();
     let rows = xv.len() / n;
     let wc = weight.map(Tensor::contiguous);
@@ -745,7 +751,13 @@ fn dropout_typed<T: Float>(
     tracked: bool,
     mut draw: impl FnMut() -> f64,
 ) -> Result<(Tensor, Vec<T>)> {
-    let xc = x.contiguous();
+    let x_owned;
+    let xc = if x.is_contiguous() {
+        x
+    } else {
+        x_owned = x.contiguous();
+        &x_owned
+    };
     let xv = xc.contig_slice::<T>();
     let n = xv.len();
     let sc = T::from_f64(scale);

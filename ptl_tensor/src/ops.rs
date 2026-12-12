@@ -1,7 +1,7 @@
 //! Differentiable tensor operations (forward kernel + VJP recording).
 
 use crate::autograd::{needs_record, record};
-use crate::dtype::{DType, Float};
+use crate::dtype::DType;
 use crate::error::{bail, Result};
 use crate::kernels::{self as k, BinOp, CmpOp, RedOp, UnOp};
 use crate::numerics::{checked, checked_if, checked_reduction, checked_softmax_if};
@@ -665,7 +665,13 @@ impl Tensor {
     /// Zero-allocation full sum returning a typed scalar (no 0-d Tensor allocation).
     pub fn sum_scalar(&self) -> Result<ScalarValue> {
         let n = self.numel();
-        let xc = self.contiguous();
+        let owned;
+        let xc = if self.is_contiguous() {
+            self
+        } else {
+            owned = self.contiguous();
+            &owned
+        };
         match self.dtype() {
             DType::F64 => {
                 let s = if n == 0 {
@@ -716,16 +722,26 @@ impl Tensor {
         if n == 0 {
             return self.check_scalar_finite(0.0 / 0.0, "mean");
         }
-        let xc = self.contiguous();
+        let owned;
+        let xc = if self.is_contiguous() {
+            self
+        } else {
+            owned = self.contiguous();
+            &owned
+        };
         match self.dtype() {
             DType::F64 => {
                 let s = k::tree_fold_op(xc.contig_slice::<f64>(), 0.0f64, RedOp::Sum);
-                let _ = self.check_scalar_finite(s, "sum")?;
+                if !s.is_finite() {
+                    let _ = self.check_scalar_finite(s, "sum")?;
+                }
                 self.check_scalar_finite(s / n as f64, "mean")
             }
             DType::F32 => {
                 let s = k::tree_fold_op(xc.contig_slice::<f32>(), 0.0f32, RedOp::Sum);
-                let _ = self.check_scalar_finite(s as f64, "sum")?;
+                if !s.is_finite() {
+                    let _ = self.check_scalar_finite(s as f64, "sum")?;
+                }
                 let m = s / n as f32;
                 self.check_scalar_finite(m as f64, "mean")
             }
@@ -751,7 +767,13 @@ impl Tensor {
         if n == 0 {
             bail!(Empty, "max/min of an empty axis (zero-size reduction has no identity)")
         }
-        let xc = self.contiguous();
+        let owned;
+        let xc = if self.is_contiguous() {
+            self
+        } else {
+            owned = self.contiguous();
+            &owned
+        };
         match self.dtype() {
             DType::F64 => {
                 let s = xc.contig_slice::<f64>();
@@ -775,7 +797,7 @@ impl Tensor {
         }
     }
 
-    /// Zero-allocation fused `max(abs(self))` in a single 4-YMM AVX2 pass.
+    /// Zero-allocation fused `max(abs(self))` in a single 4-YMM AVX2 pass (parallel above `par_min_elems`).
     pub fn abs_max_scalar(&self) -> Result<ScalarValue> {
         let n = self.numel();
         if !self.dtype().is_numeric() {
@@ -784,16 +806,22 @@ impl Tensor {
         if n == 0 {
             bail!(Empty, "max/min of an empty axis (zero-size reduction has no identity)")
         }
-        let xc = self.contiguous();
+        let owned;
+        let xc = if self.is_contiguous() {
+            self
+        } else {
+            owned = self.contiguous();
+            &owned
+        };
         match self.dtype() {
             DType::F64 => {
                 let s = xc.contig_slice::<f64>();
-                let v = f64::simd_abs_max(s);
+                let v = k::par_abs_max_f64(s);
                 Ok(ScalarValue::Float(self.check_scalar_finite(v, "abs_max")?))
             }
             DType::F32 => {
                 let s = xc.contig_slice::<f32>();
-                let v = f32::simd_abs_max(s);
+                let v = k::par_abs_max_f32(s);
                 Ok(ScalarValue::Float(self.check_scalar_finite(v as f64, "abs_max")?))
             }
             DType::I64 => {
@@ -1060,7 +1088,7 @@ impl Tensor {
         let n = self.numel();
         let mut infer = None;
         let mut known = 1usize;
-        let mut new_shape = Vec::with_capacity(shape.len());
+        let mut new_shape = crate::shape::SmallDims::<usize>::new();
         for (i, &d) in shape.iter().enumerate() {
             if d == -1 {
                 if infer.is_some() {
@@ -1094,15 +1122,18 @@ impl Tensor {
                 shape
             )
         }
-        if new_shape == self.shape.as_slice() {
+        if new_shape.as_slice() == self.shape.as_slice() {
             return Ok(self.clone());
         }
-        let c = self.contiguous();
-        let out = c.view_raw(
-            new_shape.clone(),
-            crate::shape::contiguous_strides_small(&new_shape),
-            c.offset,
-        );
+        let owned;
+        let c = if self.is_contiguous() {
+            self
+        } else {
+            owned = self.contiguous();
+            &owned
+        };
+        let new_strides = crate::shape::contiguous_strides_small(&new_shape);
+        let out = c.view_raw(new_shape, new_strides, c.offset);
         if !needs_record(&[self]) {
             return Ok(out);
         }

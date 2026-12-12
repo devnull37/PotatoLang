@@ -345,24 +345,58 @@ impl Tensor {
                 Self::from_buf(b, [n])
             }
             DType::I32 => {
-                let b = unsafe {
-                    ABuf::<i32>::from_uninit_fn(n, |dst| {
-                        for i in 0..n {
-                            dst.add(i).write((start + step * i as f64) as i32);
-                        }
-                    })
-                };
-                Self::from_buf(b, [n])
+                let end_val = start + step * n.saturating_sub(1) as f64;
+                if start.fract() == 0.0
+                    && step.fract() == 0.0
+                    && start >= i32::MIN as f64
+                    && start <= i32::MAX as f64
+                    && step >= i32::MIN as f64
+                    && step <= i32::MAX as f64
+                    && end_val >= i32::MIN as f64
+                    && end_val <= i32::MAX as f64
+                {
+                    let b = unsafe {
+                        ABuf::<i32>::from_uninit_fn(n, |dst| {
+                            crate::simd::arange_i32(dst, n, start as i32, step as i32);
+                        })
+                    };
+                    Self::from_buf(b, [n])
+                } else {
+                    let b = unsafe {
+                        ABuf::<i32>::from_uninit_fn(n, |dst| {
+                            for i in 0..n {
+                                dst.add(i).write((start + step * i as f64) as i32);
+                            }
+                        })
+                    };
+                    Self::from_buf(b, [n])
+                }
             }
             DType::I64 => {
-                let b = unsafe {
-                    ABuf::<i64>::from_uninit_fn(n, |dst| {
-                        for i in 0..n {
-                            dst.add(i).write((start + step * i as f64) as i64);
-                        }
-                    })
-                };
-                Self::from_buf(b, [n])
+                let end_val = start + step * n.saturating_sub(1) as f64;
+                let lim = (1i64 << 52) as f64;
+                if start.fract() == 0.0
+                    && step.fract() == 0.0
+                    && start.abs() <= lim
+                    && step.abs() <= lim
+                    && end_val.abs() <= lim
+                {
+                    let b = unsafe {
+                        ABuf::<i64>::from_uninit_fn(n, |dst| {
+                            crate::simd::arange_i64(dst, n, start as i64, step as i64);
+                        })
+                    };
+                    Self::from_buf(b, [n])
+                } else {
+                    let b = unsafe {
+                        ABuf::<i64>::from_uninit_fn(n, |dst| {
+                            for i in 0..n {
+                                dst.add(i).write((start + step * i as f64) as i64);
+                            }
+                        })
+                    };
+                    Self::from_buf(b, [n])
+                }
             }
             DType::Bool => unreachable!(),
         })

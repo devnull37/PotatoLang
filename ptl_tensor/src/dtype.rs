@@ -304,12 +304,12 @@ pub trait Float: Num {
     /// Fused `out[i] = exp(x[i] - m)` returning `sum(out)`.
     fn exp_sub_sum(x: &[Self], out: &mut [Self], m: Self) -> Self;
     /// Pointer-based uninit-safe transcendentals (used with `ABuf::from_uninit_fn`).
-    unsafe fn exp_ptr(x: *const Self, out: *mut Self, n: usize);
-    unsafe fn sigmoid_ptr(x: *const Self, out: *mut Self, n: usize);
+    unsafe fn exp_checked_ptr(x: *const Self, out: *mut Self, n: usize, check_finite: bool) -> bool;
+    unsafe fn sigmoid_checked_ptr(x: *const Self, out: *mut Self, n: usize, check_finite: bool) -> bool;
     unsafe fn log_ptr(x: *const Self, out: *mut Self, n: usize);
     unsafe fn tanh_ptr(x: *const Self, out: *mut Self, n: usize);
-    unsafe fn gelu_ptr(x: *const Self, out: *mut Self, n: usize);
-    unsafe fn exp_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, m: Self) -> Self;
+    unsafe fn gelu_checked_ptr(x: *const Self, out: *mut Self, n: usize, check_finite: bool) -> bool;
+    unsafe fn softmax_rows_checked(x: *const Self, out: *mut Self, rows: usize, n: usize, log: bool, check_finite: bool) -> bool;
     unsafe fn exp_scale_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, scale: Self, m: Self) -> Self;
     #[allow(clippy::too_many_arguments)]
     unsafe fn layer_norm_row_checked(
@@ -357,13 +357,19 @@ impl Float for f32 {
     fn tanh_slice(x: &[Self], out: &mut [Self]) { crate::simd::tanh_f32(x, out) }
     fn gelu_slice(x: &[Self], out: &mut [Self]) { crate::simd::gelu_f32(x, out) }
     fn exp_sub_sum(x: &[Self], out: &mut [Self], m: Self) -> Self { crate::simd::exp_sub_sum_f32(x, out, m) }
-    unsafe fn exp_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::exp_f32_ptr(x, out, n) }
-    unsafe fn sigmoid_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::sigmoid_f32_ptr(x, out, n) }
+    unsafe fn exp_checked_ptr(x: *const Self, out: *mut Self, n: usize, check_finite: bool) -> bool {
+        crate::simd::exp_f32_checked_ptr(x, out, n, check_finite)
+    }
+    unsafe fn sigmoid_checked_ptr(x: *const Self, out: *mut Self, n: usize, check_finite: bool) -> bool {
+        crate::simd::sigmoid_f32_checked_ptr(x, out, n, check_finite)
+    }
     unsafe fn log_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::log_f32_ptr(x, out, n) }
     unsafe fn tanh_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::tanh_f32_ptr(x, out, n) }
-    unsafe fn gelu_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::gelu_f32_ptr(x, out, n) }
-    unsafe fn exp_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, m: Self) -> Self {
-        crate::simd::exp_sub_sum_f32_ptr(x, out, n, m)
+    unsafe fn gelu_checked_ptr(x: *const Self, out: *mut Self, n: usize, check_finite: bool) -> bool {
+        crate::simd::gelu_f32_checked_ptr(x, out, n, check_finite)
+    }
+    unsafe fn softmax_rows_checked(x: *const Self, out: *mut Self, rows: usize, n: usize, log: bool, check_finite: bool) -> bool {
+        crate::simd::softmax_rows_f32_checked(x, out, rows, n, log, check_finite)
     }
     unsafe fn exp_scale_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, scale: Self, m: Self) -> Self {
         crate::simd::exp_scale_sub_sum_f32_ptr(x, out, n, scale, m)
@@ -409,13 +415,19 @@ impl Float for f64 {
     fn tanh_slice(x: &[Self], out: &mut [Self]) { crate::simd::tanh_f64(x, out) }
     fn gelu_slice(x: &[Self], out: &mut [Self]) { crate::simd::gelu_f64(x, out) }
     fn exp_sub_sum(x: &[Self], out: &mut [Self], m: Self) -> Self { crate::simd::exp_sub_sum_f64(x, out, m) }
-    unsafe fn exp_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::exp_f64_ptr(x, out, n) }
-    unsafe fn sigmoid_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::sigmoid_f64_ptr(x, out, n) }
+    unsafe fn exp_checked_ptr(x: *const Self, out: *mut Self, n: usize, check_finite: bool) -> bool {
+        crate::simd::exp_f64_checked_ptr(x, out, n, check_finite)
+    }
+    unsafe fn sigmoid_checked_ptr(x: *const Self, out: *mut Self, n: usize, check_finite: bool) -> bool {
+        crate::simd::sigmoid_f64_checked_ptr(x, out, n, check_finite)
+    }
     unsafe fn log_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::log_f64_ptr(x, out, n) }
     unsafe fn tanh_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::tanh_f64_ptr(x, out, n) }
-    unsafe fn gelu_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::gelu_f64_ptr(x, out, n) }
-    unsafe fn exp_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, m: Self) -> Self {
-        crate::simd::exp_sub_sum_f64_ptr(x, out, n, m)
+    unsafe fn gelu_checked_ptr(x: *const Self, out: *mut Self, n: usize, check_finite: bool) -> bool {
+        crate::simd::gelu_f64_checked_ptr(x, out, n, check_finite)
+    }
+    unsafe fn softmax_rows_checked(x: *const Self, out: *mut Self, rows: usize, n: usize, log: bool, check_finite: bool) -> bool {
+        crate::simd::softmax_rows_f64_checked(x, out, rows, n, log, check_finite)
     }
     unsafe fn exp_scale_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, scale: Self, m: Self) -> Self {
         crate::simd::exp_scale_sub_sum_f64_ptr(x, out, n, scale, m)

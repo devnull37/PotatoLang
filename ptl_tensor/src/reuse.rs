@@ -143,16 +143,21 @@ impl Tensor {
     }
 
     /// In-place same-width cast on a consumed, unique contiguous tensor:
-    /// converts `i64 -> f64` or `i32 -> f32` directly in the existing 64B-aligned buffer
-    /// (zero allocation, zero free, L1d-hot write-over). Declines shared/view/tracked tensors
-    /// or other dtype pairs.
+    /// converts `i64 <-> f64` or `i32 <-> f32` directly in the existing 64B-aligned buffer
+    /// (zero heap allocation, zero `Arc` re-allocation, L1d-hot write-over). Declines
+    /// shared/view/tracked tensors or other dtype pairs.
     pub fn try_cast_same_width_in_place(&mut self, dst: DType) -> bool {
         let src = self.dtype();
         if src == dst {
             return true;
         }
-        if !matches!((src, dst), (DType::I64, DType::F64) | (DType::I32, DType::F32))
-            || !self.is_unique()
+        if !matches!(
+            (src, dst),
+            (DType::I64, DType::F64)
+                | (DType::F64, DType::I64)
+                | (DType::I32, DType::F32)
+                | (DType::F32, DType::I32)
+        ) || !self.is_unique()
             || !self.is_contiguous()
             || self.is_tracked()
             || self.offset != 0
@@ -160,18 +165,24 @@ impl Tensor {
         {
             return false;
         }
-        // Replace storage temporarily with an empty placeholder so we can unwrap the unique Arc<Storage>.
-        let placeholder = Arc::new(crate::storage::Storage::Bool(crate::storage::ABuf::zeroed(0)));
-        let old_arc = std::mem::replace(&mut self.storage, placeholder);
-        let Ok(old_storage) = Arc::try_unwrap(old_arc) else {
-            unreachable!("checked is_unique");
+        // Mutate the unique Arc<Storage> in-place with zero heap allocations!
+        let Some(slot) = Arc::get_mut(&mut self.storage) else {
+            return false;
         };
-        let new_storage = match (old_storage, dst) {
+        let old_storage = std::mem::replace(slot, crate::storage::Storage::Bool(crate::storage::ABuf::empty()));
+        *slot = match (old_storage, dst) {
             (crate::storage::Storage::I64(mut buf), DType::F64) => {
                 let n = buf.len();
                 unsafe {
                     crate::simd::cast_i64_to_f64_inplace(buf.as_mut_ptr(), n);
                     crate::storage::Storage::F64(buf.into_transmuted::<f64>())
+                }
+            }
+            (crate::storage::Storage::F64(mut buf), DType::I64) => {
+                let n = buf.len();
+                unsafe {
+                    crate::simd::cast_f64_to_i64_inplace(buf.as_mut_ptr(), n);
+                    crate::storage::Storage::I64(buf.into_transmuted::<i64>())
                 }
             }
             (crate::storage::Storage::I32(mut buf), DType::F32) => {
@@ -181,9 +192,15 @@ impl Tensor {
                     crate::storage::Storage::F32(buf.into_transmuted::<f32>())
                 }
             }
+            (crate::storage::Storage::F32(mut buf), DType::I32) => {
+                let n = buf.len();
+                unsafe {
+                    crate::simd::cast_f32_to_i32_inplace(buf.as_mut_ptr(), n);
+                    crate::storage::Storage::I32(buf.into_transmuted::<i32>())
+                }
+            }
             _ => unreachable!(),
         };
-        self.storage = Arc::new(new_storage);
         true
     }
 
