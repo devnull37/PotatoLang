@@ -3,7 +3,7 @@
 //! No Value is cached: globals and closure captures are always read afresh. Record and dict
 //! shapes are retained with Rc so a freed declaration/shape cannot cause an ABA cache hit.
 use crate::bytecode::{Binary, Compare, ExecOp, Op, Proto, Reg16};
-use crate::fuse::{DictAccumPlan, ForRangePlan, IndexCmpPlan};
+use crate::fuse::{DictAccumPlan, DictGetPlan, ForRangePlan, IndexCmpPlan};
 use ptl_rt::{dict::DictShape, RecordType, Value};
 use std::{
     cell::{Cell, RefCell},
@@ -59,8 +59,12 @@ pub struct Adaptive {
     shape_pins: RefCell<Vec<Option<Rc<DictShape>>>>,
     /// Side tables built by `fuse::optimize`.
     accums: Vec<DictAccumPlan>,
+    dict_gets: Vec<DictGetPlan>,
     index_cmps: Vec<IndexCmpPlan>,
     ranges: Vec<ForRangePlan>,
+    const_tuples: Vec<Value>,
+    /// Per-PC dead-operand bitmask (`DEAD_A` / `DEAD_B`) computed once by `fuse::optimize`.
+    dead_bits: Vec<u8>,
     /// True if `proto.code[0]` is `Op::Native` (skipped directly when `Vm::native` is `None`).
     starts_with_native: bool,
     /// Exclusive upper bound of local `live` slots to clear on `enter_direct`.
@@ -79,9 +83,21 @@ impl Adaptive {
             .map(|op| Cell::new(ExecOp::from_op(op)))
             .collect();
         let mut accums = Vec::new();
+        let mut dict_gets = Vec::new();
         let mut index_cmps = Vec::new();
         let mut ranges = Vec::new();
-        crate::fuse::optimize(proto, &mut code, &mut accums, &mut index_cmps, &mut ranges);
+        let mut const_tuples = Vec::new();
+        let mut dead_bits = vec![0u8; len];
+        crate::fuse::optimize(
+            proto,
+            &mut code,
+            &mut accums,
+            &mut dict_gets,
+            &mut index_cmps,
+            &mut ranges,
+            &mut const_tuples,
+            &mut dead_bits,
+        );
         let starts_with_native = matches!(proto.code.first(), Some(Op::Native));
         let live_clear_end = compute_live_clear_end(proto);
         Self {
@@ -95,8 +111,11 @@ impl Adaptive {
             shape_slots: vec![Cell::new(0); len],
             shape_pins: RefCell::new(vec![None; len]),
             accums,
+            dict_gets,
             index_cmps,
             ranges,
+            const_tuples,
+            dead_bits,
             starts_with_native,
             live_clear_end,
             specializations: Cell::new(0),
@@ -148,6 +167,21 @@ impl Adaptive {
     #[inline(always)]
     pub(crate) fn accum(&self, idx: u32) -> &DictAccumPlan {
         &self.accums[idx as usize]
+    }
+
+    #[inline(always)]
+    pub(crate) fn dict_get(&self, idx: u32) -> &DictGetPlan {
+        &self.dict_gets[idx as usize]
+    }
+
+    #[inline(always)]
+    pub(crate) fn const_tuple(&self, idx: u32) -> &Value {
+        &self.const_tuples[idx as usize]
+    }
+
+    #[inline(always)]
+    pub(crate) fn dead_bits(&self, pc: usize) -> u8 {
+        self.dead_bits[pc]
     }
 
     #[inline(always)]

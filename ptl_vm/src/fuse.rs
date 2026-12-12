@@ -54,6 +54,22 @@ pub(crate) struct ForRangePlan {
     pub skip: u8,
 }
 
+/// Side-table plan for `ExecOp::DictGet(idx)` (`d.get(k)` / `d.get(k, default)`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DictGetPlan {
+    pub dst: Reg16,
+    pub dict_slot: u32,
+    pub dict_global: bool,
+    pub key_slot: u32,
+    pub key_global: bool,
+    pub default: Option<RhsSource>,
+    pub skip: u8,
+}
+
+/// Per-PC dead-operand flags stored in `Adaptive.dead_bits`.
+pub(crate) const DEAD_A: u8 = 1;
+pub(crate) const DEAD_B: u8 = 2;
+
 /// Element guard kind packed into `AppendGlobal` / `AppendLocal`.
 pub(crate) const GUARD_NONE: u8 = 0;
 pub(crate) const GUARD_INT: u8 = 1;
@@ -361,6 +377,104 @@ fn list_append_guard(proto: &Proto, guard: Option<u32>) -> Option<u8> {
         },
         _ => None,
     }
+}
+
+/// Match `d.get(k)` / `d.get(k, default)` starting at `pc` (zero Dict/Str key clones).
+fn try_dict_get(proto: &Proto, targets: &[u32], pc: usize) -> Option<DictGetPlan> {
+    let code = &proto.code;
+    let Op::PlaceGet(recv, p_dict_idx) = *code.get(pc)? else {
+        return None;
+    };
+    let p_dict = &proto.places[p_dict_idx as usize];
+    if !p_dict.parts.is_empty() || p_dict.guard.is_some() {
+        return None;
+    }
+    if !p_dict.global && r16(p_dict.root).is_none() {
+        return None;
+    }
+    let mut cur = pc + 1;
+    let (key_src, k1, k1_len, k1_tmp) = match_binding_load(code, cur)?;
+    cur += k1_len;
+    let (default_src, def_r, def_tmp) = match code.get(cur).copied() {
+        Some(Op::Call(_)) => (None, None, None),
+        Some(Op::Const(r, k))
+            if matches!(
+                proto.constants.get(k as usize),
+                Some(Value::None | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_))
+            ) =>
+        {
+            cur += 1;
+            (Some(RhsSource::Const(k)), Some(r), Some(r))
+        }
+        Some(Op::GlobalGet(r, g)) => {
+            cur += 1;
+            (Some(RhsSource::Global(g)), Some(r), Some(r))
+        }
+        Some(Op::Check(s)) => {
+            let s16 = r16(s)?;
+            match code.get(cur + 1).copied() {
+                Some(Op::Move(r, s2)) if s2 == s => {
+                    cur += 2;
+                    (Some(RhsSource::Local(s16)), Some(r), Some(r))
+                }
+                _ => {
+                    cur += 1;
+                    (Some(RhsSource::Local(s16)), Some(s), None)
+                }
+            }
+        }
+        _ => return None,
+    };
+    let Op::Call(call_idx) = *code.get(cur)? else {
+        return None;
+    };
+    let c = &proto.calls[call_idx as usize];
+    let Callee::Method { receiver, name } = &c.callee else {
+        return None;
+    };
+    if *receiver != recv || name != "get" || !c.kwargs.is_empty() {
+        return None;
+    }
+    match (def_r, &c.args[..]) {
+        (None, [(a0, false)]) if *a0 == k1 => {}
+        (Some(dr), [(a0, false), (a1, false)]) if *a0 == k1 && *a1 == dr => {}
+        _ => return None,
+    }
+    let dst16 = r16(c.dst)?;
+    cur += 1;
+    if !matches!(code.get(cur), Some(Op::PlaceSet(p2, r2)) if *p2 == p_dict_idx && *r2 == recv) {
+        return None;
+    }
+    cur += 1;
+    while let Some(Op::Clear(s, e)) = code.get(cur).copied() {
+        if e == s + 1 && (s == recv || s == k1 || def_r == Some(s)) {
+            cur += 1;
+        } else {
+            break;
+        }
+    }
+    let skip = cur - pc;
+    if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
+        return None;
+    }
+    for r in [Some(recv), k1_tmp, def_tmp].into_iter().flatten() {
+        if r != c.dst && !is_dead(proto, cur, r) {
+            return None;
+        }
+    }
+    let (key_slot, key_global) = match key_src {
+        BindingSrc::Global(g) => (g, true),
+        BindingSrc::Local(l) => (l as u32, false),
+    };
+    Some(DictGetPlan {
+        dst: dst16,
+        dict_slot: p_dict.root,
+        dict_global: p_dict.global,
+        key_slot,
+        key_global,
+        default: default_src,
+        skip: skip as u8,
+    })
 }
 
 /// Match `d[k] = d.get(k, default) op rhs` starting at `pc`.
@@ -1094,9 +1208,30 @@ fn try_index_int(proto: &Proto, targets: &[u32], pc: usize) -> Option<(ExecOp, u
     None
 }
 
-/// Match `Check(li); [Move(i, li)]; PlaceSet(p, val_r)` where `p` is an unguarded `obj[i] = val`.
+/// Match `Check(li); [Move(i, li)]; PlaceSet(p, val_r)` OR `GlobalGet(i, ig); PlaceSet(p, val_r)`
+/// where `p` is an unguarded `obj[i] = val` (list or dict).
 fn try_store_index_int(proto: &Proto, targets: &[u32], pc: usize) -> Option<(ExecOp, usize)> {
     let code = &proto.code;
+    if let Op::GlobalGet(i, ig) = *code.get(pc)? {
+        let Op::PlaceSet(p_idx, val_r) = *code.get(pc + 1)? else {
+            return None;
+        };
+        let p = &proto.places[p_idx as usize];
+        if !p.global
+            || p.guard.is_some()
+            || !matches!(p.parts[..], [Segment::Item(kr)] if kr == i)
+        {
+            return None;
+        }
+        let after = pc + 2;
+        if !no_internal_jumps(targets, pc, 2) || !is_dead(proto, after, i) {
+            return None;
+        }
+        return Some((
+            ExecOp::StoreIndexGlobalGlobal(p.root, ig, r16(val_r)?, 2),
+            2,
+        ));
+    }
     let Op::Check(li) = *code.get(pc)? else {
         return None;
     };
@@ -1346,7 +1481,62 @@ fn try_tensor_abs_max(proto: &Proto, targets: &[u32], pc: usize) -> Option<(Exec
     if tmp != c2.dst && !is_dead(proto, after, tmp) {
         return None;
     }
-    Some((ExecOp::TensorAbsMax(r16(c2.dst)?, r16(*x_reg)?, skip as u8), skip))
+    let clear_x = *x_reg != c2.dst && is_dead(proto, after, *x_reg);
+    Some((
+        ExecOp::TensorAbsMax(r16(c2.dst)?, r16(*x_reg)?, skip as u8, clear_x),
+        skip,
+    ))
+}
+
+/// Match constant small tuple literal `List(r); (Const(t_i, k_i); Append(r, t_i)){1..=8}; Tuple(r)`
+/// (e.g. `.reshape((64, 64))`) and cache the immutable `Value::Tuple` in `Adaptive`.
+fn try_const_tuple(
+    proto: &Proto,
+    targets: &[u32],
+    const_tuples: &mut Vec<Value>,
+    pc: usize,
+) -> Option<(ExecOp, usize)> {
+    let code = &proto.code;
+    let Op::List(r) = *code.get(pc)? else {
+        return None;
+    };
+    let r16_dst = r16(r)?;
+    let mut cur = pc + 1;
+    let mut elems = Vec::new();
+    let mut temps = Vec::new();
+    while elems.len() < 8 {
+        match (code.get(cur).copied(), code.get(cur + 1).copied()) {
+            (Some(Op::Const(t, k)), Some(Op::Append(list_r, t2))) if list_r == r && t2 == t && t != r => {
+                let v = proto.constants.get(k as usize)?;
+                if !matches!(
+                    v,
+                    Value::None | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_)
+                ) {
+                    return None;
+                }
+                elems.push(v.clone());
+                temps.push(t);
+                cur += 2;
+            }
+            _ => break,
+        }
+    }
+    if elems.is_empty() || !matches!(code.get(cur), Some(Op::Tuple(r2)) if *r2 == r) {
+        return None;
+    }
+    let after = cur + 1;
+    let skip = after - pc;
+    if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
+        return None;
+    }
+    for &t in &temps {
+        if !is_dead(proto, after, t) {
+            return None;
+        }
+    }
+    let idx = const_tuples.len() as u32;
+    const_tuples.push(Value::tuple(elems));
+    Some((ExecOp::ConstTuple(r16_dst, idx, skip as u8), skip))
 }
 
 /// Match a standalone 1-arg pure scalar builtin `Call(i)`.
@@ -1366,13 +1556,17 @@ fn try_call_scalar1(proto: &Proto, pc: usize) -> Option<ExecOp> {
 }
 
 /// Run the fixed-length superinstruction peephole pass over `proto`, installing fused 16-byte
-/// `ExecOp`s into `code` and side-table plans into `accums`/`index_cmps`/`ranges`.
+/// `ExecOp`s into `code`, side-table plans, and per-PC dead-operand bits.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn optimize(
     proto: &Proto,
     code: &mut [std::cell::Cell<ExecOp>],
     accums: &mut Vec<DictAccumPlan>,
+    dict_gets: &mut Vec<DictGetPlan>,
     index_cmps: &mut Vec<IndexCmpPlan>,
     ranges: &mut Vec<ForRangePlan>,
+    const_tuples: &mut Vec<Value>,
+    dead_bits: &mut [u8],
 ) {
     if proto.code.is_empty() {
         return;
@@ -1386,6 +1580,14 @@ pub(crate) fn optimize(
             let skip = plan.skip as usize;
             accums.push(plan);
             code[pc].set(ExecOp::DictAccum(idx));
+            pc += skip;
+            continue;
+        }
+        if let Some(plan) = try_dict_get(proto, &targets, pc) {
+            let idx = dict_gets.len() as u32;
+            let skip = plan.skip as usize;
+            dict_gets.push(plan);
+            code[pc].set(ExecOp::DictGet(idx));
             pc += skip;
             continue;
         }
@@ -1452,12 +1654,44 @@ pub(crate) fn optimize(
             pc += skip;
             continue;
         }
+        if let Some((op, skip)) = try_const_tuple(proto, &targets, const_tuples, pc) {
+            code[pc].set(op);
+            pc += skip;
+            continue;
+        }
         if let Some(op) = try_call_scalar1(proto, pc) {
             code[pc].set(op);
             pc += 1;
             continue;
         }
         pc += 1;
+    }
+    // Compute exact dead-operand bits for Binary and Method Call sites so the VM can move
+    // consumed unnamed temporaries in-place (e.g. `.astype(f64).reshape(...)*0.001`).
+    for (site, &op) in proto.code.iter().enumerate() {
+        let mut bits = 0u8;
+        match op {
+            Op::Binary(_, _, a, b) if a != b => {
+                if is_dead(proto, site + 1, a) {
+                    bits |= DEAD_A;
+                }
+                if is_dead(proto, site + 1, b) {
+                    bits |= DEAD_B;
+                }
+            }
+            Op::Call(ci) => {
+                let c = &proto.calls[ci as usize];
+                if let Callee::Method { receiver, .. } = &c.callee {
+                    let in_args = c.args.iter().any(|(r, _)| r == receiver)
+                        || c.kwargs.iter().any(|(_, r)| r == receiver);
+                    if !in_args && is_dead(proto, site + 1, *receiver) {
+                        bits |= DEAD_A;
+                    }
+                }
+            }
+            _ => {}
+        }
+        dead_bits[site] = bits;
     }
 }
 
@@ -1962,5 +2196,306 @@ mod tests {
         assert!(matches!(adaptive.instruction(30), Op::CompareLocalConstBranch(..)));
         assert!(matches!(adaptive.instruction(34), Op::IndexLocalConstScalar(..)));
         assert!(matches!(adaptive.instruction(38), Op::FloatMixedMul(..)));
+    }
+
+    #[test]
+    fn dict_fast_ops_fstring_and_str_join_match_slow() {
+        // Globals: 0=d, 1=di, 2=i, 3=k, 4=acc, 5=parts
+        let constants = vec![
+            Value::Int(40),    // 0: N
+            Value::Int(0),     // 1: 0
+            Value::str(""),    // 2: ""
+            Value::str("k"),   // 3: "k"
+            Value::Int(999),   // 4: missing key
+            Value::Int(7),     // 5: default
+            Value::str(","),   // 6: sep
+        ];
+        let places = vec![
+            Place { guard: None, root: 0, global: true, parts: vec![Segment::Item(7)], name: "d[k]".into() },
+            Place { guard: None, root: 1, global: true, parts: vec![Segment::Item(7)], name: "di[i]".into() },
+            Place { guard: None, root: 0, global: true, parts: vec![], name: "d".into() },
+            Place { guard: None, root: 1, global: true, parts: vec![], name: "di".into() },
+            Place { guard: None, root: 5, global: true, parts: vec![], name: "parts".into() },
+        ];
+        let calls = vec![
+            Call { callee: Callee::Builtin("range".into()), args: vec![(0, false)], kwargs: vec![], dst: 1 },
+            Call { callee: Callee::Method { receiver: 10, name: "append".into() }, args: vec![(11, false)], kwargs: vec![], dst: 12 },
+            Call { callee: Callee::Builtin("range".into()), args: vec![(0, false)], kwargs: vec![], dst: 1 },
+            Call { callee: Callee::Method { receiver: 8, name: "get".into() }, args: vec![(9, false), (10, false)], kwargs: vec![], dst: 11 },
+            Call { callee: Callee::Method { receiver: 8, name: "get".into() }, args: vec![(9, false), (10, false)], kwargs: vec![], dst: 12 },
+            Call { callee: Callee::Method { receiver: 13, name: "join".into() }, args: vec![(14, false)], kwargs: vec![], dst: 15 },
+        ];
+        let code = vec![
+            Op::Dict(0),                  // 0
+            Op::GlobalSet(0, 0),          // 1: d = {}
+            Op::Dict(0),                  // 2
+            Op::GlobalSet(1, 0),          // 3: di = {}
+            Op::Const(0, 1),              // 4
+            Op::GlobalSet(4, 0),          // 5: acc = 0
+            Op::List(0),                  // 6
+            Op::GlobalSet(5, 0),          // 7: parts = []
+            // Loop 1: for i in range(40): k = f"k{i}"; d[k] = i; di[i] = i; parts.append(k)
+            Op::Const(0, 0),              // 8: 40
+            Op::Call(0),                  // 9: range(40)
+            Op::Iter(2, 1),               // 10
+            Op::Next(3, 2, 31),           // 11: loop1 head
+            Op::GlobalSet(2, 3),          // 12: i = ...
+            Op::Const(4, 2),              // 13: ""
+            Op::Const(5, 3),              // 14: "k"
+            Op::Concat(4, 5),             // 15: "k"
+            Op::GlobalGet(5, 2),          // 16: i
+            Op::Const(6, 2),              // 17: ""
+            Op::Format(7, 5, 6, 0),       // 18: format(i)
+            Op::Concat(4, 7),             // 19: f"k{i}"
+            Op::GlobalSet(3, 4),          // 20: k = f"k{i}"
+            Op::GlobalGet(6, 2),          // 21: val = i
+            Op::GlobalGet(7, 3),          // 22: StoreIndexGlobalGlobal (d[k] = i)
+            Op::PlaceSet(0, 6),           // 23
+            Op::GlobalGet(7, 2),          // 24: StoreIndexGlobalGlobal (di[i] = i)
+            Op::PlaceSet(1, 6),           // 25
+            Op::PlaceGet(10, 4),          // 26: parts.append(k)
+            Op::GlobalGet(11, 3),         // 27
+            Op::Call(1),                  // 28
+            Op::PlaceSet(4, 10),          // 29
+            Op::Jump(11),                 // 30
+            // Loop 2: for i in range(40): acc += d.get(f"k{i}", 7) + di.get(i, 7) + di[i]
+            Op::Const(0, 0),              // 31
+            Op::Call(2),                  // 32
+            Op::Iter(2, 1),               // 33
+            Op::Next(3, 2, 62),           // 34: loop2 head
+            Op::GlobalSet(2, 3),          // 35: i
+            Op::Const(4, 2),              // 36
+            Op::Const(5, 3),              // 37
+            Op::Concat(4, 5),             // 38
+            Op::GlobalGet(5, 2),          // 39
+            Op::Const(6, 2),              // 40
+            Op::Format(7, 5, 6, 0),       // 41
+            Op::Concat(4, 7),             // 42
+            Op::GlobalSet(3, 4),          // 43: k = f"k{i}"
+            // pc = 44: DictGet d.get(k, 7)
+            Op::PlaceGet(8, 2),           // 44
+            Op::GlobalGet(9, 3),          // 45
+            Op::Const(10, 5),             // 46
+            Op::Call(3),                  // 47
+            Op::PlaceSet(2, 8),           // 48
+            Op::Clear(8, 9),              // 49
+            // pc = 50: DictGet di.get(i, 7)
+            Op::PlaceGet(8, 3),           // 50
+            Op::GlobalGet(9, 2),          // 51
+            Op::Const(10, 5),             // 52
+            Op::Call(4),                  // 53
+            Op::PlaceSet(3, 8),           // 54
+            Op::Clear(8, 9),              // 55
+            // acc = acc + r11 + r12
+            Op::GlobalGet(5, 4),          // 56
+            Op::Binary(Binary::Add, 6, 5, 11), // 57
+            Op::Binary(Binary::Add, 7, 6, 12), // 58
+            Op::GlobalSet(4, 7),          // 59
+            Op::Clear(4, 13),             // 60
+            Op::Jump(34),                 // 61
+            // Check `999 in di` (false) and `"k0"` / `str.join`
+            Op::Const(5, 4),              // 62: 999
+            Op::GlobalGet(6, 1),          // 63: di
+            Op::Compare(Compare::In, 7, 5, 6), // 64: 999 in di
+            Op::Const(13, 6),             // 65: ","
+            Op::GlobalGet(14, 5),         // 66: parts
+            Op::Call(5),                  // 67: ",".join(parts)
+            Op::List(0),                  // 68
+            Op::GlobalGet(5, 4),          // 69: acc
+            Op::Append(0, 5),             // 70
+            Op::Append(0, 7),             // 71: bool
+            Op::Append(0, 15),            // 72: joined str
+            Op::Tuple(0),                 // 73
+            Op::Return(0),                // 74
+        ];
+        let p = make_prog(
+            Proto {
+                name: "dict_fast_join_test".into(),
+                nregs: 16,
+                code,
+                constants,
+                places,
+                calls,
+                ..Proto::default()
+            },
+            vec!["d".into(), "di".into(), "i".into(), "k".into(), "acc".into(), "parts".into()],
+        );
+        let (fast, slow) = run_both(&p);
+        let fast_v = fast.unwrap();
+        let slow_v = slow.unwrap();
+        assert_eq!(fast_v, slow_v);
+        let adaptive = p.functions[0].get_ref().unwrap().adaptive.get().unwrap();
+        assert!(matches!(adaptive.exec_op(22), ExecOp::StoreIndexGlobalGlobal(..)));
+        assert!(matches!(adaptive.exec_op(24), ExecOp::StoreIndexGlobalGlobal(..)));
+        assert!(matches!(adaptive.exec_op(44), ExecOp::DictGet(..)));
+        assert!(matches!(adaptive.exec_op(50), ExecOp::DictGet(..)));
+    }
+
+    #[test]
+    fn owned_tensor_method_chain_and_abs_max_inplace_match_slow() {
+        // Mirrors bench/sandbox/workloads/tensor.py (at 8x8 = 64 elements) plus COW alias check:
+        // a = arange(64).astype("f64").reshape((8, 8)) * 0.001
+        // b = arange(64).astype("f64").reshape((8, 8)) * 0.002
+        // c = a @ b
+        // snap = c
+        // c = c / max(abs(c))     # COW: snap must stay unchanged!
+        // d = a @ b
+        // d = d / max(abs(d))     # Unique owner: in-place div after TensorAbsMax clears arg!
+        // return (round(float(mean(d)), 6), round(float(mean(snap)), 6), round(float(mean(c)), 6))
+        // Globals: 0=a, 1=b, 2=c, 3=snap, 4=d
+        let constants = vec![
+            Value::Int(64),       // 0
+            Value::str("f64"),    // 1
+            Value::Int(8),        // 2
+            Value::Float(0.001),  // 3
+            Value::Float(0.002),  // 4
+            Value::Int(6),        // 5
+        ];
+        let calls = vec![
+            // a chain:
+            Call { callee: Callee::Builtin("arange".into()), args: vec![(0, false)], kwargs: vec![], dst: 1 },
+            Call { callee: Callee::Method { receiver: 1, name: "astype".into() }, args: vec![(2, false)], kwargs: vec![], dst: 3 },
+            Call { callee: Callee::Method { receiver: 3, name: "reshape".into() }, args: vec![(4, false)], kwargs: vec![], dst: 7 },
+            // b chain:
+            Call { callee: Callee::Builtin("arange".into()), args: vec![(0, false)], kwargs: vec![], dst: 1 },
+            Call { callee: Callee::Method { receiver: 1, name: "astype".into() }, args: vec![(2, false)], kwargs: vec![], dst: 3 },
+            Call { callee: Callee::Method { receiver: 3, name: "reshape".into() }, args: vec![(4, false)], kwargs: vec![], dst: 7 },
+            // c = c / max(abs(c)):
+            Call { callee: Callee::Builtin("abs".into()), args: vec![(1, false)], kwargs: vec![], dst: 2 },
+            Call { callee: Callee::Builtin("max".into()), args: vec![(2, false)], kwargs: vec![], dst: 3 },
+            // d = d / max(abs(d)):
+            Call { callee: Callee::Builtin("abs".into()), args: vec![(1, false)], kwargs: vec![], dst: 2 },
+            Call { callee: Callee::Builtin("max".into()), args: vec![(2, false)], kwargs: vec![], dst: 3 },
+            // round(float(mean(d)), 6), round(float(mean(snap)), 6), round(float(mean(c)), 6):
+            Call { callee: Callee::Builtin("mean".into()), args: vec![(0, false)], kwargs: vec![], dst: 1 },
+            Call { callee: Callee::Builtin("float".into()), args: vec![(1, false)], kwargs: vec![], dst: 2 },
+            Call { callee: Callee::Builtin("round".into()), args: vec![(2, false), (3, false)], kwargs: vec![], dst: 4 },
+            Call { callee: Callee::Builtin("mean".into()), args: vec![(0, false)], kwargs: vec![], dst: 1 },
+            Call { callee: Callee::Builtin("float".into()), args: vec![(1, false)], kwargs: vec![], dst: 2 },
+            Call { callee: Callee::Builtin("round".into()), args: vec![(2, false), (3, false)], kwargs: vec![], dst: 5 },
+            Call { callee: Callee::Builtin("mean".into()), args: vec![(0, false)], kwargs: vec![], dst: 1 },
+            Call { callee: Callee::Builtin("float".into()), args: vec![(1, false)], kwargs: vec![], dst: 2 },
+            Call { callee: Callee::Builtin("round".into()), args: vec![(2, false), (3, false)], kwargs: vec![], dst: 6 },
+        ];
+        let code = vec![
+            // a = arange(64).astype("f64").reshape((8, 8)) * 0.001
+            Op::Const(0, 0),                   // 0: 64
+            Op::Call(0),                       // 1: arange -> r1
+            Op::Const(2, 1),                   // 2: "f64"
+            Op::Call(1),                       // 3: r1.astype("f64") -> r3 (DEAD_A!)
+            Op::Clear(2, 3),                   // 4: clear arg only (matches yukon.rs!)
+            Op::List(4),                       // 5: ConstTuple (8, 8)
+            Op::Const(5, 2),                   // 6
+            Op::Append(4, 5),                  // 7
+            Op::Const(6, 2),                   // 8
+            Op::Append(4, 6),                  // 9
+            Op::Tuple(4),                      // 10
+            Op::Call(2),                       // 11: r3.reshape((8, 8)) -> r7 (DEAD_A!)
+            Op::Clear(4, 5),                   // 12: clear arg only
+            Op::Const(8, 3),                   // 13: 0.001
+            Op::Binary(Binary::Mul, 9, 7, 8),  // 14: r7 * 0.001 -> r9 (DEAD_A!)
+            Op::GlobalSet(0, 9),               // 15: a = r9
+            Op::Clear(0, 10),                  // 16
+            // b = arange(64).astype("f64").reshape((8, 8)) * 0.002
+            Op::Const(0, 0),                   // 17
+            Op::Call(3),                       // 18
+            Op::Const(2, 1),                   // 19
+            Op::Call(4),                       // 20
+            Op::Clear(2, 3),                   // 21
+            Op::List(4),                       // 22
+            Op::Const(5, 2),                   // 23
+            Op::Append(4, 5),                  // 24
+            Op::Const(6, 2),                   // 25
+            Op::Append(4, 6),                  // 26
+            Op::Tuple(4),                      // 27
+            Op::Call(5),                       // 28
+            Op::Clear(4, 5),                   // 29
+            Op::Const(8, 4),                   // 30: 0.002
+            Op::Binary(Binary::Mul, 9, 7, 8),  // 31
+            Op::GlobalSet(1, 9),               // 32: b = r9
+            Op::Clear(0, 10),                  // 33
+            // c = a @ b; snap = c
+            Op::GlobalGet(0, 0),               // 34
+            Op::GlobalGet(1, 1),               // 35
+            Op::Binary(Binary::MatMul, 2, 0, 1), // 36
+            Op::GlobalSet(2, 2),               // 37: c
+            Op::GlobalSet(3, 2),               // 38: snap = c (aliased!)
+            Op::Clear(0, 3),                   // 39
+            // c = c / max(abs(c)) (must NOT mutate snap!)
+            Op::GlobalGet(0, 2),               // 40
+            Op::GlobalGet(1, 2),               // 41
+            Op::Call(6),                       // 42: abs(r1) -> r2 (TensorAbsMax with clear_x=true!)
+            Op::Clear(1, 2),                   // 43
+            Op::Call(7),                       // 44: max(r2) -> r3
+            Op::Clear(2, 3),                   // 45
+            Op::Binary(Binary::Div, 4, 0, 3),  // 46: c / m
+            Op::GlobalSet(2, 4),               // 47: c = r4
+            Op::Clear(0, 5),                   // 48
+            // d = a @ b; d = d / max(abs(d)) (unique owner -> in-place!)
+            Op::GlobalGet(0, 0),               // 49
+            Op::GlobalGet(1, 1),               // 50
+            Op::Binary(Binary::MatMul, 2, 0, 1), // 51
+            Op::GlobalSet(4, 2),               // 52: d
+            Op::Clear(0, 3),                   // 53
+            Op::GlobalGet(0, 4),               // 54
+            Op::GlobalGet(1, 4),               // 55
+            Op::Call(8),                       // 56: TensorAbsMax(clear_x=true)
+            Op::Clear(1, 2),                   // 57
+            Op::Call(9),                       // 58
+            Op::Clear(2, 3),                   // 59
+            Op::Binary(Binary::Div, 4, 0, 3),  // 60: d / m (in-place!)
+            Op::GlobalSet(4, 4),               // 61: d = r4
+            Op::Clear(0, 5),                   // 62
+            // Compute (round(float(mean(d)), 6), round(float(mean(snap)), 6), round(float(mean(c)), 6))
+            Op::GlobalGet(0, 4),               // 63: d
+            Op::Call(10),                      // 64: mean
+            Op::Call(11),                      // 65: float
+            Op::Const(3, 5),                   // 66: 6
+            Op::Call(12),                      // 67: round -> r4
+            Op::GlobalGet(0, 3),               // 68: snap
+            Op::Call(13),                      // 69
+            Op::Call(14),                      // 70
+            Op::Const(3, 5),                   // 71
+            Op::Call(15),                      // 72: round -> r5
+            Op::GlobalGet(0, 2),               // 73: c
+            Op::Call(16),                      // 74
+            Op::Call(17),                      // 75
+            Op::Const(3, 5),                   // 76
+            Op::Call(18),                      // 77: round -> r6
+            Op::List(7),                       // 78
+            Op::Append(7, 4),                  // 79
+            Op::Append(7, 5),                  // 80
+            Op::Append(7, 6),                  // 81
+            Op::Tuple(7),                      // 82
+            Op::Return(7),                     // 83
+        ];
+        let p = make_prog(
+            Proto {
+                name: "tensor_chain_test".into(),
+                nregs: 12,
+                code,
+                constants,
+                calls,
+                ..Proto::default()
+            },
+            vec!["a".into(), "b".into(), "c".into(), "snap".into(), "d".into()],
+        );
+        let (fast, slow) = run_both(&p);
+        let fast_v = fast.unwrap();
+        let slow_v = slow.unwrap();
+        assert_eq!(fast_v, slow_v);
+        // Verify snap was NOT mutated (mean(snap) != mean(c) and mean(c) == mean(d)).
+        let Value::Tuple(res) = &fast_v else { panic!() };
+        assert_eq!(res.as_slice()[0], res.as_slice()[2], "in-place d and COW c must match");
+        assert_ne!(res.as_slice()[0], res.as_slice()[1], "snap must remain unscaled (COW)");
+
+        let adaptive = p.functions[0].get_ref().unwrap().adaptive.get().unwrap();
+        assert!(matches!(adaptive.exec_op(5), ExecOp::ConstTuple(..)));
+        assert!(matches!(adaptive.exec_op(42), ExecOp::TensorAbsMax(_, _, _, true)));
+        assert!(matches!(adaptive.exec_op(56), ExecOp::TensorAbsMax(_, _, _, true)));
+        assert_ne!(adaptive.dead_bits(3) & DEAD_A, 0, "astype receiver must be dead");
+        assert_ne!(adaptive.dead_bits(11) & DEAD_A, 0, "reshape receiver must be dead");
+        assert_ne!(adaptive.dead_bits(14) & DEAD_A, 0, "mul lhs tensor must be dead");
+        assert_ne!(adaptive.dead_bits(60) & DEAD_A, 0, "div lhs temp must be dead");
     }
 }

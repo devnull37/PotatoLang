@@ -740,7 +740,7 @@ impl<H: host::Host> Runtime<H> {
             "json.loads" => json::loads(text(a.req(0, "s")?)?)?,
             "py_import" => crate::py::import(text(a.req(0, "name")?)?)?,
             "py_eval" => crate::py::eval(text(a.req(0, "source")?)?)?,
-            "json.dumps" => Value::str(&json::dumps(a.req(0, "x")?, &a)?),
+            "json.dumps" => Value::Str(Str::from(json::dumps(a.req(0, "x")?, &a)?)),
             "time.time" => Value::Float(self.host.time()?),
             "time.perf_counter" => Value::Float(self.host.perf_counter()?),
             "time.sleep" => {

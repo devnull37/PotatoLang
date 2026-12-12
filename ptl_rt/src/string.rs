@@ -20,6 +20,7 @@ use std::ptr;
 use crate::error::{Fault, RtResult};
 use crate::hash;
 use crate::list::slice_indices;
+use crate::value::Value;
 
 /// Maximum UTF-8 byte length stored inline in `Str`.
 const INLINE_MAX: usize = 7;
@@ -395,6 +396,285 @@ impl Str {
             Str::from_inline_parts(s, s.len())
         } else {
             Str::alloc_flat(s.as_bytes(), s.len())
+        }
+    }
+
+    /// Construct an inline SSO-7 `Str` directly from a little-endian `u64` loaded at the start
+    /// of a valid UTF-8 slice of length `byte_len <= 7` (zero stack copy).
+    #[inline(always)]
+    pub fn from_inline_u64(word: u64, byte_len: usize) -> Str {
+        debug_assert!(byte_len <= INLINE_MAX);
+        if byte_len == 0 {
+            return Str::empty();
+        }
+        let mask = (1u64 << (byte_len * 8)) - 1;
+        let payload = (word & mask) << 8;
+        let char_len = if (payload & 0x8080_8080_8080_8000) == 0 {
+            byte_len
+        } else {
+            let b = payload.to_le_bytes();
+            let mut c = 0usize;
+            let mut i = 1;
+            while i <= byte_len {
+                if (b[i] & 0xC0) != 0x80 {
+                    c += 1;
+                }
+                i += 1;
+            }
+            c
+        };
+        let bits = payload | ((byte_len as u64) << 4) | ((char_len as u64) << 1) | 1;
+        Str(StrRepr { bits })
+    }
+
+    /// Join a slice of `Value::Str` items separated by `self` in two passes:
+    /// pass 1 validates types and computes exact byte & char lengths with zero clones,
+    /// reserves against the sandbox budget, then allocates ONE flat `Str` buffer and
+    /// copies bytes directly with `copy_nonoverlapping`.
+    pub fn join_values(&self, items: &[Value]) -> RtResult<Str> {
+        let n = items.len();
+        if n == 0 {
+            return Ok(Str::empty());
+        }
+        if n == 1 {
+            return match &items[0] {
+                Value::Str(s) => Ok(s.clone()),
+                _ => Err(Fault::wrong_type("expected str")),
+            };
+        }
+        let sep_bytes_len = self.byte_len();
+        let sep_chars_len = self.len();
+        let mut total_bytes = sep_bytes_len
+            .checked_mul(n - 1)
+            .ok_or_else(|| Fault::out_of_range("string too large"))?;
+        let mut total_chars = sep_chars_len
+            .checked_mul(n - 1)
+            .ok_or_else(|| Fault::out_of_range("string too large"))?;
+        for v in items {
+            let Value::Str(item) = v else {
+                return Err(Fault::wrong_type("expected str"));
+            };
+            total_bytes = total_bytes
+                .checked_add(item.byte_len())
+                .ok_or_else(|| Fault::out_of_range("string too large"))?;
+            total_chars = total_chars.wrapping_add(item.len());
+        }
+        if total_bytes > isize::MAX as usize - FLAT_HEADER_SIZE {
+            return Err(Fault::out_of_range("string too large"));
+        }
+        if total_bytes == 0 {
+            return Ok(Str::empty());
+        }
+        if total_bytes <= INLINE_MAX {
+            let mut buf = [0u8; 8];
+            buf[0] = ((total_bytes as u8) << 4) | ((total_chars as u8) << 1) | 1;
+            let sep = self.as_str().as_bytes();
+            let mut off = 1usize;
+            for (i, v) in items.iter().enumerate() {
+                if i > 0 && !sep.is_empty() {
+                    buf[off..off + sep.len()].copy_from_slice(sep);
+                    off += sep.len();
+                }
+                let Value::Str(item) = v else {
+                    unreachable!();
+                };
+                let b = item.as_str().as_bytes();
+                if !b.is_empty() {
+                    buf[off..off + b.len()].copy_from_slice(b);
+                    off += b.len();
+                }
+            }
+            debug_assert_eq!(off, 1 + total_bytes);
+            return Ok(Str(StrRepr { inline: buf }));
+        }
+        crate::sandbox::reserve(total_bytes)?;
+        let layout = flat_layout(total_bytes);
+        let raw = unsafe { alloc::alloc(layout) };
+        if raw.is_null() {
+            return Err(Fault::out_of_range("string too large"));
+        }
+        let header = raw as *mut FlatHeader;
+        unsafe {
+            ptr::write(
+                header,
+                FlatHeader {
+                    rc: Cell::new(1),
+                    byte_len: total_bytes,
+                    char_len: total_chars,
+                    hash: Cell::new(HASH_UNSET),
+                    stride: OnceCell::new(),
+                    kind: KIND_FLAT,
+                },
+            );
+            let mut dst = raw.add(FLAT_HEADER_SIZE);
+            let sep = self.as_str().as_bytes();
+            match sep.len() {
+                0 => {
+                    for v in items {
+                        let Value::Str(item) = v else {
+                            unreachable!();
+                        };
+                        let b = item.as_str().as_bytes();
+                        let len = b.len();
+                        if len != 0 {
+                            ptr::copy_nonoverlapping(b.as_ptr(), dst, len);
+                            dst = dst.add(len);
+                        }
+                    }
+                }
+                1 => {
+                    let sep_b = sep[0];
+                    for (i, v) in items.iter().enumerate() {
+                        if i > 0 {
+                            *dst = sep_b;
+                            dst = dst.add(1);
+                        }
+                        let Value::Str(item) = v else {
+                            unreachable!();
+                        };
+                        let b = item.as_str().as_bytes();
+                        let len = b.len();
+                        if len != 0 {
+                            ptr::copy_nonoverlapping(b.as_ptr(), dst, len);
+                            dst = dst.add(len);
+                        }
+                    }
+                }
+                sep_len => {
+                    let sep_ptr = sep.as_ptr();
+                    for (i, v) in items.iter().enumerate() {
+                        if i > 0 {
+                            ptr::copy_nonoverlapping(sep_ptr, dst, sep_len);
+                            dst = dst.add(sep_len);
+                        }
+                        let Value::Str(item) = v else {
+                            unreachable!();
+                        };
+                        let b = item.as_str().as_bytes();
+                        let len = b.len();
+                        if len != 0 {
+                            ptr::copy_nonoverlapping(b.as_ptr(), dst, len);
+                            dst = dst.add(len);
+                        }
+                    }
+                }
+            }
+            debug_assert_eq!(dst, raw.add(FLAT_HEADER_SIZE + total_bytes));
+        }
+        Ok(Str(StrRepr {
+            ptr: HeapPtr::new(header),
+        }))
+    }
+
+    /// Join the Unicode scalars of `src` separated by `self` without allocating a temporary `Vec`.
+    fn join_chars(&self, src: &Str) -> RtResult<Str> {
+        let n = src.len();
+        if n == 0 {
+            return Ok(Str::empty());
+        }
+        if n == 1 {
+            return Ok(src.clone());
+        }
+        let sep_bytes_len = self.byte_len();
+        let sep_chars_len = self.len();
+        let total_bytes = sep_bytes_len
+            .checked_mul(n - 1)
+            .and_then(|s| s.checked_add(src.byte_len()))
+            .ok_or_else(|| Fault::out_of_range("string too large"))?;
+        let total_chars = sep_chars_len
+            .checked_mul(n - 1)
+            .and_then(|s| s.checked_add(n))
+            .ok_or_else(|| Fault::out_of_range("string too large"))?;
+        if total_bytes > isize::MAX as usize - FLAT_HEADER_SIZE {
+            return Err(Fault::out_of_range("string too large"));
+        }
+        if total_bytes <= INLINE_MAX {
+            let mut buf = [0u8; 8];
+            buf[0] = ((total_bytes as u8) << 4) | ((total_chars as u8) << 1) | 1;
+            let sep = self.as_str().as_bytes();
+            let mut off = 1usize;
+            for (i, ch) in src.as_str().chars().enumerate() {
+                if i > 0 && !sep.is_empty() {
+                    buf[off..off + sep.len()].copy_from_slice(sep);
+                    off += sep.len();
+                }
+                let mut cb = [0u8; 4];
+                let cs = ch.encode_utf8(&mut cb).as_bytes();
+                buf[off..off + cs.len()].copy_from_slice(cs);
+                off += cs.len();
+            }
+            return Ok(Str(StrRepr { inline: buf }));
+        }
+        crate::sandbox::reserve(total_bytes)?;
+        let layout = flat_layout(total_bytes);
+        let raw = unsafe { alloc::alloc(layout) };
+        if raw.is_null() {
+            return Err(Fault::out_of_range("string too large"));
+        }
+        let header = raw as *mut FlatHeader;
+        unsafe {
+            ptr::write(
+                header,
+                FlatHeader {
+                    rc: Cell::new(1),
+                    byte_len: total_bytes,
+                    char_len: total_chars,
+                    hash: Cell::new(HASH_UNSET),
+                    stride: OnceCell::new(),
+                    kind: KIND_FLAT,
+                },
+            );
+            let mut dst = raw.add(FLAT_HEADER_SIZE);
+            let sep = self.as_str().as_bytes();
+            let sep_len = sep.len();
+            let sep_ptr = sep.as_ptr();
+            if src.is_ascii() {
+                let bytes = src.as_str().as_bytes();
+                for (i, &b) in bytes.iter().enumerate() {
+                    if i > 0 && sep_len != 0 {
+                        ptr::copy_nonoverlapping(sep_ptr, dst, sep_len);
+                        dst = dst.add(sep_len);
+                    }
+                    *dst = b;
+                    dst = dst.add(1);
+                }
+            } else {
+                let mut cb = [0u8; 4];
+                for (i, ch) in src.as_str().chars().enumerate() {
+                    if i > 0 && sep_len != 0 {
+                        ptr::copy_nonoverlapping(sep_ptr, dst, sep_len);
+                        dst = dst.add(sep_len);
+                    }
+                    let cs = ch.encode_utf8(&mut cb).as_bytes();
+                    ptr::copy_nonoverlapping(cs.as_ptr(), dst, cs.len());
+                    dst = dst.add(cs.len());
+                }
+            }
+            debug_assert_eq!(dst, raw.add(FLAT_HEADER_SIZE + total_bytes));
+        }
+        Ok(Str(StrRepr {
+            ptr: HeapPtr::new(header),
+        }))
+    }
+
+    /// `self.join(iterable)`: borrows `List`/`Tuple`/`Str` directly with zero intermediate clones.
+    pub fn join_value(&self, iterable: &Value) -> RtResult<Str> {
+        match iterable {
+            Value::List(l) => {
+                if l.is_empty() {
+                    return Ok(Str::empty());
+                }
+                if l.is_primitive() {
+                    return Err(Fault::wrong_type("expected str"));
+                }
+                self.join_values(l.as_slice())
+            }
+            Value::Tuple(t) => self.join_values(t.as_slice()),
+            Value::Str(s) => self.join_chars(s),
+            other => {
+                let xs = other.iter()?.collect::<Vec<_>>();
+                self.join_values(&xs)
+            }
         }
     }
 
@@ -1178,5 +1458,75 @@ mod tests {
         assert_eq!(u.slice(Some(1), Some(4), None).unwrap(), "ñb€");
         assert_eq!(u.slice(None, None, Some(-2)).unwrap(), "cba");
         assert_eq!(u.slice(None, None, Some(-1)).unwrap(), "c€bña");
+    }
+
+    #[test]
+    fn from_inline_u64_matches_from_short() {
+        for &s in &["", "a", "paid", "central", "é", "a€b", "🥔", "1234567"] {
+            let mut buf = [0xAAu8; 8];
+            buf[..s.len()].copy_from_slice(s.as_bytes());
+            let w = u64::from_le_bytes(buf);
+            let got = Str::from_inline_u64(w, s.len());
+            let want = Str::new(s);
+            assert!(got.is_inline());
+            assert_eq!(got, want);
+            assert_eq!(got.len(), want.len());
+            assert_eq!(got.byte_len(), want.byte_len());
+            assert_eq!(got.py_hash(), want.py_hash());
+        }
+    }
+
+    #[test]
+    fn join_fast_paths_unicode_ropes_and_r224_metering() {
+        // Empty, single-item, SSO-7 inline result, flat heap result, multi-byte sep, empty sep.
+        let comma = Str::new(",");
+        assert_eq!(comma.join_value(&Value::list(vec![])).unwrap(), "");
+        assert_eq!(comma.join_value(&Value::list(vec![Value::str("solo")])).unwrap(), "solo");
+        let short = comma.join_value(&Value::list(vec![Value::str("a"), Value::str("b"), Value::str("c")])).unwrap();
+        assert!(short.is_inline());
+        assert_eq!(short, "a,b,c");
+        assert_eq!(short.len(), 5);
+
+        let parts: Vec<Value> = (0..200).map(|i| Value::str(&format!("item_{i}"))).collect();
+        let joined = comma.join_value(&Value::list(parts.clone())).unwrap();
+        let expected = (0..200).map(|i| format!("item_{i}")).collect::<Vec<_>>().join(",");
+        assert_eq!(joined.as_str(), expected);
+        assert_eq!(joined.len(), expected.len());
+        assert!(!joined.is_rope());
+
+        // Empty separator and multi-byte Unicode separator + Unicode items + Tuple + Str iterable.
+        let empty = Str::empty();
+        assert_eq!(empty.join_value(&Value::tuple(vec![Value::str("hé"), Value::str("🥔")])).unwrap(), "hé🥔");
+        let u_sep = Str::new("—");
+        let u_res = u_sep.join_value(&Value::list(vec![Value::str("α"), Value::str("β"), Value::str("γ")])).unwrap();
+        assert_eq!(u_res.as_str(), "α—β—γ");
+        assert_eq!(u_res.len(), 5);
+        assert_eq!(comma.join_value(&Value::str("aé🥔")).unwrap().as_str(), "a,é,🥔");
+        assert_eq!(comma.join_value(&Value::str("aé🥔")).unwrap().len(), 5);
+
+        // Unflattened rope inside list joins cleanly with exact byte/char counts.
+        let mut rope = Str::new(&"x".repeat(40));
+        rope = Str::concat(&rope, &Str::new(&"é".repeat(40)));
+        assert!(rope.is_rope());
+        let rj = comma.join_value(&Value::list(vec![Value::Str(rope.clone()), Value::str("end")])).unwrap();
+        assert_eq!(rj.as_str(), format!("{},end", rope.as_str()));
+        assert_eq!(rj.len(), rope.len() + 4);
+
+        // Non-string items (including primitive List::from_ints) fault cleanly.
+        assert_eq!(comma.join_value(&Value::List(crate::List::from_ints(vec![1, 2]))).unwrap_err().code, "R206");
+        assert_eq!(comma.join_value(&Value::list(vec![Value::str("a"), Value::Int(1)])).unwrap_err().code, "R206");
+
+        // Sandbox DAG-bomb protection (R224) rejects before allocating.
+        let cfg = crate::sandbox::SandboxConfig {
+            limits: crate::sandbox::SandboxLimits {
+                memory_bytes: Some(8192),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let _g = crate::sandbox::enter(cfg);
+        let big = Value::str(&"z".repeat(2048));
+        let bomb = Value::list(vec![big; 16]);
+        assert_eq!(comma.join_value(&bomb).unwrap_err().code, "R224");
     }
 }

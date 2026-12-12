@@ -559,6 +559,111 @@ pub fn abs_max_scalar(v: &Value) -> RtResult<Value> {
     Tensor::new(x.abs()?.max()?).scalar_value()
 }
 
+/// Zero-allocation fast path for 1-argument pure tensor builtins (`arange(n)`, `mean(x)`,
+/// `sum(x)`, `max(x)`, `min(x)`, `abs(x)`): avoids `Vec<Value>` arg allocation and registry
+/// hash lookups. Returns `None` when the generic path should handle the call.
+#[inline]
+pub fn try_call_fast(name: &str, arg0: &Value) -> Option<RtResult<Value>> {
+    match name {
+        "arange" => {
+            let Value::Int(stop) = arg0 else {
+                return None;
+            };
+            let n = (*stop).max(0) as usize;
+            if n > isize::MAX as usize / DType::I64.size_of() {
+                return Some(Err(Fault::out_of_range("tensor byte size overflow")));
+            }
+            Some((|| {
+                crate::sandbox::reserve(n * DType::I64.size_of())?;
+                Ok(tensor::wrap(K::arange_int(0, 1, n, DType::I64)?))
+            })())
+        }
+        "mean" | "sum" | "max" | "min" => {
+            let Value::Tensor(t) = arg0 else {
+                return None;
+            };
+            let x = t.raw();
+            if x.is_tracked() && ptl_tensor::is_grad_enabled() {
+                return None;
+            }
+            Some(match name {
+                "mean" => (|| {
+                    let v = x.mean_scalar()?;
+                    if v.is_nan() {
+                        return Err(Fault::out_of_range("NaN cannot be a scalar value"));
+                    }
+                    Ok(Value::Float(v))
+                })(),
+                "sum" => x.sum_scalar().map_err(Fault::from).and_then(scalar_val_to_value),
+                "max" => x.max_scalar().map_err(Fault::from).and_then(scalar_val_to_value),
+                "min" => x.min_scalar().map_err(Fault::from).and_then(scalar_val_to_value),
+                _ => unreachable!(),
+            })
+        }
+        "abs" => {
+            let Value::Tensor(t) = arg0 else {
+                return None;
+            };
+            Some(t.raw().abs().map(tensor::wrap).map_err(Fault::from))
+        }
+        _ => None,
+    }
+}
+
+/// Fast owned tensor method dispatch for 0- or 1-argument calls without allocating an args `Vec`.
+/// Returns `Ok(result)` if handled, or `Err(receiver)` unchanged to fall back to the generic path.
+#[inline]
+pub fn try_method_owned_fast(
+    receiver: Value,
+    name: &str,
+    arg0: Option<&Value>,
+) -> Result<RtResult<Value>, Value> {
+    let Value::Tensor(mut t) = receiver else {
+        return Err(receiver);
+    };
+    match (name, arg0) {
+        ("astype", Some(a0)) => Ok((|| {
+            let dt = tensor::dtype(a0)?;
+            if !t.is_scalar_carrier() {
+                if let Some(raw) = t.unique_raw_mut() {
+                    if raw.try_cast_same_width_in_place(dt) {
+                        return Ok(Value::Tensor(t));
+                    }
+                }
+            }
+            Ok(tensor::wrap(t.raw().astype(dt)?))
+        })()),
+        ("reshape", Some(a0)) => Ok((|| {
+            let d = dims_inline(a0)?;
+            match t.into_unique_raw() {
+                Ok(raw) => Ok(tensor::wrap(raw.reshape_owned(d.as_slice())?)),
+                Err(t) => Ok(tensor::wrap(t.raw().reshape(d.as_slice())?)),
+            }
+        })()),
+        ("sum" | "mean" | "max" | "min", None)
+            if !t.raw().is_tracked() || !ptl_tensor::is_grad_enabled() =>
+        {
+            Ok((|| {
+                let x = t.raw();
+                match name {
+                    "sum" => scalar_val_to_value(x.sum_scalar()?),
+                    "mean" => {
+                        let v = x.mean_scalar()?;
+                        if v.is_nan() {
+                            return Err(Fault::out_of_range("NaN cannot be a scalar value"));
+                        }
+                        Ok(Value::Float(v))
+                    }
+                    "max" => scalar_val_to_value(x.max_scalar()?),
+                    "min" => scalar_val_to_value(x.min_scalar()?),
+                    _ => unreachable!(),
+                }
+            })())
+        }
+        _ => Err(Value::Tensor(t)),
+    }
+}
+
 /// Fast owned tensor method dispatch (no `Runtime` needed).
 /// Returns `Ok(result)` if handled, or `Err(receiver)` unchanged to fall back to `method`.
 pub fn try_method_owned(

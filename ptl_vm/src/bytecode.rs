@@ -391,6 +391,8 @@ pub enum ExecOp {
     Index(Reg16, Reg16, Reg16),
     SetIndex(Reg16, Reg16, Reg16),
     Next(Reg16, Reg16, u32),
+    Format(Reg16, Reg16, Reg16, u8),
+    Concat(Reg16, Reg16),
     CallScalar1(Reg16, Reg16, ptl_rt::builtins::ScalarBuiltin),
     NextGlobal(u32, Reg16, u32),
     NextLocal(Reg16, Reg16, u32),
@@ -406,6 +408,7 @@ pub enum ExecOp {
     IndexGlobalIntGlobal(Reg16, u32, u32, u8),
     IndexLocalInt(Reg16, Reg16, Reg16, u8),
     StoreIndexGlobalInt(u32, Reg16, Reg16, u8),
+    StoreIndexGlobalGlobal(u32, u32, Reg16, u8),
     StoreIndexLocalInt(Reg16, Reg16, Reg16, u8),
     AppendGlobal(u32, Reg16, Reg16, Reg16, u8, u8),
     AppendLocal(Reg16, Reg16, Reg16, Reg16, u8, u8),
@@ -415,9 +418,11 @@ pub enum ExecOp {
     IncGlobalConst(u32, i32, u8),
     IncLocalConst(Reg16, i32, u8),
     DictAccum(u32),
+    DictGet(u32),
+    ConstTuple(Reg16, u32, u8),
     StrAddStoreGlobal(u32, Reg16, Reg16),
     StrAddStoreLocal(Reg16, Reg16, Reg16),
-    TensorAbsMax(Reg16, Reg16, u8),
+    TensorAbsMax(Reg16, Reg16, u8, bool),
 }
 
 const _: () = assert!(std::mem::size_of::<ExecOp>() == 16);
@@ -493,6 +498,14 @@ impl ExecOp {
                 (Some(d), Some(i)) => Self::Next(d, i, t),
                 _ => Self::Cold,
             },
+            Op::Format(d, s, sp, c) => match (r16(d), r16(s), r16(sp)) {
+                (Some(d), Some(s), Some(sp)) => Self::Format(d, s, sp, c),
+                _ => Self::Cold,
+            },
+            Op::Concat(d, s) => match (r16(d), r16(s)) {
+                (Some(d), Some(s)) => Self::Concat(d, s),
+                _ => Self::Cold,
+            },
             _ => Self::Cold,
         }
     }
@@ -549,6 +562,8 @@ impl ExecOp {
             Self::Index(d, s, i) => Op::Index(d as u32, s as u32, i as u32),
             Self::SetIndex(s, i, v) => Op::SetIndex(s as u32, i as u32, v as u32),
             Self::Next(d, i, t) => Op::Next(d as u32, i as u32, t),
+            Self::Format(d, s, sp, c) => Op::Format(d as u32, s as u32, sp as u32, c),
+            Self::Concat(d, s) => Op::Concat(d as u32, s as u32),
             Self::CallScalar1(d, a, b) => Op::CallScalar1(d as u32, a as u32, b),
             Self::NextGlobal(g, it, t) => Op::NextGlobal(g, it as u32, t),
             Self::NextLocal(d, it, t) => Op::NextLocal(d as u32, it as u32, t),
@@ -573,7 +588,12 @@ impl ExecOp {
             Self::IncGlobalConst(g, d, s) => Op::IncGlobalConst(g, d, s),
             Self::IncLocalConst(l, d, s) => Op::IncLocalConst(l as u32, d, s),
             Self::DictAccum(idx) => Op::DictAccum(idx),
-            Self::StrAddStoreGlobal(..) | Self::StrAddStoreLocal(..) | Self::TensorAbsMax(..) => fallback,
+            Self::StoreIndexGlobalGlobal(..)
+            | Self::DictGet(..)
+            | Self::ConstTuple(..)
+            | Self::StrAddStoreGlobal(..)
+            | Self::StrAddStoreLocal(..)
+            | Self::TensorAbsMax(..) => fallback,
         }
     }
 
@@ -624,6 +644,7 @@ impl ExecOp {
                 | Self::IndexGlobalIntGlobal(..)
                 | Self::IndexLocalInt(..)
                 | Self::StoreIndexGlobalInt(..)
+                | Self::StoreIndexGlobalGlobal(..)
                 | Self::StoreIndexLocalInt(..)
                 | Self::AppendGlobal(..)
                 | Self::AppendLocal(..)
@@ -636,6 +657,8 @@ impl ExecOp {
                 | Self::IncGlobalConst(..)
                 | Self::IncLocalConst(..)
                 | Self::DictAccum(..)
+                | Self::DictGet(..)
+                | Self::ConstTuple(..)
         )
     }
 }
