@@ -455,7 +455,7 @@ impl Jit {
         // Small scalar loops retain their original allocation/layout: removing
         // their dispatch saved instructions but regressed some cycle samples.
         let entry_only = self.osr && m.funcs.iter().any(|f| has_loop(&f.body)
-            && f.locals.iter().any(|l| m.elem_of(l.ty) == Some(Ty::F64)));
+            && f.locals.iter().any(|l| l.ty == Ty::F64 || m.elem_of(l.ty) == Some(Ty::F64)));
         if entry_only { preferred.osr = false; }
         let mut warm = preferred.load_cached_with_key(m, key.as_ref())?;
         if warm.is_none() && entry_only {
@@ -661,7 +661,7 @@ impl Jit {
         let mut clif_ids = Vec::with_capacity(m.funcs.len());
         let mut sigs = Vec::with_capacity(m.funcs.len());
         for (i, f) in m.funcs.iter().enumerate() {
-            let sig = internal_sig(&module, &tys, ptr_ty, has_depth, &f.param_types(), f.ret);
+            let sig = internal_sig(&module, &tys, ptr_ty, has_loop(&f.body), has_depth, &f.param_types(), f.ret);
             let id = module.declare_function(&format!("f{i}"), Linkage::Local, &sig).map_err(|e| cg(&e))?;
             clif_ids.push(id);
             sigs.push(sig);
@@ -770,6 +770,7 @@ impl Jit {
                     version_depth: 0,
                     const_locals: HashMap::new(),
                     promoted_lists: HashMap::new(),
+                    loop_finite_sticky: None,
                 };
                 l.lower_function();
             }
@@ -784,8 +785,15 @@ impl Jit {
         // inlined bodies omit redundant `sp < stack_limit` checks while keeping exact
         // logical call-depth and fuel checks.
         let mut candidates = HashMap::new();
+        let mut skip_inline: HashSet<usize> = HashSet::new();
         if !self.tiered && self.opt_level != OptLevel::None {
             for (i, body) in bodies.iter().enumerate() {
+                let specialized_rec = crate::opt::match_array_tree_check(m, i as u32, &m.funcs[i]).is_some()
+                    || crate::opt::match_pure_binary_rec(i as u32, &m.funcs[i]).is_some();
+                if specialized_rec {
+                    skip_inline.insert(i);
+                    continue;
+                }
                 let size = body.layout.blocks().map(|b| body.layout.block_insts(b).count()).sum::<usize>();
                 if !has_loop(&m.funcs[i].body) && size <= 160 {
                     let inline_body = lower_one(i, &m.funcs[i], true, &mut module, &mut ctx, &mut fctx);
@@ -795,8 +803,8 @@ impl Jit {
         }
         for (i, body) in bodies.into_iter().enumerate() {
             ctx.func = body;
-            if !self.tiered && self.opt_level != OptLevel::None {
-                // Up to three rounds for small recursive helpers (e.g. fib, tree check),
+            if !self.tiered && self.opt_level != OptLevel::None && !skip_inline.contains(&i) {
+                // Up to three rounds for small recursive helpers,
                 // each round bounded by its instruction budget.
                 for _ in 0..3 {
                     ctx.inline(Inlining { bodies: &candidates, budget: 640 }).map_err(|e| cg(&e))?;
@@ -828,8 +836,11 @@ impl Jit {
                 let rctx = b.block_params(blk)[0];
                 let argp = b.block_params(blk)[1];
                 let outp = b.block_params(blk)[2];
-                let zero = b.ins().iconst(ptr_ty, 0);
-                let mut args = vec![rctx, zero];
+                let mut args = vec![rctx];
+                if has_loop(&f.body) {
+                    let zero = b.ins().iconst(ptr_ty, 0);
+                    args.push(zero);
+                }
                 if has_depth {
                     let d = b.ins().load(types::I32, MemFlagsData::trusted(), rctx, OFF_DEPTH);
                     args.push(d);
@@ -926,13 +937,15 @@ fn clif_slot(s: Slot, ptr_ty: ir::Type) -> ir::Type {
     }
 }
 
-/// Internal ABI: `(ctx, resume, [depth: i32], param slots...) -> (ret slots..., status: i8)`.
+/// Internal ABI: `(ctx, [resume if has_osr], [depth: i32], param slots...) -> (ret slots..., status: i8)`.
 /// A non-zero status means an error is pending in `ctx` and the caller must unwind.
-fn internal_sig(module: &JITModule, tys: &Types, ptr_ty: ir::Type, has_depth: bool, params: &[Ty], ret: Option<Ty>) -> Signature {
+fn internal_sig(module: &JITModule, tys: &Types, ptr_ty: ir::Type, has_osr: bool, has_depth: bool, params: &[Ty], ret: Option<Ty>) -> Signature {
     let mut s = module.make_signature();
     s.params.push(AbiParam::new(ptr_ty));
-    // Null on ordinary entry; otherwise an owned frame snapshot for OSR.
-    s.params.push(AbiParam::new(ptr_ty));
+    if has_osr {
+        // Null on ordinary entry; otherwise an owned frame snapshot for OSR.
+        s.params.push(AbiParam::new(ptr_ty));
+    }
     if has_depth {
         s.params.push(AbiParam::new(types::I32));
     }
@@ -985,6 +998,100 @@ fn cannot_fail(e: &Expr) -> bool {
         ExprKind::Unary(UnOp::IntToFloat | UnOp::Not, a) => cannot_fail(a),
         _ => false,
     }
+}
+
+/// Evaluating `e` can at most fail with `FloatRange` on `line` (no other fault or side effect),
+/// so a sibling float check on the same `line` may be coalesced into their parent op.
+fn same_line_float_only(m: &Module, f: &Function, e: &Expr, line: Line) -> bool {
+    if cannot_fail(e) {
+        return true;
+    }
+    if e.line != line {
+        return false;
+    }
+    match &e.kind {
+        ExprKind::Unary(UnOp::Neg | UnOp::Abs | UnOp::Floor | UnOp::Ceil | UnOp::Sqrt, a) => {
+            same_line_float_only(m, f, a, line)
+        }
+        ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Min | BinOp::Max, a, b)
+            if type_of(m, f, a) == Some(Ty::F64) && type_of(m, f, b) == Some(Ty::F64) =>
+        {
+            same_line_float_only(m, f, a, line) && same_line_float_only(m, f, b, line)
+        }
+        _ => false,
+    }
+}
+
+/// True if `body` (and optional `cond`) is a pure scalar/promoted-list numeric loop suitable
+/// for branchless sticky finite-check hoisting (no calls, no non-local exits, no heap list
+/// float reads that might carry pre-existing `Inf` without entry verification).
+fn is_pure_scalar_float_loop(
+    m: &Module,
+    f: &Function,
+    cond: Option<&Expr>,
+    body: &[Stmt],
+    promoted: &HashMap<LocalId, (Ty, Vec<Variable>)>,
+) -> bool {
+    let mut has_float_op = false;
+    let mut bad_expr = |e: &Expr| -> bool {
+        if is_fop(m, f, e) {
+            has_float_op = true;
+        }
+        match &e.kind {
+            ExprKind::Call(..) | ExprKind::CallHost(..) | ExprKind::TensorGet(..) => true,
+            ExprKind::Index(obj, _) if type_of(m, f, e) == Some(Ty::F64) => {
+                !matches!(obj.kind, ExprKind::Local(l) if promoted.contains_key(&l))
+            }
+            ExprKind::Field(..) if type_of(m, f, e) == Some(Ty::F64) => true,
+            _ => false,
+        }
+    };
+    if let Some(c) = cond {
+        if any_expr(c, &mut bad_expr) {
+            return false;
+        }
+    }
+    fn walk_stmts(ss: &[Stmt], bad_expr: &mut impl FnMut(&Expr) -> bool) -> bool {
+        for s in ss {
+            match &s.kind {
+                StmtKind::Break | StmtKind::Continue | StmtKind::Return(_) | StmtKind::Push(..) | StmtKind::Pop(..) => {
+                    return true;
+                }
+                StmtKind::Set(_, e) | StmtKind::Expr(e) => {
+                    if any_expr(e, bad_expr) { return true; }
+                }
+                StmtKind::Assign(p, e) => {
+                    if any_expr(e, bad_expr) { return true; }
+                    for el in &p.path {
+                        if let PlaceElem::Index(i) = el {
+                            if any_expr(i, bad_expr) { return true; }
+                        }
+                    }
+                }
+                StmtKind::If(c, y, n) => {
+                    if any_expr(c, bad_expr) || walk_stmts(y, bad_expr) || walk_stmts(n, bad_expr) {
+                        return true;
+                    }
+                }
+                StmtKind::While(c, b) => {
+                    if any_expr(c, bad_expr) || walk_stmts(b, bad_expr) {
+                        return true;
+                    }
+                }
+                StmtKind::ForRange { start, end, step, body: b, .. } => {
+                    if any_expr(start, bad_expr)
+                        || any_expr(end, bad_expr)
+                        || step.as_ref().is_some_and(|st| any_expr(st, bad_expr))
+                        || walk_stmts(b, bad_expr)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+    !walk_stmts(body, &mut bad_expr) && has_float_op
 }
 fn checked_tree(e: &Expr, line: Line) -> bool {
     if e.line != line { return false; }
@@ -1213,6 +1320,10 @@ struct Lower<'a, 'b> {
     const_locals: HashMap<LocalId, i64>,
     /// Fixed-length non-escaping scalar lists promoted directly to Cranelift SSA variables.
     promoted_lists: HashMap<LocalId, (Ty, Vec<Variable>)>,
+    /// Inside a pure scalar/promoted-list float loop whose inputs were guarded finite on entry,
+    /// finite-rule checks fold branchlessly into this sticky `f64` accumulator (`0.0` or `NaN`),
+    /// checked once on loop exit.
+    loop_finite_sticky: Option<Variable>,
 }
 
 impl<'a, 'b> Lower<'a, 'b> {
@@ -1222,13 +1333,16 @@ impl<'a, 'b> Lower<'a, 'b> {
         self.b.switch_to_block(entry);
         let params = self.b.block_params(entry).to_vec();
         self.ctx = params[0];
-        self.resume = Some(params[1]);
-        let mut k = 2;
+        let mut k = 1;
+        if has_loop(&self.f.body) {
+            self.resume = Some(params[k]);
+            k += 1;
+        }
         if self.max_depth.is_some() {
-            let d = params[2];
+            let d = params[k];
             self.entry_depth = Some(d);
             self.call_depth = Some(self.b.ins().iadd_imm_u(d, 1));
-            k = 3;
+            k += 1;
         }
         if self.fuel_checks {
             let fuel = self.b.declare_var(types::I64);
@@ -1316,10 +1430,25 @@ impl<'a, 'b> Lower<'a, 'b> {
         }
         self.tier_tick(false);
         self.fuel_tick(self.f.line);
-        self.block(body);
-        // Falling off the end (only reachable for unit functions; otherwise dead code).
-        self.release_locals();
-        self.emit_return(None);
+        // Specialized fast paths for self-recursive array-tree traversals (P1-5) and
+        // pure binary-recursive additive functions (P1-6), keeping exact depth, overflow,
+        // bounds, and sandbox fuel semantics.
+        if !self.tiered && self.opt_level != OptLevel::None && !self.skip_sp_check && self.entry_guard.is_none() {
+            if let Some(atc) = crate::opt::match_array_tree_check(self.m, self.fidx, self.f) {
+                self.emit_array_tree_check(&atc);
+            } else if let Some(pbr) = crate::opt::match_pure_binary_rec(self.fidx, self.f) {
+                self.emit_pure_binary_rec(&pbr);
+            } else {
+                self.block(body);
+                self.release_locals();
+                self.emit_return(None);
+            }
+        } else {
+            self.block(body);
+            // Falling off the end (only reachable for unit functions; otherwise dead code).
+            self.release_locals();
+            self.emit_return(None);
+        }
 
         // Each target starts at a latch: neither the prefix nor the completed
         // iteration is re-executed. Snapshot slots transfer ownership without RC.
@@ -1368,6 +1497,267 @@ impl<'a, 'b> Lower<'a, 'b> {
         self.b.seal_all_blocks();
         let tc = self.module.target_config();
         self.b.finalize(tc);
+    }
+
+    /// Helper: emit a direct self-call to `self.fidx` (which has no loops / no `osr_ptr`)
+    /// returning a single `i64` result and propagating any error status.
+    fn call_self_i64(&mut self, depth_val: Option<V>, user_args: &[V]) -> V {
+        let fref = match self.func_refs.get(&self.fidx) {
+            Some(&r) => r,
+            None => {
+                let r = self.module.declare_func_in_func(self.clif_ids[self.fidx as usize], self.b.func);
+                self.func_refs.insert(self.fidx, r);
+                r
+            }
+        };
+        let mut vals = Vec::with_capacity(2 + user_args.len());
+        vals.push(self.ctx);
+        if let Some(d) = depth_val {
+            vals.push(d);
+        }
+        vals.extend_from_slice(user_args);
+        self.fuel_out();
+        let inst = self.b.ins().call(fref, &vals);
+        let res = self.b.inst_results(inst).to_vec();
+        self.fuel_in();
+        let val = res[0];
+        let status = res[1];
+        let pb = self.prop_block();
+        let cont = self.b.create_block();
+        self.b.ins().brif(status, pb, &[], cont, &[]);
+        self.b.switch_to_block(cont);
+        val
+    }
+
+    /// P1-5: Specialized fast path for array-indexed binary-tree checks (`binary-trees::check`).
+    fn emit_array_tree_check(&mut self, atc: &crate::opt::ArrayTreeCheck) {
+        let tree_v = self.use_local(LocalId(atc.list_param as u32))[0];
+        let idx_v = self.use_local(LocalId(atc.idx_param as u32))[0];
+        let neg_blk = self.b.create_block();
+        let fast_blk = self.b.create_block();
+        self.b.set_cold_block(neg_blk);
+        let is_neg = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, idx_v, 0);
+        self.b.ins().brif(is_neg, neg_blk, &[], fast_blk, &[]);
+
+        // Cold negative-index fallback: exact original semantics.
+        self.b.switch_to_block(neg_blk);
+        self.block(&self.f.body);
+        self.release_locals();
+        self.emit_return(None);
+
+        // Fast non-negative path (`idx_v >= 0`).
+        self.b.switch_to_block(fast_blk);
+        let len_v = self.b.ins().load(types::I64, MemFlagsData::trusted(), tree_v, LIST_LEN);
+        let oob_entry = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, idx_v, len_v);
+        let ret_zero = self.b.create_block();
+        let loop_enter = self.b.create_block();
+        self.b.ins().brif(oob_entry, ret_zero, &[], loop_enter, &[]);
+
+        self.b.switch_to_block(ret_zero);
+        let z0 = self.b.ins().iconst(types::I64, 0);
+        self.release_locals();
+        self.emit_return(Some(vec![z0]));
+
+        self.b.switch_to_block(loop_enter);
+        let cur_i = self.b.declare_var(types::I64);
+        let acc_v = self.b.declare_var(types::I64);
+        let cur_d = self.max_depth.map(|_| self.b.declare_var(types::I32));
+        let z = self.b.ins().iconst(types::I64, 0);
+        self.b.def_var(cur_i, idx_v);
+        self.b.def_var(acc_v, z);
+        if let (Some(dv), Some(ed)) = (cur_d, self.entry_depth) {
+            self.b.def_var(dv, ed);
+        }
+
+        let loop_hdr = self.b.create_block();
+        let do_left = self.b.create_block();
+        let leaf_left = self.b.create_block();
+        let after_left = self.b.create_block();
+        let do_right = self.b.create_block();
+        let leaf_right = self.b.create_block();
+        let left_res_var = self.b.declare_var(types::I64);
+        self.b.def_var(left_res_var, z);
+        self.b.ins().jump(loop_hdr, &[]);
+
+        self.b.switch_to_block(loop_hdr);
+        let i_val = self.b.use_var(cur_i);
+        let off_bytes = self.b.ins().ishl_imm_u(i_val, 3);
+        let elem_ptr = self.b.ins().iadd(tree_v, off_bytes);
+        let node_val = self.b.ins().load(types::I64, MemFlagsData::trusted(), elem_ptr, LIST_DATA);
+
+        let scaled = if atc.scale == 2 {
+            self.b.ins().iadd(i_val, i_val)
+        } else {
+            self.b.ins().imul_imm_s(i_val, atc.scale)
+        };
+        let left_i = self.b.ins().iadd_imm_s(scaled, atc.off1);
+        let right_i = self.b.ins().iadd_imm_s(scaled, atc.off2);
+        let next_d = cur_d.map(|dv| {
+            let d = self.b.use_var(dv);
+            self.b.ins().iadd_imm_u(d, 1)
+        });
+
+        let left_in = self.b.ins().icmp(IntCC::SignedLessThan, left_i, len_v);
+        self.b.ins().brif(left_in, do_left, &[], leaf_left, &[]);
+
+        self.b.switch_to_block(do_left);
+        let args = if atc.list_param == 0 { [tree_v, left_i] } else { [left_i, tree_v] };
+        let lsum = self.call_self_i64(next_d, &args);
+        self.b.def_var(left_res_var, lsum);
+        self.b.ins().jump(after_left, &[]);
+
+        self.b.switch_to_block(leaf_left);
+        if let (Some(max), Some(nd)) = (self.max_depth, next_d) {
+            let full = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, nd, max as i64);
+            self.fail_if(full, ErrorKind::StackOverflow, self.f.line);
+        }
+        self.fuel_tick(self.f.line);
+        let zl = self.b.ins().iconst(types::I64, 0);
+        self.b.def_var(left_res_var, zl);
+        self.b.ins().jump(after_left, &[]);
+
+        self.b.switch_to_block(after_left);
+        let lval = self.b.use_var(left_res_var);
+        let (t1, of1) = self.b.ins().sadd_overflow(node_val, lval);
+        let old_acc = self.b.use_var(acc_v);
+        let (new_acc, of2) = self.b.ins().sadd_overflow(old_acc, t1);
+        let of = self.b.ins().bor(of1, of2);
+        self.fail_if(of, ErrorKind::IntOverflow, atc.line);
+        self.b.def_var(acc_v, new_acc);
+
+        let right_in = self.b.ins().icmp(IntCC::SignedLessThan, right_i, len_v);
+        self.b.ins().brif(right_in, do_right, &[], leaf_right, &[]);
+
+        self.b.switch_to_block(do_right);
+        if let (Some(max), Some(nd), Some(dv)) = (self.max_depth, next_d, cur_d) {
+            let full = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, nd, max as i64);
+            self.fail_if(full, ErrorKind::StackOverflow, self.f.line);
+            self.b.def_var(dv, nd);
+        }
+        self.fuel_tick(self.f.line);
+        self.b.def_var(cur_i, right_i);
+        self.b.ins().jump(loop_hdr, &[]);
+
+        self.b.switch_to_block(leaf_right);
+        if let (Some(max), Some(nd)) = (self.max_depth, next_d) {
+            let full = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, nd, max as i64);
+            self.fail_if(full, ErrorKind::StackOverflow, self.f.line);
+        }
+        self.fuel_tick(self.f.line);
+        let final_acc = self.b.use_var(acc_v);
+        self.release_locals();
+        self.emit_return(Some(vec![final_acc]));
+    }
+
+    /// P1-6: Specialized fast path for pure binary-recursive additive functions (`fib(n)` etc.).
+    fn emit_pure_binary_rec(&mut self, pbr: &crate::opt::PureBinaryRec) {
+        let n_val = self.use_local(LocalId(0))[0];
+        let base_blk = self.b.create_block();
+        let rec_blk = self.b.create_block();
+        let is_base = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, n_val, pbr.base_lt);
+        self.b.ins().brif(is_base, base_blk, &[], rec_blk, &[]);
+
+        self.b.switch_to_block(base_blk);
+        let bv = match pbr.base_const {
+            Some(k) => self.b.ins().iconst(types::I64, k),
+            None => n_val,
+        };
+        self.release_locals();
+        self.emit_return(Some(vec![bv]));
+
+        self.b.switch_to_block(rec_blk);
+        if !self.fuel_checks && pbr.d2 == 2 * pbr.d1 {
+            // Mode A: IR-level pure-call CSE (`f(n) = (f(n-2d1) + f(n-3d1)) + f(n-2d1)`),
+            // passing `depth + 2` (max depth of merged paths) for exact `max_depth` semantics.
+            let one_step_blk = self.b.create_block();
+            let cse_blk = self.b.create_block();
+            let threshold = pbr.base_lt + pbr.d1;
+            let is_one_step = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, n_val, threshold);
+            self.b.ins().brif(is_one_step, one_step_blk, &[], cse_blk, &[]);
+
+            self.b.switch_to_block(one_step_blk);
+            let n1 = self.b.ins().iadd_imm_s(n_val, -pbr.d1);
+            let n2 = self.b.ins().iadd_imm_s(n_val, -pbr.d2);
+            let r1 = self.call_self_i64(self.call_depth, &[n1]);
+            let r2 = self.call_self_i64(self.call_depth, &[n2]);
+            let (r, of) = self.b.ins().sadd_overflow(r1, r2);
+            self.fail_if(of, ErrorKind::IntOverflow, pbr.line);
+            self.release_locals();
+            self.emit_return(Some(vec![r]));
+
+            self.b.switch_to_block(cse_blk);
+            let d2_val = if let (Some(max), Some(d1)) = (self.max_depth, self.call_depth) {
+                let full = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, d1, max as i64);
+                self.fail_if(full, ErrorKind::StackOverflow, self.f.line);
+                Some(self.b.ins().iadd_imm_u(d1, 1))
+            } else {
+                None
+            };
+            let n_2d = self.b.ins().iadd_imm_s(n_val, -(2 * pbr.d1));
+            let n_3d = self.b.ins().iadd_imm_s(n_val, -(3 * pbr.d1));
+            let shared = self.call_self_i64(d2_val, &[n_2d]);
+            let other = self.call_self_i64(d2_val, &[n_3d]);
+            let (t1, of1) = self.b.ins().sadd_overflow(shared, other);
+            self.fail_if(of1, ErrorKind::IntOverflow, pbr.line);
+            let (t2, of2) = self.b.ins().sadd_overflow(t1, shared);
+            self.fail_if(of2, ErrorKind::IntOverflow, pbr.line);
+            self.release_locals();
+            self.emit_return(Some(vec![t2]));
+        } else if pbr.base_lt >= 0 && pbr.base_const.is_none_or(|k| k >= 0) {
+            // Mode B: Right-recursive associative-add tail-loop (exact fuel + exact depth).
+            let cur_n = self.b.declare_var(types::I64);
+            let acc = self.b.declare_var(types::I64);
+            let cur_d = self.max_depth.map(|_| self.b.declare_var(types::I32));
+            let z = self.b.ins().iconst(types::I64, 0);
+            self.b.def_var(cur_n, n_val);
+            self.b.def_var(acc, z);
+            if let (Some(dv), Some(ed)) = (cur_d, self.entry_depth) {
+                self.b.def_var(dv, ed);
+            }
+            let loop_hdr = self.b.create_block();
+            let loop_exit = self.b.create_block();
+            self.b.ins().jump(loop_hdr, &[]);
+
+            self.b.switch_to_block(loop_hdr);
+            let nv = self.b.use_var(cur_n);
+            let next_d = cur_d.map(|dv| {
+                let d = self.b.use_var(dv);
+                self.b.ins().iadd_imm_u(d, 1)
+            });
+            let left_arg = self.b.ins().iadd_imm_s(nv, -pbr.d1);
+            let left_res = self.call_self_i64(next_d, &[left_arg]);
+            let old_acc = self.b.use_var(acc);
+            let (new_acc, of) = self.b.ins().sadd_overflow(old_acc, left_res);
+            self.fail_if(of, ErrorKind::IntOverflow, pbr.line);
+            self.b.def_var(acc, new_acc);
+
+            if let (Some(max), Some(nd), Some(dv)) = (self.max_depth, next_d, cur_d) {
+                let full = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, nd, max as i64);
+                self.fail_if(full, ErrorKind::StackOverflow, self.f.line);
+                self.b.def_var(dv, nd);
+            }
+            self.fuel_tick(self.f.line);
+            let next_n = self.b.ins().iadd_imm_s(nv, -pbr.d2);
+            self.b.def_var(cur_n, next_n);
+            let again = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, next_n, pbr.base_lt);
+            self.b.ins().brif(again, loop_hdr, &[], loop_exit, &[]);
+
+            self.b.switch_to_block(loop_exit);
+            let tail_n = self.b.use_var(cur_n);
+            let tail_b = match pbr.base_const {
+                Some(k) => self.b.ins().iconst(types::I64, k),
+                None => tail_n,
+            };
+            let final_acc = self.b.use_var(acc);
+            let (total, of_end) = self.b.ins().sadd_overflow(final_acc, tail_b);
+            self.fail_if(of_end, ErrorKind::IntOverflow, pbr.line);
+            self.release_locals();
+            self.emit_return(Some(vec![total]));
+        } else {
+            self.block(&self.f.body);
+            self.release_locals();
+            self.emit_return(None);
+        }
     }
 
     // ---- types and slots ----
@@ -1702,6 +2092,13 @@ impl<'a, 'b> Lower<'a, 'b> {
         if checks.is_empty() {
             return;
         }
+        if let Some(sticky) = self.loop_finite_sticky {
+            let d = self.b.ins().fsub(v, v);
+            let cur = self.b.use_var(sticky);
+            let next = self.b.ins().fadd(cur, d);
+            self.b.def_var(sticky, next);
+            return;
+        }
         let bad = self.is_nonfinite(v);
         let slow = self.b.create_block();
         self.b.set_cold_block(slow);
@@ -1908,7 +2305,7 @@ impl<'a, 'b> Lower<'a, 'b> {
             args.push(d);
         }
         for ty in self.f.param_types() { args.extend(self.zeros(ty)); }
-        let sig = internal_sig(self.module, self.tys, self.ptr_ty, self.max_depth.is_some(), &self.f.param_types(), self.f.ret);
+        let sig = internal_sig(self.module, self.tys, self.ptr_ty, true, self.max_depth.is_some(), &self.f.param_types(), self.f.ret);
         let sig = self.b.import_signature(sig);
         self.fuel_out();
         let call = self.b.ins().call_indirect(sig, target, &args);
@@ -2026,40 +2423,42 @@ impl<'a, 'b> Lower<'a, 'b> {
                 self.b.switch_to_block(merge);
             }
             StmtKind::While(c, body) => {
-                // A small condition without calls is repeated at the bottom of the loop
-                // (loop rotation: one taken branch per iteration instead of three).
-                let rotate = !any_expr(c, &mut |e| matches!(e.kind, ExprKind::Call(..) | ExprKind::CallHost(..)))
-                    && expr_size(c) <= 48;
-                let header = self.b.create_block();
-                let bb = self.b.create_block();
-                let latch = self.b.create_block();
-                let exit = self.b.create_block();
-                let hoisted = self.enter_lists(Some(c), body, line);
-                self.b.ins().jump(header, &[]);
-                self.b.switch_to_block(header);
-                let cv = self.scalar(c);
-                self.b.ins().brif(cv, bb, &[], exit, &[]);
-                self.b.switch_to_block(bb);
-                self.loops.push((latch, exit));
-                self.block(body);
-                self.loops.pop();
-                self.b.ins().jump(latch, &[]);
-                self.b.switch_to_block(latch);
-                self.tier_tick(true);
-                self.fuel_tick(line);
-                let resume = self.loop_osr();
-                if rotate {
-                    let cv = self.scalar(c);
-                    self.b.ins().brif(cv, bb, &[], exit, &[]);
+                // Hoist finite checks out of pure scalar/promoted-list float `while` loops:
+                // verify live float inputs are finite once on entry, fold checks branchlessly
+                // into a sticky register inside the loop, and test once at exit.
+                if !self.tiered
+                    && !self.osr
+                    && self.opt_level != OptLevel::None
+                    && self.loop_finite_sticky.is_none()
+                    && is_pure_scalar_float_loop(self.m, self.f, Some(c), body, &self.promoted_lists)
+                {
+                    let bad_in = self.loop_inputs_nonfinite(Some(c), body);
+                    let fast_blk = self.b.create_block();
+                    let slow_blk = self.b.create_block();
+                    let done_blk = self.b.create_block();
+                    self.b.set_cold_block(slow_blk);
+                    self.b.ins().brif(bad_in, slow_blk, &[], fast_blk, &[]);
+
+                    self.b.switch_to_block(fast_blk);
+                    let sticky = self.b.declare_var(types::F64);
+                    let z = self.b.ins().f64const(0.0);
+                    self.b.def_var(sticky, z);
+                    self.loop_finite_sticky = Some(sticky);
+                    self.lower_while_loop(c, body, line);
+                    self.loop_finite_sticky = None;
+                    let sv = self.b.use_var(sticky);
+                    let bad = self.b.ins().fcmp(FloatCC::Unordered, sv, sv);
+                    self.fail_if(bad, ErrorKind::FloatRange, line);
+                    self.b.ins().jump(done_blk, &[]);
+
+                    self.b.switch_to_block(slow_blk);
+                    self.lower_while_loop(c, body, line);
+                    self.b.ins().jump(done_blk, &[]);
+
+                    self.b.switch_to_block(done_blk);
                 } else {
-                    self.b.ins().jump(header, &[]);
+                    self.lower_while_loop(c, body, line);
                 }
-                if let Some(resume) = resume {
-                    self.b.switch_to_block(resume);
-                        self.b.ins().jump(header, &[]);
-                }
-                self.b.switch_to_block(exit);
-                self.leave_lists(hoisted);
             }
             StmtKind::ForRange { var, start, end, step, body } => self.for_range(*var, start, end, step.as_ref(), body, line),
             StmtKind::Break => {
@@ -2080,6 +2479,43 @@ impl<'a, 'b> Lower<'a, 'b> {
             }
         }
         self.deferred_overflow = false;
+    }
+
+    fn lower_while_loop(&mut self, c: &Expr, body: &[Stmt], line: Line) {
+        // A small condition without calls is repeated at the bottom of the loop
+        // (loop rotation: one taken branch per iteration instead of three).
+        let rotate = !any_expr(c, &mut |e| matches!(e.kind, ExprKind::Call(..) | ExprKind::CallHost(..)))
+            && expr_size(c) <= 48;
+        let header = self.b.create_block();
+        let bb = self.b.create_block();
+        let latch = self.b.create_block();
+        let exit = self.b.create_block();
+        let hoisted = self.enter_lists(Some(c), body, line);
+        self.b.ins().jump(header, &[]);
+        self.b.switch_to_block(header);
+        let cv = self.scalar(c);
+        self.b.ins().brif(cv, bb, &[], exit, &[]);
+        self.b.switch_to_block(bb);
+        self.loops.push((latch, exit));
+        self.block(body);
+        self.loops.pop();
+        self.b.ins().jump(latch, &[]);
+        self.b.switch_to_block(latch);
+        self.tier_tick(true);
+        self.fuel_tick(line);
+        let resume = self.loop_osr();
+        if rotate {
+            let cv = self.scalar(c);
+            self.b.ins().brif(cv, bb, &[], exit, &[]);
+        } else {
+            self.b.ins().jump(header, &[]);
+        }
+        if let Some(resume) = resume {
+            self.b.switch_to_block(resume);
+            self.b.ins().jump(header, &[]);
+        }
+        self.b.switch_to_block(exit);
+        self.leave_lists(hoisted);
     }
 
     fn set_local(&mut self, l: LocalId, v: Vec<V>) {
@@ -2170,93 +2606,790 @@ impl<'a, 'b> Lower<'a, 'b> {
         self.b.ins().select(wrap, down, n)
     }
 
-    /// Emit a 4x-unrolled modular accumulation loop covering `[counter, stop)` in steps of 4,
-    /// branching to `tail_check` for the final `0..3` iterations.
-    fn emit_mod_accum_4x(
+    /// Emit a Kx-unrolled (`K` in `{4, 8}`) modular accumulation loop covering `[counter, stop)`
+    /// in steps of `K`, branching to `tail_check` for the final `0..K-1` iterations.
+    fn emit_mod_accum_kx(
         &mut self,
-        ma: &crate::opt::ModAccum4x,
+        ma: &crate::opt::ModAccumKx,
         var: LocalId,
         counter: Variable,
         stop_val: V,
         inductions_start: usize,
         tail_check: ir::Block,
     ) {
-        let loop4 = self.b.create_block();
+        let k = ma.unroll;
+        debug_assert!(k == 4 || k == 8);
+        let loopk = self.b.create_block();
         let c_start = self.b.use_var(counter);
         let rem0 = self.b.ins().isub(stop_val, c_start);
-        let has4 = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem0, 4);
-        self.b.ins().brif(has4, loop4, &[], tail_check, &[]);
+        let has_k = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem0, k as i64);
+        self.b.ins().brif(has_k, loopk, &[], tail_check, &[]);
 
-        self.b.switch_to_block(loop4);
+        self.b.switch_to_block(loopk);
         let c0 = self.b.use_var(counter);
-        let c1 = self.b.ins().iadd_imm_s(c0, 1);
-        let c2 = self.b.ins().iadd_imm_s(c0, 2);
-        let c3 = self.b.ins().iadd_imm_s(c0, 3);
-        let cs = [c0, c1, c2, c3];
+        let mut cs = Vec::with_capacity(k);
+        cs.push(c0);
+        for lane in 1..k {
+            cs.push(self.b.ins().iadd_imm_s(c0, lane as i64));
+        }
         let inds = self.inductions[inductions_start..].to_vec();
-        let mut ind_maps: [HashMap<(i64, i64), V>; 4] = Default::default();
+        let mut ind_maps: Vec<HashMap<(i64, i64), V>> = vec![HashMap::new(); k];
         let mut ind_next: Vec<(Variable, V)> = Vec::with_capacity(inds.len());
         for ind in &inds {
             let step = ind.k % ind.c;
-            let r0 = self.b.use_var(ind.r);
-            let r1 = self.step_ind_val(r0, step, ind.c);
-            let r2 = self.step_ind_val(r1, step, ind.c);
-            let r3 = self.step_ind_val(r2, step, ind.c);
-            let r4 = self.step_ind_val(r3, step, ind.c);
-            ind_maps[0].insert((ind.k, ind.c), r0);
-            ind_maps[1].insert((ind.k, ind.c), r1);
-            ind_maps[2].insert((ind.k, ind.c), r2);
-            ind_maps[3].insert((ind.k, ind.c), r3);
-            ind_next.push((ind.r, r4));
+            let mut r = self.b.use_var(ind.r);
+            for lane in 0..k {
+                ind_maps[lane].insert((ind.k, ind.c), r);
+                r = self.step_ind_val(r, step, ind.c);
+            }
+            ind_next.push((ind.r, r));
         }
-        let mut sums = [c0; 4];
-        for lane in 0..4 {
+        // Factor constant multipliers on cyclic induction terms across all `K` lanes:
+        // `sum_lane (ind * m)` == `m * sum_lane ind` (1 multiply instead of `K`).
+        let mut factored: Vec<(i64, (i64, i64))> = Vec::new();
+        let mut per_lane_terms: Vec<&Expr> = Vec::new();
+        for term in &ma.terms {
+            let mut matched_factor = None;
+            if let ExprKind::Binary(BinOp::Mul, a, b) = &term.kind {
+                if let (Some(kc), ExprKind::I64(m)) = (induction_mod(a, var), &b.kind) {
+                    if *m >= 0 && ind_maps[0].contains_key(&kc) {
+                        matched_factor = Some((*m, kc));
+                    }
+                } else if let (ExprKind::I64(m), Some(kc)) = (&a.kind, induction_mod(b, var)) {
+                    if *m >= 0 && ind_maps[0].contains_key(&kc) {
+                        matched_factor = Some((*m, kc));
+                    }
+                }
+            }
+            if let Some(f) = matched_factor {
+                factored.push(f);
+            } else {
+                per_lane_terms.push(term);
+            }
+        }
+        let mut lane_sums: Vec<V> = Vec::with_capacity(k);
+        for lane in 0..k {
             let mut lane_sum: Option<V> = None;
-            for term in &ma.terms {
+            for term in &per_lane_terms {
                 let tv = self.eval_mod4_term(term, var, cs[lane], &ind_maps[lane]);
                 lane_sum = Some(match lane_sum {
                     None => tv,
                     Some(prev) => self.b.ins().iadd(prev, tv),
                 });
             }
-            sums[lane] = lane_sum.unwrap();
+            if let Some(s) = lane_sum {
+                lane_sums.push(s);
+            }
         }
-        let s01 = self.b.ins().iadd(sums[0], sums[1]);
-        let s23 = self.b.ins().iadd(sums[2], sums[3]);
-        let s4 = self.b.ins().iadd(s01, s23);
-        let c = ma.modulus;
-        let rem4 = if c & (c - 1) == 0 {
-            self.b.ins().band_imm_s(s4, c - 1)
+        // Balanced binary-tree reduction for ILP.
+        let mut sk: Option<V> = if lane_sums.is_empty() {
+            None
         } else {
-            let q = self.udiv_const(s4, c);
+            let mut level = lane_sums;
+            while level.len() > 1 {
+                let mut next = Vec::with_capacity(level.len() / 2);
+                for pair in level.chunks(2) {
+                    next.push(self.b.ins().iadd(pair[0], pair[1]));
+                }
+                level = next;
+            }
+            Some(level[0])
+        };
+        for (m, kc) in factored {
+            let mut r_level: Vec<V> = (0..k).map(|lane| ind_maps[lane][&kc]).collect();
+            while r_level.len() > 1 {
+                let mut next = Vec::with_capacity(r_level.len() / 2);
+                for pair in r_level.chunks(2) {
+                    next.push(self.b.ins().iadd(pair[0], pair[1]));
+                }
+                r_level = next;
+            }
+            let prod = if m == 1 { r_level[0] } else { self.b.ins().imul_imm_s(r_level[0], m) };
+            sk = Some(match sk {
+                None => prod,
+                Some(prev) => self.b.ins().iadd(prev, prod),
+            });
+        }
+        let sk = sk.expect("mod_accum_kx has at least one term");
+        let c = ma.modulus;
+        let remk = if c & (c - 1) == 0 {
+            self.b.ins().band_imm_s(sk, c - 1)
+        } else {
+            let q = self.udiv_const(sk, c);
             let back = self.b.ins().imul_imm_s(q, c);
-            self.b.ins().isub(s4, back)
+            self.b.ins().isub(sk, back)
         };
         let tv = self.use_local(ma.acc)[0];
-        let u = self.b.ins().iadd(tv, rem4);
+        let u = self.b.ins().iadd(tv, remk);
         let wrap = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, u, c);
         let down = self.b.ins().iadd_imm_s(u, -c);
         let next_t = self.b.ins().select(wrap, down, u);
         self.def_local(ma.acc, &[next_t]);
         let vv = self.vars[var.0 as usize][0];
-        self.b.def_var(vv, c3);
-        let next_c = self.b.ins().iadd_imm_s(c0, 4);
+        self.b.def_var(vv, cs[k - 1]);
+        let next_c = self.b.ins().iadd_imm_s(c0, k as i64);
         self.b.def_var(counter, next_c);
-        for (rv, r4) in ind_next {
-            self.b.def_var(rv, r4);
+        for (rv, rk) in ind_next {
+            self.b.def_var(rv, rk);
         }
         let rem_after = self.b.ins().isub(stop_val, next_c);
-        let more4 = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem_after, 4);
-        self.b.ins().brif(more4, loop4, &[], tail_check, &[]);
+        let more_k = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem_after, k as i64);
+        self.b.ins().brif(more_k, loopk, &[], tail_check, &[]);
+    }
+
+    // ---- Cranelift 128-bit F64X2 SIMD emitters (P0-4) ----
+
+    fn pack_f64x2(&mut self, a: V, b: V) -> V {
+        let v0 = self.b.ins().scalar_to_vector(types::F64X2, a);
+        self.b.ins().insertlane(v0, b, 1)
+    }
+
+    fn eval_simd_int(&mut self, e: &Expr, var: LocalId, c_val: V) -> V {
+        match &e.kind {
+            ExprKind::I64(n) => self.b.ins().iconst(types::I64, *n),
+            ExprKind::Local(l) if *l == var => c_val,
+            ExprKind::Local(l) => self.use_local(*l)[0],
+            ExprKind::Unary(UnOp::Neg, a) => {
+                let x = self.eval_simd_int(a, var, c_val);
+                self.b.ins().ineg(x)
+            }
+            ExprKind::Binary(BinOp::Add, a, b) => {
+                let x = self.eval_simd_int(a, var, c_val);
+                let y = self.eval_simd_int(b, var, c_val);
+                self.b.ins().iadd(x, y)
+            }
+            ExprKind::Binary(BinOp::Sub, a, b) => {
+                let x = self.eval_simd_int(a, var, c_val);
+                let y = self.eval_simd_int(b, var, c_val);
+                self.b.ins().isub(x, y)
+            }
+            ExprKind::Binary(BinOp::Mul, a, b) => {
+                let x = self.eval_simd_int(a, var, c_val);
+                let y = self.eval_simd_int(b, var, c_val);
+                self.b.ins().imul(x, y)
+            }
+            ExprKind::Binary(BinOp::FloorDiv, a, b) => {
+                let x = self.eval_simd_int(a, var, c_val);
+                let ExprKind::I64(k) = b.kind else { unreachable!("verified simd int const") };
+                if k & (k - 1) == 0 {
+                    self.b.ins().sshr_imm_u(x, k.trailing_zeros() as i64)
+                } else {
+                    self.udiv_const(x, k)
+                }
+            }
+            ExprKind::Binary(BinOp::Mod, a, b) => {
+                let x = self.eval_simd_int(a, var, c_val);
+                let ExprKind::I64(k) = b.kind else { unreachable!("verified simd int const") };
+                if k & (k - 1) == 0 {
+                    self.b.ins().band_imm_s(x, k - 1)
+                } else {
+                    let q = self.udiv_const(x, k);
+                    let back = self.b.ins().imul_imm_s(q, k);
+                    self.b.ins().isub(x, back)
+                }
+            }
+            _ => unreachable!("verified simd int expr"),
+        }
+    }
+
+    fn eval_vec_f64x2(
+        &mut self,
+        e: &Expr,
+        var: LocalId,
+        c0: V,
+        c1: V,
+        vec_env: &HashMap<LocalId, V>,
+        list_ptrs: &HashMap<LocalId, V>,
+        line: Line,
+    ) -> V {
+        match &e.kind {
+            ExprKind::F64(k) => {
+                let s = self.b.ins().f64const(*k);
+                self.b.ins().splat(types::F64X2, s)
+            }
+            ExprKind::Local(l) => {
+                if let Some(&v) = vec_env.get(l) {
+                    v
+                } else {
+                    let s = self.use_local(*l)[0];
+                    self.b.ins().splat(types::F64X2, s)
+                }
+            }
+            ExprKind::Index(obj, idx) => {
+                let ExprKind::Local(l) = obj.kind else { unreachable!("verified simd list") };
+                debug_assert!(matches!(idx.kind, ExprKind::Local(iv) if iv == var));
+                let p = list_ptrs[&l];
+                let off = self.b.ins().ishl_imm_u(c0, 3);
+                let addr = self.b.ins().iadd(p, off);
+                self.b.ins().load(types::F64X2, MemFlagsData::trusted(), addr, LIST_DATA)
+            }
+            ExprKind::Unary(UnOp::IntToFloat, a) => {
+                let i0 = self.eval_simd_int(a, var, c0);
+                let i1 = self.eval_simd_int(a, var, c1);
+                let f0 = self.b.ins().fcvt_from_sint(types::F64, i0);
+                let f1 = self.b.ins().fcvt_from_sint(types::F64, i1);
+                self.pack_f64x2(f0, f1)
+            }
+            ExprKind::Unary(op, a) => {
+                let x = self.eval_vec_f64x2(a, var, c0, c1, vec_env, list_ptrs, line);
+                match op {
+                    UnOp::Neg => self.b.ins().fneg(x),
+                    UnOp::Abs => self.b.ins().fabs(x),
+                    UnOp::Floor => self.b.ins().floor(x),
+                    UnOp::Ceil => self.b.ins().ceil(x),
+                    UnOp::Sqrt => self.b.ins().sqrt(x),
+                    _ => unreachable!("verified simd unary f64"),
+                }
+            }
+            ExprKind::Binary(op, a, b) => {
+                let x = self.eval_vec_f64x2(a, var, c0, c1, vec_env, list_ptrs, line);
+                let y = self.eval_vec_f64x2(b, var, c0, c1, vec_env, list_ptrs, line);
+                match op {
+                    BinOp::Add => self.b.ins().fadd(x, y),
+                    BinOp::Sub => self.b.ins().fsub(x, y),
+                    BinOp::Mul => self.b.ins().fmul(x, y),
+                    BinOp::Div => self.b.ins().fdiv(x, y),
+                    _ => unreachable!("verified simd binary f64"),
+                }
+            }
+            _ => unreachable!("verified simd f64 expr"),
+        }
+    }
+
+    /// Emit a 2-wide `F64X2` float reduction loop covering `[counter, stop)` in steps of 2
+    /// with bit-exact left-to-right horizontal accumulation, branching to `tail_check` for `0..1`.
+    fn emit_float_reduce_2x(
+        &mut self,
+        fr: &crate::simd::FloatReduce2x,
+        var: LocalId,
+        counter: Variable,
+        stop_val: V,
+        tail_check: ir::Block,
+        line: Line,
+    ) {
+        let loop2 = self.b.create_block();
+        let after2 = self.b.create_block();
+        let c_start = self.b.use_var(counter);
+        let rem0 = self.b.ins().isub(stop_val, c_start);
+        let has2 = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem0, 2);
+        let mut list_ptrs: HashMap<LocalId, V> = HashMap::new();
+        for &l in &fr.lists {
+            let p = self.use_local(l)[0];
+            list_ptrs.insert(l, p);
+        }
+        let acc_init = self.use_local(fr.acc)[0];
+        self.b.ins().brif(has2, loop2, &[], tail_check, &[]);
+
+        self.b.switch_to_block(loop2);
+        let c0 = self.b.use_var(counter);
+        let c1 = self.b.ins().iadd_imm_s(c0, 1);
+        let empty_env = HashMap::new();
+        let v_term = self.eval_vec_f64x2(&fr.term, var, c0, c1, &empty_env, &list_ptrs, line);
+        let t0 = self.b.ins().extractlane(v_term, 0);
+        let t1 = self.b.ins().extractlane(v_term, 1);
+        let cur = self.use_local(fr.acc)[0];
+        let acc1 = if fr.is_sub { self.b.ins().fsub(cur, t0) } else { self.b.ins().fadd(cur, t0) };
+        let acc2 = if fr.is_sub { self.b.ins().fsub(acc1, t1) } else { self.b.ins().fadd(acc1, t1) };
+        self.def_local(fr.acc, &[acc2]);
+        let vv = self.vars[var.0 as usize][0];
+        self.b.def_var(vv, c1);
+        let next_c = self.b.ins().iadd_imm_s(c0, 2);
+        self.b.def_var(counter, next_c);
+        let rem_after = self.b.ins().isub(stop_val, next_c);
+        let more2 = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem_after, 2);
+        self.b.ins().brif(more2, loop2, &[], after2, &[]);
+
+        self.b.switch_to_block(after2);
+        // Single exit finite check: only enters cold block on actual NaN/Inf.
+        let acc_end = self.use_local(fr.acc)[0];
+        let bad = self.is_nonfinite(acc_end);
+        let cold = self.b.create_block();
+        self.b.set_cold_block(cold);
+        self.b.ins().brif(bad, cold, &[], tail_check, &[]);
+
+        self.b.switch_to_block(cold);
+        // NaN always traps `FloatRange`. For `Inf`, trap iff initial acc and all input list
+        // elements in `[c_start, next_c)` were finite.
+        let is_nan = self.b.ins().fcmp(FloatCC::Unordered, acc_end, acc_end);
+        self.fail_if(is_nan, ErrorKind::FloatRange, line);
+        let init_bad = self.is_nonfinite(acc_init);
+        let mut any_in_bad = init_bad;
+        if !fr.lists.is_empty() {
+            let scan_var = self.b.declare_var(types::I64);
+            let bad_var = self.b.declare_var(types::I8);
+            self.b.def_var(scan_var, c_start);
+            self.b.def_var(bad_var, any_in_bad);
+            let scan_hdr = self.b.create_block();
+            let scan_body = self.b.create_block();
+            let scan_done = self.b.create_block();
+            self.b.ins().jump(scan_hdr, &[]);
+            self.b.switch_to_block(scan_hdr);
+            let idx = self.b.use_var(scan_var);
+            let end_c = self.b.use_var(counter);
+            let more = self.b.ins().icmp(IntCC::SignedLessThan, idx, end_c);
+            self.b.ins().brif(more, scan_body, &[], scan_done, &[]);
+            self.b.switch_to_block(scan_body);
+            let mut bcur = self.b.use_var(bad_var);
+            for &l in &fr.lists {
+                let p = list_ptrs[&l];
+                let off = self.b.ins().ishl_imm_u(idx, 3);
+                let addr = self.b.ins().iadd(p, off);
+                let elem = self.b.ins().load(types::F64, MemFlagsData::trusted(), addr, LIST_DATA);
+                let eb = self.is_nonfinite(elem);
+                bcur = self.b.ins().bor(bcur, eb);
+            }
+            self.b.def_var(bad_var, bcur);
+            let nxt = self.b.ins().iadd_imm_s(idx, 1);
+            self.b.def_var(scan_var, nxt);
+            self.b.ins().jump(scan_hdr, &[]);
+            self.b.switch_to_block(scan_done);
+            any_in_bad = self.b.use_var(bad_var);
+        }
+        let one = self.b.ins().iconst(types::I8, 1);
+        let all_in_finite = self.b.ins().bxor(any_in_bad, one);
+        self.fail_if(all_in_finite, ErrorKind::FloatRange, line);
+        self.b.ins().jump(tail_check, &[]);
+    }
+
+    /// Emit 2-lane `F64X2` lockstep vectorization for an outer counted loop wrapping a bounded
+    /// pure-float `while` loop (e.g. mandelbrot), processing `(x, x+1)` in parallel.
+    fn emit_lockstep_while_2x(
+        &mut self,
+        lw: &crate::simd::LockstepWhile2x,
+        var: LocalId,
+        counter: Variable,
+        stop_val: V,
+        tail_check: ir::Block,
+        line: Line,
+    ) {
+        let loop2 = self.b.create_block();
+        let after2 = self.b.create_block();
+        let c_start = self.b.use_var(counter);
+        let rem0 = self.b.ins().isub(stop_val, c_start);
+        let has2 = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem0, 2);
+        // Check invariant float locals finite once before entering 2-wide loop.
+        let mut inv_acc = self.b.ins().f64const(0.0);
+        for &l in &lw.inv_floats {
+            let v = self.use_local(l)[0];
+            let d = self.b.ins().fsub(v, v);
+            inv_acc = self.b.ins().fadd(inv_acc, d);
+        }
+        let inv_ok = self.b.ins().fcmp(FloatCC::Ordered, inv_acc, inv_acc);
+        let can_run = self.b.ins().band(has2, inv_ok);
+
+        // Also check any `Div` denominator in `pre_floats` is non-zero before dividing.
+        let sticky_v = self.b.declare_var(types::F64X2);
+        let z0 = self.b.ins().f64const(0.0);
+        let z_vec = self.b.ins().splat(types::F64X2, z0);
+        self.b.def_var(sticky_v, z_vec);
+        let empty_lists = HashMap::new();
+
+        // Pre-declare `F64X2` variables for each lane-local in `pre_floats`.
+        let mut lane_vars: HashMap<LocalId, Variable> = HashMap::new();
+        for &(l, _) in &lw.pre_floats {
+            lane_vars.entry(l).or_insert_with(|| {
+                let v = self.b.declare_var(types::F64X2);
+                self.b.def_var(v, z_vec);
+                v
+            });
+        }
+        let k_iter = self.b.declare_var(types::I64);
+        let k_lanes = self.b.declare_var(types::I64X2);
+        let active_var = self.b.declare_var(types::I64X2);
+        let last_pl_var = self.b.declare_var(types::F64X2);
+        let i0_const = self.b.ins().iconst(types::I64, 0);
+        let zero_i64x2 = self.b.ins().splat(types::I64X2, i0_const);
+        self.b.def_var(k_iter, i0_const);
+        self.b.def_var(k_lanes, zero_i64x2);
+        self.b.def_var(active_var, zero_i64x2);
+        self.b.def_var(last_pl_var, z_vec);
+
+        self.b.ins().brif(can_run, loop2, &[], tail_check, &[]);
+
+        self.b.switch_to_block(loop2);
+        let c0 = self.b.use_var(counter);
+        let c1 = self.b.ins().iadd_imm_s(c0, 1);
+
+        // Check any division-by-zero in `pre_floats` before evaluating.
+        let mut setup_env: HashMap<LocalId, V> = HashMap::new();
+        for &(l, ref expr) in &lw.pre_floats {
+            let v = self.eval_vec_f64x2_checked_div(expr, var, c0, c1, &setup_env, &empty_lists, line);
+            setup_env.insert(l, v);
+            self.b.def_var(lane_vars[&l], v);
+        }
+        let m1 = self.b.ins().iconst(types::I64, -1);
+        let all_active = self.b.ins().splat(types::I64X2, m1);
+        let z_i64 = self.b.ins().iconst(types::I64, 0);
+        let z_i64x2 = self.b.ins().splat(types::I64X2, z_i64);
+        let z_f64 = self.b.ins().f64const(0.0);
+        let z_f64x2 = self.b.ins().splat(types::F64X2, z_f64);
+        self.b.def_var(k_iter, z_i64);
+        self.b.def_var(k_lanes, z_i64x2);
+        self.b.def_var(active_var, all_active);
+        self.b.def_var(last_pl_var, z_f64x2);
+
+        let w_hdr = self.b.create_block();
+        let w_body = self.b.create_block();
+        let w_done = self.b.create_block();
+        self.b.ins().jump(w_hdr, &[]);
+
+        self.b.switch_to_block(w_hdr);
+        let mut cur_env: HashMap<LocalId, V> = HashMap::new();
+        for (&l, &vr) in &lane_vars {
+            cur_env.insert(l, self.b.use_var(vr));
+        }
+        let pl = self.eval_vec_f64x2(&lw.pred_lhs, var, c0, c1, &cur_env, &empty_lists, line);
+        let pr = self.eval_vec_f64x2(&lw.pred_rhs, var, c0, c1, &cur_env, &empty_lists, line);
+        self.b.def_var(last_pl_var, pl);
+        let cc = match lw.pred_cc {
+            BinOp::Le => FloatCC::LessThanOrEqual,
+            BinOp::Lt => FloatCC::LessThan,
+            BinOp::Ge => FloatCC::GreaterThanOrEqual,
+            BinOp::Gt => FloatCC::GreaterThan,
+            _ => unreachable!("verified pred_cc"),
+        };
+        let cond_mask = self.b.ins().fcmp(cc, pl, pr);
+        let prev_active = self.b.use_var(active_var);
+        let active = self.b.ins().band(prev_active, cond_mask);
+        self.b.def_var(active_var, active);
+        let any = self.b.ins().vany_true(active);
+        self.b.ins().brif(any, w_body, &[], w_done, &[]);
+
+        self.b.switch_to_block(w_body);
+        let active_f = self.b.ins().bitcast(types::F64X2, MemFlagsData::new(), active);
+        let mut step_env = cur_env.clone();
+        for &(l, ref expr) in &lw.body_floats {
+            let new_v = self.eval_vec_f64x2(expr, var, c0, c1, &step_env, &empty_lists, line);
+            step_env.insert(l, new_v);
+        }
+        for (&l, &vr) in &lane_vars {
+            if let Some(&new_v) = step_env.get(&l) {
+                let old_v = cur_env[&l];
+                let masked = self.b.ins().bitselect(active_f, new_v, old_v);
+                self.b.def_var(vr, masked);
+            }
+        }
+        // True lane is `-1` in `active`: `k_lanes - active` adds +1 to active lanes, +0 to inactive!
+        let kl = self.b.use_var(k_lanes);
+        let kl_next = self.b.ins().isub(kl, active);
+        self.b.def_var(k_lanes, kl_next);
+        let ki = self.b.use_var(k_iter);
+        let ki_next = self.b.ins().iadd_imm_s(ki, 1);
+        self.b.def_var(k_iter, ki_next);
+        let more_k = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, ki_next, lw.max_k);
+        self.b.ins().brif(more_k, w_hdr, &[], w_done, &[]);
+
+        self.b.switch_to_block(w_done);
+        // Fold final lane float state + exit predicate value into sticky `F64X2` (0 ops inside `while`!).
+        let mut sv = self.b.use_var(sticky_v);
+        let lpl = self.b.use_var(last_pl_var);
+        let d_pl = self.b.ins().fsub(lpl, lpl);
+        sv = self.b.ins().fadd(sv, d_pl);
+        for &vr in lane_vars.values() {
+            let fv = self.b.use_var(vr);
+            let d = self.b.ins().fsub(fv, fv);
+            sv = self.b.ins().fadd(sv, d);
+        }
+        self.b.def_var(sticky_v, sv);
+
+        let kl_end = self.b.use_var(k_lanes);
+        let k0 = self.b.ins().extractlane(kl_end, 0);
+        let k1 = self.b.ins().extractlane(kl_end, 1);
+        if let Some(acc_l) = lw.post_inc {
+            let hit0 = self.b.ins().icmp_imm_s(IntCC::Equal, k0, lw.max_k);
+            let hit1 = self.b.ins().icmp_imm_s(IntCC::Equal, k1, lw.max_k);
+            let h0 = self.b.ins().uextend(types::I64, hit0);
+            let h1 = self.b.ins().uextend(types::I64, hit1);
+            let delta = self.b.ins().iadd(h0, h1);
+            let cur_acc = self.use_local(acc_l)[0];
+            let (next_acc, of) = self.b.ins().sadd_overflow(cur_acc, delta);
+            self.fail_if(of, ErrorKind::IntOverflow, line);
+            self.def_local(acc_l, &[next_acc]);
+        }
+        // Keep last-iteration locals synchronized (lane 1 = `c1`).
+        self.def_local(lw.k_local, &[k1]);
+        for (&l, &vr) in &lane_vars {
+            let fv = self.b.use_var(vr);
+            let s1 = self.b.ins().extractlane(fv, 1);
+            self.def_local(l, &[s1]);
+        }
+        let vv = self.vars[var.0 as usize][0];
+        self.b.def_var(vv, c1);
+        let next_c = self.b.ins().iadd_imm_s(c0, 2);
+        self.b.def_var(counter, next_c);
+        let rem_after = self.b.ins().isub(stop_val, next_c);
+        let more2 = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem_after, 2);
+        self.b.ins().brif(more2, loop2, &[], after2, &[]);
+
+        self.b.switch_to_block(after2);
+        let sv_end = self.b.use_var(sticky_v);
+        let s0 = self.b.ins().extractlane(sv_end, 0);
+        let s1 = self.b.ins().extractlane(sv_end, 1);
+        let s_sum = self.b.ins().fadd(s0, s1);
+        let bad = self.b.ins().fcmp(FloatCC::Unordered, s_sum, s_sum);
+        self.fail_if(bad, ErrorKind::FloatRange, line);
+        self.b.ins().jump(tail_check, &[]);
+    }
+
+    fn eval_vec_f64x2_checked_div(
+        &mut self,
+        e: &Expr,
+        var: LocalId,
+        c0: V,
+        c1: V,
+        vec_env: &HashMap<LocalId, V>,
+        list_ptrs: &HashMap<LocalId, V>,
+        line: Line,
+    ) -> V {
+        if let ExprKind::Binary(BinOp::Div, a, b) = &e.kind {
+            let x = self.eval_vec_f64x2_checked_div(a, var, c0, c1, vec_env, list_ptrs, line);
+            let y = self.eval_vec_f64x2_checked_div(b, var, c0, c1, vec_env, list_ptrs, line);
+            if !self.is_proven_nonzero_float(b) {
+                let z0 = self.b.ins().f64const(0.0);
+                let z = self.b.ins().splat(types::F64X2, z0);
+                let eq = self.b.ins().fcmp(FloatCC::Equal, y, z);
+                let any0 = self.b.ins().vany_true(eq);
+                self.fail_if(any0, ErrorKind::DivByZero, line);
+            }
+            return self.b.ins().fdiv(x, y);
+        }
+        match &e.kind {
+            ExprKind::Binary(op, a, b) => {
+                let x = self.eval_vec_f64x2_checked_div(a, var, c0, c1, vec_env, list_ptrs, line);
+                let y = self.eval_vec_f64x2_checked_div(b, var, c0, c1, vec_env, list_ptrs, line);
+                match op {
+                    BinOp::Add => self.b.ins().fadd(x, y),
+                    BinOp::Sub => self.b.ins().fsub(x, y),
+                    BinOp::Mul => self.b.ins().fmul(x, y),
+                    _ => unreachable!("verified setup op"),
+                }
+            }
+            _ => self.eval_vec_f64x2(e, var, c0, c1, vec_env, list_ptrs, line),
+        }
+    }
+
+    fn eval_pair_f64x2(
+        &mut self,
+        e: &Expr,
+        i_var: LocalId,
+        j_var: LocalId,
+        p0: (i64, i64),
+        p1: (i64, i64),
+        vec_env: &HashMap<LocalId, V>,
+        line: Line,
+    ) -> V {
+        match &e.kind {
+            ExprKind::F64(k) => {
+                let s = self.b.ins().f64const(*k);
+                self.b.ins().splat(types::F64X2, s)
+            }
+            ExprKind::Local(l) => {
+                if let Some(&v) = vec_env.get(l) {
+                    v
+                } else {
+                    let s = self.use_local(*l)[0];
+                    self.b.ins().splat(types::F64X2, s)
+                }
+            }
+            ExprKind::Index(obj, idx) => {
+                let ExprKind::Local(l) = obj.kind else { unreachable!("verified pair list") };
+                let ExprKind::Local(iv) = idx.kind else { unreachable!("verified pair idx") };
+                let (_, vars) = self.promoted_lists.get(&l).cloned().expect("promoted");
+                let (k0, k1) = if iv == i_var { (p0.0 as usize, p1.0 as usize) } else {
+                    debug_assert_eq!(iv, j_var);
+                    (p0.1 as usize, p1.1 as usize)
+                };
+                let v0 = self.b.use_var(vars[k0]);
+                let v1 = self.b.use_var(vars[k1]);
+                self.pack_f64x2(v0, v1)
+            }
+            ExprKind::Unary(op, a) => {
+                let x = self.eval_pair_f64x2(a, i_var, j_var, p0, p1, vec_env, line);
+                match op {
+                    UnOp::Neg => self.b.ins().fneg(x),
+                    UnOp::Abs => self.b.ins().fabs(x),
+                    UnOp::Sqrt => self.b.ins().sqrt(x),
+                    _ => unreachable!("verified pair unary"),
+                }
+            }
+            ExprKind::Binary(op, a, b) => {
+                let x = self.eval_pair_f64x2(a, i_var, j_var, p0, p1, vec_env, line);
+                let y = self.eval_pair_f64x2(b, i_var, j_var, p0, p1, vec_env, line);
+                match op {
+                    BinOp::Add => self.b.ins().fadd(x, y),
+                    BinOp::Sub => self.b.ins().fsub(x, y),
+                    BinOp::Mul => self.b.ins().fmul(x, y),
+                    BinOp::Div => {
+                        if !self.is_proven_nonzero_float(b) {
+                            let z0 = self.b.ins().f64const(0.0);
+                            let z = self.b.ins().splat(types::F64X2, z0);
+                            let eq = self.b.ins().fcmp(FloatCC::Equal, y, z);
+                            let any0 = self.b.ins().vany_true(eq);
+                            self.fail_if(any0, ErrorKind::DivByZero, line);
+                        }
+                        self.b.ins().fdiv(x, y)
+                    }
+                    _ => unreachable!("verified pair binop"),
+                }
+            }
+            _ => unreachable!("verified pair expr"),
+        }
+    }
+
+    /// Emit 2-pair `F64X2` vectorized unrolling for a small triangular pair loop (`nbody`).
+    fn emit_pairwise_2x(&mut self, pb: &crate::simd::PairwiseBody2x, line: Line) {
+        let vi = self.vars[pb.i_var.0 as usize][0];
+        let vj = self.vars[pb.j_var.0 as usize][0];
+        let prev_i = self.const_locals.remove(&pb.i_var);
+        let prev_j = self.const_locals.remove(&pb.j_var);
+
+        let mut idx = 0;
+        while idx + 1 < pb.pairs.len() {
+            let p0 = pb.pairs[idx];
+            let p1 = pb.pairs[idx + 1];
+            let mut vec_env: HashMap<LocalId, V> = HashMap::new();
+            for &(l, ref expr) in &pb.compute_stmts {
+                let v = self.eval_pair_f64x2(expr, pb.i_var, pb.j_var, p0, p1, &vec_env, line);
+                vec_env.insert(l, v);
+            }
+            // Fold finite checks for the vectorized compute results into sticky (or check directly).
+            if let Some(&(_, _)) = pb.compute_stmts.last() {
+                for &(l, _) in &pb.compute_stmts {
+                    let v = vec_env[&l];
+                    let s0 = self.b.ins().extractlane(v, 0);
+                    let s1 = self.b.ins().extractlane(v, 1);
+                    if let Some(sticky) = self.loop_finite_sticky {
+                        let d0 = self.b.ins().fsub(s0, s0);
+                        let d1 = self.b.ins().fsub(s1, s1);
+                        let cur = self.b.use_var(sticky);
+                        let n1 = self.b.ins().fadd(cur, d0);
+                        let n2 = self.b.ins().fadd(n1, d1);
+                        self.b.def_var(sticky, n2);
+                    } else {
+                        let b0 = self.is_nonfinite(s0);
+                        let b1 = self.is_nonfinite(s1);
+                        let bad = self.b.ins().bor(b0, b1);
+                        self.fail_if(bad, ErrorKind::FloatRange, line);
+                    }
+                }
+            }
+            // Apply updates for pair 0, then pair 1, in exact original order.
+            for (lane, &(ki, kj)) in [p0, p1].iter().enumerate() {
+                for &(l, _) in &pb.compute_stmts {
+                    let s = self.b.ins().extractlane(vec_env[&l], lane as u8);
+                    self.def_local(l, &[s]);
+                }
+                let kiv = self.b.ins().iconst(types::I64, ki);
+                let kjv = self.b.ins().iconst(types::I64, kj);
+                self.b.def_var(vi, kiv);
+                self.b.def_var(vj, kjv);
+                self.const_locals.insert(pb.i_var, ki);
+                self.const_locals.insert(pb.j_var, kj);
+                self.block(&pb.update_stmts);
+            }
+            idx += 2;
+        }
+        // Odd tail pair (if any): scalar execution.
+        if idx < pb.pairs.len() {
+            let (ki, kj) = pb.pairs[idx];
+            let kiv = self.b.ins().iconst(types::I64, ki);
+            let kjv = self.b.ins().iconst(types::I64, kj);
+            self.b.def_var(vi, kiv);
+            self.b.def_var(vj, kjv);
+            self.const_locals.insert(pb.i_var, ki);
+            self.const_locals.insert(pb.j_var, kj);
+            for &(l, ref expr) in &pb.compute_stmts {
+                let s = self.scalar(expr);
+                self.def_local(l, &[s]);
+            }
+            self.block(&pb.update_stmts);
+        }
+
+        match prev_i {
+            Some(old) => { self.const_locals.insert(pb.i_var, old); }
+            None => { self.const_locals.remove(&pb.i_var); }
+        }
+        match prev_j {
+            Some(old) => { self.const_locals.insert(pb.j_var, old); }
+            None => { self.const_locals.remove(&pb.j_var); }
+        }
     }
 
     fn for_range(&mut self, var: LocalId, start: &Expr, end: &Expr, step: Option<&Expr>, body: &[Stmt], line: Line) {
+        // Loop unswitching: hoist a loop-invariant `if bool_local:` out of counted loops
+        // (e.g. `if transpose:` in spectral-norm), enabling clean inner loops and SIMD.
+        if !self.tiered
+            && !self.osr
+            && self.opt_level != OptLevel::None
+            && self.version_depth < 2
+            && stmt_count(body) <= 32
+        {
+            if let Some(cond_l) = crate::opt::find_unswitch_cond(self.f, body) {
+                let cv = self.use_local(cond_l)[0];
+                let t_body = crate::opt::specialize_bool_cond(body, cond_l, true);
+                let f_body = crate::opt::specialize_bool_cond(body, cond_l, false);
+                self.integer_facts.alias_loop_entry(body, &t_body);
+                self.integer_facts.alias_loop_entry(body, &f_body);
+                let tb = self.b.create_block();
+                let fb = self.b.create_block();
+                let merge = self.b.create_block();
+                self.b.ins().brif(cv, tb, &[], fb, &[]);
+                self.version_depth += 1;
+                self.b.switch_to_block(tb);
+                self.for_range(var, start, end, step, &t_body, line);
+                self.b.ins().jump(merge, &[]);
+                self.b.switch_to_block(fb);
+                self.for_range(var, start, end, step, &f_body, line);
+                self.b.ins().jump(merge, &[]);
+                self.version_depth -= 1;
+                self.b.switch_to_block(merge);
+                return;
+            }
+        }
+        // Hoist finite checks out of pure scalar/promoted-list float `for` loops (e.g. nbody).
+        if !self.tiered
+            && !self.osr
+            && self.opt_level != OptLevel::None
+            && self.loop_finite_sticky.is_none()
+            && self.const_locals.is_empty()
+            && is_pure_scalar_float_loop(self.m, self.f, None, body, &self.promoted_lists)
+        {
+            let bad_in = self.loop_inputs_nonfinite(None, body);
+            let fast_blk = self.b.create_block();
+            let slow_blk = self.b.create_block();
+            let done_blk = self.b.create_block();
+            self.b.set_cold_block(slow_blk);
+            self.b.ins().brif(bad_in, slow_blk, &[], fast_blk, &[]);
+
+            self.b.switch_to_block(fast_blk);
+            let sticky = self.b.declare_var(types::F64);
+            let z = self.b.ins().f64const(0.0);
+            self.b.def_var(sticky, z);
+            self.loop_finite_sticky = Some(sticky);
+            self.for_range_inner(var, start, end, step, body, line);
+            self.loop_finite_sticky = None;
+            let sv = self.b.use_var(sticky);
+            let bad = self.b.ins().fcmp(FloatCC::Unordered, sv, sv);
+            self.fail_if(bad, ErrorKind::FloatRange, line);
+            self.b.ins().jump(done_blk, &[]);
+
+            self.b.switch_to_block(slow_blk);
+            self.for_range_inner(var, start, end, step, body, line);
+            self.b.ins().jump(done_blk, &[]);
+
+            self.b.switch_to_block(done_blk);
+            return;
+        }
+        self.for_range_inner(var, start, end, step, body, line);
+    }
+
+    fn for_range_inner(&mut self, var: LocalId, start: &Expr, end: &Expr, step: Option<&Expr>, body: &[Stmt], line: Line) {
         let const_step = match step {
             None => Some(1),
             Some(Expr { kind: ExprKind::I64(k), .. }) if *k != 0 => Some(*k),
             _ => None,
         };
-        // Full unroll of tiny constant-trip unit-step loops (e.g. nbody's 5-body loops):
+        // Full unroll / pairwise F64X2 SIMD of tiny constant-trip unit-step loops (e.g. nbody):
         // exposes constant array indices so promoted scalar lists stay 100% in registers.
         if !self.tiered
             && !self.osr
@@ -2269,7 +3402,18 @@ impl<'a, 'b> Lower<'a, 'b> {
         {
             if let (Some(s), Some(e)) = (self.const_eval_i64(start), self.const_eval_i64(end)) {
                 if let Some(trips) = e.checked_sub(s) {
-                    if (0..=8).contains(&trips) {
+                    if (0..=16).contains(&trips) {
+                        let promoted_f64: HashSet<LocalId> = self.promoted_lists.iter()
+                            .filter_map(|(&l, (t, _))| (*t == Ty::F64).then_some(l))
+                            .collect();
+                        if !promoted_f64.is_empty() {
+                            if let Some(pb) = crate::simd::match_pairwise_2x(
+                                self.m, self.f, var, s, e, body, &promoted_f64,
+                            ) {
+                                self.emit_pairwise_2x(&pb, line);
+                                return;
+                            }
+                        }
                         let vv = self.vars[var.0 as usize][0];
                         let prev_const = self.const_locals.remove(&var);
                         for k in s..e {
@@ -2351,7 +3495,7 @@ impl<'a, 'b> Lower<'a, 'b> {
         let mut versioned = false;
         if !self.tiered
             && self.opt_level != OptLevel::None
-            && self.version_depth < 2
+            && self.version_depth < 3
             && zero_start
             && const_step == Some(1)
             && !writes_local(body, var)
@@ -2369,7 +3513,7 @@ impl<'a, 'b> Lower<'a, 'b> {
                 let candidates: &[i64] = if let Some(k) = const_end.filter(|&k| k > 0) {
                     &[k]
                 } else {
-                    &[1_500_000_000, 1_000_000_000, 1_000_000, 30_000]
+                    &[1_000_000_000, 1_500_000_000, 1_000_000, 30_000]
                 };
                 for &b_hi in candidates {
                     if let Some(spec) = self.integer_facts.specialize_loop_body(
@@ -2402,28 +3546,64 @@ impl<'a, 'b> Lower<'a, 'b> {
                 &self.integer_facts,
             );
             let check_facts = best_arith.as_ref().map(|(_, f, _)| f).unwrap_or(&self.integer_facts);
-            let mod4_cand = if is_strip_mineable(fast_body_ref) {
-                let vr = best_arith
-                    .as_ref()
-                    .map(|(hi, _, _)| Range { lo: 0, hi: hi - 1 })
-                    .or_else(|| const_end.filter(|&k| k > 0).map(|k| Range { lo: 0, hi: k - 1 }))
-                    .unwrap_or(Range { lo: 0, hi: i64::MAX });
-                crate::opt::match_mod_accum_4x(self.f, var, vr, fast_body_ref, check_facts, &self.local_accesses)
+            let vr_fast = best_arith
+                .as_ref()
+                .map(|(hi, _, _)| Range { lo: 0, hi: hi - 1 })
+                .or_else(|| const_end.filter(|&k| k > 0).map(|k| Range { lo: 0, hi: k - 1 }))
+                .unwrap_or(Range { lo: 0, hi: i64::MAX });
+            let modk_cand = if is_strip_mineable(fast_body_ref) {
+                crate::opt::match_mod_accum_kx(self.f, var, vr_fast, fast_body_ref, check_facts, &self.local_accesses)
             } else {
                 None
             };
-            if best_arith.is_some() || !extra_lists.is_empty() || inlined_body.is_some() || mod4_cand.is_some() {
+            let proven_for_var: HashSet<LocalId> = cur_proofs
+                .iter()
+                .filter_map(|&(l, v)| (v == var).then_some(l))
+                .chain(extra_lists.iter().copied())
+                .collect();
+            let fr2_cand = if modk_cand.is_none() && is_strip_mineable(fast_body_ref) {
+                crate::simd::match_float_reduce_2x(
+                    self.m, self.f, var, vr_fast, fast_body_ref, check_facts, &self.local_accesses, &proven_for_var,
+                )
+            } else {
+                None
+            };
+            let lw2_cand = if modk_cand.is_none() && fr2_cand.is_none() && !self.fuel_checks {
+                crate::simd::match_lockstep_while_2x(self.m, self.f, var, fast_body_ref)
+            } else {
+                None
+            };
+            if best_arith.is_some()
+                || !extra_lists.is_empty()
+                || inlined_body.is_some()
+                || modk_cand.is_some()
+                || fr2_cand.is_some()
+                || lw2_cand.is_some()
+            {
                 versioned = true;
+                let version_check = self.b.create_block();
+                let fast_blk = self.b.create_block();
+                let slow_blk = self.b.create_block();
+                self.b.set_cold_block(slow_blk);
+                self.b.ins().jump(version_check, &[]);
+
+                // Version guard block: reads `bound` (which is restored by OSR) so OSR resume
+                // from `slow_blk` can also test the guard and enter `fast_blk`!
+                self.b.switch_to_block(version_check);
+                let ev_cur = match const_end {
+                    Some(k) => self.b.ins().iconst(types::I64, k),
+                    None => self.b.use_var(bound),
+                };
                 let mut ok = self.b.ins().iconst(types::I8, 1);
                 if let Some((b_hi, _, _)) = &best_arith {
                     if const_end.is_none_or(|k| k > *b_hi) {
-                        let le = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, ev, *b_hi);
+                        let le = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, ev_cur, *b_hi);
                         ok = self.b.ins().band(ok, le);
                     }
                 }
                 for &l in &extra_lists {
                     let lv = self.b.use_var(self.list_facts[&l].len);
-                    let le = self.b.ins().icmp(IntCC::SignedLessThanOrEqual, ev, lv);
+                    let le = self.b.ins().icmp(IntCC::SignedLessThanOrEqual, ev_cur, lv);
                     ok = self.b.ins().band(ok, le);
                 }
                 if inlined_body.is_some() {
@@ -2432,9 +3612,11 @@ impl<'a, 'b> Lower<'a, 'b> {
                         ok = self.b.ins().band(ok, d_ok);
                     }
                 }
-                let fast_blk = self.b.create_block();
-                let slow_blk = self.b.create_block();
-                self.b.set_cold_block(slow_blk);
+                if let Some(ma) = &modk_cand {
+                    let acc_v = self.use_local(ma.acc)[0];
+                    let in_mod = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, acc_v, ma.modulus);
+                    ok = self.b.ins().band(ok, in_mod);
+                }
                 self.b.ins().brif(ok, fast_blk, &[], slow_blk, &[]);
 
                 // Fast version: disable OSR so resume_sites stay 1-to-1 with cold tier on slow_blk.
@@ -2447,8 +3629,9 @@ impl<'a, 'b> Lower<'a, 'b> {
                     self.range_proofs.push((l, var));
                 }
                 self.lower_for_range_body(
-                    var, zero_start, ev, counter, bound, stride, const_step, const_end,
-                    proof, nonneg, inductions_start, fast_body_ref, line, exit, mod4_cand.as_ref(),
+                    var, zero_start, ev_cur, counter, bound, stride, const_step, const_end,
+                    proof, nonneg, inductions_start, fast_body_ref, line, exit,
+                    modk_cand.as_ref(), fr2_cand.as_ref(), lw2_cand.as_ref(), None,
                 );
                 for _ in &extra_lists {
                     self.range_proofs.pop();
@@ -2460,30 +3643,54 @@ impl<'a, 'b> Lower<'a, 'b> {
                 self.osr = saved_osr;
 
                 // Generic fallback version (retains OSR resume_site and all runtime checks).
+                // Route OSR resume through `version_check` when all checked values are OSR-restored.
+                let osr_target = (extra_lists.is_empty() && inlined_body.is_none()).then_some(version_check);
                 self.b.switch_to_block(slow_blk);
                 self.lower_for_range_body(
-                    var, zero_start, ev, counter, bound, stride, const_step, const_end,
-                    proof, nonneg, inductions_start, body, line, exit, None,
+                    var, zero_start, ev_cur, counter, bound, stride, const_step, const_end,
+                    proof, nonneg, inductions_start, body, line, exit, None, None, None, osr_target,
                 );
             }
         }
         if !versioned {
-            let mod4_cand = if !self.tiered
+            let (modk_cand, fr2_cand, lw2_cand) = if !self.tiered
                 && !self.osr
                 && self.opt_level != OptLevel::None
                 && zero_start
                 && const_step == Some(1)
                 && !writes_local(body, var)
-                && is_strip_mineable(body)
             {
                 let vr = const_end.filter(|&k| k > 0).map(|k| Range { lo: 0, hi: k - 1 }).unwrap_or(Range { lo: 0, hi: i64::MAX });
-                crate::opt::match_mod_accum_4x(self.f, var, vr, body, &self.integer_facts, &self.local_accesses)
+                let mk = if is_strip_mineable(body) {
+                    crate::opt::match_mod_accum_kx(self.f, var, vr, body, &self.integer_facts, &self.local_accesses)
+                } else {
+                    None
+                };
+                let proven_for_var: HashSet<LocalId> = self.range_proofs
+                    .iter()
+                    .chain(proof.iter())
+                    .filter_map(|&(l, v)| (v == var).then_some(l))
+                    .collect();
+                let fr2 = if mk.is_none() && is_strip_mineable(body) {
+                    crate::simd::match_float_reduce_2x(
+                        self.m, self.f, var, vr, body, &self.integer_facts, &self.local_accesses, &proven_for_var,
+                    )
+                } else {
+                    None
+                };
+                let lw2 = if mk.is_none() && fr2.is_none() && !self.fuel_checks {
+                    crate::simd::match_lockstep_while_2x(self.m, self.f, var, body)
+                } else {
+                    None
+                };
+                (mk, fr2, lw2)
             } else {
-                None
+                (None, None, None)
             };
             self.lower_for_range_body(
                 var, zero_start, ev, counter, bound, stride, const_step, const_end,
-                proof, nonneg, inductions_start, body, line, exit, mod4_cand.as_ref(),
+                proof, nonneg, inductions_start, body, line, exit,
+                modk_cand.as_ref(), fr2_cand.as_ref(), lw2_cand.as_ref(), None,
             );
         }
         self.inductions.truncate(inductions_start);
@@ -2509,7 +3716,10 @@ impl<'a, 'b> Lower<'a, 'b> {
         body: &[Stmt],
         line: Line,
         exit: ir::Block,
-        mod4: Option<&crate::opt::ModAccum4x>,
+        modk: Option<&crate::opt::ModAccumKx>,
+        fr2: Option<&crate::simd::FloatReduce2x>,
+        lw2: Option<&crate::simd::LockstepWhile2x>,
+        osr_target: Option<ir::Block>,
     ) {
         let header = self.b.create_block();
         let bb = self.b.create_block();
@@ -2530,13 +3740,16 @@ impl<'a, 'b> Lower<'a, 'b> {
         };
         if let Some(aff) = affine_shortcut {
             let init = self.use_local(aff.local)[0];
+            let c0 = self.b.use_var(counter);
+            let at_zero = self.b.ins().icmp_imm_s(IntCC::Equal, c0, 0);
             let pos = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, ev, 0);
             let n_ok = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, ev, aff.max_n);
             let i_lo = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, init, 0);
             let i_hi = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, init, aff.max_init);
             let ok1 = self.b.ins().band(pos, n_ok);
             let ok2 = self.b.ins().band(i_lo, i_hi);
-            let fast = self.b.ins().band(ok1, ok2);
+            let ok3 = self.b.ins().band(ok1, ok2);
+            let fast = self.b.ins().band(at_zero, ok3);
             let aff_blk = self.b.create_block();
             self.b.ins().brif(fast, aff_blk, &[], header, &[]);
             self.b.switch_to_block(aff_blk);
@@ -2599,9 +3812,16 @@ impl<'a, 'b> Lower<'a, 'b> {
             self.b.def_var(c0_var, c);
             self.b.def_var(f0_var, f0);
             self.b.def_var(stop_var, stop_val);
-            if let Some(ma) = mod4 {
+            if let Some(ma) = modk {
                 let tail_check = self.b.create_block();
-                self.emit_mod_accum_4x(ma, var, counter, stop_val, inductions_start, tail_check);
+                self.emit_mod_accum_kx(ma, var, counter, stop_val, inductions_start, tail_check);
+                self.b.switch_to_block(tail_check);
+                let c_tail = self.b.use_var(counter);
+                let more_tail = self.b.ins().icmp(IntCC::SignedLessThan, c_tail, stop_val);
+                self.b.ins().brif(more_tail, bb, &[], chunk_exit, &[]);
+            } else if let Some(fr) = fr2 {
+                let tail_check = self.b.create_block();
+                self.emit_float_reduce_2x(fr, var, counter, stop_val, tail_check, line);
                 self.b.switch_to_block(tail_check);
                 let c_tail = self.b.use_var(counter);
                 let more_tail = self.b.ins().icmp(IntCC::SignedLessThan, c_tail, stop_val);
@@ -2675,16 +3895,44 @@ impl<'a, 'b> Lower<'a, 'b> {
             // so the loop-invariant bound and stride do not become phis of the body.
             self.b.switch_to_block(header);
             let cond = self.range_cond(counter, bound, stride, const_step, const_end);
-            if let Some(ma) = mod4 {
-                let enter4 = self.b.create_block();
+            if let Some(ma) = modk {
+                let enter_k = self.b.create_block();
                 let tail_check = self.b.create_block();
-                self.b.ins().brif(cond, enter4, &[], exit, &[]);
-                self.b.switch_to_block(enter4);
+                self.b.ins().brif(cond, enter_k, &[], exit, &[]);
+                self.b.switch_to_block(enter_k);
                 let stop_val = match const_end {
                     Some(k) => self.b.ins().iconst(types::I64, k),
                     None => self.b.use_var(bound),
                 };
-                self.emit_mod_accum_4x(ma, var, counter, stop_val, inductions_start, tail_check);
+                self.emit_mod_accum_kx(ma, var, counter, stop_val, inductions_start, tail_check);
+                self.b.switch_to_block(tail_check);
+                let c_tail = self.b.use_var(counter);
+                let more_tail = self.b.ins().icmp(IntCC::SignedLessThan, c_tail, stop_val);
+                self.b.ins().brif(more_tail, bb, &[], exit, &[]);
+            } else if let Some(fr) = fr2 {
+                let enter2 = self.b.create_block();
+                let tail_check = self.b.create_block();
+                self.b.ins().brif(cond, enter2, &[], exit, &[]);
+                self.b.switch_to_block(enter2);
+                let stop_val = match const_end {
+                    Some(k) => self.b.ins().iconst(types::I64, k),
+                    None => self.b.use_var(bound),
+                };
+                self.emit_float_reduce_2x(fr, var, counter, stop_val, tail_check, line);
+                self.b.switch_to_block(tail_check);
+                let c_tail = self.b.use_var(counter);
+                let more_tail = self.b.ins().icmp(IntCC::SignedLessThan, c_tail, stop_val);
+                self.b.ins().brif(more_tail, bb, &[], exit, &[]);
+            } else if let Some(lw) = lw2 {
+                let enter2 = self.b.create_block();
+                let tail_check = self.b.create_block();
+                self.b.ins().brif(cond, enter2, &[], exit, &[]);
+                self.b.switch_to_block(enter2);
+                let stop_val = match const_end {
+                    Some(k) => self.b.ins().iconst(types::I64, k),
+                    None => self.b.use_var(bound),
+                };
+                self.emit_lockstep_while_2x(lw, var, counter, stop_val, tail_check, line);
                 self.b.switch_to_block(tail_check);
                 let c_tail = self.b.use_var(counter);
                 let more_tail = self.b.ins().icmp(IntCC::SignedLessThan, c_tail, stop_val);
@@ -2733,7 +3981,7 @@ impl<'a, 'b> Lower<'a, 'b> {
                     let r = self.b.ins().urem_imm_u(r, ind.c);
                     self.b.def_var(ind.r, r);
                 }
-                self.b.ins().jump(header, &[]);
+                self.b.ins().jump(osr_target.unwrap_or(header), &[]);
             }
         }
     }
@@ -3221,8 +4469,11 @@ impl<'a, 'b> Lower<'a, 'b> {
                 res
             }
             ExprKind::Call(id, args) => {
-                let zero = self.b.ins().iconst(self.ptr_ty, 0);
-                let mut vals = vec![self.ctx, zero];
+                let mut vals = vec![self.ctx];
+                if has_loop(&self.m.func(*id).body) {
+                    let zero = self.b.ins().iconst(self.ptr_ty, 0);
+                    vals.push(zero);
+                }
                 if let Some(d1) = self.call_depth {
                     vals.push(d1);
                 }
@@ -3249,7 +4500,7 @@ impl<'a, 'b> Lower<'a, 'b> {
                     let tier = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), self.ctx, runtime::OFF_TIER);
                     let table = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), tier, runtime::TIER_FUNCTIONS);
                     let ptr = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), table, (id.0 * 8) as i32);
-                    let sig = internal_sig(self.module, self.tys, self.ptr_ty, self.max_depth.is_some(), &self.m.func(*id).param_types(), self.m.func(*id).ret);
+                    let sig = internal_sig(self.module, self.tys, self.ptr_ty, has_loop(&self.m.func(*id).body), self.max_depth.is_some(), &self.m.func(*id).param_types(), self.m.func(*id).ret);
                     let sref = self.b.import_signature(sig);
                     self.b.ins().call_indirect(sref, ptr, &vals)
                 } else { self.b.ins().call(fref, &vals) };
@@ -3548,12 +4799,104 @@ impl<'a, 'b> Lower<'a, 'b> {
     /// propagates non-finite values (`+ - *`, `neg abs floor ceil sqrt`), on the same source
     /// line, with no operation that could fail or have effects in between. So the first error
     /// is still `FloatRange` at the same line, just detected a few instructions later.
+    /// Compute `is_nonfinite` across all scalar and promoted-list `F64` locals read in `cond`/`body`
+    /// that may be live on loop entry (excluding `$tmp` locals written before read in the loop).
+    fn loop_inputs_nonfinite(&mut self, cond: Option<&Expr>, body: &[Stmt]) -> V {
+        let mut read_locals = HashSet::new();
+        let mut mark = |e: &Expr| -> bool {
+            if let ExprKind::Local(l) = e.kind {
+                read_locals.insert(l);
+            }
+            false
+        };
+        if let Some(c) = cond { any_expr(c, &mut mark); }
+        for s in body { any_stmt_expr(s, &mut mark); }
+        let mut sorted: Vec<LocalId> = read_locals.into_iter().collect();
+        sorted.sort_by_key(|l| l.0);
+        let mut acc = self.b.ins().f64const(0.0);
+        for l in sorted {
+            if self.f.local_ty(l) == Ty::F64 {
+                if self.assigned.iter().any(|(a, _)| *a == l) {
+                    let v = self.use_local(l)[0];
+                    let d = self.b.ins().fsub(v, v);
+                    acc = self.b.ins().fadd(acc, d);
+                }
+            } else if let Some((Ty::F64, vars)) = self.promoted_lists.get(&l).cloned() {
+                for var in vars {
+                    let v = self.b.use_var(var);
+                    let d = self.b.ins().fsub(v, v);
+                    acc = self.b.ins().fadd(acc, d);
+                }
+            }
+        }
+        self.b.ins().fcmp(FloatCC::Unordered, acc, acc)
+    }
+
+    fn is_proven_nonneg_float(&self, e: &Expr) -> bool {
+        let e = self.resolve(e);
+        match &e.kind {
+            ExprKind::F64(k) => *k >= 0.0 && k.is_finite(),
+            ExprKind::Unary(UnOp::Abs | UnOp::Sqrt, _) => true,
+            ExprKind::Unary(UnOp::IntToFloat, a) => self.integer_facts.get(a).lo >= 0,
+            ExprKind::Binary(BinOp::Mul, a, b) => {
+                matches!((&self.resolve(a).kind, &self.resolve(b).kind),
+                    (ExprKind::Local(x), ExprKind::Local(y)) if x == y)
+                    || (self.is_proven_nonneg_float(a) && self.is_proven_nonneg_float(b))
+            }
+            ExprKind::Binary(BinOp::Add, a, b) => {
+                self.is_proven_nonneg_float(a) && self.is_proven_nonneg_float(b)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_proven_pos_float(&self, e: &Expr) -> bool {
+        let e = self.resolve(e);
+        match &e.kind {
+            ExprKind::F64(k) => *k > 0.0 && k.is_finite(),
+            ExprKind::Unary(UnOp::IntToFloat, a) => self.integer_facts.get(a).lo >= 1,
+            ExprKind::Unary(UnOp::Sqrt, a) => self.is_proven_pos_float(a),
+            ExprKind::Binary(BinOp::Add, a, b) => {
+                (self.is_proven_pos_float(a) && self.is_proven_nonneg_float(b))
+                    || (self.is_proven_nonneg_float(a) && self.is_proven_pos_float(b))
+            }
+            ExprKind::Binary(BinOp::Mul, a, b) => {
+                self.is_proven_pos_float(a) && self.is_proven_pos_float(b)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_proven_nonzero_int_float(&self, e: &Expr) -> bool {
+        if let ExprKind::Unary(UnOp::IntToFloat, a) = &self.resolve(e).kind {
+            let r = self.integer_facts.get(a);
+            r.lo >= 1 || r.hi <= -1
+        } else {
+            false
+        }
+    }
+
+    fn is_proven_nonzero_float(&self, e: &Expr) -> bool {
+        let e = self.resolve(e);
+        match &e.kind {
+            ExprKind::F64(k) => *k != 0.0 && k.is_finite(),
+            _ => self.is_proven_nonzero_int_float(e) || self.is_proven_pos_float(e),
+        }
+    }
+
     fn fexpr(&mut self, e: &Expr) -> (V, Vec<FCheck>) {
         let line = e.line;
         match &e.kind {
             ExprKind::Binary(op, a, b) => {
                 let prop = matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul);
-                let (x, cx) = if prop && a.line == line && cannot_fail(b) { self.fchild(a) } else { (self.scalar(a), vec![]) };
+                let (x, cx) = if prop
+                    && a.line == line
+                    && (cannot_fail(b) || same_line_float_only(self.m, self.f, b, line))
+                {
+                    self.fchild(a)
+                } else {
+                    (self.scalar(a), vec![])
+                };
                 let (y, cy) = if prop && b.line == line { self.fchild(b) } else { (self.scalar(b), vec![]) };
                 let mut checks = cx;
                 checks.extend(cy);
@@ -3562,14 +4905,34 @@ impl<'a, 'b> Lower<'a, 'b> {
                     BinOp::Sub => self.b.ins().fsub(x, y),
                     BinOp::Mul => self.b.ins().fmul(x, y),
                     BinOp::Div | BinOp::FloorDiv | BinOp::Mod => {
-                        let z = self.b.ins().f64const(0.0);
-                        let is0 = self.b.ins().fcmp(FloatCC::Equal, y, z);
-                        let kind = if *op == BinOp::Mod { ErrorKind::ModByZero } else { ErrorKind::DivByZero };
-                        self.fail_if(is0, kind, line);
-                        match op {
-                            BinOp::Div => self.b.ins().fdiv(x, y),
-                            BinOp::FloorDiv => self.f2(fnptr!(runtime::rt_py_floordiv), x, y),
-                            _ => self.f2(fnptr!(runtime::rt_py_fmod), x, y),
+                        if !self.is_proven_nonzero_float(b) {
+                            let z = self.b.ins().f64const(0.0);
+                            let is0 = self.b.ins().fcmp(FloatCC::Equal, y, z);
+                            let kind = if *op == BinOp::Mod { ErrorKind::ModByZero } else { ErrorKind::DivByZero };
+                            self.fail_if(is0, kind, line);
+                        }
+                        if *op == BinOp::Div {
+                            // `finite_const / IntToFloat(nonzero_int)` has `|r| <= |const|` and cannot
+                            // overflow or become NaN: no finite check needed!
+                            if self.is_proven_nonzero_int_float(b)
+                                && matches!(self.resolve(a).kind, ExprKind::F64(k) if k.is_finite() && k.abs() <= 1e150)
+                            {
+                                let r = self.b.ins().fdiv(x, y);
+                                return (r, checks);
+                            }
+                            if let Some(sticky) = self.loop_finite_sticky {
+                                if !self.is_proven_nonzero_int_float(b) {
+                                    let dy = self.b.ins().fsub(y, y);
+                                    let cur = self.b.use_var(sticky);
+                                    let next = self.b.ins().fadd(cur, dy);
+                                    self.b.def_var(sticky, next);
+                                }
+                            }
+                            self.b.ins().fdiv(x, y)
+                        } else if *op == BinOp::FloorDiv {
+                            self.f2(fnptr!(runtime::rt_py_floordiv), x, y)
+                        } else {
+                            self.f2(fnptr!(runtime::rt_py_fmod), x, y)
                         }
                     }
                     BinOp::Pow => {
@@ -4218,6 +5581,15 @@ impl CompiledModule {
             ctx.fuel_refill = Some(refill);
         }
         let f: EntryFn = unsafe { std::mem::transmute(self.entries[idx]) };
+        struct PoolGuard(Option<bool>);
+        impl Drop for PoolGuard {
+            fn drop(&mut self) {
+                if let Some(prev) = self.0 {
+                    abi::set_list_pool_enabled(prev);
+                }
+            }
+        }
+        let _pool_guard = PoolGuard(opts.fuel.is_some().then(|| abi::set_list_pool_enabled(false)));
         unsafe { f(&mut ctx, raw.as_ptr(), out.as_mut_ptr()) };
         let mut k = 0;
         for (p, &is_borrowed) in params.iter().zip(&self.borrowed_params[idx]) {

@@ -34,8 +34,8 @@
 //! and `data` directly, increments and decrements `rc` inline, and calls `drop` when `rc`
 //! reaches 0. The embedder (the tensor runtime) creates descriptors.
 
-use std::alloc::{alloc_zeroed, dealloc, realloc, Layout};
-use std::cell::Cell;
+use std::alloc::{alloc, alloc_zeroed, dealloc, realloc, Layout};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::offset_of;
@@ -156,8 +156,49 @@ pub fn elem_info(kinds: &[SlotKind]) -> &'static ElemInfo {
     info
 }
 
+const LIST_POOL_SLOTS: usize = 4;
+const LIST_POOL_MAX_BYTES: usize = 256 * 1024;
+
+struct ListPool {
+    entries: Vec<(*mut u8, Layout)>,
+}
+
+impl ListPool {
+    const fn new() -> Self {
+        Self { entries: Vec::new() }
+    }
+    fn clear(&mut self) {
+        for (p, layout) in self.entries.drain(..) {
+            unsafe { dealloc(p, layout); }
+        }
+    }
+}
+
+impl Drop for ListPool {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 thread_local! {
     static LIVE_LISTS: Cell<i64> = const { Cell::new(0) };
+    static LIST_POOL_ENABLED: Cell<bool> = const { Cell::new(true) };
+    static LIST_POOL: RefCell<ListPool> = const { RefCell::new(ListPool::new()) };
+}
+
+/// Enable or disable the thread-local list buffer recycle pool.
+/// Disabling immediately drains any cached buffers so memory accounting (R224) stays exact.
+pub fn set_list_pool_enabled(enabled: bool) -> bool {
+    let prev = LIST_POOL_ENABLED.with(|c| c.replace(enabled));
+    if !enabled {
+        clear_list_pool();
+    }
+    prev
+}
+
+/// Immediately free all buffers held in the thread-local list recycle pool.
+pub fn clear_list_pool() {
+    LIST_POOL.with(|pool| pool.borrow_mut().clear());
 }
 
 /// Number of list blocks allocated and not yet freed on this thread (for leak tests).
@@ -173,23 +214,59 @@ fn block_layout(cap: usize, size: usize) -> Option<Layout> {
     Layout::from_size_align(bytes, LIST_ALIGN).ok()
 }
 
-/// Allocate a list with `len` zeroed elements (`cap == len`), or null if too big.
-pub fn list_alloc(info: &'static ElemInfo, len: usize) -> *mut ListHdr {
+fn list_alloc_raw(info: &'static ElemInfo, len: usize, zeroed: bool) -> *mut ListHdr {
     let Some(layout) = block_layout(len, info.size) else {
         return std::ptr::null_mut();
     };
-    let p = unsafe { alloc_zeroed(layout) } as *mut ListHdr;
-    if p.is_null() {
-        return p;
-    }
+    let mut from_pool = false;
+    let raw = if layout.size() <= LIST_POOL_MAX_BYTES && LIST_POOL_ENABLED.with(|c| c.get()) {
+        LIST_POOL.with(|pool| {
+            let mut p = pool.borrow_mut();
+            if let Some(pos) = p.entries.iter().rposition(|(_, l)| l.size() == layout.size() && l.align() == layout.align()) {
+                from_pool = true;
+                Some(p.entries.swap_remove(pos).0)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    let p = match raw {
+        Some(ptr) => {
+            if zeroed && len > 0 {
+                unsafe { std::ptr::write_bytes(ptr.add(LIST_DATA as usize), 0, len * info.size); }
+            }
+            ptr as *mut ListHdr
+        }
+        None => {
+            let ptr = unsafe { if zeroed { alloc_zeroed(layout) } else { alloc(layout) } };
+            if ptr.is_null() {
+                return std::ptr::null_mut();
+            }
+            ptr as *mut ListHdr
+        }
+    };
     unsafe {
         (*p).rc = 1;
         (*p).len = len as i64;
         (*p).cap = len as i64;
         (*p).info = info;
     }
+    let _ = from_pool;
     LIVE_LISTS.with(|c| c.set(c.get() + 1));
     p
+}
+
+/// Allocate a list with `len` zeroed elements (`cap == len`), or null if too big.
+pub fn list_alloc(info: &'static ElemInfo, len: usize) -> *mut ListHdr {
+    list_alloc_raw(info, len, true)
+}
+
+/// Allocate a list with `len` uninitialized element slots (`cap == len`), for callers that
+/// immediately initialize every slot.
+fn list_alloc_uninit(info: &'static ElemInfo, len: usize) -> *mut ListHdr {
+    list_alloc_raw(info, len, false)
 }
 
 /// Address of element `i`.
@@ -292,7 +369,21 @@ pub(crate) extern "C" fn rt_list_free(p: *mut ListHdr) {
             }
         }
         let layout = block_layout((*p).cap as usize, info.size).expect("layout of a live block");
-        dealloc(p as *mut u8, layout);
+        if layout.size() <= LIST_POOL_MAX_BYTES && LIST_POOL_ENABLED.with(|c| c.get()) {
+            let mut evicted = None;
+            LIST_POOL.with(|pool| {
+                let mut pool = pool.borrow_mut();
+                if pool.entries.len() >= LIST_POOL_SLOTS {
+                    evicted = Some(pool.entries.remove(0));
+                }
+                pool.entries.push((p as *mut u8, layout));
+            });
+            if let Some((old, old_layout)) = evicted {
+                dealloc(old, old_layout);
+            }
+        } else {
+            dealloc(p as *mut u8, layout);
+        }
     }
     LIVE_LISTS.with(|c| c.set(c.get() - 1));
 }
@@ -310,7 +401,7 @@ unsafe fn list_copy(ctx: *mut RtCtx, p: *mut ListHdr, cap: usize) -> *mut ListHd
     let info = &*(*p).info;
     let len = (*p).len as usize;
     let _profile_cost = crate::profiling::cost("P801", len * info.size);
-    let q = list_alloc(info, cap.max(len));
+    let q = list_alloc_uninit(info, cap.max(len));
     if q.is_null() {
         (*ctx).raise_kind(ErrorKind::Memory, None);
         return p;
@@ -370,14 +461,31 @@ pub(crate) extern "C" fn rt_list_new(ctx: *mut RtCtx, info: *const ElemInfo, len
 pub(crate) extern "C" fn rt_list_repeat(ctx: *mut RtCtx, info: *const ElemInfo, e: *const u8, n: i64) -> *mut ListHdr {
     let info = unsafe { &*info };
     let n = n.max(0) as usize;
-    let p = list_alloc(info, n);
+    if !info.has_rc && info.size == 8 {
+        let val = unsafe { *(e as *const u64) };
+        let p = if val == 0 { list_alloc(info, n) } else { list_alloc_uninit(info, n) };
+        if p.is_null() {
+            unsafe { (*ctx).raise_kind(ErrorKind::Memory, None) };
+            return p;
+        }
+        if val != 0 && n > 0 {
+            unsafe {
+                let dst = std::slice::from_raw_parts_mut((p as *mut u8).add(LIST_DATA as usize) as *mut u64, n);
+                dst.fill(val);
+            }
+        }
+        return p;
+    }
+    let p = list_alloc_uninit(info, n);
     if p.is_null() {
         unsafe { (*ctx).raise_kind(ErrorKind::Memory, None) };
         return p;
     }
     unsafe {
+        let sz = info.size;
+        let base = (p as *mut u8).add(LIST_DATA as usize);
         for i in 0..n {
-            std::ptr::copy_nonoverlapping(e, elem_ptr(p, i), info.size);
+            std::ptr::copy_nonoverlapping(e, base.add(i * sz), sz);
             if info.has_rc {
                 retain_elem(info, e);
             }

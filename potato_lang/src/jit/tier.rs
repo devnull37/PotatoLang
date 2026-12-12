@@ -609,16 +609,67 @@ impl NativeExecutor for Tiered<'_> {
     }
 }
 
-/// Lift a closed module body into a typed function so plain top-level loops get
-/// native code too. Global captures, imports and tests preserve the original VM path.
-pub(crate) fn module_function(hir: &Hir, source: &str, file: &str) -> Option<Hir> {
-    lift_module(hir,source,file,true)
+pub(crate) fn lower_for_check(hir: &Hir) -> Result<super::Lowered, super::LowerError> {
+    lower_safe(hir)
 }
+
+/// Normalize synthetic module/loop JIT function names back to `<module>` in error stack traces.
+pub fn clean_lifted_stack_symbol(symbol: &str) -> &str {
+    if symbol == "fn $p5_module" || symbol.starts_with("fn $p5_loop_") {
+        "<module>"
+    } else {
+        symbol
+    }
+}
+
+/// Lift a closed module body into a typed function so plain top-level loops get
+/// native code too. Falls back to outlining individual top-level loops when imports
+/// or global captures prevent whole-module lifting.
+pub(crate) fn module_function(hir: &Hir, source: &str, file: &str) -> Option<Hir> {
+    lift_module(hir, source, file, true, None)
+        .or_else(|| super::outline::outline_top_level_loops(hir, source, file))
+}
+
+/// Lift a sandbox module's top-level loops into native JIT code while preserving
+/// an optional captured result global (e.g. `RESULT_NAME` or `"result"`).
+/// Falls back to per-loop outlining when imports, `try/except`, or global captures
+/// prevent whole-module lifting.
+pub fn sandbox_module_function(
+    hir: &Hir,
+    source: &str,
+    file: &str,
+    return_global: Option<&str>,
+) -> Option<Hir> {
+    lift_module(hir, source, file, true, return_global)
+        .or_else(|| super::outline::outline_top_level_loops(hir, source, file))
+}
+
 /// AOT optimizes all closed module bodies, including calls with literal arguments.
 pub(crate) fn aot_module_function(hir: &Hir, source: &str, file: &str) -> Option<Hir> {
-    lift_module(hir,source,file,false)
+    lift_module(hir, source, file, false, None)
 }
-fn lift_module(hir: &Hir, source: &str, file: &str, require_loop: bool) -> Option<Hir> {
+
+fn body_defines_name(body: &[a::Stmt], name: &str) -> bool {
+    fn target_has(t: &a::Target, name: &str) -> bool {
+        match t {
+            a::Target::Name(n, _) => n == name,
+            a::Target::Tuple(ts, _) => ts.iter().any(|s| target_has(s, name)),
+        }
+    }
+    body.iter().any(|s| match &s.kind {
+        a::StmtKind::Bind { target, .. } => target_has(target, name),
+        a::StmtKind::Assign { target: a::Expr { kind: a::ExprKind::Name(n), .. }, .. } => n == name,
+        _ => false,
+    })
+}
+
+fn lift_module(
+    hir: &Hir,
+    source: &str,
+    file: &str,
+    require_loop: bool,
+    return_global: Option<&str>,
+) -> Option<Hir> {
     use yukon::resolver::BindingKind;
     for (k, s) in hir.program.body.iter().enumerate() {
         if matches!(s.kind,a::StmtKind::Fn{..}|a::StmtKind::Record{..}) {
@@ -655,6 +706,16 @@ fn lift_module(hir: &Hir, source: &str, file: &str, require_loop: bool) -> Optio
     let line = source.lines().count() as u32 + 2;
     let pos = a::Pos { line, col: 1, ..Default::default() };
     let name = "$p5_module";
+    let ret_name = return_global.filter(|n| body_defines_name(&body, n));
+    if let Some(rn) = ret_name {
+        body.push(a::Stmt {
+            pos,
+            kind: a::StmtKind::Return(Some(a::Expr {
+                pos,
+                kind: a::ExprKind::Name(rn.to_string()),
+            })),
+        });
+    }
     program.body.push(a::Stmt {
             pos,
             kind: a::StmtKind::Fn {
@@ -666,20 +727,33 @@ fn lift_module(hir: &Hir, source: &str, file: &str, require_loop: bool) -> Optio
             },
         });
     let callpos = a::Pos { line: line + 1, ..pos };
-    program.body.push(a::Stmt {
+    let call_expr = a::Expr {
+        pos: callpos,
+        kind: a::ExprKind::Call {
+            func: Box::new(a::Expr {
+                pos: callpos,
+                kind: a::ExprKind::Name(name.into()),
+            }),
+            args: vec![],
+            kwargs: vec![],
+        },
+    };
+    if let Some(rn) = ret_name {
+        program.body.push(a::Stmt {
             pos: callpos,
-            kind: a::StmtKind::Expr(a::Expr {
-                    pos: callpos,
-                    kind: a::ExprKind::Call {
-                        func: Box::new(a::Expr {
-                                pos: callpos,
-                                kind: a::ExprKind::Name(name.into()),
-                            }),
-                        args: vec![],
-                        kwargs: vec![],
-                    },
-                }),
+            kind: a::StmtKind::Bind {
+                mutable: false,
+                target: a::Target::Name(rn.to_string(), callpos),
+                annotation: None,
+                value: call_expr,
+            },
         });
+    } else {
+        program.body.push(a::Stmt {
+            pos: callpos,
+            kind: a::StmtKind::Expr(call_expr),
+        });
+    }
     let resolution = yukon::resolve_program(&program, source, file);
     if resolution.diags.iter().any(Diag::is_error) { return None; }
     let (h, ds) = yukon::infer_program(&program, &resolution, source, file);
@@ -711,10 +785,12 @@ pub fn run<H: Host>(hir: &Hir, source: &str, file: &str,
                 {
                     if lifted.is_some() {
                         if e.stack.first().is_some_and(|f|
-                                    f.symbol == "fn $p5_module") {
+                                    clean_lifted_stack_symbol(&f.symbol) == "<module>" && f.symbol != "<module>") {
                             for (slot, name) in program.globals.iter().enumerate() {
-                                if name != "$p5_module" &&
-                                        !e.locals.iter().any(|(n, _)| n == name) {
+                                if name != "$p5_module"
+                                    && !name.starts_with("$p5_loop_")
+                                    && !e.locals.iter().any(|(n, _)| n == name)
+                                {
                                     if let Some(v) = vm.global(slot) {
                                         e.locals.push((name.clone(), ptl_rt::fmt::repr(v)));
                                     }
@@ -725,8 +801,9 @@ pub fn run<H: Host>(hir: &Hir, source: &str, file: &str,
                                     .position(|n| n == name).unwrap_or(usize::MAX));
                             }
                         }
-                        if let Some(k) =
-                                e.stack.iter().position(|f| f.symbol == "fn $p5_module") {
+                        if let Some(k) = e.stack.iter().position(|f|
+                            clean_lifted_stack_symbol(&f.symbol) == "<module>" && f.symbol != "<module>")
+                        {
                             e.stack[k].symbol = "<module>".into();
                             e.stack.truncate(k + 1);
                         }

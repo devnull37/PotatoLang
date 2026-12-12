@@ -10,7 +10,7 @@ use std::collections::HashMap;
 pub(crate) struct Range { pub lo: i64, pub hi: i64 }
 impl Range {
     pub const FULL: Self = Self { lo: i64::MIN, hi: i64::MAX };
-    fn point(n: i64) -> Self { Self { lo: n, hi: n } }
+    pub(crate) fn point(n: i64) -> Self { Self { lo: n, hi: n } }
     fn join(self, b: Self) -> Self { Self { lo: self.lo.min(b.lo), hi: self.hi.max(b.hi) } }
     fn widen(self, b: Self) -> Self {
         Self { lo: if b.lo < self.lo { i64::MIN } else { self.lo },
@@ -172,12 +172,13 @@ impl Facts {
         target_body: &[Stmt],
     ) -> Option<Self> {
         let mut flow = self.loop_entries.get(&(orig_body.as_ptr() as usize))?.clone();
-        let seed = Self {
+        let mut seed = Self {
             exprs: self.exprs.clone(),
             lengths: self.lengths.clone(),
             places: self.places.clone(),
             loop_entries: HashMap::new(),
         };
+        seed.loop_entries.insert(target_body.as_ptr() as usize, flow.clone());
         let mut a = Analysis { m, f, facts: seed };
         a.loop_body(None, Some((var, counter_range)), target_body, &mut flow);
         Some(a.facts)
@@ -186,8 +187,14 @@ impl Facts {
     pub fn local_at_loop_entry(&self, body: &[Stmt], l: LocalId) -> Option<Range> {
         let flow = self.loop_entries.get(&(body.as_ptr() as usize))?;
         match flow.vals.get(l.0 as usize) {
-            Some(Val::Int(r)) => Some(*r),
-            _ => None,
+            Option::Some(Val::Int(r)) => Option::Some(*r),
+            _ => Option::None,
+        }
+    }
+    /// Copy a loop's pre-entry flow snapshot to a cloned/specialized body slice (e.g. unswitching).
+    pub fn alias_loop_entry(&mut self, orig: &[Stmt], cloned: &[Stmt]) {
+        if let Option::Some(flow) = self.loop_entries.get(&(orig.as_ptr() as usize)).cloned() {
+            self.loop_entries.insert(cloned.as_ptr() as usize, flow);
         }
     }
 }
@@ -226,7 +233,22 @@ impl Analysis<'_> {
             }
             Unary(UnOp::Neg, a) => Val::Int(Range::point(0).result(BinOp::Sub, self.expr(a, flow).range())),
             Unary(_, a) | Some(_, a) | IsNone(a) | Unwrap(a) => { self.expr(a, flow); Val::Other }
-            Len(a) => { let v=self.expr(a, flow); Val::Int(match v { Val::ListLen(n)=>n,_=>Range { lo:0,hi:i64::MAX } }) }
+            Len(a) => {
+                let v = self.expr(a, flow);
+                let default_hi = match crate::verify::type_of(self.m, self.f, a)
+                    .and_then(|t| self.m.elem_of(t))
+                {
+                    Option::Some(el) => {
+                        let sz = crate::layout::elem_size(self.m, el);
+                        (crate::abi::MAX_LIST_BYTES / sz) as i64
+                    }
+                    Option::None => i64::MAX,
+                };
+                Val::Int(match v {
+                    Val::ListLen(n) => Range { lo: n.lo.max(0), hi: n.hi.min(default_hi) },
+                    _ => Range { lo: 0, hi: default_hi },
+                })
+            }
             List(_, es) => { for e in es { self.expr(e,flow); } Val::ListLen(Range::point(es.len() as i64)) }
             ListRepeat(_, a, b) => {
                 self.expr(a,flow);let n=self.expr(b,flow).range();
@@ -258,22 +280,35 @@ impl Analysis<'_> {
     }
     fn refine(&self, e: &Expr, yes: bool, flow: &mut Flow, depth: usize) {
         if depth >= 32 { return; }
-        use ExprKind::{Local, Unary, Binary, I64};
+        use ExprKind::{Local, Unary, Binary, I64, Bool, Cond};
         match &e.kind {
             Local(l) => if let Some(e) = flow.predicates.get(l).cloned() { self.refine(&e,yes,flow,depth+1); },
             Unary(UnOp::Not, a) => self.refine(a,!yes,flow,depth+1),
             Binary(BinOp::And, a, b) if yes => { self.refine(a,yes,flow,depth+1); self.refine(b,yes,flow,depth+1); }
             Binary(BinOp::Or, a, b) if !yes => { self.refine(a,yes,flow,depth+1); self.refine(b,yes,flow,depth+1); }
+            Cond(a, b, c) if yes && matches!(c.kind, Bool(false)) => {
+                self.refine(a, true, flow, depth + 1);
+                self.refine(b, true, flow, depth + 1);
+            }
+            Cond(a, b, c) if !yes && matches!(b.kind, Bool(true)) => {
+                self.refine(a, false, flow, depth + 1);
+                self.refine(c, false, flow, depth + 1);
+            }
             Binary(op, a, b) if op.is_compare() => {
-                let constant=|e:&Expr| match e.kind {
-                    I64(k)=>Some(k),
-                    Local(l) if self.f.local_ty(l)==Ty::I64=>{ let r=flow.vals[l.0 as usize].range();(r.lo==r.hi).then_some(r.lo) },
-                    _=>None,
+                let range_of = |e: &Expr| -> Option<Range> {
+                    match e.kind {
+                        I64(k) => Some(Range::point(k)),
+                        Local(l) if self.f.local_ty(l) == Ty::I64 => Some(flow.vals[l.0 as usize].range()),
+                        _ => self.facts.exprs.get(&(e as *const Expr as usize)).copied(),
+                    }
                 };
-                let (l,k,op) = match (&a.kind,&b.kind) {
-                    (Local(l),_) if constant(b).is_some() => (*l,constant(b).unwrap(),*op),
-                    (_,Local(l)) if constant(a).is_some() => (*l,constant(a).unwrap(),match op { BinOp::Lt=>BinOp::Gt,BinOp::Le=>BinOp::Ge,
-                        BinOp::Gt=>BinOp::Lt,BinOp::Ge=>BinOp::Le,other=>*other }),
+                let (l, rb, op) = match (&a.kind, &b.kind) {
+                    (Local(l), _) if range_of(b).is_some() => (*l, range_of(b).unwrap(), *op),
+                    (_, Local(l)) if range_of(a).is_some() => (*l, range_of(a).unwrap(), match op {
+                        BinOp::Lt => BinOp::Gt, BinOp::Le => BinOp::Ge,
+                        BinOp::Gt => BinOp::Lt, BinOp::Ge => BinOp::Le,
+                        other => *other,
+                    }),
                     _ => return,
                 };
                 if self.f.local_ty(l) != Ty::I64 { return; }
@@ -281,11 +316,11 @@ impl Analysis<'_> {
                     BinOp::Gt=>BinOp::Le,BinOp::Ge=>BinOp::Lt,BinOp::Eq=>BinOp::Ne,_=>BinOp::Eq } };
                 let r = flow.vals[l.0 as usize].range();
                 let next = match op {
-                    BinOp::Lt => Range { hi: r.hi.min(k.saturating_sub(1)), ..r },
-                    BinOp::Le => Range { hi: r.hi.min(k), ..r },
-                    BinOp::Gt => Range { lo: r.lo.max(k.saturating_add(1)), ..r },
-                    BinOp::Ge => Range { lo: r.lo.max(k), ..r },
-                    BinOp::Eq => Range::point(k),
+                    BinOp::Lt => Range { hi: r.hi.min(rb.hi.saturating_sub(1)), ..r },
+                    BinOp::Le => Range { hi: r.hi.min(rb.hi), ..r },
+                    BinOp::Gt => Range { lo: r.lo.max(rb.lo.saturating_add(1)), ..r },
+                    BinOp::Ge => Range { lo: r.lo.max(rb.lo), ..r },
+                    BinOp::Eq => Range { lo: r.lo.max(rb.lo), hi: r.hi.min(rb.hi) },
                     _ => r,
                 };
                 // Unreachable paths stay conservative rather than inventing a value.
