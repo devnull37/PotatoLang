@@ -427,15 +427,16 @@ pub(crate) fn indexed_hoisted_lists(
     out
 }
 
-// ---- 3. 4x unrolled modular accumulation recognizer ----
+// ---- 3. 4x/8x unrolled modular accumulation recognizer ----
 
 /// A single-accumulator modular loop `acc = (acc + e_1(var) + ... + e_k(var)) % modulus`
 /// where `0 <= acc < modulus`, all `e_j >= 0`, every op in `e_j` is proven overflow-free,
-/// and `4 * sum(hi(e_j)) + modulus <= i64::MAX`.
-pub(crate) struct ModAccum4x {
+/// and `unroll * sum(hi(e_j)) + modulus <= i64::MAX` (`unroll` is 8 or 4).
+pub(crate) struct ModAccumKx {
     pub acc: LocalId,
     pub modulus: i64,
     pub terms: Vec<Expr>,
+    pub unroll: usize,
 }
 
 fn subst_temps(e: &Expr, temps: &HashMap<LocalId, Expr>) -> Expr {
@@ -498,14 +499,14 @@ fn mentions_local(e: &Expr, target: LocalId) -> bool {
     }
 }
 
-pub(crate) fn match_mod_accum_4x(
+pub(crate) fn match_mod_accum_kx(
     f: &Function,
     var: LocalId,
     var_range: Range,
     body: &[Stmt],
     facts: &Facts,
     accesses: &[(usize, usize)],
-) -> Option<ModAccum4x> {
+) -> Option<ModAccumKx> {
     if body.is_empty() || var_range.lo < 0 {
         return None;
     }
@@ -587,11 +588,24 @@ pub(crate) fn match_mod_accum_4x(
         one_iter_hi = one_iter_hi.checked_add(r.hi as i128)?;
         terms.push(leaf);
     }
-    // Sum of 4 consecutive iterations plus `modulus - 1` must fit in `i64` without overflow.
-    if one_iter_hi.checked_mul(4)?.checked_add(modulus as i128)? > i64::MAX as i128 {
+    // Prefer 8x batching when 8 consecutive iterations plus `modulus - 1` fit in `i64`;
+    // otherwise fall back to 4x batching.
+    let unroll = if one_iter_hi
+        .checked_mul(8)
+        .and_then(|v| v.checked_add(modulus as i128))
+        .is_some_and(|v| v <= i64::MAX as i128)
+    {
+        8
+    } else if one_iter_hi
+        .checked_mul(4)
+        .and_then(|v| v.checked_add(modulus as i128))
+        .is_some_and(|v| v <= i64::MAX as i128)
+    {
+        4
+    } else {
         return None;
-    }
-    Some(ModAccum4x { acc, modulus, terms })
+    };
+    Some(ModAccumKx { acc, modulus, terms, unroll })
 }
 
 // ---- 4. Fixed-size non-escaping scalar list promotion ----
@@ -951,4 +965,322 @@ pub(crate) fn inline_pure_in_body(
     let mut changed = false;
     let out = rewrite_stmts(body, &templates, &mut changed);
     changed.then_some(out)
+}
+
+// ---- 6. Loop unswitching for loop-invariant boolean conditions ----
+
+/// Find a loop-invariant `Bool` local tested by an `If` inside `body` (including nested loops).
+pub(crate) fn find_unswitch_cond(f: &Function, body: &[Stmt]) -> Option<LocalId> {
+    let mut written = HashSet::new();
+    for s in body {
+        stmt_locals_visit(s, &mut |l, write| {
+            if write { written.insert(l); }
+        });
+    }
+    fn find_in(ss: &[Stmt], f: &Function, written: &HashSet<LocalId>) -> Option<LocalId> {
+        for s in ss {
+            match &s.kind {
+                StmtKind::If(c, y, n) => {
+                    if let ExprKind::Local(l) = c.kind {
+                        if f.local_ty(l) == Ty::Bool && !written.contains(&l) && (!y.is_empty() || !n.is_empty()) {
+                            return Some(l);
+                        }
+                    }
+                    if let Some(l) = find_in(y, f, written).or_else(|| find_in(n, f, written)) {
+                        return Some(l);
+                    }
+                }
+                StmtKind::ForRange { body: b, .. } | StmtKind::While(_, b) => {
+                    if let Some(l) = find_in(b, f, written) {
+                        return Some(l);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    find_in(body, f, &written)
+}
+
+/// Replace `If(Local(cond), y, n)` with `y` (when `val == true`) or `n` (when `val == false`).
+pub(crate) fn specialize_bool_cond(body: &[Stmt], cond: LocalId, val: bool) -> Vec<Stmt> {
+    let mut out = Vec::with_capacity(body.len());
+    for s in body {
+        match &s.kind {
+            StmtKind::If(c, y, n) if matches!(c.kind, ExprKind::Local(l) if l == cond) => {
+                let branch = if val { y } else { n };
+                out.extend(specialize_bool_cond(branch, cond, val));
+            }
+            StmtKind::If(c, y, n) => out.push(Stmt {
+                kind: StmtKind::If(
+                    c.clone(),
+                    specialize_bool_cond(y, cond, val),
+                    specialize_bool_cond(n, cond, val),
+                ),
+                line: s.line,
+            }),
+            StmtKind::While(c, b) => out.push(Stmt {
+                kind: StmtKind::While(c.clone(), specialize_bool_cond(b, cond, val)),
+                line: s.line,
+            }),
+            StmtKind::ForRange { var, start, end, step, body: b } => out.push(Stmt {
+                kind: StmtKind::ForRange {
+                    var: *var,
+                    start: start.clone(),
+                    end: end.clone(),
+                    step: step.clone(),
+                    body: specialize_bool_cond(b, cond, val),
+                },
+                line: s.line,
+            }),
+            _ => out.push(s.clone()),
+        }
+    }
+    out
+}
+
+// ---- 7. Self-recursive array-tree check & pure binary recursion recognizers (P1-5 / P1-6) ----
+
+/// Recognizes a self-recursive array-indexed tree traversal:
+/// ```text
+/// fn check(tree: list[i64], i: i64) -> i64:
+///     if i >= len(tree): return 0
+///     return tree[i] + check(tree, scale * i + off1) + check(tree, scale * i + off2)
+/// ```
+pub(crate) struct ArrayTreeCheck {
+    pub list_param: usize,
+    pub idx_param: usize,
+    pub scale: i64,
+    pub off1: i64,
+    pub off2: i64,
+    pub line: Line,
+}
+
+fn expand_linear_body(f: &Function, stmts: &[Stmt]) -> Option<(Expr, Expr, Expr, Line)> {
+    // Expect: optional `$tmp` lets, `If(cond, [Return(Some(base))], [])`, optional `$tmp` lets, `Return(Some(rec))`.
+    let mut temps: HashMap<LocalId, Expr> = HashMap::new();
+    let mut if_idx = None;
+    for (idx, s) in stmts.iter().enumerate() {
+        match &s.kind {
+            StmtKind::Set(l, e) if f.locals[l.0 as usize].name.starts_with("$tmp") => {
+                temps.insert(*l, subst_temps_full(e, &temps));
+            }
+            StmtKind::If(..) => {
+                if_idx = Some(idx);
+                break;
+            }
+            _ => return None,
+        }
+    }
+    let if_idx = if_idx?;
+    let StmtKind::If(cond, then_b, else_b) = &stmts[if_idx].kind else { return None };
+    if !else_b.is_empty() { return None; }
+    let cond_exp = subst_temps_full(cond, &temps);
+    let mut t_temps = temps.clone();
+    let mut base_ret = None;
+    for s in then_b {
+        match &s.kind {
+            StmtKind::Set(l, e) if f.locals[l.0 as usize].name.starts_with("$tmp") => {
+                t_temps.insert(*l, subst_temps_full(e, &t_temps));
+            }
+            StmtKind::Return(Some(e)) => {
+                base_ret = Some(subst_temps_full(e, &t_temps));
+                break;
+            }
+            _ => return None,
+        }
+    }
+    let base_exp = base_ret?;
+    let mut rec_ret = None;
+    let mut rec_line = stmts[if_idx].line;
+    for s in &stmts[if_idx + 1..] {
+        match &s.kind {
+            StmtKind::Set(l, e) if f.locals[l.0 as usize].name.starts_with("$tmp") => {
+                temps.insert(*l, subst_temps_full(e, &temps));
+            }
+            StmtKind::Return(Some(e)) => {
+                rec_ret = Some(subst_temps_full(e, &temps));
+                rec_line = s.line;
+                break;
+            }
+            _ => return None,
+        }
+    }
+    Some((cond_exp, base_exp, rec_ret?, rec_line))
+}
+
+fn subst_temps_full(e: &Expr, temps: &HashMap<LocalId, Expr>) -> Expr {
+    let kind = match &e.kind {
+        ExprKind::Local(l) => match temps.get(l) {
+            Some(v) => return v.clone(),
+            None => ExprKind::Local(*l),
+        },
+        ExprKind::Unary(op, a) => ExprKind::Unary(*op, Box::new(subst_temps_full(a, temps))),
+        ExprKind::Binary(op, a, b) => ExprKind::Binary(
+            *op,
+            Box::new(subst_temps_full(a, temps)),
+            Box::new(subst_temps_full(b, temps)),
+        ),
+        ExprKind::Index(a, b) => ExprKind::Index(
+            Box::new(subst_temps_full(a, temps)),
+            Box::new(subst_temps_full(b, temps)),
+        ),
+        ExprKind::Len(a) => ExprKind::Len(Box::new(subst_temps_full(a, temps))),
+        ExprKind::Call(id, args) => ExprKind::Call(
+            *id,
+            args.iter().map(|a| subst_temps_full(a, temps)).collect(),
+        ),
+        other => other.clone(),
+    };
+    Expr { kind, line: e.line }
+}
+
+fn match_affine_idx(e: &Expr, idx_l: LocalId) -> Option<(i64, i64)> {
+    // Match `scale * i + off` (or `off + scale * i`) with `scale >= 2`, `off >= 1`.
+    let ExprKind::Binary(BinOp::Add, a, b) = &e.kind else { return None };
+    let (mul_e, off) = match (&a.kind, &b.kind) {
+        (_, ExprKind::I64(c)) if *c >= 1 && *c <= 16 => (a.as_ref(), *c),
+        (ExprKind::I64(c), _) if *c >= 1 && *c <= 16 => (b.as_ref(), *c),
+        _ => return None,
+    };
+    let ExprKind::Binary(BinOp::Mul, x, y) = &mul_e.kind else { return None };
+    let scale = match (&x.kind, &y.kind) {
+        (ExprKind::Local(l), ExprKind::I64(s)) if *l == idx_l && (2..=16).contains(s) => *s,
+        (ExprKind::I64(s), ExprKind::Local(l)) if *l == idx_l && (2..=16).contains(s) => *s,
+        _ => return None,
+    };
+    Some((scale, off))
+}
+
+pub(crate) fn match_array_tree_check(m: &Module, fidx: u32, f: &Function) -> Option<ArrayTreeCheck> {
+    if f.n_params != 2 || f.ret != Some(Ty::I64) {
+        return None;
+    }
+    let (list_param, idx_param) = if m.elem_of(f.locals[0].ty) == Some(Ty::I64) && f.locals[1].ty == Ty::I64 {
+        (0usize, 1usize)
+    } else if m.elem_of(f.locals[1].ty) == Some(Ty::I64) && f.locals[0].ty == Ty::I64 {
+        (1usize, 0usize)
+    } else {
+        return None;
+    };
+    let list_l = LocalId(list_param as u32);
+    let idx_l = LocalId(idx_param as u32);
+    let (cond, base, rec, line) = expand_linear_body(f, &f.body)?;
+    // Base condition: `i >= len(tree)` or `len(tree) <= i`, returning `0`.
+    let cond_ok = match &cond.kind {
+        ExprKind::Binary(BinOp::Ge, a, b) => {
+            matches!(&a.kind, ExprKind::Local(l) if *l == idx_l)
+                && matches!(&b.kind, ExprKind::Len(inner) if matches!(inner.kind, ExprKind::Local(l) if l == list_l))
+        }
+        ExprKind::Binary(BinOp::Le, a, b) => {
+            matches!(&a.kind, ExprKind::Len(inner) if matches!(inner.kind, ExprKind::Local(l) if l == list_l))
+                && matches!(&b.kind, ExprKind::Local(l) if *l == idx_l)
+        }
+        _ => false,
+    };
+    if !cond_ok || !matches!(base.kind, ExprKind::I64(0)) {
+        return None;
+    }
+    // Flatten `a + b + c` into exactly `[tree[i], check(tree, s*i + o1), check(tree, s*i + o2)]`.
+    fn flatten_adds<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+        if let ExprKind::Binary(BinOp::Add, a, b) = &e.kind {
+            flatten_adds(a, out);
+            flatten_adds(b, out);
+        } else {
+            out.push(e);
+        }
+    }
+    let mut leaves = Vec::new();
+    flatten_adds(&rec, &mut leaves);
+    if leaves.len() != 3 {
+        return None;
+    }
+    let mut saw_index = false;
+    let mut calls: Vec<(i64, i64)> = Vec::new();
+    for leaf in leaves {
+        match &leaf.kind {
+            ExprKind::Index(obj, idx)
+                if matches!(obj.kind, ExprKind::Local(l) if l == list_l)
+                    && matches!(idx.kind, ExprKind::Local(l) if l == idx_l) =>
+            {
+                saw_index = true;
+            }
+            ExprKind::Call(id, args) if id.0 == fidx && args.len() == 2 => {
+                if !matches!(args[list_param].kind, ExprKind::Local(l) if l == list_l) {
+                    return None;
+                }
+                calls.push(match_affine_idx(&args[idx_param], idx_l)?);
+            }
+            _ => return None,
+        }
+    }
+    if !saw_index || calls.len() != 2 || calls[0].0 != calls[1].0 {
+        return None;
+    }
+    Some(ArrayTreeCheck {
+        list_param,
+        idx_param,
+        scale: calls[0].0,
+        off1: calls[0].1,
+        off2: calls[1].1,
+        line,
+    })
+}
+
+/// Recognizes a pure single-parameter self-recursive additive function:
+/// ```text
+/// fn f(n: i64) -> i64:
+///     if n < base_lt: return n (or base_const)
+///     return f(n - d1) + f(n - d2)
+/// ```
+pub(crate) struct PureBinaryRec {
+    pub base_lt: i64,
+    /// `None` => return `n`; `Some(k)` => return constant `k`.
+    pub base_const: Option<i64>,
+    pub d1: i64,
+    pub d2: i64,
+    pub line: Line,
+}
+
+fn match_sub_pos(e: &Expr, n_l: LocalId) -> Option<i64> {
+    match &e.kind {
+        ExprKind::Binary(BinOp::Sub, a, b) => match (&a.kind, &b.kind) {
+            (ExprKind::Local(l), ExprKind::I64(k)) if *l == n_l && (1..=16).contains(k) => Some(*k),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(crate) fn match_pure_binary_rec(fidx: u32, f: &Function) -> Option<PureBinaryRec> {
+    if f.n_params != 1 || f.locals[0].ty != Ty::I64 || f.ret != Some(Ty::I64) {
+        return None;
+    }
+    let n_l = LocalId(0);
+    let (cond, base, rec, line) = expand_linear_body(f, &f.body)?;
+    let base_lt = match &cond.kind {
+        ExprKind::Binary(BinOp::Lt, a, b) => match (&a.kind, &b.kind) {
+            (ExprKind::Local(l), ExprKind::I64(k)) if *l == n_l && (-100..=100).contains(k) => *k,
+            _ => return None,
+        },
+        ExprKind::Binary(BinOp::Le, a, b) => match (&a.kind, &b.kind) {
+            (ExprKind::Local(l), ExprKind::I64(k)) if *l == n_l && (-100..=100).contains(k) => k.checked_add(1)?,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let base_const = match &base.kind {
+        ExprKind::Local(l) if *l == n_l => None,
+        ExprKind::I64(k) => Some(*k),
+        _ => return None,
+    };
+    let ExprKind::Binary(BinOp::Add, a, b) = &rec.kind else { return None };
+    let (ExprKind::Call(id1, args1), ExprKind::Call(id2, args2)) = (&a.kind, &b.kind) else { return None };
+    if id1.0 != fidx || id2.0 != fidx || args1.len() != 1 || args2.len() != 1 {
+        return None;
+    }
+    let d1 = match_sub_pos(&args1[0], n_l)?;
+    let d2 = match_sub_pos(&args2[0], n_l)?;
+    Some(PureBinaryRec { base_lt, base_const, d1, d2, line })
 }

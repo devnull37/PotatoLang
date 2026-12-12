@@ -24,6 +24,7 @@ pub mod divmagic;
 mod jit;
 mod opt;
 mod range;
+mod simd;
 pub mod cache;
 pub mod background;
 pub mod layout;

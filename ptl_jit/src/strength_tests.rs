@@ -506,3 +506,297 @@ fn promoted_lists_affine_and_loop_inlined_depth_stay_exact() {
     let mut opts0 = CallOptions { initial_depth: 9, ..Default::default() };
     assert_eq!(code.call_with("spec_row", &[Value::I64(0)], &mut opts0).unwrap(), Value::F64(0.0));
 }
+
+fn metered_vals(code: &crate::CompiledModule, name: &str, vals: &[Value], batch: i64, limit: i64) -> (Result<Value, crate::CallError>, i64) {
+    let mut meter = Meter { batch, limit, granted: 0, refills: 0 };
+    let mut opts = CallOptions { user: &mut meter as *mut Meter as *mut std::ffi::c_void, fuel: Some(refill), ..CallOptions::default() };
+    let r = code.call_with(name, vals, &mut opts);
+    (r, meter.granted - opts.fuel_left)
+}
+
+#[test]
+fn mod8_and_osr_fast_path_exact_on_edges_and_fuel() {
+    let mut m = Module::new();
+    let mut f = Function::new("kernel8", &[("n", Ty::I64)], Some(Ty::I64));
+    let n = f.param(0);
+    let (acc, i) = (f.local("acc", Ty::I64), f.local("i", Ty::I64));
+    f.body = vec![
+        set(acc, int(0)).at(1),
+        for_range(i, int(0), var(n), vec![
+            set(
+                acc,
+                rem(
+                    add(add(var(acc), mul(var(i), var(i))), mul(rem(var(i), int(7)), int(3))),
+                    int(1_000_003),
+                ),
+            ).at(3),
+        ]).at(2),
+        ret(var(acc)).at(4),
+    ];
+    m.add(f);
+
+    let speed = Jit::new().compile(&m).unwrap();
+    let mut osr_jit = Jit::new();
+    osr_jit.osr = true;
+    let osr_code = osr_jit.compile(&m).unwrap();
+    let mut metered_jit = Jit::new();
+    metered_jit.fuel_checks = true;
+    let metered_code = metered_jit.compile(&m).unwrap();
+
+    for k in [0i64, 1, 2, 7, 8, 9, 15, 16, 17, 63, 64, 65, 250] {
+        same(&m, &speed, "kernel8", &[k]);
+        same(&m, &osr_code, "kernel8", &[k]);
+        let (res, used) = metered(&metered_code, "kernel8", &[k], 17, 10_000);
+        let want = crate::refinterp::run(&m, "kernel8", &[Value::I64(k)]).0.unwrap();
+        assert_eq!(res.unwrap(), want, "metered kernel8({k})");
+        assert_eq!(used, k + 1, "exact fuel for kernel8({k})");
+    }
+}
+
+#[test]
+fn f64x2_simd_bit_exact_ieee754_parity() {
+    let mut m = Module::new();
+    let lf = m.list_of(Ty::F64);
+
+    // 1. FloatReduce2x + loop unswitching (spectral-norm multiply pattern).
+    let mut a_fn = Function::new("a", &[("i", Ty::I64), ("j", Ty::I64)], Some(Ty::F64));
+    let (ai, aj) = (a_fn.param(0), a_fn.param(1));
+    let an = a_fn.local("n", Ty::I64);
+    a_fn.body = vec![
+        set(an, add(var(ai), var(aj))).at(1),
+        ret(div(
+            float(1.0),
+            un(crate::ir::UnOp::IntToFloat, add(add(floordiv(mul(var(an), add(var(an), int(1))), int(2)), var(ai)), int(1))),
+        )).at(2),
+    ];
+    let a_id = m.add(a_fn);
+
+    let mut mult = Function::new("mult_row", &[("u", lf), ("tr", Ty::Bool)], Some(Ty::F64));
+    let (u, tr) = (mult.param(0), mult.param(1));
+    let (mi, mj, ms, mtot) = (
+        mult.local("i", Ty::I64),
+        mult.local("j", Ty::I64),
+        mult.local("s", Ty::F64),
+        mult.local("tot", Ty::F64),
+    );
+    mult.body = vec![
+        set(mtot, float(0.0)).at(10),
+        for_range(mi, int(0), len(var(u)), vec![
+            set(ms, float(0.0)).at(11),
+            for_range(mj, int(0), len(var(u)), vec![
+                if_(
+                    var(tr),
+                    vec![set(ms, add(var(ms), mul(call(a_id, vec![var(mj), var(mi)]), index(var(u), var(mj))))).at(13)],
+                    vec![set(ms, add(var(ms), mul(call(a_id, vec![var(mi), var(mj)]), index(var(u), var(mj))))).at(15)],
+                ).at(12),
+            ]).at(11),
+            set(mtot, add(var(mtot), var(ms))).at(16),
+        ]).at(10),
+        ret(var(mtot)).at(17),
+    ];
+    m.add(mult);
+
+    // 2. LockstepWhile2x (mandelbrot pattern).
+    let mut mand = Function::new("mandel", &[("n", Ty::I64)], Some(Ty::I64));
+    let mn = mand.param(0);
+    let (my, mx, mci, mcr, mzr, mzi, mk, mnr, mchk) = (
+        mand.local("y", Ty::I64),
+        mand.local("x", Ty::I64),
+        mand.local("ci", Ty::F64),
+        mand.local("cr", Ty::F64),
+        mand.local("zr", Ty::F64),
+        mand.local("zi", Ty::F64),
+        mand.local("k", Ty::I64),
+        mand.local("nr", Ty::F64),
+        mand.local("chk", Ty::I64),
+    );
+    mand.body = vec![
+        set(mchk, int(0)).at(20),
+        for_range(my, int(0), var(mn), vec![
+            set(mci, sub(div(mul(float(2.0), un(crate::ir::UnOp::IntToFloat, var(my))), un(crate::ir::UnOp::IntToFloat, var(mn))), float(1.0))).at(21),
+            for_range(mx, int(0), var(mn), vec![
+                set(mcr, sub(div(mul(float(2.0), un(crate::ir::UnOp::IntToFloat, var(mx))), un(crate::ir::UnOp::IntToFloat, var(mn))), float(1.5))).at(22),
+                set(mzr, float(0.0)).at(23),
+                set(mzi, float(0.0)).at(24),
+                set(mk, int(0)).at(25),
+                while_(
+                    bin(crate::ir::BinOp::And, lt(var(mk), int(50)), le(add(mul(var(mzr), var(mzr)), mul(var(mzi), var(mzi))), float(4.0))),
+                    vec![
+                        set(mnr, add(sub(mul(var(mzr), var(mzr)), mul(var(mzi), var(mzi))), var(mcr))).at(27),
+                        set(mzi, add(mul(mul(float(2.0), var(mzr)), var(mzi)), var(mci))).at(28),
+                        set(mzr, var(mnr)).at(29),
+                        set(mk, add(var(mk), int(1))).at(30),
+                    ],
+                ).at(26),
+                if_(eq(var(mk), int(50)), vec![set(mchk, add(var(mchk), int(1))).at(32)], vec![]).at(31),
+            ]).at(22),
+        ]).at(21),
+        ret(var(mchk)).at(33),
+    ];
+    m.add(mand);
+
+    // 3. PairwiseBody2x (nbody sqrt+div pattern).
+    let mut nb = Function::new("nbody_simd", &[("steps", Ty::I64)], Some(Ty::F64));
+    let nsteps = nb.param(0);
+    let (nx, ny, nvx, nvy, nk, ni, nj, ndx, ndy, nd2, nmag, ne) = (
+        nb.local("x", lf),
+        nb.local("y", lf),
+        nb.local("vx", lf),
+        nb.local("vy", lf),
+        nb.local("k", Ty::I64),
+        nb.local("i", Ty::I64),
+        nb.local("j", Ty::I64),
+        nb.local("dx", Ty::F64),
+        nb.local("dy", Ty::F64),
+        nb.local("d2", Ty::F64),
+        nb.local("mag", Ty::F64),
+        nb.local("e", Ty::F64),
+    );
+    nb.body = vec![
+        set(nx, list(lf, vec![float(0.0), float(1.0), float(-1.0), float(0.0), float(0.0)])).at(40),
+        set(ny, list(lf, vec![float(0.0), float(0.0), float(0.0), float(1.0), float(-1.0)])).at(41),
+        set(nvx, list(lf, vec![float(0.0), float(0.0), float(0.0), float(-0.5), float(0.5)])).at(42),
+        set(nvy, list(lf, vec![float(0.0), float(0.5), float(-0.5), float(0.0), float(0.0)])).at(43),
+        for_range(nk, int(0), var(nsteps), vec![
+            for_range(ni, int(0), int(5), vec![
+                for_range(nj, add(var(ni), int(1)), int(5), vec![
+                    set(ndx, sub(index(var(nx), var(ni)), index(var(nx), var(nj)))).at(46),
+                    set(ndy, sub(index(var(ny), var(ni)), index(var(ny), var(nj)))).at(47),
+                    set(nd2, add(add(mul(var(ndx), var(ndx)), mul(var(ndy), var(ndy))), float(0.01))).at(48),
+                    set(nmag, div(float(0.001), mul(var(nd2), un(crate::ir::UnOp::Sqrt, var(nd2))))).at(49),
+                    assign(place(nvx, vec![crate::ir::PlaceElem::Index(var(ni))]), sub(index(var(nvx), var(ni)), mul(var(ndx), var(nmag)))).at(50),
+                    assign(place(nvx, vec![crate::ir::PlaceElem::Index(var(nj))]), add(index(var(nvx), var(nj)), mul(var(ndx), var(nmag)))).at(51),
+                    assign(place(nvy, vec![crate::ir::PlaceElem::Index(var(ni))]), sub(index(var(nvy), var(ni)), mul(var(ndy), var(nmag)))).at(52),
+                    assign(place(nvy, vec![crate::ir::PlaceElem::Index(var(nj))]), add(index(var(nvy), var(nj)), mul(var(ndy), var(nmag)))).at(53),
+                ]).at(45),
+            ]).at(44),
+            for_range(ni, int(0), int(5), vec![
+                assign(place(nx, vec![crate::ir::PlaceElem::Index(var(ni))]), add(index(var(nx), var(ni)), mul(float(0.001), index(var(nvx), var(ni))))).at(55),
+                assign(place(ny, vec![crate::ir::PlaceElem::Index(var(ni))]), add(index(var(ny), var(ni)), mul(float(0.001), index(var(nvy), var(ni))))).at(56),
+            ]).at(54),
+        ]).at(44),
+        set(ne, float(0.0)).at(57),
+        for_range(ni, int(0), int(5), vec![
+            set(ne, add(var(ne), add(mul(index(var(nx), var(ni)), index(var(nx), var(ni))), mul(index(var(ny), var(ni)), index(var(ny), var(ni)))))).at(58),
+        ]).at(57),
+        ret(var(ne)).at(59),
+    ];
+    m.add(nb);
+
+    let code = Jit::new().compile(&m).unwrap();
+
+    // Check bit-exact IEEE-754 parity for FloatReduce2x (even & odd lengths, both transpose modes).
+    for len_u in [0usize, 1, 2, 3, 7, 8, 17] {
+        let xs = Value::List((0..len_u).map(|k| Value::F64((k as f64) * 0.37 + 1.0)).collect());
+        for tr_v in [false, true] {
+            let want = crate::refinterp::run(&m, "mult_row", &[xs.clone(), Value::Bool(tr_v)]).0.unwrap();
+            let got = code.call("mult_row", &[xs.clone(), Value::Bool(tr_v)]).unwrap();
+            assert_eq!(got, want, "mult_row(len={len_u}, tr={tr_v})");
+        }
+    }
+    // Pre-existing `Inf` in input list stays `Inf` (no false FloatRange trap).
+    let inf_xs = Value::List(vec![Value::F64(f64::INFINITY), Value::F64(1.0), Value::F64(2.0)]);
+    assert_eq!(code.call("mult_row", &[inf_xs, Value::Bool(false)]).unwrap(), Value::F64(f64::INFINITY));
+
+    // Check bit-exact parity for LockstepWhile2x (odd & even grid sizes).
+    for n in [1i64, 2, 3, 7, 16, 17] {
+        same(&m, &code, "mandel", &[n]);
+    }
+
+    // Check bit-exact IEEE-754 parity for PairwiseBody2x (`nbody`).
+    for steps in [0i64, 1, 5, 20] {
+        let want = crate::refinterp::run(&m, "nbody_simd", &[Value::I64(steps)]).0.unwrap();
+        let got = code.call("nbody_simd", &[Value::I64(steps)]).unwrap();
+        assert_eq!(got, want, "nbody_simd({steps})");
+    }
+}
+
+#[test]
+fn array_tree_check_and_pure_rec_cse_exact_depth_overflow_and_fuel() {
+    let mut m = Module::new();
+    let li = m.list_of(Ty::I64);
+
+    // Array-indexed binary tree check (`binary-trees` pattern).
+    let mut chk = Function::new("check", &[("tree", li), ("i", Ty::I64)], Some(Ty::I64));
+    let (tree, i) = (chk.param(0), chk.param(1));
+    let cid = crate::ir::FuncId(0);
+    chk.body = vec![
+        if_(ge(var(i), len(var(tree))), vec![ret(int(0)).at(2)], vec![]).at(1),
+        ret(add(
+            add(index(var(tree), var(i)), call(cid, vec![var(tree), add(mul(var(i), int(2)), int(1))])),
+            call(cid, vec![var(tree), add(mul(var(i), int(2)), int(2))]),
+        )).at(3),
+    ];
+    m.add(chk);
+
+    // Pure binary recursion (`fib` pattern).
+    let mut fib = Function::new("fib", &[("n", Ty::I64)], Some(Ty::I64));
+    let fn_n = fib.param(0);
+    let fid = crate::ir::FuncId(1);
+    fib.body = vec![
+        if_(lt(var(fn_n), int(2)), vec![ret(var(fn_n)).at(11)], vec![]).at(10),
+        ret(add(call(fid, vec![sub(var(fn_n), int(1))]), call(fid, vec![sub(var(fn_n), int(2))]))).at(12),
+    ];
+    m.add(fib);
+
+    let mut jit = Jit::new();
+    jit.max_call_depth = Some(10);
+    let code = jit.compile(&m).unwrap();
+
+    // `check`: exact values across tree sizes + negative index + depth limit.
+    for sz in [0usize, 1, 3, 7, 15, 31] {
+        let t = Value::List((0..sz).map(|k| Value::I64((k as i64) + 1)).collect());
+        let want = crate::refinterp::run(&m, "check", &[t.clone(), Value::I64(0)]).0.unwrap();
+        assert_eq!(code.call("check", &[t, Value::I64(0)]).unwrap(), want, "check(sz={sz})");
+    }
+    // Negative index out of range must still fault with IndexOutOfRange!
+    let small = Value::List(vec![Value::I64(1), Value::I64(2)]);
+    assert_eq!(
+        code.call("check", &[small.clone(), Value::I64(-10)]).unwrap_err().runtime().unwrap().kind,
+        crate::ErrorKind::IndexOutOfRange
+    );
+    // Depth limit on `check` must fault identically at exact boundary.
+    let mut opts = CallOptions { initial_depth: 9, ..Default::default() };
+    assert_eq!(
+        code.call_with("check", &[small, Value::I64(0)], &mut opts).unwrap_err().runtime().unwrap().kind,
+        crate::ErrorKind::StackOverflow
+    );
+
+    // `fib` unmetered (Mode A pure-call CSE): exact results + exact depth + exact overflow!
+    for n in [0i64, 1, 2, 3, 4, 5, 10] {
+        same(&m, &code, "fib", &[n]);
+    }
+    // With `max_call_depth = 10` and `initial_depth = 7`:
+    // `fib(3)` reaches max depth 7+2=9 (< 10, succeeds); `fib(4)` reaches 7+3=10 (>= 10, StackOverflow!).
+    let mut ok_d = CallOptions { initial_depth: 7, ..Default::default() };
+    assert_eq!(code.call_with("fib", &[Value::I64(3)], &mut ok_d).unwrap(), Value::I64(2));
+    let mut bad_d = CallOptions { initial_depth: 7, ..Default::default() };
+    assert_eq!(
+        code.call_with("fib", &[Value::I64(4)], &mut bad_d).unwrap_err().runtime().unwrap().kind,
+        crate::ErrorKind::StackOverflow
+    );
+    // `fib(93)` overflows i64 (must trap IntOverflow, never wrap!).
+    let mut big_jit = Jit::new();
+    big_jit.max_call_depth = Some(200);
+    let big_code = big_jit.compile(&m).unwrap();
+    assert_eq!(
+        big_code.call_i64("fib", &[93]).unwrap_err().runtime().unwrap().kind,
+        crate::ErrorKind::IntOverflow
+    );
+
+    // Metered mode (`fuel_checks = true`): pure-call CSE MUST be disabled so fuel is 100% exact!
+    let mut mjit = Jit::new();
+    mjit.fuel_checks = true;
+    mjit.max_call_depth = Some(100);
+    let mcode = mjit.compile(&m).unwrap();
+    // fib(n) makes `2 * fib(n + 1) - 1` calls; for n = 8: 2 * 34 - 1 = 67 calls = 67 fuel ticks!
+    let (res, used) = metered(&mcode, "fib", &[8], 10, 1000);
+    assert_eq!(res.unwrap(), Value::I64(21));
+    assert_eq!(used, 67, "metered fib(8) must charge exact call count (67 ticks)");
+    // And `check` on 7-node tree visits 7 internal + 8 leaves = 15 calls = 15 fuel ticks!
+    let t7 = Value::List(vec![Value::I64(1); 7]);
+    let (cres, cused) = metered_vals(&mcode, "check", &[t7, Value::I64(0)], 5, 1000);
+    assert_eq!(cres.unwrap(), Value::I64(7));
+    assert_eq!(cused, 15, "metered check(7-node tree) must charge exact 15 ticks");
+    assert_eq!(crate::abi::live_lists(), 0, "zero leaked lists after pooled/unpooled calls");
+}

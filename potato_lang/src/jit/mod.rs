@@ -11,6 +11,7 @@
 
 pub mod boundary;
 mod lower;
+pub mod outline;
 pub mod tier;
 pub(crate) mod hosts;
 mod native_values;
