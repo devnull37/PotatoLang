@@ -118,6 +118,28 @@ unsafe fn string_fast(
             }
             None
         }
+        "ptl_str::concat_int"
+            if h.params.len() == 2
+                && matches!(h.params[0], i::Ty::Handle(_))
+                && h.params[1] == i::Ty::I64
+                && matches!(h.ret, Some(i::Ty::Handle(_))) =>
+        {
+            let lhs_ptr = *slots as *const Value;
+            let n = *slots.add(1) as i64;
+            if let Value::Str(a) = &*lhs_ptr {
+                let mut buf = [0u8; 24];
+                let s = format_i64_stack(n, &mut buf);
+                let total = a.byte_len().saturating_add(s.len());
+                if total >= ptl_vm::ops::LARGE {
+                    if let Err(e) = ptl_rt::sandbox::reserve(total) {
+                        return Some(Err(e));
+                    }
+                }
+                let out = Str::concat(a, &Str::from_ascii(s));
+                return Some(Ok(Rc::into_raw(Rc::new(Value::Str(out))) as u64));
+            }
+            None
+        }
         "binary.+"
             if h.params.len() == 2
                 && matches!(h.params[0], i::Ty::Handle(_))

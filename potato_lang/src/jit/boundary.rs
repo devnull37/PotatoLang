@@ -12,25 +12,30 @@ use std::{collections::HashMap, ffi::c_void, rc::Rc};
 
 #[derive(Debug, Default)]
 pub struct Constants {
-    strings: HashMap<String, Rc<V>>,
+    /// Hold two `Rc` references per static string constant so its strong count is always >= 2
+    /// and in-place COW helpers (`Rc::get_mut`) can never mutate a constant literal.
+    strings: HashMap<String, (Rc<V>, Rc<V>)>,
 }
 impl Constants {
     pub(crate) fn string(&mut self, s: &str) -> usize {
-        let v = self
+        let (v, _) = self
             .strings
             .entry(s.into())
-            .or_insert_with(|| Rc::new(V::str(s)));
+            .or_insert_with(|| {
+                let rc = Rc::new(V::str(s));
+                (Rc::clone(&rc), rc)
+            });
         Rc::as_ptr(v) as usize
     }
     pub(crate) fn text(&self, pointer: u64) -> Option<&str> {
-        self.strings.iter().find(|(_, v)| Rc::as_ptr(v) as u64 == pointer).map(|(s, _)| s.as_str())
+        self.strings.iter().find(|(_, (v, _))| Rc::as_ptr(v) as u64 == pointer).map(|(s, _)| s.as_str())
     }
 
     /// Register the uniform RC handle ABI used by string constants and entry conversions.
     /// Host adapters which return handles must also use `Rc<ptl_rt::Value>` pointers.
     pub fn configure(&self, jit: &mut Jit, module: &i::Module) {
         configure_handles(jit, module);
-        for (text, value) in &self.strings {
+        for (text, (value, _)) in &self.strings {
             jit.static_keys.insert(Rc::as_ptr(value) as usize, format!("str:{text:?}"));
         }
     }

@@ -508,7 +508,7 @@ fn layer_norm_typed<T: Float>(
     let y = unsafe {
         ABuf::<T>::from_uninit_fn(xv.len(), |yptr| {
             let y_s = SyncPtr(yptr);
-            par_range(rows, (par_min_elems() / n).max(1), |s, e| {
+            par_range(rows, ((par_min_elems() * 2) / n).max(1), |s, e| {
                 let mut local_bad = false;
                 for row in s..e {
                     let base = row * n;

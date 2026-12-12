@@ -1434,12 +1434,12 @@ impl FunctionCx<'_, '_> {
         if rest.is_empty() {
             return Ok(result);
         }
-        // Fast 2-part case (e.g. `f"item_{i}"`): single host call without a temp local.
+        // Fast 2-part case (e.g. `f"item_{i}"`): single non-mutating host call without a temp local.
         if rest.len() == 1 {
             let item = rest.into_iter().next().unwrap();
             return match item {
                 (Some(sv), _, _) => self.host_expr("binary.+", vec![result, sv], Some(H::Str), at),
-                (_, Some((iv, pos)), _) => self.host_expr("ptl_str::append_int", vec![result, iv], Some(H::Str), pos),
+                (_, Some((iv, pos)), _) => self.host_expr("ptl_str::concat_int", vec![result, iv], Some(H::Str), pos),
                 (_, _, Some((lit, pos))) => {
                     let t = self.text(&lit, pos)?;
                     self.host_expr("binary.+", vec![result, t], Some(H::Str), pos)

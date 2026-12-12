@@ -3740,9 +3740,12 @@ impl<'a, 'b> Lower<'a, 'b> {
                 self.inductions.push(Induction { var, counter, k, c, r });
             }
         }
-        let state_start = self.loop_state.len();
-        self.loop_state.extend([counter, bound, stride]);
-        self.active_state.extend(state_start..state_start + 3);
+        let pushed_state = self.osr;
+        if pushed_state {
+            let state_start = self.loop_state.len();
+            self.loop_state.extend([counter, bound, stride]);
+            self.active_state.extend(state_start..state_start + 3);
+        }
         let exit = self.b.create_block();
         let hoisted = self.enter_lists(None, body, line);
         let nonneg = const_step.is_some_and(|k| k > 0) && self.is_nonneg(start) && !writes_local(body, var);
@@ -3993,7 +3996,9 @@ impl<'a, 'b> Lower<'a, 'b> {
         self.inductions.truncate(inductions_start);
         self.b.switch_to_block(exit);
         self.leave_lists(hoisted);
-        self.active_state.truncate(self.active_state.len() - 3);
+        if pushed_state {
+            self.active_state.truncate(self.active_state.len() - 3);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4386,13 +4391,14 @@ impl<'a, 'b> Lower<'a, 'b> {
     }
 
     /// Loop preheader: find the lists the loop only indexes and hoist their invariants.
-    fn enter_lists(&mut self, cond: Option<&Expr>, body: &[Stmt], line: Line) -> usize {
+    fn enter_lists(&mut self, cond: Option<&Expr>, body: &[Stmt], line: Line) -> (usize, bool) {
         let mut uses = HashMap::new();
         if let Some(c) = cond { scan_list_expr(c, &mut uses); }
         for s in body { scan_list_stmt(s, &mut uses); }
         let mut ids = uses.into_iter().filter(|(_, u)| u.uses && !u.bad).collect::<Vec<_>>();
         ids.sort_by_key(|(l, _)| l.0);
         let mut added = 0;
+        let track_osr = self.osr;
         for (l, u) in ids {
             if self.list_facts.contains_key(&l) || self.promoted_lists.contains_key(&l) { continue; }
             let Some(elem) = self.m.elem_of(self.f.local_ty(l)) else { continue; };
@@ -4400,20 +4406,24 @@ impl<'a, 'b> Lower<'a, 'b> {
             let len = self.b.declare_var(types::I64);
             self.hoist_list(l, u.writes, len, line);
             self.list_facts.insert(l, ListFact { len, unique: u.writes });
-            // The length (and the unique pointer, a local) is restored from an OSR snapshot.
-            self.active_state.push(self.loop_state.len());
-            self.loop_state.push(len);
+            if track_osr {
+                // The length (and the unique pointer, a local) is restored from an OSR snapshot.
+                self.active_state.push(self.loop_state.len());
+                self.loop_state.push(len);
+            }
             self.active_facts.push(l);
             added += 1;
         }
-        added
+        (added, track_osr)
     }
 
-    fn leave_lists(&mut self, n: usize) {
+    fn leave_lists(&mut self, (n, track_osr): (usize, bool)) {
         for _ in 0..n {
             let l = self.active_facts.pop().expect("hoisted list");
             self.list_facts.remove(&l);
-            self.active_state.pop();
+            if track_osr {
+                self.active_state.pop();
+            }
         }
     }
 

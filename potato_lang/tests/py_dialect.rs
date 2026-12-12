@@ -1669,3 +1669,22 @@ fn eval_cache_respects_inputs_vfs_and_policy() {
     let mut tight = Sandbox::new(SandboxPolicy::strict_python().with_fuel(Some(50)));
     assert_eq!(code(&tight.eval(spin)), "R223");
 }
+
+#[test]
+fn jit_fstring_constants_and_locals_never_mutate_in_place() {
+    let src = r#"def bench(n: int) -> str:
+    prefix = "tag_"
+    parts = [f"item_{i}" for i in range(n)]
+    tagged = [f"{prefix}{i}" for i in range(n)]
+    return f"{len(','.join(parts))}:{parts[0]}:{parts[-1]}:{prefix}:{tagged[0]}:{tagged[-1]}"
+
+out = [bench(200) for _ in range(5)]
+print("|".join(out))
+"#;
+    let r = Sandbox::strict_python().eval(src);
+    assert!(r.ok, "{}", r.to_json());
+    assert!(r.native_calls >= 1, "must execute via JIT: {}", r.to_json());
+    let single = "1689:item_0:item_199:tag_:tag_0:tag_199";
+    let expected = format!("{single}|{single}|{single}|{single}|{single}\n");
+    assert_eq!(r.stdout, expected);
+}

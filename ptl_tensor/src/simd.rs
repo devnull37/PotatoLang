@@ -2128,13 +2128,6 @@ unsafe fn gelu_f32_avx2_checked<const CHECK: bool>(x: *const f32, out: *mut f32,
         }};
     }
     let mut i = 0;
-    while i + 16 <= n {
-        let v0 = _mm256_loadu_ps(x.add(i));
-        let v1 = _mm256_loadu_ps(x.add(i + 8));
-        _mm256_storeu_ps(out.add(i), eval_gelu!(v0));
-        _mm256_storeu_ps(out.add(i + 8), eval_gelu!(v1));
-        i += 16;
-    }
     while i + 8 <= n {
         let xv = _mm256_loadu_ps(x.add(i));
         _mm256_storeu_ps(out.add(i), eval_gelu!(xv));
@@ -3457,11 +3450,10 @@ pub(crate) unsafe fn pow_contig_f64_checked(o: *mut f64, a: *const f64, b: *cons
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
+#[inline(never)]
 #[allow(clippy::excessive_precision)]
-unsafe fn erf_pd_avx2(x: __m256d) -> __m256d {
+unsafe fn erf_pd_region23_avx2(ax: __m256d, y1: __m256d, lt_084: __m256d) -> __m256d {
     const ERX: f64 = 8.45062911510467529297e-01;
-    const PP: [f64; 5] = [1.28379167095512558561e-01, -3.25042107247001499370e-01, -2.84817495755985104766e-02, -5.77027029648944159157e-03, -2.37630166566501626084e-05];
-    const QQ: [f64; 5] = [3.97917223959155352819e-01, 6.50222499887672944485e-02, 5.08130628187576562776e-03, 1.32494738004321644526e-04, -3.96022827877536812320e-06];
     const PA: [f64; 7] = [-2.36211856075265944077e-03, 4.14856118683748331666e-01, -3.72207876035701323847e-01, 3.18346619901161753674e-01, -1.10894694282396677476e-01, 3.54783043256182359371e-02, -2.16637559486879084300e-03];
     const QA: [f64; 6] = [1.06420880400844228286e-01, 5.40397917702171048937e-01, 7.18286544141962662868e-02, 1.26171219808761642112e-01, 1.36370839120290507362e-02, 1.19844998467991074170e-02];
     const RA: [f64; 8] = [-9.86494403484714822705e-03, -6.93858572707181764372e-01, -1.05586262253232909814e+01, -6.23753324503260060396e+01, -1.62396669462573470355e+02, -1.84605092906711035994e+02, -8.12874355063065934246e+01, -9.81432934416914548592e+00];
@@ -3469,12 +3461,96 @@ unsafe fn erf_pd_avx2(x: __m256d) -> __m256d {
     const RB: [f64; 7] = [-9.86494292470009928597e-03, -7.99283237680523006574e-01, -1.77579549177547519889e+01, -1.60636384855821916062e+02, -6.37566443368389627722e+02, -1.02509513161107724954e+03, -4.83519191608651397019e+02];
     const SB: [f64; 7] = [3.03380607434824582924e+01, 3.25792512996573918826e+02, 1.53672958608443695994e+03, 3.19985821950859553908e+03, 2.55305040643316442583e+03, 4.74528541206955367215e+02, -2.24409524465858183362e+01];
 
+    let one = _mm256_set1_pd(1.0);
+    // Region 2: 0.84375 <= |x| < 1.25
+    let sm = _mm256_sub_pd(ax, one);
+    let mut p2 = _mm256_set1_pd(PA[6]);
+    p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[5]));
+    p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[4]));
+    p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[3]));
+    p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[2]));
+    p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[1]));
+    p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[0]));
+    let mut q2 = _mm256_set1_pd(QA[5]);
+    q2 = _mm256_fmadd_pd(q2, sm, _mm256_set1_pd(QA[4]));
+    q2 = _mm256_fmadd_pd(q2, sm, _mm256_set1_pd(QA[3]));
+    q2 = _mm256_fmadd_pd(q2, sm, _mm256_set1_pd(QA[2]));
+    q2 = _mm256_fmadd_pd(q2, sm, _mm256_set1_pd(QA[1]));
+    q2 = _mm256_fmadd_pd(q2, sm, _mm256_set1_pd(QA[0]));
+    q2 = _mm256_fmadd_pd(q2, sm, one);
+    let y2 = _mm256_add_pd(_mm256_set1_pd(ERX), _mm256_div_pd(p2, q2));
+    let mut mag = _mm256_blendv_pd(y2, y1, lt_084);
+
+    let lt_125 = _mm256_cmp_pd(ax, _mm256_set1_pd(1.25), _CMP_LT_OQ);
+    if _mm256_movemask_pd(lt_125) != 0xF {
+        // Region 3: 1.25 <= |x| < 6.0 (clamp ax_safe <= 6.0 so both exp inputs stay strictly in range).
+        let ax_safe = _mm256_min_pd(_mm256_max_pd(ax, _mm256_set1_pd(1.25)), _mm256_set1_pd(6.0));
+        let s = _mm256_div_pd(one, _mm256_mul_pd(ax_safe, ax_safe));
+        let mut ra = _mm256_set1_pd(RA[7]);
+        ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[6]));
+        ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[5]));
+        ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[4]));
+        ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[3]));
+        ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[2]));
+        ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[1]));
+        ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[0]));
+        let mut sa = _mm256_set1_pd(SA[7]);
+        sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[6]));
+        sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[5]));
+        sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[4]));
+        sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[3]));
+        sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[2]));
+        sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[1]));
+        sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[0]));
+        sa = _mm256_fmadd_pd(sa, s, one);
+
+        let mut rb = _mm256_set1_pd(RB[6]);
+        rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[5]));
+        rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[4]));
+        rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[3]));
+        rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[2]));
+        rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[1]));
+        rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[0]));
+        let mut sb = _mm256_set1_pd(SB[6]);
+        sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[5]));
+        sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[4]));
+        sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[3]));
+        sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[2]));
+        sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[1]));
+        sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[0]));
+        sb = _mm256_fmadd_pd(sb, s, one);
+
+        let lt_285 = _mm256_cmp_pd(ax_safe, _mm256_set1_pd(1.0 / 0.35), _CMP_LT_OQ);
+        let r_rat = _mm256_div_pd(_mm256_blendv_pd(rb, ra, lt_285), _mm256_blendv_pd(sb, sa, lt_285));
+        // Split ax into high 21 bits `z_hi` + tail to preserve full f64 accuracy in exp(-ax^2).
+        let z_hi = _mm256_castsi256_pd(_mm256_and_si256(
+            _mm256_castpd_si256(ax_safe),
+            _mm256_set1_epi64x(0xffff_ffff_0000_0000u64 as i64),
+        ));
+        let e1 = exp_pd_inrange(_mm256_fnmadd_pd(z_hi, z_hi, _mm256_set1_pd(-0.5625)));
+        let e2 = exp_pd_inrange(_mm256_fmadd_pd(_mm256_sub_pd(z_hi, ax_safe), _mm256_add_pd(z_hi, ax_safe), r_rat));
+        let y3 = _mm256_sub_pd(one, _mm256_div_pd(_mm256_mul_pd(e1, e2), ax_safe));
+        let ge_6 = _mm256_cmp_pd(ax, _mm256_set1_pd(6.0), _CMP_GE_OQ);
+        let y34 = _mm256_blendv_pd(y3, one, ge_6);
+        mag = _mm256_blendv_pd(y34, mag, lt_125);
+    }
+    mag
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+#[allow(clippy::excessive_precision)]
+unsafe fn erf_pd_avx2(x: __m256d) -> __m256d {
+    const PP: [f64; 5] = [1.28379167095512558561e-01, -3.25042107247001499370e-01, -2.84817495755985104766e-02, -5.77027029648944159157e-03, -2.37630166566501626084e-05];
+    const QQ: [f64; 5] = [3.97917223959155352819e-01, 6.50222499887672944485e-02, 5.08130628187576562776e-03, 1.32494738004321644526e-04, -3.96022827877536812320e-06];
+
     let sign_mask = _mm256_set1_pd(-0.0);
     let sign = _mm256_and_pd(x, sign_mask);
     let ax = _mm256_andnot_pd(sign_mask, x);
     let one = _mm256_set1_pd(1.0);
 
-    // Region 1: |x| < 0.84375
+    // Region 1: |x| < 0.84375 (keeps hot loop free of spills from Regions 2/3)
     let z = _mm256_mul_pd(ax, ax);
     let mut r1 = _mm256_set1_pd(PP[4]);
     r1 = _mm256_fmadd_pd(r1, z, _mm256_set1_pd(PP[3]));
@@ -3490,81 +3566,11 @@ unsafe fn erf_pd_avx2(x: __m256d) -> __m256d {
     let y1 = _mm256_fmadd_pd(ax, _mm256_div_pd(r1, s1), ax);
 
     let lt_084 = _mm256_cmp_pd(ax, _mm256_set1_pd(0.84375), _CMP_LT_OQ);
-    let mut mag = y1;
-    if _mm256_movemask_pd(lt_084) != 0xF {
-        // Region 2: 0.84375 <= |x| < 1.25
-        let sm = _mm256_sub_pd(ax, one);
-        let mut p2 = _mm256_set1_pd(PA[6]);
-        p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[5]));
-        p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[4]));
-        p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[3]));
-        p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[2]));
-        p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[1]));
-        p2 = _mm256_fmadd_pd(p2, sm, _mm256_set1_pd(PA[0]));
-        let mut q2 = _mm256_set1_pd(QA[5]);
-        q2 = _mm256_fmadd_pd(q2, sm, _mm256_set1_pd(QA[4]));
-        q2 = _mm256_fmadd_pd(q2, sm, _mm256_set1_pd(QA[3]));
-        q2 = _mm256_fmadd_pd(q2, sm, _mm256_set1_pd(QA[2]));
-        q2 = _mm256_fmadd_pd(q2, sm, _mm256_set1_pd(QA[1]));
-        q2 = _mm256_fmadd_pd(q2, sm, _mm256_set1_pd(QA[0]));
-        q2 = _mm256_fmadd_pd(q2, sm, one);
-        let y2 = _mm256_add_pd(_mm256_set1_pd(ERX), _mm256_div_pd(p2, q2));
-        mag = _mm256_blendv_pd(y2, mag, lt_084);
-
-        let lt_125 = _mm256_cmp_pd(ax, _mm256_set1_pd(1.25), _CMP_LT_OQ);
-        if _mm256_movemask_pd(lt_125) != 0xF {
-            // Region 3: 1.25 <= |x| < 6.0
-            let ax_safe = _mm256_max_pd(ax, _mm256_set1_pd(1.25));
-            let s = _mm256_div_pd(one, _mm256_mul_pd(ax_safe, ax_safe));
-            let mut ra = _mm256_set1_pd(RA[7]);
-            ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[6]));
-            ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[5]));
-            ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[4]));
-            ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[3]));
-            ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[2]));
-            ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[1]));
-            ra = _mm256_fmadd_pd(ra, s, _mm256_set1_pd(RA[0]));
-            let mut sa = _mm256_set1_pd(SA[7]);
-            sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[6]));
-            sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[5]));
-            sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[4]));
-            sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[3]));
-            sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[2]));
-            sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[1]));
-            sa = _mm256_fmadd_pd(sa, s, _mm256_set1_pd(SA[0]));
-            sa = _mm256_fmadd_pd(sa, s, one);
-
-            let mut rb = _mm256_set1_pd(RB[6]);
-            rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[5]));
-            rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[4]));
-            rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[3]));
-            rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[2]));
-            rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[1]));
-            rb = _mm256_fmadd_pd(rb, s, _mm256_set1_pd(RB[0]));
-            let mut sb = _mm256_set1_pd(SB[6]);
-            sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[5]));
-            sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[4]));
-            sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[3]));
-            sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[2]));
-            sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[1]));
-            sb = _mm256_fmadd_pd(sb, s, _mm256_set1_pd(SB[0]));
-            sb = _mm256_fmadd_pd(sb, s, one);
-
-            let lt_285 = _mm256_cmp_pd(ax_safe, _mm256_set1_pd(1.0 / 0.35), _CMP_LT_OQ);
-            let r_rat = _mm256_div_pd(_mm256_blendv_pd(rb, ra, lt_285), _mm256_blendv_pd(sb, sa, lt_285));
-            // Split ax into high 21 bits `z_hi` + tail to preserve full f64 accuracy in exp(-ax^2).
-            let z_hi = _mm256_castsi256_pd(_mm256_and_si256(
-                _mm256_castpd_si256(ax_safe),
-                _mm256_set1_epi64x(0xffff_ffff_0000_0000u64 as i64),
-            ));
-            let e1 = exp_pd(_mm256_fnmadd_pd(z_hi, z_hi, _mm256_set1_pd(-0.5625)));
-            let e2 = exp_pd(_mm256_fmadd_pd(_mm256_sub_pd(z_hi, ax_safe), _mm256_add_pd(z_hi, ax_safe), r_rat));
-            let y3 = _mm256_sub_pd(one, _mm256_div_pd(_mm256_mul_pd(e1, e2), ax_safe));
-            let ge_6 = _mm256_cmp_pd(ax, _mm256_set1_pd(6.0), _CMP_GE_OQ);
-            let y34 = _mm256_blendv_pd(y3, one, ge_6);
-            mag = _mm256_blendv_pd(y34, mag, lt_125);
-        }
-    }
+    let mag = if _mm256_movemask_pd(lt_084) == 0xF {
+        y1
+    } else {
+        erf_pd_region23_avx2(ax, y1, lt_084)
+    };
     let out = _mm256_or_pd(mag, sign);
     let nan = _mm256_cmp_pd(x, x, _CMP_UNORD_Q);
     _mm256_blendv_pd(out, x, nan)
