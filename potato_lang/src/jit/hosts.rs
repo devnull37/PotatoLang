@@ -3,10 +3,303 @@ use super::{HostBinding, EntryStub, native_values};
 use ptl_jit::{ir as i, RtCtx};
 use ptl_rt::{
     builtins::{BuiltinContext, CallResult, Caller, Keywords},
-    Fault, RtResult, Value,
+    Fault, RtResult, Str, Value,
 };
 use ptl_vm::bytecode::{Binary, Compare};
 use std::collections::VecDeque;
+use std::rc::Rc;
+
+/// Format a signed 64-bit integer into a stack buffer with zero heap allocation.
+#[inline]
+fn format_i64_stack(n: i64, buf: &mut [u8; 24]) -> &str {
+    let neg = n < 0;
+    let mut mag = n.unsigned_abs();
+    let mut pos = buf.len();
+    if mag == 0 {
+        pos -= 1;
+        buf[pos] = b'0';
+    } else {
+        while mag >= 100 {
+            let rem = (mag % 100) as usize;
+            mag /= 100;
+            pos -= 2;
+            const LUT: &[u8; 200] = b"0001020304050607080910111213141516171819\
+                                      2021222324252627282930313233343536373839\
+                                      4041424344454647484950515253545556575859\
+                                      6061626364656667686970717273747576777879\
+                                      8081828384858687888990919293949596979899";
+            buf[pos] = LUT[rem * 2];
+            buf[pos + 1] = LUT[rem * 2 + 1];
+        }
+        if mag >= 10 {
+            let rem = mag as usize;
+            pos -= 2;
+            buf[pos] = b'0' + (rem / 10) as u8;
+            buf[pos + 1] = b'0' + (rem % 10) as u8;
+        } else if mag > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + mag as u8;
+        }
+    }
+    if neg {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    // SAFETY: only ASCII digits and optional '-' were written.
+    unsafe { std::str::from_utf8_unchecked(&buf[pos..]) }
+}
+
+/// Zero-boxing fast paths for common string operations (`ptl_str::append_inplace`,
+/// `ptl_str::append_int`, `binary.+`, `str(int)`, `format(int, "", 0)`, `len(str)`,
+/// `str in str`, `str.join(list[str])`, ASCII `str.split()`). Preserves exact COW
+/// semantics and R224 sandbox memory accounting.
+unsafe fn string_fast(
+    op: &str,
+    h: &i::HostImport,
+    m: &i::Module,
+    slots: *const u64,
+) -> Option<RtResult<u64>> {
+    match op {
+        "ptl_str::append_inplace"
+            if h.params.len() == 2
+                && matches!(h.params[0], i::Ty::Handle(_))
+                && matches!(h.params[1], i::Ty::Handle(_))
+                && matches!(h.ret, Some(i::Ty::Handle(_))) =>
+        {
+            let lhs_ptr = *slots as *const Value;
+            let rhs_ptr = *slots.add(1) as *const Value;
+            if lhs_ptr != rhs_ptr {
+                let mut lhs_rc = std::mem::ManuallyDrop::new(Rc::from_raw(lhs_ptr));
+                if let Some(Value::Str(target)) = Rc::get_mut(&mut lhs_rc) {
+                    if let Value::Str(rhs) = &*rhs_ptr {
+                        if let Err(e) = target.append_in_place(rhs) {
+                            return Some(Err(e));
+                        }
+                        let out = Rc::clone(&lhs_rc);
+                        return Some(Ok(Rc::into_raw(out) as u64));
+                    }
+                }
+            }
+            if let (Value::Str(a), Value::Str(b)) = (&*lhs_ptr, &*rhs_ptr) {
+                let mut out = a.clone();
+                if let Err(e) = out.append_in_place(b) {
+                    return Some(Err(e));
+                }
+                return Some(Ok(Rc::into_raw(Rc::new(Value::Str(out))) as u64));
+            }
+            None
+        }
+        "ptl_str::append_int"
+            if h.params.len() == 2
+                && matches!(h.params[0], i::Ty::Handle(_))
+                && h.params[1] == i::Ty::I64
+                && matches!(h.ret, Some(i::Ty::Handle(_))) =>
+        {
+            let lhs_ptr = *slots as *const Value;
+            let n = *slots.add(1) as i64;
+            let mut buf = [0u8; 24];
+            let s = format_i64_stack(n, &mut buf);
+            {
+                let mut lhs_rc = std::mem::ManuallyDrop::new(Rc::from_raw(lhs_ptr));
+                if let Some(Value::Str(target)) = Rc::get_mut(&mut lhs_rc) {
+                    if let Err(e) = target.append_str_in_place(s) {
+                        return Some(Err(e));
+                    }
+                    let out = Rc::clone(&lhs_rc);
+                    return Some(Ok(Rc::into_raw(out) as u64));
+                }
+            }
+            if let Value::Str(a) = &*lhs_ptr {
+                let mut out = a.clone();
+                if let Err(e) = out.append_str_in_place(s) {
+                    return Some(Err(e));
+                }
+                return Some(Ok(Rc::into_raw(Rc::new(Value::Str(out))) as u64));
+            }
+            None
+        }
+        "binary.+"
+            if h.params.len() == 2
+                && matches!(h.params[0], i::Ty::Handle(_))
+                && matches!(h.params[1], i::Ty::Handle(_))
+                && matches!(h.ret, Some(i::Ty::Handle(_))) =>
+        {
+            let a = &*(*slots as *const Value);
+            let b = &*(*slots.add(1) as *const Value);
+            if let (Value::Str(x), Value::Str(y)) = (a, b) {
+                let total = x.byte_len().saturating_add(y.byte_len());
+                if total >= ptl_vm::ops::LARGE {
+                    if let Err(e) = ptl_rt::sandbox::reserve(total) {
+                        return Some(Err(e));
+                    }
+                }
+                return Some(Ok(Rc::into_raw(Rc::new(Value::Str(Str::concat(x, y)))) as u64));
+            }
+            None
+        }
+        "str" if h.params.len() == 1 && matches!(h.ret, Some(i::Ty::Handle(_))) => {
+            match h.params[0] {
+                i::Ty::I64 => {
+                    let mut buf = [0u8; 24];
+                    let s = format_i64_stack(*slots as i64, &mut buf);
+                    Some(Ok(Rc::into_raw(Rc::new(Value::Str(Str::from_ascii(s)))) as u64))
+                }
+                i::Ty::Handle(_) => {
+                    let p = *slots as *const Value;
+                    if matches!(&*p, Value::Str(_)) {
+                        Rc::increment_strong_count(p);
+                        return Some(Ok(p as u64));
+                    }
+                    None
+                }
+                _ => None,
+            }
+        }
+        "format"
+            if h.params.len() == 3
+                && h.params[0] == i::Ty::I64
+                && matches!(h.params[1], i::Ty::Handle(_))
+                && h.params[2] == i::Ty::I64
+                && matches!(h.ret, Some(i::Ty::Handle(_))) =>
+        {
+            let conv = (*slots.add(2) as i64) as u8;
+            if conv != 0 && conv != b's' {
+                return None;
+            }
+            if let Value::Str(spec) = &*(*slots.add(1) as *const Value) {
+                if spec.is_empty() {
+                    let mut buf = [0u8; 24];
+                    let s = format_i64_stack(*slots as i64, &mut buf);
+                    return Some(Ok(Rc::into_raw(Rc::new(Value::Str(Str::from_ascii(s)))) as u64));
+                }
+            }
+            None
+        }
+        "len"
+            if h.params.len() == 1
+                && matches!(h.params[0], i::Ty::Handle(_))
+                && h.ret == Some(i::Ty::I64) =>
+        {
+            if let Value::Str(s) = &*(*slots as *const Value) {
+                return Some(Ok(s.len() as u64));
+            }
+            None
+        }
+        "compare.In"
+            if h.params.len() == 2
+                && matches!(h.params[0], i::Ty::Handle(_))
+                && matches!(h.params[1], i::Ty::Handle(_))
+                && h.ret == Some(i::Ty::Bool) =>
+        {
+            if let (Value::Str(needle), Value::Str(haystack)) =
+                (&*(*slots as *const Value), &*(*slots.add(1) as *const Value))
+            {
+                return Some(Ok(haystack.contains(needle) as u64));
+            }
+            None
+        }
+        "str.join"
+            if h.params.len() == 2
+                && matches!(h.params[0], i::Ty::Handle(_))
+                && matches!(h.ret, Some(i::Ty::Handle(_))) =>
+        {
+            let i::Ty::List(el) = h.params[1] else { return None };
+            if !matches!(m.ty(el), i::Ty::Handle(_)) {
+                return None;
+            }
+            let Value::Str(sep) = &*(*slots as *const Value) else { return None };
+            let list = *slots.add(1) as *mut ptl_jit::abi::ListHdr;
+            let n = (*list).len as usize;
+            if n == 0 {
+                return Some(Ok(Rc::into_raw(Rc::new(Value::Str(Str::empty()))) as u64));
+            }
+            let ptrs = std::slice::from_raw_parts(
+                ptl_jit::abi::elem_ptr(list, 0).cast::<*const Value>(),
+                n,
+            );
+            let sep_bytes = sep.byte_len();
+            let mut total_bytes: usize = sep_bytes.saturating_mul(n - 1);
+            for &p in ptrs {
+                let Value::Str(s) = &*p else { return None };
+                total_bytes = match total_bytes.checked_add(s.byte_len()) {
+                    Some(v) => v,
+                    None => return Some(Err(Fault::out_of_range("str is too long"))),
+                };
+            }
+            if total_bytes > 0 {
+                if let Err(e) = ptl_rt::sandbox::reserve(total_bytes) {
+                    return Some(Err(e));
+                }
+            }
+            let sep_str = sep.as_str();
+            let mut out = String::with_capacity(total_bytes);
+            for (idx, &p) in ptrs.iter().enumerate() {
+                if idx > 0 && !sep_str.is_empty() {
+                    out.push_str(sep_str);
+                }
+                if let Value::Str(s) = &*p {
+                    out.push_str(s.as_str());
+                }
+            }
+            Some(Ok(Rc::into_raw(Rc::new(Value::Str(Str::from(out)))) as u64))
+        }
+        "str.split"
+            if h.params.len() == 1
+                && matches!(h.params[0], i::Ty::Handle(_)) =>
+        {
+            let Some(i::Ty::List(el)) = h.ret else { return None };
+            let el_ty = m.ty(el);
+            if !matches!(el_ty, i::Ty::Handle(_)) {
+                return None;
+            }
+            let Value::Str(s) = &*(*slots as *const Value) else { return None };
+            if !s.is_ascii() {
+                return None;
+            }
+            let bytes = s.as_str().as_bytes();
+            let is_space = |b: u8| matches!(b, b' ' | 0x09..=0x0d | 0x1c..=0x1f);
+            let mut ranges: Vec<(usize, usize)> = Vec::new();
+            let mut idx = 0;
+            let len = bytes.len();
+            while idx < len {
+                while idx < len && is_space(bytes[idx]) {
+                    idx += 1;
+                }
+                if idx >= len {
+                    break;
+                }
+                let start = idx;
+                while idx < len && !is_space(bytes[idx]) {
+                    idx += 1;
+                }
+                ranges.push((start, idx));
+            }
+            let count = ranges.len();
+            if count > 0 {
+                let est = count.saturating_mul(40);
+                if let Err(e) = ptl_rt::sandbox::reserve(est) {
+                    return Some(Err(e));
+                }
+            }
+            let inf = native_values::info(m, el_ty);
+            let list = ptl_jit::abi::list_alloc(inf, count);
+            if list.is_null() {
+                return Some(Err(Fault::new("I702", "native list allocation failed")));
+            }
+            let raw_str = s.as_str();
+            let dst = std::slice::from_raw_parts_mut(
+                ptl_jit::abi::elem_ptr(list, 0).cast::<u64>(),
+                count,
+            );
+            for (k, (a, b)) in ranges.into_iter().enumerate() {
+                let part = Str::from_ascii(&raw_str[a..b]);
+                dst[k] = Rc::into_raw(Rc::new(Value::Str(part))) as u64;
+            }
+            Some(Ok(list as u64))
+        }
+        _ => None,
+    }
+}
 
 /// Sort `input` into `output` (same length). Equal integers are indistinguishable, so any
 /// correct algorithm gives identical bytes. Large inputs use counting sort when their value
@@ -164,6 +457,12 @@ pub(super) unsafe extern "C" fn invoke(ctx: *mut RtCtx, id: u32,
     let operation = &state.hosts[id as usize].operation;
     if let Some(plan) = &state.hosts[id as usize].tensor {
         return match super::tensors::invoke(plan, h, slots) {
+            Ok(value) => value,
+            Err(fault) => { (*ctx).raise(fault.msg.clone()); state.fault = Some(fault); 0 }
+        };
+    }
+    if let Some(result) = string_fast(operation, h, state.module, slots) {
+        return match result {
             Ok(value) => value,
             Err(fault) => { (*ctx).raise(fault.msg.clone()); state.fault = Some(fault); 0 }
         };

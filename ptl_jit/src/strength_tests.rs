@@ -813,3 +813,185 @@ fn array_tree_check_and_pure_rec_cse_exact_depth_overflow_and_fuel() {
     assert_eq!(cused, 15, "metered check(7-node tree) must charge exact 15 ticks");
     assert_eq!(crate::abi::live_lists(), 0, "zero leaked lists after pooled/unpooled calls");
 }
+
+#[test]
+fn wave3_simd_osr_tree_overflow_and_affine_bounds_exact() {
+    use crate::ir::{Expr, ExprKind, Place, PlaceElem};
+    // 1. Adversarial iterative array_tree_check overflow order:
+    //    `[-1, i64::MAX, 0, 1, 0]` MUST overflow inside left subtree `(MAX + 1)`!
+    let mut tm = Module::new();
+    let li = tm.list_of(Ty::I64);
+    let mut chk = Function::new("check", &[("tree", li), ("i", Ty::I64)], Some(Ty::I64));
+    let (tree, ci) = (chk.param(0), chk.param(1));
+    let cid = crate::ir::FuncId(0);
+    chk.body = vec![
+        if_(ge(var(ci), len(var(tree))), vec![ret(int(0)).at(2)], vec![]).at(1),
+        ret(add(
+            add(index(var(tree), var(ci)), call(cid, vec![var(tree), add(mul(var(ci), int(2)), int(1))])),
+            call(cid, vec![var(tree), add(mul(var(ci), int(2)), int(2))]),
+        )).at(3),
+    ];
+    tm.add(chk);
+    let mut tjit = Jit::new();
+    tjit.max_call_depth = Some(1000);
+    let tcode = tjit.compile(&tm).unwrap();
+    // Exact values across incomplete & complete tree sizes (height 0..5).
+    for sz in [0usize, 1, 2, 3, 4, 5, 6, 7, 10, 14, 15, 31, 63] {
+        let t = Value::List((0..sz).map(|k| Value::I64((k as i64) * 3 - 5)).collect());
+        let want = crate::refinterp::run(&tm, "check", &[t.clone(), Value::I64(0)]).0.unwrap();
+        assert_eq!(tcode.call("check", &[t, Value::I64(0)]).unwrap(), want, "iter check(sz={sz})");
+    }
+    let adv = Value::List(vec![Value::I64(-1), Value::I64(i64::MAX), Value::I64(0), Value::I64(1), Value::I64(0)]);
+    assert_eq!(
+        tcode.call("check", &[adv, Value::I64(0)]).unwrap_err().runtime().unwrap().kind,
+        crate::ErrorKind::IntOverflow,
+        "iterative array_tree_check must preserve exact subtree overflow order"
+    );
+
+    // 2. FloatReduce 4-wide/2-wide with `$tmp`-copied callee args (spectral-norm lowering shape).
+    let mut sm = Module::new();
+    let lf = sm.list_of(Ty::F64);
+    let mut af = Function::new("a", &[("i", Ty::I64), ("j", Ty::I64)], Some(Ty::F64));
+    let (ai, aj) = (af.param(0), af.param(1));
+    let an = af.local("n", Ty::I64);
+    af.body = vec![
+        set(an, add(var(ai), var(aj))).at(1),
+        ret(div(
+            float(1.0),
+            un(crate::ir::UnOp::IntToFloat, add(add(floordiv(mul(var(an), add(var(an), int(1))), int(2)), var(ai)), int(1))),
+        )).at(2),
+    ];
+    let aid = sm.add(af);
+    let mut mf = Function::new("row", &[("u", lf), ("tr", Ty::Bool)], Some(Ty::F64));
+    let (mu, mtr) = (mf.param(0), mf.param(1));
+    let (mi, mj, ms, mtot) = (
+        mf.local("i", Ty::I64), mf.local("j", Ty::I64), mf.local("s", Ty::F64), mf.local("tot", Ty::F64),
+    );
+    let (t_i1, t_j1, t_a1, t_s1) = (
+        mf.local("$tmp", Ty::I64), mf.local("$tmp", Ty::I64), mf.local("$tmp", Ty::F64), mf.local("$tmp", Ty::F64),
+    );
+    let (t_i2, t_j2, t_a2, t_s2) = (
+        mf.local("$tmp", Ty::I64), mf.local("$tmp", Ty::I64), mf.local("$tmp", Ty::F64), mf.local("$tmp", Ty::F64),
+    );
+    mf.body = vec![
+        set(mtot, float(0.0)).at(10),
+        for_range(mi, int(0), len(var(mu)), vec![
+            set(ms, float(0.0)).at(11),
+            for_range(mj, int(0), len(var(mu)), vec![
+                if_(
+                    var(mtr),
+                    vec![
+                        set(t_s1, var(ms)).at(13),
+                        set(t_j1, var(mj)).at(13),
+                        set(t_i1, var(mi)).at(13),
+                        set(t_a1, call(aid, vec![var(t_j1), var(t_i1)])).at(13),
+                        set(ms, add(var(t_s1), mul(var(t_a1), index(var(mu), var(mj))))).at(13),
+                    ],
+                    vec![
+                        set(t_s2, var(ms)).at(15),
+                        set(t_i2, var(mi)).at(15),
+                        set(t_j2, var(mj)).at(15),
+                        set(t_a2, call(aid, vec![var(t_i2), var(t_j2)])).at(15),
+                        set(ms, add(var(t_s2), mul(var(t_a2), index(var(mu), var(mj))))).at(15),
+                    ],
+                ).at(12),
+            ]).at(11),
+            set(mtot, add(var(mtot), var(ms))).at(16),
+        ]).at(10),
+        ret(var(mtot)).at(17),
+    ];
+    sm.add(mf);
+    let mut sjit = Jit::new();
+    sjit.osr = true;
+    sjit.max_call_depth = Some(1000);
+    let scode = sjit.compile(&sm).unwrap();
+    for len_u in [0usize, 1, 2, 3, 4, 5, 7, 13] {
+        let u = Value::List((0..len_u).map(|k| Value::F64(1.0 + 0.125 * k as f64)).collect());
+        for tr in [false, true] {
+            let want = crate::refinterp::run(&sm, "row", &[u.clone(), Value::Bool(tr)]).0.unwrap();
+            let got = scode.call("row", &[u.clone(), Value::Bool(tr)]).unwrap();
+            assert_eq!(got, want, "4-wide FloatReduce parity len={len_u} tr={tr}");
+        }
+    }
+
+    // 3. PairwiseBody2x + split-OSR promoted_lists (`$tmp` bounds for inner `range(i + 1, 5)`).
+    let mut nm = Module::new();
+    let lfn = nm.list_of(Ty::F64);
+    let mut nf = Function::new("pair_osr", &[("steps", Ty::I64)], Some(Ty::F64));
+    let nsteps = nf.param(0);
+    let (nx, nvx, nk, ni, nj, nt_s, nt_e, ndx, nmag, nsum) = (
+        nf.local("x", lfn), nf.local("vx", lfn), nf.local("k", Ty::I64), nf.local("i", Ty::I64),
+        nf.local("j", Ty::I64), nf.local("$tmp", Ty::I64), nf.local("$tmp", Ty::I64),
+        nf.local("dx", Ty::F64), nf.local("mag", Ty::F64), nf.local("sum", Ty::F64),
+    );
+    nf.body = vec![
+        set(nx, Expr { kind: ExprKind::List(lfn, vec![float(0.0), float(1.0), float(-1.0), float(0.5), float(-0.5)]), line: 1 }).at(1),
+        set(nvx, Expr { kind: ExprKind::List(lfn, vec![float(0.0); 5]), line: 2 }).at(2),
+        for_range(nk, int(0), var(nsteps), vec![
+            for_range(ni, int(0), int(5), vec![
+                set(nt_s, add(var(ni), int(1))).at(4),
+                set(nt_e, int(5)).at(4),
+                for_range(nj, var(nt_s), var(nt_e), vec![
+                    set(ndx, sub(index(var(nx), var(ni)), index(var(nx), var(nj)))).at(5),
+                    set(nmag, div(float(0.001), un(crate::ir::UnOp::Sqrt, add(mul(var(ndx), var(ndx)), float(0.01))))).at(6),
+                    assign(Place { local: nvx, path: vec![PlaceElem::Index(var(ni))] }, sub(index(var(nvx), var(ni)), mul(var(ndx), var(nmag)))).at(7),
+                    assign(Place { local: nvx, path: vec![PlaceElem::Index(var(nj))] }, add(index(var(nvx), var(nj)), mul(var(ndx), var(nmag)))).at(8),
+                ]).at(4),
+            ]).at(3),
+        ]).at(3),
+        set(nsum, float(0.0)).at(9),
+        for_range(ni, int(0), int(5), vec![
+            set(nsum, add(var(nsum), mul(index(var(nvx), var(ni)), index(var(nvx), var(ni))))).at(10),
+        ]).at(9),
+        ret(var(nsum)).at(11),
+    ];
+    nm.add(nf);
+    let mut njit = Jit::new();
+    njit.osr = true;
+    njit.max_call_depth = Some(1000);
+    let ncode = njit.compile(&nm).unwrap();
+    for steps in [0i64, 1, 5, 20] {
+        let want = crate::refinterp::run(&nm, "pair_osr", &[Value::I64(steps)]).0.unwrap();
+        let got = ncode.call("pair_osr", &[Value::I64(steps)]).unwrap();
+        assert_eq!(got, want, "pair_osr({steps})");
+    }
+
+    // 4. Affine reverse-swap (`p[k - j]`) and shift-left (`p[j] = p[j + 1]`) hoisting + exact OOB traps.
+    let mut fm = Module::new();
+    let lfi = fm.list_of(Ty::I64);
+    let mut ff = Function::new("rev_rot", &[("p", lfi), ("k", Ty::I64), ("r", Ty::I64)], Some(Ty::I64));
+    let (fp, fk, fr) = (ff.param(0), ff.param(1), ff.param(2));
+    let (fj, ftmp, ffirst) = (ff.local("j", Ty::I64), ff.local("tmp", Ty::I64), ff.local("first", Ty::I64));
+    ff.body = vec![
+        for_range(fj, int(0), floordiv(add(var(fk), int(1)), int(2)), vec![
+            set(ftmp, index(var(fp), var(fj))).at(1),
+            assign(Place { local: fp, path: vec![PlaceElem::Index(var(fj))] }, index(var(fp), sub(var(fk), var(fj)))).at(2),
+            assign(Place { local: fp, path: vec![PlaceElem::Index(sub(var(fk), var(fj)))] }, var(ftmp)).at(3),
+        ]).at(1),
+        set(ffirst, index(var(fp), int(0))).at(4),
+        for_range(fj, int(0), var(fr), vec![
+            assign(Place { local: fp, path: vec![PlaceElem::Index(var(fj))] }, index(var(fp), add(var(fj), int(1)))).at(5),
+        ]).at(5),
+        assign(Place { local: fp, path: vec![PlaceElem::Index(var(fr))] }, var(ffirst)).at(6),
+        ret(index(var(fp), int(0))).at(7),
+    ];
+    fm.add(ff);
+    let fcode = Jit::new().compile(&fm).unwrap();
+    let list6 = Value::List(vec![Value::I64(10), Value::I64(20), Value::I64(30), Value::I64(40), Value::I64(50), Value::I64(60)]);
+    let live_before = crate::abi::live_lists();
+    for (k, r) in [(0, 0), (3, 4), (5, 5), (4, 2)] {
+        let want = crate::refinterp::run(&fm, "rev_rot", &[list6.clone(), Value::I64(k), Value::I64(r)]).0.unwrap();
+        let got = fcode.call("rev_rot", &[list6.clone(), Value::I64(k), Value::I64(r)]).unwrap();
+        assert_eq!(got, want, "rev_rot(k={k}, r={r})");
+    }
+    assert_eq!(crate::abi::live_lists(), live_before, "zero leaked lists across non-faulting calls");
+    // Out-of-range k or r must still trap IndexOutOfRange via slow version!
+    assert_eq!(
+        fcode.call("rev_rot", &[list6.clone(), Value::I64(6), Value::I64(1)]).unwrap_err().runtime().unwrap().kind,
+        crate::ErrorKind::IndexOutOfRange
+    );
+    assert_eq!(
+        fcode.call("rev_rot", &[list6, Value::I64(2), Value::I64(6)]).unwrap_err().runtime().unwrap().kind,
+        crate::ErrorKind::IndexOutOfRange
+    );
+}
