@@ -3,7 +3,7 @@
 //! iterations. Execute the final iteration to preserve all loop-local values.
 use super::*;
 #[derive(Clone,PartialEq)]
-enum Symbol { Linear(i128,i128), Acc, Sum(i128,i128), Record(Vec<Symbol>) }
+enum Symbol { Linear(i128,i128), Acc, Sum(i128,i128), ModSum(i128,i128,i64), Record(Vec<Symbol>) }
 fn expr(e:&Expr, values:&HashMap<LocalId,Symbol>, bounds:&mut Vec<(i128,i128)>)->Option<Symbol> {
     use Symbol::*;
     let v=match &e.kind {
@@ -14,6 +14,7 @@ fn expr(e:&Expr, values:&HashMap<LocalId,Symbol>, bounds:&mut Vec<(i128,i128)>)-
             let (a,b)=(expr(a,values,bounds)?,expr(b,values,bounds)?);
             match (op,a,b) {
                 (BinOp::Add,Acc,Linear(a,b))|(BinOp::Add,Linear(a,b),Acc)=>Sum(a,b),
+                (BinOp::Mod,Sum(a,b),Linear(0,m)) if m>0 && i64::try_from(m).is_ok()=>ModSum(a,b,m as i64),
                 (BinOp::Add,Linear(a,b),Linear(c,d))=>Linear(a.checked_add(c)?,b.checked_add(d)?),
                 (BinOp::Sub,Linear(a,b),Linear(c,d))=>Linear(a.checked_sub(c)?,b.checked_sub(d)?),
                 (BinOp::Mul,Linear(a,b),Linear(0,d))|(BinOp::Mul,Linear(0,d),Linear(a,b))=>Linear(a.checked_mul(d)?,b.checked_mul(d)?),
@@ -25,7 +26,7 @@ fn expr(e:&Expr, values:&HashMap<LocalId,Symbol>, bounds:&mut Vec<(i128,i128)>)-
     if let Linear(a,b)=v {if i64::try_from(a).is_err()||i64::try_from(b).is_err(){return None;}bounds.push((a,b));}
     Some(v)
 }
-pub(super) struct Reduction { pub local:LocalId, pub initial:i64, pub a:i128, pub b:i128, pub bounds:Vec<(i128,i128)> }
+pub(super) struct Reduction { pub local:LocalId, pub initial:i64, pub a:i128, pub b:i128, pub bounds:Vec<(i128,i128)>, pub modulus:Option<i64> }
 pub(super) fn reduction(m:&Module,f:&Function,var:LocalId,body:&[Stmt],constants:&HashMap<LocalId,i64>)->Option<Reduction> {
     let mut assigned=HashSet::new();
     let mut defined=HashSet::from([var]);
@@ -49,9 +50,14 @@ pub(super) fn reduction(m:&Module,f:&Function,var:LocalId,body:&[Stmt],constants
         let invariant=carried.iter().filter(|l|**l!=local).all(|l| {
             constants.get(l).is_some_and(|n|values.get(l)==Some(&Symbol::Linear(0,*n as i128)))
         });
-        if valid&&invariant&&writes==1 {if let Some(Symbol::Sum(a,b))=values.get(&local) {
-            return Some(Reduction {local,initial,a:*a,b:*b,bounds});
-        }}
+        if valid&&invariant&&writes==1 {
+            match values.get(&local) {
+                Some(Symbol::Sum(a,b))=>return Some(Reduction {local,initial,a:*a,b:*b,bounds,modulus:None}),
+                Some(Symbol::ModSum(a,b,modulus)) if initial>=0&&initial<*modulus&&*a>=0&&*b>=0=>
+                    return Some(Reduction {local,initial,a:*a,b:*b,bounds,modulus:Some(*modulus)}),
+                _=>{}
+            }
+        }
     }
     None
 }
