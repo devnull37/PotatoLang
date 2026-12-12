@@ -30,6 +30,16 @@ impl Tensor {
     pub fn unique_raw_mut(&mut self) -> Option<&mut KernelTensor> {
         Rc::get_mut(&mut self.0).map(|v| &mut v.raw)
     }
+    /// Unwrap the owned `KernelTensor` when this handle is the sole non-scalar-carrier owner.
+    pub fn into_unique_raw(self) -> Result<KernelTensor, Self> {
+        if self.0.scalar {
+            return Err(self);
+        }
+        match Rc::try_unwrap(self.0) {
+            Ok(obj) => Ok(obj.raw),
+            Err(rc) => Err(Self(rc)),
+        }
+    }
     /// True when nothing else can see this tensor or its storage (I1: a writable numpy view needs it).
     pub fn is_sole_owner(&self) -> bool {
         Rc::strong_count(&self.0) == 1 && Rc::weak_count(&self.0) == 0 && self.0.raw.is_unique()
@@ -493,6 +503,50 @@ pub fn binary(op: &str, left: &Value, right: &Value) -> RtResult<Value> {
     }
     Ok(wrap(out))
 }
+/// Owned binary dispatch: reuses a consumed unique float tensor buffer in-place for
+/// tensor-scalar `+`, `-`, `*`, `/` (and commutative scalar-tensor `+`, `*`) before
+/// falling back to [`binary`].
+pub fn binary_owned(op: &str, left: Value, right: Value) -> RtResult<Value> {
+    use ptl_tensor::fused::TileBinary;
+    match (left, right) {
+        (Value::Tensor(mut t), rhs @ (Value::Int(_) | Value::Float(_) | Value::Bool(_)))
+            if t.raw().dtype().is_float()
+                && !t.is_scalar_carrier()
+                && matches!(op, "+" | "-" | "*" | "/") =>
+        {
+            let tb = match op {
+                "+" => TileBinary::Add,
+                "-" => TileBinary::Sub,
+                "*" => TileBinary::Mul,
+                "/" => TileBinary::Div,
+                _ => unreachable!(),
+            };
+            let s = scalar_number(&rhs)?;
+            if let Some(raw) = t.unique_raw_mut() {
+                if raw.try_binary_scalar_in_place_opts(tb, s, false)? {
+                    return Ok(Value::Tensor(t));
+                }
+            }
+            binary(op, &Value::Tensor(t), &rhs)
+        }
+        (lhs @ (Value::Int(_) | Value::Float(_) | Value::Bool(_)), Value::Tensor(mut t))
+            if t.raw().dtype().is_float()
+                && !t.is_scalar_carrier()
+                && matches!(op, "+" | "*") =>
+        {
+            let tb = if op == "+" { TileBinary::Add } else { TileBinary::Mul };
+            let s = scalar_number(&lhs)?;
+            if let Some(raw) = t.unique_raw_mut() {
+                if raw.try_binary_scalar_in_place_opts(tb, s, false)? {
+                    return Ok(Value::Tensor(t));
+                }
+            }
+            binary(op, &lhs, &Value::Tensor(t))
+        }
+        (left, right) => binary(op, &left, &right),
+    }
+}
+
 pub fn unary(op: &str, value: &Value) -> RtResult<Value> {
     let x = expect(value)?;
     let out = match op {

@@ -69,7 +69,7 @@ pub use dtype::{DType, Elem, ALL_DTYPES};
 pub use error::{ErrorKind, Result, TensorError};
 pub use io::{load_csv, load_csv_with, load_npy, parse_csv, read_npy, save_npy, write_npy, CsvOptions};
 pub use kernels::CmpOp;
-pub use ops::{concat, concatenate, cross_entropy, maximum, minimum, mse, onehot, stack, sum_to_shape, where_};
+pub use ops::{concat, concatenate, cross_entropy, maximum, minimum, mse, onehot, stack, sum_to_shape, where_, ScalarValue};
 pub use numpy::{hstack, vstack};
 pub use pool::{num_threads, par_min_elems, set_num_threads, set_par_min_elems};
 pub use rng::{manual_seed, Rng};

@@ -2,7 +2,7 @@
 
 use crate::dtype::Num;
 use crate::error::{bail, bail_shapes, Result};
-use crate::gemm::{gemm_epilogue, GemmActivation, GemmElem, GemmEpilogue, MatRef};
+use crate::gemm::{gemm_epilogue_checked, GemmActivation, GemmElem, GemmEpilogue, MatRef};
 use crate::shape::{at, broadcast_shapes, broadcast_yukon, numel, walk};
 use crate::{DType, Tensor};
 
@@ -95,15 +95,17 @@ impl Tensor {
         bshape.extend([k, n]);
         let a = a.broadcast_raw(&ashape)?;
         let b = other.broadcast_raw(&bshape)?;
-        let out = match self.dtype() {
-            DType::F32 => execute::<f32>(&a, &b, bias, &batch, m, n, k, activation),
-            DType::F64 => execute::<f64>(&a, &b, bias, &batch, m, n, k, activation),
-            DType::I32 => execute::<i32>(&a, &b, bias, &batch, m, n, k, activation),
-            DType::I64 => execute::<i64>(&a, &b, bias, &batch, m, n, k, activation),
+        let check_finite = !crate::nonfinite_allowed();
+        let (out, any_bad) = match self.dtype() {
+            DType::F32 => execute::<f32>(&a, &b, bias, &batch, m, n, k, activation, check_finite),
+            DType::F64 => execute::<f64>(&a, &b, bias, &batch, m, n, k, activation, check_finite),
+            DType::I32 => execute::<i32>(&a, &b, bias, &batch, m, n, k, activation, false),
+            DType::I64 => execute::<i64>(&a, &b, bias, &batch, m, n, k, activation, false),
             DType::Bool => bail!(DType, "matmul on bool tensors; use astype first"),
         };
-        let out = crate::numerics::checked(
+        let out = crate::numerics::checked_if(
             out.view_raw(shape.clone(), crate::shape::contiguous_strides(&shape), 0),
+            any_bad,
             &inputs,
             "matmul epilogue",
             false,
@@ -126,7 +128,8 @@ fn execute<T: GemmElem + Num>(
     n: usize,
     k: usize,
     activation: GemmActivation,
-) -> Tensor {
+    check_finite: bool,
+) -> (Tensor, bool) {
     let nb = batch.len();
     let total = numel(batch) * m * n;
     // Bias is only O(n). Packing absorbs stepped and negative bias strides.
@@ -142,6 +145,7 @@ fn execute<T: GemmElem + Num>(
         activation,
     };
     let (ad, bd) = (a.data::<T>(), b.data::<T>());
+    let mut any_bad = false;
     let out = unsafe {
         crate::storage::ABuf::<T>::from_uninit_fn(total, |optr| {
             let mut bi = 0;
@@ -151,7 +155,7 @@ fn execute<T: GemmElem + Num>(
                 [a.offset(), b.offset()],
                 |off, len, st| {
                     for i in 0..len {
-                        gemm_epilogue(
+                        let bad = gemm_epilogue_checked(
                             m,
                             n,
                             k,
@@ -168,7 +172,9 @@ fn execute<T: GemmElem + Num>(
                             optr.wrapping_add(bi * m * n),
                             n,
                             ep,
+                            check_finite,
                         );
+                        any_bad |= bad;
                         bi += 1;
                     }
                 },
@@ -177,5 +183,5 @@ fn execute<T: GemmElem + Num>(
     };
     let mut shape = crate::shape::SmallDims::from_slice(batch);
     shape.extend_from_slice(&[m, n]);
-    Tensor::from_buf(out, shape)
+    (Tensor::from_buf(out, shape), any_bad)
 }

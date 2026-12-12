@@ -91,6 +91,9 @@ fn cache_limit() -> usize {
 pub fn set_buffer_cache_limit(bytes: usize) {
     CACHE_LIMIT.store(bytes, Ordering::Relaxed);
     trim_cache(bytes);
+    if bytes == 0 {
+        drain_thread_pool();
+    }
 }
 
 /// Bytes currently held by the buffer cache.
@@ -111,21 +114,104 @@ fn trim_cache(limit: usize) {
     freed.into_iter().for_each(Block::free);
 }
 
+const TLS_POOL_MIN_BYTES: usize = 4 * 1024;
+const TLS_POOL_MAX_BYTES: usize = 256 * 1024;
+const TLS_POOL_CAP: usize = 4;
+
+struct TlsPool {
+    blocks: Vec<(usize, Block)>,
+}
+
+impl Drop for TlsPool {
+    fn drop(&mut self) {
+        let blocks = std::mem::take(&mut self.blocks);
+        crate::budget::without_metering(|| {
+            for (_, b) in blocks {
+                b.free();
+            }
+        });
+    }
+}
+
 thread_local! {
     static BYPASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TLS_POOL: std::cell::RefCell<TlsPool> = const { std::cell::RefCell::new(TlsPool { blocks: Vec::new() }) };
+}
+
+/// Drain this thread's small-buffer pool (freeing retained blocks without disturbing the budget meter).
+pub fn drain_thread_pool() {
+    let _ = TLS_POOL.try_with(|p| {
+        let blocks = std::mem::take(&mut p.borrow_mut().blocks);
+        if !blocks.is_empty() {
+            crate::budget::without_metering(|| {
+                for (_, b) in blocks {
+                    b.free();
+                }
+            });
+        }
+    });
 }
 
 /// Make this thread neither take buffers from nor return buffers to the process-wide cache.
 /// Sandboxes use it so their memory accounting sees every tensor allocation and release.
 pub fn set_thread_cache_bypass(on: bool) {
     BYPASS.with(|b| b.set(on));
+    if !on {
+        drain_thread_pool();
+    }
 }
 
 fn bypass() -> bool {
     BYPASS.try_with(|b| b.get()).unwrap_or(false)
 }
 
+fn tls_take(bytes: usize) -> Option<Block> {
+    if !(TLS_POOL_MIN_BYTES..=TLS_POOL_MAX_BYTES).contains(&bytes) || crate::profile::enabled() {
+        return None;
+    }
+    let blk = TLS_POOL.try_with(|p| {
+        let mut pool = p.borrow_mut();
+        let i = pool.blocks.iter().rposition(|(b, _)| *b == bytes)?;
+        Some(pool.blocks.swap_remove(i).1)
+    }).ok()??;
+    crate::budget::track(blk.layout.size() as isize);
+    Some(blk)
+}
+
+fn tls_put(bytes: usize, blk: Block) -> Option<Block> {
+    if !(TLS_POOL_MIN_BYTES..=TLS_POOL_MAX_BYTES).contains(&bytes)
+        || cache_limit() == 0
+        || crate::profile::enabled()
+    {
+        return Some(blk);
+    }
+    let layout_size = blk.layout.size() as isize;
+    let mut slot = Some(blk);
+    let stored = TLS_POOL
+        .try_with(|p| {
+            let mut pool = p.borrow_mut();
+            if pool.blocks.len() >= TLS_POOL_CAP {
+                let (_, ev) = pool.blocks.remove(0);
+                crate::budget::without_metering(|| ev.free());
+            }
+            if let Some(b) = slot.take() {
+                pool.blocks.push((bytes, b));
+            }
+        })
+        .is_ok()
+        && slot.is_none();
+    if stored {
+        crate::budget::track(-layout_size);
+        None
+    } else {
+        slot
+    }
+}
+
 fn cache_take(bytes: usize) -> Option<Block> {
+    if let Some(blk) = tls_take(bytes) {
+        return Some(blk);
+    }
     if bytes < CACHE_MIN_BYTES || bypass() {
         return None;
     }
@@ -137,6 +223,9 @@ fn cache_take(bytes: usize) -> Option<Block> {
 }
 
 fn cache_put(bytes: usize, blk: Block) {
+    let Some(blk) = tls_put(bytes, blk) else {
+        return;
+    };
     let limit = cache_limit();
     if bytes < CACHE_MIN_BYTES || bytes > limit || bypass() {
         blk.free();
@@ -316,6 +405,24 @@ impl<T: Pod> ABuf<T> {
             f(buf.as_mut_ptr());
         }
         buf.assume_init()
+    }
+
+    /// Reinterpret this 64-byte aligned buffer as an `ABuf<U>` of the exact same element width.
+    ///
+    /// # Safety
+    /// Caller must overwrite or have already written valid `U` values; `size_of::<T>() == size_of::<U>()`.
+    #[inline]
+    pub(crate) unsafe fn into_transmuted<U: Pod>(mut self) -> ABuf<U> {
+        debug_assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<U>());
+        let ptr = self.ptr.cast::<U>();
+        let len = self.len;
+        let block = self.block.take();
+        ABuf {
+            ptr,
+            len,
+            block,
+            _m: PhantomData,
+        }
     }
 }
 

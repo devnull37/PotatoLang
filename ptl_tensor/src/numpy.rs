@@ -344,25 +344,25 @@ impl Tensor {
         a.mul(&b)
     }
 
-    /// Elementwise `sin(x)` (float tensors).
+    /// Elementwise `sin(x)` (float tensors, AVX2 Cody-Waite + parallel).
     pub fn sin(&self) -> Result<Tensor> {
-        float_map(self, f32::sin, f64::sin)
+        float_map_ptr(self, simd::sin_f32_ptr, simd::sin_f64_ptr)
     }
-    /// Elementwise `cos(x)` (float tensors).
+    /// Elementwise `cos(x)` (float tensors, AVX2 Cody-Waite + parallel).
     pub fn cos(&self) -> Result<Tensor> {
-        float_map(self, f32::cos, f64::cos)
+        float_map_ptr(self, simd::cos_f32_ptr, simd::cos_f64_ptr)
     }
-    /// Elementwise `floor(x)` (float tensors).
+    /// Elementwise `floor(x)` (float tensors, AVX2 + parallel).
     pub fn floor(&self) -> Result<Tensor> {
-        float_map(self, f32::floor, f64::floor)
+        float_map_ptr(self, simd::floor_f32_ptr, simd::floor_f64_ptr)
     }
-    /// Elementwise `ceil(x)` (float tensors).
+    /// Elementwise `ceil(x)` (float tensors, AVX2 + parallel).
     pub fn ceil(&self) -> Result<Tensor> {
-        float_map(self, f32::ceil, f64::ceil)
+        float_map_ptr(self, simd::ceil_f32_ptr, simd::ceil_f64_ptr)
     }
-    /// Elementwise `round(x)` (float tensors).
+    /// Elementwise `round(x)` (float tensors, AVX2 + parallel).
     pub fn round(&self) -> Result<Tensor> {
-        float_map(self, f32::round, f64::round)
+        float_map_ptr(self, simd::round_f32_ptr, simd::round_f64_ptr)
     }
     /// Elementwise sign (`-1`, `0`, `+1`, preserving NaN).
     pub fn sign(&self) -> Result<Tensor> {
@@ -503,23 +503,36 @@ pub fn hstack(ts: &[&Tensor]) -> Result<Tensor> {
     concat(&refs, axis)
 }
 
-fn float_map(x: &Tensor, f32_fn: fn(f32) -> f32, f64_fn: fn(f64) -> f64) -> Result<Tensor> {
+fn float_map_ptr(
+    x: &Tensor,
+    f32_fn: unsafe fn(*const f32, *mut f32, usize),
+    f64_fn: unsafe fn(*const f64, *mut f64, usize),
+) -> Result<Tensor> {
     let xc = x.contiguous();
+    let min_chunk = (crate::pool::par_min_elems() / 2).max(1);
     match x.dtype() {
         DType::F32 => {
             let s = xc.contig_slice::<f32>();
+            let n = s.len();
             let out = unsafe {
-                ABuf::<f32>::from_uninit_fn(s.len(), |optr| {
-                    simd::map1_ptr(optr, s.as_ptr(), s.len(), f32_fn);
+                ABuf::<f32>::from_uninit_fn(n, |optr| {
+                    let optr_s = crate::storage::SyncPtr(optr);
+                    crate::pool::par_range_aligned(n, min_chunk, 64, |st, en| {
+                        f32_fn(s.as_ptr().add(st), optr_s.get().add(st), en - st);
+                    });
                 })
             };
             Ok(Tensor::from_buf(out, xc.shape()))
         }
         DType::F64 => {
             let s = xc.contig_slice::<f64>();
+            let n = s.len();
             let out = unsafe {
-                ABuf::<f64>::from_uninit_fn(s.len(), |optr| {
-                    simd::map1_ptr(optr, s.as_ptr(), s.len(), f64_fn);
+                ABuf::<f64>::from_uninit_fn(n, |optr| {
+                    let optr_s = crate::storage::SyncPtr(optr);
+                    crate::pool::par_range_aligned(n, min_chunk, 64, |st, en| {
+                        f64_fn(s.as_ptr().add(st), optr_s.get().add(st), en - st);
+                    });
                 })
             };
             Ok(Tensor::from_buf(out, xc.shape()))

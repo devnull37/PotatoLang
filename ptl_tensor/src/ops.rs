@@ -1,12 +1,19 @@
 //! Differentiable tensor operations (forward kernel + VJP recording).
 
 use crate::autograd::{needs_record, record};
-use crate::dtype::DType;
+use crate::dtype::{DType, Float};
 use crate::error::{bail, Result};
 use crate::kernels::{self as k, BinOp, CmpOp, RedOp, UnOp};
-use crate::numerics::{checked, checked_reduction, checked_softmax};
+use crate::numerics::{checked, checked_if, checked_reduction, checked_softmax_if};
 use crate::shape::norm_axis;
 use crate::tensor::{Idx, Tensor};
+
+/// Zero-allocation scalar reduction result.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScalarValue {
+    Float(f64),
+    Int(i64),
+}
 
 macro_rules! opt {
     ($need:expr, $e:expr) => {
@@ -72,12 +79,8 @@ impl Tensor {
 
     /// Elementwise `self + other` with broadcasting.
     pub fn add(&self, other: &Tensor) -> Result<Tensor> {
-        let out = checked(
-            k::binary(self, other, BinOp::Add)?,
-            &[self, other],
-            stringify!(BinOp::Add),
-            true,
-        )?;
+        let (raw, any_bad) = k::binary_checked(self, other, BinOp::Add, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self, other], stringify!(BinOp::Add), true)?;
         if !needs_record(&[self, other]) {
             return Ok(out);
         }
@@ -92,12 +95,8 @@ impl Tensor {
 
     /// Elementwise `self - other` with broadcasting.
     pub fn sub(&self, other: &Tensor) -> Result<Tensor> {
-        let out = checked(
-            k::binary(self, other, BinOp::Sub)?,
-            &[self, other],
-            stringify!(BinOp::Sub),
-            true,
-        )?;
+        let (raw, any_bad) = k::binary_checked(self, other, BinOp::Sub, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self, other], stringify!(BinOp::Sub), true)?;
         if !needs_record(&[self, other]) {
             return Ok(out);
         }
@@ -112,12 +111,8 @@ impl Tensor {
 
     /// Elementwise `self * other` with broadcasting.
     pub fn mul(&self, other: &Tensor) -> Result<Tensor> {
-        let out = checked(
-            k::binary(self, other, BinOp::Mul)?,
-            &[self, other],
-            stringify!(BinOp::Mul),
-            true,
-        )?;
+        let (raw, any_bad) = k::binary_checked(self, other, BinOp::Mul, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self, other], stringify!(BinOp::Mul), true)?;
         if !needs_record(&[self, other]) {
             return Ok(out);
         }
@@ -132,12 +127,8 @@ impl Tensor {
 
     /// Elementwise `self / other` with broadcasting.
     pub fn div(&self, other: &Tensor) -> Result<Tensor> {
-        let out = checked(
-            k::binary(self, other, BinOp::Div)?,
-            &[self, other],
-            stringify!(BinOp::Div),
-            true,
-        )?;
+        let (raw, any_bad) = k::binary_checked(self, other, BinOp::Div, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self, other], stringify!(BinOp::Div), true)?;
         if !needs_record(&[self, other]) {
             return Ok(out);
         }
@@ -155,12 +146,8 @@ impl Tensor {
 
     /// Elementwise `self ** other`. Ints: a negative exponent is an error.
     pub fn pow(&self, other: &Tensor) -> Result<Tensor> {
-        let out = checked(
-            k::binary(self, other, BinOp::Pow)?,
-            &[self, other],
-            stringify!(BinOp::Pow),
-            true,
-        )?;
+        let (raw, any_bad) = k::binary_checked(self, other, BinOp::Pow, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self, other], stringify!(BinOp::Pow), true)?;
         if !needs_record(&[self, other]) {
             return Ok(out);
         }
@@ -186,23 +173,15 @@ impl Tensor {
     /// Python `//` (floor division) with broadcasting. Ints: zero divisor is
     /// an error. The gradient is zero almost everywhere.
     pub fn floor_div(&self, other: &Tensor) -> Result<Tensor> {
-        let out = checked(
-            k::binary(self, other, BinOp::FloorDiv)?,
-            &[self, other],
-            stringify!(BinOp::FloorDiv),
-            true,
-        )?;
+        let (raw, any_bad) = k::binary_checked(self, other, BinOp::FloorDiv, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self, other], stringify!(BinOp::FloorDiv), true)?;
         Ok(record(out, &[self, other], |_, _| Ok(vec![None, None])))
     }
 
     /// Python `%` (floor modulo; the result has the divisor's sign).
     pub fn rem(&self, other: &Tensor) -> Result<Tensor> {
-        let out = checked(
-            k::binary(self, other, BinOp::Mod)?,
-            &[self, other],
-            stringify!(BinOp::Mod),
-            true,
-        )?;
+        let (raw, any_bad) = k::binary_checked(self, other, BinOp::Mod, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self, other], stringify!(BinOp::Mod), true)?;
         if !needs_record(&[self, other]) {
             return Ok(out);
         }
@@ -284,23 +263,24 @@ impl Tensor {
     }
 
     fn scalar_op_fast(&self, s: f64, op: BinOp, swap: bool, name: &str) -> Result<Tensor> {
+        let check_finite = !crate::nonfinite_allowed();
         if self.dtype() == DType::F32
             && s.is_finite()
             && !(s as f32).is_finite()
-            && !crate::nonfinite_allowed()
+            && check_finite
         {
             return Err(crate::TensorError::new(
                 crate::ErrorKind::Nonfinite,
                 "scalar cast to f32 created infinity from a finite input",
             ));
         }
-        let out = k::binary_scalar(self, s, op, swap)?;
-        if crate::nonfinite_allowed() || !crate::numerics::bad(&out) {
+        let (out, any_bad) = k::binary_scalar_checked(self, s, op, swap, check_finite)?;
+        if !any_bad {
             return Ok(out);
         }
         let sc = Tensor::scalar_dtype(s, self.dtype());
         let inputs: [&Tensor; 2] = if swap { [&sc, self] } else { [self, &sc] };
-        checked(out, &inputs, name, true)
+        checked_if(out, true, &inputs, name, true)
     }
 
     /// `self + s`
@@ -394,12 +374,8 @@ impl Tensor {
         }))
     }
     pub fn exp(&self) -> Result<Tensor> {
-        let out = checked(
-            k::unary(self, UnOp::Exp)?,
-            &[self],
-            stringify!(UnOp::Exp),
-            true,
-        )?;
+        let (raw, any_bad) = k::unary_checked(self, UnOp::Exp, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self], stringify!(UnOp::Exp), true)?;
         if !needs_record(&[self]) {
             return Ok(out);
         }
@@ -408,12 +384,8 @@ impl Tensor {
     }
     /// Natural log.
     pub fn log(&self) -> Result<Tensor> {
-        let out = checked(
-            k::unary(self, UnOp::Log)?,
-            &[self],
-            stringify!(UnOp::Log),
-            true,
-        )?;
+        let (raw, any_bad) = k::unary_checked(self, UnOp::Log, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self], stringify!(UnOp::Log), true)?;
         if !needs_record(&[self]) {
             return Ok(out);
         }
@@ -421,12 +393,8 @@ impl Tensor {
         Ok(record(out, &[self], move |g, _| Ok(vec![Some(g.div(&x)?)])))
     }
     pub fn tanh(&self) -> Result<Tensor> {
-        let out = checked(
-            k::unary(self, UnOp::Tanh)?,
-            &[self],
-            stringify!(UnOp::Tanh),
-            true,
-        )?;
+        let (raw, any_bad) = k::unary_checked(self, UnOp::Tanh, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self], stringify!(UnOp::Tanh), true)?;
         if !needs_record(&[self]) {
             return Ok(out);
         }
@@ -436,12 +404,8 @@ impl Tensor {
         }))
     }
     pub fn sigmoid(&self) -> Result<Tensor> {
-        let out = checked(
-            k::unary(self, UnOp::Sigmoid)?,
-            &[self],
-            stringify!(UnOp::Sigmoid),
-            true,
-        )?;
+        let (raw, any_bad) = k::unary_checked(self, UnOp::Sigmoid, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self], stringify!(UnOp::Sigmoid), true)?;
         if !needs_record(&[self]) {
             return Ok(out);
         }
@@ -463,12 +427,8 @@ impl Tensor {
         }))
     }
     pub fn sqrt(&self) -> Result<Tensor> {
-        let out = checked(
-            k::unary(self, UnOp::Sqrt)?,
-            &[self],
-            stringify!(UnOp::Sqrt),
-            true,
-        )?;
+        let (raw, any_bad) = k::unary_checked(self, UnOp::Sqrt, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self], stringify!(UnOp::Sqrt), true)?;
         if !needs_record(&[self]) {
             return Ok(out);
         }
@@ -480,29 +440,54 @@ impl Tensor {
 
     /// GELU, exact form `x * Phi(x)` with the Gaussian CDF (PyTorch default).
     pub fn gelu(&self) -> Result<Tensor> {
-        let out = checked(
-            k::unary(self, UnOp::Gelu)?,
-            &[self],
-            stringify!(UnOp::Gelu),
-            true,
-        )?;
+        let (raw, any_bad) = k::unary_checked(self, UnOp::Gelu, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self], stringify!(UnOp::Gelu), true)?;
         if !needs_record(&[self]) {
             return Ok(out);
         }
         let x = self.detach();
         Ok(record(out, &[self], move |g, _| {
-            // d/dx = Phi(x) + x * phi(x)
-            let d: Vec<f64> = x
-                .to_f64_vec()
-                .into_iter()
-                .map(|v| {
-                    let cdf =
-                        0.5 * (1.0 + crate::dtype::erf_f64(v * std::f64::consts::FRAC_1_SQRT_2));
-                    let pdf = (-0.5 * v * v).exp() / (2.0 * std::f64::consts::PI).sqrt();
-                    cdf + v * pdf
-                })
-                .collect();
-            let d = Tensor::from_f64s(&d, x.shape(), x.dtype())?;
+            // d/dx = Phi(x) + x * phi(x), computed in native dtype without Vec<f64> copy.
+            let xc = x.contiguous();
+            let n = xc.numel();
+            let inv_sqrt2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+            let d = match xc.dtype() {
+                DType::F32 => {
+                    let xs = xc.contig_slice::<f32>();
+                    let buf = unsafe {
+                        crate::storage::ABuf::<f32>::from_uninit_fn(n, |optr| {
+                            let op = crate::storage::SyncPtr(optr);
+                            crate::pool::par_range_aligned(n, crate::pool::par_min_elems() / 2, 64, |s, e| {
+                                for i in s..e {
+                                    let v = xs[i] as f64;
+                                    let cdf = 0.5 * (1.0 + crate::dtype::erf_f64(v * std::f64::consts::FRAC_1_SQRT_2));
+                                    let pdf = (-0.5 * v * v).exp() * inv_sqrt2pi;
+                                    op.get().add(i).write((cdf + v * pdf) as f32);
+                                }
+                            });
+                        })
+                    };
+                    Tensor::from_buf(buf, x.shape())
+                }
+                DType::F64 => {
+                    let xs = xc.contig_slice::<f64>();
+                    let buf = unsafe {
+                        crate::storage::ABuf::<f64>::from_uninit_fn(n, |optr| {
+                            let op = crate::storage::SyncPtr(optr);
+                            crate::pool::par_range_aligned(n, crate::pool::par_min_elems() / 2, 64, |s, e| {
+                                for i in s..e {
+                                    let v = xs[i];
+                                    let cdf = 0.5 * (1.0 + crate::dtype::erf_f64(v * std::f64::consts::FRAC_1_SQRT_2));
+                                    let pdf = (-0.5 * v * v).exp() * inv_sqrt2pi;
+                                    op.get().add(i).write(cdf + v * pdf);
+                                }
+                            });
+                        })
+                    };
+                    Tensor::from_buf(buf, x.shape())
+                }
+                _ => unreachable!(),
+            };
             Ok(vec![Some(g.mul(&d)?)])
         }))
     }
@@ -664,6 +649,177 @@ impl Tensor {
     }
     pub fn min_axis(&self, axis: isize, keepdim: bool) -> Result<Tensor> {
         self.min_opt(Some(axis), keepdim)
+    }
+
+    #[inline]
+    fn check_scalar_finite(&self, v: f64, op: &str) -> Result<f64> {
+        if v.is_finite() || crate::nonfinite_allowed() || crate::numerics::bad(self) {
+            return Ok(v);
+        }
+        Err(crate::TensorError::new(
+            crate::ErrorKind::Nonfinite,
+            format!("{op} produced non-finite value from finite inputs"),
+        ))
+    }
+
+    /// Zero-allocation full sum returning a typed scalar (no 0-d Tensor allocation).
+    pub fn sum_scalar(&self) -> Result<ScalarValue> {
+        let n = self.numel();
+        let xc = self.contiguous();
+        match self.dtype() {
+            DType::F64 => {
+                let s = if n == 0 {
+                    0.0
+                } else {
+                    k::tree_fold_op(xc.contig_slice::<f64>(), 0.0f64, RedOp::Sum)
+                };
+                Ok(ScalarValue::Float(self.check_scalar_finite(s, "sum")?))
+            }
+            DType::F32 => {
+                let s = if n == 0 {
+                    0.0f32
+                } else {
+                    k::tree_fold_op(xc.contig_slice::<f32>(), 0.0f32, RedOp::Sum)
+                };
+                Ok(ScalarValue::Float(self.check_scalar_finite(s as f64, "sum")?))
+            }
+            DType::I64 => {
+                let s = if n == 0 {
+                    0i64
+                } else {
+                    k::tree_fold_op(xc.contig_slice::<i64>(), 0i64, RedOp::Sum)
+                };
+                Ok(ScalarValue::Int(s))
+            }
+            DType::I32 => {
+                let s = if n == 0 {
+                    0i32
+                } else {
+                    k::tree_fold_op(xc.contig_slice::<i32>(), 0i32, RedOp::Sum)
+                };
+                Ok(ScalarValue::Int(s as i64))
+            }
+            DType::Bool => bail!(DType, "reductions need a numeric tensor; use astype(i64) first"),
+        }
+    }
+
+    /// Zero-allocation full mean returning `f64` (float tensors only).
+    pub fn mean_scalar(&self) -> Result<f64> {
+        if !self.dtype().is_float() {
+            bail!(
+                DType,
+                "mean needs a float tensor, got {}; cast first",
+                self.dtype()
+            )
+        }
+        let n = self.numel();
+        if n == 0 {
+            return self.check_scalar_finite(0.0 / 0.0, "mean");
+        }
+        let xc = self.contiguous();
+        match self.dtype() {
+            DType::F64 => {
+                let s = k::tree_fold_op(xc.contig_slice::<f64>(), 0.0f64, RedOp::Sum);
+                let _ = self.check_scalar_finite(s, "sum")?;
+                self.check_scalar_finite(s / n as f64, "mean")
+            }
+            DType::F32 => {
+                let s = k::tree_fold_op(xc.contig_slice::<f32>(), 0.0f32, RedOp::Sum);
+                let _ = self.check_scalar_finite(s as f64, "sum")?;
+                let m = s / n as f32;
+                self.check_scalar_finite(m as f64, "mean")
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Zero-allocation full max returning a typed scalar.
+    pub fn max_scalar(&self) -> Result<ScalarValue> {
+        self.minmax_scalar(RedOp::Max)
+    }
+
+    /// Zero-allocation full min returning a typed scalar.
+    pub fn min_scalar(&self) -> Result<ScalarValue> {
+        self.minmax_scalar(RedOp::Min)
+    }
+
+    fn minmax_scalar(&self, op: RedOp) -> Result<ScalarValue> {
+        let n = self.numel();
+        if !self.dtype().is_numeric() {
+            bail!(DType, "reductions need a numeric tensor; use astype(i64) first")
+        }
+        if n == 0 {
+            bail!(Empty, "max/min of an empty axis (zero-size reduction has no identity)")
+        }
+        let xc = self.contiguous();
+        match self.dtype() {
+            DType::F64 => {
+                let s = xc.contig_slice::<f64>();
+                let v = k::tree_fold_op(s, s[0], op);
+                Ok(ScalarValue::Float(self.check_scalar_finite(v, "reduction")?))
+            }
+            DType::F32 => {
+                let s = xc.contig_slice::<f32>();
+                let v = k::tree_fold_op(s, s[0], op);
+                Ok(ScalarValue::Float(self.check_scalar_finite(v as f64, "reduction")?))
+            }
+            DType::I64 => {
+                let s = xc.contig_slice::<i64>();
+                Ok(ScalarValue::Int(k::tree_fold_op(s, s[0], op)))
+            }
+            DType::I32 => {
+                let s = xc.contig_slice::<i32>();
+                Ok(ScalarValue::Int(k::tree_fold_op(s, s[0], op) as i64))
+            }
+            DType::Bool => unreachable!(),
+        }
+    }
+
+    /// Zero-allocation fused `max(abs(self))` in a single 4-YMM AVX2 pass.
+    pub fn abs_max_scalar(&self) -> Result<ScalarValue> {
+        let n = self.numel();
+        if !self.dtype().is_numeric() {
+            bail!(DType, "reductions need a numeric tensor; use astype(i64) first")
+        }
+        if n == 0 {
+            bail!(Empty, "max/min of an empty axis (zero-size reduction has no identity)")
+        }
+        let xc = self.contiguous();
+        match self.dtype() {
+            DType::F64 => {
+                let s = xc.contig_slice::<f64>();
+                let v = f64::simd_abs_max(s);
+                Ok(ScalarValue::Float(self.check_scalar_finite(v, "abs_max")?))
+            }
+            DType::F32 => {
+                let s = xc.contig_slice::<f32>();
+                let v = f32::simd_abs_max(s);
+                Ok(ScalarValue::Float(self.check_scalar_finite(v as f64, "abs_max")?))
+            }
+            DType::I64 => {
+                let s = xc.contig_slice::<i64>();
+                let mut best = s[0].wrapping_abs();
+                for &v in &s[1..] {
+                    let a = v.wrapping_abs();
+                    if a > best {
+                        best = a;
+                    }
+                }
+                Ok(ScalarValue::Int(best))
+            }
+            DType::I32 => {
+                let s = xc.contig_slice::<i32>();
+                let mut best = s[0].wrapping_abs();
+                for &v in &s[1..] {
+                    let a = v.wrapping_abs();
+                    if a > best {
+                        best = a;
+                    }
+                }
+                Ok(ScalarValue::Int(best as i64))
+            }
+            DType::Bool => unreachable!(),
+        }
     }
 
     /// Index of the first maximum (i64, NumPy). `axis = None` indexes the
@@ -1184,7 +1340,8 @@ impl Tensor {
     }
 
     fn matmul_nd(&self, other: &Tensor) -> Result<Tensor> {
-        let out = checked(k::matmul_raw(self, other)?, &[self, other], "matmul", false)?;
+        let (raw, any_bad) = k::matmul_raw_checked(self, other, !crate::nonfinite_allowed())?;
+        let out = checked_if(raw, any_bad, &[self, other], "matmul", false)?;
         if !needs_record(&[self, other]) {
             return Ok(out);
         }
@@ -1208,7 +1365,8 @@ impl Tensor {
                 .softmax(-1)?
                 .transpose(ax as isize, -1);
         }
-        let out = checked_softmax(k::softmax_last(self, false)?, self, "softmax")?;
+        let (raw, any_bad) = k::softmax_last_checked(self, false, !crate::nonfinite_allowed())?;
+        let out = checked_softmax_if(raw, any_bad, self, "softmax")?;
         if !needs_record(&[self]) {
             return Ok(out);
         }
@@ -1228,7 +1386,8 @@ impl Tensor {
                 .log_softmax(-1)?
                 .transpose(ax as isize, -1);
         }
-        let out = checked_softmax(k::softmax_last(self, true)?, self, "log_softmax")?;
+        let (raw, any_bad) = k::softmax_last_checked(self, true, !crate::nonfinite_allowed())?;
+        let out = checked_softmax_if(raw, any_bad, self, "log_softmax")?;
         if !needs_record(&[self]) {
             return Ok(out);
         }

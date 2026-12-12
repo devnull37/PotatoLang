@@ -4,6 +4,11 @@
 //! thread, and returns when every task has finished. Nested calls from inside
 //! a task run serially, so there is no oversubscription.
 //!
+//! Hot-path dispatch and join are lock-free: workers spin briefly on a
+//! generation counter and enter the active job via a single atomic gate CAS,
+//! avoiding mutex contention on back-to-back GEMM / elementwise jobs. Workers
+//! park on a condvar only after spinning out.
+//!
 //! The global pool is sized once (`PTL_THREADS`, else the CPU count);
 //! [`set_num_threads`] lowers the number of threads that take part in later
 //! jobs without restarting the pool. Elementwise kernels go parallel only
@@ -18,27 +23,44 @@ use std::thread;
 
 type TaskFn = dyn Fn(usize) + Sync;
 
+#[repr(align(64))]
+struct CachePadded<T>(T);
+
+/// Packed `gate` layout:
+/// - bits 32..64: low 32 bits of `generation` (prevents ABA between jobs)
+/// - bit 31: `OPEN_BIT` (1 while workers may enter the current job)
+/// - bits 0..31: active worker count currently executing the job
+const OPEN_BIT: u64 = 1u64 << 31;
+const ACTIVE_MASK: u64 = OPEN_BIT - 1;
+const WORKER_SPIN_ITERS: u32 = 24_000;
+const CALLER_SPIN_ITERS: u32 = 16_000;
+
 struct Job {
     f: *const TaskFn,
     n: usize,
-    /// Workers with an index >= this skip the job.
-    max_workers: usize,
-    next: AtomicUsize,
+    next: CachePadded<AtomicUsize>,
     panicked: AtomicBool,
 }
 
-struct State {
-    job: usize, // *const Job, 0 when idle
-    generation: u64,
-    active: usize,
-    shutdown: bool,
-}
-
 struct Shared {
-    state: Mutex<State>,
+    /// Monotonic job generation. Incremented by the caller after publishing `job_ptr`/`gate`.
+    generation: CachePadded<AtomicU64>,
+    /// Packed `(gen_lo32 << 32) | OPEN_BIT | active_workers`.
+    gate: CachePadded<AtomicU64>,
+    /// Current `*const Job` (valid whenever `OPEN_BIT` is set or `active_workers > 0`).
+    job_ptr: CachePadded<AtomicUsize>,
+    /// Workers with `index >= max_workers` skip the current job.
+    max_workers: CachePadded<AtomicUsize>,
+    /// Count of workers currently parked (or entering park) on `work_cv`.
+    parked: CachePadded<AtomicUsize>,
+    /// True while the caller is parked (or entering park) on `done_cv`.
+    caller_parked: CachePadded<AtomicBool>,
+    /// Set on `ThreadPool::drop`.
+    shutdown: AtomicBool,
+    /// Cold-path lock for sleeping/waking workers and the caller.
+    park_lock: Mutex<()>,
     work_cv: Condvar,
     done_cv: Condvar,
-    generation: AtomicU64,
 }
 
 /// Persistent worker pool.
@@ -52,13 +74,14 @@ thread_local! {
     static IN_POOL: Cell<bool> = const { Cell::new(false) };
 }
 
+#[inline]
 fn run_tasks(job: &Job) {
     loop {
-        let i = job.next.fetch_add(1, Ordering::Relaxed);
+        let i = job.next.0.fetch_add(1, Ordering::Relaxed);
         if i >= job.n {
             break;
         }
-        // SAFETY: the caller of parallel_for keeps `f` alive until all workers are done.
+        // SAFETY: the caller of parallel_for keeps `f` alive until all workers exit `gate`.
         let f = unsafe { &*job.f };
         if catch_unwind(AssertUnwindSafe(|| f(i))).is_err() {
             job.panicked.store(true, Ordering::Relaxed);
@@ -70,39 +93,70 @@ fn worker(shared: Arc<Shared>, index: usize) {
     IN_POOL.with(|c| c.set(true));
     let mut seen = 0u64;
     loop {
-        // Short spin so back-to-back jobs (GEMM tiles, layers) skip the condvar wake-up.
-        let mut spins = 0;
-        while shared.generation.load(Ordering::Acquire) == seen && spins < 4_000 {
-            std::hint::spin_loop();
-            spins += 1;
-        }
-        let jobp;
-        {
-            let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-            loop {
-                if st.shutdown {
+        let mut gen = shared.generation.0.load(Ordering::Acquire);
+        if gen == seen {
+            let mut spins = 0u32;
+            while spins < WORKER_SPIN_ITERS {
+                if shared.shutdown.load(Ordering::Relaxed) {
                     return;
                 }
-                if st.job != 0 && st.generation != seen {
+                gen = shared.generation.0.load(Ordering::Acquire);
+                if gen != seen {
                     break;
                 }
-                if st.generation != seen && st.job == 0 {
-                    seen = st.generation; // missed a finished job
+                std::hint::spin_loop();
+                spins += 1;
+            }
+            if gen == seen {
+                let mut lk = shared.park_lock.lock().unwrap_or_else(|e| e.into_inner());
+                shared.parked.0.fetch_add(1, Ordering::SeqCst);
+                loop {
+                    if shared.shutdown.load(Ordering::Acquire) {
+                        shared.parked.0.fetch_sub(1, Ordering::Relaxed);
+                        return;
+                    }
+                    gen = shared.generation.0.load(Ordering::SeqCst);
+                    if gen != seen {
+                        break;
+                    }
+                    lk = shared.work_cv.wait(lk).unwrap_or_else(|e| e.into_inner());
                 }
-                st = shared.work_cv.wait(st).unwrap_or_else(|e| e.into_inner());
+                shared.parked.0.fetch_sub(1, Ordering::Relaxed);
             }
-            seen = st.generation;
-            // SAFETY: the job outlives every worker that registers as active.
-            if index >= unsafe { (*(st.job as *const Job)).max_workers } {
-                continue;
-            }
-            st.active += 1;
-            jobp = st.job;
         }
+        seen = gen;
+        if index >= shared.max_workers.0.load(Ordering::Acquire) {
+            continue;
+        }
+        // Try to enter the job's gate for this exact generation.
+        let gen_hi = (gen as u32 as u64) << 32;
+        let mut g = shared.gate.0.load(Ordering::Acquire);
+        let entered = loop {
+            if (g & !ACTIVE_MASK) != (gen_hi | OPEN_BIT) {
+                break false;
+            }
+            match shared.gate.0.compare_exchange_weak(
+                g,
+                g + 1,
+                Ordering::Acquire,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break true,
+                Err(cur) => g = cur,
+            }
+        };
+        if !entered {
+            continue;
+        }
+        let jobp = shared.job_ptr.0.load(Ordering::Relaxed);
+        // SAFETY: `gate` holds our active ref, so the caller cannot return until we decrement it.
         run_tasks(unsafe { &*(jobp as *const Job) });
-        let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.active -= 1;
-        if st.active == 0 {
+
+        // Leave the gate. If the caller already closed `OPEN_BIT` and we were the last worker,
+        // wake the caller if it parked on `done_cv`.
+        let prev = shared.gate.0.fetch_sub(1, Ordering::SeqCst);
+        if (prev & OPEN_BIT) == 0 && (prev & ACTIVE_MASK) == 1 && shared.caller_parked.0.load(Ordering::SeqCst) {
+            let _lk = shared.park_lock.lock().unwrap_or_else(|e| e.into_inner());
             shared.done_cv.notify_all();
         }
     }
@@ -112,10 +166,16 @@ impl ThreadPool {
     /// Create a pool that uses `threads` threads in total (including the caller).
     pub fn new(threads: usize) -> ThreadPool {
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { job: 0, generation: 0, active: 0, shutdown: false }),
+            generation: CachePadded(AtomicU64::new(0)),
+            gate: CachePadded(AtomicU64::new(0)),
+            job_ptr: CachePadded(AtomicUsize::new(0)),
+            max_workers: CachePadded(AtomicUsize::new(0)),
+            parked: CachePadded(AtomicUsize::new(0)),
+            caller_parked: CachePadded(AtomicBool::new(false)),
+            shutdown: AtomicBool::new(false),
+            park_lock: Mutex::new(()),
             work_cv: Condvar::new(),
             done_cv: Condvar::new(),
-            generation: AtomicU64::new(0),
         });
         let workers = threads.max(1) - 1;
         for i in 0..workers {
@@ -125,7 +185,11 @@ impl ThreadPool {
                 .spawn(move || worker(s, i))
                 .expect("spawn tensor worker");
         }
-        ThreadPool { shared, workers, run_lock: Mutex::new(()) }
+        ThreadPool {
+            shared,
+            workers,
+            run_lock: Mutex::new(()),
+        }
     }
 
     /// Total threads that run tasks (workers + caller).
@@ -152,27 +216,54 @@ impl ThreadPool {
             return;
         }
         let _run = self.run_lock.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: we do not return before every worker that took the job is done.
+        // SAFETY: we do not return before every worker that entered `gate` has exited.
         let fp: *const (dyn Fn(usize) + Sync + '_) = f;
         let fp: *const TaskFn = unsafe { std::mem::transmute(fp) };
-        let job = Job { f: fp, n, max_workers: threads - 1, next: AtomicUsize::new(0), panicked: AtomicBool::new(false) };
-        {
-            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.job = &job as *const Job as usize;
-            st.generation += 1;
-            self.shared.generation.store(st.generation, Ordering::Release);
+        let job = Job {
+            f: fp,
+            n,
+            next: CachePadded(AtomicUsize::new(0)),
+            panicked: AtomicBool::new(false),
+        };
+        let next_gen = self.shared.generation.0.load(Ordering::Relaxed).wrapping_add(1);
+        let gen_hi = (next_gen as u32 as u64) << 32;
+        let max_w = (threads - 1).min(self.workers);
+
+        // Publish job metadata, open the gate, then bump generation (SeqCst pairs with `parked`).
+        self.shared.job_ptr.0.store(&job as *const Job as usize, Ordering::Relaxed);
+        self.shared.max_workers.0.store(max_w, Ordering::Relaxed);
+        self.shared.gate.0.store(gen_hi | OPEN_BIT, Ordering::Release);
+        self.shared.generation.0.store(next_gen, Ordering::SeqCst);
+
+        if self.shared.parked.0.load(Ordering::SeqCst) > 0 {
+            let _lk = self.shared.park_lock.lock().unwrap_or_else(|e| e.into_inner());
             self.shared.work_cv.notify_all();
         }
+
         IN_POOL.with(|c| c.set(true));
         run_tasks(&job);
         IN_POOL.with(|c| c.set(false));
-        {
-            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.job = 0;
-            while st.active > 0 {
-                st = self.shared.done_cv.wait(st).unwrap_or_else(|e| e.into_inner());
+
+        // Close the gate so no late worker can enter this job, then wait for active workers to finish.
+        let prev = self.shared.gate.0.fetch_and(!OPEN_BIT, Ordering::SeqCst);
+        let mut active = prev & ACTIVE_MASK;
+        if active != 0 {
+            let mut spins = 0u32;
+            while active != 0 && spins < CALLER_SPIN_ITERS {
+                std::hint::spin_loop();
+                active = self.shared.gate.0.load(Ordering::Acquire) & ACTIVE_MASK;
+                spins += 1;
+            }
+            if active != 0 {
+                let mut lk = self.shared.park_lock.lock().unwrap_or_else(|e| e.into_inner());
+                self.shared.caller_parked.0.store(true, Ordering::SeqCst);
+                while (self.shared.gate.0.load(Ordering::SeqCst) & ACTIVE_MASK) != 0 {
+                    lk = self.shared.done_cv.wait(lk).unwrap_or_else(|e| e.into_inner());
+                }
+                self.shared.caller_parked.0.store(false, Ordering::Relaxed);
             }
         }
+        self.shared.job_ptr.0.store(0, Ordering::Relaxed);
         if job.panicked.load(Ordering::Relaxed) {
             panic!("a ptl_tensor parallel task panicked");
         }
@@ -181,8 +272,8 @@ impl ThreadPool {
 
 impl Drop for ThreadPool {
     fn drop(&mut self) {
-        let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.shutdown = true;
+        self.shared.shutdown.store(true, Ordering::SeqCst);
+        let _lk = self.shared.park_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.shared.work_cv.notify_all();
     }
 }

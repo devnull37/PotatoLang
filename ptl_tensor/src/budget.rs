@@ -29,9 +29,8 @@ thread_local! {
     };
 }
 
-/// Threads with a started meter (fast path: zero means nothing to record).
-static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-/// Combined count of active budget meters + profile sessions so GlobalAlloc checks ONE atomic.
+/// Combined count of active budget meters + profile sessions so `GlobalAlloc`,
+/// `budget::is_active`, and `budget::track` check ONE atomic.
 static HOOKS_ACTIVE: AtomicUsize = AtomicUsize::new(0);
 /// Set once the metering allocator has seen an allocation on a metered thread.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -47,6 +46,21 @@ pub(crate) fn hook_sub() {
 #[inline]
 pub(crate) fn any_hook_active() -> bool {
     HOOKS_ACTIVE.load(Ordering::Relaxed) != 0
+}
+
+/// Run `f` without updating this thread's live-heap meter (used when freeing
+/// already-accounted blocks evicted from the thread-local buffer pool).
+#[inline]
+pub(crate) fn without_metering<R>(f: impl FnOnce() -> R) -> R {
+    if HOOKS_ACTIVE.load(Ordering::Relaxed) == 0 {
+        return f();
+    }
+    let was = METER.try_with(|m| m.active.replace(false)).unwrap_or(false);
+    let r = f();
+    if was {
+        let _ = METER.try_with(|m| m.active.set(true));
+    }
+    r
 }
 
 /// The saved meter of a thread (restored when a nested meter stops).
@@ -72,7 +86,13 @@ pub struct Reading {
 pub fn start(limit: usize) -> Saved {
     let limit = limit.min(isize::MAX as usize) as isize;
     let saved = METER.with(|m| {
-        let saved = Saved { active: m.active.get(), live: m.live.get(), peak: m.peak.get(), limit: m.limit.get(), over: m.over.get() };
+        let saved = Saved {
+            active: m.active.get(),
+            live: m.live.get(),
+            peak: m.peak.get(),
+            limit: m.limit.get(),
+            over: m.over.get(),
+        };
         m.live.set(0);
         m.peak.set(0);
         m.limit.set(limit);
@@ -80,8 +100,9 @@ pub fn start(limit: usize) -> Saved {
         m.active.set(true);
         saved
     });
-    ACTIVE.fetch_add(1, Ordering::SeqCst);
-    HOOKS_ACTIVE.fetch_add(1, Ordering::SeqCst);
+    // Single Relaxed RMW: `METER` is thread-local, so program order on the calling
+    // thread guarantees visibility to `track()`/`is_active()` without `SeqCst`.
+    HOOKS_ACTIVE.fetch_add(1, Ordering::Relaxed);
     saved
 }
 
@@ -95,8 +116,7 @@ pub fn stop(saved: Saved) -> Reading {
         m.limit.set(saved.limit);
         m.over.set(saved.over);
     });
-    HOOKS_ACTIVE.fetch_sub(1, Ordering::SeqCst);
-    ACTIVE.fetch_sub(1, Ordering::SeqCst);
+    HOOKS_ACTIVE.fetch_sub(1, Ordering::Relaxed);
     reading
 }
 
@@ -128,7 +148,7 @@ pub fn read() -> Reading {
 
 /// Whether `bytes` more would pass the limit of this thread's meter.
 pub fn would_exceed(bytes: usize) -> Option<Reading> {
-    if ACTIVE.load(Ordering::Relaxed) == 0 {
+    if HOOKS_ACTIVE.load(Ordering::Relaxed) == 0 {
         return None;
     }
     let active = METER.with(|m| m.active.get());
@@ -139,7 +159,7 @@ pub fn would_exceed(bytes: usize) -> Option<Reading> {
 /// True when the calling thread is inside a started sandbox memory meter.
 #[inline]
 pub fn is_active() -> bool {
-    if ACTIVE.load(Ordering::Relaxed) == 0 {
+    if HOOKS_ACTIVE.load(Ordering::Relaxed) == 0 {
         return false;
     }
     METER.try_with(|m| m.active.get()).unwrap_or(false)
@@ -153,7 +173,7 @@ pub fn installed() -> bool {
 /// Record a change of `delta` heap bytes on this thread (called by the allocator).
 #[inline]
 pub fn track(delta: isize) {
-    if ACTIVE.load(Ordering::Relaxed) == 0 {
+    if HOOKS_ACTIVE.load(Ordering::Relaxed) == 0 {
         return;
     }
     track_slow(delta);

@@ -106,15 +106,58 @@ fn dt(a: &Args, pos: usize, default: DType) -> RtResult<DType> {
         .transpose()
         .map(|d| d.unwrap_or(default))
 }
-fn dims(v: &Value) -> RtResult<Vec<isize>> {
-    match v {
-        Value::Int(i) => Ok(vec![*i as isize]),
-        Value::List(_) | Value::Tuple(_) => {
-            v.iter()?.map(|v| integer(&v).map(|n| n as isize)).collect()
+enum InlineDims {
+    Small([isize; 6], usize),
+    Heap(Vec<isize>),
+}
+impl InlineDims {
+    #[inline]
+    fn as_slice(&self) -> &[isize] {
+        match self {
+            InlineDims::Small(a, n) => &a[..*n],
+            InlineDims::Heap(v) => v.as_slice(),
         }
+    }
+}
+fn dims_from_slice(items: &[Value]) -> RtResult<InlineDims> {
+    if items.len() <= 6 {
+        let mut buf = [0isize; 6];
+        for (i, v) in items.iter().enumerate() {
+            buf[i] = integer(v)? as isize;
+        }
+        return Ok(InlineDims::Small(buf, items.len()));
+    }
+    Ok(InlineDims::Heap(
+        items.iter().map(|v| integer(v).map(|n| n as isize)).collect::<RtResult<Vec<_>>>()?,
+    ))
+}
+fn dims_inline(v: &Value) -> RtResult<InlineDims> {
+    match v {
+        Value::Int(i) => {
+            let mut buf = [0isize; 6];
+            buf[0] = *i as isize;
+            Ok(InlineDims::Small(buf, 1))
+        }
+        Value::Tuple(t) => dims_from_slice(t.as_slice()),
+        Value::List(l) => dims_from_slice(l.as_slice()),
         _ => Err(Fault::wrong_type(
             "shape/axes must be an int or tuple/list of ints",
         )),
+    }
+}
+fn dims(v: &Value) -> RtResult<Vec<isize>> {
+    Ok(dims_inline(v)?.as_slice().to_vec())
+}
+#[inline]
+fn scalar_val_to_value(sv: ptl_tensor::ScalarValue) -> RtResult<Value> {
+    match sv {
+        ptl_tensor::ScalarValue::Float(v) => {
+            if v.is_nan() {
+                return Err(Fault::out_of_range("NaN cannot be a scalar value"));
+            }
+            Ok(Value::Float(v))
+        }
+        ptl_tensor::ScalarValue::Int(v) => Ok(Value::Int(v)),
     }
 }
 fn shape(v: &Value, dtype: DType) -> RtResult<Vec<usize>> {
@@ -261,8 +304,13 @@ pub(super) fn call<H: Host>(
                 };
                 let n =
                     i64::try_from(n).map_err(|_| Fault::out_of_range("arange size overflow"))?;
-                shape(&Value::Int(n), d)?;
-                K::arange_int(s as i64, step, n as usize, d)?
+                let n_usize = usize::try_from(n)
+                    .map_err(|_| Fault::new("X400", "shape dimensions must be nonnegative"))?;
+                if n_usize > isize::MAX as usize / d.size_of() {
+                    return Err(Fault::out_of_range("tensor byte size overflow"));
+                }
+                crate::sandbox::reserve(n_usize * d.size_of())?;
+                K::arange_int(s as i64, step, n_usize, d)?
             } else {
                 K::arange_dtype(lo, hi, step, d)?
             }
@@ -387,6 +435,24 @@ pub(super) fn call<H: Host>(
                         .transpose()?
                         .unwrap_or(false);
                     let ddof = positive(a.int_opt(3, "ddof", 0)?, "ddof")?;
+                    if ax.is_none()
+                        && !keep
+                        && (!x.is_tracked() || !ptl_tensor::is_grad_enabled())
+                    {
+                        match name {
+                            "sum" => return scalar_val_to_value(x.sum_scalar()?),
+                            "mean" => {
+                                let v = x.mean_scalar()?;
+                                if v.is_nan() {
+                                    return Err(Fault::out_of_range("NaN cannot be a scalar value"));
+                                }
+                                return Ok(Value::Float(v));
+                            }
+                            "max" => return scalar_val_to_value(x.max_scalar()?),
+                            "min" => return scalar_val_to_value(x.min_scalar()?),
+                            _ => {}
+                        }
+                    }
                     match name {
                         "sum" => x.sum_opt(ax, keep)?,
                         "mean" => x.mean_opt(ax, keep)?,
@@ -414,7 +480,10 @@ pub(super) fn call<H: Host>(
                             .transpose()?,
                     )?
                 }
-                "reshape" => x.reshape(&dims(a.req(1, "shape")?)?)?,
+                "reshape" => {
+                    let d = dims_inline(a.req(1, "shape")?)?;
+                    x.reshape(d.as_slice())?
+                }
                 "transpose" => match a.opt(1, "axes").filter(|v| !v.is_none()) {
                     None => x.transpose_all()?,
                     Some(v) => {
@@ -481,6 +550,76 @@ pub(super) fn call<H: Host>(
         Ok(tensor::wrap(out))
     }
 }
+/// Zero-allocation fused `max(abs(v))` returning a scalar `Value` (or tracked scalar carrier).
+pub fn abs_max_scalar(v: &Value) -> RtResult<Value> {
+    let x = tensor::expect(v)?;
+    if !x.is_tracked() || !ptl_tensor::is_grad_enabled() {
+        return scalar_val_to_value(x.abs_max_scalar()?);
+    }
+    Tensor::new(x.abs()?.max()?).scalar_value()
+}
+
+/// Owned tensor method dispatch: avoids cloning the receiver into a `Vec<Value>`,
+/// parses small shapes inline on the stack, executes in-place `.astype()` / `.reshape()`
+/// when the receiver is uniquely owned, and uses zero-allocation full reductions.
+pub fn method_owned<H: Host>(
+    rt: &mut Runtime<H>,
+    receiver: Value,
+    name: &str,
+    args: &[Value],
+    kwargs: &Keywords,
+) -> RtResult<Value> {
+    if kwargs.is_empty() {
+        if let Value::Tensor(mut t) = receiver {
+            match name {
+                "astype" if args.len() == 1 => {
+                    let dt = tensor::dtype(&args[0])?;
+                    if !t.is_scalar_carrier() {
+                        if let Some(raw) = t.unique_raw_mut() {
+                            if raw.try_cast_same_width_in_place(dt) {
+                                return Ok(Value::Tensor(t));
+                            }
+                        }
+                    }
+                    return Ok(tensor::wrap(t.raw().astype(dt)?));
+                }
+                "reshape" if !args.is_empty() => {
+                    let d = if args.len() == 1 {
+                        dims_inline(&args[0])?
+                    } else {
+                        dims_from_slice(args)?
+                    };
+                    return match t.into_unique_raw() {
+                        Ok(raw) => Ok(tensor::wrap(raw.reshape_owned(d.as_slice())?)),
+                        Err(t) => Ok(tensor::wrap(t.raw().reshape(d.as_slice())?)),
+                    };
+                }
+                "sum" | "mean" | "max" | "min"
+                    if args.is_empty()
+                        && (!t.raw().is_tracked() || !ptl_tensor::is_grad_enabled()) =>
+                {
+                    let x = t.raw();
+                    return match name {
+                        "sum" => scalar_val_to_value(x.sum_scalar()?),
+                        "mean" => {
+                            let v = x.mean_scalar()?;
+                            if v.is_nan() {
+                                return Err(Fault::out_of_range("NaN cannot be a scalar value"));
+                            }
+                            Ok(Value::Float(v))
+                        }
+                        "max" => scalar_val_to_value(x.max_scalar()?),
+                        "min" => scalar_val_to_value(x.min_scalar()?),
+                        _ => unreachable!(),
+                    };
+                }
+                _ => return method(rt, &Value::Tensor(t), name, args, kwargs),
+            }
+        }
+    }
+    method(rt, &receiver, name, args, kwargs)
+}
+
 pub(super) fn method<H: Host>(
     rt: &mut Runtime<H>,
     receiver: &Value,
@@ -488,6 +627,43 @@ pub(super) fn method<H: Host>(
     args: &[Value],
     kwargs: &Keywords,
 ) -> RtResult<Value> {
+    if kwargs.is_empty() {
+        if let Value::Tensor(t) = receiver {
+            match name {
+                "astype" if args.len() == 1 => {
+                    return Ok(tensor::wrap(t.raw().astype(tensor::dtype(&args[0])?)?));
+                }
+                "reshape" if !args.is_empty() => {
+                    let d = if args.len() == 1 {
+                        dims_inline(&args[0])?
+                    } else {
+                        dims_from_slice(args)?
+                    };
+                    return Ok(tensor::wrap(t.raw().reshape(d.as_slice())?));
+                }
+                "sum" | "mean" | "max" | "min"
+                    if args.is_empty()
+                        && (!t.raw().is_tracked() || !ptl_tensor::is_grad_enabled()) =>
+                {
+                    let x = t.raw();
+                    return match name {
+                        "sum" => scalar_val_to_value(x.sum_scalar()?),
+                        "mean" => {
+                            let v = x.mean_scalar()?;
+                            if v.is_nan() {
+                                return Err(Fault::out_of_range("NaN cannot be a scalar value"));
+                            }
+                            Ok(Value::Float(v))
+                        }
+                        "max" => scalar_val_to_value(x.max_scalar()?),
+                        "min" => scalar_val_to_value(x.min_scalar()?),
+                        _ => unreachable!(),
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
     if !signature(name).is_some_and(|s| s.method) {
         return Err(Fault::wrong_type(format!("tensor has no method {name}")));
     }
