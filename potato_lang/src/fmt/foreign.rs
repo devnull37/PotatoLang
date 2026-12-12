@@ -13,24 +13,9 @@ pub const TYPE_ALIASES: &[(&str, &str)] = &[("float32", "f32"), ("float64", "f64
 pub const TENSOR_METHODS: &[&str] = &["sum", "mean", "max", "min", "argmax", "argmin", "prod", "std", "var", "reshape", "transpose", "squeeze", "astype"];
 const MODULES: &[&str] = &["math", "random", "json", "time", "numpy", "torch", "sys", "typing", "torch.nn.functional"];
 /// Whether `n` is a registered builtin name (`name = "..."` in builtins.toml; signatures and
-/// docs are not rewrite policy). The names are read once.
+/// docs are not rewrite policy). Uses the compile-time sorted table in `yukon::resolver`.
 pub(crate) fn builtin(n: &str) -> bool {
-    builtin_keywords().contains_key(n)
-}
-/// Every builtin name in builtins.toml with the `keywords = ` lines of its entries.
-fn builtin_keywords() -> &'static std::collections::HashMap<&'static str, Vec<&'static str>> {
-    static TABLE: std::sync::OnceLock<std::collections::HashMap<&'static str, Vec<&'static str>>> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| {
-        let toml: &'static str = include_str!("../../../builtins.toml");
-        let mut table: std::collections::HashMap<&'static str, Vec<&'static str>> = std::collections::HashMap::new();
-        for entry in toml.split("[[builtin]]") {
-            let keywords: Vec<&'static str> = entry.lines().filter(|l| l.starts_with("keywords = ")).collect();
-            for name in entry.lines().filter_map(|l| l.strip_prefix("name = \"").and_then(|s| s.strip_suffix('"'))) {
-                table.entry(name).or_default().extend(keywords.iter().copied());
-            }
-        }
-        table
-    })
+    crate::yukon::resolver::is_builtin_name(n)
 }
 fn word(t: &Token) -> Option<&str> { match &t.tok { Tok::Name(n) => Some(n), Tok::Kw(k) => Some(k.text()), _ => None } }
 fn op(t: &Token, o: Op) -> bool { t.tok == Tok::Op(o) }
@@ -49,8 +34,7 @@ fn call_keyword(ts: &[Token], i: usize, bound: &BTreeSet<String>, canonical: &st
     let Some(&open) = stack.last() else { return false };
     let callee = if open > 0 { word(&ts[open - 1]).unwrap_or("") } else { "" };
     let method = open >= 2 && op(&ts[open - 2], Op::Dot);
-    let quoted = format!("\"{canonical}\"");
-    let registered = builtin_keywords().get(callee).is_some_and(|kws| kws.iter().any(|l| l.contains(&quoted)));
+    let registered = crate::yukon::resolver::builtin_has_keyword(callee, canonical);
     registered && (method || !bound.contains(callee)) && open > 0 && op(&ts[open], Op::LParen)
         && matches!(ts[open - 1].tok, Tok::Name(_) | Tok::Op(Op::RParen | Op::RBrack))
         && !(open >= 2 && matches!(word(&ts[open - 2]), Some("fn" | "def" | "type")))

@@ -52,6 +52,7 @@
 #define PTL_SANDBOX_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -137,6 +138,59 @@ char *ptl_sandbox_runner_run_compiled_value(PtlRunner *runner, const PtlCompiled
  * ptl_sandbox_free_string) and leaves buf alone. buf may be NULL when cap is 0. */
 char *ptl_sandbox_runner_run_compiled_value_buf(PtlRunner *runner, const PtlCompiledProgram *prog,
                                                 int *ok_out, char *buf, size_t cap);
+
+/* Binary scalar result tag values (shared by PtlScalarOut and PtlReceiptFlat):
+ *   0 = None
+ *   1 = Bool    (i64_val != 0)
+ *   2 = Int     (i64_val)
+ *   3 = Float   (f64_val)
+ *   4 = JSON value in caller buf (length in i64_val / result_len)
+ *   5 = JSON value returned as owned char* (free with ptl_sandbox_free_string)
+ *   6 = Error JSON in caller buf (length in i64_val)
+ *   7 = Error JSON returned as owned char* (free with ptl_sandbox_free_string)
+ *   8 = Raw UTF-8 Str in caller buf (length in i64_val / result_len)
+ */
+typedef struct PtlScalarOut {
+    uint8_t tag;
+    uint8_t _pad[7];
+    int64_t i64_val;
+    double f64_val;
+} PtlScalarOut;
+
+/* Binary flat receipt for common clean runs (no error, tool calls, denials, or written files).
+ * When flags == 0: all fields are valid, stdout is buf[0..stdout_len] (UTF-8), and result is
+ * decoded via result_tag (if 4 or 8, at buf[stdout_len..stdout_len+result_len]).
+ * When flags & 1: full receipt JSON is either returned as an owned char* (if return != NULL)
+ * or written into buf[0..result_len] (if return == NULL). */
+typedef struct PtlReceiptFlat {
+    uint8_t ok;
+    uint8_t deterministic;
+    uint8_t result_tag;
+    uint8_t flags;
+    int32_t exit_code;
+    int64_t result_i64;
+    double result_f64;
+    uint64_t fuel_used;
+    size_t memory_peak_bytes;
+    uint64_t native_calls;
+    double elapsed_ms;
+    size_t stdout_len;
+    size_t result_len;
+} PtlReceiptFlat;
+
+/* Run a compiled program on a runner and return a binary scalar directly in *out when possible
+ * (zero JSON serialization and zero heap allocation for None, bool, int, float, and short str).
+ * Returns NULL unless tag is 5 or 7, in which case free the returned string with
+ * ptl_sandbox_free_string(). */
+char *ptl_sandbox_runner_run_compiled_scalar(PtlRunner *runner, const PtlCompiledProgram *prog,
+                                             PtlScalarOut *out, char *buf, size_t cap);
+
+/* Run a compiled program on a runner and populate *out directly without JSON serialization on
+ * clean runs. Falls back to full receipt JSON (flags & 1) for errors, tool calls, capability
+ * denials, written files, or large payloads. Free any non-NULL return with
+ * ptl_sandbox_free_string(). */
+char *ptl_sandbox_runner_run_compiled_flat(PtlRunner *runner, const PtlCompiledProgram *prog,
+                                           PtlReceiptFlat *out, char *buf, size_t cap);
 
 /* Free a runner (NULL is a no-op). No call may use it afterwards. */
 void ptl_sandbox_runner_free(PtlRunner *runner);

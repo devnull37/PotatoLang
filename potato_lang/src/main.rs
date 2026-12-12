@@ -1816,56 +1816,56 @@ fn cmd_eval(args: &[String], style: Style) -> i32 {
         say("give code to evaluate, e.g. potato -e '1 + 2 * 3'");
         return 2;
     };
-    with_big_stack(move || {
-        let policy = SandboxPolicy::strict()
-            .with_dialect(dialect)
-            .with_capabilities(CapabilityPolicy::allow_all())
-            .with_fuel(None)
-            .with_timeout(None)
-            .with_memory(None)
-            .with_output(None)
-            .with_jit(jit)
-            .with_deterministic(false)
-            .with_seed(seed);
-        let mut sb = Sandbox::new(policy);
-        let start = Instant::now();
-        let receipt = sb.eval(&src);
-        let total_us = start.elapsed().as_secs_f64() * 1e6;
-        if json {
-            println!("{}", receipt.to_json());
-            return receipt.exit_code;
+    // `Sandbox::eval` runs inline on the main thread when enough stack remains and falls back to
+    // an 8 MiB worker automatically, avoiding a 512 MiB thread spawn on every `potato -e` call.
+    let policy = SandboxPolicy::strict()
+        .with_dialect(dialect)
+        .with_capabilities(CapabilityPolicy::allow_all())
+        .with_fuel(None)
+        .with_timeout(None)
+        .with_memory(None)
+        .with_output(None)
+        .with_jit(jit)
+        .with_deterministic(false)
+        .with_seed(seed);
+    let mut sb = Sandbox::new(policy);
+    let start = Instant::now();
+    let receipt = sb.eval(&src);
+    let total_us = start.elapsed().as_secs_f64() * 1e6;
+    if json {
+        println!("{}", receipt.to_json());
+        return receipt.exit_code;
+    }
+    let mut out = io::stdout().lock();
+    let _ = out.write_all(receipt.stdout.as_bytes());
+    if receipt.stdout.is_empty() {
+        if let Some(v) = receipt.result.as_ref().filter(|v| !v.is_none()) {
+            let _ = writeln!(out, "{}", ptl_rt::fmt::repr(v));
         }
-        let mut out = io::stdout().lock();
-        let _ = out.write_all(receipt.stdout.as_bytes());
-        if receipt.stdout.is_empty() {
-            if let Some(v) = receipt.result.as_ref().filter(|v| !v.is_none()) {
-                let _ = writeln!(out, "{}", ptl_rt::fmt::repr(v));
-            }
+    }
+    let _ = out.flush();
+    if let Some(err) = &receipt.error {
+        if style.color {
+            eprint!("{}", potatolang::sandbox_cli::render_error_tty("<eval>", &src, err, true));
+        } else {
+            eprintln!("{}", potatolang::sandbox_cli::render_error("<eval>", err));
         }
-        let _ = out.flush();
-        if let Some(err) = &receipt.error {
-            if style.color {
-                eprint!("{}", potatolang::sandbox_cli::render_error_tty("<eval>", &src, err, true));
-            } else {
-                eprintln!("{}", potatolang::sandbox_cli::render_error("<eval>", err));
-            }
-        }
-        if show_stats {
-            let exec_us = receipt.elapsed_ms * 1000.0;
-            let compile_us = (total_us - exec_us).max(0.0);
-            eprintln!(
-                "stats: total {} (compile {}, exec {}) dialect={} jit={}",
-                format_duration_us(total_us),
-                format_duration_us(compile_us),
-                format_duration_us(exec_us),
-                dialect.name(),
-                if jit { "on" } else { "off" }
-            );
-        } else if show_time {
-            eprintln!("{} ({})", format_duration_us(total_us), if jit { "jit" } else { "vm" });
-        }
-        receipt.exit_code
-    })
+    }
+    if show_stats {
+        let exec_us = receipt.elapsed_ms * 1000.0;
+        let compile_us = (total_us - exec_us).max(0.0);
+        eprintln!(
+            "stats: total {} (compile {}, exec {}) dialect={} jit={}",
+            format_duration_us(total_us),
+            format_duration_us(compile_us),
+            format_duration_us(exec_us),
+            dialect.name(),
+            if jit { "on" } else { "off" }
+        );
+    } else if show_time {
+        eprintln!("{} ({})", format_duration_us(total_us), if jit { "jit" } else { "vm" });
+    }
+    receipt.exit_code
 }
 
 // ---------------------------------------------------------------------------------------------

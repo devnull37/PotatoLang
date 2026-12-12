@@ -91,12 +91,43 @@ def library_path() -> Path:
 _REPLY = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int)
 _TOOL_CB = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, _REPLY, ctypes.c_void_p)
 
+
+class _PtlScalarOut(ctypes.Structure):
+    _fields_ = [
+        ("tag", ctypes.c_uint8),
+        ("_pad", ctypes.c_uint8 * 7),
+        ("i64_val", ctypes.c_int64),
+        ("f64_val", ctypes.c_double),
+    ]
+
+
+class _PtlReceiptFlat(ctypes.Structure):
+    _fields_ = [
+        ("ok", ctypes.c_uint8),
+        ("deterministic", ctypes.c_uint8),
+        ("result_tag", ctypes.c_uint8),
+        ("flags", ctypes.c_uint8),
+        ("exit_code", ctypes.c_int32),
+        ("result_i64", ctypes.c_int64),
+        ("result_f64", ctypes.c_double),
+        ("fuel_used", ctypes.c_uint64),
+        ("memory_peak_bytes", ctypes.c_size_t),
+        ("native_calls", ctypes.c_uint64),
+        ("elapsed_ms", ctypes.c_double),
+        ("stdout_len", ctypes.c_size_t),
+        ("result_len", ctypes.c_size_t),
+    ]
+
+
 _lib: Optional[ctypes.CDLL] = None
 _lib_lock = threading.Lock()
+_fn_scalar: Any = None
+_fn_flat: Any = None
+_fn_value_buf: Any = None
 
 
 def _load() -> ctypes.CDLL:
-    global _lib
+    global _lib, _fn_scalar, _fn_flat, _fn_value_buf
     if _lib is not None:
         return _lib
     with _lib_lock:
@@ -135,8 +166,23 @@ def _load() -> ctypes.CDLL:
                 f = lib.ptl_sandbox_runner_run_compiled_value_buf
                 f.restype = ctypes.c_void_p
                 f.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_size_t]
+                _fn_value_buf = f
             except AttributeError:  # an older library: the owned-string call only
-                pass
+                _fn_value_buf = None
+            try:
+                f = lib.ptl_sandbox_runner_run_compiled_scalar
+                f.restype = ctypes.c_void_p
+                f.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(_PtlScalarOut), ctypes.c_void_p, ctypes.c_size_t]
+                _fn_scalar = f
+            except AttributeError:
+                _fn_scalar = None
+            try:
+                f = lib.ptl_sandbox_runner_run_compiled_flat
+                f.restype = ctypes.c_void_p
+                f.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(_PtlReceiptFlat), ctypes.c_void_p, ctypes.c_size_t]
+                _fn_flat = f
+            except AttributeError:
+                _fn_flat = None
             lib.ptl_sandbox_runner_free.restype = None
             lib.ptl_sandbox_runner_free.argtypes = [ctypes.c_void_p]
             if hasattr(lib, "ptl_sandbox_workspace_new"):
@@ -174,8 +220,8 @@ def _take_string(lib: ctypes.CDLL, ptr: Optional[int]) -> str:
         lib.ptl_sandbox_free_string(ptr)
 
 
-# Bytes of the per-sandbox buffer for eval_compiled_value results (longer ones are allocated).
-_VALUE_BUF = 256
+# Bytes of the per-sandbox buffer for flat/scalar fast paths (longer ones fall back to owned strings).
+_VALUE_BUF = 1024
 
 _JSON_CONSTANTS = {"null": None, "true": True, "false": False}
 
@@ -257,7 +303,7 @@ class Receipt:
     capabilities_denied: List[str] = field(default_factory=list)
     files: Dict[str, str] = field(default_factory=dict)
     error: Optional[SandboxError] = None
-    raw_json: str = ""
+    raw_json: str = field(default_factory=str)
 
     @classmethod
     def from_json(cls, text: str) -> "Receipt":
@@ -283,6 +329,42 @@ class Receipt:
             raw_json=text,
         )
         return r
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "raw_json":
+            text = json.dumps(
+                {
+                    "schema": "ptl.receipt/1",
+                    "ok": self.ok,
+                    "exit_code": self.exit_code,
+                    "result": self.result,
+                    "stdout": self.stdout,
+                    "error": None
+                    if self.error is None
+                    else {
+                        "code": self.error.code,
+                        "message": self.error.message,
+                        "hint": self.error.hint,
+                        "line": self.error.line,
+                        "col": self.error.col,
+                        "symbol": self.error.symbol,
+                    },
+                    "fuel_used": self.fuel_used,
+                    "memory_peak_bytes": self.memory_peak_bytes,
+                    "elapsed_ms": round(self.elapsed_ms, 3),
+                    "deterministic": self.deterministic,
+                    "source_sha256": self.source_sha256,
+                    "tool_calls": self.tool_calls,
+                    "capabilities_denied": self.capabilities_denied,
+                    "virtual_files_written": sorted(self.files),
+                    "native_calls": self.native_calls,
+                    "files": self.files,
+                },
+                separators=(",", ":"),
+            )
+            self.__dict__["raw_json"] = text
+            return text
+        raise AttributeError(name)
 
     @property
     def error_code(self) -> Optional[str]:
@@ -447,8 +529,13 @@ class Sandbox:
         self._escaped: List[BaseException] = []
         self._ok = ctypes.c_int(0)
         self._ok_ref = ctypes.byref(self._ok)
-        # Results that fit come back in this buffer: no string to free (one C call fewer).
+        # Reusable C structs & scratch buffer for flat receipt and binary scalar fast paths.
+        self._scalar_out = _PtlScalarOut()
+        self._scalar_ref = ctypes.byref(self._scalar_out)
+        self._flat_out = _PtlReceiptFlat()
+        self._flat_ref = ctypes.byref(self._flat_out)
         self._value_buf = ctypes.create_string_buffer(_VALUE_BUF)
+        self._value_buf_ptr = ctypes.addressof(self._value_buf)
 
     @classmethod
     def strict_python(cls, **limits: Any) -> "Sandbox":
@@ -650,11 +737,62 @@ class Sandbox:
     def eval_compiled(self, program: CompiledProgram) -> Receipt:
         """Run a compiled program under this sandbox's policy, files, inputs and tools."""
         lib = _lib or _load()
-        ptr = program._ptr()
+        ptr = program._handle
+        if ptr is None:
+            raise ValueError("the compiled program is closed")
         with self._runner_lock:
             runner = self._runner
             handle = runner[1] if runner is not None and runner[0] == self._version else self._runner_handle(lib)
             if handle is not None:
+                run_flat = _fn_flat
+                if run_flat is not None:
+                    flat = self._flat_out
+                    buf = self._value_buf
+                    owned = run_flat(handle, ptr, self._flat_ref, self._value_buf_ptr, _VALUE_BUF)
+                    if self._escaped:
+                        if owned:
+                            lib.ptl_sandbox_free_string(owned)
+                        self._rethrow()
+                    if flat.flags == 0:
+                        slen = flat.stdout_len
+                        stdout = buf.raw[:slen].decode("utf-8", errors="replace") if slen else ""
+                        tag = flat.result_tag
+                        if tag == 2:
+                            result: Any = flat.result_i64
+                        elif tag == 0:
+                            result = None
+                        elif tag == 3:
+                            result = flat.result_f64
+                        elif tag == 1:
+                            result = bool(flat.result_i64)
+                        elif tag == 8:
+                            result = buf.raw[slen : slen + flat.result_len].decode("utf-8", errors="replace")
+                        else:
+                            result = json.loads(buf.raw[slen : slen + flat.result_len].decode("utf-8", errors="replace"))
+                        r = object.__new__(Receipt)
+                        object.__setattr__(
+                            r,
+                            "__dict__",
+                            {
+                                "ok": bool(flat.ok),
+                                "exit_code": flat.exit_code,
+                                "result": result,
+                                "stdout": stdout,
+                                "fuel_used": flat.fuel_used,
+                                "memory_peak_bytes": flat.memory_peak_bytes,
+                                "native_calls": flat.native_calls,
+                                "elapsed_ms": flat.elapsed_ms,
+                                "source_sha256": program.source_sha256,
+                                "deterministic": bool(flat.deterministic),
+                                "tool_calls": [],
+                                "capabilities_denied": [],
+                                "files": {},
+                                "error": None,
+                            },
+                        )
+                        return r
+                    text = _take_string(lib, owned) if owned else buf.raw[: flat.result_len].decode("utf-8", errors="replace")
+                    return Receipt.from_json(text)
                 text = _take_string(lib, lib.ptl_sandbox_runner_run_compiled(handle, ptr))
                 if self._escaped:
                     self._rethrow()
@@ -674,8 +812,34 @@ class Sandbox:
             runner = self._runner
             handle = runner[1] if runner is not None and runner[0] == self._version else self._runner_handle(lib)
             if handle is not None:
+                run_scalar = _fn_scalar
+                if run_scalar is not None:
+                    out = self._scalar_out
+                    owned = run_scalar(handle, ptr, self._scalar_ref, self._value_buf_ptr, _VALUE_BUF)
+                    if self._escaped:
+                        if owned:
+                            lib.ptl_sandbox_free_string(owned)
+                        self._rethrow()
+                    tag = out.tag
+                    if tag == 2:
+                        return out.i64_val
+                    if tag == 0:
+                        return None
+                    if tag == 3:
+                        return out.f64_val
+                    if tag == 1:
+                        return bool(out.i64_val)
+                    if tag == 8:
+                        return self._value_buf.raw[: out.i64_val].decode("utf-8", errors="replace")
+                    if tag == 4:
+                        return json.loads(self._value_buf.raw[: out.i64_val].decode("utf-8", errors="replace"))
+                    if tag == 5:
+                        return json.loads(_take_string(lib, owned))
+                    if tag == 6:
+                        raise _error(json.loads(self._value_buf.raw[: out.i64_val].decode("utf-8", errors="replace")))
+                    raise _error(json.loads(_take_string(lib, owned)))
                 buf = self._value_buf
-                run = getattr(lib, "ptl_sandbox_runner_run_compiled_value_buf", None)
+                run = _fn_value_buf
                 if run is not None:
                     owned = run(handle, ptr, self._ok_ref, buf, _VALUE_BUF)
                     text = _take_string(lib, owned) if owned else buf.value.decode("utf-8", errors="replace")

@@ -305,76 +305,131 @@ impl ExecutionReceipt {
 
     /// The receipt as one JSON object (schema `ptl.receipt/1`), dependency-free.
     pub fn to_json(&self) -> String {
-        let mut o = String::from("{\"schema\":\"ptl.receipt/1\"");
-        let mut field = |k: &str, v: String| {
-            o.push_str(",\"");
-            o.push_str(k);
-            o.push_str("\":");
-            o.push_str(&v);
-        };
-        field("ok", self.ok.to_string());
-        field("exit_code", self.exit_code.to_string());
-        field("result", self.result_json.clone());
-        field("stdout", jstr(&self.stdout));
-        field("error", self.error.as_ref().map_or("null".into(), SandboxError::to_json));
-        field("fuel_used", self.fuel_used.to_string());
-        field("memory_peak_bytes", self.memory_peak_bytes.to_string());
-        field("elapsed_ms", jnum(self.elapsed_ms));
-        field("deterministic", self.deterministic.to_string());
-        field("source_sha256", jstr(&self.source_sha256));
-        let calls = self
-            .tool_calls
-            .iter()
-            .map(|c| {
-                format!(
-                    "{{\"call_id\":{},\"name\":{},\"args_sha256\":{},\"result_sha256\":{},\"ok\":{},\"suspended\":{}}}",
-                    c.call_id,
-                    jstr(&c.name),
-                    jstr(&c.args_sha256),
-                    jstr(&c.result_sha256),
-                    c.ok,
-                    c.suspended
-                )
-            })
-            .collect::<Vec<_>>();
-        field("tool_calls", format!("[{}]", calls.join(",")));
-        field("capabilities_denied", jarr(&self.capabilities_denied));
-        field("virtual_files_written", jarr(&self.virtual_files_written));
-        field("native_calls", self.native_calls.to_string());
-        o.push('}');
+        use std::fmt::Write;
+        let mut o = String::with_capacity(384 + self.stdout.len() + self.result_json.len());
+        o.push_str("{\"schema\":\"ptl.receipt/1\",\"ok\":");
+        o.push_str(if self.ok { "true" } else { "false" });
+        let _ = write!(o, ",\"exit_code\":{}", self.exit_code);
+        o.push_str(",\"result\":");
+        o.push_str(&self.result_json);
+        o.push_str(",\"stdout\":");
+        push_jstr(&mut o, &self.stdout);
+        o.push_str(",\"error\":");
+        match &self.error {
+            None => o.push_str("null"),
+            Some(e) => {
+                o.push_str("{\"code\":");
+                push_jstr(&mut o, &e.code);
+                o.push_str(",\"message\":");
+                push_jstr(&mut o, &e.message);
+                o.push_str(",\"hint\":");
+                match &e.hint {
+                    Some(h) => push_jstr(&mut o, h),
+                    None => o.push_str("null"),
+                }
+                let _ = write!(o, ",\"line\":{},\"col\":{},\"symbol\":", e.line, e.col);
+                match &e.symbol {
+                    Some(s) => push_jstr(&mut o, s),
+                    None => o.push_str("null"),
+                }
+                o.push('}');
+            }
+        }
+        let _ = write!(
+            o,
+            ",\"fuel_used\":{},\"memory_peak_bytes\":{},\"elapsed_ms\":",
+            self.fuel_used, self.memory_peak_bytes
+        );
+        if self.elapsed_ms.is_finite() {
+            let _ = write!(o, "{:.3}", self.elapsed_ms);
+        } else {
+            o.push_str("null");
+        }
+        o.push_str(",\"deterministic\":");
+        o.push_str(if self.deterministic { "true" } else { "false" });
+        o.push_str(",\"source_sha256\":");
+        push_jstr(&mut o, &self.source_sha256);
+        o.push_str(",\"tool_calls\":[");
+        for (i, c) in self.tool_calls.iter().enumerate() {
+            if i > 0 {
+                o.push(',');
+            }
+            let _ = write!(o, "{{\"call_id\":{},\"name\":", c.call_id);
+            push_jstr(&mut o, &c.name);
+            o.push_str(",\"args_sha256\":");
+            push_jstr(&mut o, &c.args_sha256);
+            o.push_str(",\"result_sha256\":");
+            push_jstr(&mut o, &c.result_sha256);
+            o.push_str(",\"ok\":");
+            o.push_str(if c.ok { "true" } else { "false" });
+            o.push_str(",\"suspended\":");
+            o.push_str(if c.suspended { "true" } else { "false" });
+            o.push('}');
+        }
+        o.push_str("],\"capabilities_denied\":[");
+        for (i, s) in self.capabilities_denied.iter().enumerate() {
+            if i > 0 {
+                o.push(',');
+            }
+            push_jstr(&mut o, s);
+        }
+        o.push_str("],\"virtual_files_written\":[");
+        for (i, s) in self.virtual_files_written.iter().enumerate() {
+            if i > 0 {
+                o.push(',');
+            }
+            push_jstr(&mut o, s);
+        }
+        let _ = write!(o, "],\"native_calls\":{}}}", self.native_calls);
         o
     }
 }
 
-fn jstr(s: &str) -> String {
-    let mut o = String::with_capacity(s.len() + 2);
+fn push_jstr(o: &mut String, s: &str) {
+    use std::fmt::Write;
     o.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => o.push_str("\\\""),
-            '\\' => o.push_str("\\\\"),
-            '\n' => o.push_str("\\n"),
-            '\r' => o.push_str("\\r"),
-            '\t' => o.push_str("\\t"),
-            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
-            c => o.push(c),
+    let bytes = s.as_bytes();
+    let mut start = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b < 0x20 || b == b'"' || b == b'\\' {
+            if i > start {
+                o.push_str(&s[start..i]);
+            }
+            match b {
+                b'"' => o.push_str("\\\""),
+                b'\\' => o.push_str("\\\\"),
+                b'\n' => o.push_str("\\n"),
+                b'\r' => o.push_str("\\r"),
+                b'\t' => o.push_str("\\t"),
+                _ => {
+                    let _ = write!(o, "\\u{:04x}", b as u32);
+                }
+            }
+            start = i + 1;
         }
     }
+    if start < bytes.len() {
+        o.push_str(&s[start..]);
+    }
     o.push('"');
+}
+
+fn jstr(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    push_jstr(&mut o, s);
     o
-}
-
-fn jarr(xs: &[String]) -> String {
-    format!("[{}]", xs.iter().map(|s| jstr(s)).collect::<Vec<_>>().join(","))
-}
-
-fn jnum(x: f64) -> String {
-    if x.is_finite() { format!("{x:.3}") } else { "null".into() }
 }
 
 /// JSON for a value (`null` for None; a JSON string of the repr for non-JSON values).
 pub fn value_json(v: &Value) -> String {
-    json::dumps_default(v).unwrap_or_else(|_| jstr(&ptl_rt::fmt::repr(v)))
+    match v {
+        Value::None => "null".into(),
+        Value::Bool(b) => if *b { "true" } else { "false" }.into(),
+        Value::Int(n) => n.to_string(),
+        Value::Float(f) if f.is_finite() => ptl_rt::fmt::float_repr(*f),
+        Value::Str(s) => jstr(s.as_str()),
+        _ => json::dumps_default(v).unwrap_or_else(|_| jstr(&ptl_rt::fmt::repr(v))),
+    }
 }
 
 fn values_sha256(values: &[Value]) -> String {
@@ -502,9 +557,23 @@ impl Sandbox {
             return self.eval_on_worker(source);
         }
         if self.input_error.is_none() {
-            if let Some((compiled, local)) = cache::get_eval(self.policy.dialect, source, &self.inputs, &self.vfs) {
+            let hash = fnv1a64(source.as_bytes());
+            if let Some(core) = self.core.as_mut() {
+                if let Some(hit) = core.match_fast(self.policy.dialect, hash, source, &self.inputs) {
+                    let _ = hit;
+                    return core.receipt_last_fast(&self.policy, &self.vfs);
+                }
+            }
+            if let Some((compiled, local)) = cache::get_eval(self.policy.dialect, hash, source, &self.inputs, &self.vfs) {
                 let core = self.core.get_or_insert_with(|| Box::new(RunCore::new(&self.policy, &self.vfs, &self.tools)));
                 return core.receipt(&self.policy, &self.vfs, &compiled, &local);
+            }
+            // Direct single-pass bytecode compilation for simple pure expressions (zero cache tricks).
+            if let Some(fast) = crate::fast_expr::try_compile(source, self.policy.dialect, &self.inputs) {
+                let core = self.core.get_or_insert_with(|| Box::new(RunCore::new(&self.policy, &self.vfs, &self.tools)));
+                let sha = rt_sandbox::sha256_hex(source.as_bytes());
+                core.set_last_fast(self.policy.dialect, hash, source, &self.inputs, fast, sha);
+                return core.receipt_last_fast(&self.policy, &self.vfs);
             }
         }
         match self.compile_parts(source) {
@@ -539,7 +608,7 @@ impl Sandbox {
                     .stack_size(stack::WORKER_BYTES)
                     .spawn_scoped(s, move || match input_error {
                         Some(e) => Err(e),
-                        None => compile_job(&job).map(|(inner, _)| inner),
+                        None => compile_job_or_fast(&job).map(|(inner, _)| inner),
                     })
                     .map_err(|e| SandboxError::new("R221", format!("cannot start the sandbox thread: {e}")))?
                     .join()
@@ -548,7 +617,7 @@ impl Sandbox {
             .map_err(fail)?;
             return Ok(CompiledProgram { inner });
         }
-        let (inner, local) = self.compile_parts(source)?;
+        let (inner, local) = self.compile_parts_or_fast(source)?;
         cache::insert(inner.id, Rc::new(local));
         Ok(CompiledProgram { inner })
     }
@@ -565,11 +634,11 @@ impl Sandbox {
         if !stack::inline_ok() {
             return self.eval_on_worker(&inner.source);
         }
-        let local = match local_for(inner) {
+        let core = self.core.get_or_insert_with(|| Box::new(RunCore::new(&self.policy, &self.vfs, &self.tools)));
+        let local = match core.local_for(inner) {
             Ok(l) => l,
             Err(e) => return ExecutionReceipt::failed(&inner.source, self.policy.deterministic, e),
         };
-        let core = self.core.get_or_insert_with(|| Box::new(RunCore::new(&self.policy, &self.vfs, &self.tools)));
         core.receipt(&self.policy, &self.vfs, inner, &local)
     }
 
@@ -635,13 +704,41 @@ impl Sandbox {
         }
     }
 
-    /// Check and compile `source` on this thread.
+    /// Check and compile `source` on this thread without cloning policy or VFS.
     fn compile_parts(&self, source: &str) -> Result<(Arc<CompiledInner>, Local), ExecutionReceipt> {
         let fail = |e: SandboxError| ExecutionReceipt::failed(source, self.policy.deterministic, e);
         if let Some(e) = &self.input_error {
             return Err(fail(e.clone()));
         }
-        compile_job(&self.job(source)).map_err(fail)
+        let prelude: String = self.inputs.iter().map(|(n, v)| format!("let {n} = {v}\n")).collect();
+        compile_borrowed(source, &prelude, self.inputs.len(), &self.inputs, &self.policy, &self.vfs, None, None).map_err(fail)
+    }
+
+    /// Check and compile `source` on this thread, using the direct expression fast path when eligible.
+    fn compile_parts_or_fast(&self, source: &str) -> Result<(Arc<CompiledInner>, Local), ExecutionReceipt> {
+        let fail = |e: SandboxError| ExecutionReceipt::failed(source, self.policy.deterministic, e);
+        if let Some(e) = &self.input_error {
+            return Err(fail(e.clone()));
+        }
+        if let Some(fast) = crate::fast_expr::try_compile(source, self.policy.dialect, &self.inputs) {
+            let inner = Arc::new(CompiledInner {
+                id: cache::next_id(),
+                source: source.into(),
+                source_sha256: rt_sandbox::sha256_hex(source.as_bytes()),
+                dialect: self.policy.dialect,
+                inputs: self.inputs.clone(),
+                text: source.into(),
+                offset: 0,
+                capture: fast.capture,
+                map: None,
+                imports: Vec::new(),
+                real_imports: false,
+                facts: StaticFacts::default(),
+                fast: true,
+            });
+            return Ok((inner, Local::from_fast(fast)));
+        }
+        self.compile_parts(source)
     }
 
     /// Check and compile `source` on a new worker thread; the program starts at the first
@@ -743,6 +840,27 @@ fn local_for(inner: &CompiledInner) -> Result<Rc<Local>, SandboxError> {
     Ok(l)
 }
 
+/// 64-bit FNV-1a hash for fast cache key pre-filtering.
+#[inline]
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// 1-entry cached direct fast-expression program on `RunCore`.
+struct FastSlot {
+    dialect: Dialect,
+    hash: u64,
+    source: String,
+    inputs: Vec<(String, String)>,
+    fast: crate::fast_expr::FastProgram,
+    source_sha256: String,
+}
+
 /// The reusable parts of an inline run: the sandbox state, the host (with its tool handler)
 /// and the runtime. Each run resets them in place to exactly what a new state, host and
 /// runtime would be: counters, clocks, sticky fault and denials zeroed, output emptied, stdin
@@ -756,6 +874,10 @@ struct RunCore {
     next_call: Rc<Cell<u64>>,
     /// The VM storage of the last run (emptied).
     buffers: ptl_vm::VmBuffers,
+    /// 1-entry MRU local bytecode slot (avoids TLS lookup and `Rc` clone on repeated runs).
+    last_local: Option<(u64, Rc<Local>)>,
+    /// 1-entry direct fast-expression slot (avoids `CompiledInner`/`Local`/`Hir` on `Sandbox::eval`).
+    last_fast: Option<FastSlot>,
     /// The last run panicked: build everything again before the next one.
     poisoned: bool,
 }
@@ -768,7 +890,54 @@ impl RunCore {
         let mut host = SandboxHost::new(&state.config, vfs.clone()).with_stdin(&policy.stdin);
         host.tools = Some(inline_tool(tools.clone(), policy.suspend_tools.clone(), records.clone(), next_call.clone()));
         let runtime = Runtime::new(ObservedHost { inner: host, view: None }, policy.seed);
-        RunCore { tools: tools.clone(), state, runtime, records, next_call, buffers: Default::default(), poisoned: false }
+        RunCore {
+            tools: tools.clone(),
+            state,
+            runtime,
+            records,
+            next_call,
+            buffers: Default::default(),
+            last_local: None,
+            last_fast: None,
+            poisoned: false,
+        }
+    }
+
+    #[inline]
+    fn local_for(&mut self, inner: &CompiledInner) -> Result<Rc<Local>, SandboxError> {
+        if let Some((id, local)) = &self.last_local {
+            if *id == inner.id {
+                return Ok(local.clone());
+            }
+        }
+        let local = local_for(inner)?;
+        self.last_local = Some((inner.id, local.clone()));
+        Ok(local)
+    }
+
+    #[inline]
+    fn match_fast(&self, dialect: Dialect, hash: u64, source: &str, inputs: &[(String, String)]) -> Option<()> {
+        let s = self.last_fast.as_ref()?;
+        (s.dialect == dialect && s.hash == hash && s.source == source && s.inputs == inputs).then_some(())
+    }
+
+    fn set_last_fast(
+        &mut self,
+        dialect: Dialect,
+        hash: u64,
+        source: &str,
+        inputs: &[(String, String)],
+        fast: crate::fast_expr::FastProgram,
+        source_sha256: String,
+    ) {
+        self.last_fast = Some(FastSlot {
+            dialect,
+            hash,
+            source: source.to_string(),
+            inputs: inputs.to_vec(),
+            fast,
+            source_sha256,
+        });
     }
 
     /// Reset everything for a new run (see the type's docs).
@@ -780,8 +949,10 @@ impl RunCore {
         }
         self.runtime.host.inner.reset(&self.state.config, vfs);
         self.runtime.rng = ptl_rt::builtins::rng::Philox::new(policy.seed);
-        self.records.borrow_mut().clear();
-        self.next_call.set(1);
+        if self.next_call.get() != 1 {
+            self.records.borrow_mut().clear();
+            self.next_call.set(1);
+        }
     }
 
     /// Run `c` inline with the sandbox installed; `None` when the run panicked.
@@ -806,10 +977,86 @@ impl RunCore {
         Some(run)
     }
 
+    /// Run `self.last_fast` directly without `CompiledInner`/`Local`/`Hir` or JIT setup.
+    fn receipt_last_fast(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs) -> ExecutionReceipt {
+        if self.poisoned {
+            let saved = self.last_fast.take();
+            *self = RunCore::new(policy, vfs, &self.tools.clone());
+            self.last_fast = saved;
+        }
+        self.reset(policy, vfs);
+        self.poisoned = true;
+        let slot = self.last_fast.as_ref().expect("last_fast populated");
+        let state = &self.state;
+        let runtime = &mut self.runtime;
+        let buffers = &mut self.buffers;
+        let program = &slot.fast.program;
+        let result_slot = slot.fast.result_slot;
+        let source = &slot.source;
+        let truthy = slot.dialect == Dialect::Python;
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = rt_sandbox::attach(state.clone());
+            state.start_clock();
+            let (vm_res, result) = {
+                let mut vm = ptl_vm::Vm::with_buffers(program, std::mem::take(buffers));
+                vm.max_depth = 1000;
+                vm.truthy = truthy;
+                let vm_res = vm.run(runtime);
+                let result = result_slot.and_then(|s| vm.global(s).cloned());
+                *buffers = vm.into_buffers();
+                (vm_res, result)
+            };
+            let elapsed = state.elapsed();
+            let (exit_code, error) = match vm_res {
+                Ok(code) => (code, None),
+                Err(e) => {
+                    let d = crate::vm::yukon::diagnostic(e, source);
+                    (1, Some(SandboxError::from_diag(&d, 0)))
+                }
+            };
+            let tripped = if error.is_some() { rt_sandbox::tripped() } else { None };
+            let error = match (error, tripped) {
+                (Some(mut e), Some(t)) if e.code != t.code && (rt_sandbox::is_limit_code(t.code) || t.code == rt_sandbox::CAPABILITY_DENIED) => {
+                    e.code = t.code.into();
+                    e.message = t.msg;
+                    e.hint = t.hint;
+                    Some(e)
+                }
+                (e, _) => e,
+            };
+            let result = match (&error, result) {
+                (None, Some(v)) if !v.is_none() => Some(v),
+                _ => None,
+            };
+            Run { exit_code, error, result, elapsed, native_calls: 0 }
+        }))
+        .ok();
+        let sha = self.last_fast.as_ref().unwrap().source_sha256.as_str();
+        let records = if self.next_call.get() != 1 { std::mem::take(&mut *self.records.borrow_mut()) } else { Vec::new() };
+        let Some(run) = run else {
+            let mut r = receipt(&self.state, Outcome::default(), records, sha, policy.deterministic);
+            r.ok = false;
+            r.exit_code = 70;
+            r.error = Some(SandboxError::new("I799", "the sandbox stopped without a result"));
+            return r;
+        };
+        self.poisoned = false;
+        let host = &mut self.runtime.host.inner;
+        let (written, files) = if host.vfs.is_dirty() {
+            let w = host.vfs.written();
+            let f = w.iter().filter_map(|n| host.vfs.get(n).map(|b| (n.clone(), b.to_vec()))).collect();
+            (w, f)
+        } else {
+            (Vec::new(), BTreeMap::new())
+        };
+        let stdout = if host.stdout.is_empty() { String::new() } else { std::mem::take(&mut host.stdout) };
+        receipt_inline(&self.state, run, stdout, written, files, records, sha, policy.deterministic)
+    }
+
     /// A full receipt (the one [`Sandbox::eval`] gives).
     fn receipt(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs, c: &CompiledInner, local: &Local) -> ExecutionReceipt {
         let run = self.run(policy, vfs, c, local, true);
-        let records = std::mem::take(&mut *self.records.borrow_mut());
+        let records = if self.next_call.get() != 1 { std::mem::take(&mut *self.records.borrow_mut()) } else { Vec::new() };
         let Some(run) = run else {
             let mut r = receipt(&self.state, Outcome::default(), records, &c.source_sha256, policy.deterministic);
             r.ok = false;
@@ -818,20 +1065,15 @@ impl RunCore {
             return r;
         };
         let host = &mut self.runtime.host.inner;
-        let written = host.vfs.written();
-        let files = written.iter().filter_map(|n| host.vfs.get(n).map(|b| (n.clone(), b.to_vec()))).collect();
-        let result = run.result.and_then(|v| pack(v).ok());
-        let outcome = Outcome {
-            exit_code: run.exit_code,
-            result,
-            stdout: std::mem::take(&mut host.stdout),
-            error: run.error,
-            elapsed: run.elapsed,
-            written,
-            files,
-            native_calls: run.native_calls,
+        let (written, files) = if host.vfs.is_dirty() {
+            let w = host.vfs.written();
+            let f = w.iter().filter_map(|n| host.vfs.get(n).map(|b| (n.clone(), b.to_vec()))).collect();
+            (w, f)
+        } else {
+            (Vec::new(), BTreeMap::new())
         };
-        receipt(&self.state, outcome, records, &c.source_sha256, policy.deterministic)
+        let stdout = if host.stdout.is_empty() { String::new() } else { std::mem::take(&mut host.stdout) };
+        receipt_inline(&self.state, run, stdout, written, files, records, &c.source_sha256, policy.deterministic)
     }
 
     /// Only the result value (no receipt, no JSON).
@@ -889,8 +1131,8 @@ impl SandboxRunner {
                 None => Ok(r.result.unwrap_or(Value::None)),
             };
         }
-        let local = local_for(inner)?;
         let core = sb.core.get_or_insert_with(|| Box::new(RunCore::new(&sb.policy, &sb.vfs, &sb.tools)));
+        let local = core.local_for(inner)?;
         core.value(&sb.policy, &sb.vfs, inner, &local)
     }
 
@@ -907,6 +1149,51 @@ impl SandboxRunner {
     ) -> &mut Self {
         self.sandbox.register_tool(name, handler);
         self
+    }
+}
+
+/// Fast inline receipt builder: avoids `pack`/`unpack` round-trip for plain scalar results.
+#[allow(clippy::too_many_arguments)]
+fn receipt_inline(
+    state: &SandboxState,
+    run: Run,
+    stdout: String,
+    written: Vec<String>,
+    files: BTreeMap<String, Vec<u8>>,
+    tool_calls: Vec<ToolCallRecord>,
+    source_sha256: &str,
+    deterministic: bool,
+) -> ExecutionReceipt {
+    let u = state.counters();
+    let result = match run.result {
+        None => None,
+        Some(v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_))) => Some(v),
+        Some(v) => pack(v).ok().map(unpack),
+    };
+    let result_json = result.as_ref().map_or_else(|| "null".into(), value_json);
+    let error = run.error;
+    let exit_code = match &error {
+        Some(e) if e.is_limit() => 4,
+        Some(_) => 1,
+        None => run.exit_code,
+    };
+    ExecutionReceipt {
+        ok: error.is_none() && exit_code == 0,
+        exit_code,
+        result,
+        result_json,
+        stdout,
+        error,
+        fuel_used: u.fuel_used,
+        memory_peak_bytes: u.memory_peak_bytes,
+        elapsed_ms: run.elapsed.as_secs_f64() * 1000.0,
+        deterministic,
+        source_sha256: source_sha256.into(),
+        tool_calls,
+        capabilities_denied: u.capabilities_denied,
+        virtual_files_written: written,
+        files,
+        native_calls: run.native_calls,
     }
 }
 
@@ -991,6 +1278,8 @@ struct CompiledInner {
     /// It imports host files (filesystem capability): always check again.
     real_imports: bool,
     facts: StaticFacts,
+    /// Compiled via `fast_expr` (cross-thread rebuilds take the same direct path).
+    fast: bool,
 }
 
 impl Drop for CompiledInner {
@@ -1010,24 +1299,55 @@ struct Local {
     hir: Box<crate::yukon::hir::Hir>,
     /// The global that holds the result: the captured last expression, else `result`.
     result_slot: Option<usize>,
+    /// Whether this program defines any callable user function (`program.functions.len() > 1`).
+    /// When false, the JIT tier can never execute and is skipped completely.
+    #[cfg_attr(not(feature = "jit"), allow(dead_code))]
+    has_functions: bool,
 }
 
 impl Local {
     fn new(hir: crate::yukon::hir::Hir, program: ptl_vm::Program, capture: bool) -> Self {
         let wanted = if capture { RESULT_NAME } else { "result" };
         let result_slot = program.globals.iter().position(|n| n == wanted);
+        let has_functions = program.functions.len() > 1;
         Local {
             #[cfg(feature = "jit")]
             tier: RefCell::new(None),
             program: Box::new(program),
             hir: Box::new(hir),
             result_slot,
+            has_functions,
+        }
+    }
+
+    fn from_fast(fast: crate::fast_expr::FastProgram) -> Self {
+        let empty_hir = crate::yukon::hir::Hir {
+            program: crate::yukon::ast::Program { body: Vec::new() },
+            resolution: crate::yukon::resolver::Resolution::default(),
+            bindings: Vec::new(),
+            expressions: std::collections::HashMap::new(),
+            expected: std::collections::HashMap::new(),
+            boundary_guards: Vec::new(),
+            shapes: crate::yukon::shapes::ShapeAnalysis::default(),
+        };
+        Local {
+            #[cfg(feature = "jit")]
+            tier: RefCell::new(None),
+            program: Box::new(fast.program),
+            hir: Box::new(empty_hir),
+            result_slot: fast.result_slot,
+            has_functions: false,
         }
     }
 }
 
 /// Check and compile the stored text again on this thread (no repair rounds).
 fn rebuild(c: &CompiledInner) -> Result<Local, SandboxError> {
+    if c.fast {
+        if let Some(fast) = crate::fast_expr::try_compile(&c.source, c.dialect, &c.inputs) {
+            return Ok(Local::from_fast(fast));
+        }
+    }
     let imports = &c.imports;
     let mut loader = |p: &std::path::Path| -> Result<String, String> {
         let path = rt_sandbox::normalize_path(&p.to_string_lossy());
@@ -1056,7 +1376,7 @@ fn rebuild(c: &CompiledInner) -> Result<Local, SandboxError> {
 /// thread builds its own). Small and most-recent-first; a dropped program leaves the cache
 /// of the thread that drops it.
 mod cache {
-    use super::{CompiledInner, Dialect, Local};
+    use super::{fnv1a64, CompiledInner, Dialect, Local};
     use ptl_rt::sandbox::VirtualFs;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -1070,6 +1390,7 @@ mod cache {
     const EVAL_MAX_TOTAL_BYTES: usize = 2 << 20;
 
     struct EvalEntry {
+        hash: u64,
         compiled: Arc<CompiledInner>,
         local: Rc<Local>,
         bytes: usize,
@@ -1099,9 +1420,11 @@ mod cache {
         LOCALS.with(|c| {
             let mut c = c.borrow_mut();
             let i = c.iter().position(|(k, _)| *k == id)?;
-            let e = c.remove(i);
-            let l = e.1.clone();
-            c.insert(0, e);
+            let l = c[i].1.clone();
+            if i != 0 {
+                let e = c.remove(i);
+                c.insert(0, e);
+            }
             Some(l)
         })
     }
@@ -1125,6 +1448,7 @@ mod cache {
     /// inputs, and exact contents of all imported virtual files (never caches host imports).
     pub(super) fn get_eval(
         dialect: Dialect,
+        hash: u64,
         source: &str,
         inputs: &[(String, String)],
         vfs: &VirtualFs,
@@ -1135,8 +1459,12 @@ mod cache {
         EVALS.with(|c| {
             let mut c = c.borrow_mut();
             let i = c.entries.iter().position(|e| {
+                if e.hash != hash {
+                    return false;
+                }
                 let ci = &e.compiled;
                 ci.dialect == dialect
+                    && ci.source.len() == source.len()
                     && ci.source == source
                     && ci.inputs == inputs
                     && !ci.real_imports
@@ -1155,11 +1483,13 @@ mod cache {
         if compiled.source.len() > EVAL_MAX_SOURCE_BYTES || bytes > EVAL_MAX_TOTAL_BYTES || compiled.real_imports {
             return;
         }
+        let hash = fnv1a64(compiled.source.as_bytes());
         let mut evicted: Vec<EvalEntry> = Vec::new();
         EVALS.with(|c| {
             let mut c = c.borrow_mut();
             if let Some(i) = c.entries.iter().position(|e| {
-                e.compiled.dialect == compiled.dialect
+                e.hash == hash
+                    && e.compiled.dialect == compiled.dialect
                     && e.compiled.source == compiled.source
                     && e.compiled.inputs == compiled.inputs
                     && e.compiled.imports == compiled.imports
@@ -1169,7 +1499,7 @@ mod cache {
                 evicted.push(old);
             }
             c.total_bytes += bytes;
-            c.entries.insert(0, EvalEntry { compiled, local, bytes });
+            c.entries.insert(0, EvalEntry { hash, compiled, local, bytes });
             while c.entries.len() > EVAL_CAPACITY || (c.total_bytes > EVAL_MAX_TOTAL_BYTES && c.entries.len() > 1) {
                 if let Some(old) = c.entries.pop() {
                     c.total_bytes = c.total_bytes.saturating_sub(old.bytes);
@@ -1182,13 +1512,15 @@ mod cache {
 }
 
 /// Effects a program declares rather than calls, found once at compile time and checked
-/// against the policy of every run: `extern` FFI and `os.environ`.
+/// against the policy of every run: `extern` FFI, `os.environ`, and thread primitives.
 #[derive(Default)]
 struct StaticFacts {
     /// (position, symbol) of the first `extern` declaration.
     extern_fn: Option<(crate::yukon::ast::Pos, String)>,
     /// The first use of `os.environ`.
     environ: Option<crate::yukon::ast::Pos>,
+    /// Whether the program references thread primitives (`spawn`, `par_map`, `par_for`).
+    uses_threads: bool,
 }
 
 impl StaticFacts {
@@ -1196,7 +1528,13 @@ impl StaticFacts {
         let extern_fn = checked.hir.program.body.iter().find_map(|s| crate::ffi::declared(s).map(|sig| (s.pos, sig.symbol.to_string())));
         let mut names: Vec<_> = checked.hir.resolution.builtins.iter().filter(|(_, n)| **n == "os.environ").map(|(p, _)| *p).collect();
         names.sort_by_key(|p| (p.line, p.col));
-        StaticFacts { extern_fn, environ: names.first().copied() }
+        let uses_threads = checked
+            .hir
+            .resolution
+            .builtins
+            .values()
+            .any(|n| matches!(*n, "spawn" | "par_map" | "par_for"));
+        StaticFacts { extern_fn, environ: names.first().copied(), uses_threads }
     }
 
     fn check(&self, policy: &CapabilityPolicy, offset: usize, map: Option<&crate::py_dialect::Lowering>) -> Result<(), SandboxError> {
@@ -1565,41 +1903,96 @@ fn sandbox_error(d: &Diag, offset: usize, map: Option<&crate::py_dialect::Loweri
     }
 }
 
-/// Check and compile a job on this thread.
+/// Check and compile a job on this thread (always builds full HIR; used by workspaces & sessions).
 fn compile_job(job: &Job) -> Result<(Arc<CompiledInner>, Local), SandboxError> {
-    let mut prepared = prepare(job)?;
-    if let Some((first, last)) = job.skip {
+    compile_borrowed(
+        &job.source,
+        &job.prelude,
+        job.prelude_lines,
+        &job.inputs,
+        &job.policy,
+        &job.vfs,
+        job.known.as_deref(),
+        job.skip,
+    )
+}
+
+/// Like `compile_job`, using the direct expression fast path when no workspace prelude/skip is active.
+fn compile_job_or_fast(job: &Job) -> Result<(Arc<CompiledInner>, Local), SandboxError> {
+    if job.known.is_none() && job.skip.is_none() {
+        if let Some(fast) = crate::fast_expr::try_compile(&job.source, job.policy.dialect, &job.inputs) {
+            let inner = Arc::new(CompiledInner {
+                id: cache::next_id(),
+                source: job.source.clone(),
+                source_sha256: rt_sandbox::sha256_hex(job.source.as_bytes()),
+                dialect: job.policy.dialect,
+                inputs: job.inputs.clone(),
+                text: job.source.clone(),
+                offset: 0,
+                capture: fast.capture,
+                map: None,
+                imports: Vec::new(),
+                real_imports: false,
+                facts: StaticFacts::default(),
+                fast: true,
+            });
+            return Ok((inner, Local::from_fast(fast)));
+        }
+    }
+    compile_job(job)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_borrowed(
+    source: &str,
+    prelude: &str,
+    prelude_lines: usize,
+    inputs: &[(String, String)],
+    policy: &SandboxPolicy,
+    vfs: &VirtualFs,
+    known: Option<&crate::py_dialect::Known>,
+    skip: Option<(usize, usize)>,
+) -> Result<(Arc<CompiledInner>, Local), SandboxError> {
+    let mut prepared = prepare_borrowed(source, prelude, prelude_lines, policy, vfs, known)?;
+    if let Some((first, last)) = skip {
         prepared.checked.hir.program.body.retain(|s| !(first..=last).contains(&(s.pos.line as usize)));
     }
     let program = crate::vm::yukon::compile_hir_untracked(&prepared.checked.hir, &prepared.source, SANDBOX_FILE)
-        .map_err(|d| sandbox_error(&d, job.prelude_lines, prepared.map.as_deref()))?;
+        .map_err(|d| sandbox_error(&d, prelude_lines, prepared.map.as_deref()))?;
     let inner = Arc::new(CompiledInner {
         id: cache::next_id(),
-        source: job.source.clone(),
-        source_sha256: rt_sandbox::sha256_hex(job.source.as_bytes()),
-        dialect: job.policy.dialect,
-        inputs: job.inputs.clone(),
+        source: source.into(),
+        source_sha256: rt_sandbox::sha256_hex(source.as_bytes()),
+        dialect: policy.dialect,
+        inputs: inputs.to_vec(),
         text: prepared.source,
-        offset: job.prelude_lines,
+        offset: prelude_lines,
         capture: prepared.capture,
         map: prepared.map,
         imports: prepared.imports,
         real_imports: prepared.real_imports,
         facts: StaticFacts::of(&prepared.checked),
+        fast: false,
     });
     let capture = inner.capture;
     Ok((inner, Local::new(prepared.checked.hir, program, capture)))
 }
 
-/// Check the program (with inputs and result capture).
-fn prepare(job: &Job) -> Result<Prepared, SandboxError> {
-    let offset = job.prelude_lines;
-    let real_fs = job.policy.capabilities.filesystem;
+/// Check the program (with inputs and result capture), borrowing policy and virtual FS.
+fn prepare_borrowed(
+    source: &str,
+    prelude: &str,
+    offset: usize,
+    policy: &SandboxPolicy,
+    vfs: &VirtualFs,
+    known: Option<&crate::py_dialect::Known>,
+) -> Result<Prepared, SandboxError> {
+    let real_fs = policy.capabilities.filesystem;
     let mut imports: Vec<(String, Vec<u8>)> = vec![];
     let mut real_imports = false;
     let mut loader = |p: &std::path::Path| -> Result<String, String> {
         let path = p.to_string_lossy();
-        if let Some(b) = job.vfs.get(&path) {
+        if let Some(b) = vfs.get(&path) {
             let key = rt_sandbox::normalize_path(&path);
             if !imports.iter().any(|(n, _)| *n == key) {
                 imports.push((key, b.to_vec()));
@@ -1612,36 +2005,47 @@ fn prepare(job: &Job) -> Result<Prepared, SandboxError> {
         }
         Err(format!("R222 capability denied: import of {path} (not in the virtual filesystem)"))
     };
-    let check_body = |body: &str, canonical: bool, python: bool, loader: &mut dyn FnMut(&std::path::Path) -> Result<String, String>| {
-        let text = if job.prelude.is_empty() {
-            body.to_string()
-        } else {
-            format!("{}{}", job.prelude, body)
-        };
-        let opts = crate::yukon::SandboxCheckOpts {
-            canonical,
-            python,
-            capture_after_line: Some(offset),
-            skip_warnings: true,
-        };
-        let (c, captured) = crate::yukon::check_typed_sandbox(&text, SANDBOX_FILE, opts, loader);
-        (c, text, captured)
-    };
-    let (checked, source, capture, map) = match job.policy.dialect {
+    let (checked, text, capture, map) = match policy.dialect {
         Dialect::Yukon => {
-            let (c, text, capture) = check_body(&job.source, false, false, &mut loader);
-            (c, text, capture, None)
+            let opts = crate::yukon::SandboxCheckOpts {
+                canonical: false,
+                python: false,
+                capture_after_line: Some(offset),
+                skip_warnings: true,
+            };
+            if prelude.is_empty() {
+                let (c, capture) = crate::yukon::check_typed_sandbox(source, SANDBOX_FILE, opts, &mut loader);
+                (c, source.to_string(), capture, None)
+            } else {
+                let text = format!("{prelude}{source}");
+                let (c, capture) = crate::yukon::check_typed_sandbox(&text, SANDBOX_FILE, opts, &mut loader);
+                (c, text, capture, None)
+            }
         }
         Dialect::Python => {
-            let mut last: Option<(String, bool)> = None;
-            let mut check_text = |text: &str| {
-                let (c, text, capture) = check_body(text, true, true, &mut loader);
-                last = Some((text, capture));
-                c
+            let opts = crate::yukon::SandboxCheckOpts {
+                canonical: true,
+                python: true,
+                capture_after_line: Some(offset),
+                skip_warnings: true,
             };
-            match crate::py_dialect::lower_checked_known(&job.source, SANDBOX_FILE, offset, job.known.as_deref(), &mut check_text) {
+            let mut last: Option<(Option<String>, bool)> = None;
+            let mut check_text = |body: &str| {
+                if prelude.is_empty() {
+                    let (c, capture) = crate::yukon::check_typed_sandbox(body, SANDBOX_FILE, opts, &mut loader);
+                    last = Some((None, capture));
+                    c
+                } else {
+                    let text = format!("{prelude}{body}");
+                    let (c, capture) = crate::yukon::check_typed_sandbox(&text, SANDBOX_FILE, opts, &mut loader);
+                    last = Some((Some(text), capture));
+                    c
+                }
+            };
+            match crate::py_dialect::lower_checked_known(source, SANDBOX_FILE, offset, known, &mut check_text) {
                 Ok((lowering, checked)) => {
-                    let (text, capture) = last.expect("lower_checked checks at least once");
+                    let (prefixed, capture) = last.expect("lower_checked checks at least once");
+                    let text = prefixed.unwrap_or_else(|| lowering.text.clone());
                     (checked, text, capture, Some(Arc::new(lowering)))
                 }
                 Err(diags) => {
@@ -1654,7 +2058,7 @@ fn prepare(job: &Job) -> Result<Prepared, SandboxError> {
     if let Some(d) = checked.diags.iter().find(|d| d.is_error()) {
         return Err(sandbox_error(d, offset, map.as_deref()));
     }
-    Ok(Prepared { checked, source, capture, map, imports, real_imports })
+    Ok(Prepared { checked, source: text, capture, map, imports, real_imports })
 }
 
 /// A borrowed JIT tier as the VM's native executor (the tier outlives the run).
@@ -1738,7 +2142,7 @@ fn run_program(
 ) -> Run {
     let offset = c.offset;
     let program: &ptl_vm::Program = &local.program;
-    if policy.capabilities.threads {
+    if policy.capabilities.threads && c.facts.uses_threads {
         crate::vm::threads::install(&c.text, SANDBOX_FILE);
     }
     // A receipt reports the run's time: start the clock now (else the first poll starts it).
@@ -1746,14 +2150,20 @@ fn run_program(
         state.start_clock();
     }
     let paused_before = if fresh { Duration::ZERO } else { state.elapsed() };
-    // Count the program's own heap and fuel, not the compiler's.
-    rt_sandbox::reset_memory();
+    // Count the program's own heap and fuel, not the compiler's. When `fresh` is true,
+    // `rt_sandbox::attach` just started a zeroed meter on this thread.
+    if !fresh {
+        rt_sandbox::reset_memory();
+    }
     #[allow(unused_mut)]
     let mut native_calls = 0u64;
     // A cached tier keeps its JIT code across runs; a nested run of the same program (a host
-    // tool that runs it again) gets a fresh one.
+    // tool that runs it again) gets a fresh one. Programs without callable user functions skip
+    // JIT setup entirely (avoids `Tiered::new` and `Box::new(TierRef)` heap allocations).
     #[cfg(feature = "jit")]
-    let mut cached_tier = if policy.jit { local.tier.try_borrow_mut().ok() } else { None };
+    let use_jit = policy.jit && local.has_functions;
+    #[cfg(feature = "jit")]
+    let mut cached_tier = if use_jit { local.tier.try_borrow_mut().ok() } else { None };
     #[cfg(feature = "jit")]
     let mut fresh_tier = None;
     let (run, result) = {
@@ -1778,7 +2188,7 @@ fn run_program(
             }
         }
         #[cfg(feature = "jit")]
-        let stats = if !policy.jit {
+        let stats = if !use_jit {
             None
         } else if let Some(slot) = cached_tier.as_deref_mut() {
             let tier = match slot {

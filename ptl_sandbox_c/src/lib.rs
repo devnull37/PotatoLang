@@ -316,8 +316,20 @@ fn jstr(s: &str) -> String {
 fn receipt_json(r: &ExecutionReceipt) -> String {
     let mut json = r.to_json();
     json.pop();
-    let files = r.files.iter().map(|(p, b)| format!("{}:{}", jstr(p), jstr(&String::from_utf8_lossy(b)))).collect::<Vec<_>>();
-    json.push_str(&format!(",\"files\":{{{}}}}}", files.join(",")));
+    if r.files.is_empty() {
+        json.push_str(",\"files\":{}}");
+        return json;
+    }
+    json.push_str(",\"files\":{");
+    for (i, (p, b)) in r.files.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json.push_str(&jstr(p));
+        json.push(':');
+        json.push_str(&jstr(&String::from_utf8_lossy(b)));
+    }
+    json.push_str("}}");
     json
 }
 
@@ -753,6 +765,243 @@ pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_value_buf(
         return std::ptr::null_mut();
     }
     out(json)
+}
+
+/// Binary scalar result struct matching `PtlScalarOut` in `ptl_sandbox.h`.
+#[repr(C)]
+pub struct PtlScalarOut {
+    pub tag: u8,
+    pub _pad: [u8; 7],
+    pub i64_val: i64,
+    pub f64_val: f64,
+}
+
+/// Binary flat receipt struct matching `PtlReceiptFlat` in `ptl_sandbox.h`.
+#[repr(C)]
+pub struct PtlReceiptFlat {
+    pub ok: u8,
+    pub deterministic: u8,
+    pub result_tag: u8,
+    pub flags: u8,
+    pub exit_code: i32,
+    pub result_i64: i64,
+    pub result_f64: f64,
+    pub fuel_used: u64,
+    pub memory_peak_bytes: usize,
+    pub native_calls: u64,
+    pub elapsed_ms: f64,
+    pub stdout_len: usize,
+    pub result_len: usize,
+}
+
+const TAG_NONE: u8 = 0;
+const TAG_BOOL: u8 = 1;
+const TAG_INT: u8 = 2;
+const TAG_FLOAT: u8 = 3;
+const TAG_JSON_BUF: u8 = 4;
+const TAG_JSON_OWNED: u8 = 5;
+const TAG_ERR_BUF: u8 = 6;
+const TAG_ERR_OWNED: u8 = 7;
+const TAG_STR_BUF: u8 = 8;
+
+/// Run a compiled program on a runner and return its raw `Value` or `SandboxError`.
+fn runner_raw_value(runner: *mut PtlRunner, prog: *const PtlCompiledProgram) -> Result<Value, SandboxError> {
+    if runner.is_null() || prog.is_null() {
+        return Err(bad(if runner.is_null() { "the runner is NULL" } else { "the program is NULL" }));
+    }
+    // SAFETY: live objects of this library (header contract); `Busy` keeps calls apart.
+    let (runner, program) = unsafe { (&*runner, &(*prog).program) };
+    let Some(mut busy) = Busy::take(runner) else { return Err(concurrent()) };
+    let r = busy.inner();
+    if program.dialect() == r.dialect {
+        return r.runner.run_value(program);
+    }
+    let receipt = runner_receipt(r, program);
+    match receipt.error {
+        Some(e) => Err(e),
+        None if receipt.exit_code != 0 => {
+            Err(SandboxError::new(potatolang::sandbox::EXIT_CODE, format!("the program exited with code {}", receipt.exit_code)))
+        }
+        None => Ok(receipt.result.unwrap_or(Value::None)),
+    }
+}
+
+/// Run a compiled program on a runner and populate `PtlScalarOut` directly without JSON
+/// serialization for `None`, `bool`, `int`, `float`, and short UTF-8 `str` results.
+///
+/// # Safety
+/// `runner`, `prog`, and `out_slot` are valid pointers (or NULL); `buf` is NULL when `cap == 0`
+/// or writable for `cap` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_scalar(
+    runner: *mut PtlRunner,
+    prog: *const PtlCompiledProgram,
+    out_slot: *mut PtlScalarOut,
+    buf: *mut c_char,
+    cap: usize,
+) -> *mut c_char {
+    let result = catch_unwind(AssertUnwindSafe(|| runner_raw_value(runner, prog)))
+        .unwrap_or_else(|_| Err(SandboxError::new("I799", "the sandbox library stopped without a result")));
+    let Some(slot) = (unsafe { out_slot.as_mut() }) else {
+        return match result {
+            Ok(v) => out(result_json(&v)),
+            Err(e) => out(e.to_json()),
+        };
+    };
+    slot._pad = [0; 7];
+    slot.i64_val = 0;
+    slot.f64_val = 0.0;
+    match result {
+        Ok(Value::None) => {
+            slot.tag = TAG_NONE;
+            std::ptr::null_mut()
+        }
+        Ok(Value::Bool(b)) => {
+            slot.tag = TAG_BOOL;
+            slot.i64_val = i64::from(b);
+            std::ptr::null_mut()
+        }
+        Ok(Value::Int(n)) => {
+            slot.tag = TAG_INT;
+            slot.i64_val = n;
+            std::ptr::null_mut()
+        }
+        Ok(Value::Float(f)) if f.is_finite() => {
+            slot.tag = TAG_FLOAT;
+            slot.f64_val = f;
+            std::ptr::null_mut()
+        }
+        Ok(Value::Str(s)) if !buf.is_null() && s.as_str().len() <= cap => {
+            let bytes = s.as_str().as_bytes();
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast::<u8>(), bytes.len());
+            }
+            slot.tag = TAG_STR_BUF;
+            slot.i64_val = bytes.len() as i64;
+            std::ptr::null_mut()
+        }
+        Ok(v) => {
+            let json = value_json(&v);
+            if !buf.is_null() && json.len() <= cap {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(json.as_ptr(), buf.cast::<u8>(), json.len());
+                }
+                slot.tag = TAG_JSON_BUF;
+                slot.i64_val = json.len() as i64;
+                std::ptr::null_mut()
+            } else {
+                slot.tag = TAG_JSON_OWNED;
+                out(json)
+            }
+        }
+        Err(e) => {
+            let json = e.to_json();
+            if !buf.is_null() && json.len() <= cap {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(json.as_ptr(), buf.cast::<u8>(), json.len());
+                }
+                slot.tag = TAG_ERR_BUF;
+                slot.i64_val = json.len() as i64;
+                std::ptr::null_mut()
+            } else {
+                slot.tag = TAG_ERR_OWNED;
+                out(json)
+            }
+        }
+    }
+}
+
+/// Run a compiled program on a runner and populate `PtlReceiptFlat` directly without JSON
+/// serialization on clean runs (no error, tool calls, capability denials, or written files).
+///
+/// # Safety
+/// `runner`, `prog`, and `out_slot` are valid pointers (or NULL); `buf` is NULL when `cap == 0`
+/// or writable for `cap` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_flat(
+    runner: *mut PtlRunner,
+    prog: *const PtlCompiledProgram,
+    out_slot: *mut PtlReceiptFlat,
+    buf: *mut c_char,
+    cap: usize,
+) -> *mut c_char {
+    let run = catch_unwind(AssertUnwindSafe(|| -> ExecutionReceipt {
+        if runner.is_null() || prog.is_null() {
+            return refused("", bad(if runner.is_null() { "the runner is NULL" } else { "the program is NULL" }));
+        }
+        // SAFETY: live objects of this library (header contract); `Busy` keeps calls apart.
+        let (r, program) = unsafe { (&*runner, &(*prog).program) };
+        let Some(mut busy) = Busy::take(r) else { return refused(program.source(), concurrent()) };
+        runner_receipt(busy.inner(), program)
+    }))
+    .unwrap_or_else(|_| refused("", SandboxError::new("I799", "the sandbox library stopped without a result")));
+
+    let Some(slot) = (unsafe { out_slot.as_mut() }) else {
+        return out(receipt_json(&run));
+    };
+
+    let clean = run.error.is_none()
+        && run.tool_calls.is_empty()
+        && run.capabilities_denied.is_empty()
+        && run.files.is_empty()
+        && run.virtual_files_written.is_empty();
+
+    if clean {
+        let stdout_bytes = run.stdout.as_bytes();
+        let (rtag, ri64, rf64, rbytes_slice): (u8, i64, f64, Option<&[u8]>) = match &run.result {
+            None | Some(Value::None) => (TAG_NONE, 0, 0.0, None),
+            Some(Value::Bool(b)) => (TAG_BOOL, i64::from(*b), 0.0, None),
+            Some(Value::Int(n)) => (TAG_INT, *n, 0.0, None),
+            Some(Value::Float(f)) if f.is_finite() => (TAG_FLOAT, 0, *f, None),
+            Some(Value::Str(s)) => (TAG_STR_BUF, 0, 0.0, Some(s.as_str().as_bytes())),
+            Some(_) => (TAG_JSON_BUF, 0, 0.0, Some(run.result_json.as_bytes())),
+        };
+        let rlen = rbytes_slice.map_or(0, |b| b.len());
+        let total = stdout_bytes.len().saturating_add(rlen);
+        if total == 0 || (!buf.is_null() && total <= cap) {
+            if !stdout_bytes.is_empty() {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(stdout_bytes.as_ptr(), buf.cast::<u8>(), stdout_bytes.len());
+                }
+            }
+            if let Some(rb) = rbytes_slice {
+                if !rb.is_empty() {
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(rb.as_ptr(), buf.cast::<u8>().add(stdout_bytes.len()), rb.len());
+                    }
+                }
+            }
+            slot.ok = u8::from(run.ok);
+            slot.deterministic = u8::from(run.deterministic);
+            slot.result_tag = rtag;
+            slot.flags = 0;
+            slot.exit_code = run.exit_code;
+            slot.result_i64 = ri64;
+            slot.result_f64 = rf64;
+            slot.fuel_used = run.fuel_used;
+            slot.memory_peak_bytes = run.memory_peak_bytes;
+            slot.native_calls = run.native_calls;
+            slot.elapsed_ms = run.elapsed_ms;
+            slot.stdout_len = stdout_bytes.len();
+            slot.result_len = rlen;
+            return std::ptr::null_mut();
+        }
+    }
+
+    // Fallback to full receipt JSON (errors, tools, denials, files, or large payload).
+    let json = receipt_json(&run);
+    slot.flags = 1;
+    slot.stdout_len = 0;
+    if !buf.is_null() && json.len() <= cap {
+        unsafe {
+            std::ptr::copy_nonoverlapping(json.as_ptr(), buf.cast::<u8>(), json.len());
+        }
+        slot.result_len = json.len();
+        std::ptr::null_mut()
+    } else {
+        slot.result_len = 0;
+        out(json)
+    }
 }
 
 /// Free a runner (NULL is a no-op).
