@@ -1,25 +1,25 @@
 //! Fixed-length adaptive superinstruction peephole pass.
 //!
-//! Writes fused instructions at head PCs of `Adaptive.code` while leaving `Proto.code` and all
-//! tail PCs intact. Every fusion verifies:
+//! Writes fused 16-byte `ExecOp` instructions at head PCs of `Adaptive.code` while leaving
+//! `Proto.code` and all tail PCs intact. Every fusion verifies:
 //! 1. No jump/branch/try-handler target lands inside the fused tail `(site + 1 .. site + skip)`.
 //! 2. No elided temporary register is a named local or read after `site + skip`.
 //! 3. Any runtime guard failure / fault leaves VM state untouched and deopts to `Proto.code[site]`,
 //!    executing the original instructions with exact spans, locals, and fault codes.
 //! 4. Fuel ticks on backward transfers remain identical (fused sequences are straight-line).
 
-use crate::bytecode::{Binary, Callee, Compare, Op, Proto, Reg, Segment};
+use crate::bytecode::{Binary, Callee, Compare, ExecOp, Op, Proto, Reg, Reg16, Segment, TypeSpec};
 use ptl_rt::builtins::resolve_scalar_builtin;
 use ptl_rt::Value;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RhsSource {
     Global(u32),
-    Local(Reg),
+    Local(Reg16),
     Const(u32),
 }
 
-/// Side-table plan for `Op::DictAccum(idx)` (`d[k] = d.get(k, default) op rhs`).
+/// Side-table plan for `ExecOp::DictAccum(idx)` (`d[k] = d.get(k, default) op rhs`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DictAccumPlan {
     pub dict_slot: u32,
@@ -32,15 +32,47 @@ pub(crate) struct DictAccumPlan {
     pub skip: u8,
 }
 
+/// Side-table plan for `ExecOp::IndexConstCmpBranch(idx)` (`obj["key"] op const -> branch`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct IndexCmpPlan {
+    pub obj_slot: u32,
+    pub obj_global: bool,
+    pub key_k: u32,
+    pub cmp: Compare,
+    pub cmp_k: u32,
+    pub target: u32,
+    pub want: bool,
+    pub skip: u8,
+}
+
+/// Side-table plan for `ExecOp::ForRangeInit(idx)` (`Call(range(...)); [Clear*]; Iter(it, x)`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ForRangePlan {
+    pub args: [Reg16; 3],
+    pub nargs: u8,
+    pub iter_reg: Reg16,
+    pub skip: u8,
+}
+
+/// Element guard kind packed into `AppendGlobal` / `AppendLocal`.
+pub(crate) const GUARD_NONE: u8 = 0;
+pub(crate) const GUARD_INT: u8 = 1;
+pub(crate) const GUARD_FLOAT: u8 = 2;
+
+#[inline]
+fn r16(r: Reg) -> Option<Reg16> {
+    u16::try_from(r).ok()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BindingSrc {
     Global(u32),
-    Local(Reg),
+    Local(Reg16),
 }
 
-/// Compute which PCs are targets of any control-flow transfer.
-fn jump_targets(code: &[Op]) -> Vec<bool> {
-    let mut targets = vec![false; code.len() + 1];
+/// Count how many control-flow transfers target each PC.
+fn jump_target_counts(code: &[Op]) -> Vec<u32> {
+    let mut counts = vec![0u32; code.len() + 1];
     for &op in code {
         let t = match op {
             Op::Jump(t)
@@ -50,19 +82,19 @@ fn jump_targets(code: &[Op]) -> Vec<bool> {
             | Op::TryBegin(t, _, _) => t as usize,
             _ => continue,
         };
-        if t < targets.len() {
-            targets[t] = true;
+        if t < counts.len() {
+            counts[t] = counts[t].saturating_add(1);
         }
     }
-    targets
+    counts
 }
 
 #[inline]
-fn no_internal_jumps(targets: &[bool], start: usize, len: usize) -> bool {
+fn no_internal_jumps(targets: &[u32], start: usize, len: usize) -> bool {
     if start + len > targets.len() - 1 {
         return false;
     }
-    !targets[start + 1..start + len].iter().any(|&b| b)
+    !targets[start + 1..start + len].iter().any(|&c| c != 0)
 }
 
 #[inline]
@@ -115,6 +147,10 @@ fn op_reads_reg(proto: &Proto, op: Op, reg: Reg) -> bool {
         | FloatFloorDiv(_, a, b)
         | FloatMod(_, a, b)
         | FloatPow(_, a, b)
+        | FloatMixedAdd(_, a, b)
+        | FloatMixedSub(_, a, b)
+        | FloatMixedMul(_, a, b)
+        | FloatMixedDiv(_, a, b)
         | TextAdd(_, a, b)
         | Compare(_, _, a, b)
         | CompareInt(_, _, a, b)
@@ -204,6 +240,10 @@ fn op_writes_reg(proto: &Proto, op: Op) -> Option<Reg> {
         | FloatFloorDiv(d, ..)
         | FloatMod(d, ..)
         | FloatPow(d, ..)
+        | FloatMixedAdd(d, ..)
+        | FloatMixedSub(d, ..)
+        | FloatMixedMul(d, ..)
+        | FloatMixedDiv(d, ..)
         | TextAdd(d, ..)
         | Unary(_, d, _)
         | Compare(_, d, ..)
@@ -272,7 +312,7 @@ fn reg_dead_dfs(proto: &Proto, start_pc: usize, reg: Reg, visited: &mut [bool]) 
 }
 
 #[inline]
-fn is_dead(proto: &Proto, _targets: &[bool], after_pc: usize, reg: Reg) -> bool {
+fn is_dead(proto: &Proto, after_pc: usize, reg: Reg) -> bool {
     if is_named_local(proto, reg) {
         return false;
     }
@@ -291,22 +331,41 @@ fn is_dead(proto: &Proto, _targets: &[bool], after_pc: usize, reg: Reg) -> bool 
     true
 }
 
-/// Parse a binding load at `pc`: returns `(source, dst_reg, consumed_len, temp_regs_to_check)`.
+/// Parse a binding load at `pc`: returns `(source, dst_reg, consumed_len, temp_reg_to_check)`.
 fn match_binding_load(code: &[Op], pc: usize) -> Option<(BindingSrc, Reg, usize, Option<Reg>)> {
     match *code.get(pc)? {
         Op::GlobalGet(d, g) => Some((BindingSrc::Global(g), d, 1, Some(d))),
-        Op::Check(s) => match code.get(pc + 1).copied() {
-            Some(Op::Move(d, s2)) if s2 == s => Some((BindingSrc::Local(s), d, 2, Some(d))),
-            _ => Some((BindingSrc::Local(s), s, 1, None)),
+        Op::Check(s) => {
+            let s16 = r16(s)?;
+            match code.get(pc + 1).copied() {
+                Some(Op::Move(d, s2)) if s2 == s => Some((BindingSrc::Local(s16), d, 2, Some(d))),
+                _ => Some((BindingSrc::Local(s16), s, 1, None)),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Classify a `list` place guard for fast `AppendGlobal`/`AppendLocal`.
+fn list_append_guard(proto: &Proto, guard: Option<u32>) -> Option<u8> {
+    let Some(g) = guard else {
+        return Some(GUARD_NONE);
+    };
+    match &proto.guards[g as usize].0 {
+        TypeSpec::Name(n) if matches!(n.as_str(), "Any" | "list") => Some(GUARD_NONE),
+        TypeSpec::Apply(n, ts) if n == "list" && ts.len() == 1 => match &ts[0] {
+            TypeSpec::Name(el) if el == "Any" => Some(GUARD_NONE),
+            TypeSpec::Name(el) if el == "int" => Some(GUARD_INT),
+            TypeSpec::Name(el) if el == "float" => Some(GUARD_FLOAT),
+            _ => None,
         },
         _ => None,
     }
 }
 
 /// Match `d[k] = d.get(k, default) op rhs` starting at `pc`.
-fn try_dict_accum(proto: &Proto, targets: &[bool], pc: usize) -> Option<DictAccumPlan> {
+fn try_dict_accum(proto: &Proto, targets: &[u32], pc: usize) -> Option<DictAccumPlan> {
     let code = &proto.code;
-    // 1. PlaceGet(recv, p_dict) where p_dict has empty parts & no guard.
     let Op::PlaceGet(recv, p_dict_idx) = *code.get(pc)? else {
         return None;
     };
@@ -314,11 +373,12 @@ fn try_dict_accum(proto: &Proto, targets: &[bool], pc: usize) -> Option<DictAccu
     if !p_dict.parts.is_empty() || p_dict.guard.is_some() {
         return None;
     }
+    if !p_dict.global && r16(p_dict.root).is_none() {
+        return None;
+    }
     let mut cur = pc + 1;
-    // 2. Load key into k1.
     let (key_src, k1, k1_len, k1_tmp) = match_binding_load(code, cur)?;
     cur += k1_len;
-    // 3. Const(def_r, default_k) with Int or Float default.
     let Op::Const(def_r, default_k) = *code.get(cur)? else {
         return None;
     };
@@ -326,7 +386,6 @@ fn try_dict_accum(proto: &Proto, targets: &[bool], pc: usize) -> Option<DictAccu
         return None;
     }
     cur += 1;
-    // 4. Call(call_idx) -> Method { receiver: recv, name: "get" }, args: [(k1, false), (def_r, false)].
     let Op::Call(call_idx) = *code.get(cur)? else {
         return None;
     };
@@ -345,12 +404,10 @@ fn try_dict_accum(proto: &Proto, targets: &[bool], pc: usize) -> Option<DictAccu
     }
     let g_dst = c.dst;
     cur += 1;
-    // 5. PlaceSet(p_dict_idx, recv)
     if !matches!(code.get(cur), Some(Op::PlaceSet(p2, r2)) if *p2 == p_dict_idx && *r2 == recv) {
         return None;
     }
     cur += 1;
-    // 6. Optional Clear(recv, recv+1) and Clear(k1, k1+1).
     while let Some(Op::Clear(s, e)) = code.get(cur).copied() {
         if e == s + 1 && (s == recv || s == k1) {
             cur += 1;
@@ -358,7 +415,6 @@ fn try_dict_accum(proto: &Proto, targets: &[bool], pc: usize) -> Option<DictAccu
             break;
         }
     }
-    // 7. Load rhs: Const, GlobalGet, or Check [+ Move].
     let (rhs_src, rhs_r, rhs_tmp) = match *code.get(cur)? {
         Op::Const(r, k) if matches!(proto.constants.get(k as usize), Some(Value::Int(_) | Value::Float(_))) => {
             cur += 1;
@@ -368,19 +424,21 @@ fn try_dict_accum(proto: &Proto, targets: &[bool], pc: usize) -> Option<DictAccu
             cur += 1;
             (RhsSource::Global(g), r, Some(r))
         }
-        Op::Check(s) => match code.get(cur + 1).copied() {
-            Some(Op::Move(r, s2)) if s2 == s => {
-                cur += 2;
-                (RhsSource::Local(s), r, Some(r))
+        Op::Check(s) => {
+            let s16 = r16(s)?;
+            match code.get(cur + 1).copied() {
+                Some(Op::Move(r, s2)) if s2 == s => {
+                    cur += 2;
+                    (RhsSource::Local(s16), r, Some(r))
+                }
+                _ => {
+                    cur += 1;
+                    (RhsSource::Local(s16), s, None)
+                }
             }
-            _ => {
-                cur += 1;
-                (RhsSource::Local(s), s, None)
-            }
-        },
+        }
         _ => return None,
     };
-    // 8. Binary(Add | Sub | Mul, sum_r, g_dst, rhs_r).
     let Op::Binary(bin_op, sum_r, lhs, rhs) = *code.get(cur)? else {
         return None;
     };
@@ -388,13 +446,11 @@ fn try_dict_accum(proto: &Proto, targets: &[bool], pc: usize) -> Option<DictAccu
         return None;
     }
     cur += 1;
-    // 9. Load SAME key into k2.
     let (key_src2, k2, k2_len, k2_tmp) = match_binding_load(code, cur)?;
     if key_src2 != key_src {
         return None;
     }
     cur += k2_len;
-    // 10. PlaceSet(p_item_idx, sum_r) where p_item writes d[k2] on the same unguarded dict binding.
     let Op::PlaceSet(p_item_idx, sr) = *code.get(cur)? else {
         return None;
     };
@@ -414,18 +470,17 @@ fn try_dict_accum(proto: &Proto, targets: &[bool], pc: usize) -> Option<DictAccu
     if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
         return None;
     }
-    // Verify every skipped temporary register is dead after `cur`.
     for r in [Some(recv), k1_tmp, Some(def_r), Some(g_dst), rhs_tmp, Some(sum_r), k2_tmp]
         .into_iter()
         .flatten()
     {
-        if !is_dead(proto, targets, cur, r) {
+        if !is_dead(proto, cur, r) {
             return None;
         }
     }
     let (key_slot, key_global) = match key_src {
         BindingSrc::Global(g) => (g, true),
-        BindingSrc::Local(l) => (l, false),
+        BindingSrc::Local(l) => (l as u32, false),
     };
     Some(DictAccumPlan {
         dict_slot: p_dict.root,
@@ -439,8 +494,197 @@ fn try_dict_accum(proto: &Proto, targets: &[bool], pc: usize) -> Option<DictAccu
     })
 }
 
+/// Match `Call(range(...)); [Clear*]; Iter(it, x)` and optionally the immediately following
+/// `Next(item, it, exit); GlobalSet(g, item) | Move(l, item)`.
+fn try_for_range(
+    proto: &Proto,
+    targets: &[u32],
+    pc: usize,
+) -> Option<(ForRangePlan, Option<(usize, ExecOp)>)> {
+    let code = &proto.code;
+    let Op::Call(call_idx) = *code.get(pc)? else {
+        return None;
+    };
+    let c = &proto.calls[call_idx as usize];
+    if !c.kwargs.is_empty() || c.args.is_empty() || c.args.len() > 3 {
+        return None;
+    }
+    let Callee::Builtin(name) = &c.callee else {
+        return None;
+    };
+    if name != "range" {
+        return None;
+    }
+    let mut args = [0u16; 3];
+    for (i, &(r, spread)) in c.args.iter().enumerate() {
+        if spread {
+            return None;
+        }
+        args[i] = r16(r)?;
+    }
+    let x = c.dst;
+    let mut cur = pc + 1;
+    // Allow compiler-emitted `Clear(arg, arg+1)` for range arguments between `Call` and `Iter`.
+    while let Some(Op::Clear(s, e)) = code.get(cur).copied() {
+        if e == s + 1 && c.args.iter().any(|(r, _)| *r == s) {
+            cur += 1;
+        } else {
+            break;
+        }
+    }
+    let Op::Iter(it, x2) = *code.get(cur)? else {
+        return None;
+    };
+    if x2 != x {
+        return None;
+    }
+    let iter_reg = r16(it)?;
+    cur += 1;
+    let skip = cur - pc;
+    if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
+        return None;
+    }
+    if !is_dead(proto, cur, x) {
+        return None;
+    }
+    // Check if immediately followed by `Next(item, it, exit); GlobalSet/Move`.
+    let next_fused = if let Some(Op::Next(tmp, it2, exit)) = code.get(cur).copied() {
+        if it2 == it
+            && no_internal_jumps(targets, cur, 2)
+            && is_dead(proto, cur + 2, tmp)
+            && is_dead(proto, exit as usize, tmp)
+        {
+            match code.get(cur + 1).copied() {
+                Some(Op::GlobalSet(g, s)) if s == tmp => {
+                    Some((cur, ExecOp::ForRangeNextGlobal(g, iter_reg, exit)))
+                }
+                Some(Op::Move(d, s)) if s == tmp && d != tmp => {
+                    r16(d).map(|d16| (cur, ExecOp::ForRangeNextLocal(d16, iter_reg, exit)))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Some((
+        ForRangePlan {
+            args,
+            nargs: c.args.len() as u8,
+            iter_reg,
+            skip: skip as u8,
+        },
+        next_fused,
+    ))
+}
+
+/// Match `PlaceGet(recv, p); Call(append(arg)); PlaceSet(p, recv); [Clear(recv)]` (zero Rc clone!).
+fn try_append_from_place(proto: &Proto, targets: &[u32], pc: usize) -> Option<(ExecOp, usize)> {
+    let code = &proto.code;
+    let Op::PlaceGet(recv, p_idx) = *code.get(pc)? else {
+        return None;
+    };
+    let Op::Call(call_idx) = *code.get(pc + 1)? else {
+        return None;
+    };
+    let c = &proto.calls[call_idx as usize];
+    let Callee::Method { receiver, name } = &c.callee else {
+        return None;
+    };
+    if *receiver != recv || name != "append" || !c.kwargs.is_empty() {
+        return None;
+    }
+    let [(arg_r, false)] = c.args[..] else {
+        return None;
+    };
+    let Op::PlaceSet(p2, r2) = *code.get(pc + 2)? else {
+        return None;
+    };
+    if p2 != p_idx || r2 != recv {
+        return None;
+    }
+    let p = &proto.places[p_idx as usize];
+    if !p.parts.is_empty() {
+        return None;
+    }
+    let guard_kind = list_append_guard(proto, p.guard)?;
+    let mut cur = pc + 3;
+    if matches!(code.get(cur), Some(Op::Clear(s, e)) if *s == recv && *e == recv + 1) {
+        cur += 1;
+    }
+    let skip = cur - pc;
+    if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
+        return None;
+    }
+    if !is_dead(proto, cur, recv) {
+        return None;
+    }
+    let arg16 = r16(arg_r)?;
+    let dst16 = r16(c.dst)?;
+    let op = if p.global {
+        ExecOp::AppendGlobal(p.root, u16::MAX, arg16, dst16, guard_kind, skip as u8)
+    } else {
+        ExecOp::AppendLocal(r16(p.root)?, u16::MAX, arg16, dst16, guard_kind, skip as u8)
+    };
+    Some((op, skip))
+}
+
+/// Match `Call(append(arg)); PlaceSet(p, recv); [Clear(recv)]` when `arg` was computed after `PlaceGet`.
+fn try_append_call(proto: &Proto, targets: &[u32], pc: usize) -> Option<(ExecOp, usize)> {
+    let code = &proto.code;
+    let Op::Call(call_idx) = *code.get(pc)? else {
+        return None;
+    };
+    let c = &proto.calls[call_idx as usize];
+    let Callee::Method { receiver, name } = &c.callee else {
+        return None;
+    };
+    if name != "append" || !c.kwargs.is_empty() {
+        return None;
+    }
+    let [(arg_r, false)] = c.args[..] else {
+        return None;
+    };
+    let Op::PlaceSet(p_idx, r2) = *code.get(pc + 1)? else {
+        return None;
+    };
+    if r2 != *receiver {
+        return None;
+    }
+    let p = &proto.places[p_idx as usize];
+    if !p.parts.is_empty() {
+        return None;
+    }
+    let guard_kind = list_append_guard(proto, p.guard)?;
+    let mut cur = pc + 2;
+    if matches!(code.get(cur), Some(Op::Clear(s, e)) if *s == *receiver && *e == *receiver + 1) {
+        cur += 1;
+    }
+    let skip = cur - pc;
+    if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
+        return None;
+    }
+    if !is_dead(proto, cur, *receiver) {
+        return None;
+    }
+    let recv16 = r16(*receiver)?;
+    if recv16 == u16::MAX {
+        return None;
+    }
+    let arg16 = r16(arg_r)?;
+    let dst16 = r16(c.dst)?;
+    let op = if p.global {
+        ExecOp::AppendGlobal(p.root, recv16, arg16, dst16, guard_kind, skip as u8)
+    } else {
+        ExecOp::AppendLocal(r16(p.root)?, recv16, arg16, dst16, guard_kind, skip as u8)
+    };
+    Some((op, skip))
+}
+
 /// Match `x += const_int` / `x -= const_int` (unguarded binding with empty parts).
-fn try_inc_const(proto: &Proto, targets: &[bool], pc: usize) -> Option<(Op, usize)> {
+fn try_inc_const(proto: &Proto, targets: &[u32], pc: usize) -> Option<(ExecOp, usize)> {
     let code = &proto.code;
     let (Op::PlaceGet(a, p1), Op::Const(b, k), Op::Binary(bin_op, r, lhs, rhs), Op::PlaceSet(p2, r2)) = (
         *code.get(pc)?,
@@ -470,22 +714,165 @@ fn try_inc_const(proto: &Proto, targets: &[bool], pc: usize) -> Option<(Op, usiz
         return None;
     }
     let after = pc + skip;
-    if !is_dead(proto, targets, after, a)
-        || !is_dead(proto, targets, after, b)
-        || !is_dead(proto, targets, after, r)
-    {
+    if !is_dead(proto, after, a) || !is_dead(proto, after, b) || !is_dead(proto, after, r) {
         return None;
     }
     let op = if place.global {
-        Op::IncGlobalConst(place.root, delta, skip as u8)
+        ExecOp::IncGlobalConst(place.root, delta, skip as u8)
     } else {
-        Op::IncLocalConst(place.root, delta, skip as u8)
+        ExecOp::IncLocalConst(r16(place.root)?, delta, skip as u8)
     };
     Some((op, skip))
 }
 
-/// Match `int(row["qty"])`, `float(row["price"])`, `row["status"]`, etc.
-fn try_index_global_const(proto: &Proto, targets: &[bool], pc: usize) -> Option<(Op, usize)> {
+/// Resolve a `Branch(r, want, target)` (possibly threading through `BoolOp`'s join `Branch`).
+/// Returns `(final_target, threaded_join_opt)`.
+fn resolve_branch_target(
+    proto: &Proto,
+    pc: usize,
+    after: usize,
+    r: Reg,
+    want: bool,
+    target: u32,
+) -> Option<(u32, Option<usize>)> {
+    if is_dead(proto, after, r) && is_dead(proto, target as usize, r) {
+        return Some((target, None));
+    }
+    // Thread through BoolOp's join: `Branch(r, want, join)` where `code[join] == Branch(r, w2, t2)`.
+    let join = target as usize;
+    if join > pc {
+        if let Some(Op::Branch(r2, w2, t2)) = proto.code.get(join).copied() {
+            if r2 == r {
+                let threaded = if w2 == want { t2 as usize } else { join + 1 };
+                // Never turn a forward jump into a backward jump (keeps fuel ticks identical).
+                if threaded > pc && is_dead(proto, after, r) && is_dead(proto, threaded, r) {
+                    return Some((threaded as u32, Some(join)));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Apply target count adjustment after threading a branch away from `join` to `final_target`.
+#[inline]
+fn record_threaded_branch(targets: &mut [u32], threaded_join: Option<usize>, final_target: u32) {
+    if let Some(join) = threaded_join {
+        if join < targets.len() {
+            targets[join] = targets[join].saturating_sub(1);
+        }
+        let ft = final_target as usize;
+        if ft < targets.len() {
+            targets[ft] = targets[ft].saturating_add(1);
+        }
+    }
+}
+
+/// Try extending a dict-const index `d = obj["key"]` (ending at `cur`) into
+/// `ExecOp::IndexConstCmpBranch` (`obj["key"] op const -> branch`).
+fn try_extend_index_cmp_branch(
+    proto: &Proto,
+    targets: &mut [u32],
+    pc: usize,
+    cur: usize,
+    obj_slot: u32,
+    obj_global: bool,
+    key_k: u32,
+    idx_dst: Reg,
+    extra_temps: &[Reg],
+) -> Option<(IndexCmpPlan, usize)> {
+    let code = &proto.code;
+    let Op::Const(c, cmp_k) = *code.get(cur)? else {
+        return None;
+    };
+    if !matches!(
+        proto.constants.get(cmp_k as usize),
+        Some(Value::Int(_) | Value::Float(_) | Value::Str(_))
+    ) {
+        return None;
+    }
+    let Op::Compare(cmp, cd, a, b) = *code.get(cur + 1)? else {
+        return None;
+    };
+    if !matches!(
+        cmp,
+        Compare::Eq | Compare::Ne | Compare::Lt | Compare::Le | Compare::Gt | Compare::Ge
+    ) {
+        return None;
+    }
+    let norm_cmp = if a == idx_dst && b == c {
+        cmp
+    } else if b == idx_dst && a == c {
+        cmp.flip()?
+    } else {
+        return None;
+    };
+    let mut end = cur + 2;
+    let (cond_r, bool_tmp) = match code.get(end).copied() {
+        Some(Op::Bool(r, d2)) if d2 == cd => {
+            end += 1;
+            (r, Some(cd))
+        }
+        _ => (cd, None),
+    };
+    let Op::Branch(br_r, want, target) = *code.get(end)? else {
+        return None;
+    };
+    if br_r != cond_r {
+        return None;
+    }
+    let after = end + 1;
+    let skip = after - pc;
+    if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
+        return None;
+    }
+    for &t in extra_temps {
+        if !is_dead(proto, after, t) {
+            return None;
+        }
+    }
+    if !is_dead(proto, after, idx_dst) || !is_dead(proto, after, c) {
+        return None;
+    }
+    if let Some(d_tmp) = bool_tmp {
+        if d_tmp != cond_r && !is_dead(proto, after, d_tmp) {
+            return None;
+        }
+    }
+    let (final_target, threaded_join) =
+        resolve_branch_target(proto, pc, after, cond_r, want, target)?;
+    // Verify temps are also dead on the taken branch edge.
+    for &t in extra_temps {
+        if !is_dead(proto, final_target as usize, t) {
+            return None;
+        }
+    }
+    if !is_dead(proto, final_target as usize, idx_dst) || !is_dead(proto, final_target as usize, c) {
+        return None;
+    }
+    record_threaded_branch(targets, threaded_join, final_target);
+    Some((
+        IndexCmpPlan {
+            obj_slot,
+            obj_global,
+            key_k,
+            cmp: norm_cmp,
+            cmp_k,
+            target: final_target,
+            want,
+            skip: skip as u8,
+        },
+        skip,
+    ))
+}
+
+/// Match `row["status"] != "paid"`, `int(row["qty"])`, `float(row["price"])`, `row["region"]`.
+fn try_index_global_const(
+    proto: &Proto,
+    targets: &mut [u32],
+    index_cmps: &mut Vec<IndexCmpPlan>,
+    pc: usize,
+) -> Option<(ExecOp, usize)> {
     let code = &proto.code;
     let (Op::GlobalGet(a, g), Op::Const(i, k), Op::Index(d, a2, i2)) =
         (*code.get(pc)?, *code.get(pc + 1)?, *code.get(pc + 2)?)
@@ -499,7 +886,15 @@ fn try_index_global_const(proto: &Proto, targets: &[bool], pc: usize) -> Option<
     if matches!(code.get(cur), Some(Op::Clear(s, e)) if *s == a && *e == a + 1) {
         cur += 1;
     }
-    // Check if immediately followed by a 1-arg pure scalar builtin call on `d` (e.g. int(row["qty"])).
+    // 1. Try fusing directly with `op const -> branch` (zero clone!).
+    if let Some((plan, skip)) =
+        try_extend_index_cmp_branch(proto, targets, pc, cur, g, true, k, d, &[a, i])
+    {
+        let idx = index_cmps.len() as u32;
+        index_cmps.push(plan);
+        return Some((ExecOp::IndexConstCmpBranch(idx), skip));
+    }
+    // 2. Try fusing with a 1-arg pure scalar builtin call (`int(row["qty"])`).
     if let Some(Op::Call(call_idx)) = code.get(cur).copied() {
         let c = &proto.calls[call_idx as usize];
         if c.kwargs.is_empty() {
@@ -513,38 +908,47 @@ fn try_index_global_const(proto: &Proto, targets: &[bool], pc: usize) -> Option<
                         let skip = end - pc;
                         if skip <= u8::MAX as usize
                             && no_internal_jumps(targets, pc, skip)
-                            && is_dead(proto, targets, end, a)
-                            && is_dead(proto, targets, end, i)
-                            && (d == c.dst || is_dead(proto, targets, end, d))
+                            && is_dead(proto, end, a)
+                            && is_dead(proto, end, i)
+                            && (d == c.dst || is_dead(proto, end, d))
                         {
-                            return Some((
-                                Op::IndexGlobalConstScalar(c.dst, g, k, builtin, skip as u8),
-                                skip,
-                            ));
+                            if let Some(dst16) = r16(c.dst) {
+                                return Some((
+                                    ExecOp::IndexGlobalConstScalar(dst16, g, k, builtin, skip as u8),
+                                    skip,
+                                ));
+                            }
                         }
                     }
                 }
             }
         }
     }
+    // 3. Plain shape-cached global dict index.
     let skip = cur - pc;
     if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
         return None;
     }
-    if !is_dead(proto, targets, cur, a) || !is_dead(proto, targets, cur, i) {
+    if !is_dead(proto, cur, a) || !is_dead(proto, cur, i) {
         return None;
     }
-    Some((Op::IndexGlobalConst(d, g, k, skip as u8), skip))
+    Some((ExecOp::IndexGlobalConst(r16(d)?, g, k, skip as u8), skip))
 }
 
-/// Match `row["qty"]` when `row` is a local variable.
-fn try_index_local_const(proto: &Proto, targets: &[bool], pc: usize) -> Option<(Op, usize)> {
+/// Match `row["status"] != "paid"`, `int(row["qty"])`, `row["region"]` when `row` is a local.
+fn try_index_local_const(
+    proto: &Proto,
+    targets: &mut [u32],
+    index_cmps: &mut Vec<IndexCmpPlan>,
+    pc: usize,
+) -> Option<(ExecOp, usize)> {
     let code = &proto.code;
     // Case 1: Check(s); Move(a, s); Const(i, k); Index(d, a, i); [Clear(a, a+1)]
     // Case 2: Check(s); Const(i, k); Index(d, s, i)
     let Op::Check(s) = *code.get(pc)? else {
         return None;
     };
+    let s16 = r16(s)?;
     let (obj_r, moved_tmp, mut cur) = match code.get(pc + 1).copied() {
         Some(Op::Move(a, s2)) if s2 == s => (a, Some(a), pc + 2),
         _ => (s, None, pc + 1),
@@ -561,61 +965,191 @@ fn try_index_local_const(proto: &Proto, targets: &[bool], pc: usize) -> Option<(
             cur += 1;
         }
     }
+    let extra: &[Reg] = match moved_tmp {
+        Some(a) => &[a, i],
+        None => &[i],
+    };
+    // 1. Try fusing directly with `op const -> branch` (zero clone!).
+    if let Some((plan, skip)) =
+        try_extend_index_cmp_branch(proto, targets, pc, cur, s, false, k, d, extra)
+    {
+        let idx = index_cmps.len() as u32;
+        index_cmps.push(plan);
+        return Some((ExecOp::IndexConstCmpBranch(idx), skip));
+    }
+    // 2. Try fusing with a 1-arg pure scalar builtin call (`int(row["qty"])`).
+    if let Some(Op::Call(call_idx)) = code.get(cur).copied() {
+        let c = &proto.calls[call_idx as usize];
+        if c.kwargs.is_empty() {
+            if let (Callee::Builtin(name), [(arg_r, false)]) = (&c.callee, &c.args[..]) {
+                if *arg_r == d {
+                    if let Some(builtin) = resolve_scalar_builtin(name) {
+                        let mut end = cur + 1;
+                        if matches!(code.get(end), Some(Op::Clear(cs, ce)) if *cs == d && *ce == d + 1) {
+                            end += 1;
+                        }
+                        let skip = end - pc;
+                        if skip <= u8::MAX as usize
+                            && no_internal_jumps(targets, pc, skip)
+                            && is_dead(proto, end, i)
+                            && moved_tmp.is_none_or(|a| is_dead(proto, end, a))
+                            && (d == c.dst || is_dead(proto, end, d))
+                        {
+                            if let Some(dst16) = r16(c.dst) {
+                                return Some((
+                                    ExecOp::IndexLocalConstScalar(dst16, s16, k, builtin, skip as u8),
+                                    skip,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 3. Plain shape-cached local dict index.
     let skip = cur - pc;
     if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
         return None;
     }
-    if !is_dead(proto, targets, cur, i) {
+    if !is_dead(proto, cur, i) {
         return None;
     }
     if let Some(a) = moved_tmp {
-        if !is_dead(proto, targets, cur, a) {
+        if !is_dead(proto, cur, a) {
             return None;
         }
     }
-    Some((Op::IndexLocalConst(d, s, k, skip as u8), skip))
+    Some((ExecOp::IndexLocalConst(r16(d)?, s16, k, skip as u8), skip))
 }
 
-/// Resolve a `Branch(r, want, target)` (possibly threading through `BoolOp`'s join `Branch`).
-/// Returns `(final_target, bool_reg_is_dead)` only when threading keeps jump direction forward.
-fn resolve_branch_target(
-    proto: &Proto,
-    targets: &[bool],
-    pc: usize,
-    after: usize,
-    r: Reg,
-    want: bool,
-    target: u32,
-) -> Option<u32> {
-    // Direct branch where `r` is dead at both fallthrough and target.
-    if is_dead(proto, targets, after, r) && is_dead(proto, targets, target as usize, r) {
-        return Some(target);
-    }
-    // Thread through BoolOp's join: `Branch(r, want, join)` where `code[join] == Branch(r, w2, t2)`.
-    let join = target as usize;
-    if join > pc {
-        if let Some(Op::Branch(r2, w2, t2)) = proto.code.get(join).copied() {
-            if r2 == r {
-                let threaded = if w2 == want { t2 as usize } else { join + 1 };
-                // Never turn a forward jump into a backward jump (keeps fuel ticks identical).
-                if threaded > pc
-                    && is_dead(proto, targets, after, r)
-                    && is_dead(proto, targets, threaded, r)
-                {
-                    return Some(threaded as u32);
+/// Match borrowing list integer indexing (`xs[i]` without cloning `Rc<List>`):
+/// - Global list + global index: `GlobalGet(a, g); GlobalGet(i, ig); Index(d, a, i); [Clear(a)]`
+/// - Global list + local index:  `GlobalGet(a, g); Check(li); [Move(i, li)]; Index(d, a, i/li); [Clear(a)]`
+/// - Local list  + local index:  `Check(l); [Move(a, l)]; Check(li); [Move(i, li)]; Index(d, a/l, i/li); [Clear(a)]`
+/// - Local list  + param index:  `Check(l); [Move(a, l)]; Index(d, a/l, i); [Clear(a)]`
+fn try_index_int(proto: &Proto, targets: &[u32], pc: usize) -> Option<(ExecOp, usize)> {
+    let code = &proto.code;
+    let (obj_src, obj_reg, obj_len, obj_tmp) = match_binding_load(code, pc)?;
+    let mut cur = pc + obj_len;
+
+    // Case 1: index is loaded via GlobalGet or Check [+ Move].
+    if let Some((idx_src, idx_reg, idx_len, idx_tmp)) = match_binding_load(code, cur) {
+        let after_idx = cur + idx_len;
+        if let Some(Op::Index(d, o2, i2)) = code.get(after_idx).copied() {
+            if o2 == obj_reg && i2 == idx_reg {
+                let mut end = after_idx + 1;
+                if let Some(a) = obj_tmp {
+                    if matches!(code.get(end), Some(Op::Clear(s, e)) if *s == a && *e == a + 1) {
+                        end += 1;
+                    }
                 }
+                let skip = end - pc;
+                if skip <= u8::MAX as usize
+                    && no_internal_jumps(targets, pc, skip)
+                    && obj_tmp.is_none_or(|t| is_dead(proto, end, t))
+                    && idx_tmp.is_none_or(|t| is_dead(proto, end, t))
+                {
+                    let d16 = r16(d)?;
+                    match (obj_src, idx_src) {
+                        (BindingSrc::Global(g), BindingSrc::Global(ig)) => {
+                            return Some((ExecOp::IndexGlobalIntGlobal(d16, g, ig, skip as u8), skip));
+                        }
+                        (BindingSrc::Global(g), BindingSrc::Local(li)) => {
+                            return Some((ExecOp::IndexGlobalInt(d16, g, li, skip as u8), skip));
+                        }
+                        (BindingSrc::Local(l), BindingSrc::Local(li)) => {
+                            return Some((ExecOp::IndexLocalInt(d16, l, li, skip as u8), skip));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    // Case 2: index is already in a live register (e.g., param `i` in `x[i]`).
+    if let Some(Op::Index(d, o2, idx_reg)) = code.get(cur).copied() {
+        if o2 == obj_reg && idx_reg != obj_reg {
+            cur += 1;
+            if let Some(a) = obj_tmp {
+                if matches!(code.get(cur), Some(Op::Clear(s, e)) if *s == a && *e == a + 1) {
+                    cur += 1;
+                }
+            }
+            let skip = cur - pc;
+            if skip <= u8::MAX as usize
+                && no_internal_jumps(targets, pc, skip)
+                && obj_tmp.is_none_or(|t| is_dead(proto, cur, t))
+            {
+                let d16 = r16(d)?;
+                let i16 = r16(idx_reg)?;
+                return match obj_src {
+                    BindingSrc::Global(g) => Some((ExecOp::IndexGlobalInt(d16, g, i16, skip as u8), skip)),
+                    BindingSrc::Local(l) => Some((ExecOp::IndexLocalInt(d16, l, i16, skip as u8), skip)),
+                };
             }
         }
     }
     None
 }
 
-/// Match `[GlobalGet(a, g)]; Const(c, k); Compare(cmp, d, a, c); [Bool(r, d)]; Branch(r/d, want, target)`.
-fn try_compare_const_branch(proto: &Proto, targets: &[bool], pc: usize) -> Option<(Op, usize)> {
+/// Match `Check(li); [Move(i, li)]; PlaceSet(p, val_r)` where `p` is an unguarded `obj[i] = val`.
+fn try_store_index_int(proto: &Proto, targets: &[u32], pc: usize) -> Option<(ExecOp, usize)> {
     let code = &proto.code;
-    let (global_slot, mut cur, lhs_expected) = match *code.get(pc)? {
-        Op::GlobalGet(a, g) => (Some((a, g)), pc + 1, Some(a)),
-        Op::Const(..) => (None, pc, None),
+    let Op::Check(li) = *code.get(pc)? else {
+        return None;
+    };
+    let li16 = r16(li)?;
+    let (idx_r, moved_tmp, cur) = match code.get(pc + 1).copied() {
+        Some(Op::Move(i, li2)) if li2 == li => (i, Some(i), pc + 2),
+        _ => (li, None, pc + 1),
+    };
+    let Op::PlaceSet(p_idx, val_r) = *code.get(cur)? else {
+        return None;
+    };
+    let p = &proto.places[p_idx as usize];
+    if p.guard.is_some() || !matches!(p.parts[..], [Segment::Item(kr)] if kr == idx_r) {
+        return None;
+    }
+    let after = cur + 1;
+    let skip = after - pc;
+    if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
+        return None;
+    }
+    if let Some(m) = moved_tmp {
+        if !is_dead(proto, after, m) {
+            return None;
+        }
+    }
+    let v16 = r16(val_r)?;
+    let op = if p.global {
+        ExecOp::StoreIndexGlobalInt(p.root, li16, v16, skip as u8)
+    } else {
+        ExecOp::StoreIndexLocalInt(r16(p.root)?, li16, v16, skip as u8)
+    };
+    Some((op, skip))
+}
+
+/// Match `[GlobalGet(a, g) | Check(l) [+ Move(a, l)]]; Const(c, k); Compare(cmp, d, a, c); [Bool(r, d)]; Branch(r/d, want, target)`.
+fn try_compare_const_branch(
+    proto: &Proto,
+    targets: &mut [u32],
+    pc: usize,
+) -> Option<(ExecOp, usize)> {
+    let code = &proto.code;
+    let (binding_src, mut cur, lhs_expected, binding_tmp) = match *code.get(pc)? {
+        Op::GlobalGet(a, g) => (Some(BindingSrc::Global(g)), pc + 1, Some(a), Some(a)),
+        Op::Check(l) => {
+            let l16 = r16(l)?;
+            match code.get(pc + 1).copied() {
+                Some(Op::Move(a, l2)) if l2 == l => {
+                    (Some(BindingSrc::Local(l16)), pc + 2, Some(a), Some(a))
+                }
+                _ => (Some(BindingSrc::Local(l16)), pc + 1, Some(l), None),
+            }
+        }
+        Op::Const(..) => (None, pc, None, None),
         _ => return None,
     };
     let Op::Const(c, k) = *code.get(cur)? else {
@@ -667,30 +1201,44 @@ fn try_compare_const_branch(proto: &Proto, targets: &[bool], pc: usize) -> Optio
     if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
         return None;
     }
-    if !is_dead(proto, targets, after, c) {
+    if !is_dead(proto, after, c) {
         return None;
     }
-    if let Some((a_tmp, _)) = global_slot {
-        if !is_dead(proto, targets, after, a_tmp) {
+    if let Some(a_tmp) = binding_tmp {
+        if !is_dead(proto, after, a_tmp) {
             return None;
         }
     }
     if let Some(d_tmp) = bool_tmp {
-        if d_tmp != cond_r && !is_dead(proto, targets, after, d_tmp) {
+        if d_tmp != cond_r && !is_dead(proto, after, d_tmp) {
             return None;
         }
     }
-    let final_target = resolve_branch_target(proto, targets, pc, after, cond_r, want, target)?;
-    let op = if let Some((_, g)) = global_slot {
-        Op::CompareGlobalConstBranch(norm_cmp, g, k, final_target, want, skip as u8)
-    } else {
-        Op::CompareConstBranch(norm_cmp, reg, k, final_target, want, skip as u8)
+    let (final_target, threaded_join) =
+        resolve_branch_target(proto, pc, after, cond_r, want, target)?;
+    if !is_dead(proto, final_target as usize, c) {
+        return None;
+    }
+    if let Some(a_tmp) = binding_tmp {
+        if !is_dead(proto, final_target as usize, a_tmp) {
+            return None;
+        }
+    }
+    record_threaded_branch(targets, threaded_join, final_target);
+    let op = match binding_src {
+        Some(BindingSrc::Global(g)) => {
+            ExecOp::CompareGlobalConstBranch(norm_cmp, g, k, final_target, want, skip as u8)
+        }
+        Some(BindingSrc::Local(l)) => {
+            ExecOp::CompareLocalConstBranch(norm_cmp, l, k, final_target, want, skip as u8)
+        }
+        None => ExecOp::CompareConstBranch(norm_cmp, r16(reg)?, k, final_target, want, skip as u8),
     };
     Some((op, skip))
 }
 
 /// Match `Next(tmp, it, exit); GlobalSet(g, tmp)` or `Next(tmp, it, exit); Move(local, tmp)`.
-fn try_next_store(proto: &Proto, targets: &[bool], pc: usize) -> Option<(Op, usize)> {
+fn try_next_store(proto: &Proto, targets: &[u32], pc: usize) -> Option<(ExecOp, usize)> {
     let code = &proto.code;
     let Op::Next(tmp, it, exit) = *code.get(pc)? else {
         return None;
@@ -699,18 +1247,21 @@ fn try_next_store(proto: &Proto, targets: &[bool], pc: usize) -> Option<(Op, usi
         return None;
     }
     let after = pc + 2;
-    if !is_dead(proto, targets, after, tmp) || !is_dead(proto, targets, exit as usize, tmp) {
+    if !is_dead(proto, after, tmp) || !is_dead(proto, exit as usize, tmp) {
         return None;
     }
+    let it16 = r16(it)?;
     match *code.get(pc + 1)? {
-        Op::GlobalSet(g, s) if s == tmp => Some((Op::NextGlobal(g, it, exit), 2)),
-        Op::Move(d, s) if s == tmp && d != tmp => Some((Op::NextLocal(d, it, exit), 2)),
+        Op::GlobalSet(g, s) if s == tmp => Some((ExecOp::NextGlobal(g, it16, exit), 2)),
+        Op::Move(d, s) if s == tmp && d != tmp => {
+            Some((ExecOp::NextLocal(r16(d)?, it16, exit), 2))
+        }
         _ => None,
     }
 }
 
 /// Match a standalone 1-arg pure scalar builtin `Call(i)`.
-fn try_call_scalar1(proto: &Proto, pc: usize) -> Option<Op> {
+fn try_call_scalar1(proto: &Proto, pc: usize) -> Option<ExecOp> {
     let Op::Call(i) = *proto.code.get(pc)? else {
         return None;
     };
@@ -722,16 +1273,22 @@ fn try_call_scalar1(proto: &Proto, pc: usize) -> Option<Op> {
         return None;
     };
     let id = resolve_scalar_builtin(name)?;
-    Some(Op::CallScalar1(c.dst, *arg_r, id))
+    Some(ExecOp::CallScalar1(r16(c.dst)?, r16(*arg_r)?, id))
 }
 
-/// Run the fixed-length superinstruction peephole pass over `proto`, installing fused ops into
-/// `code` and side-table plans into `accums`.
-pub(crate) fn optimize(proto: &Proto, code: &mut [std::cell::Cell<Op>], accums: &mut Vec<DictAccumPlan>) {
+/// Run the fixed-length superinstruction peephole pass over `proto`, installing fused 16-byte
+/// `ExecOp`s into `code` and side-table plans into `accums`/`index_cmps`/`ranges`.
+pub(crate) fn optimize(
+    proto: &Proto,
+    code: &mut [std::cell::Cell<ExecOp>],
+    accums: &mut Vec<DictAccumPlan>,
+    index_cmps: &mut Vec<IndexCmpPlan>,
+    ranges: &mut Vec<ForRangePlan>,
+) {
     if proto.code.is_empty() {
         return;
     }
-    let targets = jump_targets(&proto.code);
+    let mut targets = jump_target_counts(&proto.code);
     let mut pc = 0usize;
     let len = proto.code.len();
     while pc < len {
@@ -739,7 +1296,30 @@ pub(crate) fn optimize(proto: &Proto, code: &mut [std::cell::Cell<Op>], accums: 
             let idx = accums.len() as u32;
             let skip = plan.skip as usize;
             accums.push(plan);
-            code[pc].set(Op::DictAccum(idx));
+            code[pc].set(ExecOp::DictAccum(idx));
+            pc += skip;
+            continue;
+        }
+        if let Some((plan, next_fused)) = try_for_range(proto, &targets, pc) {
+            let idx = ranges.len() as u32;
+            let skip = plan.skip as usize;
+            ranges.push(plan);
+            code[pc].set(ExecOp::ForRangeInit(idx));
+            if let Some((next_pc, next_op)) = next_fused {
+                code[next_pc].set(next_op);
+                pc = next_pc + 2;
+            } else {
+                pc += skip;
+            }
+            continue;
+        }
+        if let Some((op, skip)) = try_append_from_place(proto, &targets, pc) {
+            code[pc].set(op);
+            pc += skip;
+            continue;
+        }
+        if let Some((op, skip)) = try_append_call(proto, &targets, pc) {
+            code[pc].set(op);
             pc += skip;
             continue;
         }
@@ -748,17 +1328,27 @@ pub(crate) fn optimize(proto: &Proto, code: &mut [std::cell::Cell<Op>], accums: 
             pc += skip;
             continue;
         }
-        if let Some((op, skip)) = try_index_global_const(proto, &targets, pc) {
+        if let Some((op, skip)) = try_index_global_const(proto, &mut targets, index_cmps, pc) {
             code[pc].set(op);
             pc += skip;
             continue;
         }
-        if let Some((op, skip)) = try_index_local_const(proto, &targets, pc) {
+        if let Some((op, skip)) = try_index_local_const(proto, &mut targets, index_cmps, pc) {
             code[pc].set(op);
             pc += skip;
             continue;
         }
-        if let Some((op, skip)) = try_compare_const_branch(proto, &targets, pc) {
+        if let Some((op, skip)) = try_index_int(proto, &targets, pc) {
+            code[pc].set(op);
+            pc += skip;
+            continue;
+        }
+        if let Some((op, skip)) = try_store_index_int(proto, &targets, pc) {
+            code[pc].set(op);
+            pc += skip;
+            continue;
+        }
+        if let Some((op, skip)) = try_compare_const_branch(proto, &mut targets, pc) {
             code[pc].set(op);
             pc += skip;
             continue;
@@ -834,9 +1424,12 @@ mod tests {
     }
 
     #[test]
+    fn exec_op_is_16_bytes() {
+        assert_eq!(std::mem::size_of::<ExecOp>(), 16);
+    }
+
+    #[test]
     fn superinstructions_match_unquickened_vm() {
-        // Build a program exercising: NextGlobal, IndexGlobalConst, IndexGlobalConstScalar,
-        // CompareConstBranch, IncGlobalConst, DictAccum.
         let shape = DictShape::from_distinct_strs(vec![
             Str::new("region"),
             Str::new("status"),
@@ -881,22 +1474,7 @@ mod tests {
                 dst: 14,
             },
         ];
-        // Loop body:
-        //   0: Const(0, 0); GlobalSet(0, 0)
-        //   2: Dict(0); GlobalSet(2, 0)
-        //   4: Const(0, 1); GlobalSet(3, 0)
-        //   6: GlobalGet(0, 0); Iter(1, 0)
-        //   8: Next(2, 1, 35); GlobalSet(1, 2)               -> NextGlobal
-        //  10: GlobalGet(3, 1); Const(4, 2); Index(5, 3, 4); Clear(3, 4) -> IndexGlobalConst
-        //  14: Const(6, 3); Compare(Ne, 7, 5, 6); Branch(7, true, 8)     -> CompareConstBranch
-        //  17: GlobalGet(3, 1); Const(4, 4); Index(8, 3, 4); Clear(3, 4); Call(0) -> IndexGlobalConstScalar(int)
-        //  22: GlobalGet(3, 1); Const(4, 5); Index(5, 3, 4); Clear(3, 4); GlobalSet(4, 5) -> IndexGlobalConst + GlobalSet
-        //  27: PlaceGet(10, 0); GlobalGet(11, 4); Const(12, 1); Call(1); PlaceSet(0, 10); Clear(10, 11); Clear(11, 12);
-        //      Check? no, use rhs = Const(15, 6) -> Wait: let's add 1 using Const(15, 6) + Binary(Add, 16, 14, 15) + GlobalGet(13, 4) + PlaceSet(1, 16)
-        //  38: PlaceGet(3, 2); Const(4, 6); Binary(Add, 5, 3, 4); PlaceSet(2, 5) -> IncGlobalConst
-        //  42: Clear(3, 17); Jump(8)
-        //  44: Clear(0, 17); GlobalGet(0, 3); Return(0)
-        let code = vec![
+        let mut code = vec![
             Op::Const(0, 0),
             Op::GlobalSet(0, 0),
             Op::Dict(0),
@@ -906,14 +1484,13 @@ mod tests {
             Op::GlobalGet(0, 0),
             Op::Iter(1, 0),
             // pc = 8: loop head
-            Op::Next(2, 1, 43),
+            Op::Next(2, 1, 44),
             Op::GlobalSet(1, 2),
-            // pc = 10: row["status"]
+            // pc = 10: row["status"] != "paid" -> continue (IndexConstCmpBranch!)
             Op::GlobalGet(3, 1),
             Op::Const(4, 2),
             Op::Index(5, 3, 4),
             Op::Clear(3, 4),
-            // pc = 14: status != "paid" -> continue (jump 8)
             Op::Const(6, 3),
             Op::Compare(Compare::Ne, 7, 5, 6),
             Op::Branch(7, true, 8),
@@ -948,15 +1525,12 @@ mod tests {
             Op::PlaceSet(2, 5),
             // pc = 42: loop latch
             Op::Clear(3, 17),
-            // pc = 43 (Wait: jump must be BEFORE exit!)
             Op::Jump(8),
             // pc = 44: exit
             Op::Clear(0, 17),
             Op::GlobalGet(0, 2),
             Op::Return(0),
         ];
-        // Fix exit target on Next to 44.
-        let mut code = code;
         code[8] = Op::Next(2, 1, 44);
         let p = make_prog(
             Proto {
@@ -977,15 +1551,322 @@ mod tests {
             ],
         );
         let (fast, slow) = run_both(&p);
-        let fast = fast.unwrap();
-        let slow = slow.unwrap();
-        assert_eq!(fast, slow);
+        assert_eq!(fast.unwrap(), slow.unwrap());
         let adaptive = p.functions[0].get_ref().unwrap().adaptive.get().unwrap();
         assert!(matches!(adaptive.instruction(8), Op::NextGlobal(..)));
-        assert!(matches!(adaptive.instruction(10), Op::IndexGlobalConst(..)));
-        assert!(matches!(adaptive.instruction(14), Op::CompareConstBranch(..)));
+        assert!(matches!(adaptive.instruction(10), Op::IndexConstCmpBranch(..)));
         assert!(matches!(adaptive.instruction(17), Op::IndexGlobalConstScalar(..)));
+        assert!(matches!(adaptive.instruction(22), Op::IndexGlobalConst(..)));
         assert!(matches!(adaptive.instruction(27), Op::DictAccum(..)));
         assert!(matches!(adaptive.instruction(38), Op::IncGlobalConst(..)));
+    }
+
+    #[test]
+    fn boolop_and_fuses_both_branches_and_matches_slow() {
+        let shape = DictShape::from_distinct_strs(vec![Str::new("kind"), Str::new("ms")]);
+        let mut events = Vec::new();
+        for i in 0..30 {
+            let kind = if i % 3 == 0 { "click" } else { "view" };
+            events.push(Value::Dict(Dict::from_shape_vec(
+                shape.clone(),
+                vec![Value::str(kind), Value::Int((i * 73) % 1000)],
+            )));
+        }
+        // Globals: 0=events, 1=e, 2=clicks
+        let constants = vec![
+            Value::list(events),   // 0
+            Value::Int(0),         // 1
+            Value::str("kind"),    // 2
+            Value::str("click"),   // 3
+            Value::str("ms"),      // 4
+            Value::Int(500),       // 5
+            Value::Int(1),         // 6
+        ];
+        let places = vec![Place {
+            guard: None,
+            root: 2,
+            global: true,
+            parts: vec![],
+            name: "clicks".into(),
+        }];
+        let code = vec![
+            Op::Const(0, 0),
+            Op::GlobalSet(0, 0),
+            Op::Const(0, 1),
+            Op::GlobalSet(2, 0),
+            Op::GlobalGet(0, 0),
+            Op::Iter(1, 0),
+            // pc = 6: for e in events:
+            Op::Next(2, 1, 31),
+            Op::GlobalSet(1, 2),
+            // pc = 8: e["kind"] == "click" (BoolOp And -> join at pc 24)
+            Op::GlobalGet(3, 1),
+            Op::Const(4, 2),
+            Op::Index(5, 3, 4),
+            Op::Clear(3, 4),
+            Op::Const(6, 3),
+            Op::Compare(Compare::Eq, 7, 5, 6),
+            Op::Bool(8, 7),
+            Op::Branch(8, false, 24),
+            // pc = 16: e["ms"] < 500
+            Op::GlobalGet(9, 1),
+            Op::Const(10, 4),
+            Op::Index(11, 9, 10),
+            Op::Clear(9, 10),
+            Op::Const(12, 5),
+            Op::Compare(Compare::Lt, 13, 11, 12),
+            Op::Bool(8, 13),
+            // pc = 23 -> wait, join is at 23!
+            Op::Branch(8, false, 29),
+            // pc = 24: clicks += 1
+            Op::PlaceGet(3, 0),
+            Op::Const(4, 6),
+            Op::Binary(Binary::Add, 5, 3, 4),
+            Op::PlaceSet(0, 5),
+            // pc = 28: loop latch
+            Op::Clear(3, 14),
+            Op::Jump(6),
+            // pc = 30: exit
+            Op::Clear(0, 14),
+            Op::GlobalGet(0, 2),
+            Op::Return(0),
+        ];
+        // Fix exact jump targets:
+        // 0..=5 (6 ops), 6:Next(exit=30), 7:GlobalSet,
+        // 8..=15: 8:GlobalGet, 9:Const, 10:Index, 11:Clear, 12:Const, 13:Compare, 14:Bool, 15:Branch(false, 23)
+        // 16..=22: 16:GlobalGet, 17:Const, 18:Index, 19:Clear, 20:Const, 21:Compare, 22:Bool
+        // 23: Branch(false, 28)
+        // 24..=27: clicks += 1
+        // 28: Clear, 29: Jump(6)
+        // 30: Clear, 31: GlobalGet, 32: Return
+        let mut code = code;
+        code[6] = Op::Next(2, 1, 30);
+        code[15] = Op::Branch(8, false, 23);
+        code[23] = Op::Branch(8, false, 28);
+        let p = make_prog(
+            Proto {
+                name: "boolop_and".into(),
+                nregs: 15,
+                code,
+                constants,
+                places,
+                ..Proto::default()
+            },
+            vec!["events".into(), "e".into(), "clicks".into()],
+        );
+        let (fast, slow) = run_both(&p);
+        assert_eq!(fast.unwrap(), slow.unwrap());
+        let adaptive = p.functions[0].get_ref().unwrap().adaptive.get().unwrap();
+        assert!(matches!(adaptive.instruction(8), Op::IndexConstCmpBranch(..)));
+        assert!(matches!(adaptive.instruction(16), Op::IndexConstCmpBranch(..)));
+    }
+
+    #[test]
+    fn range_list_append_index_store_fuse_and_match_slow() {
+        // Build: xs = []; for i in range(50): xs.append(i); total = 0; for i in range(50): total += xs[i]
+        // Globals: 0=xs, 1=i, 2=total
+        let constants = vec![Value::Int(50), Value::Int(0)];
+        let places = vec![
+            Place { guard: Some(0), root: 0, global: true, parts: vec![], name: "xs".into() },
+            Place { guard: None, root: 2, global: true, parts: vec![], name: "total".into() },
+        ];
+        let guards = vec![(
+            TypeSpec::Apply("list".into(), vec![TypeSpec::Name("int".into())]),
+            "list[int]".into(),
+        )];
+        let calls = vec![
+            Call {
+                callee: Callee::Builtin("range".into()),
+                args: vec![(0, false)],
+                kwargs: vec![],
+                dst: 1,
+            },
+            Call {
+                callee: Callee::Method { receiver: 4, name: "append".into() },
+                args: vec![(5, false)],
+                kwargs: vec![],
+                dst: 6,
+            },
+            Call {
+                callee: Callee::Builtin("range".into()),
+                args: vec![(0, false)],
+                kwargs: vec![],
+                dst: 1,
+            },
+        ];
+        let code = vec![
+            Op::List(0),
+            Op::GlobalSet(0, 0),
+            Op::Const(0, 0),        // 2: 50
+            Op::Call(0),            // 3: range(50) -> ForRangeInit
+            Op::Iter(2, 1),         // 4
+            Op::Next(3, 2, 13),     // 5: ForRangeNextGlobal
+            Op::GlobalSet(1, 3),    // 6
+            Op::PlaceGet(4, 0),     // 7
+            Op::GlobalGet(5, 1),    // 8
+            Op::Call(1),            // 9: AppendGlobal (with list[int] guard!)
+            Op::PlaceSet(0, 4),     // 10
+            Op::Clear(4, 5),        // 11
+            Op::Jump(5),            // 12
+            // 13: second loop
+            Op::Const(0, 1),        // 13: 0
+            Op::GlobalSet(2, 0),    // 14
+            Op::Const(0, 0),        // 15: 50
+            Op::Call(2),            // 16: ForRangeInit
+            Op::Iter(2, 1),         // 17
+            Op::Next(3, 2, 28),     // 18: ForRangeNextGlobal
+            Op::GlobalSet(1, 3),    // 19
+            Op::PlaceGet(4, 1),     // 20: total
+            Op::GlobalGet(5, 0),    // 21: xs -> IndexGlobalIntGlobal
+            Op::GlobalGet(6, 1),    // 22: i
+            Op::Index(7, 5, 6),     // 23
+            Op::Clear(5, 6),        // 24
+            Op::Binary(Binary::Add, 8, 4, 7), // 25
+            Op::PlaceSet(1, 8),     // 26
+            Op::Jump(18),           // 27
+            Op::GlobalGet(0, 2),    // 28
+            Op::Return(0),          // 29
+        ];
+        let p = make_prog(
+            Proto {
+                name: "range_list_test".into(),
+                nregs: 10,
+                code,
+                constants,
+                places,
+                guards,
+                calls,
+                ..Proto::default()
+            },
+            vec!["xs".into(), "i".into(), "total".into()],
+        );
+        let (fast, slow) = run_both(&p);
+        assert_eq!(fast.unwrap(), Value::Int(1225));
+        assert_eq!(slow.unwrap(), Value::Int(1225));
+        let adaptive = p.functions[0].get_ref().unwrap().adaptive.get().unwrap();
+        assert!(matches!(adaptive.instruction(3), Op::ForRangeInit(..)));
+        assert!(matches!(adaptive.instruction(5), Op::ForRangeNextGlobal(..)));
+        assert!(matches!(adaptive.instruction(9), Op::AppendGlobal(..)));
+        assert!(matches!(adaptive.instruction(16), Op::ForRangeInit(..)));
+        assert!(matches!(adaptive.instruction(18), Op::ForRangeNextGlobal(..)));
+        assert!(matches!(adaptive.instruction(21), Op::IndexGlobalIntGlobal(..)));
+    }
+
+    #[test]
+    fn local_superinstructions_and_mixed_float_match_slow() {
+        // Local parity: ForRangeNextLocal, AppendLocal, IndexLocalInt, StoreIndexLocalInt,
+        // IndexLocalConstScalar, CompareLocalConstBranch, and FloatMixedMul quickening.
+        let shape = DictShape::from_distinct_strs(vec![Str::new("qty"), Str::new("price")]);
+        let mut rows = Vec::new();
+        for i in 1..=20 {
+            rows.push(Value::Dict(Dict::from_shape_vec(
+                shape.clone(),
+                vec![Value::str(&i.to_string()), Value::str("1.5")],
+            )));
+        }
+        // Locals: 0=rows, 1=row, 2=acc, 3=xs, 4=i
+        let constants = vec![
+            Value::list(rows),     // 0
+            Value::Float(0.0),     // 1
+            Value::str("qty"),     // 2
+            Value::str("price"),   // 3
+            Value::Int(5),         // 4
+            Value::Int(20),        // 5
+        ];
+        let places = vec![
+            Place { guard: None, root: 3, global: false, parts: vec![], name: "xs".into() },
+            Place { guard: None, root: 3, global: false, parts: vec![Segment::Item(10)], name: "xs[i]".into() },
+        ];
+        let calls = vec![
+            Call { callee: Callee::Builtin("int".into()), args: vec![(8, false)], kwargs: vec![], dst: 9 },
+            Call { callee: Callee::Builtin("float".into()), args: vec![(11, false)], kwargs: vec![], dst: 12 },
+            Call { callee: Callee::Builtin("range".into()), args: vec![(6, false)], kwargs: vec![], dst: 7 },
+            Call { callee: Callee::Method { receiver: 13, name: "append".into() }, args: vec![(4, false)], kwargs: vec![], dst: 14 },
+        ];
+        let code = vec![
+            Op::Const(0, 0),            // 0: rows = [...]
+            Op::Const(2, 1),            // 1: acc = 0.0
+            Op::List(3),                // 2: xs = []
+            // Loop 1: for i in range(20): xs.append(i); xs[i] = xs[i]
+            Op::Const(6, 5),            // 3: 20
+            Op::Call(2),                // 4: range(20) -> ForRangeInit
+            Op::Iter(5, 7),             // 5
+            Op::Next(15, 5, 19),        // 6: ForRangeNextLocal(4, 5, 19)
+            Op::Move(4, 15),            // 7
+            Op::PlaceGet(13, 0),        // 8: AppendLocal (from PlaceGet!)
+            Op::Call(3),                // 9
+            Op::PlaceSet(0, 13),        // 10
+            Op::Clear(13, 14),          // 11
+            Op::Check(3),               // 12: xs[i] -> IndexLocalInt
+            Op::Move(8, 3),             // 13
+            Op::Check(4),               // 14
+            Op::Index(9, 8, 4),         // 15
+            Op::Clear(8, 9),            // 16
+            Op::Check(4),               // 17: StoreIndexLocalInt? (segment uses reg 10)
+            Op::Jump(6),                // 18
+            // Loop 2: for row in rows: q = int(row["qty"]); if q < 5: continue; acc = acc + q * float(row["price"])
+            Op::Iter(5, 0),             // 19
+            Op::Next(15, 5, 38),        // 20: NextLocal(1, 5, 38)
+            Op::Move(1, 15),            // 21
+            Op::Check(1),               // 22: int(row["qty"]) -> IndexLocalConstScalar
+            Op::Move(6, 1),             // 23
+            Op::Const(7, 2),            // 24
+            Op::Index(8, 6, 7),         // 25
+            Op::Clear(6, 7),            // 26
+            Op::Call(0),                // 27: dst=9 (q)
+            Op::Check(9),               // 28: q < 5 -> CompareLocalConstBranch
+            Op::Const(10, 4),           // 29
+            Op::Compare(Compare::Lt, 11, 9, 10), // 30
+            Op::Branch(11, true, 20),   // 31
+            Op::Check(1),               // 32: float(row["price"]) -> IndexLocalConstScalar
+            Op::Const(10, 3),           // 33
+            Op::Index(11, 1, 10),       // 34
+            Op::Call(1),                // 35: dst=12 (price)
+            Op::Binary(Binary::Mul, 13, 9, 12), // 36: Int * Float -> FloatMixedMul!
+            Op::Binary(Binary::Add, 2, 2, 13),  // 37: Float + Float -> FloatAdd
+            Op::Jump(20),               // 38 -> fix loop exit!
+            Op::Return(2),              // 39
+        ];
+        let mut code = code;
+        code[20] = Op::Next(15, 5, 39);
+        // Also test StoreIndexLocalInt on pc 17: replace Check(4) with Check(4)+Move(10,4)+PlaceSet(1,9)
+        code.splice(17..18, [Op::Check(4), Op::Move(10, 4), Op::PlaceSet(1, 9)]);
+        // Adjust jump targets after +2 shift:
+        code[6] = Op::Next(15, 5, 21);
+        code[22] = Op::Next(15, 5, 41);
+        code[33] = Op::Branch(11, true, 22);
+        code[40] = Op::Jump(22);
+        let p = make_prog(
+            Proto {
+                name: "local_fuse_test".into(),
+                nregs: 16,
+                locals: vec![
+                    ("rows".into(), 0),
+                    ("row".into(), 1),
+                    ("acc".into(), 2),
+                    ("xs".into(), 3),
+                    ("i".into(), 4),
+                    ("q".into(), 9),
+                ],
+                code,
+                constants,
+                places,
+                calls,
+                ..Proto::default()
+            },
+            vec![],
+        );
+        let (fast, slow) = run_both(&p);
+        assert_eq!(fast.unwrap(), slow.unwrap());
+        let adaptive = p.functions[0].get_ref().unwrap().adaptive.get().unwrap();
+        assert!(matches!(adaptive.instruction(4), Op::ForRangeInit(..)));
+        assert!(matches!(adaptive.instruction(6), Op::ForRangeNextLocal(..)));
+        assert!(matches!(adaptive.instruction(8), Op::AppendLocal(..)));
+        assert!(matches!(adaptive.instruction(12), Op::IndexLocalInt(..)));
+        assert!(matches!(adaptive.instruction(17), Op::StoreIndexLocalInt(..)));
+        assert!(matches!(adaptive.instruction(24), Op::IndexLocalConstScalar(..)));
+        assert!(matches!(adaptive.instruction(30), Op::CompareLocalConstBranch(..)));
+        assert!(matches!(adaptive.instruction(34), Op::IndexLocalConstScalar(..)));
+        assert!(matches!(adaptive.instruction(38), Op::FloatMixedMul(..)));
     }
 }

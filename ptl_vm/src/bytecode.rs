@@ -108,6 +108,10 @@ pub enum Op {
     FloatFloorDiv(Reg, Reg, Reg),
     FloatMod(Reg, Reg, Reg),
     FloatPow(Reg, Reg, Reg),
+    FloatMixedAdd(Reg, Reg, Reg),
+    FloatMixedSub(Reg, Reg, Reg),
+    FloatMixedMul(Reg, Reg, Reg),
+    FloatMixedDiv(Reg, Reg, Reg),
     TextAdd(Reg, Reg, Reg),
     Unary(Unary, Reg, Reg),
     Compare(Compare, Reg, Reg, Reg),
@@ -167,16 +171,42 @@ pub enum Op {
     NextGlobal(u32, Reg, u32),
     /// Fused `Next(tmp, it, exit); Move(d, tmp)`.
     NextLocal(Reg, Reg, u32),
+    /// Fused `Call(range(...)); Iter(it, x)` initializing a direct integer range counter.
+    ForRangeInit(u32),
+    /// Fused integer-range `Next` storing into global `g`.
+    ForRangeNextGlobal(u32, Reg, u32),
+    /// Fused integer-range `Next` storing into local `d`.
+    ForRangeNextLocal(Reg, Reg, u32),
     /// Fused `GlobalGet(a, g); Const(i, k); Index(d, a, i); [Clear]` with shape inline cache.
     IndexGlobalConst(Reg, u32, u32, u8),
     /// Fused `[Check(s)]; [Move(a, s)]; Const(i, k); Index(d, a/s, i); [Clear]` with shape inline cache.
     IndexLocalConst(Reg, Reg, u32, u8),
     /// Fused `GlobalGet + Const + Index + [Clear] + CallScalar1` borrowing `&Value` from shape cache.
     IndexGlobalConstScalar(Reg, u32, u32, ptl_rt::builtins::ScalarBuiltin, u8),
+    /// Fused `Check + [Move] + Const + Index + [Clear] + CallScalar1` borrowing `&Value` from shape cache.
+    IndexLocalConstScalar(Reg, Reg, u32, ptl_rt::builtins::ScalarBuiltin, u8),
+    /// Fused `obj["key"] op const -> branch` borrowing `&Value` from shape cache (plan in `Adaptive.index_cmps`).
+    IndexConstCmpBranch(u32),
+    /// Fused `GlobalGet(a, g); Index(d, a, idx); [Clear(a)]` borrowing `&List` without cloning `Rc`.
+    IndexGlobalInt(Reg, u32, Reg, u8),
+    /// Fused `GlobalGet(a, g); GlobalGet(i, ig); Index(d, a, i); [Clear(a)]` borrowing `&List`.
+    IndexGlobalIntGlobal(Reg, u32, u32, u8),
+    /// Fused `Check(l); [Move(a, l)]; Index(d, a/l, idx); [Clear(a)]` borrowing `&List`.
+    IndexLocalInt(Reg, Reg, Reg, u8),
+    /// Fused `globals[g][regs[idx]] = regs[val]` in place on a `List`.
+    StoreIndexGlobalInt(u32, Reg, Reg, u8),
+    /// Fused `locals[l][regs[idx]] = regs[val]` in place on a `List`.
+    StoreIndexLocalInt(Reg, Reg, Reg, u8),
+    /// Fused `PlaceGet(recv, g); Call(append(arg)); PlaceSet(g, recv); [Clear]` in place on a `List`.
+    AppendGlobal(u32, Reg, Reg, u8),
+    /// Fused `PlaceGet(recv, l); Call(append(arg)); PlaceSet(l, recv); [Clear]` in place on a `List`.
+    AppendLocal(Reg, Reg, Reg, u8),
     /// Fused `Const(c, k); Compare(cmp, d, reg, c); Branch(d, want, target)`.
     CompareConstBranch(Compare, Reg, u32, u32, bool, u8),
     /// Fused `GlobalGet(a, g); Const(c, k); Compare(cmp, d, a, c); Branch(d, want, target)`.
     CompareGlobalConstBranch(Compare, u32, u32, u32, bool, u8),
+    /// Fused `Check(l); [Move(a, l)]; Const(c, k); Compare(cmp, d, a/l, c); Branch(d, want, target)`.
+    CompareLocalConstBranch(Compare, Reg, u32, u32, bool, u8),
     /// Fused `PlaceGet(global); Const(int); Binary(Add|Sub); PlaceSet(global)`.
     IncGlobalConst(u32, i32, u8),
     /// Fused `PlaceGet(local); Const(int); Binary(Add|Sub); PlaceSet(local)`.
@@ -214,6 +244,10 @@ impl Op {
             Self::FloatFloorDiv(..) => "FloatFloorDiv",
             Self::FloatMod(..) => "FloatMod",
             Self::FloatPow(..) => "FloatPow",
+            Self::FloatMixedAdd(..) => "FloatMixedAdd",
+            Self::FloatMixedSub(..) => "FloatMixedSub",
+            Self::FloatMixedMul(..) => "FloatMixedMul",
+            Self::FloatMixedDiv(..) => "FloatMixedDiv",
             Self::TextAdd(..) => "TextAdd",
             Self::Unary(..) => "Unary",
             Self::Compare(..) => "Compare",
@@ -264,17 +298,282 @@ impl Op {
             Self::CallScalar1(..) => "CallScalar1",
             Self::NextGlobal(..) => "NextGlobal",
             Self::NextLocal(..) => "NextLocal",
+            Self::ForRangeInit(..) => "ForRangeInit",
+            Self::ForRangeNextGlobal(..) => "ForRangeNextGlobal",
+            Self::ForRangeNextLocal(..) => "ForRangeNextLocal",
             Self::IndexGlobalConst(..) => "IndexGlobalConst",
             Self::IndexLocalConst(..) => "IndexLocalConst",
             Self::IndexGlobalConstScalar(..) => "IndexGlobalConstScalar",
+            Self::IndexLocalConstScalar(..) => "IndexLocalConstScalar",
+            Self::IndexConstCmpBranch(..) => "IndexConstCmpBranch",
+            Self::IndexGlobalInt(..) => "IndexGlobalInt",
+            Self::IndexGlobalIntGlobal(..) => "IndexGlobalIntGlobal",
+            Self::IndexLocalInt(..) => "IndexLocalInt",
+            Self::StoreIndexGlobalInt(..) => "StoreIndexGlobalInt",
+            Self::StoreIndexLocalInt(..) => "StoreIndexLocalInt",
+            Self::AppendGlobal(..) => "AppendGlobal",
+            Self::AppendLocal(..) => "AppendLocal",
             Self::CompareConstBranch(..) => "CompareConstBranch",
             Self::CompareGlobalConstBranch(..) => "CompareGlobalConstBranch",
+            Self::CompareLocalConstBranch(..) => "CompareLocalConstBranch",
             Self::IncGlobalConst(..) => "IncGlobalConst",
             Self::IncLocalConst(..) => "IncLocalConst",
             Self::DictAccum(..) => "DictAccum",
         }
     }
 
+    pub fn patch(&mut self, target: u32) {
+        match self {
+            Self::Jump(t) | Self::Branch(_, _, t) | Self::Provided(_, t) | Self::Next(_, _, t) | Self::TryBegin(t, _, _) => {
+                *t = target
+            }
+            _ => panic!("not a jump"),
+        }
+    }
+}
+
+/// Compact 16-byte register index for hot adaptive bytecode (`ExecOp`).
+pub type Reg16 = u16;
+
+/// Compact 16-byte executable instruction stored in `Adaptive`.
+/// Fits 4 ops per 64-byte cache line and returns in two 64-bit registers (`rax:rdx`) on x86-64
+/// without a hidden stack sret spill. Cold or wide-register ops use `ExecOp::Cold` and dispatch
+/// from `Proto.code[site]`.
+#[derive(Clone, Copy, Debug)]
+pub enum ExecOp {
+    Cold,
+    Native,
+    Clear(Reg16, Reg16),
+    Const(Reg16, u32),
+    Move(Reg16, Reg16),
+    GlobalGet(Reg16, u32),
+    GlobalCached(Reg16, u32),
+    GlobalSet(u32, Reg16),
+    Check(Reg16),
+    Binary(Binary, Reg16, Reg16, Reg16),
+    IntAdd(Reg16, Reg16, Reg16),
+    IntSub(Reg16, Reg16, Reg16),
+    IntMul(Reg16, Reg16, Reg16),
+    IntFloorDiv(Reg16, Reg16, Reg16),
+    IntMod(Reg16, Reg16, Reg16),
+    IntBitAnd(Reg16, Reg16, Reg16),
+    IntBitOr(Reg16, Reg16, Reg16),
+    IntBitXor(Reg16, Reg16, Reg16),
+    FloatAdd(Reg16, Reg16, Reg16),
+    FloatSub(Reg16, Reg16, Reg16),
+    FloatMul(Reg16, Reg16, Reg16),
+    FloatDiv(Reg16, Reg16, Reg16),
+    FloatFloorDiv(Reg16, Reg16, Reg16),
+    FloatMod(Reg16, Reg16, Reg16),
+    FloatPow(Reg16, Reg16, Reg16),
+    FloatMixedAdd(Reg16, Reg16, Reg16),
+    FloatMixedSub(Reg16, Reg16, Reg16),
+    FloatMixedMul(Reg16, Reg16, Reg16),
+    FloatMixedDiv(Reg16, Reg16, Reg16),
+    TextAdd(Reg16, Reg16, Reg16),
+    Compare(Compare, Reg16, Reg16, Reg16),
+    CompareInt(Compare, Reg16, Reg16, Reg16),
+    CompareFloat(Compare, Reg16, Reg16, Reg16),
+    CompareText(Compare, Reg16, Reg16, Reg16),
+    Jump(u32),
+    Branch(Reg16, bool, u32),
+    Bool(Reg16, Reg16),
+    Call(u32),
+    CallDirect(u32, u32),
+    CallUser(u32, u32),
+    Return(Reg16),
+    PlaceGet(Reg16, u32),
+    PlaceSet(u32, Reg16),
+    Attr(Reg16, Reg16, u32),
+    AttrCached(Reg16, Reg16, u32),
+    SetAttr(Reg16, u32, Reg16),
+    SetAttrCached(Reg16, u32, Reg16),
+    Index(Reg16, Reg16, Reg16),
+    SetIndex(Reg16, Reg16, Reg16),
+    Next(Reg16, Reg16, u32),
+    CallScalar1(Reg16, Reg16, ptl_rt::builtins::ScalarBuiltin),
+    NextGlobal(u32, Reg16, u32),
+    NextLocal(Reg16, Reg16, u32),
+    ForRangeInit(u32),
+    ForRangeNextGlobal(u32, Reg16, u32),
+    ForRangeNextLocal(Reg16, Reg16, u32),
+    IndexGlobalConst(Reg16, u32, u32, u8),
+    IndexLocalConst(Reg16, Reg16, u32, u8),
+    IndexGlobalConstScalar(Reg16, u32, u32, ptl_rt::builtins::ScalarBuiltin, u8),
+    IndexLocalConstScalar(Reg16, Reg16, u32, ptl_rt::builtins::ScalarBuiltin, u8),
+    IndexConstCmpBranch(u32),
+    IndexGlobalInt(Reg16, u32, Reg16, u8),
+    IndexGlobalIntGlobal(Reg16, u32, u32, u8),
+    IndexLocalInt(Reg16, Reg16, Reg16, u8),
+    StoreIndexGlobalInt(u32, Reg16, Reg16, u8),
+    StoreIndexLocalInt(Reg16, Reg16, Reg16, u8),
+    AppendGlobal(u32, Reg16, Reg16, Reg16, u8, u8),
+    AppendLocal(Reg16, Reg16, Reg16, Reg16, u8, u8),
+    CompareConstBranch(Compare, Reg16, u32, u32, bool, u8),
+    CompareGlobalConstBranch(Compare, u32, u32, u32, bool, u8),
+    CompareLocalConstBranch(Compare, Reg16, u32, u32, bool, u8),
+    IncGlobalConst(u32, i32, u8),
+    IncLocalConst(Reg16, i32, u8),
+    DictAccum(u32),
+}
+
+const _: () = assert!(std::mem::size_of::<ExecOp>() == 16);
+
+#[inline(always)]
+fn r16(r: Reg) -> Option<Reg16> {
+    u16::try_from(r).ok()
+}
+
+impl ExecOp {
+    #[inline]
+    pub fn from_op(op: Op) -> Self {
+        match op {
+            Op::Native => Self::Native,
+            Op::Clear(a, b) => match (r16(a), r16(b)) {
+                (Some(a), Some(b)) => Self::Clear(a, b),
+                _ => Self::Cold,
+            },
+            Op::Const(d, k) => r16(d).map_or(Self::Cold, |d| Self::Const(d, k)),
+            Op::Move(d, s) => match (r16(d), r16(s)) {
+                (Some(d), Some(s)) => Self::Move(d, s),
+                _ => Self::Cold,
+            },
+            Op::GlobalGet(d, g) => r16(d).map_or(Self::Cold, |d| Self::GlobalGet(d, g)),
+            Op::GlobalCached(d, g) => r16(d).map_or(Self::Cold, |d| Self::GlobalCached(d, g)),
+            Op::GlobalSet(g, s) => r16(s).map_or(Self::Cold, |s| Self::GlobalSet(g, s)),
+            Op::Check(r) => r16(r).map_or(Self::Cold, Self::Check),
+            Op::Binary(o, d, a, b) => match (r16(d), r16(a), r16(b)) {
+                (Some(d), Some(a), Some(b)) => Self::Binary(o, d, a, b),
+                _ => Self::Cold,
+            },
+            Op::Compare(o, d, a, b) => match (r16(d), r16(a), r16(b)) {
+                (Some(d), Some(a), Some(b)) => Self::Compare(o, d, a, b),
+                _ => Self::Cold,
+            },
+            Op::Jump(t) => Self::Jump(t),
+            Op::Branch(r, w, t) => r16(r).map_or(Self::Cold, |r| Self::Branch(r, w, t)),
+            Op::Bool(d, s) => match (r16(d), r16(s)) {
+                (Some(d), Some(s)) => Self::Bool(d, s),
+                _ => Self::Cold,
+            },
+            Op::Call(i) => Self::Call(i),
+            Op::CallDirect(i, id) => Self::CallDirect(i, id),
+            Op::CallUser(i, id) => Self::CallUser(i, id),
+            Op::Return(r) => r16(r).map_or(Self::Cold, Self::Return),
+            Op::PlaceGet(d, i) => r16(d).map_or(Self::Cold, |d| Self::PlaceGet(d, i)),
+            Op::PlaceSet(i, r) => r16(r).map_or(Self::Cold, |r| Self::PlaceSet(i, r)),
+            Op::Attr(d, s, n) => match (r16(d), r16(s)) {
+                (Some(d), Some(s)) => Self::Attr(d, s, n),
+                _ => Self::Cold,
+            },
+            Op::AttrCached(d, s, n) => match (r16(d), r16(s)) {
+                (Some(d), Some(s)) => Self::AttrCached(d, s, n),
+                _ => Self::Cold,
+            },
+            Op::SetAttr(s, n, v) => match (r16(s), r16(v)) {
+                (Some(s), Some(v)) => Self::SetAttr(s, n, v),
+                _ => Self::Cold,
+            },
+            Op::SetAttrCached(s, n, v) => match (r16(s), r16(v)) {
+                (Some(s), Some(v)) => Self::SetAttrCached(s, n, v),
+                _ => Self::Cold,
+            },
+            Op::Index(d, s, i) => match (r16(d), r16(s), r16(i)) {
+                (Some(d), Some(s), Some(i)) => Self::Index(d, s, i),
+                _ => Self::Cold,
+            },
+            Op::SetIndex(s, i, v) => match (r16(s), r16(i), r16(v)) {
+                (Some(s), Some(i), Some(v)) => Self::SetIndex(s, i, v),
+                _ => Self::Cold,
+            },
+            Op::Next(d, i, t) => match (r16(d), r16(i)) {
+                (Some(d), Some(i)) => Self::Next(d, i, t),
+                _ => Self::Cold,
+            },
+            _ => Self::Cold,
+        }
+    }
+
+    pub fn to_op(self, fallback: Op) -> Op {
+        match self {
+            Self::Cold => fallback,
+            Self::Native => Op::Native,
+            Self::Clear(a, b) => Op::Clear(a as u32, b as u32),
+            Self::Const(d, k) => Op::Const(d as u32, k),
+            Self::Move(d, s) => Op::Move(d as u32, s as u32),
+            Self::GlobalGet(d, g) => Op::GlobalGet(d as u32, g),
+            Self::GlobalCached(d, g) => Op::GlobalCached(d as u32, g),
+            Self::GlobalSet(g, s) => Op::GlobalSet(g, s as u32),
+            Self::Check(r) => Op::Check(r as u32),
+            Self::Binary(o, d, a, b) => Op::Binary(o, d as u32, a as u32, b as u32),
+            Self::IntAdd(d, a, b) => Op::IntAdd(d as u32, a as u32, b as u32),
+            Self::IntSub(d, a, b) => Op::IntSub(d as u32, a as u32, b as u32),
+            Self::IntMul(d, a, b) => Op::IntMul(d as u32, a as u32, b as u32),
+            Self::IntFloorDiv(d, a, b) => Op::IntFloorDiv(d as u32, a as u32, b as u32),
+            Self::IntMod(d, a, b) => Op::IntMod(d as u32, a as u32, b as u32),
+            Self::IntBitAnd(d, a, b) => Op::IntBitAnd(d as u32, a as u32, b as u32),
+            Self::IntBitOr(d, a, b) => Op::IntBitOr(d as u32, a as u32, b as u32),
+            Self::IntBitXor(d, a, b) => Op::IntBitXor(d as u32, a as u32, b as u32),
+            Self::FloatAdd(d, a, b) => Op::FloatAdd(d as u32, a as u32, b as u32),
+            Self::FloatSub(d, a, b) => Op::FloatSub(d as u32, a as u32, b as u32),
+            Self::FloatMul(d, a, b) => Op::FloatMul(d as u32, a as u32, b as u32),
+            Self::FloatDiv(d, a, b) => Op::FloatDiv(d as u32, a as u32, b as u32),
+            Self::FloatFloorDiv(d, a, b) => Op::FloatFloorDiv(d as u32, a as u32, b as u32),
+            Self::FloatMod(d, a, b) => Op::FloatMod(d as u32, a as u32, b as u32),
+            Self::FloatPow(d, a, b) => Op::FloatPow(d as u32, a as u32, b as u32),
+            Self::FloatMixedAdd(d, a, b) => Op::FloatMixedAdd(d as u32, a as u32, b as u32),
+            Self::FloatMixedSub(d, a, b) => Op::FloatMixedSub(d as u32, a as u32, b as u32),
+            Self::FloatMixedMul(d, a, b) => Op::FloatMixedMul(d as u32, a as u32, b as u32),
+            Self::FloatMixedDiv(d, a, b) => Op::FloatMixedDiv(d as u32, a as u32, b as u32),
+            Self::TextAdd(d, a, b) => Op::TextAdd(d as u32, a as u32, b as u32),
+            Self::Compare(o, d, a, b) => Op::Compare(o, d as u32, a as u32, b as u32),
+            Self::CompareInt(o, d, a, b) => Op::CompareInt(o, d as u32, a as u32, b as u32),
+            Self::CompareFloat(o, d, a, b) => Op::CompareFloat(o, d as u32, a as u32, b as u32),
+            Self::CompareText(o, d, a, b) => Op::CompareText(o, d as u32, a as u32, b as u32),
+            Self::Jump(t) => Op::Jump(t),
+            Self::Branch(r, w, t) => Op::Branch(r as u32, w, t),
+            Self::Bool(d, s) => Op::Bool(d as u32, s as u32),
+            Self::Call(i) => Op::Call(i),
+            Self::CallDirect(i, id) => Op::CallDirect(i, id),
+            Self::CallUser(i, id) => Op::CallUser(i, id),
+            Self::Return(r) => Op::Return(r as u32),
+            Self::PlaceGet(d, i) => Op::PlaceGet(d as u32, i),
+            Self::PlaceSet(i, r) => Op::PlaceSet(i, r as u32),
+            Self::Attr(d, s, n) => Op::Attr(d as u32, s as u32, n),
+            Self::AttrCached(d, s, n) => Op::AttrCached(d as u32, s as u32, n),
+            Self::SetAttr(s, n, v) => Op::SetAttr(s as u32, n, v as u32),
+            Self::SetAttrCached(s, n, v) => Op::SetAttrCached(s as u32, n, v as u32),
+            Self::Index(d, s, i) => Op::Index(d as u32, s as u32, i as u32),
+            Self::SetIndex(s, i, v) => Op::SetIndex(s as u32, i as u32, v as u32),
+            Self::Next(d, i, t) => Op::Next(d as u32, i as u32, t),
+            Self::CallScalar1(d, a, b) => Op::CallScalar1(d as u32, a as u32, b),
+            Self::NextGlobal(g, it, t) => Op::NextGlobal(g, it as u32, t),
+            Self::NextLocal(d, it, t) => Op::NextLocal(d as u32, it as u32, t),
+            Self::ForRangeInit(idx) => Op::ForRangeInit(idx),
+            Self::ForRangeNextGlobal(g, it, t) => Op::ForRangeNextGlobal(g, it as u32, t),
+            Self::ForRangeNextLocal(d, it, t) => Op::ForRangeNextLocal(d as u32, it as u32, t),
+            Self::IndexGlobalConst(d, g, k, s) => Op::IndexGlobalConst(d as u32, g, k, s),
+            Self::IndexLocalConst(d, l, k, s) => Op::IndexLocalConst(d as u32, l as u32, k, s),
+            Self::IndexGlobalConstScalar(d, g, k, b, s) => Op::IndexGlobalConstScalar(d as u32, g, k, b, s),
+            Self::IndexLocalConstScalar(d, l, k, b, s) => Op::IndexLocalConstScalar(d as u32, l as u32, k, b, s),
+            Self::IndexConstCmpBranch(idx) => Op::IndexConstCmpBranch(idx),
+            Self::IndexGlobalInt(d, g, i, s) => Op::IndexGlobalInt(d as u32, g, i as u32, s),
+            Self::IndexGlobalIntGlobal(d, g, ig, s) => Op::IndexGlobalIntGlobal(d as u32, g, ig, s),
+            Self::IndexLocalInt(d, l, i, s) => Op::IndexLocalInt(d as u32, l as u32, i as u32, s),
+            Self::StoreIndexGlobalInt(g, i, v, s) => Op::StoreIndexGlobalInt(g, i as u32, v as u32, s),
+            Self::StoreIndexLocalInt(l, i, v, s) => Op::StoreIndexLocalInt(l as u32, i as u32, v as u32, s),
+            Self::AppendGlobal(g, _, a, d, _, s) => Op::AppendGlobal(g, a as u32, d as u32, s),
+            Self::AppendLocal(l, _, a, d, _, s) => Op::AppendLocal(l as u32, a as u32, d as u32, s),
+            Self::CompareConstBranch(o, r, k, t, w, s) => Op::CompareConstBranch(o, r as u32, k, t, w, s),
+            Self::CompareGlobalConstBranch(o, g, k, t, w, s) => Op::CompareGlobalConstBranch(o, g, k, t, w, s),
+            Self::CompareLocalConstBranch(o, l, k, t, w, s) => Op::CompareLocalConstBranch(o, l as u32, k, t, w, s),
+            Self::IncGlobalConst(g, d, s) => Op::IncGlobalConst(g, d, s),
+            Self::IncLocalConst(l, d, s) => Op::IncLocalConst(l as u32, d, s),
+            Self::DictAccum(idx) => Op::DictAccum(idx),
+        }
+    }
+
+    #[inline(always)]
     pub(crate) fn is_specialized(self) -> bool {
         matches!(
             self,
@@ -294,6 +593,10 @@ impl Op {
                 | Self::FloatFloorDiv(..)
                 | Self::FloatMod(..)
                 | Self::FloatPow(..)
+                | Self::FloatMixedAdd(..)
+                | Self::FloatMixedSub(..)
+                | Self::FloatMixedMul(..)
+                | Self::FloatMixedDiv(..)
                 | Self::TextAdd(..)
                 | Self::CompareInt(..)
                 | Self::CompareFloat(..)
@@ -305,23 +608,28 @@ impl Op {
                 | Self::CallScalar1(..)
                 | Self::NextGlobal(..)
                 | Self::NextLocal(..)
+                | Self::ForRangeInit(..)
+                | Self::ForRangeNextGlobal(..)
+                | Self::ForRangeNextLocal(..)
                 | Self::IndexGlobalConst(..)
                 | Self::IndexLocalConst(..)
                 | Self::IndexGlobalConstScalar(..)
+                | Self::IndexLocalConstScalar(..)
+                | Self::IndexConstCmpBranch(..)
+                | Self::IndexGlobalInt(..)
+                | Self::IndexGlobalIntGlobal(..)
+                | Self::IndexLocalInt(..)
+                | Self::StoreIndexGlobalInt(..)
+                | Self::StoreIndexLocalInt(..)
+                | Self::AppendGlobal(..)
+                | Self::AppendLocal(..)
                 | Self::CompareConstBranch(..)
                 | Self::CompareGlobalConstBranch(..)
+                | Self::CompareLocalConstBranch(..)
                 | Self::IncGlobalConst(..)
                 | Self::IncLocalConst(..)
                 | Self::DictAccum(..)
         )
-    }
-    pub fn patch(&mut self, target: u32) {
-        match self {
-            Self::Jump(t) | Self::Branch(_, _, t) | Self::Provided(_, t) | Self::Next(_, _, t) | Self::TryBegin(t, _, _) => {
-                *t = target
-            }
-            _ => panic!("not a jump"),
-        }
     }
 }
 #[derive(Clone, Debug)]

@@ -1,9 +1,9 @@
-//! P2: a lazy executable copy, guarded monomorphic sites, shape inline caches, fused
-//! superinstructions, and opt-in pair profiles.
+//! P2: a lazy 16-byte executable copy (`ExecOp`), guarded monomorphic sites, lock-free
+//! record/dict shape inline caches, fused superinstructions, and opt-in pair profiles.
 //! No Value is cached: globals and closure captures are always read afresh. Record and dict
 //! shapes are retained with Rc so a freed declaration/shape cannot cause an ABA cache hit.
-use crate::bytecode::{Binary, Compare, Op, Proto};
-use crate::fuse::DictAccumPlan;
+use crate::bytecode::{Binary, Compare, ExecOp, Op, Proto, Reg16};
+use crate::fuse::{DictAccumPlan, ForRangePlan, IndexCmpPlan};
 use ptl_rt::{dict::DictShape, RecordType, Value};
 use std::{
     cell::{Cell, RefCell},
@@ -14,19 +14,57 @@ use std::{
 
 const WARMUP: u16 = 8;
 
+/// Compute the exclusive upper bound of local register slots whose `live` flags can ever be
+/// observed (`proto.locals` in traces, `Check`, `Provided`, or local `Place` roots).
+/// When this equals `proto.params.len()` and all params are passed, `enter_direct` skips
+/// clearing `self.live` entirely.
+fn compute_live_clear_end(proto: &Proto) -> usize {
+    let mut end = proto.params.len();
+    for &(_, r) in &proto.locals {
+        end = end.max(r as usize + 1);
+    }
+    for &r in &proto.capture_slots {
+        end = end.max(r as usize + 1);
+    }
+    for p in &proto.places {
+        if !p.global {
+            end = end.max(p.root as usize + 1);
+        }
+    }
+    for &op in &proto.code {
+        match op {
+            Op::Check(r) | Op::Provided(r, _) => {
+                end = end.max(r as usize + 1);
+            }
+            _ => {}
+        }
+    }
+    end.min(proto.nregs)
+}
+
 #[derive(Debug)]
 pub struct Adaptive {
-    code: Vec<Cell<Op>>,
+    code: Vec<Cell<ExecOp>>,
     warm: Vec<Cell<u16>>,
     misses: Vec<Cell<u8>>,
-    fields: Vec<RefCell<Option<(Rc<RecordType>, usize)>>>,
-    /// Fast per-site `DictShape` inline cache (hot path reads only `shape_ptrs` + `shape_slots`
-    /// via `Cell::get`, while `shape_pins` keeps each cached `Rc<DictShape>` alive to prevent ABA).
+    /// Lock-free per-site `RecordType` inline cache (hot path reads `field_ptrs` + `field_slots`
+    /// via `Cell::get`; `field_pins` retains `Rc<RecordType>` to prevent ABA).
+    field_ptrs: Vec<Cell<*const RecordType>>,
+    field_slots: Vec<Cell<u32>>,
+    field_pins: RefCell<Vec<Option<Rc<RecordType>>>>,
+    /// Lock-free per-site `DictShape` inline cache (hot path reads `shape_ptrs` + `shape_slots`
+    /// via `Cell::get`; `shape_pins` retains `Rc<DictShape>` to prevent ABA).
     shape_ptrs: Vec<Cell<*const DictShape>>,
     shape_slots: Vec<Cell<u32>>,
     shape_pins: RefCell<Vec<Option<Rc<DictShape>>>>,
-    /// Side table for `Op::DictAccum(idx)` plans built by `fuse::optimize`.
+    /// Side tables built by `fuse::optimize`.
     accums: Vec<DictAccumPlan>,
+    index_cmps: Vec<IndexCmpPlan>,
+    ranges: Vec<ForRangePlan>,
+    /// True if `proto.code[0]` is `Op::Native` (skipped directly when `Vm::native` is `None`).
+    starts_with_native: bool,
+    /// Exclusive upper bound of local `live` slots to clear on `enter_direct`.
+    live_clear_end: usize,
     specializations: Cell<u64>,
     deopts: Cell<u64>,
 }
@@ -34,26 +72,58 @@ pub struct Adaptive {
 impl Adaptive {
     pub fn new(proto: &Proto) -> Self {
         let len = proto.code.len();
-        let mut code: Vec<Cell<Op>> = proto.code.iter().copied().map(Cell::new).collect();
+        let mut code: Vec<Cell<ExecOp>> = proto
+            .code
+            .iter()
+            .copied()
+            .map(|op| Cell::new(ExecOp::from_op(op)))
+            .collect();
         let mut accums = Vec::new();
-        crate::fuse::optimize(proto, &mut code, &mut accums);
+        let mut index_cmps = Vec::new();
+        let mut ranges = Vec::new();
+        crate::fuse::optimize(proto, &mut code, &mut accums, &mut index_cmps, &mut ranges);
+        let starts_with_native = matches!(proto.code.first(), Some(Op::Native));
+        let live_clear_end = compute_live_clear_end(proto);
         Self {
             code,
             warm: vec![Cell::new(WARMUP); len],
             misses: vec![Cell::new(0); len],
-            fields: (0..len).map(|_| RefCell::new(None)).collect(),
+            field_ptrs: vec![Cell::new(ptr::null()); len],
+            field_slots: vec![Cell::new(0); len],
+            field_pins: RefCell::new(vec![None; len]),
             shape_ptrs: vec![Cell::new(ptr::null()); len],
             shape_slots: vec![Cell::new(0); len],
             shape_pins: RefCell::new(vec![None; len]),
             accums,
+            index_cmps,
+            ranges,
+            starts_with_native,
+            live_clear_end,
             specializations: Cell::new(0),
             deopts: Cell::new(0),
         }
     }
 
-    #[inline(always)]
+    /// Public view of the adaptive instruction at `pc` (for tests and inspection).
+    #[inline]
     pub fn instruction(&self, pc: usize) -> Op {
+        self.code[pc].get().to_op(Op::Native)
+    }
+
+    /// Hot 16-byte executable instruction fetch.
+    #[inline(always)]
+    pub(crate) fn exec_op(&self, pc: usize) -> ExecOp {
         self.code[pc].get()
+    }
+
+    #[inline(always)]
+    pub(crate) fn starts_with_native(&self) -> bool {
+        self.starts_with_native
+    }
+
+    #[inline(always)]
+    pub(crate) fn live_clear_end(&self) -> usize {
+        self.live_clear_end
     }
 
     #[inline(always)]
@@ -80,6 +150,16 @@ impl Adaptive {
         &self.accums[idx as usize]
     }
 
+    #[inline(always)]
+    pub(crate) fn index_cmp(&self, idx: u32) -> &IndexCmpPlan {
+        &self.index_cmps[idx as usize]
+    }
+
+    #[inline(always)]
+    pub(crate) fn range_plan(&self, idx: u32) -> &ForRangePlan {
+        &self.ranges[idx as usize]
+    }
+
     #[inline]
     pub(crate) fn ready(&self, pc: usize) -> bool {
         let n = self.warm[pc].get();
@@ -91,7 +171,7 @@ impl Adaptive {
         }
     }
 
-    pub(crate) fn install(&self, pc: usize, op: Op) {
+    pub(crate) fn install(&self, pc: usize, op: ExecOp) {
         self.code[pc].set(op);
         self.specializations.set(self.specializations.get() + 1);
     }
@@ -102,42 +182,55 @@ impl Adaptive {
         let misses = self.misses[pc].get().saturating_add(1).min(7);
         self.misses[pc].set(misses);
         self.warm[pc].set(WARMUP << misses);
-        self.code[pc].set(proto.code[pc]);
-        *self.fields[pc].borrow_mut() = None;
-        self.shape_ptrs[pc].set(ptr::null());
-        self.shape_pins.borrow_mut()[pc] = None;
+        let orig = proto.code[pc];
+        self.code[pc].set(ExecOp::from_op(orig));
+        if !self.field_ptrs[pc].get().is_null() {
+            self.field_ptrs[pc].set(ptr::null());
+            self.field_pins.borrow_mut()[pc] = None;
+        }
+        if !self.shape_ptrs[pc].get().is_null() {
+            self.shape_ptrs[pc].set(ptr::null());
+            self.shape_pins.borrow_mut()[pc] = None;
+        }
         self.deopts.set(self.deopts.get() + 1);
-        proto.code[pc]
+        orig
     }
 
     pub fn stats(&self) -> (u64, u64) {
         (self.specializations.get(), self.deopts.get())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn cache_field(&self, pc: usize, ty: &Rc<RecordType>, field: &str) -> bool {
         if let Some(index) = ty.field_index(field) {
-            *self.fields[pc].borrow_mut() = Some((ty.clone(), index));
+            let raw = Rc::as_ptr(ty);
+            self.field_pins.borrow_mut()[pc] = Some(ty.clone());
+            self.field_slots[pc].set(index as u32);
+            self.field_ptrs[pc].set(raw);
             true
         } else {
             false
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn field(&self, pc: usize, ty: &Rc<RecordType>) -> Option<usize> {
-        self.fields[pc]
-            .borrow()
-            .as_ref()
-            .and_then(|(shape, index)| Rc::ptr_eq(shape, ty).then_some(*index))
+        let cached = self.field_ptrs[pc].get();
+        if !cached.is_null() && Rc::as_ptr(ty) == cached {
+            Some(self.field_slots[pc].get() as usize)
+        } else {
+            None
+        }
     }
 
     pub(crate) fn binary(
         &self,
         pc: usize,
         op: Binary,
-        d: u32,
-        a: u32,
-        b: u32,
+        d: Reg16,
+        a: Reg16,
+        b: Reg16,
         x: &Value,
         y: &Value,
     ) {
@@ -147,27 +240,34 @@ impl Adaptive {
         use Binary::*;
         let specialized = match (x, y) {
             (Value::Int(_), Value::Int(_)) => match op {
-                Add => Op::IntAdd(d, a, b),
-                Sub => Op::IntSub(d, a, b),
-                Mul => Op::IntMul(d, a, b),
-                FloorDiv => Op::IntFloorDiv(d, a, b),
-                Mod => Op::IntMod(d, a, b),
-                BitAnd => Op::IntBitAnd(d, a, b),
-                BitOr => Op::IntBitOr(d, a, b),
-                BitXor => Op::IntBitXor(d, a, b),
+                Add => ExecOp::IntAdd(d, a, b),
+                Sub => ExecOp::IntSub(d, a, b),
+                Mul => ExecOp::IntMul(d, a, b),
+                FloorDiv => ExecOp::IntFloorDiv(d, a, b),
+                Mod => ExecOp::IntMod(d, a, b),
+                BitAnd => ExecOp::IntBitAnd(d, a, b),
+                BitOr => ExecOp::IntBitOr(d, a, b),
+                BitXor => ExecOp::IntBitXor(d, a, b),
                 _ => return,
             },
             (Value::Float(_), Value::Float(_)) => match op {
-                Add => Op::FloatAdd(d, a, b),
-                Sub => Op::FloatSub(d, a, b),
-                Mul => Op::FloatMul(d, a, b),
-                Div => Op::FloatDiv(d, a, b),
-                FloorDiv => Op::FloatFloorDiv(d, a, b),
-                Mod => Op::FloatMod(d, a, b),
-                Pow => Op::FloatPow(d, a, b),
+                Add => ExecOp::FloatAdd(d, a, b),
+                Sub => ExecOp::FloatSub(d, a, b),
+                Mul => ExecOp::FloatMul(d, a, b),
+                Div => ExecOp::FloatDiv(d, a, b),
+                FloorDiv => ExecOp::FloatFloorDiv(d, a, b),
+                Mod => ExecOp::FloatMod(d, a, b),
+                Pow => ExecOp::FloatPow(d, a, b),
                 _ => return,
             },
-            (Value::Str(_), Value::Str(_)) if op == Add => Op::TextAdd(d, a, b),
+            (Value::Int(_), Value::Float(_)) | (Value::Float(_), Value::Int(_)) => match op {
+                Add => ExecOp::FloatMixedAdd(d, a, b),
+                Sub => ExecOp::FloatMixedSub(d, a, b),
+                Mul => ExecOp::FloatMixedMul(d, a, b),
+                Div => ExecOp::FloatMixedDiv(d, a, b),
+                _ => return,
+            },
+            (Value::Str(_), Value::Str(_)) if op == Add => ExecOp::TextAdd(d, a, b),
             _ => return,
         };
         self.install(pc, specialized);
@@ -177,9 +277,9 @@ impl Adaptive {
         &self,
         pc: usize,
         op: Compare,
-        d: u32,
-        a: u32,
-        b: u32,
+        d: Reg16,
+        a: Reg16,
+        b: Reg16,
         x: &Value,
         y: &Value,
     ) {
@@ -191,9 +291,9 @@ impl Adaptive {
             return;
         }
         let specialized = match (x, y) {
-            (Value::Int(_), Value::Int(_)) => Op::CompareInt(op, d, a, b),
-            (Value::Float(_), Value::Float(_)) => Op::CompareFloat(op, d, a, b),
-            (Value::Str(_), Value::Str(_)) => Op::CompareText(op, d, a, b),
+            (Value::Int(_), Value::Int(_)) => ExecOp::CompareInt(op, d, a, b),
+            (Value::Float(_), Value::Float(_)) => ExecOp::CompareFloat(op, d, a, b),
+            (Value::Str(_), Value::Str(_)) => ExecOp::CompareText(op, d, a, b),
             _ => return,
         };
         self.install(pc, specialized);
