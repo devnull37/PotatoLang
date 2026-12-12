@@ -353,14 +353,15 @@ impl CompactDict {
 
     #[inline]
     fn find_str_hashed(&self, hash: i64, key: &Str) -> Option<usize> {
+        debug_assert!(!self.indices.is_empty());
         let mask = self.indices.len() - 1;
         let mut i = (spread(hash) >> 32) as usize & mask;
         loop {
-            let ix = self.indices[i];
+            let ix = unsafe { *self.indices.get_unchecked(i) };
             if ix == EMPTY {
                 return None;
             }
-            let e = &self.entries[ix as usize];
+            let e = unsafe { self.entries.get_unchecked(ix as usize) };
             if e.hash == hash && matches!(&e.key, Value::Str(k) if k == key) {
                 return Some(ix as usize);
             }
@@ -374,12 +375,65 @@ impl CompactDict {
         let mask = self.indices.len() - 1;
         let mut i = (spread(hash) >> 32) as usize & mask;
         loop {
-            let ix = self.indices[i];
+            let ix = unsafe { *self.indices.get_unchecked(i) };
             if ix == EMPTY {
                 return Err(i);
             }
-            let e = &self.entries[ix as usize];
+            let e = unsafe { self.entries.get_unchecked(ix as usize) };
             if e.hash == hash && matches!(&e.key, Value::Str(k) if k == key) {
+                return Ok(ix as usize);
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    #[inline(always)]
+    fn key_eq_int(k: &Value, key: i64) -> bool {
+        match k {
+            Value::Int(n) => *n == key,
+            Value::Bool(b) => i64::from(*b) == key,
+            Value::Float(f) => Value::Float(*f).py_eq(&Value::Int(key)),
+            _ => false,
+        }
+    }
+
+    #[inline]
+    fn find_int(&self, hash: i64, key: i64) -> Option<usize> {
+        if self.indices.is_empty() {
+            for (ix, e) in self.entries.iter().enumerate() {
+                if e.hash == hash && Self::key_eq_int(&e.key, key) {
+                    return Some(ix);
+                }
+            }
+            return None;
+        }
+        let mask = self.indices.len() - 1;
+        let mut i = (spread(hash) >> 32) as usize & mask;
+        loop {
+            let ix = unsafe { *self.indices.get_unchecked(i) };
+            if ix == EMPTY {
+                return None;
+            }
+            let e = unsafe { self.entries.get_unchecked(ix as usize) };
+            if e.hash == hash && Self::key_eq_int(&e.key, key) {
+                return Some(ix as usize);
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn probe_int_hashed(&self, hash: i64, key: i64) -> Result<usize, usize> {
+        debug_assert!(!self.indices.is_empty());
+        let mask = self.indices.len() - 1;
+        let mut i = (spread(hash) >> 32) as usize & mask;
+        loop {
+            let ix = unsafe { *self.indices.get_unchecked(i) };
+            if ix == EMPTY {
+                return Err(i);
+            }
+            let e = unsafe { self.entries.get_unchecked(ix as usize) };
+            if e.hash == hash && Self::key_eq_int(&e.key, key) {
                 return Ok(ix as usize);
             }
             i = (i + 1) & mask;
@@ -766,7 +820,13 @@ impl Dict {
     }
 
     /// `d.get(k)`: `None` when absent. R206 if `k` is unhashable.
+    #[inline]
     pub fn get(&self, key: &Value) -> RtResult<Option<&Value>> {
+        match key {
+            Value::Str(s) => return Ok(self.get_str(s)),
+            Value::Int(n) => return Ok(self.get_int(*n)),
+            _ => {}
+        }
         let h = key.py_hash()?;
         Ok(if self.is_split() {
             let (shape, values) = self.as_split();
@@ -787,6 +847,153 @@ impl Dict {
             let c = self.as_compact();
             c.find_str(key).map(|ix| &c.entries[ix].value)
         }
+    }
+
+    /// `k in d` for a `str` key.
+    #[inline]
+    pub fn contains_str(&self, key: &Str) -> bool {
+        self.get_str(key).is_some()
+    }
+
+    /// `d.get(k)` for an `int` key (never fails; preserves Python `1 == 1.0 == True` equality).
+    #[inline]
+    pub fn get_int(&self, key: i64) -> Option<&Value> {
+        if self.is_split() {
+            // Split dicts only ever hold `str` keys, which never equal an `int`.
+            return None;
+        }
+        let c = self.as_compact();
+        let hash = crate::hash::int(key);
+        c.find_int(hash, key).map(|ix| &c.entries[ix].value)
+    }
+
+    /// `k in d` for an `int` key.
+    #[inline]
+    pub fn contains_int(&self, key: i64) -> bool {
+        self.get_int(key).is_some()
+    }
+
+    /// `d[k] = v` for an `int` key, in place when this dict is the only owner. Returns the old value.
+    #[inline]
+    pub fn insert_int(&mut self, key: i64, value: Value) -> Option<Value> {
+        let hash = crate::hash::int(key);
+        let inner = self.ensure_compact_mut();
+        if inner.indices.is_empty() {
+            if let Some(ix) = inner.find_int(hash, key) {
+                return Some(std::mem::replace(&mut inner.entries[ix].value, value));
+            }
+            inner.insert_new(hash, Value::Int(key), value);
+            return None;
+        }
+        match inner.probe_int_hashed(hash, key) {
+            Ok(ix) => Some(std::mem::replace(&mut inner.entries[ix].value, value)),
+            Err(slot) => {
+                if (inner.entries.len() + 1) * 4 <= inner.indices.len() * 3 {
+                    assert!(inner.entries.len() < EMPTY as usize, "dict too large");
+                    inner.indices[slot] = inner.entries.len() as u32;
+                    inner.entries.push(Entry {
+                        hash,
+                        key: Value::Int(key),
+                        value,
+                    });
+                    inner.len += 1;
+                } else {
+                    inner.insert_new(hash, Value::Int(key), value);
+                }
+                None
+            }
+        }
+    }
+
+    /// `d[k] = v` for an owned `str` key (avoids cloning `key` on new inserts).
+    #[inline]
+    pub fn insert_str_owned(&mut self, key: Str, value: Value) -> Option<Value> {
+        if self.is_split() {
+            let found = self.as_split().0.find_str(&key);
+            if let Some(ix) = found {
+                self.ensure_unique();
+                let node = self.0.as_ptr() as *mut SplitNode;
+                let slot = unsafe { &mut *split_values_ptr(node).add(ix) };
+                return Some(std::mem::replace(slot, value));
+            }
+        }
+        let inner = self.ensure_compact_mut();
+        if inner.indices.is_empty() {
+            if let Some(ix) = inner.find_str(&key) {
+                return Some(std::mem::replace(&mut inner.entries[ix].value, value));
+            }
+            let hash = key.py_hash();
+            inner.insert_new(hash, Value::Str(key), value);
+            return None;
+        }
+        let hash = key.py_hash();
+        match inner.probe_str_hashed(hash, &key) {
+            Ok(ix) => Some(std::mem::replace(&mut inner.entries[ix].value, value)),
+            Err(slot) => {
+                if (inner.entries.len() + 1) * 4 <= inner.indices.len() * 3 {
+                    assert!(inner.entries.len() < EMPTY as usize, "dict too large");
+                    inner.indices[slot] = inner.entries.len() as u32;
+                    inner.entries.push(Entry {
+                        hash,
+                        key: Value::Str(key),
+                        value,
+                    });
+                    inner.len += 1;
+                } else {
+                    inner.insert_new(hash, Value::Str(key), value);
+                }
+                None
+            }
+        }
+    }
+
+    /// Single-probe update of `d[key]` for an `int` key (`d[i] = d.get(i, default) + rhs`).
+    #[inline]
+    pub fn update_int_with<E>(
+        &mut self,
+        key: i64,
+        f: impl FnOnce(Option<&Value>) -> Result<Value, E>,
+    ) -> Result<(), E> {
+        let hash = crate::hash::int(key);
+        if self.is_split() {
+            let new_v = f(None)?;
+            let inner = self.ensure_compact_mut();
+            inner.insert_new(hash, Value::Int(key), new_v);
+            return Ok(());
+        }
+        let inner = self.ensure_compact_mut();
+        if inner.indices.is_empty() {
+            if let Some(ix) = inner.find_int(hash, key) {
+                let new_v = f(Some(&inner.entries[ix].value))?;
+                inner.entries[ix].value = new_v;
+                return Ok(());
+            }
+            let new_v = f(None)?;
+            inner.insert_new(hash, Value::Int(key), new_v);
+            return Ok(());
+        }
+        match inner.probe_int_hashed(hash, key) {
+            Ok(ix) => {
+                let new_v = f(Some(&inner.entries[ix].value))?;
+                inner.entries[ix].value = new_v;
+            }
+            Err(slot) => {
+                let new_v = f(None)?;
+                if (inner.entries.len() + 1) * 4 <= inner.indices.len() * 3 {
+                    assert!(inner.entries.len() < EMPTY as usize, "dict too large");
+                    inner.indices[slot] = inner.entries.len() as u32;
+                    inner.entries.push(Entry {
+                        hash,
+                        key: Value::Int(key),
+                        value: new_v,
+                    });
+                    inner.len += 1;
+                } else {
+                    inner.insert_new(hash, Value::Int(key), new_v);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// `d[k] = v` for a `str` key, in place when this dict is the only owner. Returns the old value.
@@ -900,7 +1107,13 @@ impl Dict {
     }
 
     /// `k in d`.
+    #[inline]
     pub fn contains(&self, key: &Value) -> RtResult<bool> {
+        match key {
+            Value::Str(s) => return Ok(self.contains_str(s)),
+            Value::Int(n) => return Ok(self.contains_int(*n)),
+            _ => {}
+        }
         let h = key.py_hash()?;
         Ok(if self.is_split() {
             self.as_split().0.find(key).is_some()
@@ -910,23 +1123,30 @@ impl Dict {
     }
 
     /// `d[k] = v`. Returns the old value.
+    #[inline]
     pub fn insert(&mut self, key: Value, value: Value) -> RtResult<Option<Value>> {
-        let h = key.py_hash()?;
-        if self.is_split() {
-            let found = self.as_split().0.find(&key);
-            if let Some(ix) = found {
-                self.ensure_unique();
-                let node = self.0.as_ptr() as *mut SplitNode;
-                let slot = unsafe { &mut *split_values_ptr(node).add(ix) };
-                return Ok(Some(std::mem::replace(slot, value)));
+        match key {
+            Value::Str(s) => return Ok(self.insert_str_owned(s, value)),
+            Value::Int(n) => return Ok(self.insert_int(n, value)),
+            other => {
+                let h = other.py_hash()?;
+                if self.is_split() {
+                    let found = self.as_split().0.find(&other);
+                    if let Some(ix) = found {
+                        self.ensure_unique();
+                        let node = self.0.as_ptr() as *mut SplitNode;
+                        let slot = unsafe { &mut *split_values_ptr(node).add(ix) };
+                        return Ok(Some(std::mem::replace(slot, value)));
+                    }
+                }
+                let inner = self.ensure_compact_mut();
+                if let Some(ix) = inner.find(h, &other) {
+                    return Ok(Some(std::mem::replace(&mut inner.entries[ix].value, value)));
+                }
+                inner.insert_new(h, other, value);
+                Ok(None)
             }
         }
-        let inner = self.ensure_compact_mut();
-        if let Some(ix) = inner.find(h, &key) {
-            return Ok(Some(std::mem::replace(&mut inner.entries[ix].value, value)));
-        }
-        inner.insert_new(h, key, value);
-        Ok(None)
     }
 
     /// `d.pop(k)` / `del d[k]`: the value, or `None` when absent.
@@ -1436,5 +1656,51 @@ mod tests {
         }
         assert_eq!(ptl_tensor::budget::read().live, 0);
         ptl_tensor::budget::stop(saved);
+    }
+
+    #[test]
+    fn int_key_and_owned_str_fast_paths_and_cow() {
+        let mut d = Dict::new();
+        for i in -20..100i64 {
+            assert!(d.insert_int(i, Value::Int(i * 3)).is_none());
+        }
+        for i in -20..100i64 {
+            assert!(d.contains_int(i));
+            assert!(d.get_int(i).unwrap().py_eq(&Value::Int(i * 3)));
+        }
+        assert!(!d.contains_int(999));
+
+        // Python numeric key equivalence: 1 == 1.0 == True, 0 == 0.0 == False.
+        let mut eq_d = Dict::new();
+        eq_d.insert(Value::Float(1.0), Value::str("f")).unwrap();
+        assert!(eq_d.contains_int(1));
+        assert!(eq_d.get_int(1).unwrap().py_eq(&Value::str("f")));
+        assert!(eq_d.insert_int(1, Value::str("i")).unwrap().py_eq(&Value::str("f")));
+        assert_eq!(eq_d.len(), 1);
+        eq_d.insert(Value::Bool(false), Value::Int(10)).unwrap();
+        eq_d.update_int_with::<()>(0, |cur| {
+            let base = match cur { Some(Value::Int(x)) => *x, _ => 0 };
+            Ok(Value::Int(base + 5))
+        }).unwrap();
+        assert!(eq_d.get_int(0).unwrap().py_eq(&Value::Int(15)));
+
+        // COW isolation on insert_int and insert_str_owned.
+        let snap = d.clone();
+        d.insert_int(5, Value::Int(-777));
+        d.insert_str_owned(Str::new("heap_key_01234567"), Value::Int(42));
+        assert!(snap.get_int(5).unwrap().py_eq(&Value::Int(15)));
+        assert!(!snap.contains_str(&Str::new("heap_key_01234567")));
+        assert!(d.get_int(5).unwrap().py_eq(&Value::Int(-777)));
+        assert!(d.contains_str(&Str::new("heap_key_01234567")));
+
+        // Split dict returns None for int keys and demotes cleanly on insert_int.
+        let shape = DictShape::from_distinct_strs(vec![Str::new("1"), Str::new("k")]);
+        let mut sd = Dict::from_shape_vec(shape, vec![Value::Int(10), Value::Int(20)]);
+        assert!(sd.get_int(1).is_none());
+        assert!(!sd.contains_int(1));
+        sd.insert_int(1, Value::Int(99));
+        assert!(sd.split_parts().is_none());
+        assert!(sd.get_int(1).unwrap().py_eq(&Value::Int(99)));
+        assert!(sd.get_str(&Str::new("1")).unwrap().py_eq(&Value::Int(10)));
     }
 }

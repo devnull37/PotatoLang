@@ -16,9 +16,20 @@ pub const INF: i64 = 314159;
 pub const NONE: i64 = 0xFCA86420;
 
 /// `hash(n)` for an int.
+#[inline]
 pub fn int(n: i64) -> i64 {
-    let a = (n.unsigned_abs() % MODULUS) as i64;
-    let h = if n < 0 { -a } else { a };
+    // Fast path: 99.999999% of ints satisfy |n| < 2^61 - 1, needing no Mersenne reduction.
+    const LIMIT: i64 = MODULUS as i64;
+    if n > -LIMIT && n < LIMIT {
+        return if n == -1 { -2 } else { n };
+    }
+    let u = n.unsigned_abs();
+    // Since u <= 2^63, (u & MODULUS) + (u >> 61) <= MODULUS + 4 < 2 * MODULUS.
+    let mut a = (u & MODULUS) + (u >> BITS);
+    if a >= MODULUS {
+        a -= MODULUS;
+    }
+    let h = if n < 0 { -(a as i64) } else { a as i64 };
     if h == -1 { -2 } else { h }
 }
 
@@ -106,6 +117,7 @@ pub fn range(len: u64, start: i64, step: i64) -> i64 {
 }
 
 /// A fixed hash for UTF-8 text (not CPython's: CPython randomizes it per process).
+#[inline]
 pub fn str(bytes: &[u8]) -> i64 {
     const K: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (bytes.len() as u64).wrapping_mul(K);
@@ -154,5 +166,23 @@ mod tests {
         assert_eq!(range(0, 0, 1), 2676694398852732306);
         assert_eq!(range(1, 1, 1), -1269592299258668772);
         assert_eq!(range(5, 1, 2), -8580228179051518038);
+    }
+
+    #[test]
+    fn int_hash_mersenne_boundaries_match_reference() {
+        let reference = |n: i64| -> i64 {
+            let a = (n.unsigned_abs() % MODULUS) as i64;
+            let h = if n < 0 { -a } else { a };
+            if h == -1 { -2 } else { h }
+        };
+        let m = MODULUS as i64;
+        for n in [
+            0, 1, -1, 2, -2, 42, -42,
+            m - 2, m - 1, m, m + 1, m + 2,
+            -(m - 2), -(m - 1), -m, -(m + 1), -(m + 2),
+            i64::MAX - 1, i64::MAX, i64::MIN + 1, i64::MIN,
+        ] {
+            assert_eq!(int(n), reference(n), "mismatch for {n}");
+        }
     }
 }

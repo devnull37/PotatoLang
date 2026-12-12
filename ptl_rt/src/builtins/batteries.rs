@@ -322,11 +322,37 @@ fn scan_csv_swar(b: &[u8], mut i: usize, d: u8) -> usize {
 
 #[inline]
 fn scan_csv_end(b: &[u8], start: usize, d: u8, avx2: bool) -> usize {
-    #[cfg(target_arch = "x86_64")]
-    {
-        if avx2 && b.len().saturating_sub(start) >= 32 {
-            return unsafe { scan_csv_avx2(b, start, d) };
+    let n = b.len();
+    // Fast inline 16-byte (2 x u64) SWAR probe first: covers all <= 15-byte CSV cells
+    // (e.g. "refunded", "order_id", dates) without out-of-line AVX2 + vzeroupper.
+    if start + 8 <= n {
+        let dd = 0x0101_0101_0101_0101u64 * (d as u64);
+        let nl = 0x0101_0101_0101_0101u64 * (b'\n' as u64);
+        let cr = 0x0101_0101_0101_0101u64 * (b'\r' as u64);
+        let q = 0x0101_0101_0101_0101u64 * (b'"' as u64);
+        let mut i = start;
+        for _ in 0..2 {
+            if i + 8 > n {
+                return scan_csv_swar(b, i, d);
+            }
+            let w = u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+            let m = has_zero_byte(w ^ dd)
+                | has_zero_byte(w ^ nl)
+                | has_zero_byte(w ^ cr)
+                | has_zero_byte(w ^ q);
+            if m != 0 {
+                return i + ((m.trailing_zeros() as usize) >> 3);
+            }
+            i += 8;
         }
+        #[cfg(target_arch = "x86_64")]
+        {
+            if avx2 && n - i >= 32 {
+                return unsafe { scan_csv_avx2(b, i, d) };
+            }
+        }
+        let _ = avx2;
+        return scan_csv_swar(b, i, d);
     }
     let _ = avx2;
     scan_csv_swar(b, start, d)
@@ -520,10 +546,51 @@ fn parse_csv_dicts(s: &str, delim: char) -> RtResult<Value> {
     if distinct {
         let shape = crate::dict::DictShape::from_distinct_strs(header);
         let mut vals = Vec::with_capacity(ncols);
+        let dd = 0x0101_0101_0101_0101u64 * (d as u64);
+        let nl = 0x0101_0101_0101_0101u64 * (b'\n' as u64);
+        let cr = 0x0101_0101_0101_0101u64 * (b'\r' as u64);
+        let qq = 0x0101_0101_0101_0101u64 * (b'"' as u64);
         while pos < n {
             let mut row_started = false;
             let mut col = 0usize;
             loop {
+                // Fast SSO-7 SWAR path: scans unquoted fields of 0..=7 bytes in one 64-bit load
+                // and builds the inline Str directly from the register without Cow/copy/interning.
+                if pos + 8 <= n {
+                    let w = u64::from_le_bytes(b[pos..pos + 8].try_into().unwrap());
+                    let m = has_zero_byte(w ^ dd)
+                        | has_zero_byte(w ^ nl)
+                        | has_zero_byte(w ^ cr)
+                        | has_zero_byte(w ^ qq);
+                    if m != 0 {
+                        let off = (m.trailing_zeros() as usize) >> 3;
+                        let term = b[pos + off];
+                        if term != b'"' {
+                            pos += off;
+                            if term == d {
+                                if col < ncols {
+                                    vals.push(Value::Str(crate::Str::from_inline_u64(w, off)));
+                                }
+                                col += 1;
+                                row_started = true;
+                                pos += 1;
+                                continue;
+                            } else {
+                                if term == b'\r' && b.get(pos + 1) == Some(&b'\n') {
+                                    pos += 1;
+                                }
+                                pos += 1;
+                                if row_started || off > 0 {
+                                    if col < ncols {
+                                        vals.push(Value::Str(crate::Str::from_inline_u64(w, off)));
+                                    }
+                                    col += 1;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
                 let field = next_csv_field(s, b, &mut pos, delim, d, &mut row_started, avx2)?;
                 if pos >= n {
                     if row_started || !field.is_empty() {
@@ -1088,6 +1155,34 @@ mod csv_tests {
                 assert_eq!(order(got), order(want), "{text:?}");
             }
         }
+    }
+
+    #[test]
+    fn csv_dicts_share_single_shape_and_sso7_fast_path() {
+        let text = "order_id,region,status,qty,price\n\
+                    0,north,paid,5,24.50\n\
+                    1,central,refunded,2,99.99\r\n\
+                    2,east,\"pending\",9,1.00\n\
+                    3,west,paid,3,12.34\n";
+        let Value::List(rows) = parse_csv_dicts(text, ',').unwrap() else { panic!() };
+        assert_eq!(rows.len(), 4);
+        let Value::Dict(first) = &rows.as_slice()[0] else { panic!() };
+        let (shape0, _) = first.split_parts().expect("expected split dict");
+        for row in rows.as_slice() {
+            let Value::Dict(d) = row else { panic!() };
+            let (sh, _) = d.split_parts().expect("expected split dict");
+            assert!(std::rc::Rc::ptr_eq(shape0, sh), "all CSV rows must share ONE Rc<DictShape>");
+        }
+        // SSO-7 cells are inline; >7-byte cell "refunded" is heap & matches exact value.
+        let Value::Str(r0_region) = first.get_str(&crate::Str::new("region")).unwrap() else { panic!() };
+        assert!(r0_region.is_inline());
+        assert_eq!(r0_region.as_str(), "north");
+        let Value::Dict(row1) = &rows.as_slice()[1] else { panic!() };
+        let Value::Str(r1_status) = row1.get_str(&crate::Str::new("status")).unwrap() else { panic!() };
+        assert!(!r1_status.is_inline());
+        assert_eq!(r1_status.as_str(), "refunded");
+        let Value::Dict(row2) = &rows.as_slice()[2] else { panic!() };
+        assert_eq!(row2.get_str(&crate::Str::new("status")).unwrap(), &Value::str("pending"));
     }
 
     #[test]

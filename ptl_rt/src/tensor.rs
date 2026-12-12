@@ -461,6 +461,36 @@ pub fn binary(op: &str, left: &Value, right: &Value) -> RtResult<Value> {
     if let Some(out) = scalar_fast {
         return Ok(wrap(out));
     }
+    // Zero-clone fast path for two non-scalar-carrier Tensor operands (e.g. `a @ b`).
+    if let (Value::Tensor(ta), Value::Tensor(tb)) = (left, right) {
+        if !ta.is_scalar_carrier() && !tb.is_scalar_carrier() {
+            let (a, b) = (ta.raw(), tb.raw());
+            let out = match op {
+                "@" => a.matmul(b),
+                "+" => a.add(b),
+                "-" => a.sub(b),
+                "*" => a.mul(b),
+                "/" => a.div(b),
+                "//" => a.floor_div(b),
+                "%" => a.rem(b),
+                "**" => a.pow(b),
+                "==" => a.eq(b),
+                "!=" => a.ne(b),
+                "<" => a.lt(b),
+                "<=" => a.le(b),
+                ">" => a.gt(b),
+                ">=" => a.ge(b),
+                "maximum" => a.maximum(b),
+                "minimum" => a.minimum(b),
+                _ => {
+                    return Err(Fault::wrong_type(format!(
+                        "unsupported tensor operator {op}"
+                    )));
+                }
+            }?;
+            return Ok(wrap(out));
+        }
+    }
     let dt = match (left, right) {
         (Value::Tensor(t), _) | (_, Value::Tensor(t)) => t.raw().dtype(),
         _ => {
@@ -545,6 +575,41 @@ pub fn binary_owned(op: &str, left: Value, right: Value) -> RtResult<Value> {
         }
         (left, right) => binary(op, &left, &right),
     }
+}
+
+/// Try to apply `target = target op scalar` in-place when `target` is a uniquely owned
+/// float `Value::Tensor`. Returns `Ok(true)` if updated in place, or `Ok(false)` leaving
+/// `target` completely untouched if reuse is declined (shared, view, tracked, or overflow risk
+/// under `preserve_on_fault`).
+#[inline]
+pub fn try_binary_scalar_in_place_value(
+    op: &str,
+    target: &mut Value,
+    scalar: &Value,
+    preserve_on_fault: bool,
+) -> RtResult<bool> {
+    use ptl_tensor::fused::TileBinary;
+    let tb = match op {
+        "+" => TileBinary::Add,
+        "-" => TileBinary::Sub,
+        "*" => TileBinary::Mul,
+        "/" => TileBinary::Div,
+        _ => return Ok(false),
+    };
+    if !matches!(scalar, Value::Int(_) | Value::Float(_) | Value::Bool(_)) {
+        return Ok(false);
+    }
+    let Value::Tensor(t) = target else {
+        return Ok(false);
+    };
+    if !t.raw().dtype().is_float() || t.is_scalar_carrier() {
+        return Ok(false);
+    }
+    let s = scalar_number(scalar)?;
+    if let Some(raw) = t.unique_raw_mut() {
+        return Ok(raw.try_binary_scalar_in_place_opts(tb, s, preserve_on_fault)?);
+    }
+    Ok(false)
 }
 
 pub fn unary(op: &str, value: &Value) -> RtResult<Value> {

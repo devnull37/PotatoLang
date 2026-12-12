@@ -199,24 +199,7 @@ pub(super) fn call(s: &Str, name: &str, a: &Args) -> RtResult<Value> {
             Value::Bool(!t.is_empty() && t.chars().all(|c| if name == "isdecimal" { c.is_ascii_digit() || unicode::flags(c) & 2 != 0 } else { c.is_numeric() }))
         }
         "format" => return super::pystd::format(t, a.args, a.kwargs),
-        "join" => {
-            // Items may share one large string many times over: size the result first.
-            let xs = a.req(0, "xs")?.iter()?.collect::<Vec<_>>();
-            let mut size = t.len().saturating_mul(xs.len().saturating_sub(1));
-            for v in &xs {
-                size = size.saturating_add(text(v)?.len());
-            }
-            crate::sandbox::reserve(size)?;
-            let mut out = String::new();
-            out.try_reserve(size).map_err(|_| Fault::out_of_range("string too large"))?;
-            for (i, v) in xs.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(t);
-                }
-                out.push_str(text(v)?);
-            }
-            Value::Str(Str::from(out))
-        }
+        "join" => Value::Str(s.join_value(a.req(0, "xs")?)?),
         "replace" => {
             let old = text(a.req(0, "old")?)?;
             let new = text(a.req(1, "new")?)?;

@@ -81,11 +81,32 @@ fn scan_json_str_swar(bytes: &[u8], mut i: usize) -> usize {
 
 #[inline]
 fn scan_json_str(bytes: &[u8], start: usize, avx2: bool) -> usize {
-    #[cfg(target_arch = "x86_64")]
-    {
-        if avx2 && bytes.len().saturating_sub(start) >= 32 {
-            return unsafe { scan_json_str_avx2(bytes, start) };
+    let n = bytes.len();
+    // Fast inline 16-byte (2 x u64) SWAR probe first so short strings avoid AVX2 + vzeroupper.
+    if start + 8 <= n {
+        let q = 0x0101_0101_0101_0101u64 * (b'"' as u64);
+        let bs = 0x0101_0101_0101_0101u64 * (b'\\' as u64);
+        let mut i = start;
+        for _ in 0..2 {
+            if i + 8 > n {
+                return scan_json_str_swar(bytes, i);
+            }
+            let w = u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+            let lt20 = w.wrapping_sub(0x2020_2020_2020_2020) & !w & 0x8080_8080_8080_8080;
+            let m = lt20 | has_zero_byte(w ^ q) | has_zero_byte(w ^ bs);
+            if m != 0 {
+                return i + ((m.trailing_zeros() as usize) >> 3);
+            }
+            i += 8;
         }
+        #[cfg(target_arch = "x86_64")]
+        {
+            if avx2 && n - i >= 32 {
+                return unsafe { scan_json_str_avx2(bytes, i) };
+            }
+        }
+        let _ = avx2;
+        return scan_json_str_swar(bytes, i);
     }
     let _ = avx2;
     scan_json_str_swar(bytes, start)
@@ -237,17 +258,20 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn ws(&mut self) {
         let bytes = self.s.as_bytes();
         let mut p = self.pos;
+        if p < bytes.len() && bytes[p] > b' ' {
+            return;
+        }
         while p < bytes.len() && matches!(bytes[p], b' ' | b'\t' | b'\n' | b'\r') {
             p += 1;
         }
         self.pos = p;
     }
 
-    #[inline]
+    #[inline(always)]
     fn eat(&mut self, c: u8) -> bool {
         self.ws();
         let bytes = self.s.as_bytes();
@@ -267,6 +291,22 @@ impl<'a> Parser<'a> {
         };
         match b {
             b'"' => {
+                // Fast SSO-7 inline string path: 1 64-bit load, zero Cow, zero AVX2/copy.
+                let start = self.pos + 1;
+                if start + 8 <= bytes.len() {
+                    let w = u64::from_le_bytes(bytes[start..start + 8].try_into().unwrap());
+                    let q = 0x0101_0101_0101_0101u64 * (b'"' as u64);
+                    let bs = 0x0101_0101_0101_0101u64 * (b'\\' as u64);
+                    let lt20 = w.wrapping_sub(0x2020_2020_2020_2020) & !w & 0x8080_8080_8080_8080;
+                    let m = lt20 | has_zero_byte(w ^ q) | has_zero_byte(w ^ bs);
+                    if m != 0 {
+                        let off = (m.trailing_zeros() as usize) >> 3;
+                        if bytes[start + off] == b'"' {
+                            self.pos = start + off + 1;
+                            return Ok(Value::Str(Str::from_inline_u64(w, off)));
+                        }
+                    }
+                }
                 let v = self.string()?;
                 match v {
                     std::borrow::Cow::Borrowed(s) => {
@@ -341,10 +381,11 @@ impl<'a> Parser<'a> {
     fn object(&mut self, depth: usize) -> RtResult<Value> {
         self.check_depth(depth)?;
         self.pos += 1;
-        if self.eat(b'}') {
+        self.ws();
+        if self.s.as_bytes().get(self.pos) == Some(&b'}') {
+            self.pos += 1;
             return Ok(Value::Dict(Dict::new()));
         }
-        self.ws();
         // Fast path: index-based shape match (zero Rc<CachedShape> clone, zero per-object Vec alloc).
         let rest_bytes = &self.s.as_bytes()[self.pos..];
         let matched_idx = self
@@ -424,8 +465,11 @@ impl<'a> Parser<'a> {
         let base = self.vals_scratch.len();
         let mut full_match = true;
         for slot in 0..nkeys {
-            self.ws();
-            let raw_len = {
+            let raw_len = if slot == 0 {
+                // Already verified `starts_with(&raw_keys[0])` in `object()`.
+                Some(self.shapes[sidx].raw_keys[0].len())
+            } else {
+                self.ws();
                 let raw = &self.shapes[sidx].raw_keys[slot];
                 if self.s.as_bytes()[self.pos..].starts_with(raw) {
                     Some(raw.len())

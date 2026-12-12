@@ -1,6 +1,6 @@
 use crate::{
     bytecode::*,
-    fuse::{RhsSource, GUARD_FLOAT, GUARD_INT, GUARD_NONE},
+    fuse::{RhsSource, DEAD_A, DEAD_B, GUARD_FLOAT, GUARD_INT, GUARD_NONE},
     ops,
     quicken::{Adaptive, Profile},
 };
@@ -235,15 +235,20 @@ impl<'p> Vm<'p> {
             [(_, false), (r, false)] => Some(r),
             _ => return None,
         };
-        let (Value::Dict(m), Value::Str(k)) = (&self.regs[base + *receiver as usize], &self.regs[base + c.args[0].0 as usize]) else {
+        let Value::Dict(m) = &self.regs[base + *receiver as usize] else {
             return None;
         };
-        let v = match (m.get_str(k), default) {
+        let found = match &self.regs[base + c.args[0].0 as usize] {
+            Value::Str(k) => m.get_str(k),
+            Value::Int(n) => m.get_int(*n),
+            _ => return None,
+        };
+        let v = match (found, default) {
             (Some(v), _) => v,
             (None, Some(r)) => &self.regs[base + r as usize],
             (None, None) => return Some(Value::None),
         };
-        matches!(v, Value::None | Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_)).then(|| v.clone())
+        matches!(v, Value::None | Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_)).then(|| clone_val(v))
     }
 
     #[inline(always)]
@@ -1317,6 +1322,7 @@ impl<'p> Vm<'p> {
                         let v = match (&self.regs[g_slot], &self.regs[i_slot]) {
                             (Value::List(l), Value::Int(n)) => l.get_value(*n).ok(),
                             (Value::Dict(m), Value::Str(k)) => m.get_str(k).map(clone_val),
+                            (Value::Dict(m), Value::Int(n)) => m.get_int(*n).map(clone_val),
                             _ => None,
                         };
                         if let Some(v) = v {
@@ -1333,6 +1339,7 @@ impl<'p> Vm<'p> {
                         let v = match (&self.regs[g_slot], &self.regs[i_slot]) {
                             (Value::List(l), Value::Int(n)) => l.get_value(*n).ok(),
                             (Value::Dict(m), Value::Str(k)) => m.get_str(k).map(clone_val),
+                            (Value::Dict(m), Value::Int(n)) => m.get_int(*n).map(clone_val),
                             _ => None,
                         };
                         if let Some(v) = v {
@@ -1349,6 +1356,7 @@ impl<'p> Vm<'p> {
                         let v = match (&self.regs[l_slot], &self.regs[i_slot]) {
                             (Value::List(xs), Value::Int(n)) => xs.get_value(*n).ok(),
                             (Value::Dict(m), Value::Str(k)) => m.get_str(k).map(clone_val),
+                            (Value::Dict(m), Value::Int(n)) => m.get_int(*n).map(clone_val),
                             _ => None,
                         };
                         if let Some(v) = v {
@@ -1373,11 +1381,67 @@ impl<'p> Vm<'p> {
                                     }
                                 }
                             }
-                            (Value::Dict(_), Value::Str(k)) => {
-                                let key = k.clone();
+                            (Value::Dict(_), Value::Str(_)) => {
+                                let val = clone_val(&self.regs[base + v_reg as usize]);
+                                // `root` is a global (< base <= i_slot), so disjoint borrow needs no key clone.
+                                let (lo, hi) = self.regs.split_at_mut(i_slot);
+                                if let (Value::Dict(m), Value::Str(key)) = (&mut lo[root], &hi[0]) {
+                                    m.insert_str(key, val);
+                                    pc = site + skip as usize;
+                                    continue;
+                                }
+                            }
+                            (Value::Dict(_), Value::Int(n)) => {
+                                let idx = *n;
                                 let val = clone_val(&self.regs[base + v_reg as usize]);
                                 if let Value::Dict(m) = &mut self.regs[root] {
-                                    m.insert_str(&key, val);
+                                    m.insert_int(idx, val);
+                                    pc = site + skip as usize;
+                                    continue;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                StoreIndexGlobalGlobal(g, ig, v_reg, skip) => {
+                    let root = g as usize;
+                    let i_slot = ig as usize;
+                    if self.live[root] && self.live[i_slot] && root != i_slot {
+                        match (&self.regs[root], &self.regs[i_slot]) {
+                            (Value::List(_), Value::Int(n)) => {
+                                let idx = *n;
+                                let val = clone_val(&self.regs[base + v_reg as usize]);
+                                if let Value::List(xs) = &mut self.regs[root] {
+                                    if xs.set(idx, val).is_ok() {
+                                        pc = site + skip as usize;
+                                        continue;
+                                    }
+                                }
+                            }
+                            (Value::Dict(_), Value::Str(_)) => {
+                                let val = clone_val(&self.regs[base + v_reg as usize]);
+                                if root < i_slot {
+                                    let (lo, hi) = self.regs.split_at_mut(i_slot);
+                                    if let (Value::Dict(m), Value::Str(key)) = (&mut lo[root], &hi[0]) {
+                                        m.insert_str(key, val);
+                                        pc = site + skip as usize;
+                                        continue;
+                                    }
+                                } else {
+                                    let (lo, hi) = self.regs.split_at_mut(root);
+                                    if let (Value::Dict(m), Value::Str(key)) = (&mut hi[0], &lo[i_slot]) {
+                                        m.insert_str(key, val);
+                                        pc = site + skip as usize;
+                                        continue;
+                                    }
+                                }
+                            }
+                            (Value::Dict(_), Value::Int(n)) => {
+                                let idx = *n;
+                                let val = clone_val(&self.regs[base + v_reg as usize]);
+                                if let Value::Dict(m) = &mut self.regs[root] {
+                                    m.insert_int(idx, val);
                                     pc = site + skip as usize;
                                     continue;
                                 }
@@ -1404,14 +1468,44 @@ impl<'p> Vm<'p> {
                                     }
                                 }
                             }
-                            (Value::Dict(_), Value::Str(k)) => {
-                                let key = k.clone();
+                            (Value::Dict(_), Value::Str(_)) => {
+                                let val = clone_val(&self.regs[base + v_reg as usize]);
+                                if is_heap(&val) {
+                                    frame_heap = true;
+                                }
+                                if root != i_slot {
+                                    let (dict_val, key_val) = if root < i_slot {
+                                        let (lo, hi) = self.regs.split_at_mut(i_slot);
+                                        (&mut lo[root], &hi[0])
+                                    } else {
+                                        let (lo, hi) = self.regs.split_at_mut(root);
+                                        (&mut hi[0], &lo[i_slot])
+                                    };
+                                    if let (Value::Dict(m), Value::Str(key)) = (dict_val, key_val) {
+                                        m.insert_str(key, val);
+                                        pc = site + skip as usize;
+                                        continue;
+                                    }
+                                } else {
+                                    let key = match &self.regs[i_slot] {
+                                        Value::Str(s) => s.clone(),
+                                        _ => unreachable!(),
+                                    };
+                                    if let Value::Dict(m) = &mut self.regs[root] {
+                                        m.insert_str(&key, val);
+                                        pc = site + skip as usize;
+                                        continue;
+                                    }
+                                }
+                            }
+                            (Value::Dict(_), Value::Int(n)) => {
+                                let idx = *n;
                                 let val = clone_val(&self.regs[base + v_reg as usize]);
                                 if is_heap(&val) {
                                     frame_heap = true;
                                 }
                                 if let Value::Dict(m) = &mut self.regs[root] {
-                                    m.insert_str(&key, val);
+                                    m.insert_int(idx, val);
                                     pc = site + skip as usize;
                                     continue;
                                 }
@@ -1595,33 +1689,116 @@ impl<'p> Vm<'p> {
                         };
                         if let Some(rhs_v) = rhs_val {
                             if self.live[dict_root] && self.live[key_root] {
-                                if let (Value::Dict(_), Value::Str(k)) =
-                                    (&self.regs[dict_root], &self.regs[key_root])
-                                {
-                                    let key = k.clone();
-                                    let def_v = &proto.constants[plan.default_k as usize];
-                                    let mut dv =
-                                        std::mem::replace(&mut self.regs[dict_root], Value::None);
-                                    let ok = if let Value::Dict(m) = &mut dv {
-                                        m.update_str_with(&key, |cur| {
-                                            fast_accum_arith(
-                                                plan.bin_op,
-                                                cur.unwrap_or(def_v),
-                                                &rhs_v,
-                                            )
-                                        })
-                                        .is_ok()
-                                    } else {
-                                        false
+                                match (&self.regs[dict_root], &self.regs[key_root]) {
+                                    (Value::Dict(_), Value::Str(k)) => {
+                                        let key = k.clone();
+                                        let def_v = &proto.constants[plan.default_k as usize];
+                                        let mut dv =
+                                            std::mem::replace(&mut self.regs[dict_root], Value::None);
+                                        let ok = if let Value::Dict(m) = &mut dv {
+                                            m.update_str_with(&key, |cur| {
+                                                fast_accum_arith(
+                                                    plan.bin_op,
+                                                    cur.unwrap_or(def_v),
+                                                    &rhs_v,
+                                                )
+                                            })
+                                            .is_ok()
+                                        } else {
+                                            false
+                                        };
+                                        self.regs[dict_root] = dv;
+                                        if ok {
+                                            pc = site + plan.skip as usize;
+                                            continue;
+                                        }
+                                    }
+                                    (Value::Dict(_), Value::Int(n)) => {
+                                        let key_n = *n;
+                                        let def_v = &proto.constants[plan.default_k as usize];
+                                        let mut dv =
+                                            std::mem::replace(&mut self.regs[dict_root], Value::None);
+                                        let ok = if let Value::Dict(m) = &mut dv {
+                                            m.update_int_with(key_n, |cur| {
+                                                fast_accum_arith(
+                                                    plan.bin_op,
+                                                    cur.unwrap_or(def_v),
+                                                    &rhs_v,
+                                                )
+                                            })
+                                            .is_ok()
+                                        } else {
+                                            false
+                                        };
+                                        self.regs[dict_root] = dv;
+                                        if ok {
+                                            pc = site + plan.skip as usize;
+                                            continue;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                }
+                DictGet(plan_idx) => {
+                    if QUICKEN {
+                        let cache = unsafe { adaptive.unwrap_unchecked() };
+                        let plan = *cache.dict_get(plan_idx);
+                        let dict_root = if plan.dict_global {
+                            plan.dict_slot as usize
+                        } else {
+                            base + plan.dict_slot as usize
+                        };
+                        let key_root = if plan.key_global {
+                            plan.key_slot as usize
+                        } else {
+                            base + plan.key_slot as usize
+                        };
+                        if self.live[dict_root] && self.live[key_root] {
+                            if let Value::Dict(m) = &self.regs[dict_root] {
+                                let found = match &self.regs[key_root] {
+                                    Value::Str(k) => Some(m.get_str(k)),
+                                    Value::Int(n) => Some(m.get_int(*n)),
+                                    _ => None,
+                                };
+                                if let Some(entry) = found {
+                                    let val_opt = match entry {
+                                        Some(v) => Some(clone_val(v)),
+                                        None => match plan.default {
+                                            None => Some(Value::None),
+                                            Some(RhsSource::Const(k)) => {
+                                                Some(clone_val(&proto.constants[k as usize]))
+                                            }
+                                            Some(RhsSource::Global(g)) if self.live[g as usize] => {
+                                                Some(clone_val(&self.regs[g as usize]))
+                                            }
+                                            Some(RhsSource::Local(l))
+                                                if self.live[base + l as usize] =>
+                                            {
+                                                Some(clone_val(&self.regs[base + l as usize]))
+                                            }
+                                            _ => None,
+                                        },
                                     };
-                                    self.regs[dict_root] = dv;
-                                    if ok {
+                                    if let Some(v) = val_opt {
+                                        put_local!(base, plan.dst, v, frame_heap);
                                         pc = site + plan.skip as usize;
                                         continue;
                                     }
                                 }
                             }
                         }
+                    }
+                }
+                ConstTuple(d, idx, skip) => {
+                    if QUICKEN {
+                        let cache = unsafe { adaptive.unwrap_unchecked() };
+                        let v = clone_val(cache.const_tuple(idx));
+                        put_local!(base, d, v, frame_heap);
+                        pc = site + skip as usize;
+                        continue;
                     }
                 }
                 Binary(o, d, a, b) => {
@@ -1638,7 +1815,9 @@ impl<'p> Vm<'p> {
                             &self.regs[base + b as usize],
                         );
                     }
-                    let (x, y) = (&self.regs[base + a as usize], &self.regs[base + b as usize]);
+                    let a_slot = base + a as usize;
+                    let b_slot = base + b as usize;
+                    let (x, y) = (&self.regs[a_slot], &self.regs[b_slot]);
                     if let (Value::Int(x), Value::Int(y)) = (x, y) {
                         if let Some(n) = ops::int_binary(o, *x, *y) {
                             put_local_scalar!(base, d, Value::Int(n));
@@ -1648,6 +1827,137 @@ impl<'p> Vm<'p> {
                     if let Some(v) = mixed_number(o, x, y) {
                         put_local_scalar!(base, d, v);
                         continue;
+                    }
+                    let tensor_lhs = matches!(x, Value::Tensor(_));
+                    let tensor_rhs = matches!(y, Value::Tensor(_));
+                    if (tensor_lhs || tensor_rhs)
+                        && !matches!(x, Value::Record(_))
+                        && !matches!(y, Value::Record(_))
+                    {
+                        let dead = if QUICKEN {
+                            unsafe { adaptive.unwrap_unchecked() }.dead_bits(site)
+                        } else {
+                            0
+                        };
+                        // Reassignment in-place fast path (`c = c / m`, `c = c * s`):
+                        // check BEFORE dead-temp move so `regs[root]` sees `rc == 1` once `a_slot` drops.
+                        if a != b
+                            && tensor_lhs
+                            && !tensor_rhs
+                            && (dead & DEAD_A) != 0
+                            && matches!(y, Value::Int(_) | Value::Float(_) | Value::Bool(_))
+                        {
+                            let root_opt = match proto.code.get(pc).copied() {
+                                Some(Op::GlobalSet(g, s)) if s == d as Reg => Some(g as usize),
+                                Some(Op::PlaceSet(pi, s)) if s == d as Reg => {
+                                    let p = &proto.places[pi as usize];
+                                    if p.parts.is_empty() && p.guard.is_none() {
+                                        Some(if p.global {
+                                            p.root as usize
+                                        } else {
+                                            base + p.root as usize
+                                        })
+                                    } else {
+                                        None
+                                    }
+                                }
+                                _ => None,
+                            };
+                            if let Some(root) = root_opt {
+                                if root != a_slot
+                                    && self.live[root]
+                                    && matches!(
+                                        (&self.regs[root], &self.regs[a_slot]),
+                                        (Value::Tensor(t1), Value::Tensor(t2))
+                                            if std::ptr::eq(t1.raw() as *const _, t2.raw() as *const _)
+                                    )
+                                {
+                                    let rhs = clone_val(&self.regs[b_slot]);
+                                    drop_and_store(&mut self.regs[a_slot], Value::None);
+                                    match ptl_rt::tensor::try_binary_scalar_in_place_value(
+                                        o.text(),
+                                        &mut self.regs[root],
+                                        &rhs,
+                                        true,
+                                    ) {
+                                        Ok(true) => {
+                                            let v = clone_val(&self.regs[root]);
+                                            put_local!(base, d, v, frame_heap);
+                                            continue;
+                                        }
+                                        Ok(false) => {
+                                            match ptl_rt::tensor::binary(
+                                                o.text(),
+                                                &self.regs[root],
+                                                &rhs,
+                                            ) {
+                                                Ok(v) => {
+                                                    put_local!(base, d, v, frame_heap);
+                                                    continue;
+                                                }
+                                                Err(e) => {
+                                                    self.frames.last_mut().unwrap().pc = pc;
+                                                    return Err(self.remember(e, None, None));
+                                                }
+                                            }
+                                        }
+                                        Err(e) => {
+                                            self.frames.last_mut().unwrap().pc = pc;
+                                            return Err(self.remember(e, None, None));
+                                        }
+                                    }
+                                }
+                            }
+                            let rhs = clone_val(&self.regs[b_slot]);
+                            let lhs = std::mem::replace(&mut self.regs[a_slot], Value::None);
+                            match ptl_rt::tensor::binary_owned(o.text(), lhs, rhs) {
+                                Ok(v) => {
+                                    put_local!(base, d, v, frame_heap);
+                                    continue;
+                                }
+                                Err(e) => {
+                                    self.frames.last_mut().unwrap().pc = pc;
+                                    return Err(self.remember(e, None, None));
+                                }
+                            }
+                        }
+                        if a != b
+                            && tensor_rhs
+                            && !tensor_lhs
+                            && (dead & DEAD_B) != 0
+                            && matches!(
+                                o,
+                                crate::bytecode::Binary::Add | crate::bytecode::Binary::Mul
+                            )
+                            && matches!(x, Value::Int(_) | Value::Float(_) | Value::Bool(_))
+                        {
+                            let lhs = clone_val(&self.regs[a_slot]);
+                            let rhs = std::mem::replace(&mut self.regs[b_slot], Value::None);
+                            match ptl_rt::tensor::binary_owned(o.text(), lhs, rhs) {
+                                Ok(v) => {
+                                    put_local!(base, d, v, frame_heap);
+                                    continue;
+                                }
+                                Err(e) => {
+                                    self.frames.last_mut().unwrap().pc = pc;
+                                    return Err(self.remember(e, None, None));
+                                }
+                            }
+                        }
+                        match ptl_rt::tensor::binary(
+                            o.text(),
+                            &self.regs[a_slot],
+                            &self.regs[b_slot],
+                        ) {
+                            Ok(v) => {
+                                put_local!(base, d, v, frame_heap);
+                                continue;
+                            }
+                            Err(e) => {
+                                self.frames.last_mut().unwrap().pc = pc;
+                                return Err(self.remember(e, None, None));
+                            }
+                        }
                     }
                 }
                 Compare(o, d, a, b) => {
@@ -1663,9 +1973,19 @@ impl<'p> Vm<'p> {
                             &self.regs[base + b as usize],
                         );
                     }
-                    let v = match (&self.regs[base + a as usize], &self.regs[base + b as usize]) {
-                        (Value::Int(x), Value::Int(y)) => ops::int_compare(o, *x, *y),
-                        (Value::Str(x), Value::Str(y)) => text_compare(o, x, y),
+                    let v = match (o, &self.regs[base + a as usize], &self.regs[base + b as usize]) {
+                        (_, Value::Int(x), Value::Int(y)) => ops::int_compare(o, *x, *y),
+                        (_, Value::Str(x), Value::Str(y)) => text_compare(o, x, y),
+                        (
+                            crate::bytecode::Compare::In | crate::bytecode::Compare::NotIn,
+                            Value::Str(k),
+                            Value::Dict(m),
+                        ) => Some((o == crate::bytecode::Compare::In) == m.contains_str(k)),
+                        (
+                            crate::bytecode::Compare::In | crate::bytecode::Compare::NotIn,
+                            Value::Int(n),
+                            Value::Dict(m),
+                        ) => Some((o == crate::bytecode::Compare::In) == m.contains_int(*n)),
                         _ => None,
                     };
                     if let Some(v) = v {
@@ -1949,10 +2269,13 @@ impl<'p> Vm<'p> {
                         }
                     }
                 }
-                TensorAbsMax(d, x, skip) => {
+                TensorAbsMax(d, x, skip, clear_x) => {
                     let x_slot = base + x as usize;
                     if matches!(&self.regs[x_slot], Value::Tensor(_)) {
                         if let Ok(v) = ptl_rt::builtins::tensors::abs_max_scalar(&self.regs[x_slot]) {
+                            if clear_x {
+                                drop_and_store(&mut self.regs[x_slot], Value::None);
+                            }
                             put_local!(base, d, v, frame_heap);
                             pc = site + skip as usize;
                             continue;
@@ -2074,6 +2397,7 @@ impl<'p> Vm<'p> {
                 Index(d, s, i) => {
                     let v = match (&self.regs[base + s as usize], &self.regs[base + i as usize]) {
                         (Value::Dict(m), Value::Str(k)) => m.get_str(k).map(clone_val),
+                        (Value::Dict(m), Value::Int(n)) => m.get_int(*n).map(clone_val),
                         (Value::List(l), Value::Int(n)) => l.get_value(*n).ok(),
                         _ => None,
                     };
@@ -2094,6 +2418,14 @@ impl<'p> Vm<'p> {
                         }
                         continue;
                     }
+                    (Value::Dict(_), Value::Int(n)) => {
+                        let idx = *n;
+                        let val = clone_val(&self.regs[base + v as usize]);
+                        if let Value::Dict(m) = &mut self.regs[base + s as usize] {
+                            m.insert_int(idx, val);
+                        }
+                        continue;
+                    }
                     (Value::List(_), Value::Int(n)) => {
                         let idx = *n;
                         let val = clone_val(&self.regs[base + v as usize]);
@@ -2105,6 +2437,57 @@ impl<'p> Vm<'p> {
                     }
                     _ => {}
                 },
+                Format(d, s, spec, conv) => {
+                    if conv == 0
+                        && matches!(&self.regs[base + spec as usize], Value::Str(sp) if sp.is_empty())
+                    {
+                        let formatted = match &self.regs[base + s as usize] {
+                            Value::Int(n) => Some(Value::Str(ptl_rt::builtins::int_to_str(*n))),
+                            Value::Str(st) => Some(Value::Str(st.clone())),
+                            Value::Bool(b) => Some(Value::Str(Str::from_ascii(if *b {
+                                "True"
+                            } else {
+                                "False"
+                            }))),
+                            Value::None => Some(Value::Str(Str::from_ascii("None"))),
+                            _ => None,
+                        };
+                        if let Some(v) = formatted {
+                            put_local!(base, d, v, frame_heap);
+                            continue;
+                        }
+                    }
+                }
+                Concat(d, s) => {
+                    if d != s {
+                        let d_slot = base + d as usize;
+                        let s_slot = base + s as usize;
+                        if let (Value::Str(x), Value::Str(y)) =
+                            (&self.regs[d_slot], &self.regs[s_slot])
+                        {
+                            if x.byte_len() + y.byte_len() < ops::LARGE
+                                || !ptl_rt::sandbox::active()
+                            {
+                                let (lo, hi) = if d_slot < s_slot {
+                                    let (a, b) = self.regs.split_at_mut(s_slot);
+                                    (&mut a[d_slot], &b[0])
+                                } else {
+                                    let (a, b) = self.regs.split_at_mut(d_slot);
+                                    (&mut b[0], &a[s_slot])
+                                };
+                                if let (Value::Str(dst_s), Value::Str(rhs_s)) = (lo, hi) {
+                                    if dst_s.append_in_place(rhs_s).is_ok() {
+                                        if !dst_s.is_inline() {
+                                            frame_heap = true;
+                                        }
+                                        self.live[d_slot] = true;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 Bool(d, s) => {
                     if let Value::Bool(v) = self.regs[base + s as usize] {
                         put_local_scalar!(base, d, Value::Bool(v));
@@ -2150,6 +2533,7 @@ impl<'p> Vm<'p> {
                             let v = match (&self.regs[root], &self.regs[base + *k as usize]) {
                                 (Value::List(l), Value::Int(n)) => l.get_value(*n).ok(),
                                 (Value::Dict(m), Value::Str(key)) => m.get_str(key).map(clone_val),
+                                (Value::Dict(m), Value::Int(n)) => m.get_int(*n).map(clone_val),
                                 _ => None,
                             };
                             if let Some(v) = v {
@@ -2180,22 +2564,49 @@ impl<'p> Vm<'p> {
                         }
                         continue;
                     }
-                    // `d[k] = v` (str key) or `xs[i] = v` (int index) in place on unguarded binding.
+                    // `d[k] = v` (str/int key) or `xs[i] = v` (int index) in place on unguarded binding.
                     if let ([Segment::Item(k)], None, true) =
                         (&p.parts[..], p.guard, self.live[root])
                     {
-                        match (&self.regs[root], &self.regs[base + *k as usize]) {
-                            (Value::Dict(_), Value::Str(key)) => {
-                                let key = key.clone();
+                        let k_slot = base + *k as usize;
+                        match (&self.regs[root], &self.regs[k_slot]) {
+                            (Value::Dict(_), Value::Str(_)) => {
                                 let value = clone_val(&self.regs[base + r as usize]);
                                 if !p.global && is_heap(&value) {
                                     frame_heap = true;
                                 }
-                                let mut v = std::mem::replace(&mut self.regs[root], Value::None);
-                                if let Value::Dict(m) = &mut v {
-                                    m.insert_str(&key, value);
+                                if root != k_slot {
+                                    let (dict_val, key_val) = if root < k_slot {
+                                        let (lo, hi) = self.regs.split_at_mut(k_slot);
+                                        (&mut lo[root], &hi[0])
+                                    } else {
+                                        let (lo, hi) = self.regs.split_at_mut(root);
+                                        (&mut hi[0], &lo[k_slot])
+                                    };
+                                    if let (Value::Dict(m), Value::Str(key)) = (dict_val, key_val) {
+                                        m.insert_str(key, value);
+                                    }
+                                } else {
+                                    let key = match &self.regs[k_slot] {
+                                        Value::Str(s) => s.clone(),
+                                        _ => unreachable!(),
+                                    };
+                                    if let Value::Dict(m) = &mut self.regs[root] {
+                                        m.insert_str(&key, value);
+                                    }
                                 }
-                                self.regs[root] = v;
+                                self.live[root] = true;
+                                continue;
+                            }
+                            (Value::Dict(_), Value::Int(idx)) => {
+                                let idx = *idx;
+                                let value = clone_val(&self.regs[base + r as usize]);
+                                if !p.global && is_heap(&value) {
+                                    frame_heap = true;
+                                }
+                                if let Value::Dict(m) = &mut self.regs[root] {
+                                    m.insert_int(idx, value);
+                                }
                                 self.live[root] = true;
                                 continue;
                             }
@@ -2234,6 +2645,159 @@ impl<'p> Vm<'p> {
                         }
                         if self.try_list_append(c, proto, base, &mut pc) {
                             continue;
+                        }
+                        if c.kwargs.is_empty() {
+                            match (&c.callee, &c.args[..]) {
+                                (Callee::Method { receiver, name }, [(arg_r, false)])
+                                    if name == "join"
+                                        && matches!(&self.regs[base + *receiver as usize], Value::Str(_)) =>
+                                {
+                                    let recv_slot = base + *receiver as usize;
+                                    let arg_slot = base + *arg_r as usize;
+                                    if let Value::Str(sep) = &self.regs[recv_slot] {
+                                        if let Ok(joined) = sep.join_value(&self.regs[arg_slot]) {
+                                            if ptl_rt::sandbox::active() {
+                                                if let Err(e) = ptl_rt::sandbox::poll() {
+                                                    self.frames.last_mut().unwrap().pc = pc;
+                                                    return Err(self.remember(e, None, None));
+                                                }
+                                            }
+                                            if matches!(proto.code.get(pc), Some(Op::PlaceSet(_, r)) if r == receiver)
+                                            {
+                                                pc += 1;
+                                            }
+                                            put_local!(base, c.dst, Value::Str(joined), frame_heap);
+                                            continue;
+                                        }
+                                    }
+                                }
+                                (Callee::Builtin(name), [(a0, false), (a1, false)])
+                                    if name == "round" =>
+                                {
+                                    if let (Value::Float(f), Value::Int(n)) = (
+                                        &self.regs[base + *a0 as usize],
+                                        &self.regs[base + *a1 as usize],
+                                    ) {
+                                        let nd = (*n).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+                                        if let Ok(num) = ptl_rt::num::round_digits(
+                                            ptl_rt::num::Number::Float(*f),
+                                            nd,
+                                        ) {
+                                            put_local_scalar!(base, c.dst, num.into_value());
+                                            continue;
+                                        }
+                                    }
+                                }
+                                (Callee::Builtin(name), [(a0, false)]) => {
+                                    if let Some(res) = ptl_rt::builtins::tensors::try_call_fast(
+                                        name,
+                                        &self.regs[base + *a0 as usize],
+                                    ) {
+                                        if let Ok(v) = res {
+                                            if ptl_rt::sandbox::active() {
+                                                if let Err(e) = ptl_rt::sandbox::poll() {
+                                                    self.frames.last_mut().unwrap().pc = pc;
+                                                    return Err(self.remember(e, None, None));
+                                                }
+                                            }
+                                            put_local!(base, c.dst, v, frame_heap);
+                                            continue;
+                                        }
+                                    }
+                                }
+                                (Callee::Method { receiver, name }, args_spec)
+                                    if args_spec.len() <= 1
+                                        && args_spec.iter().all(|(_, s)| !*s)
+                                        && matches!(
+                                            &self.regs[base + *receiver as usize],
+                                            Value::Tensor(_)
+                                        ) =>
+                                {
+                                    let at = base + *receiver as usize;
+                                    let dead = QUICKEN
+                                        && (unsafe { adaptive.unwrap_unchecked() }.dead_bits(site)
+                                            & DEAD_A)
+                                            != 0;
+                                    if dead {
+                                        let inp_f64 = name == "astype"
+                                            && matches!(
+                                                &self.regs[at],
+                                                Value::Tensor(t)
+                                                    if t.raw().dtype() == ptl_tensor::DType::F64
+                                            );
+                                        let v = std::mem::replace(&mut self.regs[at], Value::None);
+                                        let arg0 = args_spec
+                                            .first()
+                                            .map(|(r, _)| &self.regs[base + *r as usize]);
+                                        match ptl_rt::builtins::tensors::try_method_owned_fast(
+                                            v, name, arg0,
+                                        ) {
+                                            Ok(Ok(res)) => {
+                                                if !self.allow_nonfinite
+                                                    && inp_f64
+                                                    && matches!(
+                                                        &res,
+                                                        Value::Tensor(t)
+                                                            if t.raw().dtype()
+                                                                == ptl_tensor::DType::F32
+                                                                && !t.raw().all_finite()
+                                                    )
+                                                {
+                                                    if let Err(e) = ops::finite_result(
+                                                        &res,
+                                                        std::iter::empty(),
+                                                    ) {
+                                                        self.frames.last_mut().unwrap().pc = pc;
+                                                        return Err(self.remember(e, None, None));
+                                                    }
+                                                }
+                                                if ptl_rt::sandbox::active() {
+                                                    if let Err(e) = ptl_rt::sandbox::poll() {
+                                                        self.frames.last_mut().unwrap().pc = pc;
+                                                        return Err(self.remember(e, None, None));
+                                                    }
+                                                }
+                                                if matches!(proto.code.get(pc), Some(Op::PlaceSet(_, r)) if r == receiver)
+                                                {
+                                                    pc += 1;
+                                                }
+                                                put_local!(base, c.dst, res, frame_heap);
+                                                continue;
+                                            }
+                                            Ok(Err(e)) => {
+                                                self.frames.last_mut().unwrap().pc = pc;
+                                                return Err(self.remember(e, None, None));
+                                            }
+                                            Err(v) => {
+                                                self.regs[at] = v;
+                                            }
+                                        }
+                                    } else if args_spec.is_empty()
+                                        && matches!(name.as_str(), "sum" | "mean" | "max" | "min")
+                                    {
+                                        if let Some(Ok(res)) =
+                                            ptl_rt::builtins::tensors::try_call_fast(
+                                                name,
+                                                &self.regs[at],
+                                            )
+                                        {
+                                            if ptl_rt::sandbox::active() {
+                                                if let Err(e) = ptl_rt::sandbox::poll() {
+                                                    self.frames.last_mut().unwrap().pc = pc;
+                                                    return Err(self.remember(e, None, None));
+                                                }
+                                            }
+                                            if matches!(proto.code.get(pc), Some(Op::PlaceSet(_, r)) if r == receiver)
+                                            {
+                                                pc += 1;
+                                            }
+                                            put_local!(base, c.dst, res, frame_heap);
+                                            continue;
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
                         }
                     }
                     if QUICKEN {
@@ -2653,10 +3217,13 @@ impl<'p> Vm<'p> {
                         let at = base + *receiver as usize;
                         // Fast owned tensor method path when receiver is a dead unnamed temporary
                         // (e.g. `.astype(np.float64)` / `.reshape((64, 64))` chains): avoids clone & copy.
-                        if matches!(&self.regs[at], Value::Tensor(_))
-                            && !proto.locals.iter().any(|(_, r)| r == receiver)
-                            && matches!(proto.code.get(*pc), Some(Op::Clear(cs, ce)) if (*cs..*ce).contains(receiver))
-                        {
+                        let dead_recv = proto
+                            .adaptive
+                            .get()
+                            .is_some_and(|a| (*pc > 0) && (a.dead_bits(*pc - 1) & DEAD_A) != 0)
+                            || (!proto.locals.iter().any(|(_, r)| r == receiver)
+                                && matches!(proto.code.get(*pc), Some(Op::Clear(cs, ce)) if (*cs..*ce).contains(receiver)));
+                        if matches!(&self.regs[at], Value::Tensor(_)) && dead_recv {
                             let v = std::mem::replace(&mut self.regs[at], Value::None);
                             match ptl_rt::builtins::tensors::try_method_owned(v, name, &args, &kwargs) {
                                 Ok(res) => {
@@ -3007,14 +3574,21 @@ impl<'p> Vm<'p> {
             }
             Concat(d, s) => {
                 let a = std::mem::replace(&mut self.regs[base + d as usize], Value::None);
-                let Value::Str(a) = a else {
+                let Value::Str(mut a) = a else {
                     return Err(Fault::wrong_type("invalid f-string"));
                 };
-                let b = Str::new(&fmt::str(&self.regs[base + s as usize]));
-                if let Some(f) = ptl_rt::sandbox::tripped() {
-                    return Err(f);
+                if let Value::Str(b) = &self.regs[base + s as usize] {
+                    let b = b.clone();
+                    a.append_in_place(&b)?;
+                    self.put(base + d as usize, Value::Str(a));
+                } else {
+                    let b = Str::new(&fmt::str(&self.regs[base + s as usize]));
+                    if let Some(f) = ptl_rt::sandbox::tripped() {
+                        return Err(f);
+                    }
+                    a.append_in_place(&b)?;
+                    self.put(base + d as usize, Value::Str(a));
                 }
-                self.put(base + d as usize, Value::Str(Str::concat(&a, &b)));
             }
             Assert(r, i) => {
                 if !self.truth(&self.regs[base + r as usize])? {
