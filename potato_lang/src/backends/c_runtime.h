@@ -6,7 +6,11 @@
 #include <float.h>
 #include <limits.h>
 #include <string.h>
+#include <stdlib.h>
 #include <setjmp.h>
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
 typedef struct List { int64_t rc,len,cap; const void *info; } List;
 typedef struct Tensor { int64_t rc; uint32_t dtype,rank; void *data; const int64_t *shape,*strides; void *drop,*owner; } Tensor;
 typedef struct Context { void *rt; jmp_buf trap; uint32_t depth; bool float_fault; } Context;
@@ -56,3 +60,40 @@ static inline int64_t index_at(Context*c,int64_t i,int64_t n) { if(__builtin_exp
 static inline int64_t index_positive(Context*c,int64_t i,int64_t n) { if(__builtin_expect((uint64_t)i>=(uint64_t)n,0)) fault(c); return i; }
 static inline List *unique(Context*c,List*p,bool grow) { if(__builtin_expect(p->rc==1 && (!grow || p->len<p->cap),1)) return p; p=ptl_aot_unique(c->rt,p,grow); check(c); return p; }
 static inline List *new_list(Context*c,uint32_t t,int64_t n) { List*p=ptl_aot_list_new(c->rt,t,n); check(c); p->rc=1; p->len=p->cap=n>0?n:0; return p; }
+/* 8-slot scalar-list freelist cache keyed by (element type_id, capacity). */
+typedef struct PtlListSlot { uint32_t ty; List *p; } PtlListSlot;
+static PtlListSlot ptl_list_cache[8];
+static bool ptl_list_cache_init = false;
+static void ptl_list_cache_drain(void) {
+    for (int i = 0; i < 8; i++) {
+        if (ptl_list_cache[i].p) { ptl_aot_list_drop(ptl_list_cache[i].p); ptl_list_cache[i].p = NULL; }
+    }
+}
+static inline List *new_scalar_list(Context *c, uint32_t t, int64_t n) {
+    int64_t need = n > 0 ? n : 0;
+    if (need > 0 && need <= 65536) {
+        for (int i = 0; i < 8; i++) {
+            List *p = ptl_list_cache[i].p;
+            if (p && ptl_list_cache[i].ty == t && p->cap >= need && p->cap <= need * 2) {
+                ptl_list_cache[i].p = NULL;
+                p->rc = 1; p->len = need;
+                return p;
+            }
+        }
+    }
+    List *p = ptl_aot_list_new(c->rt, t, n); check(c); p->rc = 1; p->len = p->cap = need; return p;
+}
+static inline void drop_scalar_list(uint32_t t, List *v) {
+    if (!v) return;
+    if (v->rc > 1) { --v->rc; return; }
+    if (v->cap > 0 && v->cap <= 65536) {
+        if (__builtin_expect(!ptl_list_cache_init, 0)) { ptl_list_cache_init = true; atexit(ptl_list_cache_drain); }
+        for (int i = 0; i < 8; i++) {
+            if (!ptl_list_cache[i].p) { ptl_list_cache[i].ty = t; ptl_list_cache[i].p = v; return; }
+        }
+        ptl_aot_list_drop(ptl_list_cache[0].p);
+        ptl_list_cache[0].ty = t; ptl_list_cache[0].p = v;
+        return;
+    }
+    ptl_aot_list_drop(v);
+}

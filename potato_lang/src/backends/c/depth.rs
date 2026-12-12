@@ -10,7 +10,7 @@
 use super::*;
 
 #[derive(Clone,Debug)]
-pub(super) enum Bound { Counter{param:usize,base:i64,step:i64}, Doubling{param:usize} }
+pub(super) enum Bound { Counter{param:usize,base:i64,step:i64}, Doubling{param:usize,list:usize} }
 
 impl Bound {
     /// C condition (over parameters `l<k>` and the incoming `depth`) under which the unguarded copy cannot
@@ -18,9 +18,135 @@ impl Bound {
     pub fn condition(&self)->String {
         match self {
             Bound::Counter{param,base,step}=>format!("(l{p}<INT64_C({b})||(depth<=999&&l{p}<(INT64_C(1)<<40)&&l{p}-INT64_C({b})<=(int64_t)(999-depth)*INT64_C({s})))",p=param,b=base,s=step),
-            Bound::Doubling{param}=>format!("(l{p}>=0&&depth<=950)",p=param),
+            Bound::Doubling{param,..}=>format!("(l{p}>=0&&depth<=950)",p=param),
         }
     }
+}
+
+/// Overflow-proven additive tree-sum specialization for a `Bound::Doubling` leaf-recursive
+/// function over a borrowed `list[int]`, where every node visits a disjoint index `0 <= i < len`
+/// and combines `list[i]`, self-calls, and small constants via `+`/`-`.
+#[derive(Clone,Debug)]
+pub(super) struct ProvenAdditive {
+    pub list_param: usize,
+    pub idx_param: usize,
+    pub base_val: i64,
+    pub body_expr: String,         // C expression over `data`, `len`, `i`, and `fn{id}p(data, len, ...)`
+}
+
+/// Analyze whether a `Bound::Doubling` function is a purely additive int-list reduction with
+/// disjoint child subtrees (`a >= 2`, distinct `c` in `1..=a`), so that when `len <= 1e9` and
+/// every element lies in `[-2^30, 2^30]`, no integer overflow or out-of-bounds access can occur.
+pub(super) fn proven_additive(m: &Module, f: &Function, id: usize, bound: &Bound) -> Option<ProvenAdditive> {
+    if std::env::var_os("PTL_AOT_NO_PROVEN_TREE").is_some() { return None; }
+    let Bound::Doubling { param: idx_param, list: list_param } = *bound else { return None; };
+    if f.n_params != 2 || f.ret != Some(Ty::I64) { return None; }
+    let Ty::List(el) = f.locals[list_param].ty else { return None; };
+    if m.ty(el) != Ty::I64 { return None; }
+
+    let w = writes(f);
+    let mut defs: HashMap<LocalId, &Expr> = HashMap::new();
+    for s in &f.body {
+        if let StmtKind::Set(l, e) = &s.kind {
+            if w[l.0 as usize] == 1 && l.0 as usize >= f.n_params {
+                defs.insert(*l, e);
+            }
+        }
+    }
+    let idx_id = LocalId(idx_param as u32);
+    let list_id = LocalId(list_param as u32);
+
+    // Find the base-case guard and the final straight-line return after it.
+    let mut base_val = None;
+    let mut ret_expr = None;
+    let mut seen_guard = false;
+    fn pre_guard_safe(e: &Expr) -> bool {
+        let mut ok = true;
+        crate::jit::walk::visit_block(
+            &mut [Stmt { kind: StmtKind::Expr(e.clone()), line: e.line }],
+            &mut |x| if matches!(x.kind, ExprKind::Call(..) | ExprKind::CallHost(..) | ExprKind::Index(..)) { ok = false; },
+        );
+        ok
+    }
+    for s in &f.body {
+        match &s.kind {
+            StmtKind::Set(_, e) => {
+                if !seen_guard && !pre_guard_safe(e) { return None; }
+                continue;
+            }
+            StmtKind::If(_, a, b) if !seen_guard && b.is_empty() => {
+                let Some(Stmt { kind: StmtKind::Return(Some(re)), .. }) = a.last() else { return None; };
+                if a.len() > 1 && a[..a.len()-1].iter().any(|s| !matches!(s.kind, StmtKind::Set(..))) { return None; }
+                let ExprKind::I64(c0) = re.kind else { return None; };
+                if c0.abs() > 1024 { return None; }
+                base_val = Some(c0);
+                seen_guard = true;
+            }
+            StmtKind::Return(Some(e)) if seen_guard => {
+                ret_expr = Some(e);
+                break;
+            }
+            _ => return None,
+        }
+    }
+    let (base_val, ret_expr) = (base_val?, ret_expr?);
+
+    // Walk ret_expr, resolving single-def temporaries, checking only +, -, data[i], small consts, and self-calls.
+    let mut children: Vec<(i64, i64)> = vec![];
+    let mut ops = 0usize;
+    fn emit_pure(
+        e: &Expr,
+        id: usize,
+        list_id: LocalId,
+        idx_id: LocalId,
+        list_param: usize,
+        idx_param: usize,
+        defs: &HashMap<LocalId, &Expr>,
+        children: &mut Vec<(i64, i64)>,
+        ops: &mut usize,
+        depth: usize,
+    ) -> Option<String> {
+        if depth > 24 || *ops > 16 { return None; }
+        match &e.kind {
+            ExprKind::I64(n) if n.abs() <= 1024 => Some(format!("INT64_C({n})")),
+            ExprKind::Local(l) => {
+                let d = defs.get(l)?;
+                emit_pure(d, id, list_id, idx_id, list_param, idx_param, defs, children, ops, depth + 1)
+            }
+            ExprKind::Index(a, b) => {
+                let al = copy_of(a, defs).or(match &a.kind { ExprKind::Local(l) => Some(*l), _ => None })?;
+                let bl = copy_of(b, defs).or(match &b.kind { ExprKind::Local(l) => Some(*l), _ => None })?;
+                if al == list_id && bl == idx_id { Some("data[i]".into()) } else { None }
+            }
+            ExprKind::Call(c, args) if c.0 as usize == id && args.len() == 2 => {
+                let fl = copy_of(&args[list_param], defs).or(match &args[list_param].kind { ExprKind::Local(l) => Some(*l), _ => None })?;
+                if fl != list_id { return None; }
+                let (a, c_off) = linear(&args[idx_param], idx_id, defs, 0)?;
+                if a < 2 || a > 16 || c_off < 1 || c_off > a { return None; }
+                let (a, c_off) = (a as i64, c_off as i64);
+                children.push((a, c_off));
+                *ops += 1;
+                Some(format!("fn{id}p(data,len,i*INT64_C({a})+INT64_C({c_off}))"))
+            }
+            ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub), a, b) => {
+                *ops += 1;
+                let x = emit_pure(a, id, list_id, idx_id, list_param, idx_param, defs, children, ops, depth + 1)?;
+                let y = emit_pure(b, id, list_id, idx_id, list_param, idx_param, defs, children, ops, depth + 1)?;
+                Some(format!("({x}{}{y})", if *op == BinOp::Add { "+" } else { "-" }))
+            }
+            _ => None,
+        }
+    }
+    let body_expr = emit_pure(ret_expr, id, list_id, idx_id, list_param, idx_param, &defs, &mut children, &mut ops, 0)?;
+    if children.is_empty() { return None; }
+    // All children must share the same branching factor `a` and have distinct offsets `c` in `1..=a`
+    // so that every subtree visits strictly disjoint indices in `0..len`.
+    let branch = children[0].0;
+    let mut seen_c = HashSet::new();
+    for &(a, c_off) in &children {
+        if a != branch || !seen_c.insert(c_off) { return None; }
+    }
+    Some(ProvenAdditive { list_param, idx_param, base_val, body_expr })
 }
 
 fn writes(f:&Function)->Vec<usize> {local_accesses(f).iter().map(|a|a.1).collect()}
@@ -116,7 +242,7 @@ pub(super) fn analyze(f:&Function,id:usize)->Option<Bound> {
                         let forwarded=copy_of(&args[li],&defs).or(match &args[li].kind {ExprKind::Local(l)=>Some(*l),_=>None});
                         if forwarded!=Some(list) {ok=false;break;}
                     }
-                    if ok {return Some(Bound::Doubling{param:k});}
+                    if ok {return Some(Bound::Doubling{param:k,list:li});}
                 }
             }
         }

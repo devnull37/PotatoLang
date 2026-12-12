@@ -51,12 +51,11 @@ fn archive()->Result<PathBuf,String>{
     [dir.to_path_buf(),dir.join("deps"),dir.parent().unwrap_or(dir).to_path_buf()].into_iter().flat_map(|p|std::fs::read_dir(p).into_iter().flatten().flatten()).map(|e|e.path()).filter(|p|p.file_name().is_some_and(|n|n=="libpotatolang.a"||(n.to_string_lossy().starts_with("libpotatolang-")&&n.to_string_lossy().ends_with(".a")))).max_by_key(|p|std::fs::metadata(p).and_then(|m|m.modified()).ok()).ok_or("P913: runtime archive unavailable; build potato with --lib --bin potato or set PTL_AOT_RUNTIME".into())
 }
 fn library(source:&str,file:&str,out:&Path)->Result<(),String>{
-    let checked=crate::yukon::check_typed_program(source,file);
-    if let Some(d)=checked.diags.iter().find(|d|d.is_error()){return Err(d.one_line())}
+    let (checked,canonical)=super::check_for_aot(source,file,None).map_err(|d|d.one_line())?;
     let exports=checked.hir.program.body.iter().filter_map(crate::ffi::exported).collect::<Vec<_>>();
     if exports.is_empty(){return Err("P913: --to lib needs at least one export fn".into())}
     let mut emitted=super::emit(source,file).map_err(|d|d.one_line())?;
-    let (_,lower)=aot::prepare(&checked.hir,source,file).map_err(|d|d.one_line())?;
+    let (_,lower)=aot::prepare(&checked.hir,&canonical,file).map_err(|d|d.one_line())?;
     let end=emitted.code.rfind("\nint main(void)").ok_or("P913: missing native dispatch")?;emitted.code.truncate(end);
     let data=aot::encode_metadata(&lower);
     writeln!(emitted.code,"\nstatic const unsigned char ffi_metadata[] = {};\nextern uint64_t ptl_ffi_export_invoke(const char*,const unsigned char*,size_t,int(*)(void*,uint32_t,const uint64_t*,uint64_t*,uint32_t),uint32_t,const uint64_t*);",bytes(&data)).unwrap();
