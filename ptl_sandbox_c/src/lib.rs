@@ -911,31 +911,17 @@ pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_scalar(
     }
 }
 
-/// Run a compiled program on a runner and populate `PtlReceiptFlat` directly without JSON
-/// serialization on clean runs (no error, tool calls, capability denials, or written files).
-///
-/// # Safety
-/// `runner`, `prog`, and `out_slot` are valid pointers (or NULL); `buf` is NULL when `cap == 0`
-/// or writable for `cap` bytes.
-#[no_mangle]
-pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_flat(
-    runner: *mut PtlRunner,
-    prog: *const PtlCompiledProgram,
+/// Populate `PtlReceiptFlat` (and `buf`) from an `ExecutionReceipt`, falling back to full JSON
+/// whenever the run has errors, tools, capability denials, written files, or exceeds `cap`.
+/// When `include_sha` is true, appends the 64-byte ASCII hex `source_sha256` right after
+/// `stdout` + `result` in `buf`.
+unsafe fn fill_flat_receipt(
+    run: ExecutionReceipt,
     out_slot: *mut PtlReceiptFlat,
     buf: *mut c_char,
     cap: usize,
+    include_sha: bool,
 ) -> *mut c_char {
-    let run = catch_unwind(AssertUnwindSafe(|| -> ExecutionReceipt {
-        if runner.is_null() || prog.is_null() {
-            return refused("", bad(if runner.is_null() { "the runner is NULL" } else { "the program is NULL" }));
-        }
-        // SAFETY: live objects of this library (header contract); `Busy` keeps calls apart.
-        let (r, program) = unsafe { (&*runner, &(*prog).program) };
-        let Some(mut busy) = Busy::take(r) else { return refused(program.source(), concurrent()) };
-        runner_receipt(busy.inner(), program)
-    }))
-    .unwrap_or_else(|_| refused("", SandboxError::new("I799", "the sandbox library stopped without a result")));
-
     let Some(slot) = (unsafe { out_slot.as_mut() }) else {
         return out(receipt_json(&run));
     };
@@ -957,8 +943,10 @@ pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_flat(
             Some(_) => (TAG_JSON_BUF, 0, 0.0, Some(run.result_json.as_bytes())),
         };
         let rlen = rbytes_slice.map_or(0, |b| b.len());
-        let total = stdout_bytes.len().saturating_add(rlen);
-        if total == 0 || (!buf.is_null() && total <= cap) {
+        let sha_bytes = if include_sha { run.source_sha256.as_bytes() } else { &[] };
+        let sha_ok = !include_sha || sha_bytes.len() == 64;
+        let total = stdout_bytes.len().saturating_add(rlen).saturating_add(sha_bytes.len());
+        if sha_ok && (total == 0 || (!buf.is_null() && total <= cap)) {
             if !stdout_bytes.is_empty() {
                 unsafe {
                     std::ptr::copy_nonoverlapping(stdout_bytes.as_ptr(), buf.cast::<u8>(), stdout_bytes.len());
@@ -969,6 +957,15 @@ pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_flat(
                     unsafe {
                         std::ptr::copy_nonoverlapping(rb.as_ptr(), buf.cast::<u8>().add(stdout_bytes.len()), rb.len());
                     }
+                }
+            }
+            if !sha_bytes.is_empty() {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        sha_bytes.as_ptr(),
+                        buf.cast::<u8>().add(stdout_bytes.len() + rlen),
+                        sha_bytes.len(),
+                    );
                 }
             }
             slot.ok = u8::from(run.ok);
@@ -1001,6 +998,212 @@ pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_flat(
     } else {
         slot.result_len = 0;
         out(json)
+    }
+}
+
+/// Run a compiled program on a runner and populate `PtlReceiptFlat` directly without JSON
+/// serialization on clean runs (no error, tool calls, capability denials, or written files).
+///
+/// # Safety
+/// `runner`, `prog`, and `out_slot` are valid pointers (or NULL); `buf` is NULL when `cap == 0`
+/// or writable for `cap` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_flat(
+    runner: *mut PtlRunner,
+    prog: *const PtlCompiledProgram,
+    out_slot: *mut PtlReceiptFlat,
+    buf: *mut c_char,
+    cap: usize,
+) -> *mut c_char {
+    let run = catch_unwind(AssertUnwindSafe(|| -> ExecutionReceipt {
+        if runner.is_null() || prog.is_null() {
+            return refused("", bad(if runner.is_null() { "the runner is NULL" } else { "the program is NULL" }));
+        }
+        // SAFETY: live objects of this library (header contract); `Busy` keeps calls apart.
+        let (r, program) = unsafe { (&*runner, &(*prog).program) };
+        let Some(mut busy) = Busy::take(r) else { return refused(program.source(), concurrent()) };
+        runner_receipt(busy.inner(), program)
+    }))
+    .unwrap_or_else(|_| refused("", SandboxError::new("I799", "the sandbox library stopped without a result")));
+
+    unsafe { fill_flat_receipt(run, out_slot, buf, cap, false) }
+}
+
+/// # Safety
+/// `ptr` is NULL or readable for `len` bytes.
+unsafe fn source_slice<'a>(ptr: *const c_char, len: usize) -> Option<std::borrow::Cow<'a, str>> {
+    if ptr.is_null() {
+        None
+    } else {
+        let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len) };
+        Some(String::from_utf8_lossy(bytes))
+    }
+}
+
+/// # Safety
+/// `dialect` is NULL or a NUL-terminated string.
+unsafe fn parse_dialect_opt(dialect: *const c_char) -> Result<Option<Dialect>, SandboxError> {
+    if dialect.is_null() {
+        return Ok(None);
+    }
+    let d = unsafe { CStr::from_ptr(dialect) }.to_string_lossy();
+    Dialect::parse(&d).map(Some).ok_or_else(|| bad(format!("dialect must be py or ptl, got `{d}`")))
+}
+
+/// Evaluate raw source on a reusable runner and populate `PtlReceiptFlat` directly without JSON
+/// serialization on clean runs (writing `stdout`, optional `result`, and 64-byte `source_sha256`
+/// into `buf`). Falls back to full receipt JSON on errors, tools, denials, files, or overflow.
+///
+/// # Safety
+/// `runner`, `source_ptr` (`source_len` bytes), `dialect` (NULL or NUL-terminated), `out_slot`,
+/// and `buf` (`cap` bytes) follow the C ABI contract.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_runner_eval_flat(
+    runner: *mut PtlRunner,
+    source_ptr: *const c_char,
+    source_len: usize,
+    dialect: *const c_char,
+    out_slot: *mut PtlReceiptFlat,
+    buf: *mut c_char,
+    cap: usize,
+) -> *mut c_char {
+    let run = catch_unwind(AssertUnwindSafe(|| -> ExecutionReceipt {
+        if runner.is_null() {
+            return refused("", bad("the runner is NULL"));
+        }
+        let Some(source) = (unsafe { source_slice(source_ptr, source_len) }) else {
+            return refused("", bad("the source is NULL"));
+        };
+        let dialect_override = match unsafe { parse_dialect_opt(dialect) } {
+            Ok(d) => d,
+            Err(e) => return refused(&source, e),
+        };
+        // SAFETY: live runner from `ptl_sandbox_runner_new`; `Busy` keeps calls apart.
+        let r = unsafe { &*runner };
+        let Some(mut busy) = Busy::take(r) else { return refused(&source, concurrent()) };
+        let inner = busy.inner();
+        let wanted = dialect_override.unwrap_or(inner.dialect);
+        if wanted != inner.dialect {
+            let mut sb = inner.request.sandbox(wanted);
+            register_tools(&mut sb, &inner.request.tools, inner.cb, inner.user_data);
+            return sb.eval(&source);
+        }
+        inner.runner.eval(&source)
+    }))
+    .unwrap_or_else(|_| refused("", SandboxError::new("I799", "the sandbox library stopped without a result")));
+
+    unsafe { fill_flat_receipt(run, out_slot, buf, cap, true) }
+}
+
+/// Evaluate raw source on a reusable runner and populate `PtlScalarOut` directly without JSON or
+/// receipt construction on clean success. On failure, writes a full `ptl.receipt/1` JSON string
+/// (tagged `TAG_ERR_BUF` / `TAG_ERR_OWNED`) so callers can construct the full error hierarchy.
+///
+/// # Safety
+/// `runner`, `source_ptr` (`source_len` bytes), `dialect` (NULL or NUL-terminated), `out_slot`,
+/// and `buf` (`cap` bytes) follow the C ABI contract.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_sandbox_runner_eval_scalar(
+    runner: *mut PtlRunner,
+    source_ptr: *const c_char,
+    source_len: usize,
+    dialect: *const c_char,
+    out_slot: *mut PtlScalarOut,
+    buf: *mut c_char,
+    cap: usize,
+) -> *mut c_char {
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<Value, ExecutionReceipt> {
+        if runner.is_null() {
+            return Err(refused("", bad("the runner is NULL")));
+        }
+        let Some(source) = (unsafe { source_slice(source_ptr, source_len) }) else {
+            return Err(refused("", bad("the source is NULL")));
+        };
+        let dialect_override = match unsafe { parse_dialect_opt(dialect) } {
+            Ok(d) => d,
+            Err(e) => return Err(refused(&source, e)),
+        };
+        // SAFETY: live runner from `ptl_sandbox_runner_new`; `Busy` keeps calls apart.
+        let r = unsafe { &*runner };
+        let Some(mut busy) = Busy::take(r) else { return Err(refused(&source, concurrent())) };
+        let inner = busy.inner();
+        let wanted = dialect_override.unwrap_or(inner.dialect);
+        if wanted != inner.dialect {
+            let mut sb = inner.request.sandbox(wanted);
+            register_tools(&mut sb, &inner.request.tools, inner.cb, inner.user_data);
+            let receipt = sb.eval(&source);
+            return if receipt.ok { Ok(receipt.result.unwrap_or(Value::None)) } else { Err(receipt) };
+        }
+        inner.runner.eval_value_or_receipt(&source)
+    }))
+    .unwrap_or_else(|_| Err(refused("", SandboxError::new("I799", "the sandbox library stopped without a result"))));
+
+    let Some(slot) = (unsafe { out_slot.as_mut() }) else {
+        return match result {
+            Ok(v) => out(result_json(&v)),
+            Err(r) => out(receipt_json(&r)),
+        };
+    };
+    slot._pad = [0; 7];
+    slot.i64_val = 0;
+    slot.f64_val = 0.0;
+    match result {
+        Ok(Value::None) => {
+            slot.tag = TAG_NONE;
+            std::ptr::null_mut()
+        }
+        Ok(Value::Bool(b)) => {
+            slot.tag = TAG_BOOL;
+            slot.i64_val = i64::from(b);
+            std::ptr::null_mut()
+        }
+        Ok(Value::Int(n)) => {
+            slot.tag = TAG_INT;
+            slot.i64_val = n;
+            std::ptr::null_mut()
+        }
+        Ok(Value::Float(f)) if f.is_finite() => {
+            slot.tag = TAG_FLOAT;
+            slot.f64_val = f;
+            std::ptr::null_mut()
+        }
+        Ok(Value::Str(s)) if !buf.is_null() && s.as_str().len() <= cap => {
+            let bytes = s.as_str().as_bytes();
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast::<u8>(), bytes.len());
+            }
+            slot.tag = TAG_STR_BUF;
+            slot.i64_val = bytes.len() as i64;
+            std::ptr::null_mut()
+        }
+        Ok(v) => {
+            let json = value_json(&v);
+            if !buf.is_null() && json.len() <= cap {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(json.as_ptr(), buf.cast::<u8>(), json.len());
+                }
+                slot.tag = TAG_JSON_BUF;
+                slot.i64_val = json.len() as i64;
+                std::ptr::null_mut()
+            } else {
+                slot.tag = TAG_JSON_OWNED;
+                out(json)
+            }
+        }
+        Err(receipt) => {
+            let json = receipt_json(&receipt);
+            if !buf.is_null() && json.len() <= cap {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(json.as_ptr(), buf.cast::<u8>(), json.len());
+                }
+                slot.tag = TAG_ERR_BUF;
+                slot.i64_val = json.len() as i64;
+                std::ptr::null_mut()
+            } else {
+                slot.tag = TAG_ERR_OWNED;
+                out(json)
+            }
+        }
     }
 }
 

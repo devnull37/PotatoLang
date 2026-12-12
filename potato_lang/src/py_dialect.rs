@@ -3427,6 +3427,99 @@ impl<'a> Emitter<'a> {
         self.member_use(toks, t, &module_name, &member, next, out, sp, skip)
     }
 
+    /// Fuse `np.arange(<int_lits>).astype(<dtype>)` into `arange(<int_lits>, dtype=<dtype>)`.
+    /// Only triggers when every `arange` argument is an exact-precision integer literal and no
+    /// keyword arguments are present, so the resulting tensor is bit-for-bit identical.
+    fn try_fuse_arange_astype(
+        &mut self,
+        toks: &[Tok],
+        open: usize,
+        at: (u32, u32),
+        sp: bool,
+        id: u32,
+        out: &mut Vec<OTok>,
+    ) -> Option<usize> {
+        let close = matching(toks, open)?;
+        if !toks.get(close + 1).is_some_and(|u| u.is("."))
+            || !toks.get(close + 2).is_some_and(|u| u.k == K::Name && u.text == "astype")
+            || !toks.get(close + 3).is_some_and(|u| u.is("("))
+        {
+            return None;
+        }
+        let ast_close = matching(toks, close + 3)?;
+        let dtype_toks = &toks[close + 4..ast_close];
+        let dtype = match dtype_toks {
+            [alias, dot, name]
+                if alias.k == K::Name
+                    && dot.is(".")
+                    && name.k == K::Name
+                    && self.p.aliases.get(&alias.text).is_some_and(|m| m == "numpy") =>
+            {
+                match name.text.as_str() {
+                    "float64" => "f64",
+                    "float32" => "f32",
+                    "int64" => "i64",
+                    "int32" => "i32",
+                    _ => return None,
+                }
+            }
+            [name] if name.k == K::Name => match self.p.imported.get(&name.text).map(String::as_str) {
+                Some("numpy.float64") => "f64",
+                Some("numpy.float32") => "f32",
+                Some("numpy.int64") => "i64",
+                Some("numpy.int32") => "i32",
+                _ => return None,
+            },
+            [lit] if lit.k == K::Str => match lit.text.trim_matches(|c| c == '"' || c == '\'') {
+                "float64" | "f64" => "f64",
+                "float32" | "f32" => "f32",
+                "int64" | "i64" => "i64",
+                "int32" | "i32" => "i32",
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let mut args = split_top_slices(&toks[open + 1..close], ",");
+        if args.last().is_some_and(|a| a.is_empty()) {
+            args.pop();
+        }
+        if args.is_empty() || args.len() > 3 {
+            return None;
+        }
+        let max_exact: i64 = match dtype {
+            "f64" => 1i64 << 53,
+            "f32" => 1i64 << 24,
+            "i32" => i32::MAX as i64,
+            _ => i64::MAX / 2,
+        };
+        for arg in &args {
+            let (neg, num_tok) = match arg {
+                [n] => (false, n),
+                [minus, n] if minus.is("-") => (true, n),
+                _ => return None,
+            };
+            if num_tok.k != K::Num || !num_tok.text.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let val = num_tok.text.parse::<i64>().ok()?;
+            let signed = if neg { val.checked_neg()? } else { val };
+            if signed.abs() > max_exact {
+                return None;
+            }
+        }
+        let mut o = synth("arange(", sp, at);
+        o.id = Some(id);
+        out.push(o);
+        for (k, arg) in args.iter().enumerate() {
+            if k > 0 {
+                out.push(synth(",", false, at));
+            }
+            self.expr_tight(arg, out);
+        }
+        out.push(synth(format!(", dtype={dtype})"), false, at));
+        Some(ast_close + 1)
+    }
+
     /// Lower `module.member` (or an imported name) whose tokens end before `next`.
     #[allow(clippy::too_many_arguments)]
     fn member_use(&mut self, toks: &[Tok], t: &Tok, module_name: &str, member: &str, next: usize, out: &mut Vec<OTok>, sp: bool, skip: &mut HashSet<u32>) -> Option<usize> {
@@ -3437,6 +3530,13 @@ impl<'a> Emitter<'a> {
         o.id = Some(t.id);
         match mapped {
             Member::Name(text) => {
+                // Fuse `np.arange(<int_lits>).astype(<dtype>)` -> `arange(<int_lits>, dtype=<dtype>)`
+                // to skip allocating and converting an intermediate i64 tensor.
+                if call && module_name == "numpy" && member == "arange" {
+                    if let Some(after) = self.try_fuse_arange_astype(toks, next, at, sp, t.id, out) {
+                        return Some(after);
+                    }
+                }
                 o.text = text;
                 out.push(o);
                 // np.zeros((3, 4)) -> zeros(3, 4)

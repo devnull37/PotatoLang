@@ -258,8 +258,8 @@ class CompiledTests(unittest.TestCase):
                 sb.eval_compiled(prog)
             per_run_us = (time.perf_counter() - t) / runs * 1e6
             t = time.perf_counter()
-            for _ in range(20):
-                sb.eval(code)
+            for i in range(20):
+                sb.eval(f"# cold {i}\n" + code)
             cold_us = (time.perf_counter() - t) / 20 * 1e6
         print(f"\n    eval {cold_us:.1f} us/run, eval_compiled {per_run_us:.1f} us/run (from Python, incl. JSON)")
         self.assertLess(per_run_us, cold_us)
@@ -678,7 +678,127 @@ class WorkspaceTests(unittest.TestCase):
             with sb.compile("1 / 0") as prog:
                 with self.assertRaises(SandboxError) as cm:
                     sb.eval_compiled_value(prog)
-                self.assertEqual(cm.exception.code, "R204")
+                self.assertEqual(cm.exception.code, "R201")
                 r = sb.eval_compiled(prog)
                 self.assertFalse(r.ok)
-                self.assertEqual(r.error_code, "R204")
+                self.assertEqual(r.error_code, "R201")
+
+    def test_flat_and_scalar_eval_paths_and_json_parity(self):
+        with Sandbox.strict_python(fuel=20_000, memory_mb=8) as sb:
+            cases = [
+                ("None", None, ""),
+                ("True", True, ""),
+                ("False", False, ""),
+                ("1 + 2 * 3", 7, ""),
+                ("-9876543210", -9876543210, ""),
+                ("1.5 + 2.25", 3.75, ""),
+                ("'hello potato'", "hello potato", ""),
+                ("'x' * 1500", "x" * 1500, ""),
+                ("[1, 2, {'a': 3}]", [1, 2, {"a": 3}], ""),
+                ("x = 42\ny = x * 3 + 1\ny", 127, ""),
+                ("x = 10\nx += 5\ny = x * 2\ny -= 3\ny", 27, ""),
+                ("x = 5; y = x * 4 + 2; y", 22, ""),
+                ("x = 7\nprint('v=', x)\nx * 2", 14, "v= 7\n"),
+                ("result = 99\nresult += 1", 100, ""),
+                ("print('only stdout')", None, "only stdout\n"),
+            ]
+            for src, expected, expected_out in cases:
+                r_flat = sb.eval(src)
+                r_json = sb._eval_json(src)
+                self.assertTrue(r_flat.ok, src)
+                self.assertEqual(r_flat.result, expected, src)
+                self.assertEqual(r_flat.stdout, expected_out, src)
+                self.assertEqual(r_flat.exit_code, r_json.exit_code, src)
+                self.assertEqual(r_flat.result, r_json.result, src)
+                self.assertEqual(r_flat.stdout, r_json.stdout, src)
+                self.assertEqual(r_flat.source_sha256, r_json.source_sha256, src)
+                self.assertEqual(r_flat.fuel_used, r_json.fuel_used, src)
+                self.assertEqual(r_flat.deterministic, r_json.deterministic, src)
+                self.assertEqual(r_flat.capabilities_denied, r_json.capabilities_denied, src)
+                # Lazy raw_json validates ptl.receipt/1 and matches JSON path fields.
+                parsed_flat = json.loads(r_flat.raw_json)
+                parsed_json = json.loads(r_json.raw_json)
+                self.assertEqual(parsed_flat["schema"], "ptl.receipt/1")
+                for k in (
+                    "schema",
+                    "ok",
+                    "exit_code",
+                    "result",
+                    "stdout",
+                    "error",
+                    "fuel_used",
+                    "deterministic",
+                    "source_sha256",
+                    "tool_calls",
+                    "capabilities_denied",
+                    "virtual_files_written",
+                    "native_calls",
+                    "files",
+                ):
+                    self.assertEqual(parsed_flat[k], parsed_json[k], f"{src}: field {k}")
+                # eval_value scalar fast path matches.
+                self.assertEqual(sb.eval_value(src), expected, src)
+
+            # Runtime division by zero -> R201
+            r_div = sb.eval("x = 10\ny = x / 0\ny")
+            self.assertFalse(r_div.ok)
+            self.assertEqual(r_div.error_code, "R201")
+            self.assertEqual(r_div.error.line, 2)
+            with self.assertRaises(SandboxRunError) as cm_div:
+                sb.eval_value("x = 10\ny = x / 0\ny")
+            self.assertEqual(cm_div.exception.code, "R201")
+            self.assertEqual(cm_div.exception.receipt.error.line, 2)
+
+            # Syntax error
+            r_syn = sb.eval("x = 1 +\n")
+            self.assertFalse(r_syn.ok)
+            self.assertTrue(r_syn.error_code)
+            with self.assertRaises(SandboxRunError):
+                sb.eval_value("x = 1 +\n")
+
+            # Denied capability -> R222
+            r_cap = sb.eval("open('/etc/passwd').read()")
+            self.assertFalse(r_cap.ok)
+            self.assertEqual(r_cap.error_code, "R222")
+            self.assertTrue(any(d.startswith("filesystem:") for d in r_cap.capabilities_denied))
+            with self.assertRaises(CapabilityDeniedError) as cm_cap:
+                sb.eval_value("open('/etc/passwd').read()")
+            self.assertEqual(cm_cap.exception.code, "R222")
+            self.assertTrue(cm_cap.exception.receipt.capabilities_denied)
+
+            # Fuel limit -> R223
+            r_fuel = sb.eval("while True:\n    pass\n")
+            self.assertFalse(r_fuel.ok)
+            self.assertEqual(r_fuel.error_code, "R223")
+            with self.assertRaises(BudgetExceededError) as cm_fuel:
+                sb.eval_value("while True:\n    pass\n")
+            self.assertEqual(cm_fuel.exception.code, "R223")
+
+            # Memory limit -> R224
+            r_mem = sb.eval("x = 'a' * 100000000\nlen(x)\n")
+            self.assertFalse(r_mem.ok)
+            self.assertEqual(r_mem.error_code, "R224")
+            with self.assertRaises(BudgetExceededError) as cm_mem:
+                sb.eval_value("x = 'a' * 100000000\nlen(x)\n")
+            self.assertEqual(cm_mem.exception.code, "R224")
+
+            # Non-zero exit -> SandboxRunError with exit_code
+            with self.assertRaises(SandboxRunError) as cm_exit:
+                sb.eval_value("exit(3)")
+            self.assertEqual(cm_exit.exception.receipt.exit_code, 3)
+
+            # Yukon dialect multi-statement fast path
+            with Sandbox.strict() as ptl_sb:
+                self.assertEqual(ptl_sb.eval_value("let x = 10\nvar y = x * 3\ny += 2\ny"), 32)
+                self.assertFalse(ptl_sb.eval("x = 10\nx").ok)
+
+            # Fused np.arange(...).astype(np.float64) matches tensor.py result
+            t_src = (
+                "import numpy as np\n"
+                "a = np.arange(4096).astype(np.float64).reshape((64, 64)) * 0.001\n"
+                "b = np.arange(4096).astype(np.float64).reshape((64, 64)) * 0.002\n"
+                "c = a @ b\n"
+                "c = c / np.max(np.abs(c))\n"
+                "round(float(np.mean(c)), 6)\n"
+            )
+            self.assertEqual(Sandbox.strict_python(fuel=500_000_000).eval_value(t_src), 0.49754)
