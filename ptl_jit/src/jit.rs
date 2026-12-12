@@ -744,6 +744,8 @@ impl Jit {
                     active_state: Vec::new(),
                     aliases: HashMap::new(),
                     range_proofs: Vec::new(),
+                    plus1_proofs: Vec::new(),
+                    rev_proofs: Vec::new(),
                     integer_facts: Facts::analyze(m, f),
                     list_facts: HashMap::new(),
                     active_facts: Vec::new(),
@@ -1282,6 +1284,10 @@ struct Lower<'a, 'b> {
     active_state: Vec<usize>,
     aliases: HashMap<LocalId, Expr>,
     range_proofs: Vec<(LocalId, LocalId)>,
+    /// Hoisted `(list, var)` pairs where `0 <= var < var + 1 < len(list)` is guarded.
+    plus1_proofs: Vec<(LocalId, LocalId)>,
+    /// Hoisted `(list, k, var)` triples where `0 <= var <= k < len(list)` is guarded.
+    rev_proofs: Vec<(LocalId, LocalId, LocalId)>,
     integer_facts: Facts,
     /// Loop-invariant facts about list locals in the loops being lowered.
     list_facts: HashMap<LocalId, ListFact>,
@@ -1366,11 +1372,23 @@ impl<'a, 'b> Lower<'a, 'b> {
             self.vars.push(vs);
         }
         // Promote non-escaping fixed-size scalar lists (1..=8 elements) to Cranelift SSA
-        // variables when OSR is inactive (sandbox direct-speed, standalone JIT, warm entry).
-        if !self.tiered && !self.osr && self.opt_level != OptLevel::None {
-            let mut promo: Vec<(LocalId, usize)> = crate::opt::promotable_lists(self.m, self.f).into_iter().collect();
-            promo.sort_by_key(|(l, _)| l.0);
-            for (l, n) in promo {
+        // variables. When OSR is active in Tier-1, emit a promoted non-OSR fast path on
+        // normal entry (`resume == 0`) and a cold OSR-only copy for `resume != 0` so both
+        // warm calls and OSR transfers stay 1-to-1 with Tier-0 snapshots.
+        let mut promo: Vec<(LocalId, usize)> = if !self.tiered && self.opt_level != OptLevel::None {
+            let mut p: Vec<(LocalId, usize)> = crate::opt::promotable_lists(self.m, self.f).into_iter().collect();
+            p.sort_by_key(|(l, _)| l.0);
+            p
+        } else {
+            Vec::new()
+        };
+        let split_osr_promo = !self.tiered
+            && self.osr
+            && self.opt_level != OptLevel::None
+            && !promo.is_empty()
+            && has_loop(&self.f.body);
+        if !self.osr && !promo.is_empty() {
+            for (l, n) in promo.drain(..) {
                 let elem = self.m.elem_of(self.f.local_ty(l)).expect("verified");
                 let slot = self.slots(elem)[0];
                 let ty = clif_slot(slot, self.ptr_ty);
@@ -1433,7 +1451,47 @@ impl<'a, 'b> Lower<'a, 'b> {
         // Specialized fast paths for self-recursive array-tree traversals (P1-5) and
         // pure binary-recursive additive functions (P1-6), keeping exact depth, overflow,
         // bounds, and sandbox fuel semantics.
-        if !self.tiered && self.opt_level != OptLevel::None && !self.skip_sp_check && self.entry_guard.is_none() {
+        if split_osr_promo {
+            for (l, n) in promo {
+                let elem = self.m.elem_of(self.f.local_ty(l)).expect("verified");
+                let slot = self.slots(elem)[0];
+                let ty = clif_slot(slot, self.ptr_ty);
+                let mut elem_vars = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let v = self.b.declare_var(ty);
+                    let z = self.zero_slot(slot);
+                    self.b.def_var(v, z);
+                    elem_vars.push(v);
+                }
+                self.promoted_lists.insert(l, (elem, elem_vars));
+            }
+            self.osr = false;
+            self.block(body);
+            self.release_locals();
+            self.emit_return(None);
+
+            // Cold OSR-only copy: matches Tier-0's loop_state and resume_sites 1-to-1.
+            let osr_cold = self.b.create_block();
+            self.b.set_cold_block(osr_cold);
+            self.b.switch_to_block(osr_cold);
+            self.osr = true;
+            self.promoted_lists.clear();
+            self.loop_state.clear();
+            self.active_state.clear();
+            self.aliases.clear();
+            self.range_proofs.clear();
+            self.plus1_proofs.clear();
+            self.rev_proofs.clear();
+            self.list_facts.clear();
+            self.active_facts.clear();
+            self.nonneg.clear();
+            self.const_locals.clear();
+            self.assigned = (0..self.f.n_params as u32).map(|n| (LocalId(n), 0)).collect();
+            self.depth = 0;
+            self.block(body);
+            self.release_locals();
+            self.emit_return(None);
+        } else if !self.tiered && self.opt_level != OptLevel::None && !self.skip_sp_check && self.entry_guard.is_none() {
             if let Some(atc) = crate::opt::match_array_tree_check(self.m, self.fidx, self.f) {
                 self.emit_array_tree_check(&atc);
             } else if let Some(pbr) = crate::opt::match_pure_binary_rec(self.fidx, self.f) {
@@ -1559,6 +1617,159 @@ impl<'a, 'b> Lower<'a, 'b> {
         self.emit_return(Some(vec![z0]));
 
         self.b.switch_to_block(loop_enter);
+        // Ultra-fast iterative explicit-stack DFS + height-1 fast path (zero recursive calls,
+        // exact `(tree[i] + check(left)) + check(right)` overflow order) when unmetered,
+        // `off1 <= off2`, `len <= 2^36`, and `entry_depth + 40 < max_depth`.
+        let rec_fallback = self.b.create_block();
+        if !self.fuel_checks && atc.off1 <= atc.off2 {
+            let iter_enter = self.b.create_block();
+            let mut can_iter = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, len_v, 1i64 << 36);
+            if let (Some(max), Some(ed)) = (self.max_depth, self.entry_depth) {
+                let d_limit = max.saturating_sub(40) as i64;
+                let d_ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, ed, d_limit);
+                can_iter = self.b.ins().band(can_iter, d_ok);
+            }
+            self.b.set_cold_block(rec_fallback);
+            self.b.ins().brif(can_iter, iter_enter, &[], rec_fallback, &[]);
+
+            self.b.switch_to_block(iter_enter);
+            let st_right = self.b.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                64 * 8,
+                3,
+            ));
+            let st_val = self.b.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                64 * 8,
+                3,
+            ));
+            let right_base = self.b.ins().stack_addr(self.ptr_ty, st_right, 0);
+            let val_base = self.b.ins().stack_addr(self.ptr_ty, st_val, 0);
+            let data_base = self.b.ins().iadd_imm_s(tree_v, LIST_DATA as i64);
+
+            let cur_i = self.b.declare_var(types::I64);
+            let sp_var = self.b.declare_var(types::I64);
+            let sub_var = self.b.declare_var(types::I64);
+            let zero = self.b.ins().iconst(types::I64, 0);
+            self.b.def_var(cur_i, idx_v);
+            self.b.def_var(sp_var, zero);
+            self.b.def_var(sub_var, zero);
+
+            let descend = self.b.create_block();
+            let not_leaf = self.b.create_block();
+            let h1_blk = self.b.create_block();
+            let h1_has_r = self.b.create_block();
+            let push_blk = self.b.create_block();
+            let ascend = self.b.create_block();
+            let asc_ret = self.b.create_block();
+            let asc_pop = self.b.create_block();
+            let asc_phase0 = self.b.create_block();
+            let asc_go_right = self.b.create_block();
+
+            self.b.ins().jump(descend, &[]);
+
+            self.b.switch_to_block(descend);
+            let iv = self.b.use_var(cur_i);
+            let off_b = self.b.ins().ishl_imm_u(iv, 3);
+            let nptr = self.b.ins().iadd(data_base, off_b);
+            let nval = self.b.ins().load(types::I64, MemFlagsData::trusted(), nptr, 0);
+            let scaled = if atc.scale == 2 {
+                self.b.ins().iadd(iv, iv)
+            } else {
+                self.b.ins().imul_imm_s(iv, atc.scale)
+            };
+            let left_i = self.b.ins().iadd_imm_s(scaled, atc.off1);
+            let left_in = self.b.ins().icmp(IntCC::SignedLessThan, left_i, len_v);
+            self.b.def_var(sub_var, nval);
+            self.b.ins().brif(left_in, not_leaf, &[], ascend, &[]);
+
+            self.b.switch_to_block(not_leaf);
+            let l_scaled = if atc.scale == 2 {
+                self.b.ins().iadd(left_i, left_i)
+            } else {
+                self.b.ins().imul_imm_s(left_i, atc.scale)
+            };
+            let ll_i = self.b.ins().iadd_imm_s(l_scaled, atc.off1);
+            let ll_in = self.b.ins().icmp(IntCC::SignedLessThan, ll_i, len_v);
+            self.b.ins().brif(ll_in, push_blk, &[], h1_blk, &[]);
+
+            // Height-1 fast path: left_i is a leaf, and right_i (if < len) is also a leaf (off1 <= off2).
+            self.b.switch_to_block(h1_blk);
+            let loff = self.b.ins().ishl_imm_u(left_i, 3);
+            let lptr = self.b.ins().iadd(data_base, loff);
+            let lval = self.b.ins().load(types::I64, MemFlagsData::trusted(), lptr, 0);
+            let (t1, of1) = self.b.ins().sadd_overflow(nval, lval);
+            self.fail_if(of1, ErrorKind::IntOverflow, atc.line);
+            self.b.def_var(sub_var, t1);
+            let right_i_h1 = self.b.ins().iadd_imm_s(scaled, atc.off2);
+            let right_in_h1 = self.b.ins().icmp(IntCC::SignedLessThan, right_i_h1, len_v);
+            self.b.ins().brif(right_in_h1, h1_has_r, &[], ascend, &[]);
+
+            self.b.switch_to_block(h1_has_r);
+            let roff = self.b.ins().ishl_imm_u(right_i_h1, 3);
+            let rptr = self.b.ins().iadd(data_base, roff);
+            let rval = self.b.ins().load(types::I64, MemFlagsData::trusted(), rptr, 0);
+            let (t2, of2) = self.b.ins().sadd_overflow(t1, rval);
+            self.fail_if(of2, ErrorKind::IntOverflow, atc.line);
+            self.b.def_var(sub_var, t2);
+            self.b.ins().jump(ascend, &[]);
+
+            // Internal node of height >= 2: push (right_i, nval) and descend left.
+            self.b.switch_to_block(push_blk);
+            let right_i = self.b.ins().iadd_imm_s(scaled, atc.off2);
+            let sp = self.b.use_var(sp_var);
+            let r_slot = self.b.ins().iadd(right_base, sp);
+            let v_slot = self.b.ins().iadd(val_base, sp);
+            self.b.ins().store(MemFlagsData::trusted(), right_i, r_slot, 0);
+            self.b.ins().store(MemFlagsData::trusted(), nval, v_slot, 0);
+            let sp_next = self.b.ins().iadd_imm_s(sp, 8);
+            self.b.def_var(sp_var, sp_next);
+            self.b.def_var(cur_i, left_i);
+            self.b.ins().jump(descend, &[]);
+
+            // Ascend: combine `sub_var` with top of stack.
+            self.b.switch_to_block(ascend);
+            let sp_cur = self.b.use_var(sp_var);
+            let empty = self.b.ins().icmp_imm_u(IntCC::Equal, sp_cur, 0);
+            self.b.ins().brif(empty, asc_ret, &[], asc_pop, &[]);
+
+            self.b.switch_to_block(asc_ret);
+            let res = self.b.use_var(sub_var);
+            self.release_locals();
+            self.emit_return(Some(vec![res]));
+
+            self.b.switch_to_block(asc_pop);
+            let sp_prev = self.b.ins().iadd_imm_s(sp_cur, -8);
+            self.b.def_var(sp_var, sp_prev);
+            let v_slot = self.b.ins().iadd(val_base, sp_prev);
+            let r_slot = self.b.ins().iadd(right_base, sp_prev);
+            let p_val = self.b.ins().load(types::I64, MemFlagsData::trusted(), v_slot, 0);
+            let p_right = self.b.ins().load(types::I64, MemFlagsData::trusted(), r_slot, 0);
+            let sv = self.b.use_var(sub_var);
+            let (sum, of) = self.b.ins().sadd_overflow(p_val, sv);
+            self.fail_if(of, ErrorKind::IntOverflow, atc.line);
+            self.b.def_var(sub_var, sum);
+            let is_phase1 = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, p_right, 0);
+            self.b.ins().brif(is_phase1, ascend, &[], asc_phase0, &[]);
+
+            self.b.switch_to_block(asc_phase0);
+            let r_in = self.b.ins().icmp(IntCC::SignedLessThan, p_right, len_v);
+            self.b.ins().brif(r_in, asc_go_right, &[], ascend, &[]);
+
+            self.b.switch_to_block(asc_go_right);
+            let neg1 = self.b.ins().iconst(types::I64, -1);
+            self.b.ins().store(MemFlagsData::trusted(), sum, v_slot, 0);
+            self.b.ins().store(MemFlagsData::trusted(), neg1, r_slot, 0);
+            self.b.def_var(sp_var, sp_cur);
+            self.b.def_var(cur_i, p_right);
+            self.b.ins().jump(descend, &[]);
+
+            self.b.switch_to_block(rec_fallback);
+        } else {
+            self.b.ins().jump(rec_fallback, &[]);
+            self.b.switch_to_block(rec_fallback);
+        }
+
         let cur_i = self.b.declare_var(types::I64);
         let acc_v = self.b.declare_var(types::I64);
         let cur_d = self.max_depth.map(|_| self.b.declare_var(types::I32));
@@ -2856,8 +3067,9 @@ impl<'a, 'b> Lower<'a, 'b> {
         }
     }
 
-    /// Emit a 2-wide `F64X2` float reduction loop covering `[counter, stop)` in steps of 2
-    /// with bit-exact left-to-right horizontal accumulation, branching to `tail_check` for `0..1`.
+    /// Emit a 2x-unrolled 2-wide (`4` lanes/step) + 2-wide `F64X2` float reduction loop
+    /// covering `[counter, stop)` with bit-exact left-to-right horizontal accumulation,
+    /// branching to `tail_check` for `0..1`.
     fn emit_float_reduce_2x(
         &mut self,
         fr: &crate::simd::FloatReduce2x,
@@ -2867,6 +3079,9 @@ impl<'a, 'b> Lower<'a, 'b> {
         tail_check: ir::Block,
         line: Line,
     ) {
+        let check4 = self.b.create_block();
+        let loop4 = self.b.create_block();
+        let check2 = self.b.create_block();
         let loop2 = self.b.create_block();
         let after2 = self.b.create_block();
         let c_start = self.b.use_var(counter);
@@ -2878,12 +3093,48 @@ impl<'a, 'b> Lower<'a, 'b> {
             list_ptrs.insert(l, p);
         }
         let acc_init = self.use_local(fr.acc)[0];
-        self.b.ins().brif(has2, loop2, &[], tail_check, &[]);
+        self.b.ins().brif(has2, check4, &[], tail_check, &[]);
+
+        self.b.switch_to_block(check4);
+        let has4 = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem0, 4);
+        self.b.ins().brif(has4, loop4, &[], loop2, &[]);
+
+        // 4-lane main loop (two independent F64X2 vectors in flight to overlap vdivpd/vsqrtpd latency).
+        self.b.switch_to_block(loop4);
+        let c0 = self.b.use_var(counter);
+        let c1 = self.b.ins().iadd_imm_s(c0, 1);
+        let c2 = self.b.ins().iadd_imm_s(c0, 2);
+        let c3 = self.b.ins().iadd_imm_s(c0, 3);
+        let empty_env = HashMap::new();
+        let v_a = self.eval_vec_f64x2(&fr.term, var, c0, c1, &empty_env, &list_ptrs, line);
+        let v_b = self.eval_vec_f64x2(&fr.term, var, c2, c3, &empty_env, &list_ptrs, line);
+        let t0 = self.b.ins().extractlane(v_a, 0);
+        let t1 = self.b.ins().extractlane(v_a, 1);
+        let t2 = self.b.ins().extractlane(v_b, 0);
+        let t3 = self.b.ins().extractlane(v_b, 1);
+        let cur = self.use_local(fr.acc)[0];
+        let acc1 = if fr.is_sub { self.b.ins().fsub(cur, t0) } else { self.b.ins().fadd(cur, t0) };
+        let acc2 = if fr.is_sub { self.b.ins().fsub(acc1, t1) } else { self.b.ins().fadd(acc1, t1) };
+        let acc3 = if fr.is_sub { self.b.ins().fsub(acc2, t2) } else { self.b.ins().fadd(acc2, t2) };
+        let acc4 = if fr.is_sub { self.b.ins().fsub(acc3, t3) } else { self.b.ins().fadd(acc3, t3) };
+        self.def_local(fr.acc, &[acc4]);
+        let vv = self.vars[var.0 as usize][0];
+        self.b.def_var(vv, c3);
+        let next_c4 = self.b.ins().iadd_imm_s(c0, 4);
+        self.b.def_var(counter, next_c4);
+        let rem_after4 = self.b.ins().isub(stop_val, next_c4);
+        let more4 = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem_after4, 4);
+        self.b.ins().brif(more4, loop4, &[], check2, &[]);
+
+        self.b.switch_to_block(check2);
+        let c_mid = self.b.use_var(counter);
+        let rem_mid = self.b.ins().isub(stop_val, c_mid);
+        let more2_mid = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem_mid, 2);
+        self.b.ins().brif(more2_mid, loop2, &[], after2, &[]);
 
         self.b.switch_to_block(loop2);
         let c0 = self.b.use_var(counter);
         let c1 = self.b.ins().iadd_imm_s(c0, 1);
-        let empty_env = HashMap::new();
         let v_term = self.eval_vec_f64x2(&fr.term, var, c0, c1, &empty_env, &list_ptrs, line);
         let t0 = self.b.ins().extractlane(v_term, 0);
         let t1 = self.b.ins().extractlane(v_term, 1);
@@ -2891,7 +3142,6 @@ impl<'a, 'b> Lower<'a, 'b> {
         let acc1 = if fr.is_sub { self.b.ins().fsub(cur, t0) } else { self.b.ins().fadd(cur, t0) };
         let acc2 = if fr.is_sub { self.b.ins().fsub(acc1, t1) } else { self.b.ins().fadd(acc1, t1) };
         self.def_local(fr.acc, &[acc2]);
-        let vv = self.vars[var.0 as usize][0];
         self.b.def_var(vv, c1);
         let next_c = self.b.ins().iadd_imm_s(c0, 2);
         self.b.def_var(counter, next_c);
@@ -3252,25 +3502,34 @@ impl<'a, 'b> Lower<'a, 'b> {
                 let v = self.eval_pair_f64x2(expr, pb.i_var, pb.j_var, p0, p1, &vec_env, line);
                 vec_env.insert(l, v);
             }
-            // Fold finite checks for the vectorized compute results into sticky (or check directly).
-            if let Some(&(_, _)) = pb.compute_stmts.last() {
+            // Fold finite checks for the vectorized compute results into sticky (in SIMD) or check directly.
+            if let Some(sticky) = self.loop_finite_sticky {
+                let mut v_acc: Option<V> = None;
+                for &(l, _) in &pb.compute_stmts {
+                    let v = vec_env[&l];
+                    let dv = self.b.ins().fsub(v, v);
+                    v_acc = Some(match v_acc {
+                        None => dv,
+                        Some(prev) => self.b.ins().fadd(prev, dv),
+                    });
+                }
+                if let Some(va) = v_acc {
+                    let s0 = self.b.ins().extractlane(va, 0);
+                    let s1 = self.b.ins().extractlane(va, 1);
+                    let cur = self.b.use_var(sticky);
+                    let n1 = self.b.ins().fadd(cur, s0);
+                    let n2 = self.b.ins().fadd(n1, s1);
+                    self.b.def_var(sticky, n2);
+                }
+            } else {
                 for &(l, _) in &pb.compute_stmts {
                     let v = vec_env[&l];
                     let s0 = self.b.ins().extractlane(v, 0);
                     let s1 = self.b.ins().extractlane(v, 1);
-                    if let Some(sticky) = self.loop_finite_sticky {
-                        let d0 = self.b.ins().fsub(s0, s0);
-                        let d1 = self.b.ins().fsub(s1, s1);
-                        let cur = self.b.use_var(sticky);
-                        let n1 = self.b.ins().fadd(cur, d0);
-                        let n2 = self.b.ins().fadd(n1, d1);
-                        self.b.def_var(sticky, n2);
-                    } else {
-                        let b0 = self.is_nonfinite(s0);
-                        let b1 = self.is_nonfinite(s1);
-                        let bad = self.b.ins().bor(b0, b1);
-                        self.fail_if(bad, ErrorKind::FloatRange, line);
-                    }
+                    let b0 = self.is_nonfinite(s0);
+                    let b1 = self.is_nonfinite(s1);
+                    let bad = self.b.ins().bor(b0, b1);
+                    self.fail_if(bad, ErrorKind::FloatRange, line);
                 }
             }
             // Apply updates for pair 0, then pair 1, in exact original order.
@@ -3545,6 +3804,12 @@ impl<'a, 'b> Lower<'a, 'b> {
                 &cur_proofs,
                 &self.integer_facts,
             );
+            let (plus1_lists, rev_lists) = crate::opt::extra_affine_hoisted_lists(
+                self.f,
+                fast_body_ref,
+                var,
+                &hoisted_set,
+            );
             let check_facts = best_arith.as_ref().map(|(_, f, _)| f).unwrap_or(&self.integer_facts);
             let vr_fast = best_arith
                 .as_ref()
@@ -3575,6 +3840,8 @@ impl<'a, 'b> Lower<'a, 'b> {
             };
             if best_arith.is_some()
                 || !extra_lists.is_empty()
+                || !plus1_lists.is_empty()
+                || !rev_lists.is_empty()
                 || inlined_body.is_some()
                 || modk_cand.is_some()
                 || fr2_cand.is_some()
@@ -3606,6 +3873,20 @@ impl<'a, 'b> Lower<'a, 'b> {
                     let le = self.b.ins().icmp(IntCC::SignedLessThanOrEqual, ev_cur, lv);
                     ok = self.b.ins().band(ok, le);
                 }
+                for &l in &plus1_lists {
+                    let lv = self.b.use_var(self.list_facts[&l].len);
+                    let lt = self.b.ins().icmp(IntCC::SignedLessThan, ev_cur, lv);
+                    ok = self.b.ins().band(ok, lt);
+                }
+                for &(l, k) in &rev_lists {
+                    let lv = self.b.use_var(self.list_facts[&l].len);
+                    let kv = self.use_local(k)[0];
+                    let k_in = self.b.ins().icmp(IntCC::UnsignedLessThan, kv, lv);
+                    let k1 = self.b.ins().iadd_imm_s(kv, 1);
+                    let ev_ok = self.b.ins().icmp(IntCC::SignedLessThanOrEqual, ev_cur, k1);
+                    ok = self.b.ins().band(ok, k_in);
+                    ok = self.b.ins().band(ok, ev_ok);
+                }
                 if inlined_body.is_some() {
                     if let (Some(max), Some(d1)) = (self.max_depth, self.call_depth) {
                         let d_ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, d1, max as i64);
@@ -3628,11 +3909,23 @@ impl<'a, 'b> Lower<'a, 'b> {
                 for &l in &extra_lists {
                     self.range_proofs.push((l, var));
                 }
+                for &l in &plus1_lists {
+                    self.plus1_proofs.push((l, var));
+                }
+                for &(l, k) in &rev_lists {
+                    self.rev_proofs.push((l, k, var));
+                }
                 self.lower_for_range_body(
                     var, zero_start, ev_cur, counter, bound, stride, const_step, const_end,
                     proof, nonneg, inductions_start, fast_body_ref, line, exit,
                     modk_cand.as_ref(), fr2_cand.as_ref(), lw2_cand.as_ref(), None,
                 );
+                for _ in &rev_lists {
+                    self.rev_proofs.pop();
+                }
+                for _ in &plus1_lists {
+                    self.plus1_proofs.pop();
+                }
                 for _ in &extra_lists {
                     self.range_proofs.pop();
                 }
@@ -3644,7 +3937,11 @@ impl<'a, 'b> Lower<'a, 'b> {
 
                 // Generic fallback version (retains OSR resume_site and all runtime checks).
                 // Route OSR resume through `version_check` when all checked values are OSR-restored.
-                let osr_target = (extra_lists.is_empty() && inlined_body.is_none()).then_some(version_check);
+                let osr_target = (extra_lists.is_empty()
+                    && plus1_lists.is_empty()
+                    && rev_lists.is_empty()
+                    && inlined_body.is_none())
+                .then_some(version_check);
                 self.b.switch_to_block(slow_blk);
                 self.lower_for_range_body(
                     var, zero_start, ev_cur, counter, bound, stride, const_step, const_end,
@@ -4120,9 +4417,46 @@ impl<'a, 'b> Lower<'a, 'b> {
         }
     }
 
+    fn place_index_proven(&self, list: LocalId, index: &Expr) -> bool {
+        match &self.resolve(index).kind {
+            ExprKind::Local(v) => {
+                self.range_proofs.contains(&(list, *v)) || self.plus1_proofs.contains(&(list, *v))
+            }
+            ExprKind::Binary(BinOp::Add, a, b) => match (&self.resolve(a).kind, &self.resolve(b).kind) {
+                (ExprKind::Local(v), ExprKind::I64(1)) | (ExprKind::I64(1), ExprKind::Local(v)) => {
+                    self.plus1_proofs.contains(&(list, *v))
+                }
+                _ => false,
+            },
+            ExprKind::Binary(BinOp::Sub, a, b) => match (&self.resolve(a).kind, &self.resolve(b).kind) {
+                (ExprKind::Local(k), ExprKind::Local(v)) => self.rev_proofs.contains(&(list, *k, *v)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     fn index_proven(&self, list: &Expr, index: &Expr) -> bool {
-        match (&self.resolve(list).kind, &self.resolve(index).kind) {
-            (ExprKind::Local(list), ExprKind::Local(index)) => self.range_proofs.contains(&(*list, *index)),
+        match &self.resolve(list).kind {
+            ExprKind::Local(l) => self.place_index_proven(*l, index),
+            _ => false,
+        }
+    }
+
+    fn proven_int_bin_safe(&self, op: BinOp, a: &Expr, b: &Expr) -> bool {
+        match op {
+            BinOp::Sub => match (&self.resolve(a).kind, &self.resolve(b).kind) {
+                (ExprKind::Local(k), ExprKind::Local(v)) => {
+                    self.rev_proofs.iter().any(|&(_, pk, pv)| pk == *k && pv == *v)
+                }
+                _ => false,
+            },
+            BinOp::Add => match (&self.resolve(a).kind, &self.resolve(b).kind) {
+                (ExprKind::Local(v), ExprKind::I64(1)) | (ExprKind::I64(1), ExprKind::Local(v)) => {
+                    self.plus1_proofs.iter().any(|&(_, pv)| pv == *v)
+                }
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -4265,8 +4599,13 @@ impl<'a, 'b> Lower<'a, 'b> {
                             (pv, self.b.ins().load(types::I64, MemFlagsData::trusted(), pv, LIST_LEN))
                         }
                     };
-                    let j = if p.path.len() == 1 && self.integer_facts.place_index_safe(p, e) { i }
-                        else { self.checked_index(i, n, line, fnptr!(abi::rt_index_error), &[], nonneg) };
+                    let j = if p.path.len() == 1
+                        && (self.integer_facts.place_index_safe(p, e) || self.place_index_proven(p.local, e))
+                    {
+                        i
+                    } else {
+                        self.checked_index(i, n, line, fnptr!(abi::rt_index_error), &[], nonneg)
+                    };
                     let (_, offs, size) = self.elem_layout(elem);
                     let base = self.elem_addr(pv, j, size);
                     cur = Cur::Mem { base, offs, start: 0 };
@@ -4341,6 +4680,7 @@ impl<'a, 'b> Lower<'a, 'b> {
     fn borrowed(&mut self, e: &Expr) -> (Vec<V>, Option<(Ty, Vec<V>)>) {
         match &e.kind {
             ExprKind::Local(l) => (self.use_local(*l), None),
+            ExprKind::Static(_, p) => (vec![self.address(*p as usize)], None),
             ExprKind::Field(v, i) => {
                 let (vals, rel) = self.borrowed(v);
                 let (s, n, _) = self.field_range(self.ty(v), *i);
@@ -4447,7 +4787,11 @@ impl<'a, 'b> Lower<'a, 'b> {
                     ExprKind::I64(k) => Some(k),
                     _ => None,
                 };
-                let ranges = (self.integer_facts.get(a), self.integer_facts.get(b));
+                let ranges = if self.proven_int_bin_safe(*op, a, b) {
+                    (Range::point(0), Range::point(0))
+                } else {
+                    (self.integer_facts.get(a), self.integer_facts.get(b))
+                };
                 vec![self.binary_int(*op, x, y, const_rhs, ranges, line)]
             }
             ExprKind::Cond(c, a, b) => {
@@ -4765,7 +5109,11 @@ impl<'a, 'b> Lower<'a, 'b> {
     fn integer_tree(&mut self, e: &Expr) -> (V, Option<V>) {
         match &e.kind {
             ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), a, b) => {
-                let ranges = (self.integer_facts.get(a), self.integer_facts.get(b));
+                let ranges = if self.proven_int_bin_safe(*op, a, b) {
+                    (Range::point(0), Range::point(0))
+                } else {
+                    (self.integer_facts.get(a), self.integer_facts.get(b))
+                };
                 let rhs = match b.kind { ExprKind::I64(k) => Some(k), _ => None };
                 let (x, left) = self.integer_tree(a);
                 let (y, right) = self.integer_tree(b);

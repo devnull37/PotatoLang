@@ -427,6 +427,195 @@ pub(crate) fn indexed_hoisted_lists(
     out
 }
 
+/// Find hoisted lists indexed (read or written) by `var + 1` or `k - var` (with loop-invariant
+/// `I64` local `k`) so loop versioning can hoist their bounds and overflow checks once per loop.
+pub(crate) fn extra_affine_hoisted_lists(
+    f: &Function,
+    body: &[Stmt],
+    var: LocalId,
+    hoisted: &HashSet<LocalId>,
+) -> (Vec<LocalId>, Vec<(LocalId, LocalId)>) {
+    let mut written = HashSet::new();
+    for s in body {
+        stmt_locals_visit(s, &mut |l, w| {
+            if w {
+                written.insert(l);
+            }
+        });
+    }
+    let mut plus1: Vec<LocalId> = Vec::new();
+    let mut rev: Vec<(LocalId, LocalId)> = Vec::new();
+    let mut temps: HashMap<LocalId, &Expr> = HashMap::new();
+
+    fn check_idx<'a>(
+        list: LocalId,
+        idx: &'a Expr,
+        f: &Function,
+        var: LocalId,
+        hoisted: &HashSet<LocalId>,
+        written: &HashSet<LocalId>,
+        temps: &HashMap<LocalId, &'a Expr>,
+        plus1: &mut Vec<LocalId>,
+        rev: &mut Vec<(LocalId, LocalId)>,
+    ) {
+        if !hoisted.contains(&list) {
+            return;
+        }
+        let mut e = idx;
+        for _ in 0..8 {
+            if let ExprKind::Local(l) = e.kind {
+                if let Some(&def) = temps.get(&l) {
+                    e = def;
+                    continue;
+                }
+            }
+            break;
+        }
+        match &e.kind {
+            ExprKind::Binary(BinOp::Add, a, b) => {
+                let is_p1 = matches!((&a.kind, &b.kind), (ExprKind::Local(v), ExprKind::I64(1)) if *v == var)
+                    || matches!((&a.kind, &b.kind), (ExprKind::I64(1), ExprKind::Local(v)) if *v == var);
+                if is_p1 && !plus1.contains(&list) {
+                    plus1.push(list);
+                }
+            }
+            ExprKind::Binary(BinOp::Sub, a, b) => {
+                if let (ExprKind::Local(k), ExprKind::Local(v)) = (&a.kind, &b.kind) {
+                    if *v == var
+                        && *k != var
+                        && f.local_ty(*k) == Ty::I64
+                        && !written.contains(k)
+                        && !rev.contains(&(list, *k))
+                    {
+                        rev.push((list, *k));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn visit_e<'a>(
+        e: &'a Expr,
+        f: &Function,
+        var: LocalId,
+        hoisted: &HashSet<LocalId>,
+        written: &HashSet<LocalId>,
+        temps: &HashMap<LocalId, &'a Expr>,
+        plus1: &mut Vec<LocalId>,
+        rev: &mut Vec<(LocalId, LocalId)>,
+    ) {
+        use ExprKind::*;
+        match &e.kind {
+            Index(a, b) => {
+                if let Local(list) = a.kind {
+                    check_idx(list, b, f, var, hoisted, written, temps, plus1, rev);
+                }
+                visit_e(a, f, var, hoisted, written, temps, plus1, rev);
+                visit_e(b, f, var, hoisted, written, temps, plus1, rev);
+            }
+            Unary(_, a) | Some(_, a) | IsNone(a) | Unwrap(a) | Field(a, _) | Len(a) => {
+                visit_e(a, f, var, hoisted, written, temps, plus1, rev);
+            }
+            Binary(_, a, b) | ListRepeat(_, a, b) | TensorDim(a, b) => {
+                visit_e(a, f, var, hoisted, written, temps, plus1, rev);
+                visit_e(b, f, var, hoisted, written, temps, plus1, rev);
+            }
+            Cond(c, a, b) => {
+                visit_e(c, f, var, hoisted, written, temps, plus1, rev);
+                visit_e(a, f, var, hoisted, written, temps, plus1, rev);
+                visit_e(b, f, var, hoisted, written, temps, plus1, rev);
+            }
+            Call(_, args) | CallHost(_, args) | Record(_, args) | List(_, args) => {
+                for a in args {
+                    visit_e(a, f, var, hoisted, written, temps, plus1, rev);
+                }
+            }
+            TensorGet(a, args) => {
+                visit_e(a, f, var, hoisted, written, temps, plus1, rev);
+                for a in args {
+                    visit_e(a, f, var, hoisted, written, temps, plus1, rev);
+                }
+            }
+            I64(_) | F64(_) | Bool(_) | Local(_) | NoneOf(_) | Static(..) => {}
+        }
+    }
+
+    fn visit_ss<'a>(
+        ss: &'a [Stmt],
+        f: &Function,
+        var: LocalId,
+        hoisted: &HashSet<LocalId>,
+        written: &HashSet<LocalId>,
+        temps: &mut HashMap<LocalId, &'a Expr>,
+        plus1: &mut Vec<LocalId>,
+        rev: &mut Vec<(LocalId, LocalId)>,
+    ) {
+        for s in ss {
+            match &s.kind {
+                StmtKind::Set(l, e) => {
+                    visit_e(e, f, var, hoisted, written, temps, plus1, rev);
+                    if f.locals[l.0 as usize].name.starts_with("$tmp") {
+                        temps.insert(*l, e);
+                    }
+                }
+                StmtKind::Assign(p, e) => {
+                    visit_e(e, f, var, hoisted, written, temps, plus1, rev);
+                    if let [PlaceElem::Index(idx)] = p.path.as_slice() {
+                        check_idx(p.local, idx, f, var, hoisted, written, temps, plus1, rev);
+                    }
+                    for el in &p.path {
+                        if let PlaceElem::Index(i) = el {
+                            visit_e(i, f, var, hoisted, written, temps, plus1, rev);
+                        }
+                    }
+                }
+                StmtKind::Expr(e) | StmtKind::Return(Some(e)) => {
+                    visit_e(e, f, var, hoisted, written, temps, plus1, rev);
+                }
+                StmtKind::Push(p, e) => {
+                    visit_e(e, f, var, hoisted, written, temps, plus1, rev);
+                    for el in &p.path {
+                        if let PlaceElem::Index(i) = el {
+                            visit_e(i, f, var, hoisted, written, temps, plus1, rev);
+                        }
+                    }
+                }
+                StmtKind::Pop(p, _) => {
+                    for el in &p.path {
+                        if let PlaceElem::Index(i) = el {
+                            visit_e(i, f, var, hoisted, written, temps, plus1, rev);
+                        }
+                    }
+                }
+                StmtKind::If(c, y, n) => {
+                    visit_e(c, f, var, hoisted, written, temps, plus1, rev);
+                    visit_ss(y, f, var, hoisted, written, temps, plus1, rev);
+                    visit_ss(n, f, var, hoisted, written, temps, plus1, rev);
+                }
+                StmtKind::While(c, b) => {
+                    visit_e(c, f, var, hoisted, written, temps, plus1, rev);
+                    visit_ss(b, f, var, hoisted, written, temps, plus1, rev);
+                }
+                StmtKind::ForRange { start, end, step, body: b, .. } => {
+                    visit_e(start, f, var, hoisted, written, temps, plus1, rev);
+                    visit_e(end, f, var, hoisted, written, temps, plus1, rev);
+                    if let Some(st) = step {
+                        visit_e(st, f, var, hoisted, written, temps, plus1, rev);
+                    }
+                    visit_ss(b, f, var, hoisted, written, temps, plus1, rev);
+                }
+                StmtKind::Break | StmtKind::Continue | StmtKind::Return(None) => {}
+            }
+        }
+    }
+
+    visit_ss(body, f, var, hoisted, &written, &mut temps, &mut plus1, &mut rev);
+    plus1.sort_by_key(|l| l.0);
+    rev.sort_by_key(|&(l, k)| (l.0, k.0));
+    (plus1, rev)
+}
+
 // ---- 3. 4x/8x unrolled modular accumulation recognizer ----
 
 /// A single-accumulator modular loop `acc = (acc + e_1(var) + ... + e_k(var)) % modulus`

@@ -1360,32 +1360,195 @@ impl FunctionCx<'_, '_> {
         let ptr = self.types.constants.string(value);
         Ok(b::static_ptr(ty, ptr as u64).at(at.line))
     }
-    fn fparts(&mut self, parts: &[a::FPart], out: &mut Vec<i::Stmt>, at: a::Pos) -> R<i::Expr> {
-        let mut result = self.text("", at)?;
+    fn eval_fparts(
+        &mut self,
+        parts: &[a::FPart],
+        out: &mut Vec<i::Stmt>,
+        at: a::Pos,
+    ) -> R<Vec<(Option<i::Expr>, Option<(i::Expr, a::Pos)>, Option<(String, a::Pos)>)>> {
+        // Each item is one of: (Some(str_expr), None, None) | (None, Some((int_expr, pos)), None) | (None, None, Some((lit, pos)))
+        let mut items = Vec::with_capacity(parts.len());
         for part in parts {
-            let value = match part {
-                a::FPart::Lit(s) => self.text(s, at)?,
+            match part {
+                a::FPart::Lit(s) => {
+                    if !s.is_empty() {
+                        items.push((None, None, Some((s.clone(), at))));
+                    }
+                }
                 a::FPart::Field(field) => {
                     if let Some(debug) = &field.debug {
-                        let text = self.text(debug, field.pos)?;
-                        result = self.host_expr("binary.+", vec![result, text], Some(H::Str), field.pos)?;
-                        result = self.temp(result, out)?;
+                        if !debug.is_empty() {
+                            items.push((None, None, Some((debug.clone(), field.pos))));
+                        }
                     }
                     let value = self.expr(&field.expr, out)?;
-                    let value = self.temp(value, out)?;
-                    let spec = match &field.spec {
-                        Some(a::FSpec::Static(spec)) => self.text(&spec.text(), field.pos)?,
-                        Some(a::FSpec::Dynamic(parts)) => self.fparts(parts, out, field.pos)?,
-                        None => self.text("", field.pos)?,
-                    };
-                    let conv = field.conv.or_else(|| (field.debug.is_some() && field.spec.is_none()).then_some('r')).unwrap_or('\0');
-                    self.host_expr("format", vec![value, spec, b::int(conv as i64)], Some(H::Str), field.pos)?
+                    let ety = self.ety(&value)?;
+                    let plain_fmt = field.spec.is_none()
+                        && matches!(field.conv, None | Some('s'))
+                        && field.debug.is_none();
+                    if plain_fmt && ety == i::Ty::I64 {
+                        let v = self.temp(value, out)?;
+                        items.push((None, Some((v, field.pos)), None));
+                    } else if plain_fmt && self.hty(&field.expr)? == H::Str && matches!(ety, i::Ty::Handle(_)) {
+                        let v = self.temp(value, out)?;
+                        items.push((Some(v), None, None));
+                    } else {
+                        let value = self.temp(value, out)?;
+                        let spec = match &field.spec {
+                            Some(a::FSpec::Static(spec)) => self.text(&spec.text(), field.pos)?,
+                            Some(a::FSpec::Dynamic(parts)) => self.fparts(parts, out, field.pos)?,
+                            None => self.text("", field.pos)?,
+                        };
+                        let conv = field
+                            .conv
+                            .or_else(|| (field.debug.is_some() && field.spec.is_none()).then_some('r'))
+                            .unwrap_or('\0');
+                        let formatted = self.host_expr(
+                            "format",
+                            vec![value, spec, b::int(conv as i64)],
+                            Some(H::Str),
+                            field.pos,
+                        )?;
+                        let formatted = self.temp(formatted, out)?;
+                        items.push((Some(formatted), None, None));
+                    }
                 }
-            };
-            result = self.host_expr("binary.+", vec![result, value], Some(H::Str), at)?;
-            result = self.temp(result, out)?;
+            }
         }
+        Ok(items)
+    }
+    fn fparts(&mut self, parts: &[a::FPart], out: &mut Vec<i::Stmt>, at: a::Pos) -> R<i::Expr> {
+        let items = self.eval_fparts(parts, out, at)?;
+        if items.is_empty() {
+            return self.text("", at);
+        }
+        let mut iter = items.into_iter();
+        let first = iter.next().unwrap();
+        let mut result = match first {
+            (Some(sv), _, _) => sv,
+            (_, Some((iv, pos)), _) => self.host_expr("str", vec![iv], Some(H::Str), pos)?,
+            (_, _, Some((lit, pos))) => self.text(&lit, pos)?,
+            _ => unreachable!(),
+        };
+        let rest: Vec<_> = iter.collect();
+        if rest.is_empty() {
+            return Ok(result);
+        }
+        // Fast 2-part case (e.g. `f"item_{i}"`): single host call without a temp local.
+        if rest.len() == 1 {
+            let item = rest.into_iter().next().unwrap();
+            return match item {
+                (Some(sv), _, _) => self.host_expr("binary.+", vec![result, sv], Some(H::Str), at),
+                (_, Some((iv, pos)), _) => self.host_expr("ptl_str::append_int", vec![result, iv], Some(H::Str), pos),
+                (_, _, Some((lit, pos))) => {
+                    let t = self.text(&lit, pos)?;
+                    self.host_expr("binary.+", vec![result, t], Some(H::Str), pos)
+                }
+                _ => unreachable!(),
+            };
+        }
+        let ty = self.ety(&result)?;
+        let acc = self.f.local("$tmp", ty);
+        out.push(b::set(acc, result).at(at.line));
+        for item in rest {
+            let next = match item {
+                (Some(sv), _, _) => self.host_expr("ptl_str::append_inplace", vec![b::var(acc).at(at.line), sv], Some(H::Str), at)?,
+                (_, Some((iv, pos)), _) => self.host_expr("ptl_str::append_int", vec![b::var(acc).at(pos.line), iv], Some(H::Str), pos)?,
+                (_, _, Some((lit, pos))) => {
+                    let t = self.text(&lit, pos)?;
+                    self.host_expr("ptl_str::append_inplace", vec![b::var(acc).at(pos.line), t], Some(H::Str), pos)?
+                }
+                _ => unreachable!(),
+            };
+            out.push(b::set(acc, next).at(at.line));
+        }
+        result = b::var(acc).at(at.line);
         Ok(result)
+    }
+    fn lower_str_append(
+        &mut self,
+        target: i::LocalId,
+        value: &a::Expr,
+        out: &mut Vec<i::Stmt>,
+        at: a::Pos,
+    ) -> R<()> {
+        match &value.kind {
+            a::ExprKind::Call { func, args, kwargs }
+                if args.len() == 1
+                    && kwargs.is_empty()
+                    && self
+                        .types
+                        .hir
+                        .resolution
+                        .builtins
+                        .get(&func.pos)
+                        .map(|s| s.as_ref())
+                        == Some("str") =>
+            {
+                let arg = self.expr(&args[0], out)?;
+                if self.ety(&arg)? == i::Ty::I64 {
+                    let v = self.host_expr(
+                        "ptl_str::append_int",
+                        vec![b::var(target).at(at.line), arg],
+                        Some(H::Str),
+                        at,
+                    )?;
+                    out.push(b::set(target, v).at(at.line));
+                    return Ok(());
+                }
+                let s_val = self.host_expr("str", vec![arg], Some(H::Str), value.pos)?;
+                let v = self.host_expr(
+                    "ptl_str::append_inplace",
+                    vec![b::var(target).at(at.line), s_val],
+                    Some(H::Str),
+                    at,
+                )?;
+                out.push(b::set(target, v).at(at.line));
+                return Ok(());
+            }
+            a::ExprKind::FStr { parts, .. } => {
+                // Evaluate all field expressions in left-to-right order before mutating `target`.
+                let items = self.eval_fparts(parts, out, value.pos)?;
+                for item in items {
+                    let next = match item {
+                        (Some(sv), _, _) => self.host_expr(
+                            "ptl_str::append_inplace",
+                            vec![b::var(target).at(at.line), sv],
+                            Some(H::Str),
+                            at,
+                        )?,
+                        (_, Some((iv, pos)), _) => self.host_expr(
+                            "ptl_str::append_int",
+                            vec![b::var(target).at(pos.line), iv],
+                            Some(H::Str),
+                            pos,
+                        )?,
+                        (_, _, Some((lit, pos))) => {
+                            let t = self.text(&lit, pos)?;
+                            self.host_expr(
+                                "ptl_str::append_inplace",
+                                vec![b::var(target).at(pos.line), t],
+                                Some(H::Str),
+                                pos,
+                            )?
+                        }
+                        _ => unreachable!(),
+                    };
+                    out.push(b::set(target, next).at(at.line));
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        let rhs = self.expr(value, out)?;
+        let v = self.host_expr(
+            "ptl_str::append_inplace",
+            vec![b::var(target).at(at.line), rhs],
+            Some(H::Str),
+            at,
+        )?;
+        out.push(b::set(target, v).at(at.line));
+        Ok(())
     }
     fn comprehension(&mut self, gens: &[a::CompFor], index: usize, result: i::LocalId,
         elt: &a::Expr, at: a::Pos) -> R<Vec<i::Stmt>> {
@@ -1845,6 +2008,22 @@ impl FunctionCx<'_, '_> {
                 self.bind_target(target, v, out, at)?;
             }
             S::Assign { target, value } => {
+                if matches!(target.kind, a::ExprKind::Name(_)) {
+                    let l = self.local(target.pos)?;
+                    if matches!(self.f.local_ty(l), i::Ty::Handle(_)) {
+                        if let a::ExprKind::Binary { op: a::BinOp::Add, left, right } = &value.kind {
+                            if matches!(left.kind, a::ExprKind::Name(_))
+                                && self.local(left.pos).ok() == Some(l)
+                                && self.hty(left).ok() == Some(H::Str)
+                                && self.hty(right).ok() == Some(H::Str)
+                            {
+                                self.non_null.remove(&self.id(target.pos)?);
+                                self.lower_str_append(l, right, out, at)?;
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
                 let v = if matches!(target.kind, a::ExprKind::Name(_)) {
                     let l = self.local(target.pos)?;
                     self.expected(value, self.f.local_ty(l), out)?
@@ -1856,6 +2035,17 @@ impl FunctionCx<'_, '_> {
                 self.assign_expr(target, v, out, at)?;
             }
             S::AugAssign { target, op, value } => {
+                if matches!(target.kind, a::ExprKind::Name(_))
+                    && *op == a::BinOp::Add
+                    && self.hty(target).ok() == Some(H::Str)
+                    && self.hty(value).ok() == Some(H::Str)
+                {
+                    let l = self.local(target.pos)?;
+                    if matches!(self.f.local_ty(l), i::Ty::Handle(_)) {
+                        self.lower_str_append(l, value, out, at)?;
+                        return Ok(());
+                    }
+                }
                 // Augmented assignment evaluates and reads its place before its RHS.
                 let p = self.place(target, out)?;
                 let mut old = Self::read_place(&p).at(at.line);

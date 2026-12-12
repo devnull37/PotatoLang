@@ -215,6 +215,50 @@ fn check_vec_float_expr(
     }
 }
 
+/// Verify that a single-write `$tmp` local `target` is never read outside the original
+/// `ForRange { var, .. }` loop body in `f.body` (immune to pure-callee inlining multiplying
+/// reads of `target` inside the loop).
+fn temp_contained_in_orig_loop(f: &Function, var: LocalId, target: LocalId, total_reads: usize) -> bool {
+    fn find_loop<'a>(ss: &'a [Stmt], var: LocalId, target: LocalId) -> Option<&'a [Stmt]> {
+        for s in ss {
+            match &s.kind {
+                StmtKind::ForRange { var: v, body, .. } => {
+                    if let Some(inner) = find_loop(body, var, target) {
+                        return Some(inner);
+                    }
+                    if *v == var {
+                        let mut has_write = false;
+                        for bs in body {
+                            stmt_locals_visit(bs, &mut |l, w| if w && l == target { has_write = true; });
+                        }
+                        if has_write {
+                            return Some(body);
+                        }
+                    }
+                }
+                StmtKind::While(_, body) => {
+                    if let Some(inner) = find_loop(body, var, target) {
+                        return Some(inner);
+                    }
+                }
+                StmtKind::If(_, y, n) => {
+                    if let Some(inner) = find_loop(y, var, target).or_else(|| find_loop(n, var, target)) {
+                        return Some(inner);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    let Some(orig_body) = find_loop(&f.body, var, target) else { return false };
+    let mut reads = 0usize;
+    for s in orig_body {
+        stmt_locals_visit(s, &mut |l, w| if !w && l == target { reads += 1; });
+    }
+    reads == total_reads
+}
+
 pub(crate) fn match_float_reduce_2x(
     m: &Module,
     f: &Function,
@@ -238,7 +282,8 @@ pub(crate) fn match_float_reduce_2x(
         let k = l.0 as usize;
         if !f.locals[k].name.starts_with("$tmp")
             || accesses[k].1 != 1
-            || accesses[k].0 != body_reads[k]
+            || (accesses[k].0 != body_reads[k]
+                && !temp_contained_in_orig_loop(f, var, *l, accesses[k].0))
         {
             return None;
         }
@@ -598,20 +643,32 @@ pub(crate) fn match_pairwise_2x(
     outer_body: &[Stmt],
     promoted_f64: &HashSet<LocalId>,
 ) -> Option<PairwiseBody2x> {
-    if i_start != 0 || !(3..=8).contains(&i_end) || outer_body.len() != 1 {
+    if i_start != 0 || !(3..=8).contains(&i_end) || outer_body.is_empty() {
         return None;
     }
-    let StmtKind::ForRange { var: j_var, start: j_start, end: j_end, step: j_step, body: inner } = &outer_body[0].kind else {
+    let mut outer_temps: HashMap<LocalId, Expr> = HashMap::new();
+    for s in &outer_body[..outer_body.len() - 1] {
+        let StmtKind::Set(l, e) = &s.kind else { return None };
+        if !f.locals[l.0 as usize].name.starts_with("$tmp") {
+            return None;
+        }
+        let expanded = subst_temps(e, &outer_temps);
+        outer_temps.insert(*l, expanded);
+    }
+    let StmtKind::ForRange { var: j_var, start: j_start, end: j_end, step: j_step, body: inner } = &outer_body.last()?.kind else {
         return None;
     };
-    if j_step.as_ref().is_some_and(|e| !matches!(e.kind, ExprKind::I64(1))) {
+    let j_start_exp = subst_temps(j_start, &outer_temps);
+    let j_end_exp = subst_temps(j_end, &outer_temps);
+    let j_step_exp = j_step.as_ref().map(|e| subst_temps(e, &outer_temps));
+    if j_step_exp.as_ref().is_some_and(|e| !matches!(e.kind, ExprKind::I64(1))) {
         return None;
     }
-    if !matches!(j_end.kind, ExprKind::I64(k) if k == i_end) {
+    if !matches!(j_end_exp.kind, ExprKind::I64(k) if k == i_end) {
         return None;
     }
     // Check `j_start` is `i + 1`.
-    let start_ok = match &j_start.kind {
+    let start_ok = match &j_start_exp.kind {
         ExprKind::Binary(BinOp::Add, a, b) => {
             matches!((&a.kind, &b.kind), (ExprKind::Local(l), ExprKind::I64(1)) if *l == i_var)
                 || matches!((&a.kind, &b.kind), (ExprKind::I64(1), ExprKind::Local(l)) if *l == i_var)
@@ -636,31 +693,44 @@ pub(crate) fn match_pairwise_2x(
         return None;
     }
 
-    // Split `inner` into prefix of scalar `F64` compute statements and suffix of list updates.
-    let split = inner.iter().position(|s| matches!(&s.kind, StmtKind::Assign(p, _) if !p.path.is_empty()))?;
-    if split == 0 {
-        return None;
-    }
-    let mut compute_stmts = Vec::with_capacity(split);
+    // Split `inner` into the longest prefix of pure `F64` scalar compute statements and
+    // the suffix of list-update statements (which may include `$tmp` `I64` index preps).
+    let mut compute_stmts = Vec::new();
+    let mut compute_locals = HashSet::new();
     let mut has_heavy_op = false;
-    for s in &inner[..split] {
-        let (l, e) = match &s.kind {
-            StmtKind::Set(l, e) => (*l, e),
-            StmtKind::Assign(p, e) if p.path.is_empty() => (p.local, e),
-            _ => return None,
+    let mut split = 0;
+    while split < inner.len() {
+        let Some((l, e)) = (match &inner[split].kind {
+            StmtKind::Set(l, e) => Some((*l, e)),
+            StmtKind::Assign(p, e) if p.path.is_empty() => Some((p.local, e)),
+            _ => None,
+        }) else {
+            break;
         };
         if f.local_ty(l) != Ty::F64 {
-            return None;
+            break;
         }
-        if !is_vec_pair_compute_expr(m, f, e, i_var, *j_var, promoted_f64, &written_lists, &mut has_heavy_op) {
-            return None;
+        let mut heavy = has_heavy_op;
+        if !is_vec_pair_compute_expr(m, f, e, i_var, *j_var, promoted_f64, &written_lists, &mut heavy) {
+            break;
         }
+        has_heavy_op = heavy;
+        compute_locals.insert(l);
         compute_stmts.push((l, e.clone()));
+        split += 1;
     }
-    if !has_heavy_op {
+    if split == 0 || split >= inner.len() || !has_heavy_op {
         return None;
     }
-    // Verify update suffix does not overwrite any local read by compute, and only updates promoted lists.
+    // Verify update suffix does not overwrite any compute local or loop index.
+    for s in &inner[split..] {
+        match &s.kind {
+            StmtKind::Set(l, _) if *l != i_var && *l != *j_var && !compute_locals.contains(l) => {}
+            StmtKind::Assign(p, _) if !p.path.is_empty() => {}
+            StmtKind::Assign(p, _) if p.path.is_empty() && p.local != i_var && p.local != *j_var && !compute_locals.contains(&p.local) => {}
+            _ => return None,
+        }
+    }
     let mut pairs = Vec::new();
     for i in i_start..i_end {
         for j in (i + 1)..i_end {
