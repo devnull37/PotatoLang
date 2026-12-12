@@ -1,9 +1,52 @@
 use super::{Args, integer, text, unicode};
 use crate::{Fault, RtResult, Str, Value};
+#[inline]
+fn is_ascii_py_space(b: u8) -> bool {
+    matches!(b, b' ' | 0x09..=0x0d | 0x1c..=0x1f)
+}
 fn is_space(c: char) -> bool {
-    unicode::flags(c) & 8 != 0
+    if c.is_ascii() {
+        is_ascii_py_space(c as u8)
+    } else {
+        unicode::flags(c) & 8 != 0
+    }
 }
 fn mapping(s: &str, kind: &str) -> String {
+    if s.is_ascii() {
+        return match kind {
+            "upper" => s.to_ascii_uppercase(),
+            "lower" => s.to_ascii_lowercase(),
+            "capitalize" => {
+                let mut out = Vec::with_capacity(s.len());
+                for (i, &b) in s.as_bytes().iter().enumerate() {
+                    out.push(if i == 0 {
+                        b.to_ascii_uppercase()
+                    } else {
+                        b.to_ascii_lowercase()
+                    });
+                }
+                // SAFETY: ASCII case conversion preserves valid UTF-8.
+                unsafe { String::from_utf8_unchecked(out) }
+            }
+            "title" => {
+                let mut out = Vec::with_capacity(s.len());
+                let mut prev_cased = false;
+                for &b in s.as_bytes() {
+                    let is_cased = b.is_ascii_alphabetic();
+                    out.push(if !is_cased {
+                        b
+                    } else if prev_cased {
+                        b.to_ascii_lowercase()
+                    } else {
+                        b.to_ascii_uppercase()
+                    });
+                    prev_cased = is_cased;
+                }
+                unsafe { String::from_utf8_unchecked(out) }
+            }
+            _ => s.to_ascii_lowercase(),
+        };
+    }
     let cs = s.chars().collect::<Vec<_>>();
     let mut out = String::new();
     let mut previous = false;
@@ -43,7 +86,7 @@ fn mapping(s: &str, kind: &str) -> String {
 pub(super) fn call(s: &Str, name: &str, a: &Args) -> RtResult<Value> {
     let t = s.as_str();
     let v = match name {
-        "upper" | "lower" | "title" | "capitalize" => Value::str(&mapping(t, name)),
+        "upper" | "lower" | "title" | "capitalize" => Value::Str(Str::from(mapping(t, name))),
         "strip" | "lstrip" | "rstrip" => {
             let chars = a
                 .opt(0, "chars")
@@ -64,19 +107,27 @@ pub(super) fn call(s: &Str, name: &str, a: &Args) -> RtResult<Value> {
                 .map(text)
                 .transpose()?;
             let n = a.int_opt(1, "maxsplit", -1)?;
-            let xs = if let Some(sep) = sep {
+            let ascii = s.is_ascii();
+            let mk = |part: &str| {
+                if ascii {
+                    Value::Str(Str::from_ascii(part))
+                } else {
+                    Value::str(part)
+                }
+            };
+            let xs: Vec<Value> = if let Some(sep) = sep {
                 if sep.is_empty() {
                     return Err(Fault::wrong_type("empty separator"));
                 }
                 if n < 0 {
-                    t.split(sep).map(str::to_owned).collect()
+                    t.split(sep).map(mk).collect()
                 } else {
-                    t.splitn(n as usize + 1, sep).map(str::to_owned).collect()
+                    t.splitn(n as usize + 1, sep).map(mk).collect()
                 }
             } else {
-                whitespace_split(t, n)
+                whitespace_split_values(t, n, ascii)
             };
-            Value::list(xs.iter().map(|x| Value::str(x)).collect())
+            Value::list(xs)
         }
         "splitlines" => {
             let keep = a
@@ -84,7 +135,7 @@ pub(super) fn call(s: &Str, name: &str, a: &Args) -> RtResult<Value> {
                 .map(Value::as_bool)
                 .transpose()?
                 .unwrap_or(false);
-            Value::list(splitlines(t, keep).iter().map(|x| Value::str(x)).collect())
+            Value::list(splitlines_values(t, keep, s.is_ascii()))
         }
         "rsplit" => {
             let sep = a
@@ -93,31 +144,39 @@ pub(super) fn call(s: &Str, name: &str, a: &Args) -> RtResult<Value> {
                 .map(text)
                 .transpose()?;
             let n = a.int_opt(1, "maxsplit", -1)?;
-            let xs: Vec<String> = match sep {
+            let ascii = s.is_ascii();
+            let mk = |part: &str| {
+                if ascii {
+                    Value::Str(Str::from_ascii(part))
+                } else {
+                    Value::str(part)
+                }
+            };
+            let xs: Vec<Value> = match sep {
                 Some("") => return Err(Fault::wrong_type("empty separator")),
-                Some(sep) if n < 0 => t.split(sep).map(str::to_owned).collect(),
+                Some(sep) if n < 0 => t.split(sep).map(mk).collect(),
                 Some(sep) => {
-                    let mut v: Vec<String> = t.rsplitn(n as usize + 1, sep).map(str::to_owned).collect();
+                    let mut v: Vec<Value> = t.rsplitn(n as usize + 1, sep).map(mk).collect();
                     v.reverse();
                     v
                 }
-                None if n < 0 => whitespace_split(t, -1),
+                None if n < 0 => whitespace_split_values(t, -1, ascii),
                 None => {
                     let mut rest = t.trim_end_matches(is_space);
                     let mut v = Vec::new();
                     while !rest.is_empty() {
                         if v.len() as i64 == n {
-                            v.push(rest.to_owned());
+                            v.push(mk(rest));
                             break;
                         }
                         match rest.rfind(is_space) {
                             Some(i) => {
                                 let c = rest[i..].chars().next().map_or(1, char::len_utf8);
-                                v.push(rest[i + c..].to_owned());
+                                v.push(mk(&rest[i + c..]));
                                 rest = rest[..i].trim_end_matches(is_space);
                             }
                             None => {
-                                v.push(rest.to_owned());
+                                v.push(mk(rest));
                                 break;
                             }
                         }
@@ -126,7 +185,7 @@ pub(super) fn call(s: &Str, name: &str, a: &Args) -> RtResult<Value> {
                     v
                 }
             };
-            Value::list(xs.iter().map(|x| Value::str(x)).collect())
+            Value::list(xs)
         }
         "removeprefix" => {
             let p = text(a.req(0, "prefix")?)?;
@@ -156,7 +215,7 @@ pub(super) fn call(s: &Str, name: &str, a: &Args) -> RtResult<Value> {
                 }
                 out.push_str(text(v)?);
             }
-            Value::str(&out)
+            Value::Str(Str::from(out))
         }
         "replace" => {
             let old = text(a.req(0, "old")?)?;
@@ -173,7 +232,7 @@ pub(super) fn call(s: &Str, name: &str, a: &Args) -> RtResult<Value> {
             } else {
                 t.replacen(old, new, count as usize)
             };
-            Value::str(&result)
+            Value::Str(Str::from(result))
         }
         "startswith" | "endswith" | "find" | "rfind" | "index" | "count" => {
             let start = a.int_opt(1, "start", 0)?;
@@ -324,27 +383,60 @@ pub(super) fn padding(fill: &str, n: usize) -> RtResult<String> {
     }
     Ok(out)
 }
-fn whitespace_split(s: &str, max: i64) -> Vec<String> {
+fn whitespace_split_values(s: &str, max: i64, ascii: bool) -> Vec<Value> {
+    if ascii {
+        let b = s.as_bytes();
+        let len = b.len();
+        let mut out = Vec::new();
+        let mut i = 0;
+        let mut n = 0i64;
+        while i < len {
+            while i < len && is_ascii_py_space(b[i]) {
+                i += 1;
+            }
+            if i >= len {
+                break;
+            }
+            if max >= 0 && n == max {
+                out.push(Value::Str(Str::from_ascii(&s[i..])));
+                break;
+            }
+            let start = i;
+            while i < len && !is_ascii_py_space(b[i]) {
+                i += 1;
+            }
+            out.push(Value::Str(Str::from_ascii(&s[start..i])));
+            n += 1;
+        }
+        return out;
+    }
     let mut rest = s.trim_start_matches(is_space);
     let mut out = Vec::new();
     let mut n = 0;
     while !rest.is_empty() {
         if max >= 0 && n == max {
-            out.push(rest.to_owned());
+            out.push(Value::str(rest));
             break;
         }
         if let Some(i) = rest.find(is_space) {
-            out.push(rest[..i].to_owned());
+            out.push(Value::str(&rest[..i]));
             rest = rest[i..].trim_start_matches(is_space);
         } else {
-            out.push(rest.to_owned());
+            out.push(Value::str(rest));
             break;
         }
         n += 1;
     }
     out
 }
-fn splitlines(s: &str, keep: bool) -> Vec<String> {
+fn splitlines_values(s: &str, keep: bool, ascii: bool) -> Vec<Value> {
+    let mk = |part: &str| {
+        if ascii {
+            Value::Str(Str::from_ascii(part))
+        } else {
+            Value::str(part)
+        }
+    };
     let mut out = Vec::new();
     let mut start = 0;
     let mut iter = s.char_indices().peekable();
@@ -365,12 +457,12 @@ fn splitlines(s: &str, keep: bool) -> Vec<String> {
             if c == '\r' && iter.peek().is_some_and(|(_, c)| *c == '\n') {
                 end = iter.next().unwrap().0 + 1;
             }
-            out.push(s[start..if keep { end } else { i }].to_owned());
+            out.push(mk(&s[start..if keep { end } else { i }]));
             start = end;
         }
     }
     if start < s.len() {
-        out.push(s[start..].to_owned());
+        out.push(mk(&s[start..]));
     }
     out
 }

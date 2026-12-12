@@ -221,7 +221,7 @@ impl PartialEq for Range {
 /// One step of `py_eq`: compare `a` and `b` themselves and queue their nested pairs.
 fn eq_step<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a Value)>) -> bool {
     match (a, b) {
-        (Value::List(x), Value::List(y)) => List::ptr_eq(x, y) || queue_seq(x.as_slice(), y.as_slice(), pending),
+        (Value::List(x), Value::List(y)) => x.queue_eq(y, pending),
         (Value::Tuple(x), Value::Tuple(y)) => Tuple::ptr_eq(x, y) || queue_seq(x.as_slice(), y.as_slice(), pending),
         (Value::Record(x), Value::Record(y)) => {
             Record::ptr_eq(x, y) || (Record::same_type(x, y) && queue_seq(x.values(), y.values(), pending))
@@ -234,6 +234,10 @@ fn eq_step<'a>(a: &'a Value, b: &'a Value, pending: &mut Vec<(&'a Value, &'a Val
         (Value::List(_) | Value::Tuple(_) | Value::Record(_) | Value::Func(_) | Value::Dict(_) | Value::Set(_), _) => false,
         _ => a.flat_eq(b),
     }
+}
+
+pub(crate) fn queue_seq_pub<'a>(a: &'a [Value], b: &'a [Value], pending: &mut Vec<(&'a Value, &'a Value)>) -> bool {
+    queue_seq(a, b, pending)
 }
 
 /// Same length; flat items equal now, nested ones queued.
@@ -538,7 +542,7 @@ impl Value {
             }
         };
         match self {
-            Value::List(l) => l.get(i).cloned(),
+            Value::List(l) => l.get_value(i),
             Value::Tuple(t) => t.get(i).cloned(),
             Value::Str(s) => s.get(i).map(Value::Str),
             Value::Range(r) => r.get(i).map(Value::Int),
@@ -668,7 +672,10 @@ impl Iterator for ValueIter {
                 *pos += 1; Some(out)
             }
             ValueIter::List { items, pos } => {
-                let v = items.as_slice().get(*pos)?.clone();
+                if *pos >= items.len() {
+                    return None;
+                }
+                let v = items.get_unchecked_val(*pos);
                 *pos += 1;
                 Some(v)
             }

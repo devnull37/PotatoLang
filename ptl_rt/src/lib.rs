@@ -9,6 +9,7 @@ pub mod fmt;
 
 pub mod error;
 pub mod hash;
+pub(crate) mod slab;
 pub mod string;
 pub mod list;
 pub mod dict;

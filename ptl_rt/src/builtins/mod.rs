@@ -435,7 +435,18 @@ impl<H: host::Host> Runtime<H> {
                 Value::list(out)
             }
             "sorted" => {
-                let mut l = List::from_vec(items(a.req(0, "xs")?)?);
+                let src = a.req(0, "xs")?;
+                let reverse = a.bool_kw("reverse", false)?;
+                let has_key = a.kw("key").is_some_and(|x| !x.is_none());
+                if !has_key {
+                    if let Value::List(l) = src {
+                        return Ok(CallResult::Value(Value::List(l.clone_sorted(reverse)?)));
+                    }
+                }
+                let mut l = match src {
+                    Value::List(l) => l.clone(),
+                    _ => List::from_vec(items(src)?),
+                };
                 sort(self, &mut l, &a, caller)?;
                 Value::List(l)
             }
@@ -535,7 +546,25 @@ impl<H: host::Host> Runtime<H> {
             "bool" => Value::Bool(a.opt(0, "x").map(truth).transpose()?.unwrap_or(false)),
             "str" => Value::str(&a.opt(0, "x").map(fmt::str).unwrap_or_default()),
             "repr" => Value::str(&fmt::repr(a.req(0, "x")?)),
-            "list" => Value::list(a.opt(0, "x").map(items).transpose()?.unwrap_or_default()),
+            "list" => match a.opt(0, "x") {
+                None => Value::List(List::new()),
+                Some(Value::List(l)) => Value::List(l.clone()),
+                Some(Value::Range(r)) => {
+                    let n = r.len();
+                    crate::sandbox::reserve(n.saturating_mul(std::mem::size_of::<i64>()))?;
+                    let mut out = Vec::with_capacity(n);
+                    let mut cur = r.start();
+                    let step = r.step();
+                    for i in 0..n {
+                        out.push(cur);
+                        if i + 1 < n {
+                            cur += step;
+                        }
+                    }
+                    Value::List(List::from_ints(out))
+                }
+                Some(x) => Value::List(List::from_vec(items(x)?)),
+            },
             "tuple" => Value::tuple(a.opt(0, "x").map(items).transpose()?.unwrap_or_default()),
             "set" => Value::Set(match a.opt(0, "x") {
                 Some(Value::Set(s)) => s.py_copy(),
@@ -751,7 +780,7 @@ impl<H: host::Host> Runtime<H> {
         };
         for i in (1..l.len()).rev() {
             let j = self.rng.below((i + 1) as u128)? as usize;
-            l.make_mut().swap(i, j);
+            l.swap(i, j);
         }
         Ok(Value::None)
     }
@@ -819,7 +848,11 @@ impl<H: host::Host> Runtime<H> {
                     l.remove(a.req(0, "x")?)?;
                     Ok(Value::None)
                 }
-                "index" => seq_index(l.as_slice(), &a),
+                "index" => {
+                    let start = Some(a.int_opt(1, "start", 0)?);
+                    let stop = a.opt(2, "stop").map(integer).transpose()?;
+                    Ok(Value::Int(l.index_in_range(a.req(0, "x")?, start, stop)? as i64))
+                }
                 "count" => Ok(Value::Int(size_int(l.count(a.req(0, "x")?))?)),
                 "sort" => {
                     sort(self, l, &a, caller)?;
@@ -1199,6 +1232,18 @@ fn sum(xs: &Value, start: &Value) -> RtResult<Value> {
     if matches!(start, Value::Str(_)) {
         return Err(Fault::wrong_type("sum cannot concatenate strings"));
     }
+    // Fast unboxed sum for `list[int]` with int start (no ValueIter/boxing).
+    if let (Value::List(l), Value::Int(s0)) = (xs, start) {
+        if let Some(ints) = l.as_ints() {
+            let mut acc = *s0;
+            for &x in ints {
+                acc = acc
+                    .checked_add(x)
+                    .ok_or_else(|| Fault::out_of_range("sum integer overflow"))?;
+            }
+            return Ok(Value::Int(acc));
+        }
+    }
     let mut it = xs.iter()?.peekable();
     if it.peek().is_none() {
         return Ok(start.clone());
@@ -1372,6 +1417,11 @@ pub enum ScalarBuiltin {
     Bool = 5,
     Ord = 6,
     Chr = 7,
+    MathSqrt = 8,
+    MathFloor = 9,
+    MathCeil = 10,
+    MathSin = 11,
+    MathCos = 12,
 }
 
 #[inline]
@@ -1385,6 +1435,11 @@ pub fn resolve_scalar_builtin(name: &str) -> Option<ScalarBuiltin> {
         "bool" => ScalarBuiltin::Bool,
         "ord" => ScalarBuiltin::Ord,
         "chr" => ScalarBuiltin::Chr,
+        "math.sqrt" => ScalarBuiltin::MathSqrt,
+        "math.floor" => ScalarBuiltin::MathFloor,
+        "math.ceil" => ScalarBuiltin::MathCeil,
+        "math.sin" => ScalarBuiltin::MathSin,
+        "math.cos" => ScalarBuiltin::MathCos,
         _ => return None,
     })
 }
@@ -1414,7 +1469,7 @@ pub fn call_scalar_builtin(id: ScalarBuiltin, x: &Value) -> Option<RtResult<Valu
             Value::Int(n) => Ok(Value::Str(int_to_str(*n))),
             Value::Bool(b) => Ok(Value::Str(Str::from_ascii(if *b { "True" } else { "False" }))),
             Value::None => Ok(Value::Str(Str::from_ascii("None"))),
-            Value::Float(_) => Ok(Value::str(&fmt::str(x))),
+            Value::Float(f) => Ok(Value::Str(Str::from(fmt::float_repr(*f)))),
             _ => return None,
         },
         ScalarBuiltin::Abs => match x {
@@ -1442,6 +1497,69 @@ pub fn call_scalar_builtin(id: ScalarBuiltin, x: &Value) -> Option<RtResult<Valu
                 .and_then(char::from_u32)
                 .map(|c| Value::Str(Str::from_char(c)))
                 .ok_or_else(|| Fault::out_of_range("chr() argument must be a Unicode scalar"))
+        }
+        ScalarBuiltin::MathSqrt => {
+            let v = match x {
+                Value::Float(f) => *f,
+                Value::Int(n) => *n as f64,
+                Value::Bool(b) => f64::from(u8::from(*b)),
+                _ => return None,
+            };
+            if v < 0.0 {
+                Err(Fault::new("R213", "math.sqrt: math domain error"))
+            } else {
+                finite(v.sqrt(), &[v]).map(Value::Float)
+            }
+        }
+        ScalarBuiltin::MathFloor => {
+            let v = match x {
+                Value::Int(n) => return Some(Ok(Value::Int(*n))),
+                Value::Float(f) => *f,
+                Value::Bool(b) => return Some(Ok(Value::Int(i64::from(*b)))),
+                _ => return None,
+            };
+            numeric(
+                num::to_int(Number::Float(v.floor())).map(Number::Int),
+                "math.floor",
+            )
+        }
+        ScalarBuiltin::MathCeil => {
+            let v = match x {
+                Value::Int(n) => return Some(Ok(Value::Int(*n))),
+                Value::Float(f) => *f,
+                Value::Bool(b) => return Some(Ok(Value::Int(i64::from(*b)))),
+                _ => return None,
+            };
+            numeric(
+                num::to_int(Number::Float(v.ceil())).map(Number::Int),
+                "math.ceil",
+            )
+        }
+        ScalarBuiltin::MathSin => {
+            let v = match x {
+                Value::Float(f) => *f,
+                Value::Int(n) => *n as f64,
+                Value::Bool(b) => f64::from(u8::from(*b)),
+                _ => return None,
+            };
+            if v.is_infinite() {
+                Err(Fault::new("R213", "math.sin: math domain error"))
+            } else {
+                finite(v.sin(), &[v]).map(Value::Float)
+            }
+        }
+        ScalarBuiltin::MathCos => {
+            let v = match x {
+                Value::Float(f) => *f,
+                Value::Int(n) => *n as f64,
+                Value::Bool(b) => f64::from(u8::from(*b)),
+                _ => return None,
+            };
+            if v.is_infinite() {
+                Err(Fault::new("R213", "math.cos: math domain error"))
+            } else {
+                finite(v.cos(), &[v]).map(Value::Float)
+            }
         }
     })
 }

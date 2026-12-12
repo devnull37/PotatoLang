@@ -12,7 +12,7 @@
 //!   stride table on first use. The hash is cached on heap strings and computed inline for SSO-7.
 
 use std::alloc::{self, Layout};
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, UnsafeCell};
 use std::cmp::Ordering;
 use std::fmt;
 use std::ptr;
@@ -29,6 +29,10 @@ const ROPE_MIN: usize = 64;
 const STRIDE: usize = 32;
 const HASH_UNSET: i64 = -1;
 
+const KIND_FLAT: u8 = 0;
+const KIND_ROPE: u8 = 1;
+const KIND_BUF: u8 = 2;
+
 const _: () = assert!(cfg!(target_endian = "little"));
 
 #[repr(C, align(8))]
@@ -39,8 +43,9 @@ struct FlatHeader {
     hash: Cell<i64>,
     /// Byte offset of scalar `k * STRIDE` (non-ASCII text only, built on first index).
     stride: OnceCell<Box<[usize]>>,
-    /// False for single-allocation flat strings; true for `RopeStr` (whose first field is this header).
-    is_rope: bool,
+    /// Representation tag: `KIND_FLAT` (inline trailing bytes), `KIND_ROPE` (`RopeStr`), or
+    /// `KIND_BUF` (`BufStr` with uniquely-appendable `String` buffer).
+    kind: u8,
 }
 
 #[repr(C, align(8))]
@@ -50,6 +55,13 @@ struct RopeStr {
     data: OnceCell<Box<str>>,
     /// The two halves of a rope node that has not been flattened yet.
     rope: Cell<Option<Box<(Str, Str)>>>,
+}
+
+#[repr(C, align(8))]
+struct BufStr {
+    header: FlatHeader,
+    /// Growable UTF-8 buffer mutated ONLY when `header.rc == 1` and `&mut Str` is held.
+    buf: UnsafeCell<String>,
 }
 
 const FLAT_ALIGN: usize = std::mem::align_of::<FlatHeader>();
@@ -160,9 +172,16 @@ unsafe fn drop_heap(ptr: *const FlatHeader) {
     if !dec_ref(ptr) {
         return;
     }
-    if !unsafe { (*ptr).is_rope } {
-        unsafe { dealloc_flat(ptr) };
-        return;
+    match unsafe { (*ptr).kind } {
+        KIND_FLAT => {
+            unsafe { dealloc_flat(ptr) };
+            return;
+        }
+        KIND_BUF => {
+            drop(unsafe { Box::from_raw(ptr as *mut BufStr) });
+            return;
+        }
+        _ => {}
     }
     // Drop a deep rope without recursion: unlink the halves of every node that dies here.
     let mut root = unsafe { Box::from_raw(ptr as *mut RopeStr) };
@@ -177,13 +196,19 @@ unsafe fn drop_heap(ptr: *const FlatHeader) {
                 let p = s.heap_ptr();
                 std::mem::forget(s);
                 if dec_ref(p) {
-                    if unsafe { (*p).is_rope } {
-                        let mut child = unsafe { Box::from_raw(p as *mut RopeStr) };
-                        if let Some(h) = child.rope.get_mut().take() {
-                            stack.push(h);
+                    match unsafe { (*p).kind } {
+                        KIND_ROPE => {
+                            let mut child = unsafe { Box::from_raw(p as *mut RopeStr) };
+                            if let Some(h) = child.rope.get_mut().take() {
+                                stack.push(h);
+                            }
                         }
-                    } else {
-                        unsafe { dealloc_flat(p) };
+                        KIND_BUF => {
+                            drop(unsafe { Box::from_raw(p as *mut BufStr) });
+                        }
+                        _ => {
+                            unsafe { dealloc_flat(p) };
+                        }
                     }
                 }
             }
@@ -272,7 +297,7 @@ impl Str {
                     char_len,
                     hash: Cell::new(HASH_UNSET),
                     stride: OnceCell::new(),
-                    is_rope: false,
+                    kind: KIND_FLAT,
                 },
             );
             ptr::copy_nonoverlapping(bytes.as_ptr(), raw.add(FLAT_HEADER_SIZE), bytes.len());
@@ -298,7 +323,7 @@ impl Str {
                     char_len,
                     hash: Cell::new(HASH_UNSET),
                     stride: OnceCell::new(),
-                    is_rope: false,
+                    kind: KIND_FLAT,
                 },
             );
             let dst = raw.add(FLAT_HEADER_SIZE);
@@ -306,6 +331,24 @@ impl Str {
             ptr::copy_nonoverlapping(b.as_ptr(), dst.add(a.len()), b.len());
         }
         Str(StrRepr { ptr: HeapPtr::new(header) })
+    }
+
+    fn from_buf(buf: String, char_len: usize) -> Str {
+        let byte_len = buf.len();
+        debug_assert!(byte_len > INLINE_MAX);
+        let node = Box::new(BufStr {
+            header: FlatHeader {
+                rc: Cell::new(1),
+                byte_len,
+                char_len,
+                hash: Cell::new(HASH_UNSET),
+                stride: OnceCell::new(),
+                kind: KIND_BUF,
+            },
+            buf: UnsafeCell::new(buf),
+        });
+        let raw = Box::into_raw(node) as *const FlatHeader;
+        Str(StrRepr { ptr: HeapPtr::new(raw) })
     }
 
     fn from_boxed_large(data: Box<str>, char_len: usize) -> Str {
@@ -318,7 +361,7 @@ impl Str {
                 char_len,
                 hash: Cell::new(HASH_UNSET),
                 stride: OnceCell::new(),
-                is_rope: true,
+                kind: KIND_ROPE,
             },
             data: OnceCell::from(data),
             rope: Cell::new(None),
@@ -385,14 +428,22 @@ impl Str {
     fn as_str_heap(&self) -> &str {
         let ptr = self.heap_ptr();
         let h = unsafe { &*ptr };
-        if !h.is_rope {
-            unsafe {
-                let bytes = std::slice::from_raw_parts((ptr as *const u8).add(FLAT_HEADER_SIZE), h.byte_len);
+        match h.kind {
+            KIND_FLAT => unsafe {
+                let bytes = std::slice::from_raw_parts(
+                    (ptr as *const u8).add(FLAT_HEADER_SIZE),
+                    h.byte_len,
+                );
                 std::str::from_utf8_unchecked(bytes)
+            },
+            KIND_BUF => unsafe {
+                let node = &*(ptr as *const BufStr);
+                (*node.buf.get()).as_str()
+            },
+            _ => {
+                let rope = unsafe { &*(ptr as *const RopeStr) };
+                rope.data.get_or_init(|| rope.flatten())
             }
-        } else {
-            let rope = unsafe { &*(ptr as *const RopeStr) };
-            rope.data.get_or_init(|| rope.flatten())
         }
     }
 
@@ -431,7 +482,7 @@ impl Str {
             return false;
         }
         let ptr = self.heap_ptr();
-        if !unsafe { (*ptr).is_rope } {
+        if unsafe { (*ptr).kind } != KIND_ROPE {
             return false;
         }
         let rope = unsafe { &*(ptr as *const RopeStr) };
@@ -441,6 +492,163 @@ impl Str {
     #[inline]
     pub fn ptr_eq(a: &Str, b: &Str) -> bool {
         unsafe { a.0.bits == b.0.bits }
+    }
+
+    /// True if this string is uniquely owned (or inline).
+    #[inline]
+    pub fn is_unique(&self) -> bool {
+        self.is_inline() || unsafe { (*self.heap_ptr()).rc.get() == 1 }
+    }
+
+    /// Append `rhs` onto `self` in O(1) amortized when `self` is uniquely owned (`rc == 1`).
+    /// Preserves exact COW semantics (shared copies are never modified), keeps `Str` = 8 bytes
+    /// and canonical SSO-7 invariant (`len <= 7` iff inline), and meters growth via
+    /// `crate::sandbox::reserve` + `GlobalAlloc`.
+    #[inline]
+    pub fn append_in_place(&mut self, rhs: &Str) -> RtResult<()> {
+        if rhs.is_empty() {
+            return Ok(());
+        }
+        if self.is_empty() {
+            *self = rhs.clone();
+            return Ok(());
+        }
+        let new_byte_len = self
+            .byte_len()
+            .checked_add(rhs.byte_len())
+            .filter(|&n| n <= isize::MAX as usize)
+            .ok_or_else(|| Fault::out_of_range("str is too long"))?;
+        let new_char_len = self.len() + rhs.len();
+        if new_byte_len <= INLINE_MAX {
+            let ab = self.as_str().as_bytes();
+            let bb = rhs.as_str().as_bytes();
+            let mut buf = [0u8; 8];
+            buf[0] = ((new_byte_len as u8) << 4) | ((new_char_len as u8) << 1) | 1;
+            buf[1..1 + ab.len()].copy_from_slice(ab);
+            buf[1 + ab.len()..1 + new_byte_len].copy_from_slice(bb);
+            *self = Str(StrRepr { inline: buf });
+            return Ok(());
+        }
+        if !self.is_inline() {
+            let ptr = self.heap_ptr();
+            let h = unsafe { &*ptr };
+            if h.kind == KIND_BUF && h.rc.get() == 1 {
+                let node = unsafe { &mut *(ptr as *mut BufStr) };
+                let buf = unsafe { &mut *node.buf.get() };
+                if new_byte_len > buf.capacity() {
+                    let doubled = buf.capacity().max(64).saturating_mul(2).max(new_byte_len);
+                    let live = ptl_tensor::budget::read().live;
+                    let extra_doubled = doubled
+                        .saturating_sub(buf.capacity())
+                        .max(doubled.saturating_sub(live));
+                    if crate::sandbox::reserve(extra_doubled).is_ok() {
+                        buf.reserve(doubled - buf.len());
+                    } else {
+                        let need = new_byte_len
+                            .saturating_sub(buf.capacity())
+                            .max(new_byte_len.saturating_sub(live));
+                        crate::sandbox::reserve(need)?;
+                        buf.reserve_exact(new_byte_len - buf.len());
+                    }
+                }
+                buf.push_str(rhs.as_str());
+                node.header.byte_len = new_byte_len;
+                node.header.char_len = new_char_len;
+                node.header.hash.set(HASH_UNSET);
+                if node.header.stride.get().is_some() {
+                    node.header.stride.take();
+                }
+                return Ok(());
+            }
+        }
+        self.append_in_place_promote(rhs, new_byte_len, new_char_len)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn append_in_place_promote(
+        &mut self,
+        rhs: &Str,
+        new_byte_len: usize,
+        new_char_len: usize,
+    ) -> RtResult<()> {
+        // If `self` is shared and already large, keep O(1) rope concat to avoid O(N^2) copies.
+        if !self.is_unique() && self.byte_len() >= 4096 {
+            crate::sandbox::reserve(std::mem::size_of::<RopeStr>() + std::mem::size_of::<(Str, Str)>())?;
+            *self = Str::concat(self, rhs);
+            return Ok(());
+        }
+        let cap = new_byte_len
+            .checked_next_power_of_two()
+            .unwrap_or(new_byte_len)
+            .max(64);
+        let alloc_cap = if crate::sandbox::reserve(cap).is_ok() {
+            cap
+        } else {
+            crate::sandbox::reserve(new_byte_len)?;
+            new_byte_len
+        };
+        let mut buf = String::with_capacity(alloc_cap);
+        buf.push_str(self.as_str());
+        buf.push_str(rhs.as_str());
+        *self = Str::from_buf(buf, new_char_len);
+        Ok(())
+    }
+
+    /// Append a `&str` slice onto `self` in place when uniquely owned.
+    #[inline]
+    pub fn append_str_in_place(&mut self, rhs: &str) -> RtResult<()> {
+        if rhs.is_empty() {
+            return Ok(());
+        }
+        let rhs_chars = count_scalars(rhs);
+        let new_byte_len = self
+            .byte_len()
+            .checked_add(rhs.len())
+            .filter(|&n| n <= isize::MAX as usize)
+            .ok_or_else(|| Fault::out_of_range("str is too long"))?;
+        let new_char_len = self.len() + rhs_chars;
+        if !self.is_inline() {
+            let ptr = self.heap_ptr();
+            let h = unsafe { &*ptr };
+            if h.kind == KIND_BUF && h.rc.get() == 1 {
+                let node = unsafe { &mut *(ptr as *mut BufStr) };
+                let buf = unsafe { &mut *node.buf.get() };
+                if new_byte_len > buf.capacity() {
+                    let doubled = buf.capacity().max(64).saturating_mul(2).max(new_byte_len);
+                    let live = ptl_tensor::budget::read().live;
+                    let extra_doubled = doubled
+                        .saturating_sub(buf.capacity())
+                        .max(doubled.saturating_sub(live));
+                    if crate::sandbox::reserve(extra_doubled).is_ok() {
+                        buf.reserve(doubled - buf.len());
+                    } else {
+                        let need = new_byte_len
+                            .saturating_sub(buf.capacity())
+                            .max(new_byte_len.saturating_sub(live));
+                        crate::sandbox::reserve(need)?;
+                        buf.reserve_exact(new_byte_len - buf.len());
+                    }
+                }
+                buf.push_str(rhs);
+                node.header.byte_len = new_byte_len;
+                node.header.char_len = new_char_len;
+                node.header.hash.set(HASH_UNSET);
+                if node.header.stride.get().is_some() {
+                    node.header.stride.take();
+                }
+                return Ok(());
+            }
+        }
+        let r = Str::from_slice_parts(rhs, rhs_chars);
+        self.append_in_place(&r)
+    }
+
+    /// Owned concatenation (`a + b`) that reuses `a`'s growable buffer in place when unique.
+    #[inline]
+    pub fn concat_owned(mut a: Str, b: &Str) -> RtResult<Str> {
+        a.append_in_place(b)?;
+        Ok(a)
     }
 
     /// `a + b`.
@@ -472,7 +680,7 @@ impl Str {
                 char_len,
                 hash: Cell::new(HASH_UNSET),
                 stride: OnceCell::new(),
-                is_rope: true,
+                kind: KIND_ROPE,
             },
             data: OnceCell::new(),
             rope: Cell::new(Some(Box::new((a.clone(), b.clone())))),
@@ -689,7 +897,7 @@ impl RopeStr {
                 continue;
             }
             let ptr = s.heap_ptr();
-            if !unsafe { (*ptr).is_rope } {
+            if unsafe { (*ptr).kind } != KIND_ROPE {
                 out.push_str(s.as_str_heap());
                 continue;
             }
@@ -901,6 +1109,58 @@ mod tests {
             s = Str::concat(&s, &chunk);
         }
         assert_eq!(s.as_str().len(), 300_100);
+    }
+
+    #[test]
+    fn append_in_place_cow_and_metering() {
+        // Basic growth from inline -> Buf -> amortized append
+        let mut s = Str::empty();
+        let mut expected = String::new();
+        for i in 0..5000 {
+            let chunk = Str::from(format!("spud{i} "));
+            s.append_in_place(&chunk).unwrap();
+            expected.push_str(chunk.as_str());
+        }
+        assert_eq!(s.as_str(), expected);
+        assert_eq!(s.len(), expected.chars().count());
+        assert!(!s.is_rope());
+
+        // COW: clone before append leaves original untouched
+        let snap = s.clone();
+        s.append_str_in_place("TAIL!").unwrap();
+        assert_eq!(snap.as_str(), expected);
+        assert_eq!(s.as_str(), format!("{expected}TAIL!"));
+        assert_eq!(s.py_hash(), hash::str(s.as_str().as_bytes()));
+        assert_eq!(snap.py_hash(), hash::str(snap.as_str().as_bytes()));
+
+        // Unicode stride invalidation on append
+        let mut u = Str::new("héllo 世界");
+        assert_eq!(u.char_at_unchecked(6), '世');
+        u.append_str_in_place("🥔!").unwrap();
+        assert_eq!(u.len(), 10);
+        assert_eq!(u.char_at_unchecked(8), '🥔');
+        assert_eq!(u.char_at_unchecked(9), '!');
+
+        // Sandbox memory limit (R224) triggers on large growth
+        let cfg = crate::sandbox::SandboxConfig {
+            limits: crate::sandbox::SandboxLimits {
+                memory_bytes: Some(4096),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let _g = crate::sandbox::enter(cfg);
+        let mut bomb = Str::new("abcdefgh");
+        let chunk = Str::new(&"x".repeat(512));
+        let mut hit = false;
+        for _ in 0..32 {
+            if let Err(e) = bomb.append_in_place(&chunk) {
+                assert_eq!(e.code, "R224");
+                hit = true;
+                break;
+            }
+        }
+        assert!(hit, "expected R224 memory budget fault on Str::append_in_place");
     }
 
     #[test]

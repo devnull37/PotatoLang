@@ -1,20 +1,26 @@
 //! `dict[K, V]` (DESIGN-YUKON §2.6): insertion-ordered, copy-on-write.
 //!
-//! Two representations behind `Rc<DictStorage>`:
+//! Single-word thin pointer (`NonNull<DictHeader>`, keeping `Value` = 16 bytes) to two layouts
+//! backed by `crate::slab` for small dicts:
 //! - `Compact`: CPython-style compact dict with an `entries` vector in insertion order and an
 //!   open-addressing `indices` table. Deleted entries use `hash == HOLE` (`-1`, which CPython's
 //!   hash functions never produce) so `Entry` avoids an `Option` tag (40 B vs 48 B). Small dicts
 //!   (up to `SMALL = 8` entries) skip `indices` and scan `entries`.
-//! - `Split`: shape-shared dict for homogeneous records (CSV rows, JSON objects). Every row shares
-//!   one `Rc<DictShape>` holding keys, cached hashes, and (if > `SMALL`) an index table; each dict
-//!   stores only `Box<[Value]>`. Mutating an existing key stays `Split`; inserting a new key or
-//!   deleting a key demotes seamlessly to `Compact` while preserving COW isolation.
+//! - `Split`: single-allocation shape-shared dict for homogeneous records (CSV rows, JSON
+//!   objects). `SplitNode` stores the shared `Rc<DictShape>` and its trailing `[Value]` inline
+//!   in ONE allocation (halving alloc/free traffic and removing a pointer indirection on every
+//!   lookup). Mutating an existing key stays `Split`; inserting a new key or deleting a key
+//!   demotes seamlessly to `Compact` while preserving COW isolation.
 
+use std::alloc::Layout;
+use std::cell::{Cell, UnsafeCell};
+use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
 use crate::error::{Fault, RtResult};
 use crate::hash::spread;
 use crate::nest::{drop_all, owns_values};
+use crate::slab;
 use crate::string::Str;
 use crate::value::Value;
 
@@ -98,8 +104,6 @@ impl DictShape {
     #[inline]
     pub fn find_str(&self, key: &Str) -> Option<usize> {
         if self.indices.is_empty() {
-            // Fast linear scan over contiguous 8-byte `Str`s (fits in 1 cache line for <= 8 keys).
-            // For inline SSO-7 keys `k == key` is a single u64 compare (no hashing needed).
             if key.is_inline() {
                 for (ix, k) in self.keys.iter().enumerate() {
                     if k == key {
@@ -139,7 +143,6 @@ impl DictShape {
 
     #[inline]
     fn find(&self, key: &Value) -> Option<usize> {
-        // In Python, only a `str` can equal a `str`.
         match key {
             Value::Str(k) => self.find_str(k),
             _ => None,
@@ -162,24 +165,145 @@ struct CompactDict {
     len: usize,
 }
 
-#[derive(Clone)]
-enum DictStorage {
-    Compact(CompactDict),
-    Split {
-        shape: Rc<DictShape>,
-        values: Box<[Value]>,
-    },
+#[repr(C, align(8))]
+struct DictHeader {
+    rc: Cell<usize>,
+    len: u32,
+    is_split: bool,
 }
 
-impl Default for DictStorage {
+#[repr(C, align(8))]
+struct SplitNode {
+    header: DictHeader,
+    shape: Rc<DictShape>,
+}
+
+#[repr(C, align(8))]
+struct CompactNode {
+    header: DictHeader,
+    inner: UnsafeCell<CompactDict>,
+}
+
+const DICT_ALIGN: usize = 8;
+const SPLIT_VALUES_OFFSET: usize = std::mem::size_of::<SplitNode>();
+const _: () = assert!(std::mem::align_of::<DictHeader>() <= DICT_ALIGN);
+const _: () = assert!(std::mem::align_of::<SplitNode>() <= DICT_ALIGN);
+const _: () = assert!(std::mem::align_of::<CompactNode>() <= DICT_ALIGN);
+const _: () = assert!(SPLIT_VALUES_OFFSET % DICT_ALIGN == 0);
+const _: () = assert!(std::mem::align_of::<Value>() <= DICT_ALIGN);
+
+#[inline(always)]
+fn split_layout(len: usize) -> Layout {
+    let bytes = len
+        .checked_mul(std::mem::size_of::<Value>())
+        .and_then(|b| SPLIT_VALUES_OFFSET.checked_add(b))
+        .expect("split dict allocation size overflow");
+    Layout::from_size_align(bytes, DICT_ALIGN).expect("valid split dict layout")
+}
+
+#[inline(always)]
+fn compact_layout() -> Layout {
+    Layout::new::<CompactNode>()
+}
+
+#[inline(always)]
+unsafe fn split_values_ptr(p: *mut SplitNode) -> *mut Value {
+    unsafe { (p as *mut u8).add(SPLIT_VALUES_OFFSET) as *mut Value }
+}
+
+/// Thin single-word pointer to `SplitNode` or `CompactNode`.
+#[repr(transparent)]
+pub struct Dict(NonNull<DictHeader>);
+
+const _: () = assert!(std::mem::size_of::<Dict>() == std::mem::size_of::<usize>());
+
+impl Clone for Dict {
     #[inline]
-    fn default() -> Self {
-        DictStorage::Compact(CompactDict::default())
+    fn clone(&self) -> Dict {
+        let h = unsafe { self.0.as_ref() };
+        let rc = h.rc.get();
+        if rc == usize::MAX {
+            std::process::abort();
+        }
+        h.rc.set(rc + 1);
+        Dict(self.0)
     }
 }
 
-#[derive(Clone, Default)]
-pub struct Dict(Rc<DictStorage>);
+impl Default for Dict {
+    #[inline]
+    fn default() -> Dict {
+        Dict::from_compact(CompactDict::default())
+    }
+}
+
+impl Drop for Dict {
+    #[inline]
+    fn drop(&mut self) {
+        let h = unsafe { self.0.as_ref() };
+        let rc = h.rc.get();
+        if rc > 1 {
+            h.rc.set(rc - 1);
+            return;
+        }
+        unsafe { drop_dict_slow(self.0.as_ptr()) };
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn drop_dict_slow(ptr: *mut DictHeader) {
+    if unsafe { (*ptr).is_split } {
+        let split = ptr as *mut SplitNode;
+        let len = unsafe { (*split).header.len as usize };
+        let vals_ptr = unsafe { split_values_ptr(split) };
+        let vals = unsafe { std::slice::from_raw_parts_mut(vals_ptr, len) };
+        if vals.iter().any(owns_values) {
+            let mut work = Vec::with_capacity(len);
+            for v in vals.iter_mut() {
+                if owns_values(v) {
+                    work.push(std::mem::replace(v, Value::None));
+                }
+            }
+            drop_all(work);
+        }
+        for i in 0..len {
+            unsafe { ptr::drop_in_place(vals_ptr.add(i)) };
+        }
+        unsafe {
+            ptr::drop_in_place(&mut (*split).shape);
+            slab::dealloc(ptr as *mut u8, split_layout(len));
+        }
+    } else {
+        let compact = ptr as *mut CompactNode;
+        let inner = unsafe { &mut *(*compact).inner.get() };
+        let nested = inner
+            .entries
+            .iter()
+            .any(|e| e.hash != HOLE && (owns_values(&e.value) || owns_values(&e.key)));
+        if nested {
+            let mut work = Vec::new();
+            for e in inner.entries.drain(..) {
+                if e.hash == HOLE {
+                    continue;
+                }
+                if owns_values(&e.key) {
+                    work.push(e.key);
+                }
+                if owns_values(&e.value) {
+                    work.push(e.value);
+                }
+            }
+            inner.indices.clear();
+            inner.len = 0;
+            drop_all(work);
+        }
+        unsafe {
+            ptr::drop_in_place(compact);
+            slab::dealloc(ptr as *mut u8, compact_layout());
+        }
+    }
+}
 
 impl CompactDict {
     fn find(&self, hash: i64, key: &Value) -> Option<usize> {
@@ -204,9 +328,6 @@ impl CompactDict {
         }
     }
 
-    /// [`CompactDict::find`] for a `str` key: skips hashing on small inline-key lookups,
-    /// otherwise compares cached hash and `Str::eq`. Tombstones hold `Value::None` so they never
-    /// match `Value::Str`.
     #[inline]
     fn find_str(&self, key: &Str) -> Option<usize> {
         if self.indices.is_empty() {
@@ -247,8 +368,6 @@ impl CompactDict {
         }
     }
 
-    /// Probe once for a `str` key in a hashed table: returns `Ok(entry_ix)` if found or
-    /// `Err(empty_table_slot)` if absent.
     #[inline]
     fn probe_str_hashed(&self, hash: i64, key: &Str) -> Result<usize, usize> {
         debug_assert!(!self.indices.is_empty());
@@ -267,7 +386,6 @@ impl CompactDict {
         }
     }
 
-    /// Rebuild `indices` for at least `min_len` live entries, dropping holes.
     fn rebuild(&mut self, min_len: usize) {
         if self.entries.len() != self.len {
             self.entries.retain(|e| e.hash != HOLE);
@@ -276,7 +394,6 @@ impl CompactDict {
         while size * 3 < (min_len + 1) * 4 {
             size *= 2;
         }
-        // Keep room so the next inserts do not rebuild right away.
         let size = size.max(8) * 2;
         self.indices.clear();
         self.indices.resize(size, EMPTY);
@@ -296,7 +413,6 @@ impl CompactDict {
             self.len += 1;
             return;
         }
-        // Every entry (live or hole) owns one index slot; keep the table at most 3/4 full.
         if (self.entries.len() + 1) * 4 > self.indices.len() * 3 {
             self.rebuild(self.len + 1);
         }
@@ -330,33 +446,160 @@ impl CompactDict {
     }
 }
 
-impl DictStorage {
-    fn into_compact(&mut self) -> &mut CompactDict {
-        if let DictStorage::Split { shape, values } = self {
-            let n = shape.len();
-            let mut entries = Vec::with_capacity(n);
-            for i in 0..n {
+impl Dict {
+    #[inline]
+    fn from_compact(inner: CompactDict) -> Dict {
+        let raw = unsafe { slab::alloc(compact_layout()) };
+        let node = raw as *mut CompactNode;
+        unsafe {
+            ptr::write(
+                node,
+                CompactNode {
+                    header: DictHeader {
+                        rc: Cell::new(1),
+                        len: 0,
+                        is_split: false,
+                    },
+                    inner: UnsafeCell::new(inner),
+                },
+            );
+            Dict(NonNull::new_unchecked(node as *mut DictHeader))
+        }
+    }
+
+    #[inline]
+    fn alloc_split_from_iter(shape: Rc<DictShape>, iter: impl ExactSizeIterator<Item = Value>) -> Dict {
+        let len = shape.len();
+        debug_assert_eq!(len, iter.len());
+        let raw = unsafe { slab::alloc(split_layout(len)) };
+        let node = raw as *mut SplitNode;
+        unsafe {
+            ptr::write(
+                node,
+                SplitNode {
+                    header: DictHeader {
+                        rc: Cell::new(1),
+                        len: len as u32,
+                        is_split: true,
+                    },
+                    shape,
+                },
+            );
+            let dst = split_values_ptr(node);
+            for (i, v) in iter.enumerate() {
+                ptr::write(dst.add(i), v);
+            }
+            Dict(NonNull::new_unchecked(node as *mut DictHeader))
+        }
+    }
+
+    #[inline(always)]
+    fn is_split(&self) -> bool {
+        unsafe { self.0.as_ref().is_split }
+    }
+
+    #[inline(always)]
+    fn as_compact(&self) -> &CompactDict {
+        debug_assert!(!self.is_split());
+        let node = self.0.as_ptr() as *const CompactNode;
+        unsafe { &*(*node).inner.get() }
+    }
+
+    #[inline(always)]
+    fn as_split(&self) -> (&Rc<DictShape>, &[Value]) {
+        debug_assert!(self.is_split());
+        let node = self.0.as_ptr() as *mut SplitNode;
+        unsafe {
+            let len = (*node).header.len as usize;
+            let vals = std::slice::from_raw_parts(split_values_ptr(node), len);
+            (&(*node).shape, vals)
+        }
+    }
+
+    /// Ensure this dict is uniquely owned (`rc == 1`), cloning if shared.
+    #[inline]
+    fn ensure_unique(&mut self) {
+        let h = unsafe { self.0.as_ref() };
+        if h.rc.get() == 1 {
+            return;
+        }
+        self.clone_unique_slow();
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn clone_unique_slow(&mut self) {
+        let fresh = if self.is_split() {
+            let (shape, vals) = self.as_split();
+            Self::alloc_split_from_iter(shape.clone(), vals.iter().cloned())
+        } else {
+            Self::from_compact(self.as_compact().clone())
+        };
+        *self = fresh;
+    }
+
+    /// Ensure unique ownership and compact representation, demoting a `Split` dict if needed.
+    #[inline]
+    fn ensure_compact_mut(&mut self) -> &mut CompactDict {
+        if !self.is_split() {
+            self.ensure_unique();
+            let node = self.0.as_ptr() as *mut CompactNode;
+            return unsafe { &mut *(*node).inner.get() };
+        }
+        self.demote_to_compact_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn demote_to_compact_slow(&mut self) -> &mut CompactDict {
+        let ptr = self.0.as_ptr();
+        let split = ptr as *mut SplitNode;
+        let rc = unsafe { (*split).header.rc.get() };
+        let len = unsafe { (*split).header.len as usize };
+        let vals_ptr = unsafe { split_values_ptr(split) };
+        let shape = unsafe { &(*split).shape };
+        let mut entries = Vec::with_capacity(len);
+        let indices = shape.indices.to_vec();
+        if rc == 1 {
+            for i in 0..len {
+                let v = unsafe { ptr::read(vals_ptr.add(i)) };
                 entries.push(Entry {
                     hash: shape.hashes[i],
                     key: shape.key_values[i].clone(),
-                    value: std::mem::replace(&mut values[i], Value::None),
+                    value: v,
                 });
             }
-            let indices = shape.indices.to_vec();
-            *self = DictStorage::Compact(CompactDict {
+            unsafe {
+                ptr::drop_in_place(&mut (*split).shape);
+                slab::dealloc(ptr as *mut u8, split_layout(len));
+            }
+            let fresh = Self::from_compact(CompactDict {
                 entries,
                 indices,
-                len: n,
+                len,
+            });
+            // Replace raw pointer directly without running `Drop` on the already-freed SplitNode.
+            self.0 = fresh.0;
+            std::mem::forget(fresh);
+        } else {
+            for i in 0..len {
+                let v = unsafe { (*vals_ptr.add(i)).clone() };
+                entries.push(Entry {
+                    hash: shape.hashes[i],
+                    key: shape.key_values[i].clone(),
+                    value: v,
+                });
+            }
+            *self = Self::from_compact(CompactDict {
+                entries,
+                indices,
+                len,
             });
         }
-        match self {
-            DictStorage::Compact(c) => c,
-            DictStorage::Split { .. } => unreachable!(),
-        }
+        let node = self.0.as_ptr() as *mut CompactNode;
+        unsafe { &mut *(*node).inner.get() }
     }
-}
 
-impl Dict {
     #[inline]
     pub fn new() -> Dict {
         Dict::default()
@@ -365,33 +608,69 @@ impl Dict {
     /// Build a split-table dict sharing `shape` (CSV rows, JSON objects).
     #[inline]
     pub fn from_shape(shape: Rc<DictShape>, values: Box<[Value]>) -> Dict {
-        debug_assert_eq!(shape.len(), values.len());
-        Dict(Rc::new(DictStorage::Split { shape, values }))
+        Self::from_shape_vec(shape, values.into_vec())
     }
 
-    /// Build a split-table dict from a pre-sized `Vec<Value>` (zero realloc when `len == cap`).
+    /// Build a single-allocation split-table dict from a `Vec<Value>`.
     #[inline]
-    pub fn from_shape_vec(shape: Rc<DictShape>, values: Vec<Value>) -> Dict {
-        debug_assert_eq!(shape.len(), values.len());
-        Dict(Rc::new(DictStorage::Split {
-            shape,
-            values: values.into_boxed_slice(),
-        }))
+    pub fn from_shape_vec(shape: Rc<DictShape>, mut values: Vec<Value>) -> Dict {
+        Self::from_shape_drain(shape, &mut values)
+    }
+
+    /// Build a single-allocation split-table dict by moving all elements out of `values`,
+    /// leaving `values` empty with its allocation intact for reuse across rows!
+    #[inline]
+    pub fn from_shape_drain(shape: Rc<DictShape>, values: &mut Vec<Value>) -> Dict {
+        Self::from_shape_drain_tail(shape, values, 0)
+    }
+
+    /// Build a single-allocation split-table dict by moving `values[base..]` directly into the
+    /// trailing `SplitNode` buffer and truncating `values` back to `base` (supports nested parsing
+    /// with a single reusable scratch `Vec`).
+    #[inline]
+    pub fn from_shape_drain_tail(
+        shape: Rc<DictShape>,
+        values: &mut Vec<Value>,
+        base: usize,
+    ) -> Dict {
+        let len = shape.len();
+        debug_assert_eq!(len, values.len() - base);
+        let raw = unsafe { slab::alloc(split_layout(len)) };
+        let node = raw as *mut SplitNode;
+        unsafe {
+            ptr::write(
+                node,
+                SplitNode {
+                    header: DictHeader {
+                        rc: Cell::new(1),
+                        len: len as u32,
+                        is_split: true,
+                    },
+                    shape,
+                },
+            );
+            let dst = split_values_ptr(node);
+            ptr::copy_nonoverlapping(values.as_ptr().add(base), dst, len);
+            values.set_len(base);
+            Dict(NonNull::new_unchecked(node as *mut DictHeader))
+        }
     }
 
     /// Shape and values slice if this dict is split-table (used by VM shape inline caches).
-    #[inline]
+    #[inline(always)]
     pub fn split_parts(&self) -> Option<(&Rc<DictShape>, &[Value])> {
-        match &*self.0 {
-            DictStorage::Split { shape, values } => Some((shape, values)),
-            DictStorage::Compact(_) => None,
+        if self.is_split() {
+            Some(self.as_split())
+        } else {
+            None
         }
     }
 
     /// Shape-cached lookup: 1 pointer compare + 1 slice load on hit.
-    #[inline]
+    #[inline(always)]
     pub fn get_by_shape(&self, shape: &Rc<DictShape>, slot: usize) -> Option<&Value> {
-        if let DictStorage::Split { shape: s, values } = &*self.0 {
+        if self.is_split() {
+            let (s, values) = self.as_split();
             if Rc::ptr_eq(s, shape) {
                 return values.get(slot);
             }
@@ -409,20 +688,22 @@ impl Dict {
         if n > SMALL {
             inner.rebuild(n);
         }
-        Dict(Rc::new(DictStorage::Compact(inner)))
+        Dict::from_compact(inner)
     }
 
-    /// `d[k] = v` with `hash == k.py_hash()` already known (callers that reuse one key for
-    /// many dicts hash it once). Returns the old value.
+    /// `d[k] = v` with `hash == k.py_hash()` already known. Returns the old value.
     pub fn insert_hashed(&mut self, hash: i64, key: Value, value: Value) -> Option<Value> {
         debug_assert_eq!(key.py_hash().ok(), Some(hash));
-        let storage = self.make_mut();
-        if let DictStorage::Split { shape, values } = storage {
-            if let Some(ix) = shape.find(&key) {
-                return Some(std::mem::replace(&mut values[ix], value));
+        if self.is_split() {
+            let found = self.as_split().0.find(&key);
+            if let Some(ix) = found {
+                self.ensure_unique();
+                let node = self.0.as_ptr() as *mut SplitNode;
+                let slot = unsafe { &mut *split_values_ptr(node).add(ix) };
+                return Some(std::mem::replace(slot, value));
             }
         }
-        let inner = storage.into_compact();
+        let inner = self.ensure_compact_mut();
         if let Some(ix) = inner.find(hash, &key) {
             return Some(std::mem::replace(&mut inner.entries[ix].value, value));
         }
@@ -430,8 +711,6 @@ impl Dict {
         None
     }
 
-    /// A dict of `(hash, key, value)` triples whose keys are pairwise distinct (no two equal
-    /// in Python) and whose hashes are `key.py_hash()`: no lookups while it is built.
     #[allow(dead_code)]
     pub(crate) fn from_distinct_hashed(items: impl ExactSizeIterator<Item = (i64, Value, Value)>) -> Dict {
         let n = items.len();
@@ -451,7 +730,7 @@ impl Dict {
         debug_assert!(inner.entries.iter().enumerate().all(|(i, a)| inner.entries[..i]
             .iter()
             .all(|b| !a.key.py_eq(&b.key))));
-        Dict(Rc::new(DictStorage::Compact(inner)))
+        Dict::from_compact(inner)
     }
 
     pub fn from_pairs(pairs: impl IntoIterator<Item = (Value, Value)>) -> RtResult<Dict> {
@@ -463,25 +742,21 @@ impl Dict {
     }
 
     #[inline]
-    fn make_mut(&mut self) -> &mut DictStorage {
-        Rc::make_mut(&mut self.0)
-    }
-
-    #[inline]
     pub fn ptr_eq(a: &Dict, b: &Dict) -> bool {
-        Rc::ptr_eq(&a.0, &b.0)
+        a.0 == b.0
     }
 
     #[inline]
     pub fn is_unique(&self) -> bool {
-        Rc::strong_count(&self.0) == 1
+        unsafe { self.0.as_ref().rc.get() == 1 }
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        match &*self.0 {
-            DictStorage::Compact(c) => c.len,
-            DictStorage::Split { values, .. } => values.len(),
+        if self.is_split() {
+            unsafe { self.0.as_ref().len as usize }
+        } else {
+            self.as_compact().len
         }
     }
 
@@ -493,32 +768,40 @@ impl Dict {
     /// `d.get(k)`: `None` when absent. R206 if `k` is unhashable.
     pub fn get(&self, key: &Value) -> RtResult<Option<&Value>> {
         let h = key.py_hash()?;
-        Ok(match &*self.0 {
-            DictStorage::Compact(c) => c.find(h, key).map(|ix| &c.entries[ix].value),
-            DictStorage::Split { shape, values } => shape.find(key).map(|ix| &values[ix]),
+        Ok(if self.is_split() {
+            let (shape, values) = self.as_split();
+            shape.find(key).map(|ix| &values[ix])
+        } else {
+            let c = self.as_compact();
+            c.find(h, key).map(|ix| &c.entries[ix].value)
         })
     }
 
     /// `d.get(k)` for a `str` key (never fails: a `str` is hashable).
     #[inline]
     pub fn get_str(&self, key: &Str) -> Option<&Value> {
-        match &*self.0 {
-            DictStorage::Compact(c) => c.find_str(key).map(|ix| &c.entries[ix].value),
-            DictStorage::Split { shape, values } => shape.find_str(key).map(|ix| &values[ix]),
+        if self.is_split() {
+            let (shape, values) = self.as_split();
+            shape.find_str(key).map(|ix| &values[ix])
+        } else {
+            let c = self.as_compact();
+            c.find_str(key).map(|ix| &c.entries[ix].value)
         }
     }
 
-    /// `d[k] = v` for a `str` key, in place when this dict is the only owner. Returns the old
-    /// value.
+    /// `d[k] = v` for a `str` key, in place when this dict is the only owner. Returns the old value.
     #[inline]
     pub fn insert_str(&mut self, key: &Str, value: Value) -> Option<Value> {
-        let storage = self.make_mut();
-        if let DictStorage::Split { shape, values } = storage {
-            if let Some(ix) = shape.find_str(key) {
-                return Some(std::mem::replace(&mut values[ix], value));
+        if self.is_split() {
+            let found = self.as_split().0.find_str(key);
+            if let Some(ix) = found {
+                self.ensure_unique();
+                let node = self.0.as_ptr() as *mut SplitNode;
+                let slot = unsafe { &mut *split_values_ptr(node).add(ix) };
+                return Some(std::mem::replace(slot, value));
             }
         }
-        let inner = storage.into_compact();
+        let inner = self.ensure_compact_mut();
         if inner.indices.is_empty() {
             if let Some(ix) = inner.find_str(key) {
                 return Some(std::mem::replace(&mut inner.entries[ix].value, value));
@@ -556,23 +839,24 @@ impl Dict {
         key: &Str,
         f: impl FnOnce(Option<&Value>) -> Result<Value, E>,
     ) -> Result<(), E> {
-        let storage = self.make_mut();
-        if let DictStorage::Split { shape, values } = storage {
-            if let Some(ix) = shape.find_str(key) {
-                let new_v = f(Some(&values[ix]))?;
-                values[ix] = new_v;
+        if self.is_split() {
+            let found = self.as_split().0.find_str(key);
+            if let Some(ix) = found {
+                let new_v = f(Some(&self.as_split().1[ix]))?;
+                self.ensure_unique();
+                let node = self.0.as_ptr() as *mut SplitNode;
+                unsafe {
+                    *split_values_ptr(node).add(ix) = new_v;
+                }
                 return Ok(());
             }
             let new_v = f(None)?;
-            let inner = storage.into_compact();
+            let inner = self.ensure_compact_mut();
             let hash = key.py_hash();
             inner.insert_new(hash, Value::Str(key.clone()), new_v);
             return Ok(());
         }
-        let inner = match storage {
-            DictStorage::Compact(c) => c,
-            DictStorage::Split { .. } => unreachable!(),
-        };
+        let inner = self.ensure_compact_mut();
         if inner.indices.is_empty() {
             if let Some(ix) = inner.find_str(key) {
                 let new_v = f(Some(&inner.entries[ix].value))?;
@@ -611,28 +895,33 @@ impl Dict {
 
     /// `d[k]`: R214 when absent.
     pub fn index(&self, key: &Value) -> RtResult<&Value> {
-        self.get(key)?.ok_or_else(|| Fault::missing_key("key is not in the dict"))
+        self.get(key)?
+            .ok_or_else(|| Fault::missing_key("key is not in the dict"))
     }
 
     /// `k in d`.
     pub fn contains(&self, key: &Value) -> RtResult<bool> {
         let h = key.py_hash()?;
-        Ok(match &*self.0 {
-            DictStorage::Compact(c) => c.find(h, key).is_some(),
-            DictStorage::Split { shape, .. } => shape.find(key).is_some(),
+        Ok(if self.is_split() {
+            self.as_split().0.find(key).is_some()
+        } else {
+            self.as_compact().find(h, key).is_some()
         })
     }
 
     /// `d[k] = v`. Returns the old value.
     pub fn insert(&mut self, key: Value, value: Value) -> RtResult<Option<Value>> {
         let h = key.py_hash()?;
-        let storage = self.make_mut();
-        if let DictStorage::Split { shape, values } = storage {
-            if let Some(ix) = shape.find(&key) {
-                return Ok(Some(std::mem::replace(&mut values[ix], value)));
+        if self.is_split() {
+            let found = self.as_split().0.find(&key);
+            if let Some(ix) = found {
+                self.ensure_unique();
+                let node = self.0.as_ptr() as *mut SplitNode;
+                let slot = unsafe { &mut *split_values_ptr(node).add(ix) };
+                return Ok(Some(std::mem::replace(slot, value)));
             }
         }
-        let inner = storage.into_compact();
+        let inner = self.ensure_compact_mut();
         if let Some(ix) = inner.find(h, &key) {
             return Ok(Some(std::mem::replace(&mut inner.entries[ix].value, value)));
         }
@@ -643,13 +932,14 @@ impl Dict {
     /// `d.pop(k)` / `del d[k]`: the value, or `None` when absent.
     pub fn remove(&mut self, key: &Value) -> RtResult<Option<Value>> {
         let h = key.py_hash()?;
-        let found = match &*self.0 {
-            DictStorage::Compact(c) => c.find(h, key),
-            DictStorage::Split { shape, .. } => shape.find(key),
+        let found = if self.is_split() {
+            self.as_split().0.find(key)
+        } else {
+            self.as_compact().find(h, key)
         };
         match found {
             None => Ok(None),
-            Some(ix) => Ok(Some(self.make_mut().into_compact().remove_at(ix).value)),
+            Some(ix) => Ok(Some(self.ensure_compact_mut().remove_at(ix).value)),
         }
     }
 
@@ -663,33 +953,34 @@ impl Dict {
 
     /// `d.popitem()`: removes the last inserted pair (R214 on an empty dict, like Python's KeyError).
     pub fn popitem(&mut self) -> RtResult<(Value, Value)> {
-        let ix = match &*self.0 {
-            DictStorage::Compact(c) => c.entries.iter().rposition(|e| e.hash != HOLE),
-            DictStorage::Split { values, .. } => values.len().checked_sub(1),
+        let ix = if self.is_split() {
+            self.len().checked_sub(1)
+        } else {
+            self.as_compact().entries.iter().rposition(|e| e.hash != HOLE)
         };
         let Some(ix) = ix else {
             return Err(Fault::missing_key("popitem(): dictionary is empty"));
         };
-        let e = self.make_mut().into_compact().remove_at(ix);
+        let e = self.ensure_compact_mut().remove_at(ix);
         Ok((e.key, e.value))
     }
 
     /// `d.setdefault(k, default)`: the value now stored for `k`.
     pub fn setdefault(&mut self, key: Value, default: Value) -> RtResult<Value> {
         let h = key.py_hash()?;
-        match &*self.0 {
-            DictStorage::Compact(c) => {
-                if let Some(ix) = c.find(h, &key) {
-                    return Ok(c.entries[ix].value.clone());
-                }
+        if self.is_split() {
+            let (shape, values) = self.as_split();
+            if let Some(ix) = shape.find(&key) {
+                return Ok(values[ix].clone());
             }
-            DictStorage::Split { shape, values } => {
-                if let Some(ix) = shape.find(&key) {
-                    return Ok(values[ix].clone());
-                }
+        } else {
+            let c = self.as_compact();
+            if let Some(ix) = c.find(h, &key) {
+                return Ok(c.entries[ix].value.clone());
             }
         }
-        self.make_mut().into_compact().insert_new(h, key, default.clone());
+        self.ensure_compact_mut()
+            .insert_new(h, key, default.clone());
         Ok(default)
     }
 
@@ -698,16 +989,19 @@ impl Dict {
         if Dict::ptr_eq(self, other) {
             return;
         }
-        match &*other.0 {
-            DictStorage::Compact(o) => {
-                for e in o.entries.iter().filter(|e| e.hash != HOLE) {
-                    self.insert_hashed(e.hash, e.key.clone(), e.value.clone());
-                }
+        if other.is_split() {
+            let (shape, values) = other.as_split();
+            for i in 0..values.len() {
+                self.insert_hashed(
+                    shape.hashes[i],
+                    shape.key_values[i].clone(),
+                    values[i].clone(),
+                );
             }
-            DictStorage::Split { shape, values } => {
-                for i in 0..values.len() {
-                    self.insert_hashed(shape.hashes[i], shape.key_values[i].clone(), values[i].clone());
-                }
+        } else {
+            let o = other.as_compact();
+            for e in o.entries.iter().filter(|e| e.hash != HOLE) {
+                self.insert_hashed(e.hash, e.key.clone(), e.value.clone());
             }
         }
     }
@@ -718,12 +1012,14 @@ impl Dict {
 
     /// Pairs in insertion order.
     pub fn iter(&self) -> DictIter<'_> {
-        DictIter(match &*self.0 {
-            DictStorage::Compact(c) => DictIterInner::Compact(c.entries.iter()),
-            DictStorage::Split { shape, values } => DictIterInner::Split {
+        DictIter(if self.is_split() {
+            let (shape, values) = self.as_split();
+            DictIterInner::Split {
                 keys: shape.key_values.iter(),
                 values: values.iter(),
-            },
+            }
+        } else {
+            DictIterInner::Compact(self.as_compact().entries.iter())
         })
     }
 
@@ -737,36 +1033,37 @@ impl Dict {
 
     /// Keys with their stored hashes (used by `set(d)`).
     pub(crate) fn hashed_keys(&self) -> DictHashedKeys<'_> {
-        DictHashedKeys(match &*self.0 {
-            DictStorage::Compact(c) => DictHashedKeysInner::Compact(c.entries.iter()),
-            DictStorage::Split { shape, .. } => DictHashedKeysInner::Split {
+        DictHashedKeys(if self.is_split() {
+            let (shape, _) = self.as_split();
+            DictHashedKeysInner::Split {
                 hashes: shape.hashes.iter(),
                 keys: shape.key_values.iter(),
-            },
+            }
+        } else {
+            DictHashedKeysInner::Compact(self.as_compact().entries.iter())
         })
     }
 
     /// The pair at raw position `pos` and the next position to look at (for owned iterators
     /// that survive writes to other copies). `None` at the end.
     pub(crate) fn entry_from(&self, mut pos: usize) -> Option<(usize, &Value, &Value)> {
-        match &*self.0 {
-            DictStorage::Compact(c) => {
-                while pos < c.entries.len() {
-                    let e = &c.entries[pos];
-                    if e.hash != HOLE {
-                        return Some((pos + 1, &e.key, &e.value));
-                    }
-                    pos += 1;
-                }
+        if self.is_split() {
+            let (shape, values) = self.as_split();
+            if pos < values.len() {
+                Some((pos + 1, &shape.key_values[pos], &values[pos]))
+            } else {
                 None
             }
-            DictStorage::Split { shape, values } => {
-                if pos < values.len() {
-                    Some((pos + 1, &shape.key_values[pos], &values[pos]))
-                } else {
-                    None
+        } else {
+            let c = self.as_compact();
+            while pos < c.entries.len() {
+                let e = &c.entries[pos];
+                if e.hash != HOLE {
+                    return Some((pos + 1, &e.key, &e.value));
                 }
+                pos += 1;
             }
+            None
         }
     }
 }
@@ -831,18 +1128,18 @@ impl<'a> Iterator for DictHashedKeys<'a> {
 
 impl Dict {
     /// `==` for `Value::py_eq`: same length and keys now, the value pairs queued.
-    pub(crate) fn queue_eq<'a>(&'a self, other: &'a Dict, pending: &mut Vec<(&'a Value, &'a Value)>) -> bool {
+    pub(crate) fn queue_eq<'a>(
+        &'a self,
+        other: &'a Dict,
+        pending: &mut Vec<(&'a Value, &'a Value)>,
+    ) -> bool {
         if Dict::ptr_eq(self, other) {
             return true;
         }
         if self.len() != other.len() {
             return false;
         }
-        if let (
-            DictStorage::Split { shape: s1, values: v1 },
-            DictStorage::Split { shape: s2, values: v2 },
-        ) = (&*self.0, &*other.0)
-        {
+        if let (Some((s1, v1)), Some((s2, v2))) = (self.split_parts(), other.split_parts()) {
             if Rc::ptr_eq(s1, s2) {
                 for (a, b) in v1.iter().zip(v2.iter()) {
                     pending.push((a, b));
@@ -860,9 +1157,12 @@ impl Dict {
     }
 
     fn get_by_hash(&self, hash: i64, key: &Value) -> Option<&Value> {
-        match &*self.0 {
-            DictStorage::Compact(c) => c.find(hash, key).map(|ix| &c.entries[ix].value),
-            DictStorage::Split { shape, values } => shape.find(key).map(|ix| &values[ix]),
+        if self.is_split() {
+            let (shape, values) = self.as_split();
+            shape.find(key).map(|ix| &values[ix])
+        } else {
+            let c = self.as_compact();
+            c.find(hash, key).map(|ix| &c.entries[ix].value)
         }
     }
 
@@ -872,50 +1172,34 @@ impl Dict {
 
     /// Move the keys and values to `out` when this value is the only owner (iterative drop).
     pub(crate) fn take_owned(&mut self, out: &mut Vec<Value>) {
-        if let Some(storage) = Rc::get_mut(&mut self.0) {
-            match storage {
-                DictStorage::Compact(inner) => {
-                    for e in inner.entries.drain(..) {
-                        if e.hash == HOLE {
-                            continue;
-                        }
-                        if owns_values(&e.key) {
-                            out.push(e.key);
-                        }
-                        if owns_values(&e.value) {
-                            out.push(e.value);
-                        }
-                    }
-                    inner.indices.clear();
-                    inner.len = 0;
-                }
-                DictStorage::Split { values, .. } => {
-                    // Keys in a DictShape are always Str (never containers).
-                    for v in values.iter_mut() {
-                        if owns_values(v) {
-                            out.push(std::mem::replace(v, Value::None));
-                        }
-                    }
+        if !self.is_unique() {
+            return;
+        }
+        if self.is_split() {
+            let node = self.0.as_ptr() as *mut SplitNode;
+            let len = unsafe { (*node).header.len as usize };
+            let vals = unsafe { std::slice::from_raw_parts_mut(split_values_ptr(node), len) };
+            for v in vals.iter_mut() {
+                if owns_values(v) {
+                    out.push(std::mem::replace(v, Value::None));
                 }
             }
-        }
-    }
-}
-
-/// Nested values are dropped from a work list, never by recursion (see `nest`).
-impl Drop for Dict {
-    fn drop(&mut self) {
-        let nested = Rc::get_mut(&mut self.0).is_some_and(|storage| match storage {
-            DictStorage::Compact(inner) => inner
-                .entries
-                .iter()
-                .any(|e| e.hash != HOLE && (owns_values(&e.value) || owns_values(&e.key))),
-            DictStorage::Split { values, .. } => values.iter().any(owns_values),
-        });
-        if nested {
-            let mut items = Vec::new();
-            self.take_owned(&mut items);
-            drop_all(items);
+        } else {
+            let node = self.0.as_ptr() as *mut CompactNode;
+            let inner = unsafe { &mut *(*node).inner.get() };
+            for e in inner.entries.drain(..) {
+                if e.hash == HOLE {
+                    continue;
+                }
+                if owns_values(&e.key) {
+                    out.push(e.key);
+                }
+                if owns_values(&e.value) {
+                    out.push(e.value);
+                }
+            }
+            inner.indices.clear();
+            inner.len = 0;
         }
     }
 }
@@ -929,11 +1213,7 @@ impl PartialEq for Dict {
         if self.len() != other.len() {
             return false;
         }
-        if let (
-            DictStorage::Split { shape: s1, values: v1 },
-            DictStorage::Split { shape: s2, values: v2 },
-        ) = (&*self.0, &*other.0)
-        {
+        if let (Some((s1, v1)), Some((s2, v2))) = (self.split_parts(), other.split_parts()) {
             if Rc::ptr_eq(s1, s2) {
                 return v1.iter().zip(v2.iter()).all(|(a, b)| a.py_eq(b));
             }
@@ -975,24 +1255,30 @@ mod tests {
                 assert!(a.insert_str(&k, Value::Int(i as i64)).is_none());
                 b.insert(Value::Str(k), Value::Int(i as i64)).unwrap();
             }
-            // Mixed keys: an int key never matches a str lookup.
             a.insert(Value::Int(7), Value::Int(-1)).unwrap();
             assert!(a.get_str(&Str::from("7")).is_none());
             for i in 0..n + 2 {
                 let k = Str::from(format!("key{i}"));
                 let want = b.get(&Value::Str(k.clone())).unwrap().cloned();
                 assert_eq!(
-                    a.get_str(&k).cloned().map(|v| v.py_eq(&want.clone().unwrap())),
+                    a.get_str(&k)
+                        .cloned()
+                        .map(|v| v.py_eq(&want.clone().unwrap())),
                     want.as_ref().map(|_| true)
                 );
             }
-            // Replacing keeps the first key and the order; a shared copy is not touched.
             let copy = a.clone();
             if n > 0 {
                 let old = a.insert_str(&Str::from("key0"), Value::Int(100));
                 assert!(matches!(old, Some(Value::Int(0))));
-                assert!(matches!(copy.get_str(&Str::from("key0")), Some(Value::Int(0))));
-                assert!(matches!(a.get_str(&Str::from("key0")), Some(Value::Int(100))));
+                assert!(matches!(
+                    copy.get_str(&Str::from("key0")),
+                    Some(Value::Int(0))
+                ));
+                assert!(matches!(
+                    a.get_str(&Str::from("key0")),
+                    Some(Value::Int(100))
+                ));
                 assert_eq!(a.len(), n + 1);
             }
         }
@@ -1020,39 +1306,55 @@ mod tests {
         assert!(d.split_parts().is_some());
         assert_eq!(d.len(), 5);
         assert!(d.get_by_shape(&shape, 3).unwrap().py_eq(&Value::Int(3)));
-        assert!(d.get_str(&Str::new("region")).unwrap().py_eq(&Value::str("north")));
+        assert!(d
+            .get_str(&Str::new("region"))
+            .unwrap()
+            .py_eq(&Value::str("north")));
         assert!(d.get(&Value::Int(1)).unwrap().is_none());
 
-        // COW clone: updating an existing key keeps both Split and isolates the copy.
         let copy = d.clone();
         let old = d.insert_str(&Str::new("qty"), Value::Int(9));
         assert!(old.unwrap().py_eq(&Value::Int(3)));
         assert!(d.split_parts().is_some());
-        assert!(copy.get_str(&Str::new("qty")).unwrap().py_eq(&Value::Int(3)));
+        assert!(copy
+            .get_str(&Str::new("qty"))
+            .unwrap()
+            .py_eq(&Value::Int(3)));
         assert!(d.get_str(&Str::new("qty")).unwrap().py_eq(&Value::Int(9)));
         assert_ne!(d, copy);
 
-        // Inserting a new key demotes cleanly to Compact while preserving order & copy.
         d.insert_str(&Str::new("extra"), Value::Bool(true));
         assert!(d.split_parts().is_none());
         assert_eq!(d.len(), 6);
         assert_eq!(copy.len(), 5);
-        let keys: Vec<&str> = d.keys().map(|k| if let Value::Str(s) = k { s.as_str() } else { "" }).collect();
-        assert_eq!(keys, vec!["order_id", "region", "status", "qty", "price", "extra"]);
+        let keys: Vec<&str> = d
+            .keys()
+            .map(|k| if let Value::Str(s) = k { s.as_str() } else { "" })
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["order_id", "region", "status", "qty", "price", "extra"]
+        );
 
-        // Removing from a split dict also demotes cleanly and preserves copy.
         let mut d2 = copy.clone();
         let removed = d2.remove(&Value::str("status")).unwrap();
         assert!(removed.unwrap().py_eq(&Value::str("paid")));
         assert_eq!(d2.len(), 4);
         assert_eq!(copy.len(), 5);
-        assert!(copy.get_str(&Str::new("status")).unwrap().py_eq(&Value::str("paid")));
+        assert!(copy
+            .get_str(&Str::new("status"))
+            .unwrap()
+            .py_eq(&Value::str("paid")));
 
-        // Large split dict (> SMALL = 8) uses the shape's hash table.
-        let big_shape = DictShape::from_distinct_strs((0..16).map(|i| Str::from(format!("col_{i}"))).collect());
-        let big = Dict::from_shape_vec(big_shape.clone(), (0..16).map(|i| Value::Int(i)).collect());
+        let big_shape = DictShape::from_distinct_strs(
+            (0..16).map(|i| Str::from(format!("col_{i}"))).collect(),
+        );
+        let big = Dict::from_shape_vec(big_shape.clone(), (0..16).map(Value::Int).collect());
         for i in 0..16 {
-            assert!(big.get_str(&Str::from(format!("col_{i}"))).unwrap().py_eq(&Value::Int(i)));
+            assert!(big
+                .get_str(&Str::from(format!("col_{i}")))
+                .unwrap()
+                .py_eq(&Value::Int(i)));
         }
         assert!(big.get_str(&Str::new("missing")).is_none());
     }
@@ -1098,12 +1400,41 @@ mod tests {
             d.del(&Value::Int(i)).unwrap();
         }
         d.insert(Value::Int(5), Value::Int(0)).unwrap();
-        let keys: Vec<i64> = d.keys().map(|k| if let Value::Int(i) = k { *i } else { 0 }).collect();
+        let keys: Vec<i64> = d
+            .keys()
+            .map(|k| if let Value::Int(i) = k { *i } else { 0 })
+            .collect();
         assert_eq!(keys, vec![90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 5]);
-        let DictStorage::Compact(c) = &*d.0 else { panic!("expected compact") };
-        assert!(c.entries.len() < 40);
-        assert_eq!(d.popitem().unwrap().0.py_eq(&Value::Int(5)), true);
+        assert!(!d.is_split());
+        assert!(d.as_compact().entries.len() < 40);
+        assert!(d.popitem().unwrap().0.py_eq(&Value::Int(5)));
         assert_eq!(d.index(&Value::Int(5)).unwrap_err().code, "R214");
-        assert_eq!(d.insert(Value::list(vec![]), Value::None).unwrap_err().code, "R206");
+        assert_eq!(
+            d.insert(Value::list(vec![]), Value::None).unwrap_err().code,
+            "R206"
+        );
+    }
+
+    #[test]
+    fn single_alloc_split_dict_slab_metering() {
+        let shape = DictShape::from_distinct_strs(vec![
+            Str::new("id"),
+            Str::new("kind"),
+            Str::new("ms"),
+        ]);
+        let saved = ptl_tensor::budget::start(1024 * 1024);
+        let mut scratch = Vec::with_capacity(8);
+        {
+            scratch.push(Value::Int(1));
+            scratch.push(Value::str("click"));
+            scratch.push(Value::Int(42));
+            let d = Dict::from_shape_drain_tail(shape.clone(), &mut scratch, 0);
+            assert!(scratch.is_empty());
+            assert!(d.split_parts().is_some());
+            assert!(d.get_str(&Str::new("ms")).unwrap().py_eq(&Value::Int(42)));
+            assert!(ptl_tensor::budget::read().live > 0);
+        }
+        assert_eq!(ptl_tensor::budget::read().live, 0);
+        ptl_tensor::budget::stop(saved);
     }
 }
