@@ -8,8 +8,9 @@
 //! lazily zeroed pages instead of being cleared with `memset`.
 
 use crate::dtype::{DType, Pod};
-use std::alloc::{alloc_zeroed, dealloc, handle_alloc_error, Layout};
+use std::alloc::{alloc, alloc_zeroed, dealloc, handle_alloc_error, Layout};
 use std::marker::PhantomData;
+use std::mem::MaybeUninit;
 use std::ops::{Deref, DerefMut};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -42,11 +43,19 @@ impl Block {
         // SAFETY: a lies inside the allocation (we over-allocate by ALIGN).
         unsafe { NonNull::new_unchecked(a as *mut u8) }
     }
-    fn alloc(bytes: usize) -> Block {
+    fn alloc_zeroed_block(bytes: usize) -> Block {
         let layout = Layout::from_size_align(bytes + ALIGN, MALLOC_ALIGN).expect("tensor too large");
         // SAFETY: non-zero size. `alloc_zeroed` with a small alignment is
         // `calloc`, which hands out lazily zeroed pages for big sizes.
         let p = unsafe { alloc_zeroed(layout) };
+        let base = NonNull::new(p).unwrap_or_else(|| handle_alloc_error(layout));
+        Block { base, layout }
+    }
+    fn alloc_uninit_block(bytes: usize) -> Block {
+        let layout = Layout::from_size_align(bytes + ALIGN, MALLOC_ALIGN).expect("tensor too large");
+        // SAFETY: non-zero size. Goes through GlobalAlloc so sandbox memory
+        // metering (`crate::budget::track`) sees the exact same byte count.
+        let p = unsafe { alloc(layout) };
         let base = NonNull::new(p).unwrap_or_else(|| handle_alloc_error(layout));
         Block { base, layout }
     }
@@ -179,20 +188,37 @@ impl<T: Copy> ABuf<T> {
             unsafe { std::ptr::write_bytes(b.aligned().as_ptr(), 0, bytes) };
             return Self::from_block(b, len);
         }
-        Self::from_block(Block::alloc(bytes), len)
+        Self::from_block(Block::alloc_zeroed_block(bytes), len)
     }
 
     pub(crate) fn from_slice(s: &[T]) -> Self {
-        crate::copies::record("buffer import", "copy from host slice", Self::bytes(s.len()));
-        let mut b = Self::zeroed(s.len());
-        b.copy_from_slice(s);
-        b
+        let bytes = Self::bytes(s.len());
+        crate::copies::record("buffer import", "copy from host slice", bytes);
+        if bytes == 0 {
+            return Self::empty();
+        }
+        let b = cache_take(bytes).unwrap_or_else(|| Block::alloc_uninit_block(bytes));
+        // SAFETY: `b.aligned()` holds at least `s.len()` elements of `T`, non-overlapping with `s`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(s.as_ptr(), b.aligned().as_ptr().cast::<T>(), s.len());
+        }
+        Self::from_block(b, s.len())
     }
 
     pub(crate) fn filled(len: usize, v: T) -> Self {
-        let mut b = Self::zeroed(len);
-        b.fill(v);
-        b
+        let bytes = Self::bytes(len);
+        if bytes == 0 {
+            return Self::empty();
+        }
+        let b = cache_take(bytes).unwrap_or_else(|| Block::alloc_uninit_block(bytes));
+        let dst = b.aligned().as_ptr().cast::<MaybeUninit<T>>();
+        // SAFETY: `dst` is valid for `len` uninitialized `T` elements; every element is written
+        // before creating the initialized `ABuf`.
+        unsafe {
+            let slice = std::slice::from_raw_parts_mut(dst, len);
+            slice.fill(MaybeUninit::new(v));
+        }
+        Self::from_block(b, len)
     }
 
     pub fn len(&self) -> usize {
@@ -200,6 +226,67 @@ impl<T: Copy> ABuf<T> {
     }
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+}
+
+/// Uninitialized, 64-byte aligned buffer for `Pod` elements.
+///
+/// Allocated via `std::alloc::alloc` (no redundant `calloc` zeroing on `< 128 KiB`
+/// temporaries) while still going through `GlobalAlloc` so sandbox memory limits
+/// (`crate::budget::track`) account for every byte identically.
+pub(crate) struct ABufUninit<T: Pod> {
+    ptr: NonNull<MaybeUninit<T>>,
+    len: usize,
+    block: Option<Block>,
+}
+
+impl<T: Pod> ABufUninit<T> {
+    #[inline]
+    pub(crate) fn new(len: usize) -> Self {
+        let bytes = ABuf::<T>::bytes(len);
+        if bytes == 0 {
+            return Self {
+                ptr: NonNull::dangling(),
+                len: 0,
+                block: None,
+            };
+        }
+        let b = cache_take(bytes).unwrap_or_else(|| Block::alloc_uninit_block(bytes));
+        Self {
+            ptr: b.aligned().cast(),
+            len,
+            block: Some(b),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn as_mut_ptr(&mut self) -> *mut T {
+        self.ptr.as_ptr().cast::<T>()
+    }
+
+    /// Promote to an initialized `ABuf<T>`.
+    ///
+    /// # Safety
+    /// Every element in `0..self.len` must have been initialized.
+    #[inline]
+    pub(crate) unsafe fn assume_init(mut self) -> ABuf<T> {
+        let ptr = self.ptr.cast::<T>();
+        let len = self.len;
+        let block = self.block.take();
+        ABuf {
+            ptr,
+            len,
+            block,
+            _m: PhantomData,
+        }
+    }
+}
+
+impl<T: Pod> Drop for ABufUninit<T> {
+    fn drop(&mut self) {
+        if let Some(b) = self.block.take() {
+            cache_put(ABuf::<T>::bytes(self.len), b);
+        }
     }
 }
 
@@ -213,8 +300,22 @@ impl<T: Pod> ABuf<T> {
         }
         match cache_take(bytes) {
             Some(b) => Self::from_block(b, len),
-            None => Self::from_block(Block::alloc(bytes), len),
+            None => Self::from_block(Block::alloc_zeroed_block(bytes), len),
         }
+    }
+
+    /// Allocate `len` uninitialized elements, populate them via `f(ptr)` without
+    /// redundant zeroing, and return the initialized buffer.
+    ///
+    /// # Safety
+    /// `f` must initialize all `len` elements at the supplied pointer before returning.
+    #[inline]
+    pub(crate) unsafe fn from_uninit_fn(len: usize, f: impl FnOnce(*mut T)) -> Self {
+        let mut buf = ABufUninit::<T>::new(len);
+        if len > 0 {
+            f(buf.as_mut_ptr());
+        }
+        buf.assume_init()
     }
 }
 
@@ -241,10 +342,17 @@ impl<T: Copy> DerefMut for ABuf<T> {
 
 impl<T: Copy> Clone for ABuf<T> {
     fn clone(&self) -> Self {
-        crate::copies::record("buffer clone", "owned storage copy", Self::bytes(self.len));
-        let mut b = Self::zeroed(self.len);
-        b.copy_from_slice(self);
-        b
+        let bytes = Self::bytes(self.len);
+        crate::copies::record("buffer clone", "owned storage copy", bytes);
+        if bytes == 0 {
+            return Self::empty();
+        }
+        let b = cache_take(bytes).unwrap_or_else(|| Block::alloc_uninit_block(bytes));
+        // SAFETY: both slices are valid for `self.len` elements and disjoint.
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.ptr.as_ptr(), b.aligned().as_ptr().cast::<T>(), self.len);
+        }
+        Self::from_block(b, self.len)
     }
 }
 

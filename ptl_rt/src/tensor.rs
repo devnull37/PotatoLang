@@ -195,11 +195,11 @@ impl Tensor {
             return Ok(Value::Tensor(Self::scalar_carrier(scalar)));
         }
         let value = match self.raw().dtype() {
-            DType::F32 => Value::Float(self.raw().to_vec::<f32>()?[0] as f64),
-            DType::F64 => Value::Float(self.raw().to_vec::<f64>()?[0]),
-            DType::I32 => Value::Int(self.raw().to_vec::<i32>()?[0] as i64),
-            DType::I64 => Value::Int(self.raw().to_vec::<i64>()?[0]),
-            DType::Bool => Value::Bool(self.raw().to_vec::<bool>()?[0]),
+            DType::F32 => Value::Float(self.raw().item_typed::<f32>()? as f64),
+            DType::F64 => Value::Float(self.raw().item_typed::<f64>()?),
+            DType::I32 => Value::Int(self.raw().item_typed::<i32>()? as i64),
+            DType::I64 => Value::Int(self.raw().item_typed::<i64>()?),
+            DType::Bool => Value::Bool(self.raw().item_typed::<bool>()?),
         };
         if matches!(value,Value::Float(n) if n.is_nan()) {
             return Err(Fault::out_of_range("NaN cannot be a scalar value"));
@@ -408,6 +408,49 @@ pub(crate) fn operand(v: &Value, dt: DType) -> RtResult<KernelTensor> {
 }
 /// Language elementwise operators, including comparisons (which return bool tensors).
 pub fn binary(op: &str, left: &Value, right: &Value) -> RtResult<Value> {
+    // Zero-alloc scalar fast path for float Tensor op Scalar / Scalar op Tensor
+    // (avoids allocating a 0-d KernelTensor + broadcast + walk_range on `a * 0.001`, `c / max`, etc.).
+    let scalar_fast = match (left, right) {
+        (Value::Tensor(t), rhs @ (Value::Int(_) | Value::Float(_) | Value::Bool(_)))
+            if t.raw().dtype().is_float()
+                && !t.is_scalar_carrier()
+                && matches!(op, "+" | "-" | "*" | "/" | "//" | "%" | "**") =>
+        {
+            let s = scalar_number(rhs)?;
+            let r = t.raw();
+            let out = match op {
+                "+" => r.add_scalar(s),
+                "-" => r.sub_scalar(s),
+                "*" => r.mul_scalar(s),
+                "/" => r.div_scalar(s),
+                "//" => r.floor_div_scalar(s),
+                "%" => r.rem_scalar(s),
+                "**" => r.pow_scalar(s),
+                _ => unreachable!(),
+            }?;
+            Some(out)
+        }
+        (lhs @ (Value::Int(_) | Value::Float(_) | Value::Bool(_)), Value::Tensor(t))
+            if t.raw().dtype().is_float()
+                && !t.is_scalar_carrier()
+                && matches!(op, "+" | "-" | "*" | "/") =>
+        {
+            let s = scalar_number(lhs)?;
+            let r = t.raw();
+            let out = match op {
+                "+" => r.add_scalar(s),
+                "-" => r.rsub_scalar(s),
+                "*" => r.mul_scalar(s),
+                "/" => r.rdiv_scalar(s),
+                _ => unreachable!(),
+            }?;
+            Some(out)
+        }
+        _ => None,
+    };
+    if let Some(out) = scalar_fast {
+        return Ok(wrap(out));
+    }
     let dt = match (left, right) {
         (Value::Tensor(t), _) | (_, Value::Tensor(t)) => t.raw().dtype(),
         _ => {

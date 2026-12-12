@@ -135,7 +135,7 @@ impl_elem!(bool, Bool, |x: bool| if x { 1.0 } else { 0.0 }, |v: f64| v != 0.0, A
 
 /// Numeric element (`f32`, `f64`, `i32`, `i64`). Integer ops wrap on
 /// overflow (NumPy behaviour for tensors).
-pub trait Num: Elem {
+pub trait Num: Elem + Pod {
     fn zero() -> Self;
     fn one() -> Self;
     fn add(self, o: Self) -> Self;
@@ -289,12 +289,30 @@ pub trait Float: Num {
     fn from_usize(n: usize) -> Self;
     /// Error function (fdlibm algorithm, computed in f64).
     fn erf(self) -> Self;
-    /// `out[i] = exp(x[i])`; SIMD for f32 when available.
+    /// `out[i] = exp(x[i])`; SIMD when available.
     fn exp_slice(x: &[Self], out: &mut [Self]);
     /// `v[i] = exp(v[i])` in place.
     fn exp_inplace(v: &mut [Self]);
     /// `out[i] = 1 / (1 + exp(-x[i]))`.
     fn sigmoid_slice(x: &[Self], out: &mut [Self]);
+    /// `out[i] = ln(x[i])`.
+    fn log_slice(x: &[Self], out: &mut [Self]);
+    /// `out[i] = tanh(x[i])`.
+    fn tanh_slice(x: &[Self], out: &mut [Self]);
+    /// `out[i] = gelu(x[i])`.
+    fn gelu_slice(x: &[Self], out: &mut [Self]);
+    /// Fused `out[i] = exp(x[i] - m)` returning `sum(out)`.
+    fn exp_sub_sum(x: &[Self], out: &mut [Self], m: Self) -> Self;
+    /// 4-YMM sum reduction.
+    fn simd_sum(x: &[Self]) -> Self;
+    /// 4-YMM max reduction (NaN-propagating).
+    fn simd_max(x: &[Self], init: Self) -> Self;
+    /// 4-YMM min reduction (NaN-propagating).
+    fn simd_min(x: &[Self], init: Self) -> Self;
+    /// 4-YMM sum of squares.
+    fn simd_sum_sq(x: &[Self]) -> Self;
+    /// 4-YMM max(|x|).
+    fn simd_abs_max(x: &[Self]) -> Self;
 }
 
 impl Float for f32 {
@@ -314,6 +332,15 @@ impl Float for f32 {
     fn exp_slice(x: &[Self], out: &mut [Self]) { crate::simd::exp_f32(x, out) }
     fn exp_inplace(v: &mut [Self]) { crate::simd::exp_f32_inplace(v) }
     fn sigmoid_slice(x: &[Self], out: &mut [Self]) { crate::simd::sigmoid_f32(x, out) }
+    fn log_slice(x: &[Self], out: &mut [Self]) { crate::simd::log_f32(x, out) }
+    fn tanh_slice(x: &[Self], out: &mut [Self]) { crate::simd::tanh_f32(x, out) }
+    fn gelu_slice(x: &[Self], out: &mut [Self]) { crate::simd::gelu_f32(x, out) }
+    fn exp_sub_sum(x: &[Self], out: &mut [Self], m: Self) -> Self { crate::simd::exp_sub_sum_f32(x, out, m) }
+    fn simd_sum(x: &[Self]) -> Self { crate::simd::sum_f32(x) }
+    fn simd_max(x: &[Self], init: Self) -> Self { crate::simd::max_f32(x, init) }
+    fn simd_min(x: &[Self], init: Self) -> Self { crate::simd::min_f32(x, init) }
+    fn simd_sum_sq(x: &[Self]) -> Self { crate::simd::sum_sq_f32(x) }
+    fn simd_abs_max(x: &[Self]) -> Self { crate::simd::abs_max_f32(x) }
 }
 
 impl Float for f64 {
@@ -330,21 +357,20 @@ impl Float for f64 {
     fn neg_infinity() -> Self { f64::NEG_INFINITY }
     fn from_usize(n: usize) -> Self { n as f64 }
     fn erf(self) -> Self { erf_f64(self) }
-    fn exp_slice(x: &[Self], out: &mut [Self]) {
-        for (o, &v) in out.iter_mut().zip(x) {
-            *o = v.exp();
-        }
+    fn exp_slice(x: &[Self], out: &mut [Self]) { crate::simd::exp_f64(x, out) }
+    fn exp_inplace(v: &mut [Self]) { crate::simd::exp_f64_inplace(v) }
+    fn sigmoid_slice(x: &[Self], out: &mut [Self]) { crate::simd::sigmoid_f64(x, out) }
+    fn log_slice(x: &[Self], out: &mut [Self]) { crate::simd::log_f64(x, out) }
+    fn tanh_slice(x: &[Self], out: &mut [Self]) { crate::simd::tanh_f64(x, out) }
+    fn gelu_slice(x: &[Self], out: &mut [Self]) {
+        crate::simd::map1(out, x, |v: f64| 0.5 * v * (1.0 + erf_f64(v * std::f64::consts::FRAC_1_SQRT_2)));
     }
-    fn exp_inplace(v: &mut [Self]) {
-        for x in v.iter_mut() {
-            *x = x.exp();
-        }
-    }
-    fn sigmoid_slice(x: &[Self], out: &mut [Self]) {
-        for (o, &v) in out.iter_mut().zip(x) {
-            *o = 1.0 / (1.0 + (-v).exp());
-        }
-    }
+    fn exp_sub_sum(x: &[Self], out: &mut [Self], m: Self) -> Self { crate::simd::exp_sub_sum_f64(x, out, m) }
+    fn simd_sum(x: &[Self]) -> Self { crate::simd::sum_f64(x) }
+    fn simd_max(x: &[Self], init: Self) -> Self { crate::simd::max_f64(x, init) }
+    fn simd_min(x: &[Self], init: Self) -> Self { crate::simd::min_f64(x, init) }
+    fn simd_sum_sq(x: &[Self]) -> Self { crate::simd::sum_sq_f64(x) }
+    fn simd_abs_max(x: &[Self]) -> Self { crate::simd::abs_max_f64(x) }
 }
 
 /// Plain-old-data element: every bit pattern is a valid value, so a reused

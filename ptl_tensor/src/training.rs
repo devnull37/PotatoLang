@@ -211,10 +211,12 @@ fn adam_update<T: AdamElem>(p: &[T], g: &[T], old_m: &[T], old_v: &[T],
     }
 }
 /// Global L2 norm with scaled accumulation, avoiding overflow for large gradients.
+/// Uses native-dtype AVX2 `abs_max` and `sum_sq` (zero `to_f64_vec()` copies!).
 pub fn clip_grad_norm(g: &[&Tensor], max_norm: f64) -> Result<Vec<Tensor>> {
     if !max_norm.is_finite() || max_norm < 0.0 {
         return Err(invalid("max_norm must be finite and nonnegative"));
     }
+    let check = !crate::nonfinite_allowed();
     let mut largest = 0.0f64;
     for t in g {
         if !t.dtype().is_float() {
@@ -223,21 +225,52 @@ pub fn clip_grad_norm(g: &[&Tensor], max_norm: f64) -> Result<Vec<Tensor>> {
                 "gradient leaves must be floating",
             ));
         }
-        for x in t.to_f64_vec() {
-            if !x.is_finite() && !crate::nonfinite_allowed() {
-                return Err(TensorError::new(
-                    ErrorKind::Nonfinite,
-                    "clip_grad_norm received a non-finite gradient",
-                ));
-            }
-            largest = largest.max(x.abs());
+        let tc = t.contiguous();
+        let am = match tc.dtype() {
+            DType::F32 => crate::simd::abs_max_f32(tc.contig_slice::<f32>()) as f64,
+            DType::F64 => crate::simd::abs_max_f64(tc.contig_slice::<f64>()),
+            _ => unreachable!(),
+        };
+        if check && !am.is_finite() {
+            return Err(TensorError::new(
+                ErrorKind::Nonfinite,
+                "clip_grad_norm received a non-finite gradient",
+            ));
+        }
+        if am > largest {
+            largest = am;
         }
     }
-    let mut squares = 0.0;
+    let mut squares = 0.0f64;
     if largest > 0.0 {
+        let safe_direct = largest > 1e-100 && largest < 1e100;
+        let inv_l = 1.0 / largest;
         for t in g {
-            for x in t.to_f64_vec() {
-                squares += (x / largest).powi(2);
+            let tc = t.contiguous();
+            match tc.dtype() {
+                DType::F32 => {
+                    let s = tc.contig_slice::<f32>();
+                    if safe_direct && largest < 1e15 && largest > 1e-15 {
+                        squares += (crate::simd::sum_sq_f32(s) as f64) * (inv_l * inv_l);
+                    } else {
+                        for &x in s {
+                            let r = (x as f64) * inv_l;
+                            squares += r * r;
+                        }
+                    }
+                }
+                DType::F64 => {
+                    let s = tc.contig_slice::<f64>();
+                    if safe_direct {
+                        squares += crate::simd::sum_sq_f64(s) * (inv_l * inv_l);
+                    } else {
+                        for &x in s {
+                            let r = x * inv_l;
+                            squares += r * r;
+                        }
+                    }
+                }
+                _ => unreachable!(),
             }
         }
     }

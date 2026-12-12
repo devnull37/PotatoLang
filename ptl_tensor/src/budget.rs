@@ -31,8 +31,23 @@ thread_local! {
 
 /// Threads with a started meter (fast path: zero means nothing to record).
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+/// Combined count of active budget meters + profile sessions so GlobalAlloc checks ONE atomic.
+static HOOKS_ACTIVE: AtomicUsize = AtomicUsize::new(0);
 /// Set once the metering allocator has seen an allocation on a metered thread.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+pub(crate) fn hook_add() {
+    HOOKS_ACTIVE.fetch_add(1, Ordering::Relaxed);
+}
+#[inline]
+pub(crate) fn hook_sub() {
+    HOOKS_ACTIVE.fetch_sub(1, Ordering::Relaxed);
+}
+#[inline]
+pub(crate) fn any_hook_active() -> bool {
+    HOOKS_ACTIVE.load(Ordering::Relaxed) != 0
+}
 
 /// The saved meter of a thread (restored when a nested meter stops).
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +81,7 @@ pub fn start(limit: usize) -> Saved {
         saved
     });
     ACTIVE.fetch_add(1, Ordering::SeqCst);
+    HOOKS_ACTIVE.fetch_add(1, Ordering::SeqCst);
     saved
 }
 
@@ -79,6 +95,7 @@ pub fn stop(saved: Saved) -> Reading {
         m.limit.set(saved.limit);
         m.over.set(saved.over);
     });
+    HOOKS_ACTIVE.fetch_sub(1, Ordering::SeqCst);
     ACTIVE.fetch_sub(1, Ordering::SeqCst);
     reading
 }
@@ -117,6 +134,15 @@ pub fn would_exceed(bytes: usize) -> Option<Reading> {
     let active = METER.with(|m| m.active.get());
     let r = read();
     (active && r.live.saturating_add(bytes) > r.limit).then_some(r)
+}
+
+/// True when the calling thread is inside a started sandbox memory meter.
+#[inline]
+pub fn is_active() -> bool {
+    if ACTIVE.load(Ordering::Relaxed) == 0 {
+        return false;
+    }
+    METER.try_with(|m| m.active.get()).unwrap_or(false)
 }
 
 /// Whether the metering allocator is the global allocator (seen working on a metered thread).

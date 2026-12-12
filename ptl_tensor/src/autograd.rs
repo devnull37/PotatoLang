@@ -142,7 +142,16 @@ pub(crate) fn is_tracked(t: &Tensor) -> bool {
 }
 
 /// True if recording is on and any of `inputs` is tracked.
+#[inline]
 pub(crate) fn needs_record(inputs: &[&Tensor]) -> bool {
+    if inputs.iter().all(|t| t.node.is_none()) {
+        return false;
+    }
+    needs_record_slow(inputs)
+}
+
+#[inline(never)]
+fn needs_record_slow(inputs: &[&Tensor]) -> bool {
     if NO_GRAD.with(|c| c.get()) != 0 {
         return false;
     }
@@ -153,12 +162,24 @@ pub(crate) fn needs_record(inputs: &[&Tensor]) -> bool {
 }
 
 /// Attach a node to `out` if recording is on and an input is tracked.
+#[inline]
 pub(crate) fn record<F>(mut out: Tensor, inputs: &[&Tensor], vjp: F) -> Tensor
 where
     F: FnOnce(&Tensor, &[bool]) -> Result<Vec<Option<Tensor>>> + 'static,
 {
     out.node = None;
-    if NO_GRAD.with(|c| c.get()) != 0 || !out.dtype().is_float() {
+    if inputs.iter().all(|t| t.node.is_none()) || !out.dtype().is_float() {
+        return out;
+    }
+    record_slow(out, inputs, vjp)
+}
+
+#[inline(never)]
+fn record_slow<F>(mut out: Tensor, inputs: &[&Tensor], vjp: F) -> Tensor
+where
+    F: FnOnce(&Tensor, &[bool]) -> Result<Vec<Option<Tensor>>> + 'static,
+{
+    if NO_GRAD.with(|c| c.get()) != 0 {
         return out;
     }
     TAPE.with(|cell| {
@@ -173,7 +194,7 @@ where
         }
         let idx = tape.nodes.len();
         let vjp = tape.arena.save(vjp);
-        tape.nodes.push(Node { inputs: ins, vjp: Some(vjp), shape: out.shape.clone(), dtype: out.dtype() });
+        tape.nodes.push(Node { inputs: ins, vjp: Some(vjp), shape: out.shape.to_vec(), dtype: out.dtype() });
         out.node = Some(NodeRef { tape: tape.id, idx });
         out
     })
@@ -247,7 +268,7 @@ impl GradTape {
                 bail!(Autograd, "gradient tape is no longer active")
             };
             let idx = tape.nodes.len();
-            tape.nodes.push(Node { inputs: vec![], vjp: None, shape: t.shape.clone(), dtype: t.dtype() });
+            tape.nodes.push(Node { inputs: vec![], vjp: None, shape: t.shape.to_vec(), dtype: t.dtype() });
             let mut w = t.clone();
             w.node = Some(NodeRef { tape: self.id, idx });
             Ok(w)

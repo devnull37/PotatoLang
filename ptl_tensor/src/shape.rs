@@ -6,6 +6,212 @@
 
 use crate::error::{bail, bail_shapes, Result};
 
+/// Stack-inline small vector for tensor shapes and strides (up to rank 6 inline,
+/// zero heap allocation for all common 0D..6D tensors).
+pub const INLINE_RANK: usize = 6;
+
+#[derive(Clone, Debug)]
+pub(crate) enum SmallDims<T: Copy> {
+    Inline { buf: [T; INLINE_RANK], len: u8 },
+    Heap(Vec<T>),
+}
+
+impl<T: Copy + Default> SmallDims<T> {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self::Inline {
+            buf: [T::default(); INLINE_RANK],
+            len: 0,
+        }
+    }
+    #[inline]
+    pub(crate) fn from_slice(s: &[T]) -> Self {
+        if s.len() <= INLINE_RANK {
+            let mut buf = [T::default(); INLINE_RANK];
+            buf[..s.len()].copy_from_slice(s);
+            Self::Inline {
+                buf,
+                len: s.len() as u8,
+            }
+        } else {
+            Self::Heap(s.to_vec())
+        }
+    }
+    #[inline]
+    pub(crate) fn from_elem(v: T, n: usize) -> Self {
+        if n <= INLINE_RANK {
+            Self::Inline {
+                buf: [v; INLINE_RANK],
+                len: n as u8,
+            }
+        } else {
+            Self::Heap(vec![v; n])
+        }
+    }
+    #[inline]
+    pub(crate) fn push(&mut self, v: T) {
+        match self {
+            Self::Inline { buf, len } if (*len as usize) < INLINE_RANK => {
+                buf[*len as usize] = v;
+                *len += 1;
+            }
+            Self::Inline { buf, len } => {
+                let mut vec = Vec::with_capacity(*len as usize + 1);
+                vec.extend_from_slice(&buf[..*len as usize]);
+                vec.push(v);
+                *self = Self::Heap(vec);
+            }
+            Self::Heap(vec) => vec.push(v),
+        }
+    }
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Inline { buf, len } => &buf[..*len as usize],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+    #[inline]
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [T] {
+        match self {
+            Self::Inline { buf, len } => &mut buf[..*len as usize],
+            Self::Heap(vec) => vec.as_mut_slice(),
+        }
+    }
+    #[inline]
+    pub(crate) fn insert(&mut self, idx: usize, v: T) {
+        match self {
+            Self::Inline { buf, len } if (*len as usize) < INLINE_RANK => {
+                let l = *len as usize;
+                buf.copy_within(idx..l, idx + 1);
+                buf[idx] = v;
+                *len += 1;
+            }
+            Self::Inline { buf, len } => {
+                let mut vec = Vec::with_capacity(*len as usize + 1);
+                vec.extend_from_slice(&buf[..*len as usize]);
+                vec.insert(idx, v);
+                *self = Self::Heap(vec);
+            }
+            Self::Heap(vec) => vec.insert(idx, v),
+        }
+    }
+    #[inline]
+    pub(crate) fn remove(&mut self, idx: usize) -> T {
+        match self {
+            Self::Inline { buf, len } => {
+                let l = *len as usize;
+                let v = buf[idx];
+                buf.copy_within(idx + 1..l, idx);
+                *len -= 1;
+                v
+            }
+            Self::Heap(vec) => vec.remove(idx),
+        }
+    }
+    #[inline]
+    pub(crate) fn extend_from_slice(&mut self, s: &[T]) {
+        for &v in s {
+            self.push(v);
+        }
+    }
+}
+
+impl<T: Copy + Default> From<&[T]> for SmallDims<T> {
+    #[inline]
+    fn from(s: &[T]) -> Self {
+        Self::from_slice(s)
+    }
+}
+
+impl<T: Copy + Default, const K: usize> From<[T; K]> for SmallDims<T> {
+    #[inline]
+    fn from(a: [T; K]) -> Self {
+        Self::from_slice(&a)
+    }
+}
+
+impl<T: Copy + Default> FromIterator<T> for SmallDims<T> {
+    #[inline]
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut out = Self::new();
+        for v in iter {
+            out.push(v);
+        }
+        out
+    }
+}
+
+impl<'a, T: Copy + Default> IntoIterator for &'a SmallDims<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl<T: Copy + Default> std::ops::Deref for SmallDims<T> {
+    type Target = [T];
+    #[inline]
+    fn deref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T: Copy + Default> std::ops::DerefMut for SmallDims<T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [T] {
+        self.as_mut_slice()
+    }
+}
+
+impl<T: Copy + Default> From<Vec<T>> for SmallDims<T> {
+    #[inline]
+    fn from(v: Vec<T>) -> Self {
+        if v.len() <= INLINE_RANK {
+            Self::from_slice(&v)
+        } else {
+            Self::Heap(v)
+        }
+    }
+}
+
+impl<T: Copy + Default + PartialEq> PartialEq for SmallDims<T> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: Copy + Default + Eq> Eq for SmallDims<T> {}
+
+impl<T: Copy + Default + PartialEq> PartialEq<[T]> for SmallDims<T> {
+    #[inline]
+    fn eq(&self, other: &[T]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl<T: Copy + Default + PartialEq> PartialEq<Vec<T>> for SmallDims<T> {
+    #[inline]
+    fn eq(&self, other: &Vec<T>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+/// Compute contiguous row-major strides into a stack-inline `SmallDims<isize>`.
+#[inline]
+pub(crate) fn contiguous_strides_small(shape: &[usize]) -> SmallDims<isize> {
+    let mut s = SmallDims::from_elem(0isize, shape.len());
+    let mut acc = 1isize;
+    for i in (0..shape.len()).rev() {
+        s[i] = acc;
+        acc = acc.wrapping_mul(shape[i] as isize);
+    }
+    s
+}
+
 /// Row-major (C order) strides for `shape`, in elements.
 pub fn contiguous_strides(shape: &[usize]) -> Vec<isize> {
     let mut s = vec![0isize; shape.len()];
@@ -168,6 +374,7 @@ pub(crate) fn walk<const N: usize>(
 /// Like [`walk`], restricted to the row-major element range `start..end`.
 /// Splitting `0..numel` into chunks and walking each chunk visits every
 /// element exactly once, so callers can parallelise over flat ranges.
+/// Uses stack storage for rank <= 8 (zero heap allocations on all common tensors).
 pub(crate) fn walk_range<const N: usize>(
     shape: &[usize],
     strides: [&[isize]; N],
@@ -178,6 +385,73 @@ pub(crate) fn walk_range<const N: usize>(
 ) {
     if start >= end || shape.contains(&0) {
         return;
+    }
+    const STACK: usize = 8;
+    if shape.len() <= STACK {
+        let mut dims_buf = [(0usize, [0isize; N]); STACK];
+        let mut nd = 0usize;
+        for i in 0..shape.len() {
+            if shape[i] == 1 {
+                continue;
+            }
+            let st: [isize; N] = std::array::from_fn(|k| strides[k][i]);
+            if nd > 0 {
+                let last = &mut dims_buf[nd - 1];
+                if (0..N).all(|k| last.1[k] == st[k] * shape[i] as isize) {
+                    last.0 *= shape[i];
+                    last.1 = st;
+                    continue;
+                }
+            }
+            dims_buf[nd] = (shape[i], st);
+            nd += 1;
+        }
+        if nd == 0 {
+            f(base, 1, [0; N]);
+            return;
+        }
+        nd -= 1;
+        let (inner_len, inner_st) = dims_buf[nd];
+        let mut pos = start % inner_len;
+        let mut rest = start / inner_len;
+        let mut idx = [0usize; STACK];
+        let mut off = base;
+        for d in (0..nd).rev() {
+            idx[d] = rest % dims_buf[d].0;
+            rest /= dims_buf[d].0;
+            for k in 0..N {
+                off[k] = off[k].wrapping_add_signed(idx[d] as isize * dims_buf[d].1[k]);
+            }
+        }
+        let mut remaining = end - start;
+        loop {
+            let len = (inner_len - pos).min(remaining);
+            let o: [usize; N] = std::array::from_fn(|k| at(off[k], pos, inner_st[k]));
+            f(o, len, inner_st);
+            remaining -= len;
+            if remaining == 0 {
+                return;
+            }
+            pos = 0;
+            let mut d = nd;
+            loop {
+                if d == 0 {
+                    return;
+                }
+                d -= 1;
+                idx[d] += 1;
+                for k in 0..N {
+                    off[k] = off[k].wrapping_add_signed(dims_buf[d].1[k]);
+                }
+                if idx[d] < dims_buf[d].0 {
+                    break;
+                }
+                for k in 0..N {
+                    off[k] = off[k].wrapping_add_signed(-(dims_buf[d].1[k] * dims_buf[d].0 as isize));
+                }
+                idx[d] = 0;
+            }
+        }
     }
     let mut dims = merged_dims(shape, strides);
     let Some((inner_len, inner_st)) = dims.pop() else {
