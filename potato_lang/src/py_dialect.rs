@@ -373,30 +373,91 @@ struct LogicalLine {
     toks: Vec<Tok>,
 }
 
-const OPS: &[&str] = &[
-    "**=", "//=", ">>=", "<<=", "...", "->", ":=", "**", "//", "==", "!=", "<=", ">=", "<<", ">>", "+=", "-=", "*=",
-    "/=", "%=", "&=", "|=", "^=", "@=", "+", "-", "*", "/", "%", "@", "&", "|", "^", "~", "<", ">", "(", ")", "[",
-    "]", "{", "}", ",", ":", ".", ";", "=", "!",
-];
+#[derive(Clone, Copy, Default)]
+struct TokFlags {
+    has_def: bool,
+    has_import: bool,
+    has_walrus: bool,
+    has_with: bool,
+    has_and_or: bool,
+    has_open: bool,
+    has_dict_sugar: bool,
+}
+
+#[inline]
+fn match_op(b: &[u8]) -> Option<&'static str> {
+    let c0 = *b.first()?;
+    let c1 = b.get(1).copied().unwrap_or(0);
+    let c2 = b.get(2).copied().unwrap_or(0);
+    Some(match c0 {
+        b'(' => "(",
+        b')' => ")",
+        b'[' => "[",
+        b']' => "]",
+        b'{' => "{",
+        b'}' => "}",
+        b',' => ",",
+        b';' => ";",
+        b'~' => "~",
+        b'.' => if c1 == b'.' && c2 == b'.' { "..." } else { "." },
+        b':' => if c1 == b'=' { ":=" } else { ":" },
+        b'=' => if c1 == b'=' { "==" } else { "=" },
+        b'!' => if c1 == b'=' { "!=" } else { "!" },
+        b'+' => if c1 == b'=' { "+=" } else { "+" },
+        b'-' => match c1 {
+            b'>' => "->",
+            b'=' => "-=",
+            _ => "-",
+        },
+        b'*' => match c1 {
+            b'*' => if c2 == b'=' { "**=" } else { "**" },
+            b'=' => "*=",
+            _ => "*",
+        },
+        b'/' => match c1 {
+            b'/' => if c2 == b'=' { "//=" } else { "//" },
+            b'=' => "/=",
+            _ => "/",
+        },
+        b'%' => if c1 == b'=' { "%=" } else { "%" },
+        b'@' => if c1 == b'=' { "@=" } else { "@" },
+        b'&' => if c1 == b'=' { "&=" } else { "&" },
+        b'|' => if c1 == b'=' { "|=" } else { "|" },
+        b'^' => if c1 == b'=' { "^=" } else { "^" },
+        b'<' => match c1 {
+            b'<' => if c2 == b'=' { "<<=" } else { "<<" },
+            b'=' => "<=",
+            _ => "<",
+        },
+        b'>' => match c1 {
+            b'>' => if c2 == b'=' { ">>=" } else { ">>" },
+            b'=' => ">=",
+            _ => ">",
+        },
+        _ => return None,
+    })
+}
 
 fn syntax(file: &str, line: u32, col: u32, msg: impl Into<String>) -> Diag {
     Diag::new("E100", msg).at(Span::new(file, line as usize, col as usize, line as usize, col as usize + 1))
 }
 
-fn tokenize(src: &str, file: &str) -> (Vec<LogicalLine>, Vec<Diag>, u32) {
-    let cs: Vec<char> = src.chars().collect();
-    let n = cs.len();
+fn tokenize(src: &str, file: &str) -> (Vec<LogicalLine>, Vec<Diag>, u32, TokFlags) {
+    let bytes = src.as_bytes();
+    let n = bytes.len();
     let (mut i, mut line, mut col) = (0usize, 1u32, 1u32);
-    let mut lines = Vec::new();
+    let mut lines = Vec::with_capacity(16);
     let mut diags = Vec::new();
-    let mut cur: Vec<Tok> = Vec::new();
+    let mut cur: Vec<Tok> = Vec::with_capacity(16);
     let mut depth = 0usize;
     let mut at_start = true;
     let mut indent = 0usize;
     let mut next_id = 0u32;
-    macro_rules! adv {
+    let mut flags = TokFlags::default();
+
+    macro_rules! adv_ascii {
         () => {{
-            if cs[i] == '\n' {
+            if bytes[i] == b'\n' {
                 line += 1;
                 col = 1;
             } else {
@@ -405,51 +466,68 @@ fn tokenize(src: &str, file: &str) -> (Vec<LogicalLine>, Vec<Diag>, u32) {
             i += 1;
         }};
     }
+    macro_rules! adv_char {
+        () => {{
+            if bytes[i] < 0x80 {
+                adv_ascii!();
+            } else {
+                let ch = src[i..].chars().next().unwrap();
+                i += ch.len_utf8();
+                col += 1;
+            }
+        }};
+    }
+
     while i < n {
         if at_start && depth == 0 {
             let mut w = 0;
-            while i < n && matches!(cs[i], ' ' | '\t' | '\x0c') {
-                w = if cs[i] == '\t' { (w / 8 + 1) * 8 } else { w + 1 };
-                adv!();
+            while i < n && matches!(bytes[i], b' ' | b'\t' | 0x0c) {
+                w = if bytes[i] == b'\t' { (w / 8 + 1) * 8 } else { w + 1 };
+                adv_ascii!();
             }
             if i >= n {
                 break;
             }
-            if cs[i] == '\n' || cs[i] == '\r' {
-                adv!();
+            if bytes[i] == b'\n' || bytes[i] == b'\r' {
+                adv_ascii!();
                 continue;
             }
-            if cs[i] == '#' {
-                while i < n && cs[i] != '\n' {
-                    adv!();
+            if bytes[i] == b'#' {
+                while i < n && bytes[i] != b'\n' {
+                    adv_char!();
                 }
                 continue;
             }
             indent = w;
             at_start = false;
         }
-        let c = cs[i];
+        let b0 = bytes[i];
         let (sl, sc) = (line, col);
-        if matches!(c, ' ' | '\t' | '\x0c' | '\r') {
-            adv!();
+        if matches!(b0, b' ' | b'\t' | 0x0c | b'\r') {
+            adv_ascii!();
             continue;
         }
-        if c == '#' {
-            while i < n && cs[i] != '\n' {
-                adv!();
+        if b0 == b'#' {
+            while i < n && bytes[i] != b'\n' {
+                adv_char!();
             }
             continue;
         }
-        if c == '\\' && (cs.get(i + 1) == Some(&'\n') || (cs.get(i + 1) == Some(&'\r') && cs.get(i + 2) == Some(&'\n'))) {
-            adv!();
-            while i < n && cs[i] != '\n' {
-                adv!();
+        if b0 == b'\\'
+            && (bytes.get(i + 1) == Some(&b'\n')
+                || (bytes.get(i + 1) == Some(&b'\r') && bytes.get(i + 2) == Some(&b'\n')))
+        {
+            adv_ascii!();
+            while i < n && bytes[i] != b'\n' {
+                adv_ascii!();
             }
-            adv!();
+            if i < n {
+                adv_ascii!();
+            }
             continue;
         }
-        if c == '\n' {
-            adv!();
+        if b0 == b'\n' {
+            adv_ascii!();
             if depth == 0 {
                 if !cur.is_empty() {
                     lines.push(LogicalLine { indent, toks: std::mem::take(&mut cur) });
@@ -460,103 +538,171 @@ fn tokenize(src: &str, file: &str) -> (Vec<LogicalLine>, Vec<Diag>, u32) {
         }
         let start = i;
         let mut kind = None;
-        // String literal, with an optional prefix of up to two letters.
-        let mut p = 0;
-        while p < 2 && cs.get(i + p).is_some_and(|c| matches!(c.to_ascii_lowercase(), 'r' | 'b' | 'u' | 'f')) {
-            p += 1;
-        }
-        let q_at = (0..=p).rev().find(|&pre| matches!(cs.get(i + pre), Some('"' | '\'')));
+        // String literal, with an optional prefix of up to two ASCII letters (r/b/u/f).
+        let q_at = if b0 == b'"' || b0 == b'\'' {
+            Some(0usize)
+        } else if matches!(b0 | 32, b'r' | b'b' | b'u' | b'f') {
+            let b1 = bytes.get(i + 1).copied().unwrap_or(0);
+            if b1 == b'"' || b1 == b'\'' {
+                Some(1)
+            } else if matches!(b1 | 32, b'r' | b'b' | b'u' | b'f')
+                && matches!(bytes.get(i + 2), Some(b'"' | b'\''))
+            {
+                Some(2)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         if let Some(pre) = q_at {
-            let prefix: String = cs[i..i + pre].iter().map(|c| c.to_ascii_lowercase()).collect();
-            if prefix.contains('b') {
+            let mut has_b = false;
+            for k in 0..pre {
+                if (bytes[i + k] | 32) == b'b' {
+                    has_b = true;
+                }
+            }
+            if has_b {
                 diags.push(syntax(file, sl, sc, "bytes literals are not supported").hint("use a str"));
             }
-            let raw = prefix.contains('r');
-            for _ in 0..pre {
-                adv!();
-            }
-            let q = cs[i];
-            let triple = cs.get(i + 1) == Some(&q) && cs.get(i + 2) == Some(&q);
-            for _ in 0..(if triple { 3 } else { 1 }) {
-                adv!();
-            }
+            i += pre;
+            col += pre as u32;
+            let q = bytes[i];
+            let triple = bytes.get(i + 1) == Some(&q) && bytes.get(i + 2) == Some(&q);
+            let qlen = if triple { 3 } else { 1 };
+            i += qlen;
+            col += qlen as u32;
             let mut closed = false;
             while i < n {
-                let ch = cs[i];
-                if ch == '\\' {
-                    // Raw strings keep the backslash, but `\"` still does not end them.
-                    let _ = raw;
-                    adv!();
+                let ch = bytes[i];
+                if ch == b'\\' {
+                    adv_ascii!();
                     if i < n {
-                        adv!();
+                        adv_char!();
                     }
                     continue;
                 }
                 if triple {
-                    if ch == q && cs.get(i + 1) == Some(&q) && cs.get(i + 2) == Some(&q) {
-                        adv!();
-                        adv!();
-                        adv!();
+                    if ch == q && bytes.get(i + 1) == Some(&q) && bytes.get(i + 2) == Some(&q) {
+                        i += 3;
+                        col += 3;
                         closed = true;
                         break;
                     }
                 } else if ch == q {
-                    adv!();
+                    adv_ascii!();
                     closed = true;
                     break;
-                } else if ch == '\n' {
+                } else if ch == b'\n' {
                     break;
                 }
-                adv!();
+                adv_char!();
             }
             if !closed {
                 diags.push(syntax(file, sl, sc, "unterminated string literal"));
             }
             kind = Some(K::Str);
-        } else if c.is_alphabetic() || c == '_' {
-            while i < n && (cs[i].is_alphanumeric() || cs[i] == '_') {
-                adv!();
+        } else if b0.is_ascii_alphabetic() || b0 == b'_' {
+            i += 1;
+            col += 1;
+            while i < n {
+                let b = bytes[i];
+                if b.is_ascii_alphanumeric() || b == b'_' {
+                    i += 1;
+                    col += 1;
+                } else if b >= 0x80 {
+                    let ch = src[i..].chars().next().unwrap();
+                    if ch.is_alphanumeric() {
+                        i += ch.len_utf8();
+                        col += 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
             }
             kind = Some(K::Name);
-        } else if c.is_ascii_digit() || (c == '.' && cs.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
+        } else if b0 >= 0x80 && src[i..].chars().next().is_some_and(char::is_alphabetic) {
             while i < n {
-                let d = cs[i];
-                if d.is_alphanumeric() || d == '_' || d == '.' {
-                    let exp = matches!(d, 'e' | 'E') && !(cs[start..i].iter().any(|c| matches!(c, 'x' | 'X')));
-                    adv!();
-                    if exp && matches!(cs.get(i), Some('+' | '-')) {
-                        adv!();
+                let b = bytes[i];
+                if b.is_ascii_alphanumeric() || b == b'_' {
+                    i += 1;
+                    col += 1;
+                } else if b >= 0x80 {
+                    let ch = src[i..].chars().next().unwrap();
+                    if ch.is_alphanumeric() {
+                        i += ch.len_utf8();
+                        col += 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            kind = Some(K::Name);
+        } else if b0.is_ascii_digit() || (b0 == b'.' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)) {
+            let mut is_hex = false;
+            while i < n {
+                let b = bytes[i];
+                if b.is_ascii_alphanumeric() || b == b'_' || b == b'.' {
+                    if b == b'x' || b == b'X' {
+                        is_hex = true;
+                    }
+                    let exp = (b == b'e' || b == b'E') && !is_hex;
+                    i += 1;
+                    col += 1;
+                    if exp && matches!(bytes.get(i), Some(b'+' | b'-')) {
+                        i += 1;
+                        col += 1;
+                    }
+                } else if b >= 0x80 {
+                    let ch = src[i..].chars().next().unwrap();
+                    if ch.is_alphanumeric() {
+                        i += ch.len_utf8();
+                        col += 1;
+                    } else {
+                        break;
                     }
                 } else {
                     break;
                 }
             }
             kind = Some(K::Num);
-        } else {
-            for op in OPS {
-                let oc: Vec<char> = op.chars().collect();
-                if cs[i..].starts_with(&oc) {
-                    for _ in 0..oc.len() {
-                        adv!();
-                    }
-                    match *op {
-                        "(" | "[" | "{" => depth += 1,
-                        ")" | "]" | "}" => depth = depth.saturating_sub(1),
-                        _ => {}
-                    }
-                    kind = Some(K::Op);
-                    break;
-                }
+        } else if let Some(op) = match_op(&bytes[i..]) {
+            let len = op.len();
+            i += len;
+            col += len as u32;
+            match op {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                ":=" => flags.has_walrus = true,
+                _ => {}
             }
+            kind = Some(K::Op);
         }
         match kind {
             Some(k) => {
-                cur.push(Tok { k, text: cs[start..i].iter().collect(), id: next_id, line: sl, col: sc, end_line: line, end_col: col, synth: false });
+                let text = &src[start..i];
+                if k == K::Name {
+                    match text {
+                        "def" => flags.has_def = true,
+                        "import" | "from" => flags.has_import = true,
+                        "with" => flags.has_with = true,
+                        "and" | "or" => flags.has_and_or = true,
+                        "open" => flags.has_open = true,
+                        "defaultdict" | "Counter" => flags.has_dict_sugar = true,
+                        _ => {}
+                    }
+                }
+                cur.push(Tok { k, text: text.to_string(), id: next_id, line: sl, col: sc, end_line: line, end_col: col, synth: false });
                 next_id += 1;
             }
             None => {
-                diags.push(syntax(file, sl, sc, format!("unexpected character `{c}`")));
-                adv!();
+                let ch = src[i..].chars().next().unwrap();
+                diags.push(syntax(file, sl, sc, format!("unexpected character `{ch}`")));
+                adv_char!();
             }
         }
     }
@@ -566,7 +712,7 @@ fn tokenize(src: &str, file: &str) -> (Vec<LogicalLine>, Vec<Diag>, u32) {
     if depth > 0 {
         diags.push(syntax(file, line, col, "a bracket is never closed"));
     }
-    (lines, diags, next_id)
+    (lines, diags, next_id, flags)
 }
 
 // =============================================================================================
@@ -1770,7 +1916,8 @@ struct Program {
     /// Per function: parameters that are reassigned or mutated.
     var_params: HashMap<usize, HashSet<String>>,
     uses_try: bool,
-    src_lines: Vec<String>,
+    /// Raw Python source shared with `Lowering` (sliced lazily only when formatting diagnostics).
+    src: std::sync::Arc<str>,
     /// Ids for statements and tokens made by the lowering passes.
     next_stmt: usize,
     next_tok: u32,
@@ -1891,11 +2038,12 @@ fn mutated_roots(body: &Body, out: &mut HashSet<String>) {
 
 impl Program {
     fn parse_known(src: &str, file: &str, known: Option<&Known>) -> Result<Program, Vec<Diag>> {
-        let (lines, mut diags, next_tok) = tokenize(src, file);
+        let (lines, mut diags, next_tok, flags) = tokenize(src, file);
         let mut p = Parser { lines, pos: 0, next_id: 0, diags: vec![], file, def_depth: 0, block_depth: 0, in_class: false, classes: HashMap::default() };
         let body = if p.lines.is_empty() { Body::default() } else { p.block(p.lines[0].indent) };
         diags.extend(p.diags);
         let class_defs = p.classes;
+        let has_classes = !class_defs.is_empty();
         let mut program = Program {
             body,
             file: file.into(),
@@ -1906,7 +2054,7 @@ impl Program {
             def_locals: HashMap::default(),
             var_params: HashMap::default(),
             uses_try: false,
-            src_lines: src.lines().map(str::to_string).collect(),
+            src: std::sync::Arc::from(src),
             next_stmt: p.next_id + 1,
             next_tok,
             files: 0,
@@ -1930,16 +2078,30 @@ impl Program {
             }
             program.bound.extend(k.defs.iter().cloned());
         }
-        program.lower_classes(class_defs);
-        program.hoist_nested_defs();
+        let mut mutated_tree = false;
+        if has_classes {
+            program.lower_classes(class_defs);
+            mutated_tree = true;
+        }
+        if flags.has_def || has_classes {
+            program.hoist_nested_defs();
+            mutated_tree = true;
+        }
         diags.append(&mut program.pass_diags);
-        reset_memos(&mut program.body);
-        program.imports(&mut diags);
-        program.lower_calls();
-        diags.append(&mut program.pass_diags);
-        reset_memos(&mut program.body);
-        program.sugar();
-        reset_memos(&mut program.body);
+        if mutated_tree {
+            reset_memos(&mut program.body);
+        }
+        if flags.has_import {
+            program.imports(&mut diags);
+        }
+        if !program.classes.is_empty() {
+            program.lower_calls();
+            diags.append(&mut program.pass_diags);
+            reset_memos(&mut program.body);
+        }
+        if program.sugar_with_flags(flags) {
+            reset_memos(&mut program.body);
+        }
         if diags.iter().any(Diag::is_error) {
             for d in &mut diags {
                 *d = d.clone().with_source(src);
@@ -2184,7 +2346,8 @@ pub struct Lowering {
     pub text: String,
     file: String,
     lines: Vec<LineInfo>,
-    src_lines: Vec<String>,
+    /// Raw Python source shared with `Lowering` (sliced lazily only when formatting diagnostics).
+    src: std::sync::Arc<str>,
     def_params: HashMap<usize, Vec<String>>,
     /// The import aliases in force at the end (`alias -> module`), sorted.
     pub aliases: Vec<(String, String)>,
@@ -2201,7 +2364,8 @@ impl Lowering {
     /// The Python (line, col) of a position in the lowered text (both 1-based).
     pub fn python_pos(&self, line: usize, col: usize) -> (usize, usize) {
         let Some(info) = line.checked_sub(1).and_then(|l| self.lines.get(l)) else {
-            return (line.min(self.src_lines.len().max(1)), col);
+            let nlines = self.src.lines().count().max(1);
+            return (line.min(nlines), col);
         };
         let col = col as u32;
         let hit = info.segs.iter().find(|s| s.start <= col && col < s.end).or_else(|| info.segs.iter().rev().find(|s| s.end <= col && s.end > s.start).filter(|s| s.end == col));
@@ -2278,7 +2442,7 @@ impl Lowering {
         }
         if let Some(at) = &d.at {
             if let Some(p) = self.python_span(at, line_offset) {
-                d.src = self.src_lines.get(p.line.saturating_sub(1)).map(|s| s.trim_end().to_string());
+                d.src = self.src.lines().nth(p.line.saturating_sub(1)).map(|s| s.trim_end().to_string());
                 d.at = Some(p);
             }
         }
@@ -3384,13 +3548,15 @@ impl<'a> Emitter<'a> {
     }
 
     fn finish(self) -> Lowering {
-        let mut text = String::new();
-        let mut lines: Vec<LineInfo> = Vec::new();
+        let mut text = String::with_capacity(self.p.src.len() + self.out.len() * 8 + 32);
+        let mut lines: Vec<LineInfo> = Vec::with_capacity(self.out.len());
         for l in &self.out {
-            let mut info = LineInfo { anchor: l.anchor, segs: vec![], def: l.def, assigns: l.assigns.clone(), declares: l.declares.clone() };
-            let indent = "    ".repeat(l.depth);
-            text.push_str(&indent);
-            let mut col = indent.len() as u32 + 1;
+            let mut info = LineInfo { anchor: l.anchor, segs: Vec::with_capacity(l.toks.len()), def: l.def, assigns: l.assigns.clone(), declares: l.declares.clone() };
+            let indent_bytes = l.depth * 4;
+            for _ in 0..l.depth {
+                text.push_str("    ");
+            }
+            let mut col = indent_bytes as u32 + 1;
             for (k, t) in l.toks.iter().enumerate() {
                 if t.text.is_empty() {
                     continue;
@@ -3400,18 +3566,25 @@ impl<'a> Emitter<'a> {
                     col += 1;
                 }
                 let start = col;
-                let parts: Vec<&str> = t.text.split('\n').collect();
-                for (pi, part) in parts.iter().enumerate() {
-                    if pi > 0 {
-                        text.push('\n');
-                        lines.push(std::mem::replace(&mut info, LineInfo { anchor: t.anchor, segs: vec![], def: l.def, assigns: None, declares: None }));
-                        col = 1;
+                if !t.text.as_bytes().contains(&b'\n') {
+                    text.push_str(&t.text);
+                    col += if t.text.is_ascii() { t.text.len() as u32 } else { t.text.chars().count() as u32 };
+                    info.segs.push(Seg { start, end: col, id: t.id, exact: t.exact, anchor: t.anchor });
+                } else {
+                    let mut multi = false;
+                    for (pi, part) in t.text.split('\n').enumerate() {
+                        if pi > 0 {
+                            multi = true;
+                            text.push('\n');
+                            lines.push(std::mem::replace(&mut info, LineInfo { anchor: t.anchor, segs: vec![], def: l.def, assigns: None, declares: None }));
+                            col = 1;
+                        }
+                        text.push_str(part);
+                        col += if part.is_ascii() { part.len() as u32 } else { part.chars().count() as u32 };
                     }
-                    text.push_str(part);
-                    col += part.chars().count() as u32;
+                    let s = if !multi { start } else { 1 };
+                    info.segs.push(Seg { start: s, end: col, id: t.id, exact: if !multi { t.exact } else { None }, anchor: t.anchor });
                 }
-                let s = if parts.len() == 1 { start } else { 1 };
-                info.segs.push(Seg { start: s, end: col, id: t.id, exact: if parts.len() == 1 { t.exact } else { None }, anchor: t.anchor });
             }
             text.push('\n');
             lines.push(info);
@@ -3420,7 +3593,7 @@ impl<'a> Emitter<'a> {
         aliases.sort();
         let mut imported: Vec<(String, String)> = self.p.imported.iter().map(|(a, m)| (a.clone(), m.clone())).collect();
         imported.sort();
-        Lowering { text, file: self.p.file.clone(), lines, src_lines: self.p.src_lines.clone(), def_params: self.def_params, aliases, imported, classes: self.p.classes.clone(), dates: self.p.uses_dates() }
+        Lowering { text, file: self.p.file.clone(), lines, src: self.p.src.clone(), def_params: self.def_params, aliases, imported, classes: self.p.classes.clone(), dates: self.p.uses_dates() }
     }
 }
 
@@ -3926,42 +4099,66 @@ impl Program {
         Stmt { id, head: toks[0].clone(), node: Node::Simple(toks), memo: Memo::default() }
     }
 
-    /// All sugar passes, in order.
-    fn sugar(&mut self) {
-        for s in &self.body.stmts {
-            if let Node::Def { name, ret, .. } = &s.node {
-                if ret.len() == 1 && ret[0].is("bool") {
-                    self.bool_fns.insert(name.text.clone());
+    /// All sugar passes, in order. Returns whether any pass ran and may have mutated the tree.
+    fn sugar_with_flags(&mut self, flags: TokFlags) -> bool {
+        let do_dict = flags.has_dict_sugar || !self.imported.is_empty();
+        let do_toks = flags.has_open || flags.has_and_or;
+        if !flags.has_walrus && !flags.has_with && !do_dict && !do_toks {
+            return false;
+        }
+        if flags.has_and_or {
+            for s in &self.body.stmts {
+                if let Node::Def { name, ret, .. } = &s.node {
+                    if ret.len() == 1 && ret[0].is("bool") {
+                        self.bool_fns.insert(name.text.clone());
+                    }
                 }
             }
         }
         let mut body = std::mem::take(&mut self.body);
-        self.lower_walrus(&mut body);
-        self.lower_withs(&mut body);
-        // Each scope (module level, each def) gets its own defaultdict/Counter tracking.
-        self.dict_scope(&mut body);
-        for s in &mut body.stmts {
-            if let Node::Def { body, .. } = &mut s.node {
-                self.dict_scope(body);
+        if flags.has_walrus {
+            self.lower_walrus(&mut body);
+        }
+        if flags.has_with {
+            self.lower_withs(&mut body);
+        }
+        if do_dict {
+            // Each scope (module level, each def) gets its own defaultdict/Counter tracking.
+            self.dict_scope(&mut body);
+            for s in &mut body.stmts {
+                if let Node::Def { body, .. } = &mut s.node {
+                    self.dict_scope(body);
+                }
             }
         }
-        let f = |this: &mut Program, b: &mut Body| {
-            each_toks(b, &mut |t, slot| {
-                this.open_reads(t);
-                let cond = slot == Slot::Cond;
-                *t = if slot == Slot::Stmt { this.bool_stmt(t) } else { this.xform(t, cond) };
-            });
-        };
-        f(self, &mut body);
-        for s in &mut body.stmts {
-            if let Node::Def { body, params, .. } = &mut s.node {
-                f(self, body);
-                // Default values of parameters are values too.
-                let x = self.args_x(params);
-                *params = x;
+        if do_toks {
+            let has_open = flags.has_open;
+            let has_and_or = flags.has_and_or;
+            let f = |this: &mut Program, b: &mut Body| {
+                each_toks(b, &mut |t, slot| {
+                    if has_open {
+                        this.open_reads(t);
+                    }
+                    if has_and_or && t.iter().any(|u| is_kw(u, "or") || is_kw(u, "and")) {
+                        let cond = slot == Slot::Cond;
+                        *t = if slot == Slot::Stmt { this.bool_stmt(t) } else { this.xform(t, cond) };
+                    }
+                });
+            };
+            f(self, &mut body);
+            for s in &mut body.stmts {
+                if let Node::Def { body, params, .. } = &mut s.node {
+                    f(self, body);
+                    // Default values of parameters are values too.
+                    if has_and_or && params.iter().any(|u| is_kw(u, "or") || is_kw(u, "and")) {
+                        let x = self.args_x(params);
+                        *params = x;
+                    }
+                }
             }
         }
         self.body = body;
+        true
     }
 
     // -----------------------------------------------------------------------------------------

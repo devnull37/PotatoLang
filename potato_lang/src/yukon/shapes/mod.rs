@@ -4,7 +4,7 @@ mod rearrange;
 mod guards;
 pub use guards::validate_entry;
 use solver::{Dimension as D, DimSolver, Proof};
-use super::{ast::*, hir::{Hir, Ty}, resolver::{BindingId, BindingKind, ScopeId}};
+use super::{ast::*, fx::FxHashMap, hir::{Hir, Ty}, resolver::{BindingId, BindingKind, ScopeId}};
 use crate::error::diag::{Diag, Fix, sort_diags};
 use ptl_rt::builtins::tensors::{self, ShapeRule};
 use std::collections::{BTreeMap, HashMap};
@@ -61,8 +61,8 @@ impl Value {
         }
     }
 }
-#[derive(Clone)]
-struct Function { params: Vec<Param>, returns: Option<Type>, body: Block, scope: ScopeId, pos: Pos }
+#[derive(Clone, Copy)]
+struct Function<'a> { params: &'a [Param], returns: Option<&'a Type>, body: &'a [Stmt], scope: ScopeId, pos: Pos }
 #[derive(Clone)]
 struct View { parent: BindingId, init: Pos, written: Option<Pos> }
 
@@ -140,28 +140,28 @@ pub fn analyze(hir: &mut Hir, source: &str, file: &str) -> Vec<Diag> {
 }
 struct Check<'a> {
     hir: &'a Hir, source: &'a str, file: &'a str,
-    records: HashMap<String, Vec<Param>>, functions: HashMap<BindingId, Function>,
-    results: HashMap<ScopeId, Value>, env: HashMap<BindingId, Value>,
-    observed: HashMap<BindingId, Value>,
-    constants: HashMap<BindingId, i64>, views: HashMap<BindingId, View>,
-    refined: HashMap<BindingId, Ty>, expression_types: HashMap<Pos, Ty>, param_types: HashMap<BindingId, Ty>,
+    records: FxHashMap<String, &'a [Param]>, functions: FxHashMap<BindingId, Function<'a>>,
+    results: FxHashMap<ScopeId, Value>, env: FxHashMap<BindingId, Value>,
+    observed: FxHashMap<BindingId, Value>,
+    constants: FxHashMap<BindingId, i64>, views: FxHashMap<BindingId, View>,
+    refined: FxHashMap<BindingId, Ty>, expression_types: FxHashMap<Pos, Ty>, param_types: FxHashMap<BindingId, Ty>,
     analysis: ShapeAnalysis, diags: Vec<Diag>, report: bool, scope: ScopeId,
     expected_return: Option<Value>, returned: Option<Value>, solver: DimSolver,
-    statement: Option<Expr>,
+    statement: Option<&'a Expr>,
 }
 impl<'a> Check<'a> {
     fn new(hir: &'a Hir, source: &'a str, file: &'a str) -> Self {
-        let mut c = Self { hir, source, file, records: HashMap::new(), functions: HashMap::new(),
-            results: HashMap::new(), env: HashMap::new(), observed: HashMap::new(), constants: HashMap::new(), views: HashMap::new(),
-            refined: HashMap::new(), expression_types: HashMap::new(), param_types: HashMap::new(),
+        let mut c = Self { hir, source, file, records: FxHashMap::default(), functions: FxHashMap::default(),
+            results: FxHashMap::default(), env: FxHashMap::default(), observed: FxHashMap::default(), constants: FxHashMap::default(), views: FxHashMap::default(),
+            refined: FxHashMap::default(), expression_types: FxHashMap::default(), param_types: FxHashMap::default(),
             analysis: ShapeAnalysis::default(), diags: Vec::new(), report: false, scope: 0,
             expected_return: None, returned: None, solver: DimSolver::default(), statement: None };
         for s in &hir.program.body {
             match &s.kind {
-                StmtKind::Record { name, fields, .. } => { c.records.insert(name.clone(), fields.clone()); }
+                StmtKind::Record { name, fields, .. } => { c.records.insert(name.clone(), fields.as_slice()); }
                 StmtKind::Fn { params, returns, body, .. } => {
                     if let Some(id) = hir.resolution.bindings.iter().position(|b| b.declaration == s.pos && b.kind == BindingKind::Function) {
-                        c.functions.insert(id, Function { params: params.clone(), returns: returns.clone(), body: body.clone(), scope: hir.resolution.scope_at[&s.pos], pos: s.pos });
+                        c.functions.insert(id, Function { params: params.as_slice(), returns: returns.as_ref(), body: body.as_slice(), scope: hir.resolution.scope_at[&s.pos], pos: s.pos });
                     }
                 }
                 _ => {}
@@ -207,9 +207,9 @@ impl<'a> Check<'a> {
             }
         }
     }
-    fn block(&mut self, body: &[Stmt]) {
+    fn block(&mut self, body: &'a [Stmt]) {
         for s in body {
-            self.statement = match &s.kind { StmtKind::Bind {value,..}|StmtKind::Assign{value,..}|StmtKind::AugAssign{value,..}|StmtKind::Expr(value)|StmtKind::Fail(value) => Some(value.clone()), StmtKind::Return(e) => e.clone(), _ => None };
+            self.statement = match &s.kind { StmtKind::Bind {value,..}|StmtKind::Assign{value,..}|StmtKind::AugAssign{value,..}|StmtKind::Expr(value)|StmtKind::Fail(value) => Some(value), StmtKind::Return(e) => e.as_ref(), _ => None };
             match &s.kind {
             StmtKind::Bind { target, annotation, value, .. } => {
                 let mut v = self.expr(value);
@@ -259,7 +259,7 @@ impl<'a> Check<'a> {
                 self.returned = Some(match self.returned.take() { Some(old) if old != v => self.merge(old, v), _ => v });
             }
             StmtKind::Fn { .. } => {
-                if let Some(f) = self.functions.values().find(|f| f.pos == s.pos).cloned() { self.function(&f); }
+                if let Some(&f) = self.functions.values().find(|f| f.pos == s.pos) { self.function(f); }
             }
             StmtKind::Record { fields, .. } => for p in fields { if let Some(e) = &p.default { self.expr(e); } },
             StmtKind::Test { body, .. } => {
@@ -292,13 +292,13 @@ impl<'a> Check<'a> {
             (a, b) => Value::Plain(super::hir::join(&a.ty(Pos::default()), &b.ty(Pos::default()))),
         }
     }
-    fn merge_env(&self, a: HashMap<BindingId, Value>, b: HashMap<BindingId, Value>) -> HashMap<BindingId, Value> {
+    fn merge_env(&self, a: FxHashMap<BindingId, Value>, b: FxHashMap<BindingId, Value>) -> FxHashMap<BindingId, Value> {
         a.into_iter().map(|(id, a)| { let v = b.get(&id).map(|b| self.merge(a.clone(), b.clone())).unwrap_or(a); (id, v) }).collect()
     }
-    fn function(&mut self, f: &Function) {
+    fn function(&mut self, f: Function<'a>) {
         let (env, constants, views, scope, expected, returned, solver) = (self.env.clone(), self.constants.clone(), self.views.clone(), self.scope, self.expected_return.take(), self.returned.take(), self.solver.clone());
         self.scope = f.scope; self.solver = DimSolver::default(); self.views.clear();
-        for p in &f.params {
+        for p in f.params {
             if let Some(id) = self.id(p.name_pos) {
                 let v = if p.annotation.is_none() { self.observed.get(&id).cloned().unwrap_or_else(|| self.from_ty(&self.hir.bindings[id])) } else { self.from_ty(&self.hir.bindings[id]) };
                 let v = scope_records(&v, &format!("$value:{id}::"));
@@ -307,13 +307,13 @@ impl<'a> Check<'a> {
             }
             if let Some(e) = &p.default { self.expr(e); }
         }
-        self.expected_return = f.returns.as_ref().map(|t| self.annotation(t));
-        self.block(&f.body);
+        self.expected_return = f.returns.map(|t| self.annotation(t));
+        self.block(f.body);
         self.results.insert(f.scope, self.returned.take().unwrap_or(Value::Plain(Ty::None)));
         self.env = env; self.constants = constants; self.views = views; self.scope = scope;
         self.expected_return = expected; self.returned = returned; self.solver = solver;
     }
-    fn guards(&mut self, id: BindingId, v: &Value, path: Vec<String>, f: &Function) {
+    fn guards(&mut self, id: BindingId, v: &Value, path: Vec<String>, f: Function<'a>) {
         match v {
             Value::Tensor(t) => self.analysis.entry_guards.push(ShapeGuard { scope: f.scope, at: f.pos.start(), binding: id, path, expected: t.clone() }),
             Value::Record(_, fs) => for (n, v) in fs { let mut path = path.clone(); path.push(n.clone()); self.guards(id, v, path, f); },
@@ -531,7 +531,7 @@ impl<'a> Check<'a> {
     }
     fn reduction_axis_fix(&self, left: &Expr, right: &Expr) -> Option<Fix> {
         let mut axes = Vec::new();
-        for e in self.statement.as_ref().map(|e|vec![e]).unwrap_or_else(||vec![left,right]) { self.reduction_axes(e,&mut axes); }
+        for e in self.statement.map(|e|vec![e]).unwrap_or_else(||vec![left,right]) { self.reduction_axes(e,&mut axes); }
         if axes.is_empty() { return None; }
         let mut fix = Fix::maybe("X402.reduction-axis","reduce feature statistics over the batch axis");
         for p in axes { fix = fix.edit(p.span(self.file),"0"); }

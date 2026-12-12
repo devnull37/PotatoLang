@@ -641,3 +641,44 @@ class WorkspaceTests(unittest.TestCase):
         import potatolang_sandbox
         py_typed = Path(potatolang_sandbox.__file__).with_name("py.typed")
         self.assertTrue(py_typed.is_file())
+
+    def test_flat_and_scalar_compiled_paths(self):
+        with Sandbox.strict_python() as sb:
+            cases = [
+                ("None", None),
+                ("True", True),
+                ("False", False),
+                ("1 + 2 * 3", 7),
+                ("-9876543210", -9876543210),
+                ("1.5 + 2.25", 3.75),
+                ("'hello potato'", "hello potato"),
+                ("'x' * 1500", "x" * 1500),
+                ("[1, 2, {'a': 3}]", [1, 2, {"a": 3}]),
+            ]
+            for src, expected in cases:
+                with sb.compile(src) as prog:
+                    self.assertEqual(sb.eval_compiled_value(prog), expected, src)
+                    r = sb.eval_compiled(prog)
+                    self.assertTrue(r.ok, src)
+                    self.assertEqual(r.result, expected, src)
+                    self.assertEqual(r.source_sha256, prog.source_sha256)
+                    parsed = json.loads(r.raw_json)
+                    self.assertEqual(parsed["schema"], "ptl.receipt/1")
+                    self.assertEqual(parsed["ok"], True)
+                    self.assertEqual(parsed["result"], expected)
+                    self.assertEqual(parsed["source_sha256"], prog.source_sha256)
+
+            with sb.compile("print('hi')\n42") as prog:
+                r = sb.eval_compiled(prog)
+                self.assertTrue(r.ok)
+                self.assertEqual(r.stdout, "hi\n")
+                self.assertEqual(r.result, 42)
+                self.assertEqual(json.loads(r.raw_json)["stdout"], "hi\n")
+
+            with sb.compile("1 / 0") as prog:
+                with self.assertRaises(SandboxError) as cm:
+                    sb.eval_compiled_value(prog)
+                self.assertEqual(cm.exception.code, "R204")
+                r = sb.eval_compiled(prog)
+                self.assertFalse(r.ok)
+                self.assertEqual(r.error_code, "R204")

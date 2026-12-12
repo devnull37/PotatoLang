@@ -13,6 +13,7 @@ pub mod builtins;
 pub mod error;
 pub mod docs;
 pub mod facts;
+pub(crate) mod fast_expr;
 pub mod fmt;
 pub mod interp;
 pub mod legacy;

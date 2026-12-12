@@ -10,24 +10,56 @@ use crate::{
 };
 use ptl_rt::{builtins, Fault, Func, FuncKind, Value};
 use ptl_vm::bytecode as bc;
-use std::{cell::OnceCell, collections::HashMap, rc::Rc};
+use std::{cell::OnceCell, ops::Deref, rc::Rc};
+
+#[derive(Clone)]
+enum ResRef<'a> {
+    Borrowed(&'a Resolution),
+    Owned(Rc<Resolution>),
+}
+impl Deref for ResRef<'_> {
+    type Target = Resolution;
+    #[inline]
+    fn deref(&self) -> &Resolution {
+        match self {
+            ResRef::Borrowed(r) => r,
+            ResRef::Owned(r) => r,
+        }
+    }
+}
+
+#[derive(Clone)]
+enum SrcRef<'a> {
+    Borrowed(&'a str),
+    Owned(Rc<String>),
+}
+impl Deref for SrcRef<'_> {
+    type Target = str;
+    #[inline]
+    fn deref(&self) -> &str {
+        match self {
+            SrcRef::Borrowed(s) => s,
+            SrcRef::Owned(s) => s.as_str(),
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Unit {
-    Main(Block),
     Fn(Stmt),
     Lambda(Expr),
 }
 #[derive(Clone)]
-struct Context {
-    resolution: Rc<Resolution>,
+struct Context<'a> {
+    resolution: ResRef<'a>,
     globals: FxHashMap<usize, u32>,
     functions: FxHashMap<usize, u32>,
     lambdas: FxHashMap<Pos, u32>,
     frame_scopes: Vec<usize>,
-    imports: HashMap<String, Rc<Context>>,
-    import_entries: HashMap<String, u32>,
+    imports: FxHashMap<String, Rc<Context<'static>>>,
+    import_entries: FxHashMap<String, u32>,
     file: String,
-    source: Rc<String>,
+    source: SrcRef<'a>,
 }
 struct Build {
     functions: Vec<bc::Function>,
@@ -78,8 +110,8 @@ fn compile_resolved_untracked(
         globals: vec![],
         tests: vec![],
     };
-    let (_, entry) = build
-        .module(ast, resolution, source, file)
+    let entry = build
+        .root_module(ast, resolution, source, file)
         .map_err(|f| Diag::new(f.code, f.msg))?;
     let program = bc::Program {
         functions: build.functions,
@@ -93,23 +125,77 @@ fn compile_resolved_untracked(
     Ok(program)
 }
 impl Build {
+    /// Compile the root module without cloning `Resolution`, `source`, or `program.body` when
+    /// there are no deferred functions, lambdas, or imported modules.
+    fn root_module(
+        &mut self,
+        program: &Program,
+        resolution: &Resolution,
+        source: &str,
+        file: &str,
+    ) -> Result<u32, Fault> {
+        let has_nested = !resolution.modules.is_empty()
+            || program.body.iter().any(|s| {
+                matches!(
+                    s.kind,
+                    StmtKind::Fn { .. } | StmtKind::Record { .. } | StmtKind::Test { .. }
+                )
+            })
+            || has_lambda(&program.body);
+        if !has_nested {
+            let mut globals = FxHashMap::default();
+            for (id, b) in resolution
+                .bindings
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.scope == 0)
+            {
+                let slot = self.globals.len() as u32;
+                self.globals.push(b.name.clone());
+                globals.insert(id, slot);
+            }
+            let entry = self.functions.len() as u32;
+            let ctx = Context {
+                resolution: ResRef::Borrowed(resolution),
+                globals,
+                functions: FxHashMap::default(),
+                lambdas: FxHashMap::default(),
+                frame_scopes: vec![0],
+                imports: FxHashMap::default(),
+                import_entries: FxHashMap::default(),
+                file: file.into(),
+                source: SrcRef::Borrowed(source),
+            };
+            let proto = Compiler::new(&ctx, 0).module_body(&program.body)?;
+            self.functions.push(bc::Function {
+                name: "<module>".into(),
+                file: file.into(),
+                code: OnceCell::from(Rc::new(proto)),
+                compile: Box::new(|| Err(Fault::new("I799", "entry already compiled"))),
+            });
+            return Ok(entry);
+        }
+        let (_, entry) = self.module(program, resolution, source, file)?;
+        Ok(entry)
+    }
+
     fn module(
         &mut self,
         program: &Program,
         resolution: &Resolution,
         source: &str,
         file: &str,
-    ) -> Result<(Rc<Context>, u32), Fault> {
+    ) -> Result<(Rc<Context<'static>>, u32), Fault> {
         let mut ctx = Context {
-            resolution: Rc::new(resolution.clone()),
+            resolution: ResRef::Owned(Rc::new(resolution.clone())),
             globals: FxHashMap::default(),
             functions: FxHashMap::default(),
             lambdas: FxHashMap::default(),
             frame_scopes: vec![],
-            imports: HashMap::new(),
-            import_entries: HashMap::new(),
+            imports: FxHashMap::default(),
+            import_entries: FxHashMap::default(),
             file: file.into(),
-            source: Rc::new(source.into()),
+            source: SrcRef::Owned(Rc::new(source.into())),
         };
         let mut names: Vec<_> = resolution.modules.keys().cloned().collect();
         names.sort();
@@ -132,7 +218,8 @@ impl Build {
         let entry = self.functions.len() as u32;
         // Reserve entries before collecting lambda indices.
         self.functions.push(dummy());
-        let mut units = vec![(entry, Unit::Main(program.body.clone()), 0)];
+        let mut units: Vec<(u32, Unit, usize)> = Vec::new();
+        let mut frame_scopes = vec![0usize];
         for s in &program.body {
             match &s.kind {
                 StmtKind::Fn { name_pos, .. } | StmtKind::Record { name_pos, .. } => {
@@ -142,13 +229,16 @@ impl Build {
                         ctx.functions.insert(*b, id);
                     }
                     let scope = resolution.scope_at.get(&s.pos).copied().unwrap_or(0);
+                    frame_scopes.push(scope);
                     units.push((id, Unit::Fn(s.clone()), scope));
                 }
                 StmtKind::Test { name, .. } => {
                     let id = self.functions.len() as u32;
                     self.functions.push(dummy());
                     self.tests.push((name.clone(), id));
-                    units.push((id, Unit::Fn(s.clone()), resolution.scope_at[&s.pos]));
+                    let scope = resolution.scope_at[&s.pos];
+                    frame_scopes.push(scope);
+                    units.push((id, Unit::Fn(s.clone()), scope));
                 }
                 _ => {}
             }
@@ -164,14 +254,22 @@ impl Build {
             self.functions.push(dummy());
             ctx.lambdas.insert(e.pos, id);
             let scope = resolution.scope_at[&e.pos];
+            frame_scopes.push(scope);
             units.push((id, Unit::Lambda(e), scope));
         }
-        ctx.frame_scopes = units.iter().map(|(_, _, scope)| *scope).collect();
+        ctx.frame_scopes = frame_scopes;
         let ctx = Rc::new(ctx);
+        // Compile `<module>` eagerly by borrowing `&program.body` (zero AST clones).
+        let entry_proto = Compiler::new(&ctx, 0).module_body(&program.body)?;
+        self.functions[entry as usize] = bc::Function {
+            name: "<module>".into(),
+            file: file.into(),
+            code: OnceCell::from(Rc::new(entry_proto)),
+            compile: Box::new(|| Err(Fault::new("I799", "entry already compiled"))),
+        };
         for (id, unit, scope) in units {
             let c = ctx.clone();
             let name = match &unit {
-                Unit::Main(_) => "<module>".into(),
                 Unit::Fn(s) => match &s.kind {
                     StmtKind::Fn { name, .. } => format!("fn {name}"),
                     StmtKind::Record { name, .. } => format!("type {name}"),
@@ -184,11 +282,21 @@ impl Build {
                 name,
                 file: file.into(),
                 code: OnceCell::new(),
-                compile: Box::new(move || Compiler::new(c.clone(), scope).unit(&unit)),
+                compile: Box::new(move || Compiler::new(&c, scope).unit(&unit)),
             };
         }
         Ok((ctx, entry))
     }
+}
+
+fn has_lambda(body: &[Stmt]) -> bool {
+    let mut found = false;
+    visit_block(body, &mut |e| {
+        if matches!(e.kind, ExprKind::Lambda { .. }) {
+            found = true;
+        }
+    });
+    found
 }
 fn dummy() -> bc::Function {
     bc::Function {
@@ -205,11 +313,11 @@ struct Loop {
     /// Python-dialect `try` bodies open when the loop started.
     tries: u32,
 }
-struct Compiler {
-    ctx: Rc<Context>,
+struct Compiler<'c, 'a> {
+    ctx: &'c Context<'a>,
     scope: usize,
     p: bc::Proto,
-    slots: HashMap<usize, u32>,
+    slots: FxHashMap<usize, u32>,
     next: u32,
     loops: Vec<Loop>,
     /// Python-dialect `try` bodies open at this point of the function.
@@ -217,8 +325,8 @@ struct Compiler {
     statement: Pos,
     returns: Option<Type>,
 }
-impl Compiler {
-    fn new(ctx: Rc<Context>, scope: usize) -> Self {
+impl<'c, 'a> Compiler<'c, 'a> {
+    fn new(ctx: &'c Context<'a>, scope: usize) -> Self {
         Self {
             p: bc::Proto {
                 file: ctx.file.clone(),
@@ -226,7 +334,7 @@ impl Compiler {
             },
             ctx,
             scope,
-            slots: HashMap::new(),
+            slots: FxHashMap::default(),
             next: 0,
             loops: vec![],
             tries: 0,
@@ -278,6 +386,11 @@ impl Compiler {
             i
         }
     }
+    fn module_body(mut self, body: &[Stmt]) -> Result<bc::Proto, Fault> {
+        self.p.name = "<module>".into();
+        self.compile_body(Pos::default(), &[], body, None, None)
+    }
+
     fn unit(mut self, u: &Unit) -> Result<bc::Proto, Fault> {
         if let Unit::Fn(Stmt {
             kind: StmtKind::Fn { returns, .. },
@@ -286,22 +399,21 @@ impl Compiler {
         {
             self.returns = returns.clone();
         }
-        let (pos, params, body, lambda, record) = match u {
-            Unit::Main(b) => (Pos::default(), vec![], b.clone(), None, None),
+        match u {
             Unit::Fn(s) => match &s.kind {
                 StmtKind::Fn {
                     name, params, body, ..
                 } => {
                     self.p.name = format!("fn {name}");
-                    (s.pos, params.clone(), body.clone(), None, None)
+                    self.compile_body(s.pos, params, body, None, None)
                 }
                 StmtKind::Test { name, body, .. } => {
                     self.p.name = format!("test \"{name}\"");
-                    (s.pos, vec![], body.clone(), None, None)
+                    self.compile_body(s.pos, &[], body, None, None)
                 }
                 StmtKind::Record { name, fields, .. } => {
                     self.p.name = format!("type {name}");
-                    (s.pos, fields.clone(), vec![], None, Some(name.clone()))
+                    self.compile_body(s.pos, fields, &[], None, Some(name.as_str()))
                 }
                 _ => unreachable!(),
             },
@@ -310,7 +422,7 @@ impl Compiler {
                     unreachable!()
                 };
                 self.p.name = "fn <lambda>".into();
-                let params = params
+                let owned_params: Vec<Param> = params
                     .iter()
                     .map(|p| Param {
                         name: p.name.clone(),
@@ -321,15 +433,25 @@ impl Compiler {
                         annotation: None,
                     })
                     .collect();
-                (e.pos, params, vec![], Some((**body).clone()), None)
+                self.compile_body(e.pos, &owned_params, &[], Some(body.as_ref()), None)
             }
-        };
+        }
+    }
+
+    fn compile_body(
+        mut self,
+        pos: Pos,
+        params: &[Param],
+        body: &[Stmt],
+        lambda: Option<&Expr>,
+        record: Option<&str>,
+    ) -> Result<bc::Proto, Fault> {
         if self.p.name.is_empty() {
             self.p.name = "<module>".into();
         }
         self.statement = pos;
         self.p.definition = span(pos);
-        self.p.source = (*self.ctx.source).clone();
+        self.p.source = self.ctx.source.to_string();
         let mut global_ids: Vec<_> = self
             .ctx
             .globals
@@ -343,7 +465,7 @@ impl Compiler {
             .collect();
         self.p.params = params.iter().map(|p| p.name.clone()).collect();
         self.p.required = params.iter().take_while(|p| p.default.is_none()).count();
-        for p in &params {
+        for p in params {
             let r = self.reg();
             if record.is_none() {
                 let id = self.ctx.resolution.scopes[self.scope]
@@ -394,14 +516,14 @@ impl Compiler {
         }
         if let Some(name) = record {
             self.p.record = Some(ptl_rt::RecordType::new(
-                &name,
+                name,
                 &params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
             ));
             let r = self.reg();
             self.emit(bc::Op::Record(r, 0, params.len() as u32), pos);
             self.emit(bc::Op::Return(r), pos);
         } else if let Some(e) = lambda {
-            let r = self.expr(&e)?;
+            let r = self.expr(e)?;
             self.emit(bc::Op::Return(r), e.pos);
         } else {
             if self.scope != 0 {
@@ -419,7 +541,7 @@ impl Compiler {
                     self.emit(bc::Op::GlobalSet(self.ctx.globals[&b], r), pos);
                 }
             }
-            self.block(&body)?;
+            self.block(body)?;
             let r = self.constant(Value::None, pos);
             if let Some(ty) = self.returns.clone() {
                 self.guard(r, &ty, pos, false);
@@ -1017,7 +1139,7 @@ impl Compiler {
         self.patch(done);
         Ok(())
     }
-    fn block(&mut self, b: &Block) -> Result<(), Fault> {
+    fn block(&mut self, b: &[Stmt]) -> Result<(), Fault> {
         for s in b {
             let saved = self.next;
             self.stmt(s)?;
@@ -1363,7 +1485,7 @@ pub fn diagnostic(error: ptl_vm::VmFault, source: &str) -> Diag {
         .map(|(a, b)| (format!("{a:?}"), format!("{b:?}")));
     d
 }
-fn visit_block(block: &Block, f: &mut dyn FnMut(&Expr)) {
+fn visit_block(block: &[Stmt], f: &mut dyn FnMut(&Expr)) {
     for s in block {
         match &s.kind {
             StmtKind::Bind { value, .. }

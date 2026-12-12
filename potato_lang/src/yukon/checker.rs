@@ -4,7 +4,7 @@ use super::ast::*;
 use super::fx::{FxHashMap, FxHashSet};
 use super::hir::{accepts, join, BoundaryGuard, FunctionType, Hir, Ty};
 use super::resolver::{self, BindingId, BindingKind, Resolution, ScopeId};
-use super::signatures::{registry, Pattern, Signature};
+use super::signatures::{registry, GenericVars, Pattern, Signature};
 use crate::error::diag::{sort_diags, App, Diag, Fix};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -281,8 +281,8 @@ struct Checker<'a> {
     annotations: Vec<Option<Ty>>,
     functions: FxHashMap<ScopeId, Function>,
     records: FxHashMap<String, Vec<(String, Ty, bool)>>,
-    expressions: HashMap<Pos, Ty>,
-    expected: HashMap<Pos, Ty>,
+    expressions: FxHashMap<Pos, Ty>,
+    expected: FxHashMap<Pos, Ty>,
     guards: Vec<BoundaryGuard>,
     observations: FxHashMap<BindingId, Vec<(Pos, Ty)>>,
     empty: FxHashMap<BindingId, Pos>,
@@ -314,8 +314,8 @@ impl<'a> Checker<'a> {
             annotations: vec![None; r.bindings.len()],
             functions: FxHashMap::default(),
             records: FxHashMap::default(),
-            expressions: HashMap::with_capacity(program.body.len() * 2),
-            expected: HashMap::new(),
+            expressions: FxHashMap::with_capacity_and_hasher(program.body.len() * 2, Default::default()),
+            expected: FxHashMap::default(),
             guards: Vec::new(),
             observations: FxHashMap::default(),
             empty: FxHashMap::default(),
@@ -401,6 +401,7 @@ impl<'a> Checker<'a> {
         PyRewrites,
     ) {
         let mut converged = false;
+        let mut reported = false;
         let single_pass_eligible = self.functions.is_empty()
             && !has_loops_or_lambdas(&self.program.body);
         if single_pass_eligible {
@@ -409,6 +410,7 @@ impl<'a> Checker<'a> {
             self.pass();
             if self.functions.is_empty() && self.empty.is_empty() && !self.widened {
                 converged = true;
+                reported = true;
             } else {
                 // Fall back to full fixpoint convergence (e.g., empty container refined or variable widened).
                 self.diags.clear();
@@ -419,12 +421,21 @@ impl<'a> Checker<'a> {
         if !converged {
             let mut before = Vec::with_capacity(self.types.len());
             let mut results: FxHashMap<ScopeId, Ty> = FxHashMap::default();
-            for _ in 0..128 {
+            for iter in 0..128 {
                 before.clear();
                 before.extend(self.types.iter().cloned());
                 results.clear();
                 for (s, f) in &self.functions {
                     results.insert(*s, f.returns.clone());
+                }
+                // From iteration 1 onward, speculatively report during the convergence check pass:
+                // if nothing changes, we already have exact diagnostics & rewrites and skip an
+                // entire redundant AST walk!
+                let spec_report = iter >= 1;
+                self.report = spec_report;
+                if spec_report {
+                    self.diags.clear();
+                    self.py_rewrites.clear();
                 }
                 self.pass();
                 self.update_parameters();
@@ -436,12 +447,16 @@ impl<'a> Checker<'a> {
                         .all(|(s, f)| results.get(s) == Some(&f.returns))
                 {
                     converged = true;
+                    reported = spec_report;
                     break;
                 }
             }
-            self.report = true;
-            self.py_rewrites.clear();
-            self.pass();
+            if !reported {
+                self.report = true;
+                self.diags.clear();
+                self.py_rewrites.clear();
+                self.pass();
+            }
         }
         if !converged {
             self.diags.push(
@@ -2352,18 +2367,18 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        let mut vars = HashMap::new();
+        let mut vars = GenericVars::default();
         if let Some(r) = receiver {
             match r {
                 Ty::List(t) | Ty::Set(t) | Ty::TupleOf(t) => {
-                    vars.insert("T".into(), (**t).clone());
+                    vars.insert("T", (**t).clone());
                 }
                 Ty::Tuple(ts) => {
-                    vars.insert("T".into(), ts.iter().fold(Ty::Unknown, |a, b| join(&a, b)));
+                    vars.insert("T", ts.iter().fold(Ty::Unknown, |a, b| join(&a, b)));
                 }
                 Ty::Dict(k, v) => {
-                    vars.insert("K".into(), (**k).clone());
-                    vars.insert("V".into(), (**v).clone());
+                    vars.insert("K", (**k).clone());
+                    vars.insert("V", (**v).clone());
                 }
                 _ => {}
             }
@@ -2372,7 +2387,7 @@ impl<'a> Checker<'a> {
             && matches!(receiver,Some(Ty::Dict(_,v)) if **v==Ty::Unknown)
             && actual(1, "default").is_none()
         {
-            vars.insert("V".into(), Ty::None);
+            vars.insert("V", Ty::None);
         }
         // Higher-order builtin arguments supply the input types of their callbacks.
         let get = |idx: usize, key: &str| {
@@ -2449,8 +2464,8 @@ impl<'a> Checker<'a> {
             };
             let mut ok = true;
             for (pattern, e, t) in &mapped {
-                if !pattern.matches(t, &mut substitutions) {
-                    failure = Some((*e, pattern.description(&substitutions), t.clone()));
+                if !pattern.matches_fast(t, &mut substitutions) {
+                    failure = Some((*e, pattern.description_fast(&substitutions), t.clone()));
                     ok = false;
                     break;
                 }
@@ -2487,7 +2502,7 @@ impl<'a> Checker<'a> {
             return Ty::Any;
         };
         for (p, e, t) in mapped {
-            let wanted = p.instantiate(&vars);
+            let wanted = p.instantiate_fast(&vars);
             if wanted != Ty::Any {
                 self.expected.insert(e.pos, wanted.clone());
                 self.refine(e, &wanted);
@@ -2592,19 +2607,19 @@ impl<'a> Checker<'a> {
                             .collect::<Vec<_>>();
                         if let Some(b) = registry().get(&name, None) {
                             for sig in b.signatures() {
-                                let mut generics = HashMap::new();
+                                let mut generics = GenericVars::default();
                                 if sig.args.len() == inputs.len()
                                     && sig
                                         .args
                                         .iter()
                                         .zip(&inputs)
-                                        .all(|(a, t)| a.ty.matches(t, &mut generics))
+                                        .all(|(a, t)| a.ty.matches_fast(t, &mut generics))
                                 {
-                                    return Ty::list(sig.returns.instantiate(&generics));
+                                    return Ty::list(sig.returns.instantiate_fast(&generics));
                                 }
                             }
                         }
-                        return Ty::list(t.returns.instantiate(&vars));
+                        return Ty::list(t.returns.instantiate_fast(&vars));
                     }
                 }
             }
@@ -2661,9 +2676,9 @@ impl<'a> Checker<'a> {
         }
         // Constructor signatures with no inputs use unknown generics until later mutation.
         if matches!(name, "list" | "set") && actuals.is_empty() {
-            vars.insert("T".into(), Ty::Unknown);
+            vars.insert("T", Ty::Unknown);
         }
-        let result = sig.returns.instantiate(&vars);
+        let result = sig.returns.instantiate_fast(&vars);
         if receiver.is_some_and(|r| matches!(r, Ty::Set(_)))
             && matches!(name, "add" | "remove" | "discard")
         {

@@ -53,7 +53,7 @@ pub struct Scope {
     pub bindings: Vec<BindingId>,
     /// IDs captured by value by this lambda. Order is first use, deterministic.
     pub captures: Vec<BindingId>,
-    names: HashMap<String, BindingId>,
+    names: FxHashMap<String, BindingId>,
     lambda: bool,
 }
 impl Scope {
@@ -302,6 +302,27 @@ impl Registry {
 }
 fn registry() -> &'static Registry { static R: Registry = Registry; &R }
 
+/// Static O(log N) check whether `name` is a registered builtin function or method (zero startup parsing).
+pub(crate) fn is_builtin_name(name: &str) -> bool {
+    FUNCTIONS.binary_search_by(|b| b.name.cmp(name)).is_ok()
+        || METHODS.binary_search_by(|m| m.0.cmp(name)).is_ok()
+}
+
+/// Static O(log N) check whether any builtin named `name` accepts keyword argument `kw`.
+pub(crate) fn builtin_has_keyword(name: &str, kw: &str) -> bool {
+    if let Ok(i) = FUNCTIONS.binary_search_by(|b| b.name.cmp(name)) {
+        if FUNCTIONS[i].keywords.iter().any(|k| *k == kw) {
+            return true;
+        }
+    }
+    if let Ok(i) = METHODS.binary_search_by(|m| m.0.cmp(name)) {
+        if METHODS[i].1.iter().any(|b| b.keywords.iter().any(|k| *k == kw)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Remaining Python/phase-1 aliases. Receiver forms get whole-call, verified rewrites.
 const ALIASES: &[(&str, &str)] = &[
     ("length", "len"), ("sort", "sorted"), ("reverse", "reversed"), ("text", "str"),
@@ -350,7 +371,7 @@ impl<'s, 'p, 'a> Resolver<'s, 'p, 'a> {
     }
     fn new_scope(&mut self, parent: Option<ScopeId>, symbol: Option<String>, lambda: bool) -> ScopeId {
         let id = self.result.scopes.len();
-        self.result.scopes.push(Scope { parent, symbol, bindings: Vec::new(), captures: Vec::new(), names: HashMap::new(), lambda });
+        self.result.scopes.push(Scope { parent, symbol, bindings: Vec::new(), captures: Vec::new(), names: FxHashMap::default(), lambda });
         id
     }
     fn run(mut self, program: &Program) -> Resolution {

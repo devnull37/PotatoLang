@@ -213,7 +213,201 @@ fn parse_fn(s: &str) -> Option<Pattern> {
         Box::new(parse_pattern(s[end + 1..].trim().strip_prefix("->")?)),
     ))
 }
+/// Zero-allocation stack substitution table for builtin generic parameters (`T`, `K`, `V`).
+#[derive(Clone, Default)]
+pub(crate) struct GenericVars {
+    t: Option<Ty>,
+    k: Option<Ty>,
+    v: Option<Ty>,
+}
+
+impl GenericVars {
+    #[inline]
+    pub(crate) fn get(&self, name: &str) -> Option<&Ty> {
+        match name {
+            "T" => self.t.as_ref(),
+            "K" => self.k.as_ref(),
+            "V" => self.v.as_ref(),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn insert(&mut self, name: &str, ty: Ty) {
+        match name {
+            "T" => self.t = Some(ty),
+            "K" => self.k = Some(ty),
+            "V" => self.v = Some(ty),
+            _ => {}
+        }
+    }
+}
+
 impl Pattern {
+    pub(crate) fn description_fast(&self, vars: &GenericVars) -> String {
+        match self {
+            Pattern::Name(n, _) if n == "Sized" => {
+                "str, list, tuple, dict, set, range or tensor".into()
+            }
+            Pattern::Name(n, _) if n == "Number" => "int or float".into(),
+            Pattern::Name(n, ts) if n == "Iterable" || n == "Sequence" => format!(
+                "{n}[{}]",
+                ts.first()
+                    .map(|t| t.instantiate_fast(vars).to_string())
+                    .unwrap_or("Any".into())
+            ),
+            Pattern::Name(n, _) if n == "MappingOrPairs" => {
+                "dict or iterable of key/value pairs".into()
+            }
+            _ => self.instantiate_fast(vars).to_string(),
+        }
+    }
+
+    pub(crate) fn instantiate_fast(&self, vars: &GenericVars) -> Ty {
+        match self {
+            Pattern::Union(ts) => ts
+                .iter()
+                .map(|p| p.instantiate_fast(vars))
+                .fold(Ty::Unknown, |a, b| join(&a, &b)),
+            Pattern::Function(ps, r) => Ty::Function(Box::new(FunctionType {
+                params: ps.iter().map(|p| p.instantiate_fast(vars)).collect(),
+                returns: r.instantiate_fast(vars),
+                names: (0..ps.len()).map(|i| format!("arg{i}")).collect(),
+                defaults: vec![false; ps.len()],
+                origin: None,
+            })),
+            Pattern::Name(n, ts) => {
+                let arg = |i: usize| {
+                    ts.get(i)
+                        .map(|p| p.instantiate_fast(vars))
+                        .unwrap_or(Ty::Unknown)
+                };
+                match n.as_str() {
+                    "T" | "K" | "V" => vars.get(n).cloned().unwrap_or(Ty::Unknown),
+                    "int" => Ty::Int,
+                    "float" => Ty::Float,
+                    "bool" => Ty::Bool,
+                    "str" => Ty::Str,
+                    "None" => Ty::None,
+                    "range" => Ty::Range,
+                    "dtype" => Ty::Dtype,
+                    "type" => Ty::Type,
+                    "list" => Ty::list(arg(0)),
+                    "set" => Ty::Set(Box::new(arg(0))),
+                    "dict" => Ty::Dict(Box::new(arg(0)), Box::new(arg(1))),
+                    "tuple" => {
+                        if ts.len() == 2 && matches!(&ts[1], Pattern::Name(n, _) if n == "...") {
+                            Ty::TupleOf(Box::new(arg(0)))
+                        } else if ts.is_empty() {
+                            Ty::TupleOf(Box::new(Ty::Any))
+                        } else {
+                            Ty::Tuple(ts.iter().map(|p| p.instantiate_fast(vars)).collect())
+                        }
+                    }
+                    "tensor" => Ty::Tensor {
+                        dtype: None,
+                        shape: None,
+                    },
+                    _ => Ty::Any,
+                }
+            }
+        }
+    }
+
+    pub(crate) fn matches_fast(&self, t: &Ty, vars: &mut GenericVars) -> bool {
+        if matches!(t, Ty::Any | Ty::Unknown) {
+            return true;
+        }
+        match self {
+            Pattern::Union(ps) => ps.iter().any(|p| {
+                let mut copy = vars.clone();
+                if p.matches_fast(t, &mut copy) {
+                    *vars = copy;
+                    true
+                } else {
+                    false
+                }
+            }),
+            Pattern::Function(ps, r) => match t {
+                Ty::None => true,
+                Ty::Function(f) => {
+                    ps.len() == f.params.len()
+                        && ps.iter().zip(&f.params).all(|(p, t)| p.matches_fast(t, vars))
+                        && r.matches_fast(&f.returns, vars)
+                }
+                Ty::Builtin { .. } => true,
+                _ => false,
+            },
+            Pattern::Name(n, ps) => match n.as_str() {
+                "T" | "K" | "V" => {
+                    let old = vars.get(n).cloned().unwrap_or(Ty::Unknown);
+                    if !accepts(&old, t) && !accepts(t, &old) {
+                        return false;
+                    }
+                    vars.insert(n, join(&old, t));
+                    true
+                }
+                "Any" => true,
+                "Number" => matches!(t, Ty::Int | Ty::Float),
+                "Sized" => t.element().is_some(),
+                "Iterable" | "Sequence" => {
+                    if let Some(e) = t.element() {
+                        ps.first().is_none_or(|p| p.matches_fast(&e, vars))
+                    } else {
+                        false
+                    }
+                }
+                "MappingOrPairs" => {
+                    let pair = match t {
+                        Ty::Dict(k, v) => Some(((**k).clone(), (**v).clone())),
+                        _ => match t.element() {
+                            Some(Ty::Tuple(ts)) if ts.len() == 2 => {
+                                Some((ts[0].clone(), ts[1].clone()))
+                            }
+                            _ => None,
+                        },
+                    };
+                    pair.is_some_and(|(k, v)| {
+                        ps.first().is_none_or(|p| p.matches_fast(&k, vars))
+                            && ps.get(1).is_none_or(|p| p.matches_fast(&v, vars))
+                    })
+                }
+                "list" | "set" => {
+                    t.receiver() == Some(n)
+                        && ps
+                            .first()
+                            .is_none_or(|p| p.matches_fast(&t.element().unwrap(), vars))
+                }
+                "dict" => match t {
+                    Ty::Dict(k, v) => {
+                        ps.first().is_none_or(|p| p.matches_fast(k, vars))
+                            && ps.get(1).is_none_or(|p| p.matches_fast(v, vars))
+                    }
+                    _ => false,
+                },
+                "tuple" => match t {
+                    Ty::Tuple(ts) => {
+                        if ps.is_empty() {
+                            true
+                        } else if ps.len() == 2 && matches!(&ps[1], Pattern::Name(n, _) if n == "...") {
+                            ts.iter().all(|t| ps[0].matches_fast(t, vars))
+                        } else {
+                            ps.len() == ts.len()
+                                && ps.iter().zip(ts).all(|(p, t)| p.matches_fast(t, vars))
+                        }
+                    }
+                    Ty::TupleOf(t) => ps.first().is_none_or(|p| p.matches_fast(t, vars)),
+                    _ => false,
+                },
+                "tensor" => matches!(t, Ty::Tensor { .. }),
+                "type" => matches!(t, Ty::Type | Ty::Builtin { .. }),
+                "dtype" => matches!(t, Ty::Dtype | Ty::Builtin { .. }),
+                _ => accepts(&self.instantiate_fast(vars), t),
+            },
+        }
+    }
+
+    #[allow(dead_code)]
     pub fn description(&self, vars: &HashMap<String, Ty>) -> String {
         match self {
             Pattern::Name(n, _) if n == "Sized" => {
@@ -284,6 +478,7 @@ impl Pattern {
     }
     /// Matches one overload while collecting generic substitutions. Dynamic inputs remain
     /// dynamic, but do not erase types inferred from another argument in the same overload.
+    #[allow(dead_code)]
     pub fn matches(&self, t: &Ty, vars: &mut HashMap<String, Ty>) -> bool {
         if matches!(t, Ty::Any | Ty::Unknown) {
             return true;
