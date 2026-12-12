@@ -6,11 +6,11 @@
 //! arguments): there a local is *borrowed* without touching its count. Expressions never
 //! change locals, so a borrowed local stays valid until the operation ends.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 use std::borrow::Cow;
-use crate::cache::{Artifact, Blob, DiskCache};
+use crate::cache::{Artifact, Blob, DiskCache, SharedCode};
 use cranelift_module::DataId;
 use std::path::PathBuf;
 use cranelift_codegen::inline::{Inline, InlineCommand};
@@ -104,6 +104,28 @@ fn has_loop(body: &[Stmt]) -> bool {
         _ => false,
     })
 }
+fn is_strip_mineable(body: &[Stmt]) -> bool {
+    !has_loop(body)
+        && !body.iter().any(|s| {
+            any_stmt_expr(s, &mut |e| {
+                matches!(e.kind, ExprKind::Call(..) | ExprKind::CallHost(..))
+            })
+        })
+}
+fn has_break_or_continue(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match &s.kind {
+        StmtKind::Break | StmtKind::Continue => true,
+        StmtKind::If(_, y, n) => has_break_or_continue(y) || has_break_or_continue(n),
+        _ => false,
+    })
+}
+fn stmt_count(body: &[Stmt]) -> usize {
+    body.iter().map(|s| 1 + match &s.kind {
+        StmtKind::If(_, y, n) => stmt_count(y) + stmt_count(n),
+        StmtKind::While(_, b) | StmtKind::ForRange { body: b, .. } => stmt_count(b),
+        _ => 0,
+    }).sum()
+}
 fn writes_local(body: &[Stmt], local: LocalId) -> bool {
     body.iter().any(|s| match &s.kind {
         StmtKind::Set(l, _) => *l == local,
@@ -157,6 +179,98 @@ fn local_accesses(f: &Function) -> Vec<(usize, usize)> {
     counts
 }
 
+/// RC-bearing parameters that are never written in `f` (plus single-assignment `$tmp`
+/// snapshot views whose entire lifetime precedes any write to their source local) can be
+/// borrowed without retain/release traffic. Returning or escaping a borrowed value still
+/// retains via `Lower::owned`.
+fn compute_borrowed(m: &Module, f: &Function, accesses: &[(usize, usize)]) -> HashSet<LocalId> {
+    let mut result: HashSet<LocalId> = (0..f.n_params)
+        .filter(|&k| m.has_rc(f.locals[k].ty) && accesses[k].1 == 0)
+        .map(|k| LocalId(k as u32))
+        .collect();
+    let mut immutable_borrowed = result.clone();
+    fn aliases(ss: &[Stmt], edges: &mut Vec<(LocalId, LocalId)>) {
+        for s in ss {
+            match &s.kind {
+                StmtKind::Set(a, Expr { kind: ExprKind::Local(b), .. }) => edges.push((*a, *b)),
+                StmtKind::If(_, a, b) => { aliases(a, edges); aliases(b, edges); }
+                StmtKind::While(_, b) | StmtKind::ForRange { body: b, .. } => aliases(b, edges),
+                _ => {}
+            }
+        }
+    }
+    let mut edges = Vec::new();
+    aliases(&f.body, &mut edges);
+    fn views(ss: &[Stmt], m: &Module, f: &Function, accesses: &[(usize, usize)], result: &mut HashSet<LocalId>) {
+        for (def, s) in ss.iter().enumerate() {
+            if let StmtKind::Set(a, Expr { kind: ExprKind::Local(b), .. }) = &s.kind {
+                let ak = a.0 as usize;
+                if m.has_rc(f.locals[ak].ty) && f.locals[ak].name.starts_with("$tmp") && accesses[ak].1 == 1 {
+                    let mut uses = 0usize;
+                    let mut last = def;
+                    for (n, st) in ss.iter().enumerate() {
+                        stmt_locals(st, &mut |l, write| if l == *a && !write { uses += 1; last = n; });
+                    }
+                    let safe = uses > 0
+                        && uses == accesses[ak].0
+                        && last > def
+                        && ss[def + 1..=last].iter().enumerate().all(|(n, st)| {
+                            let mut changes = false;
+                            stmt_locals(st, &mut |l, write| if l == *b && write { changes = true; });
+                            !changes || (def + 1 + n == last && matches!(&st.kind, StmtKind::Assign(p, _) if p.local == *b && !p.path.is_empty()))
+                        });
+                    if safe { result.insert(*a); }
+                }
+            }
+            match &s.kind {
+                StmtKind::If(_, a, b) => { views(a, m, f, accesses, result); views(b, m, f, accesses, result); }
+                StmtKind::While(_, b) | StmtKind::ForRange { body: b, .. } => views(b, m, f, accesses, result),
+                _ => {}
+            }
+        }
+    }
+    views(&f.body, m, f, accesses, &mut result);
+    loop {
+        let old = immutable_borrowed.len();
+        for &(a, b) in &edges {
+            let ak = a.0 as usize;
+            if m.has_rc(f.locals[ak].ty) && accesses[ak].1 == 1 && immutable_borrowed.contains(&b) {
+                immutable_borrowed.insert(a);
+                result.insert(a);
+            }
+        }
+        if immutable_borrowed.len() == old { break; }
+    }
+    result
+}
+
+/// Owned locals that back a borrowed view in `f` must not be released early in `block_body`.
+fn compute_owners(f: &Function, borrowed: &HashSet<LocalId>) -> HashSet<LocalId> {
+    let mut owners = HashSet::new();
+    fn visit(ss: &[Stmt], borrowed: &HashSet<LocalId>, owners: &mut HashSet<LocalId>) {
+        for s in ss {
+            match &s.kind {
+                StmtKind::Set(a, Expr { kind: ExprKind::Local(b), .. })
+                    if borrowed.contains(a) && !borrowed.contains(b) => { owners.insert(*b); }
+                StmtKind::If(_, a, b) => { visit(a, borrowed, owners); visit(b, borrowed, owners); }
+                StmtKind::While(_, b) | StmtKind::ForRange { body: b, .. } => visit(b, borrowed, owners),
+                _ => {}
+            }
+        }
+    }
+    visit(&f.body, borrowed, &mut owners);
+    owners
+}
+
+fn borrowed_params_of(m: &Module) -> Vec<Vec<bool>> {
+    m.funcs.iter().map(|f| {
+        let accesses = local_accesses(f);
+        (0..f.n_params)
+            .map(|k| m.has_rc(f.locals[k].ty) && accesses[k].1 == 0)
+            .collect()
+    }).collect()
+}
+
 /// Cranelift optimization level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptLevel {
@@ -204,6 +318,8 @@ pub struct Jit {
     entry_guards: HashMap<u32, unsafe extern "C" fn(*mut RtCtx, u32, *const u64)>,
     /// Optional persistent cache. The CLI enables the user-cache default.
     pub cache_dir: Option<PathBuf>,
+    /// Process-local in-memory artifact cache (never touches disk; isolates metered/unmetered via key).
+    pub memory_cache: bool,
     cache_only: bool,
     /// Semantic identity for opaque static values (addresses alone cannot key a cache).
     pub static_keys: HashMap<usize, String>,
@@ -242,6 +358,7 @@ impl Jit {
             fuel_checks: false,
             entry_guards: HashMap::new(),
             cache_dir: None,
+            memory_cache: false,
             cache_only: false,
             static_keys: HashMap::new(),
             max_call_depth: None,
@@ -307,7 +424,7 @@ impl Jit {
     }
 
     fn load_cached_with_key(&self, m: &Module, key: Option<&Option<Vec<u8>>>) -> Result<Option<CompiledModule>, JitError> {
-        if self.cache_dir.is_none() { return Ok(None); }
+        if self.cache_dir.is_none() && !self.memory_cache { return Ok(None); }
         let mut only = self.clone(); only.cache_only = true;
         match only.compile_impl(m, key) {
             Ok(code) => Ok(Some(code)),
@@ -320,12 +437,12 @@ impl Jit {
     /// The immutable borrowed module's structural key is built only once, and
     /// compile_time includes that work and the unsuccessful preferred probe.
     pub fn compile_with_cached_speed(&self, m: &Module) -> Result<(CompiledModule, bool), JitError> {
-        if self.cache_dir.is_none() || self.dump {
+        if (self.cache_dir.is_none() && !self.memory_cache) || self.dump {
             return self.compile(m).map(|code| (code,false));
         }
         let start = Instant::now();
-        let key = self.cache_dir.as_ref().filter(|_| !self.dump)
-            .map(|_| crate::cache::ir_key(m, &self.static_keys));
+        let key = (!self.dump && (self.cache_dir.is_some() || self.memory_cache))
+            .then(|| crate::cache::ir_key(m, &self.static_keys));
         if std::env::var_os("PTL_JIT_CACHE_TRACE").is_some() {
             eprintln!("jit-cache structural key: {:?}", start.elapsed());
         }
@@ -415,6 +532,9 @@ impl Jit {
         flags.set("enable_verifier", verifier).map_err(|e| cg(&e))?;
         flags.set("use_colocated_libcalls", "false").map_err(|e| cg(&e))?;
         flags.set("enable_multi_ret_implicit_sret", "true").map_err(|e| cg(&e))?;
+        if !self.dump {
+            flags.set("unwind_info", "false").map_err(|e| cg(&e))?;
+        }
         // Keep Cranelift's native JIT ABI/code model. Symbol addresses still
         // have relocations, including absolute relocations rebound on loading.
         flags.set("is_pic", "false").map_err(|e| cg(&e))?;
@@ -432,7 +552,8 @@ impl Jit {
         static_entries.sort_by(|a,b| a.1.cmp(b.1));
         for (ptr,name) in static_entries { symbols.add(format!("static:{name}"), *ptr); }
         stage!("isa/symbols");
-        let cache = self.cache_dir.as_ref().filter(|_| !self.dump).and_then(|dir| {
+        let min_align = (isa.function_alignment().minimum as u64).max(isa.symbol_alignment());
+        let cache_key = (!self.dump && (self.cache_dir.is_some() || self.memory_cache)).then(|| {
             let mut guards = self.entry_guards.keys().copied().collect::<Vec<_>>(); guards.sort();
             let mut key = format!("{}|{:?}|{opt}|{}|{}|{:?}|{:?}|{:?}|{:?}|fuel={}",
                 env!("PTL_JIT_BUILD"), isa.triple(),
@@ -457,12 +578,39 @@ impl Jit {
                 Some(key_ir) => key.extend_from_slice(key_ir.as_ref()?),
                 None => key.extend(crate::cache::ir_key(m, &self.static_keys)?),
             }
-            Some(DiskCache::new(dir,key))
-        });
+            Some(key)
+        }).flatten();
         stage!("key");
+        if self.memory_cache {
+            if let Some(ref key) = cache_key {
+                if let Some((shared, code_size)) = crate::cache::mem_load(
+                    key, m.funcs.len(), &symbols.names, &symbols.addresses, min_align,
+                ) {
+                    stage!("memory cache hit");
+                    let _ = stage;
+                    let addrs = shared.addresses();
+                    return Ok(CompiledModule {
+                        module: None,
+                        entries: addrs[m.funcs.len()..].to_vec(),
+                        functions: addrs[..m.funcs.len()].to_vec(),
+                        _cached_memory: Some(shared),
+                        names: std::sync::OnceLock::new(),
+                        sigs: Signatures::new(m),
+                        borrowed_params: borrowed_params_of(m),
+                        func_names: m.funcs.iter().map(|f| f.name.clone()).collect(),
+                        compile_time: t0.elapsed(), cache_probe_time: Duration::ZERO,
+                        cache_hit: true,
+                        code_size,
+                        stack_budget: self.stack_budget, tys, requires_tier: self.tiered,
+                    });
+                }
+            }
+        }
+        let cache = self.cache_dir.as_ref().zip(cache_key.as_ref())
+            .map(|(dir, key)| DiskCache::new(dir, key.clone()));
         // Standalone callers may use unkeyed statics; retain correctness with
-        // ordinary in-process compilation while disabling their disk cache.
-        if cache.is_none() {
+        // ordinary in-process compilation while disabling their cache.
+        if cache_key.is_none() {
             for f in &m.funcs { crate::cache::inspect_block(&f.body,&mut |e| {
                 if let ExprKind::Static(_,p) = &e.kind { symbols.add(format!("unkeyed:{}",symbols.names.len()),*p as usize); }
             }); }
@@ -477,17 +625,19 @@ impl Jit {
         if !cache_hit { verify(m)?; }
         stage!("lookup/verify");
         if let Some(artifact) = &mut cached {
-            if let Some(memory) = artifact.link(&symbols.addresses,
-                (isa.function_alignment().minimum as u64).max(isa.symbol_alignment())) {
+            if let Some(memory) = artifact.link(&symbols.addresses, min_align) {
                 stage!("direct link");
                 let _ = stage;
+                let shared = std::sync::Arc::new(SharedCode(memory));
+                let addrs = shared.addresses();
                 return Ok(CompiledModule {
                     module: None,
-                    entries: memory.addresses[m.funcs.len()..].to_vec(),
-                    functions: memory.addresses[..m.funcs.len()].to_vec(),
-                    _cached_memory: Some(memory),
+                    entries: addrs[m.funcs.len()..].to_vec(),
+                    functions: addrs[..m.funcs.len()].to_vec(),
+                    _cached_memory: Some(shared),
                     names: std::sync::OnceLock::new(),
                     sigs: Signatures::new(m),
+                    borrowed_params: borrowed_params_of(m),
                     func_names: m.funcs.iter().map(|f| f.name.clone()).collect(),
                     compile_time: t0.elapsed(), cache_probe_time: Duration::ZERO,
                     cache_hit: true,
@@ -502,10 +652,16 @@ impl Jit {
         let ptr_ty = module.target_config().pointer_type();
 
         // Declare IR functions and their entry trampolines.
+        let has_depth = self.max_call_depth.is_some();
+        let all_accesses: Vec<Vec<(usize, usize)>> = m.funcs.iter().map(local_accesses).collect();
+        let all_borrowed: Vec<HashSet<LocalId>> = m.funcs.iter().zip(&all_accesses)
+            .map(|(f, acc)| compute_borrowed(m, f, acc))
+            .collect();
+        let borrowed_params = borrowed_params_of(m);
         let mut clif_ids = Vec::with_capacity(m.funcs.len());
         let mut sigs = Vec::with_capacity(m.funcs.len());
         for (i, f) in m.funcs.iter().enumerate() {
-            let sig = internal_sig(&module, &tys, ptr_ty, &f.param_types(), f.ret);
+            let sig = internal_sig(&module, &tys, ptr_ty, has_depth, &f.param_types(), f.ret);
             let id = module.declare_function(&format!("f{i}"), Linkage::Local, &sig).map_err(|e| cg(&e))?;
             clif_ids.push(id);
             sigs.push(sig);
@@ -541,7 +697,8 @@ impl Jit {
         let mut bodies = Vec::new();
 
         if !cache_hit {
-        for (i, f) in m.funcs.iter().enumerate() {
+        let entry_guard_ids: HashSet<u32> = self.entry_guards.keys().copied().collect();
+        let lower_one = |i: usize, f: &Function, skip_sp_check: bool, module: &mut JITModule, ctx: &mut cranelift_codegen::Context, fctx: &mut FunctionBuilderContext| {
             ctx.func.signature = sigs[i].clone();
             ctx.func.name = UserFuncName::user(0, clif_ids[i].as_u32());
             // Cranelift's inliner clones Symbol global values without remapping
@@ -554,10 +711,12 @@ impl Jit {
                 });
             }
             {
-                let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+                let b = FunctionBuilder::new(&mut ctx.func, fctx);
+                let borrowed_here = all_borrowed[i].clone();
+                let owners = compute_owners(f, &borrowed_here);
                 let l = Lower {
                     b,
-                    module: &mut module,
+                    module,
                     m,
                     tys: &tys,
                     f,
@@ -570,11 +729,14 @@ impl Jit {
                     symbols: &symbols,
                     host_ptrs: &host_ptrs,
                     uniform_hosts: &uniform_hosts,
+                    opt_level: self.opt_level,
                     tiered: self.tiered,
                     osr: self.osr,
                     profiling: self.profiling,
                     fuel_checks: self.fuel_checks,
                     fuel: None,
+                    strip_fuel: None,
+                    sig_preserve_all: None,
                     resume: None,
                     resume_dispatch: None,
                     resume_sites: Vec::new(),
@@ -589,33 +751,55 @@ impl Jit {
                     depth: 0,
                     nonneg: Vec::new(),
                     inductions: Vec::new(),
-                    local_accesses: local_accesses(f),
+                    local_accesses: all_accesses[i].clone(),
+                    borrowed_funcs: &all_borrowed,
+                    borrowed_here,
+                    owners,
                     deferred_overflow: false,
                     pending_overflow: None,
                     entry_guard: self.entry_guards.get(&(i as u32)).copied(),
+                    entry_guard_ids: &entry_guard_ids,
                     sig_refs: HashMap::new(),
                     err_block: None,
                     prop_block: None,
                     loops: Vec::new(),
                     max_depth: self.max_call_depth,
                     entry_depth: None,
+                    call_depth: None,
+                    skip_sp_check,
+                    version_depth: 0,
+                    const_locals: HashMap::new(),
+                    promoted_lists: HashMap::new(),
                 };
                 l.lower_function();
             }
-            bodies.push(ctx.func.clone());
-            module.clear_context(&mut ctx);
+            let out = ctx.func.clone();
+            module.clear_context(ctx);
+            out
+        };
+        for (i, f) in m.funcs.iter().enumerate() {
+            bodies.push(lower_one(i, f, false, &mut module, &mut ctx, &mut fctx));
         }
-        let candidates = bodies.iter().enumerate().filter_map(|(i, body)| {
-            let size = body.layout.blocks().map(|b| body.layout.block_insts(b).count()).sum::<usize>();
-            (!has_loop(&m.funcs[i].body) && size <= 160).then(|| (clif_ids[i].as_u32(), body.clone()))
-        }).collect::<HashMap<_, _>>();
+        // Inlined callees run inside the caller's already-checked stack frame, so their
+        // inlined bodies omit redundant `sp < stack_limit` checks while keeping exact
+        // logical call-depth and fuel checks.
+        let mut candidates = HashMap::new();
+        if !self.tiered && self.opt_level != OptLevel::None {
+            for (i, body) in bodies.iter().enumerate() {
+                let size = body.layout.blocks().map(|b| body.layout.block_insts(b).count()).sum::<usize>();
+                if !has_loop(&m.funcs[i].body) && size <= 160 {
+                    let inline_body = lower_one(i, &m.funcs[i], true, &mut module, &mut ctx, &mut fctx);
+                    candidates.insert(clif_ids[i].as_u32(), inline_body);
+                }
+            }
+        }
         for (i, body) in bodies.into_iter().enumerate() {
             ctx.func = body;
             if !self.tiered && self.opt_level != OptLevel::None {
-                // Two rounds: calls exposed by the first round (a recursive function's own
-                // calls) are inlined once more, each round within its own budget.
-                for _ in 0..2 {
-                    ctx.inline(Inlining { bodies: &candidates, budget: 512 }).map_err(|e| cg(&e))?;
+                // Up to three rounds for small recursive helpers (e.g. fib, tree check),
+                // each round bounded by its instruction budget.
+                for _ in 0..3 {
+                    ctx.inline(Inlining { bodies: &candidates, budget: 640 }).map_err(|e| cg(&e))?;
                 }
             }
             if self.dump {
@@ -628,7 +812,7 @@ impl Jit {
                     eprintln!("=== {} (machine code)\n{}", m.funcs[i].name, cc.vcode.as_deref().unwrap_or("?"));
                 }
             }
-            if cache.is_some() { artifact.blobs.push(Blob::from_context(clif_ids[i], &ctx)); }
+            if cache_key.is_some() { artifact.blobs.push(Blob::from_context(clif_ids[i], &ctx)); }
             code_size += ctx.compiled_code().map(|c| c.code_info().total_size as usize).unwrap_or(0);
             module.clear_context(&mut ctx);
         }
@@ -646,6 +830,10 @@ impl Jit {
                 let outp = b.block_params(blk)[2];
                 let zero = b.ins().iconst(ptr_ty, 0);
                 let mut args = vec![rctx, zero];
+                if has_depth {
+                    let d = b.ins().load(types::I32, MemFlagsData::trusted(), rctx, OFF_DEPTH);
+                    args.push(d);
+                }
                 let mut k = 0;
                 for t in f.param_types() {
                     for s in layout::slots(m, t) {
@@ -665,7 +853,7 @@ impl Jit {
                 b.finalize(module.target_config());
             }
             module.define_function(entry_ids[i], &mut ctx).map_err(|e| JitError::Codegen(format!("{e:?}")))?;
-            if cache.is_some() { artifact.blobs.push(Blob::from_context(entry_ids[i], &ctx)); }
+            if cache_key.is_some() { artifact.blobs.push(Blob::from_context(entry_ids[i], &ctx)); }
             module.clear_context(&mut ctx);
         }
         }
@@ -677,7 +865,14 @@ impl Jit {
         let functions = clif_ids.iter().map(|id| module.get_finalized_function(*id) as usize).collect();
         // Atomic publication after the whole module is successfully finalized.
         artifact.blobs.sort_by_key(|b| b.id);
-        if !cache_hit { if let Some(cache) = &cache { cache.save(&artifact); } }
+        if !cache_hit {
+            if let Some(cache) = &cache { cache.save(&artifact); }
+            if self.memory_cache {
+                if let Some(key) = cache_key {
+                    crate::cache::mem_save(key, artifact);
+                }
+            }
+        }
         Ok(CompiledModule {
             module: Some(module),
             _cached_memory: None,
@@ -685,6 +880,7 @@ impl Jit {
             functions,
             names: std::sync::OnceLock::new(),
             sigs: Signatures::new(m),
+            borrowed_params,
             func_names: m.funcs.iter().map(|f| f.name.clone()).collect(),
             compile_time: t0.elapsed(),
             cache_probe_time: Duration::ZERO,
@@ -730,13 +926,16 @@ fn clif_slot(s: Slot, ptr_ty: ir::Type) -> ir::Type {
     }
 }
 
-/// Internal ABI: `(ctx, param slots...) -> (ret slots..., status: i8)`. A non-zero status means
-/// an error is pending in `ctx` and the caller must unwind.
-fn internal_sig(module: &JITModule, tys: &Types, ptr_ty: ir::Type, params: &[Ty], ret: Option<Ty>) -> Signature {
+/// Internal ABI: `(ctx, resume, [depth: i32], param slots...) -> (ret slots..., status: i8)`.
+/// A non-zero status means an error is pending in `ctx` and the caller must unwind.
+fn internal_sig(module: &JITModule, tys: &Types, ptr_ty: ir::Type, has_depth: bool, params: &[Ty], ret: Option<Ty>) -> Signature {
     let mut s = module.make_signature();
     s.params.push(AbiParam::new(ptr_ty));
     // Null on ordinary entry; otherwise an owned frame snapshot for OSR.
     s.params.push(AbiParam::new(ptr_ty));
+    if has_depth {
+        s.params.push(AbiParam::new(types::I32));
+    }
     for p in params {
         for sl in tys.slots(*p) {
             s.params.push(AbiParam::new(clif_slot(sl, ptr_ty)));
@@ -956,6 +1155,7 @@ struct Lower<'a, 'b> {
     symbols: &'a Symbols,
     host_ptrs: &'a [usize],
     uniform_hosts: &'a [bool],
+    opt_level: OptLevel,
     tiered: bool,
     osr: bool,
     profiling: bool,
@@ -964,6 +1164,10 @@ struct Lower<'a, 'b> {
     /// exact only at sync points: it is stored before every call and return (and reloaded
     /// after every call), so callees, refills and the embedder see the precise count.
     fuel: Option<Variable>,
+    /// Active strip-mined loop fuel state: `(f0_var, c0_var, counter_var)`.
+    /// Inside the inner chunk, exact fuel is `f0 - (counter - c0)`.
+    strip_fuel: Option<(Variable, Variable, Variable)>,
+    sig_preserve_all: Option<ir::SigRef>,
     resume: Option<V>,
     resume_dispatch: Option<ir::Block>,
     resume_sites: Vec<(ir::Block, Vec<usize>)>,
@@ -984,17 +1188,31 @@ struct Lower<'a, 'b> {
     /// Loop-carried remainders of the counted loops being lowered, innermost last.
     inductions: Vec<Induction>,
     local_accesses: Vec<(usize, usize)>,
+    borrowed_funcs: &'a [HashSet<LocalId>],
+    borrowed_here: HashSet<LocalId>,
+    owners: HashSet<LocalId>,
     deferred_overflow: bool,
     pending_overflow: Option<(V, Line)>,
     entry_guard: Option<unsafe extern "C" fn(*mut RtCtx, u32, *const u64)>,
+    entry_guard_ids: &'a HashSet<u32>,
     sig_refs: HashMap<(Vec<ir::Type>, Vec<ir::Type>, bool), ir::SigRef>,
     err_block: Option<ir::Block>,
     prop_block: Option<ir::Block>,
     /// (continue target, break target)
     loops: Vec<(ir::Block, ir::Block)>,
     max_depth: Option<u32>,
-    /// The depth value loaded in the prologue (restored on return).
+    /// The depth value passed in a register on entry (forwarded to OSR continuations).
     entry_depth: Option<V>,
+    /// `entry_depth + 1` passed in a register to IR callees.
+    call_depth: Option<V>,
+    /// True when lowering an inlining candidate whose caller already checked `sp < stack_limit`.
+    skip_sp_check: bool,
+    /// Current loop-versioning nesting depth (capped to avoid exponential code growth).
+    version_depth: u8,
+    /// Compile-time constant loop indices while unrolling tiny constant-trip `for_range` loops.
+    const_locals: HashMap<LocalId, i64>,
+    /// Fixed-length non-escaping scalar lists promoted directly to Cranelift SSA variables.
+    promoted_lists: HashMap<LocalId, (Ty, Vec<Variable>)>,
 }
 
 impl<'a, 'b> Lower<'a, 'b> {
@@ -1005,13 +1223,19 @@ impl<'a, 'b> Lower<'a, 'b> {
         let params = self.b.block_params(entry).to_vec();
         self.ctx = params[0];
         self.resume = Some(params[1]);
+        let mut k = 2;
+        if self.max_depth.is_some() {
+            let d = params[2];
+            self.entry_depth = Some(d);
+            self.call_depth = Some(self.b.ins().iadd_imm_u(d, 1));
+            k = 3;
+        }
         if self.fuel_checks {
             let fuel = self.b.declare_var(types::I64);
             let n = self.b.ins().load(types::I64, MemFlagsData::trusted(), self.ctx, runtime::OFF_FUEL);
             self.b.def_var(fuel, n);
             self.fuel = Some(fuel);
         }
-        let mut k = 2;
         for (i, loc) in self.f.locals.iter().enumerate() {
             let mut vs = Vec::new();
             for s in self.slots(loc.ty) {
@@ -1027,37 +1251,46 @@ impl<'a, 'b> Lower<'a, 'b> {
             }
             self.vars.push(vs);
         }
+        // Promote non-escaping fixed-size scalar lists (1..=8 elements) to Cranelift SSA
+        // variables when OSR is inactive (sandbox direct-speed, standalone JIT, warm entry).
+        if !self.tiered && !self.osr && self.opt_level != OptLevel::None {
+            let mut promo: Vec<(LocalId, usize)> = crate::opt::promotable_lists(self.m, self.f).into_iter().collect();
+            promo.sort_by_key(|(l, _)| l.0);
+            for (l, n) in promo {
+                let elem = self.m.elem_of(self.f.local_ty(l)).expect("verified");
+                let slot = self.slots(elem)[0];
+                let ty = clif_slot(slot, self.ptr_ty);
+                let mut elem_vars = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let v = self.b.declare_var(ty);
+                    let z = self.zero_slot(slot);
+                    self.b.def_var(v, z);
+                    elem_vars.push(v);
+                }
+                self.promoted_lists.insert(l, (elem, elem_vars));
+            }
+        }
         // Leaf functions only test the call depth (a caller already tested its own stack).
         let leaf = self.max_depth.is_some() && is_leaf(self.f);
         if self.osr && has_loop(&self.f.body) {
             let normal = self.b.create_block();
             let dispatch = self.b.create_block();
             let resuming = self.b.ins().icmp_imm_u(IntCC::NotEqual, params[1], 0);
-            if self.max_depth.is_some() && !leaf {
-                let depth = self.b.ins().load(types::I32, MemFlagsData::trusted(), self.ctx, OFF_DEPTH);
-                let previous = self.b.ins().iadd_imm_s(depth, -1);
-                self.entry_depth = Some(self.b.ins().select(resuming, previous, depth));
-            }
             self.b.ins().brif(resuming, dispatch, &[], normal, &[]);
             self.resume_dispatch = Some(dispatch);
             self.b.switch_to_block(normal);
         }
-        // Stack guard: sp < ctx.stack_limit -> StackOverflow.
-        if !leaf {
+        // Stack guard: sp < ctx.stack_limit -> StackOverflow (omitted in inlined callee copies).
+        if !leaf && !self.skip_sp_check {
             let sp = self.b.ins().get_stack_pointer(self.ptr_ty);
             let limit = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), self.ctx, OFF_STACK_LIMIT);
             let below = self.b.ins().icmp(IntCC::UnsignedLessThan, sp, limit);
             self.fail_if(below, ErrorKind::StackOverflow, self.f.line);
         }
         if let Some(max) = self.max_depth {
-            let d = self.b.ins().load(types::I32, MemFlagsData::trusted(), self.ctx, OFF_DEPTH);
+            let d = self.entry_depth.unwrap();
             let full = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, d, max as i64);
             self.fail_if(full, ErrorKind::StackOverflow, self.f.line);
-            if !leaf {
-                let d1 = self.b.ins().iadd_imm_u(d, 1);
-                self.b.ins().store(MemFlagsData::trusted(), d1, self.ctx, OFF_DEPTH);
-                if self.entry_depth.is_none() { self.entry_depth = Some(d); }
-            }
         }
 
         let body = &self.f.body;
@@ -1226,6 +1459,26 @@ impl<'a, 'b> Lower<'a, 'b> {
         self.b.inst_results(inst).to_vec()
     }
 
+    /// Call a void 1-arg cold helper (`fn(*mut RtCtx)`) using `CallConv::PreserveAll` on x86_64 Linux
+    /// so Cranelift never spills hot loop variables across the cold branch.
+    fn call_preserve_all(&mut self, fptr: usize, arg: V) {
+        let sig = match self.sig_preserve_all {
+            Some(s) => s,
+            None => {
+                #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+                let mut sig = Signature::new(cranelift_codegen::isa::CallConv::PreserveAll);
+                #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
+                let mut sig = self.module.make_signature();
+                sig.params.push(AbiParam::new(self.ptr_ty));
+                let r = self.b.import_signature(sig);
+                self.sig_preserve_all = Some(r);
+                r
+            }
+        };
+        let p = self.address(fptr);
+        self.b.ins().call_indirect(sig, p, &[arg]);
+    }
+
     /// After a call that may raise on the context: unwind if the error flag is set.
     fn check_flag(&mut self, line: Line) {
         let flag = self.b.ins().load(types::I8, MemFlagsData::trusted(), self.ctx, OFF_HAS_ERROR);
@@ -1322,8 +1575,9 @@ impl<'a, 'b> Lower<'a, 'b> {
 
     fn release_locals(&mut self) {
         for (i, loc) in self.f.locals.iter().enumerate() {
-            if self.m.has_rc(loc.ty) {
-                let vals = self.use_local(LocalId(i as u32));
+            let id = LocalId(i as u32);
+            if self.m.has_rc(loc.ty) && !self.borrowed_here.contains(&id) && !self.promoted_lists.contains_key(&id) {
+                let vals = self.use_local(id);
                 self.release(loc.ty, &vals);
             }
         }
@@ -1345,9 +1599,6 @@ impl<'a, 'b> Lower<'a, 'b> {
 
     fn emit_return(&mut self, v: Option<Vec<V>>) {
         self.fuel_out();
-        if let Some(d) = self.entry_depth {
-            self.b.ins().store(MemFlagsData::trusted(), d, self.ctx, OFF_DEPTH);
-        }
         match (v, self.f.ret) {
             (Some(mut v), Some(_)) => {
                 let st = self.b.ins().iconst(types::I8, 0);
@@ -1415,6 +1666,7 @@ impl<'a, 'b> Lower<'a, 'b> {
             self.b.ins().brif(cond, site, &[], cont, &[]);
         }
         self.b.switch_to_block(site);
+        self.sync_strip_fuel();
         self.raise(kind, line);
         self.b.switch_to_block(cont);
     }
@@ -1427,6 +1679,7 @@ impl<'a, 'b> Lower<'a, 'b> {
         let cont = self.b.create_block();
         self.b.ins().brif(ok, cont, &[], site, &[]);
         self.b.switch_to_block(site);
+        self.sync_strip_fuel();
         let mut all = vec![self.ctx];
         all.extend_from_slice(args);
         let mut params = vec![self.ptr_ty];
@@ -1499,6 +1752,8 @@ impl<'a, 'b> Lower<'a, 'b> {
         for (l, definition) in definitions {
             let k = l.0 as usize;
             if self.f.locals[k].name.starts_with("$tmp") && self.m.has_rc(self.f.local_ty(l))
+                && !self.borrowed_here.contains(&l) && !self.owners.contains(&l)
+                && !self.promoted_lists.contains_key(&l)
                 && self.local_accesses[k] == (reads[k], 1) {
                 dead[*last.get(&l).unwrap_or(&definition)].push(l);
             }
@@ -1524,6 +1779,18 @@ impl<'a, 'b> Lower<'a, 'b> {
         }
     }
 
+    /// Materialize the exact fuel counter on a cold/early exit from a strip-mined loop.
+    fn sync_strip_fuel(&mut self) {
+        if let (Some(fuel), Some((f0_var, c0_var, counter))) = (self.fuel, self.strip_fuel) {
+            let f0 = self.b.use_var(f0_var);
+            let c0 = self.b.use_var(c0_var);
+            let c = self.b.use_var(counter);
+            let used = self.b.ins().isub(c, c0);
+            let cur = self.b.ins().isub(f0, used);
+            self.b.def_var(fuel, cur);
+        }
+    }
+
     /// Sandbox fuel: `fuel -= 1` (in a register), and below zero call the refill (which may
     /// raise). The refill sets `ctx.fuel` to the new grant minus this step.
     fn fuel_tick(&mut self, line: Line) {
@@ -1537,7 +1804,7 @@ impl<'a, 'b> Lower<'a, 'b> {
         self.b.set_cold_block(refill);
         self.b.ins().brif(empty, refill, &[], next, &[]);
         self.b.switch_to_block(refill);
-        self.call_rt_raw(fnptr!(runtime::rt_fuel), &[self.ptr_ty], &[], &[self.ctx]);
+        self.call_preserve_all(fnptr!(runtime::ptl_rt_fuel_preserve_all), self.ctx);
         self.fuel_in();
         self.check_flag(line);
         self.b.ins().jump(next, &[]);
@@ -1547,13 +1814,24 @@ impl<'a, 'b> Lower<'a, 'b> {
     /// Store the register fuel counter to `ctx.fuel` (before a call or a return).
     fn fuel_out(&mut self) {
         if let Some(fuel) = self.fuel {
-            let n = self.b.use_var(fuel);
+            let n = if let Some((f0_var, c0_var, counter)) = self.strip_fuel {
+                let f0 = self.b.use_var(f0_var);
+                let c0 = self.b.use_var(c0_var);
+                let c = self.b.use_var(counter);
+                let used = self.b.ins().isub(c, c0);
+                self.b.ins().isub(f0, used)
+            } else {
+                self.b.use_var(fuel)
+            };
             self.b.ins().store(MemFlagsData::trusted(), n, self.ctx, runtime::OFF_FUEL);
         }
     }
 
     /// Reload the register fuel counter from `ctx.fuel` (after a call).
     fn fuel_in(&mut self) {
+        if self.strip_fuel.is_some() {
+            return;
+        }
         if let Some(fuel) = self.fuel {
             let n = self.b.ins().load(types::I64, MemFlagsData::trusted(), self.ctx, runtime::OFF_FUEL);
             self.b.def_var(fuel, n);
@@ -1577,7 +1855,10 @@ impl<'a, 'b> Lower<'a, 'b> {
         self.b.ins().store(MemFlagsData::trusted(), n, counters, offset);
         self.b.ins().brif(n, next, &[], hot, &[]);
         self.b.switch_to_block(hot);
-        self.call_rt(fnptr!(runtime::rt_tier_hot), &[self.ptr_ty], &[], &[self.ctx]);
+        self.b.set_cold_block(hot);
+        self.fuel_out();
+        self.call_preserve_all(fnptr!(runtime::ptl_rt_tier_hot_preserve_all), self.ctx);
+        self.fuel_in();
         self.b.ins().jump(next, &[]);
         self.b.switch_to_block(next);
     }
@@ -1623,8 +1904,11 @@ impl<'a, 'b> Lower<'a, 'b> {
             self.b.ins().store(MemFlagsData::trusted(), value, addr, offset + index as i32 * 8);
         }
         let mut args = vec![self.ctx, addr];
+        if let Some(d) = self.entry_depth {
+            args.push(d);
+        }
         for ty in self.f.param_types() { args.extend(self.zeros(ty)); }
-        let sig = internal_sig(self.module, self.tys, self.ptr_ty, &self.f.param_types(), self.f.ret);
+        let sig = internal_sig(self.module, self.tys, self.ptr_ty, self.max_depth.is_some(), &self.f.param_types(), self.f.ret);
         let sig = self.b.import_signature(sig);
         self.fuel_out();
         let call = self.b.ins().call_indirect(sig, target, &args);
@@ -1648,21 +1932,71 @@ impl<'a, 'b> Lower<'a, 'b> {
             StmtKind::Set(l, _) if self.f.locals[l.0 as usize].name.starts_with("$tmp"));
         match &s.kind {
             StmtKind::Set(l, e) => {
-                let v = self.owned(e);
-                self.set_local(*l, v);
-                self.assigned.push((*l, self.depth));
-                if self.f.locals[l.0 as usize].name.starts_with("$tmp") {
-                    self.aliases.insert(*l, e.clone());
+                if let Some((_, vars)) = self.promoted_lists.get(l).cloned() {
+                    match &e.kind {
+                        ExprKind::List(_, args) => {
+                            let vals: Vec<V> = args.iter().map(|a| self.scalar(a)).collect();
+                            for (var, val) in vars.into_iter().zip(vals) {
+                                self.b.def_var(var, val);
+                            }
+                        }
+                        ExprKind::ListRepeat(_, a, _) => {
+                            let val = self.scalar(a);
+                            for var in vars {
+                                self.b.def_var(var, val);
+                            }
+                        }
+                        _ => unreachable!("promoted list initializer"),
+                    }
+                    self.assigned.push((*l, self.depth));
+                } else {
+                    if self.borrowed_here.contains(l) {
+                        let ExprKind::Local(src) = e.kind else {
+                            unreachable!("borrowed non-param set must copy a local");
+                        };
+                        let v = self.use_local(src);
+                        self.def_local(*l, &v);
+                    } else {
+                        let v = self.owned(e);
+                        self.set_local(*l, v);
+                    }
+                    self.assigned.push((*l, self.depth));
+                    if self.f.locals[l.0 as usize].name.starts_with("$tmp") {
+                        self.aliases.insert(*l, e.clone());
+                    }
                 }
             }
             StmtKind::Assign(p, e) => {
-                let v = self.owned(e);
-                if p.path.is_empty() {
-                    self.set_local(p.local, v);
-                    self.assigned.push((p.local, self.depth));
+                if let Some((_, vars)) = self.promoted_lists.get(&p.local).cloned() {
+                    let v = self.scalar(e);
+                    let [PlaceElem::Index(idx_e)] = p.path.as_slice() else {
+                        unreachable!("promoted list assign");
+                    };
+                    let n = vars.len();
+                    if let Some(k) = self.const_eval_i64(idx_e).filter(|&k| k >= 0 && (k as usize) < n) {
+                        self.b.def_var(vars[k as usize], v);
+                    } else {
+                        let iv = self.scalar(idx_e);
+                        let nv = self.b.ins().iconst(types::I64, n as i64);
+                        let nonneg = self.is_nonneg(idx_e);
+                        let j = if self.integer_facts.place_index_safe(p, idx_e) { iv }
+                            else { self.checked_index(iv, nv, line, fnptr!(abi::rt_index_error), &[], nonneg) };
+                        for (k, var) in vars.into_iter().enumerate() {
+                            let old = self.b.use_var(var);
+                            let eq = self.b.ins().icmp_imm_u(IntCC::Equal, j, k as i64);
+                            let next = self.b.ins().select(eq, v, old);
+                            self.b.def_var(var, next);
+                        }
+                    }
                 } else {
-                    let (cur, t) = self.navigate(p, line);
-                    self.write_cur(&cur, t, &v);
+                    let v = self.owned(e);
+                    if p.path.is_empty() {
+                        self.set_local(p.local, v);
+                        self.assigned.push((p.local, self.depth));
+                    } else {
+                        let (cur, t) = self.navigate(p, line);
+                        self.write_cur(&cur, t, &v);
+                    }
                 }
             }
             StmtKind::Push(p, e) => {
@@ -1740,6 +2074,7 @@ impl<'a, 'b> Lower<'a, 'b> {
             }
             StmtKind::Return(v) => {
                 let v = v.as_ref().map(|e| self.owned(e));
+                self.sync_strip_fuel();
                 self.release_locals();
                 self.emit_return(v);
             }
@@ -1758,7 +2093,200 @@ impl<'a, 'b> Lower<'a, 'b> {
         }
     }
 
+    fn const_eval_i64(&self, e: &Expr) -> Option<i64> {
+        match &self.resolve(e).kind {
+            ExprKind::I64(n) => Some(*n),
+            ExprKind::Local(l) => self.const_locals.get(l).copied(),
+            ExprKind::Unary(UnOp::Neg, a) => self.const_eval_i64(a)?.checked_neg(),
+            ExprKind::Binary(BinOp::Add, a, b) => self.const_eval_i64(a)?.checked_add(self.const_eval_i64(b)?),
+            ExprKind::Binary(BinOp::Sub, a, b) => self.const_eval_i64(a)?.checked_sub(self.const_eval_i64(b)?),
+            ExprKind::Binary(BinOp::Mul, a, b) => self.const_eval_i64(a)?.checked_mul(self.const_eval_i64(b)?),
+            _ => None,
+        }
+    }
+
+    /// Evaluate a proven-safe pure integer sub-expression for one step of a 4x unrolled
+    /// `mod_accumulate` loop, substituting `var -> c_val` and induction remainders from `ind_vals`.
+    fn eval_mod4_term(&mut self, e: &Expr, var: LocalId, c_val: V, ind_vals: &HashMap<(i64, i64), V>) -> V {
+        if let Some(kc) = induction_mod(e, var) {
+            if let Some(&rv) = ind_vals.get(&kc) {
+                return rv;
+            }
+        }
+        match &e.kind {
+            ExprKind::I64(n) => self.b.ins().iconst(types::I64, *n),
+            ExprKind::Local(l) if *l == var => c_val,
+            ExprKind::Local(l) => self.use_local(*l)[0],
+            ExprKind::Unary(UnOp::Neg, a) => {
+                let x = self.eval_mod4_term(a, var, c_val, ind_vals);
+                self.b.ins().ineg(x)
+            }
+            ExprKind::Binary(BinOp::Add, a, b) => {
+                let x = self.eval_mod4_term(a, var, c_val, ind_vals);
+                let y = self.eval_mod4_term(b, var, c_val, ind_vals);
+                self.b.ins().iadd(x, y)
+            }
+            ExprKind::Binary(BinOp::Sub, a, b) => {
+                let x = self.eval_mod4_term(a, var, c_val, ind_vals);
+                let y = self.eval_mod4_term(b, var, c_val, ind_vals);
+                self.b.ins().isub(x, y)
+            }
+            ExprKind::Binary(BinOp::Mul, a, b) => {
+                let x = self.eval_mod4_term(a, var, c_val, ind_vals);
+                let y = self.eval_mod4_term(b, var, c_val, ind_vals);
+                self.b.ins().imul(x, y)
+            }
+            ExprKind::Binary(BinOp::Mod, a, b) => {
+                let x = self.eval_mod4_term(a, var, c_val, ind_vals);
+                let ExprKind::I64(k) = b.kind else { unreachable!("verified mod4 const") };
+                if k & (k - 1) == 0 {
+                    self.b.ins().band_imm_s(x, k - 1)
+                } else {
+                    let q = self.udiv_const(x, k);
+                    let back = self.b.ins().imul_imm_s(q, k);
+                    self.b.ins().isub(x, back)
+                }
+            }
+            ExprKind::Binary(BinOp::FloorDiv, a, b) => {
+                let x = self.eval_mod4_term(a, var, c_val, ind_vals);
+                let ExprKind::I64(k) = b.kind else { unreachable!("verified mod4 const") };
+                if k & (k - 1) == 0 {
+                    self.b.ins().sshr_imm_u(x, k.trailing_zeros() as i64)
+                } else {
+                    self.udiv_const(x, k)
+                }
+            }
+            _ => unreachable!("verified mod4 pure int expr"),
+        }
+    }
+
+    fn step_ind_val(&mut self, r: V, step: i64, c: i64) -> V {
+        if step == 0 {
+            return r;
+        }
+        let n = self.b.ins().iadd_imm_s(r, step);
+        let wrap = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, n, c);
+        let down = self.b.ins().iadd_imm_s(n, -c);
+        self.b.ins().select(wrap, down, n)
+    }
+
+    /// Emit a 4x-unrolled modular accumulation loop covering `[counter, stop)` in steps of 4,
+    /// branching to `tail_check` for the final `0..3` iterations.
+    fn emit_mod_accum_4x(
+        &mut self,
+        ma: &crate::opt::ModAccum4x,
+        var: LocalId,
+        counter: Variable,
+        stop_val: V,
+        inductions_start: usize,
+        tail_check: ir::Block,
+    ) {
+        let loop4 = self.b.create_block();
+        let c_start = self.b.use_var(counter);
+        let rem0 = self.b.ins().isub(stop_val, c_start);
+        let has4 = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem0, 4);
+        self.b.ins().brif(has4, loop4, &[], tail_check, &[]);
+
+        self.b.switch_to_block(loop4);
+        let c0 = self.b.use_var(counter);
+        let c1 = self.b.ins().iadd_imm_s(c0, 1);
+        let c2 = self.b.ins().iadd_imm_s(c0, 2);
+        let c3 = self.b.ins().iadd_imm_s(c0, 3);
+        let cs = [c0, c1, c2, c3];
+        let inds = self.inductions[inductions_start..].to_vec();
+        let mut ind_maps: [HashMap<(i64, i64), V>; 4] = Default::default();
+        let mut ind_next: Vec<(Variable, V)> = Vec::with_capacity(inds.len());
+        for ind in &inds {
+            let step = ind.k % ind.c;
+            let r0 = self.b.use_var(ind.r);
+            let r1 = self.step_ind_val(r0, step, ind.c);
+            let r2 = self.step_ind_val(r1, step, ind.c);
+            let r3 = self.step_ind_val(r2, step, ind.c);
+            let r4 = self.step_ind_val(r3, step, ind.c);
+            ind_maps[0].insert((ind.k, ind.c), r0);
+            ind_maps[1].insert((ind.k, ind.c), r1);
+            ind_maps[2].insert((ind.k, ind.c), r2);
+            ind_maps[3].insert((ind.k, ind.c), r3);
+            ind_next.push((ind.r, r4));
+        }
+        let mut sums = [c0; 4];
+        for lane in 0..4 {
+            let mut lane_sum: Option<V> = None;
+            for term in &ma.terms {
+                let tv = self.eval_mod4_term(term, var, cs[lane], &ind_maps[lane]);
+                lane_sum = Some(match lane_sum {
+                    None => tv,
+                    Some(prev) => self.b.ins().iadd(prev, tv),
+                });
+            }
+            sums[lane] = lane_sum.unwrap();
+        }
+        let s01 = self.b.ins().iadd(sums[0], sums[1]);
+        let s23 = self.b.ins().iadd(sums[2], sums[3]);
+        let s4 = self.b.ins().iadd(s01, s23);
+        let c = ma.modulus;
+        let rem4 = if c & (c - 1) == 0 {
+            self.b.ins().band_imm_s(s4, c - 1)
+        } else {
+            let q = self.udiv_const(s4, c);
+            let back = self.b.ins().imul_imm_s(q, c);
+            self.b.ins().isub(s4, back)
+        };
+        let tv = self.use_local(ma.acc)[0];
+        let u = self.b.ins().iadd(tv, rem4);
+        let wrap = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, u, c);
+        let down = self.b.ins().iadd_imm_s(u, -c);
+        let next_t = self.b.ins().select(wrap, down, u);
+        self.def_local(ma.acc, &[next_t]);
+        let vv = self.vars[var.0 as usize][0];
+        self.b.def_var(vv, c3);
+        let next_c = self.b.ins().iadd_imm_s(c0, 4);
+        self.b.def_var(counter, next_c);
+        for (rv, r4) in ind_next {
+            self.b.def_var(rv, r4);
+        }
+        let rem_after = self.b.ins().isub(stop_val, next_c);
+        let more4 = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, rem_after, 4);
+        self.b.ins().brif(more4, loop4, &[], tail_check, &[]);
+    }
+
     fn for_range(&mut self, var: LocalId, start: &Expr, end: &Expr, step: Option<&Expr>, body: &[Stmt], line: Line) {
+        let const_step = match step {
+            None => Some(1),
+            Some(Expr { kind: ExprKind::I64(k), .. }) if *k != 0 => Some(*k),
+            _ => None,
+        };
+        // Full unroll of tiny constant-trip unit-step loops (e.g. nbody's 5-body loops):
+        // exposes constant array indices so promoted scalar lists stay 100% in registers.
+        if !self.tiered
+            && !self.osr
+            && !self.fuel_checks
+            && self.opt_level != OptLevel::None
+            && const_step == Some(1)
+            && !writes_local(body, var)
+            && !has_break_or_continue(body)
+            && stmt_count(body) <= 24
+        {
+            if let (Some(s), Some(e)) = (self.const_eval_i64(start), self.const_eval_i64(end)) {
+                if let Some(trips) = e.checked_sub(s) {
+                    if (0..=8).contains(&trips) {
+                        let vv = self.vars[var.0 as usize][0];
+                        let prev_const = self.const_locals.remove(&var);
+                        for k in s..e {
+                            let kv = self.b.ins().iconst(types::I64, k);
+                            self.b.def_var(vv, kv);
+                            self.const_locals.insert(var, k);
+                            self.block(body);
+                        }
+                        match prev_const {
+                            Some(old) => { self.const_locals.insert(var, old); }
+                            None => { self.const_locals.remove(&var); }
+                        }
+                        return;
+                    }
+                }
+            }
+        }
         let proof = if matches!(self.resolve(start).kind, ExprKind::I64(0))
             && step.map_or(true, |e| matches!(self.resolve(e).kind, ExprKind::I64(1))) {
             match &self.resolve(end).kind {
@@ -1771,11 +2299,6 @@ impl<'a, 'b> Lower<'a, 'b> {
         } else { None };
         let sv = self.scalar(start);
         let ev = self.scalar(end);
-        let const_step = match step {
-            None => Some(1),
-            Some(Expr { kind: ExprKind::I64(k), .. }) if *k != 0 => Some(*k),
-            _ => None,
-        };
         let stv = match step {
             None => self.b.ins().iconst(types::I64, 1),
             Some(e) => self.scalar(e),
@@ -1795,8 +2318,9 @@ impl<'a, 'b> Lower<'a, 'b> {
         self.b.def_var(stride, stv);
         // Remainders `(var * k) % c` of the body become loop-carried registers: start at 0,
         // and each step adds `k % c` and subtracts `c` once when the sum reaches it.
+        let zero_start = matches!(self.resolve(start).kind, ExprKind::I64(0));
         let inductions_start = self.inductions.len();
-        if matches!(self.resolve(start).kind, ExprKind::I64(0)) && const_step == Some(1) && !writes_local(body, var) {
+        if zero_start && const_step == Some(1) && !writes_local(body, var) {
             let mut found: Vec<(i64, i64)> = Vec::new();
             for s in body {
                 any_stmt_expr(s, &mut |e| {
@@ -1816,69 +2340,402 @@ impl<'a, 'b> Lower<'a, 'b> {
         let state_start = self.loop_state.len();
         self.loop_state.extend([counter, bound, stride]);
         self.active_state.extend(state_start..state_start + 3);
-        let header = self.b.create_block();
-        let bb = self.b.create_block();
-        let latch = self.b.create_block();
         let exit = self.b.create_block();
         let hoisted = self.enter_lists(None, body, line);
         let nonneg = const_step.is_some_and(|k| k > 0) && self.is_nonneg(start) && !writes_local(body, var);
-        // Rotated loop: the entry (and a resumed continuation) tests at `header`; each
-        // iteration then tests again at its bottom and branches straight back to the body,
-        // so the loop-invariant bound and stride do not become phis of the body.
-        self.b.ins().jump(header, &[]);
-        self.b.switch_to_block(header);
-        let cond = self.range_cond(counter, bound, stride, const_step, const_end);
-        self.b.ins().brif(cond, bb, &[], exit, &[]);
 
-        self.b.switch_to_block(bb);
-        let c = self.b.use_var(counter);
-        let vv = self.vars[var.0 as usize][0];
-        self.b.def_var(vv, c);
-        self.loops.push((latch, exit));
-        if let Some(proof) = proof { self.range_proofs.push(proof); }
-        if nonneg { self.nonneg.push(var); }
-        self.block(body);
-        if nonneg { self.nonneg.pop(); }
-        if proof.is_some() { self.range_proofs.pop(); }
-        self.loops.pop();
-        self.b.ins().jump(latch, &[]);
+        // Loop versioning: guard `ev <= safe_hi`, `ev <= len(xs)` for indexed hoisted lists,
+        // and `call_depth < max_depth` (for pure-leaf IR inlining). The fast copy runs with
+        // narrowed interval facts and proven bounds (and optional 4x modular accumulation);
+        // the slow copy preserves full generic checks and any OSR resume site.
+        let mut versioned = false;
+        if !self.tiered
+            && self.opt_level != OptLevel::None
+            && self.version_depth < 2
+            && zero_start
+            && const_step == Some(1)
+            && !writes_local(body, var)
+        {
+            let inlined_body = if !self.fuel_checks {
+                crate::opt::inline_pure_in_body(self.m, self.fidx, body, self.entry_guard_ids)
+            } else {
+                None
+            };
+            let fast_body_ref: &[Stmt] = inlined_body.as_deref().unwrap_or(body);
+            let base_unsafe = crate::opt::count_unsafe_int_ops(self.m, self.f, body, &self.integer_facts);
+            let mut best_arith: Option<(i64, Facts, usize)> = None;
+            let want_arith = base_unsafe > 0 || inlined_body.is_some();
+            if want_arith {
+                let candidates: &[i64] = if let Some(k) = const_end.filter(|&k| k > 0) {
+                    &[k]
+                } else {
+                    &[1_500_000_000, 1_000_000_000, 1_000_000, 30_000]
+                };
+                for &b_hi in candidates {
+                    if let Some(spec) = self.integer_facts.specialize_loop_body(
+                        self.m,
+                        self.f,
+                        var,
+                        Range { lo: 0, hi: b_hi - 1 },
+                        body,
+                        fast_body_ref,
+                    ) {
+                        let u = crate::opt::count_unsafe_int_ops(self.m, self.f, fast_body_ref, &spec);
+                        let better = match &best_arith {
+                            None => u < base_unsafe || inlined_body.is_some(),
+                            Some((_, _, prev_u)) => u < *prev_u,
+                        };
+                        if better {
+                            best_arith = Some((b_hi, spec, u));
+                        }
+                    }
+                }
+            }
+            let hoisted_set: HashSet<LocalId> = self.list_facts.keys().copied().collect();
+            let mut cur_proofs = self.range_proofs.clone();
+            if let Some(p) = proof { cur_proofs.push(p); }
+            let extra_lists = crate::opt::indexed_hoisted_lists(
+                fast_body_ref,
+                var,
+                &hoisted_set,
+                &cur_proofs,
+                &self.integer_facts,
+            );
+            let check_facts = best_arith.as_ref().map(|(_, f, _)| f).unwrap_or(&self.integer_facts);
+            let mod4_cand = if is_strip_mineable(fast_body_ref) {
+                let vr = best_arith
+                    .as_ref()
+                    .map(|(hi, _, _)| Range { lo: 0, hi: hi - 1 })
+                    .or_else(|| const_end.filter(|&k| k > 0).map(|k| Range { lo: 0, hi: k - 1 }))
+                    .unwrap_or(Range { lo: 0, hi: i64::MAX });
+                crate::opt::match_mod_accum_4x(self.f, var, vr, fast_body_ref, check_facts, &self.local_accesses)
+            } else {
+                None
+            };
+            if best_arith.is_some() || !extra_lists.is_empty() || inlined_body.is_some() || mod4_cand.is_some() {
+                versioned = true;
+                let mut ok = self.b.ins().iconst(types::I8, 1);
+                if let Some((b_hi, _, _)) = &best_arith {
+                    if const_end.is_none_or(|k| k > *b_hi) {
+                        let le = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, ev, *b_hi);
+                        ok = self.b.ins().band(ok, le);
+                    }
+                }
+                for &l in &extra_lists {
+                    let lv = self.b.use_var(self.list_facts[&l].len);
+                    let le = self.b.ins().icmp(IntCC::SignedLessThanOrEqual, ev, lv);
+                    ok = self.b.ins().band(ok, le);
+                }
+                if inlined_body.is_some() {
+                    if let (Some(max), Some(d1)) = (self.max_depth, self.call_depth) {
+                        let d_ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, d1, max as i64);
+                        ok = self.b.ins().band(ok, d_ok);
+                    }
+                }
+                let fast_blk = self.b.create_block();
+                let slow_blk = self.b.create_block();
+                self.b.set_cold_block(slow_blk);
+                self.b.ins().brif(ok, fast_blk, &[], slow_blk, &[]);
 
-        self.b.switch_to_block(latch);
-        self.tier_tick(true);
-        self.fuel_tick(line);
-        let resume = self.loop_osr();
-        self.range_advance(counter, stride, const_step, exit);
-        for ind in self.inductions[inductions_start..].to_vec() {
-            let step = ind.k % ind.c;
-            if step != 0 {
-                let r = self.b.use_var(ind.r);
-                let n = self.b.ins().iadd_imm_s(r, step);
-                let wrap = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, n, ind.c);
-                let down = self.b.ins().iadd_imm_s(n, -ind.c);
-                let next = self.b.ins().select(wrap, down, n);
-                self.b.def_var(ind.r, next);
+                // Fast version: disable OSR so resume_sites stay 1-to-1 with cold tier on slow_blk.
+                self.b.switch_to_block(fast_blk);
+                let saved_osr = self.osr;
+                self.osr = false;
+                self.version_depth += 1;
+                let saved_facts = best_arith.map(|(_, spec, _)| std::mem::replace(&mut self.integer_facts, spec));
+                for &l in &extra_lists {
+                    self.range_proofs.push((l, var));
+                }
+                self.lower_for_range_body(
+                    var, zero_start, ev, counter, bound, stride, const_step, const_end,
+                    proof, nonneg, inductions_start, fast_body_ref, line, exit, mod4_cand.as_ref(),
+                );
+                for _ in &extra_lists {
+                    self.range_proofs.pop();
+                }
+                if let Some(old_facts) = saved_facts {
+                    self.integer_facts = old_facts;
+                }
+                self.version_depth -= 1;
+                self.osr = saved_osr;
+
+                // Generic fallback version (retains OSR resume_site and all runtime checks).
+                self.b.switch_to_block(slow_blk);
+                self.lower_for_range_body(
+                    var, zero_start, ev, counter, bound, stride, const_step, const_end,
+                    proof, nonneg, inductions_start, body, line, exit, None,
+                );
             }
         }
-        let again = self.range_cond(counter, bound, stride, const_step, const_end);
-        self.b.ins().brif(again, bb, &[], exit, &[]);
-        if let Some(resume) = resume {
-            self.b.switch_to_block(resume);
-            self.range_advance(counter, stride, const_step, exit);
-            // A resumed continuation restores the counters, not the remainders: recompute
-            // every active one (enclosing loops too) from its counter (>= 0 here).
-            for ind in self.inductions.clone() {
-                let i = self.b.use_var(ind.counter);
-                let r = self.b.ins().urem_imm_u(i, ind.c);
-                let r = self.b.ins().imul_imm_s(r, ind.k % ind.c);
-                let r = self.b.ins().urem_imm_u(r, ind.c);
-                self.b.def_var(ind.r, r);
-            }
-            self.b.ins().jump(header, &[]);
+        if !versioned {
+            let mod4_cand = if !self.tiered
+                && !self.osr
+                && self.opt_level != OptLevel::None
+                && zero_start
+                && const_step == Some(1)
+                && !writes_local(body, var)
+                && is_strip_mineable(body)
+            {
+                let vr = const_end.filter(|&k| k > 0).map(|k| Range { lo: 0, hi: k - 1 }).unwrap_or(Range { lo: 0, hi: i64::MAX });
+                crate::opt::match_mod_accum_4x(self.f, var, vr, body, &self.integer_facts, &self.local_accesses)
+            } else {
+                None
+            };
+            self.lower_for_range_body(
+                var, zero_start, ev, counter, bound, stride, const_step, const_end,
+                proof, nonneg, inductions_start, body, line, exit, mod4_cand.as_ref(),
+            );
         }
         self.inductions.truncate(inductions_start);
         self.b.switch_to_block(exit);
         self.leave_lists(hoisted);
         self.active_state.truncate(self.active_state.len() - 3);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_for_range_body(
+        &mut self,
+        var: LocalId,
+        zero_start: bool,
+        ev: V,
+        counter: Variable,
+        bound: Variable,
+        stride: Variable,
+        const_step: Option<i64>,
+        const_end: Option<i64>,
+        proof: Option<(LocalId, LocalId)>,
+        nonneg: bool,
+        inductions_start: usize,
+        body: &[Stmt],
+        line: Line,
+        exit: ir::Block,
+        mod4: Option<&crate::opt::ModAccum4x>,
+    ) {
+        let header = self.b.create_block();
+        let bb = self.b.create_block();
+        let latch = self.b.create_block();
+
+        // Guarded closed-form affine reduction (`total += a * i + b`) for unmetered loops:
+        // skips iterations `0..n-1` in O(1) and jumps straight into `bb` for the final iteration.
+        let affine_shortcut = if !self.fuel_checks
+            && !self.tiered
+            && self.opt_level != OptLevel::None
+            && zero_start
+            && const_step == Some(1)
+            && !writes_local(body, var)
+        {
+            crate::opt::match_affine(self.m, self.f, var, body, &self.integer_facts)
+        } else {
+            None
+        };
+        if let Some(aff) = affine_shortcut {
+            let init = self.use_local(aff.local)[0];
+            let pos = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, ev, 0);
+            let n_ok = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, ev, aff.max_n);
+            let i_lo = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, init, 0);
+            let i_hi = self.b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, init, aff.max_init);
+            let ok1 = self.b.ins().band(pos, n_ok);
+            let ok2 = self.b.ins().band(i_lo, i_hi);
+            let fast = self.b.ins().band(ok1, ok2);
+            let aff_blk = self.b.create_block();
+            self.b.ins().brif(fast, aff_blk, &[], header, &[]);
+            self.b.switch_to_block(aff_blk);
+            let last = self.b.ins().iadd_imm_s(ev, -1);
+            let prev = self.b.ins().iadd_imm_s(ev, -2);
+            let prod = self.b.ins().imul(last, prev);
+            let tri = self.b.ins().sshr_imm_u(prod, 1);
+            let term_a = self.b.ins().imul_imm_s(tri, aff.a);
+            let term_b = self.b.ins().imul_imm_s(last, aff.b);
+            let delta = self.b.ins().iadd(term_a, term_b);
+            let sum_before = self.b.ins().iadd(init, delta);
+            self.def_local(aff.local, &[sum_before]);
+            self.b.def_var(counter, last);
+            self.b.ins().jump(bb, &[]);
+        } else {
+            self.b.ins().jump(header, &[]);
+        }
+
+        let strip_mine = self.fuel.is_some()
+            && !self.tiered
+            && !self.osr
+            && const_step == Some(1)
+            && self.strip_fuel.is_none()
+            && is_strip_mineable(body);
+        if strip_mine {
+            let fuel_var = self.fuel.unwrap();
+            let chunk_setup = self.b.create_block();
+            let chunk_exit = self.b.create_block();
+            let refill = self.b.create_block();
+            self.b.set_cold_block(refill);
+            let chunk_cont = self.b.create_block();
+            let break_exit = self.b.create_block();
+            self.b.set_cold_block(break_exit);
+            let c0_var = self.b.declare_var(types::I64);
+            let f0_var = self.b.declare_var(types::I64);
+            let stop_var = self.b.declare_var(types::I64);
+
+            self.b.switch_to_block(header);
+            let zero = self.b.ins().iconst(types::I64, 0);
+            self.b.def_var(c0_var, zero);
+            self.b.def_var(f0_var, zero);
+            self.b.def_var(stop_var, zero);
+            let cond = self.range_cond(counter, bound, stride, const_step, const_end);
+            self.b.ins().brif(cond, chunk_setup, &[], exit, &[]);
+
+            self.b.switch_to_block(chunk_setup);
+            let c = self.b.use_var(counter);
+            let ev_cur = match const_end {
+                Some(k) => self.b.ins().iconst(types::I64, k),
+                None => self.b.use_var(bound),
+            };
+            let f0 = self.b.use_var(fuel_var);
+            let rem_u = self.b.ins().isub(ev_cur, c);
+            let f0_pos = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, f0, 0);
+            let one = self.b.ins().iconst(types::I64, 1);
+            let budget = self.b.ins().select(f0_pos, f0, one);
+            let use_rem = self.b.ins().icmp(IntCC::UnsignedLessThan, rem_u, budget);
+            let chunk = self.b.ins().select(use_rem, rem_u, budget);
+            let stop_val = self.b.ins().iadd(c, chunk);
+            self.b.def_var(c0_var, c);
+            self.b.def_var(f0_var, f0);
+            self.b.def_var(stop_var, stop_val);
+            if let Some(ma) = mod4 {
+                let tail_check = self.b.create_block();
+                self.emit_mod_accum_4x(ma, var, counter, stop_val, inductions_start, tail_check);
+                self.b.switch_to_block(tail_check);
+                let c_tail = self.b.use_var(counter);
+                let more_tail = self.b.ins().icmp(IntCC::SignedLessThan, c_tail, stop_val);
+                self.b.ins().brif(more_tail, bb, &[], chunk_exit, &[]);
+            } else {
+                self.b.ins().jump(bb, &[]);
+            }
+
+            self.b.switch_to_block(bb);
+            let c = self.b.use_var(counter);
+            let vv = self.vars[var.0 as usize][0];
+            self.b.def_var(vv, c);
+            self.loops.push((latch, break_exit));
+            self.strip_fuel = Some((f0_var, c0_var, counter));
+            if let Some(proof) = proof { self.range_proofs.push(proof); }
+            if nonneg { self.nonneg.push(var); }
+            self.block(body);
+            if nonneg { self.nonneg.pop(); }
+            if proof.is_some() { self.range_proofs.pop(); }
+            self.strip_fuel = None;
+            self.loops.pop();
+            self.b.ins().jump(latch, &[]);
+
+            self.b.switch_to_block(latch);
+            let c = self.b.use_var(counter);
+            let next = self.b.ins().iadd_imm_s(c, 1);
+            self.b.def_var(counter, next);
+            for ind in self.inductions[inductions_start..].to_vec() {
+                let step = ind.k % ind.c;
+                if step != 0 {
+                    let r = self.b.use_var(ind.r);
+                    let next_r = self.step_ind_val(r, step, ind.c);
+                    self.b.def_var(ind.r, next_r);
+                }
+            }
+            let stop = self.b.use_var(stop_var);
+            let again = self.b.ins().icmp(IntCC::SignedLessThan, next, stop);
+            self.b.ins().brif(again, bb, &[], chunk_exit, &[]);
+
+            self.b.switch_to_block(chunk_exit);
+            let c_now = self.b.use_var(counter);
+            let c0 = self.b.use_var(c0_var);
+            let f0 = self.b.use_var(f0_var);
+            let used = self.b.ins().isub(c_now, c0);
+            let new_fuel = self.b.ins().isub(f0, used);
+            self.b.def_var(fuel_var, new_fuel);
+            let empty = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, new_fuel, 0);
+            self.b.ins().brif(empty, refill, &[], chunk_cont, &[]);
+
+            self.b.switch_to_block(refill);
+            self.call_preserve_all(fnptr!(runtime::ptl_rt_fuel_preserve_all), self.ctx);
+            self.fuel_in();
+            self.check_flag(line);
+            self.b.ins().jump(chunk_cont, &[]);
+
+            self.b.switch_to_block(chunk_cont);
+            let more = self.range_cond(counter, bound, stride, const_step, const_end);
+            self.b.ins().brif(more, chunk_setup, &[], exit, &[]);
+
+            self.b.switch_to_block(break_exit);
+            let c_now = self.b.use_var(counter);
+            let c0 = self.b.use_var(c0_var);
+            let f0 = self.b.use_var(f0_var);
+            let used = self.b.ins().isub(c_now, c0);
+            let new_fuel = self.b.ins().isub(f0, used);
+            self.b.def_var(fuel_var, new_fuel);
+            self.b.ins().jump(exit, &[]);
+        } else {
+            // Rotated loop: the entry (and a resumed continuation) tests at `header`; each
+            // iteration then tests again at its bottom and branches straight back to the body,
+            // so the loop-invariant bound and stride do not become phis of the body.
+            self.b.switch_to_block(header);
+            let cond = self.range_cond(counter, bound, stride, const_step, const_end);
+            if let Some(ma) = mod4 {
+                let enter4 = self.b.create_block();
+                let tail_check = self.b.create_block();
+                self.b.ins().brif(cond, enter4, &[], exit, &[]);
+                self.b.switch_to_block(enter4);
+                let stop_val = match const_end {
+                    Some(k) => self.b.ins().iconst(types::I64, k),
+                    None => self.b.use_var(bound),
+                };
+                self.emit_mod_accum_4x(ma, var, counter, stop_val, inductions_start, tail_check);
+                self.b.switch_to_block(tail_check);
+                let c_tail = self.b.use_var(counter);
+                let more_tail = self.b.ins().icmp(IntCC::SignedLessThan, c_tail, stop_val);
+                self.b.ins().brif(more_tail, bb, &[], exit, &[]);
+            } else {
+                self.b.ins().brif(cond, bb, &[], exit, &[]);
+            }
+
+            self.b.switch_to_block(bb);
+            let c = self.b.use_var(counter);
+            let vv = self.vars[var.0 as usize][0];
+            self.b.def_var(vv, c);
+            self.loops.push((latch, exit));
+            if let Some(proof) = proof { self.range_proofs.push(proof); }
+            if nonneg { self.nonneg.push(var); }
+            self.block(body);
+            if nonneg { self.nonneg.pop(); }
+            if proof.is_some() { self.range_proofs.pop(); }
+            self.loops.pop();
+            self.b.ins().jump(latch, &[]);
+
+            self.b.switch_to_block(latch);
+            self.tier_tick(true);
+            self.fuel_tick(line);
+            let resume = self.loop_osr();
+            self.range_advance(counter, stride, const_step, exit);
+            for ind in self.inductions[inductions_start..].to_vec() {
+                let step = ind.k % ind.c;
+                if step != 0 {
+                    let r = self.b.use_var(ind.r);
+                    let next = self.step_ind_val(r, step, ind.c);
+                    self.b.def_var(ind.r, next);
+                }
+            }
+            let again = self.range_cond(counter, bound, stride, const_step, const_end);
+            self.b.ins().brif(again, bb, &[], exit, &[]);
+            if let Some(resume) = resume {
+                self.b.switch_to_block(resume);
+                self.range_advance(counter, stride, const_step, exit);
+                // A resumed continuation restores the counters, not the remainders: recompute
+                // every active one (enclosing loops too) from its counter (>= 0 here).
+                for ind in self.inductions.clone() {
+                    let i = self.b.use_var(ind.counter);
+                    let r = self.b.ins().urem_imm_u(i, ind.c);
+                    let r = self.b.ins().imul_imm_s(r, ind.k % ind.c);
+                    let r = self.b.ins().urem_imm_u(r, ind.c);
+                    self.b.def_var(ind.r, r);
+                }
+                self.b.ins().jump(header, &[]);
+            }
+        }
     }
 
     /// Is a counted loop still running?
@@ -1992,7 +2849,7 @@ impl<'a, 'b> Lower<'a, 'b> {
         ids.sort_by_key(|(l, _)| l.0);
         let mut added = 0;
         for (l, u) in ids {
-            if self.list_facts.contains_key(&l) { continue; }
+            if self.list_facts.contains_key(&l) || self.promoted_lists.contains_key(&l) { continue; }
             let Some(elem) = self.m.elem_of(self.f.local_ty(l)) else { continue; };
             if self.m.has_rc(elem) { continue; }
             let len = self.b.declare_var(types::I64);
@@ -2242,6 +3099,26 @@ impl<'a, 'b> Lower<'a, 'b> {
                 (vals[s..s + n].to_vec(), rel)
             }
             ExprKind::Index(v, i) => {
+                if let ExprKind::Local(l) = v.kind {
+                    if let Some((_, vars)) = self.promoted_lists.get(&l).cloned() {
+                        let n = vars.len();
+                        if let Some(k) = self.const_eval_i64(i).filter(|&k| k >= 0 && (k as usize) < n) {
+                            return (vec![self.b.use_var(vars[k as usize])], None);
+                        }
+                        let iv = self.scalar(i);
+                        let nv = self.b.ins().iconst(types::I64, n as i64);
+                        let nonneg = self.is_nonneg(i);
+                        let j = if self.index_proven(v, i) || self.integer_facts.index_safe(v, i) { iv }
+                            else { self.checked_index(iv, nv, e.line, fnptr!(abi::rt_index_error), &[], nonneg) };
+                        let mut acc = self.b.use_var(vars[0]);
+                        for (k, var) in vars.into_iter().enumerate().skip(1) {
+                            let val = self.b.use_var(var);
+                            let eq = self.b.ins().icmp_imm_u(IntCC::Equal, j, k as i64);
+                            acc = self.b.ins().select(eq, val, acc);
+                        }
+                        return (vec![acc], None);
+                    }
+                }
                 let (vals, rel) = self.borrowed(v);
                 let elem = self.ty(e);
                 let iv = self.scalar(i);
@@ -2346,8 +3223,18 @@ impl<'a, 'b> Lower<'a, 'b> {
             ExprKind::Call(id, args) => {
                 let zero = self.b.ins().iconst(self.ptr_ty, 0);
                 let mut vals = vec![self.ctx, zero];
-                for a in args {
-                    vals.extend(self.owned(a));
+                if let Some(d1) = self.call_depth {
+                    vals.push(d1);
+                }
+                let mut rels = Vec::new();
+                for (k, a) in args.iter().enumerate() {
+                    if self.borrowed_funcs[id.0 as usize].contains(&LocalId(k as u32)) {
+                        let (v, rel) = self.borrowed(a);
+                        vals.extend(v);
+                        rels.push(rel);
+                    } else {
+                        vals.extend(self.owned(a));
+                    }
                 }
                 let fref = match self.func_refs.get(&id.0) {
                     Some(r) => *r,
@@ -2362,12 +3249,15 @@ impl<'a, 'b> Lower<'a, 'b> {
                     let tier = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), self.ctx, runtime::OFF_TIER);
                     let table = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), tier, runtime::TIER_FUNCTIONS);
                     let ptr = self.b.ins().load(self.ptr_ty, MemFlagsData::trusted(), table, (id.0 * 8) as i32);
-                    let sig = internal_sig(self.module, self.tys, self.ptr_ty, &self.m.func(*id).param_types(), self.m.func(*id).ret);
+                    let sig = internal_sig(self.module, self.tys, self.ptr_ty, self.max_depth.is_some(), &self.m.func(*id).param_types(), self.m.func(*id).ret);
                     let sref = self.b.import_signature(sig);
                     self.b.ins().call_indirect(sref, ptr, &vals)
                 } else { self.b.ins().call(fref, &vals) };
                 let mut res = self.b.inst_results(inst).to_vec();
                 self.fuel_in();
+                for rel in rels {
+                    self.release_later(rel);
+                }
                 let status = res.pop().expect("status");
                 let pb = self.prop_block();
                 let cont = self.b.create_block();
@@ -2498,6 +3388,11 @@ impl<'a, 'b> Lower<'a, 'b> {
                 vec![p]
             }
             ExprKind::Len(x) => {
+                if let ExprKind::Local(l) = x.kind {
+                    if let Some((_, vars)) = self.promoted_lists.get(&l) {
+                        return vec![self.b.ins().iconst(types::I64, vars.len() as i64)];
+                    }
+                }
                 let (vals, rel) = self.borrowed(x);
                 let n = self.b.ins().load(types::I64, fl, vals[0], LIST_LEN);
                 self.release_later(rel);
@@ -3235,11 +4130,12 @@ impl Signatures {
 
 pub struct CompiledModule {
     module: Option<JITModule>,
-    _cached_memory: Option<crate::cache::CachedCode>,
+    _cached_memory: Option<std::sync::Arc<crate::cache::SharedCode>>,
     entries: Vec<usize>,
     functions: Vec<usize>,
     names: std::sync::OnceLock<HashMap<String, usize>>,
     sigs: Signatures,
+    borrowed_params: Vec<Vec<bool>>,
     func_names: Vec<String>,
     compile_time: Duration,
     cache_probe_time: Duration,
@@ -3323,6 +4219,14 @@ impl CompiledModule {
         }
         let f: EntryFn = unsafe { std::mem::transmute(self.entries[idx]) };
         unsafe { f(&mut ctx, raw.as_ptr(), out.as_mut_ptr()) };
+        let mut k = 0;
+        for (p, &is_borrowed) in params.iter().zip(&self.borrowed_params[idx]) {
+            let n = self.tys.slots(*p).len();
+            if is_borrowed {
+                unsafe { self.release_raw(*p, &raw[k..k + n]) };
+            }
+            k += n;
+        }
         opts.fuel_left = if opts.fuel.is_some() { ctx.fuel.max(0) } else { 0 };
         if let Some(o) = ctx.output.take() {
             opts.output.extend(o);
@@ -3555,6 +4459,8 @@ impl Symbols {
         s.add("runtime::rt_tier_hot".into(), runtime::rt_tier_hot as *const () as usize);
         s.add("runtime::rt_tier_osr".into(), runtime::rt_tier_osr as *const () as usize);
         s.add("runtime::rt_fuel".into(), runtime::rt_fuel as *const () as usize);
+        s.add("runtime::ptl_rt_fuel_preserve_all".into(), runtime::ptl_rt_fuel_preserve_all as *const () as usize);
+        s.add("runtime::ptl_rt_tier_hot_preserve_all".into(), runtime::ptl_rt_tier_hot_preserve_all as *const () as usize);
         for (id, h) in tys.m.hosts.iter().enumerate() { s.add(format!("host:{id}"), jit.hosts[&h.name].ptr); }
         for (id, (retain, release)) in tys.handles.iter().enumerate() {
             s.add(format!("retain:{id}"), *retain as usize); s.add(format!("release:{id}"), *release as usize);

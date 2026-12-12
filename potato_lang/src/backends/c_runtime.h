@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <math.h>
+#include <float.h>
 #include <limits.h>
 #include <string.h>
 #include <setjmp.h>
@@ -21,13 +22,13 @@ extern void *ptl_aot_string(const char*,size_t);
 extern double ptl_aot_truediv(int64_t,int64_t),ptl_aot_pow(void*,double,double);
 extern double ptl_aot_hypot(double,double),ptl_aot_float_special(void*,double,double,bool);
 extern int ptl_aot_cmp(int64_t,double);
-static inline void fault(Context *c) { longjmp(c->trap,1); }
+static inline __attribute__((noreturn, cold)) void fault(Context *c) { longjmp(c->trap,1); }
 static inline void check(Context *c) { if (__builtin_expect(ptl_aot_failed(c->rt),0)) fault(c); }
 static inline uint64_t bits(double x) { uint64_t r; memcpy(&r,&x,8); return r; }
 static inline double number(uint64_t x) { double r; memcpy(&r,&x,8); return r; }
-static inline int64_t add(Context*c,int64_t a,int64_t b) { int64_t r; if(__builtin_add_overflow(a,b,&r)) fault(c); return r; }
-static inline int64_t sub(Context*c,int64_t a,int64_t b) { int64_t r; if(__builtin_sub_overflow(a,b,&r)) fault(c); return r; }
-static inline int64_t mul(Context*c,int64_t a,int64_t b) { int64_t r; if(__builtin_mul_overflow(a,b,&r)) fault(c); return r; }
+static inline int64_t add(Context*c,int64_t a,int64_t b) { int64_t r; if(__builtin_expect(__builtin_add_overflow(a,b,&r),0)) fault(c); return r; }
+static inline int64_t sub(Context*c,int64_t a,int64_t b) { int64_t r; if(__builtin_expect(__builtin_sub_overflow(a,b,&r),0)) fault(c); return r; }
+static inline int64_t mul(Context*c,int64_t a,int64_t b) { int64_t r; if(__builtin_expect(__builtin_mul_overflow(a,b,&r),0)) fault(c); return r; }
 static inline int64_t neg(Context*c,int64_t a) { return sub(c,0,a); }
 /* Overflow results are defined modulo 2^64 by GCC's builtins, never signed UB. */
 static inline int64_t dadd(bool *bad,int64_t a,int64_t b) { int64_t r; *bad|=__builtin_add_overflow(a,b,&r); return r; }
@@ -37,8 +38,9 @@ static inline void int_check(Context*c,bool bad) { if(__builtin_expect(bad,0)) f
 static inline void float_check(Context*c) { if(__builtin_expect(c->float_fault,0)) fault(c); }
 /* Unlike hardware fenv flags, this obligation survives GCC folding, dead-value
    elimination and scheduling. Closed finite-input graphs use branchless flags;
-   graphs with explicit nonfinite inputs/unknown imports keep ptl_finite. */
-static inline double dfinite(bool*bad,double r,double a,double b) { *bad|=!isfinite(r); return r; }
+   graphs with explicit nonfinite inputs/unknown imports keep ptl_finite.
+   `!(fabs(r) <= DBL_MAX)` is IEEE-754 equivalent to `!isfinite(r)` and vectorizes cleanly. */
+static inline double dfinite(bool*bad,double r,double a,double b) { (void)a; (void)b; *bad|=!(fabs(r)<=DBL_MAX); return r; }
 static inline int64_t idiv(Context*c,int64_t a,int64_t b) { if(b==0 || (a==INT64_MIN && b==-1)) fault(c); int64_t q=a/b,r=a%b; return q-((r!=0)&&((r<0)!=(b<0))); }
 static inline int64_t imod(Context*c,int64_t a,int64_t b) { if(b==0) fault(c); if(a==INT64_MIN && b==-1) fault(c); int64_t r=a%b; return r!=0 && ((r<0)!=(b<0)) ? r+b:r; }
 static inline int64_t ipow(Context*c,int64_t a,int64_t b) { if(b<0) fault(c); int64_t r=1; while(b) { if(b&1) r=mul(c,r,a); b>>=1; if(b) a=mul(c,a,a); } return r; }
@@ -50,7 +52,7 @@ static inline double true_div(Context*c,int64_t a,int64_t b) { if(b==0) fault(c)
 static inline double fmodulo(Context*c,double a,double b) { if(b==0) fault(c); if(!isfinite(a)||!isfinite(b)) { double r=ptl_aot_float_special(c->rt,a,b,false); check(c); return r; } double r=fmod(a,b); if(r && ((r<0)!=(b<0))) r+=b; else if(!r) r=copysign(0,b); return ptl_finite(c,r,a,b); }
 static inline double ffloor(Context*c,double a,double b) { if(b==0) fault(c); if(!isfinite(a)||!isfinite(b)) { double r=ptl_aot_float_special(c->rt,a,b,true); check(c); return r; } double r=fmod(a,b),q=(a-r)/b; if(r && ((r<0)!=(b<0))) q-=1; double f=q==0 ? copysign(0,a/b):floor(q); if(q-f>0.5) f+=1; return ptl_finite(c,f,a,b); }
 static inline int64_t to_int(Context*c,double a) { if(!(a>=-9223372036854775808.0 && a<9223372036854775808.0)) fault(c); return (int64_t)a; }
-static inline int64_t index_at(Context*c,int64_t i,int64_t n) { if(i<0) i+=n; if((uint64_t)i>=(uint64_t)n) fault(c); return i; }
-static inline int64_t index_positive(Context*c,int64_t i,int64_t n) { if((uint64_t)i>=(uint64_t)n) fault(c); return i; }
-static inline List *unique(Context*c,List*p,bool grow) { if(p->rc==1 && (!grow || p->len<p->cap)) return p; p=ptl_aot_unique(c->rt,p,grow); check(c); return p; }
+static inline int64_t index_at(Context*c,int64_t i,int64_t n) { if(__builtin_expect(i<0,0)) i+=n; if(__builtin_expect((uint64_t)i>=(uint64_t)n,0)) fault(c); return i; }
+static inline int64_t index_positive(Context*c,int64_t i,int64_t n) { if(__builtin_expect((uint64_t)i>=(uint64_t)n,0)) fault(c); return i; }
+static inline List *unique(Context*c,List*p,bool grow) { if(__builtin_expect(p->rc==1 && (!grow || p->len<p->cap),1)) return p; p=ptl_aot_unique(c->rt,p,grow); check(c); return p; }
 static inline List *new_list(Context*c,uint32_t t,int64_t n) { List*p=ptl_aot_list_new(c->rt,t,n); check(c); p->rc=1; p->len=p->cap=n>0?n:0; return p; }

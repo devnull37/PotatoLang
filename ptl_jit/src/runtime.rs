@@ -72,6 +72,149 @@ pub(crate) extern "C" fn rt_tier_osr(ctx: *mut RtCtx) {
     unsafe { ((*(*ctx).tier).osr)(ctx); }
 }
 
+// Cold `PreserveAll` thunks on x86_64 Linux: save every caller-saved GPR and XMM
+// register around `rt_fuel` / `rt_tier_hot` so Cranelift keeps hot loop variables
+// in registers without spilling across cold refill/tier-up branches.
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+core::arch::global_asm!(
+    ".globl ptl_rt_fuel_preserve_all",
+    ".hidden ptl_rt_fuel_preserve_all",
+    ".type ptl_rt_fuel_preserve_all, @function",
+    "ptl_rt_fuel_preserve_all:",
+    "push rax",
+    "push rcx",
+    "push rdx",
+    "push rsi",
+    "push rdi",
+    "push r8",
+    "push r9",
+    "push r10",
+    "push r11",
+    "sub rsp, 256",
+    "movups [rsp +   0], xmm0",
+    "movups [rsp +  16], xmm1",
+    "movups [rsp +  32], xmm2",
+    "movups [rsp +  48], xmm3",
+    "movups [rsp +  64], xmm4",
+    "movups [rsp +  80], xmm5",
+    "movups [rsp +  96], xmm6",
+    "movups [rsp + 112], xmm7",
+    "movups [rsp + 128], xmm8",
+    "movups [rsp + 144], xmm9",
+    "movups [rsp + 160], xmm10",
+    "movups [rsp + 176], xmm11",
+    "movups [rsp + 192], xmm12",
+    "movups [rsp + 208], xmm13",
+    "movups [rsp + 224], xmm14",
+    "movups [rsp + 240], xmm15",
+    "call {rt_fuel}",
+    "movups xmm0,  [rsp +   0]",
+    "movups xmm1,  [rsp +  16]",
+    "movups xmm2,  [rsp +  32]",
+    "movups xmm3,  [rsp +  48]",
+    "movups xmm4,  [rsp +  64]",
+    "movups xmm5,  [rsp +  80]",
+    "movups xmm6,  [rsp +  96]",
+    "movups xmm7,  [rsp + 112]",
+    "movups xmm8,  [rsp + 128]",
+    "movups xmm9,  [rsp + 144]",
+    "movups xmm10, [rsp + 160]",
+    "movups xmm11, [rsp + 176]",
+    "movups xmm12, [rsp + 192]",
+    "movups xmm13, [rsp + 208]",
+    "movups xmm14, [rsp + 224]",
+    "movups xmm15, [rsp + 240]",
+    "add rsp, 256",
+    "pop r11",
+    "pop r10",
+    "pop r9",
+    "pop r8",
+    "pop rdi",
+    "pop rsi",
+    "pop rdx",
+    "pop rcx",
+    "pop rax",
+    "ret",
+    ".size ptl_rt_fuel_preserve_all, .-ptl_rt_fuel_preserve_all",
+    ".globl ptl_rt_tier_hot_preserve_all",
+    ".hidden ptl_rt_tier_hot_preserve_all",
+    ".type ptl_rt_tier_hot_preserve_all, @function",
+    "ptl_rt_tier_hot_preserve_all:",
+    "push rax",
+    "push rcx",
+    "push rdx",
+    "push rsi",
+    "push rdi",
+    "push r8",
+    "push r9",
+    "push r10",
+    "push r11",
+    "sub rsp, 256",
+    "movups [rsp +   0], xmm0",
+    "movups [rsp +  16], xmm1",
+    "movups [rsp +  32], xmm2",
+    "movups [rsp +  48], xmm3",
+    "movups [rsp +  64], xmm4",
+    "movups [rsp +  80], xmm5",
+    "movups [rsp +  96], xmm6",
+    "movups [rsp + 112], xmm7",
+    "movups [rsp + 128], xmm8",
+    "movups [rsp + 144], xmm9",
+    "movups [rsp + 160], xmm10",
+    "movups [rsp + 176], xmm11",
+    "movups [rsp + 192], xmm12",
+    "movups [rsp + 208], xmm13",
+    "movups [rsp + 224], xmm14",
+    "movups [rsp + 240], xmm15",
+    "call {rt_tier_hot}",
+    "movups xmm0,  [rsp +   0]",
+    "movups xmm1,  [rsp +  16]",
+    "movups xmm2,  [rsp +  32]",
+    "movups xmm3,  [rsp +  48]",
+    "movups xmm4,  [rsp +  64]",
+    "movups xmm5,  [rsp +  80]",
+    "movups xmm6,  [rsp +  96]",
+    "movups xmm7,  [rsp + 112]",
+    "movups xmm8,  [rsp + 128]",
+    "movups xmm9,  [rsp + 144]",
+    "movups xmm10, [rsp + 160]",
+    "movups xmm11, [rsp + 176]",
+    "movups xmm12, [rsp + 192]",
+    "movups xmm13, [rsp + 208]",
+    "movups xmm14, [rsp + 224]",
+    "movups xmm15, [rsp + 240]",
+    "add rsp, 256",
+    "pop r11",
+    "pop r10",
+    "pop r9",
+    "pop r8",
+    "pop rdi",
+    "pop rsi",
+    "pop rdx",
+    "pop rcx",
+    "pop rax",
+    "ret",
+    ".size ptl_rt_tier_hot_preserve_all, .-ptl_rt_tier_hot_preserve_all",
+    rt_fuel = sym rt_fuel,
+    rt_tier_hot = sym rt_tier_hot,
+);
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+extern "C" {
+    pub(crate) fn ptl_rt_fuel_preserve_all(ctx: *mut c_void);
+    pub(crate) fn ptl_rt_tier_hot_preserve_all(ctx: *mut c_void);
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
+pub(crate) extern "C" fn ptl_rt_fuel_preserve_all(ctx: *mut RtCtx) {
+    rt_fuel(ctx);
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
+pub(crate) extern "C" fn ptl_rt_tier_hot_preserve_all(ctx: *mut RtCtx) {
+    rt_tier_hot(ctx);
+}
+
 pub(crate) const OFF_STACK_LIMIT: i32 = offset_of!(RtCtx, stack_limit) as i32;
 pub(crate) const OFF_HAS_ERROR: i32 = offset_of!(RtCtx, has_error) as i32;
 pub(crate) const OFF_DEPTH: i32 = offset_of!(RtCtx, depth) as i32;
