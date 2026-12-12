@@ -5,13 +5,179 @@ use super::{fast_parse_float_ascii, integer, text, Args};
 use crate::dict::DictShape;
 use crate::{Dict, Fault, RtResult, Str, Value};
 
+#[inline]
+fn has_avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("avx2")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+#[inline(always)]
+fn has_zero_byte(x: u64) -> u64 {
+    x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn scan_json_str_avx2(bytes: &[u8], mut i: usize) -> usize {
+    use std::arch::x86_64::*;
+    let n = bytes.len();
+    let vq = _mm256_set1_epi8(b'"' as i8);
+    let vbs = _mm256_set1_epi8(b'\\' as i8);
+    let v1f = _mm256_set1_epi8(0x1f);
+    while i + 32 <= n {
+        let chunk = unsafe { _mm256_loadu_si256(bytes.as_ptr().add(i) as *const __m256i) };
+        let lt20 = _mm256_cmpeq_epi8(_mm256_min_epu8(chunk, v1f), chunk);
+        let m = _mm256_or_si256(
+            lt20,
+            _mm256_or_si256(_mm256_cmpeq_epi8(chunk, vq), _mm256_cmpeq_epi8(chunk, vbs)),
+        );
+        let mask = _mm256_movemask_epi8(m) as u32;
+        if mask != 0 {
+            return i + mask.trailing_zeros() as usize;
+        }
+        i += 32;
+    }
+    while i < n {
+        let c = bytes[i];
+        if c == b'"' || c == b'\\' || c < 0x20 {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+#[inline]
+fn scan_json_str_swar(bytes: &[u8], mut i: usize) -> usize {
+    let n = bytes.len();
+    let q = 0x0101_0101_0101_0101u64 * (b'"' as u64);
+    let bs = 0x0101_0101_0101_0101u64 * (b'\\' as u64);
+    while i + 8 <= n {
+        let w = u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+        // Check `"`, `\`, or any byte < 0x20 (unsigned: `(w - 0x20..) & !w & 0x80..` catches < 0x20 and >= 0x80;
+        // masking out high-bit bytes with `!(w & 0x80..)` restricts to < 0x20).
+        let lt20 = w.wrapping_sub(0x2020_2020_2020_2020) & !w & 0x8080_8080_8080_8080;
+        let m = lt20 | has_zero_byte(w ^ q) | has_zero_byte(w ^ bs);
+        if m != 0 {
+            return i + (m.trailing_zeros() as usize >> 3);
+        }
+        i += 8;
+    }
+    while i < n {
+        let c = bytes[i];
+        if c == b'"' || c == b'\\' || c < 0x20 {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+#[inline]
+fn scan_json_str(bytes: &[u8], start: usize, avx2: bool) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if avx2 && bytes.len().saturating_sub(start) >= 32 {
+            return unsafe { scan_json_str_avx2(bytes, start) };
+        }
+    }
+    let _ = avx2;
+    scan_json_str_swar(bytes, start)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn scan_quote_avx2(bytes: &[u8], mut i: usize, ascii: bool) -> usize {
+    use std::arch::x86_64::*;
+    let n = bytes.len();
+    let vq = _mm256_set1_epi8(b'"' as i8);
+    let vbs = _mm256_set1_epi8(b'\\' as i8);
+    let v1f = _mm256_set1_epi8(0x1f);
+    let v7f = _mm256_set1_epi8(0x7f);
+    while i + 32 <= n {
+        let chunk = unsafe { _mm256_loadu_si256(bytes.as_ptr().add(i) as *const __m256i) };
+        let lt20 = _mm256_cmpeq_epi8(_mm256_min_epu8(chunk, v1f), chunk);
+        let mut m = _mm256_or_si256(
+            lt20,
+            _mm256_or_si256(_mm256_cmpeq_epi8(chunk, vq), _mm256_cmpeq_epi8(chunk, vbs)),
+        );
+        if ascii {
+            let ge7f = _mm256_cmpeq_epi8(_mm256_max_epu8(chunk, v7f), chunk);
+            m = _mm256_or_si256(m, ge7f);
+        }
+        let mask = _mm256_movemask_epi8(m) as u32;
+        if mask != 0 {
+            return i + mask.trailing_zeros() as usize;
+        }
+        i += 32;
+    }
+    while i < n {
+        let b = bytes[i];
+        if b < 0x20 || b == b'"' || b == b'\\' || (ascii && b > 0x7e) {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+#[inline]
+fn scan_quote_swar(bytes: &[u8], mut i: usize, ascii: bool) -> usize {
+    let n = bytes.len();
+    let q = 0x0101_0101_0101_0101u64 * (b'"' as u64);
+    let bs = 0x0101_0101_0101_0101u64 * (b'\\' as u64);
+    let del = 0x0101_0101_0101_0101u64 * 0x7fu64;
+    while i + 8 <= n {
+        let w = u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+        let lt20 = w.wrapping_sub(0x2020_2020_2020_2020) & !w & 0x8080_8080_8080_8080;
+        let mut m = lt20 | has_zero_byte(w ^ q) | has_zero_byte(w ^ bs);
+        if ascii {
+            m |= (w & 0x8080_8080_8080_8080) | has_zero_byte(w ^ del);
+        }
+        if m != 0 {
+            return i + (m.trailing_zeros() as usize >> 3);
+        }
+        i += 8;
+    }
+    while i < n {
+        let b = bytes[i];
+        if b < 0x20 || b == b'"' || b == b'\\' || (ascii && b > 0x7e) {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+#[inline]
+fn scan_quote_escape(bytes: &[u8], start: usize, ascii: bool, avx2: bool) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if avx2 && bytes.len().saturating_sub(start) >= 32 {
+            return unsafe { scan_quote_avx2(bytes, start, ascii) };
+        }
+    }
+    let _ = avx2;
+    scan_quote_swar(bytes, start, ascii)
+}
+
 pub fn loads(s: &str) -> RtResult<Value> {
+    let base_depth = crate::nest::current_depth();
     let mut p = Parser {
         s,
         pos: 0,
         keys: Vec::new(),
         strings: super::Interner::new(),
         shapes: Vec::new(),
+        vals_scratch: Vec::with_capacity(16),
+        base_depth,
+        avx2: has_avx2(),
     };
     let v = p.value(0)?;
     p.ws();
@@ -34,7 +200,11 @@ struct Parser<'a> {
     keys: Vec<(&'a str, Str)>,
     strings: super::Interner<'a>,
     /// Up to 4 recently seen object shapes for zero-probe split-table dict parsing.
-    shapes: Vec<Rc<CachedShape>>,
+    shapes: Vec<CachedShape>,
+    /// Reusable value stack across objects (eliminates per-object `Vec<Value>` allocations).
+    vals_scratch: Vec<Value>,
+    base_depth: usize,
+    avx2: bool,
 }
 
 const KEY_CACHE: usize = 64;
@@ -51,10 +221,15 @@ impl<'a> Parser<'a> {
         )
     }
 
-    /// One more array or object level (R219 past `nest::MAX_DEPTH`).
+    /// Check container nesting depth without per-object TLS traffic (exact `MAX_DEPTH` parity).
     #[inline]
-    fn nest(&self) -> RtResult<crate::nest::Level> {
-        crate::nest::enter().ok_or_else(|| self.error("JSON nesting too deep"))
+    fn check_depth(&self, depth: usize) -> RtResult<()> {
+        if self.base_depth + depth >= crate::nest::MAX_DEPTH
+            || (depth >= 16 && (depth & 15) == 0 && crate::stack::low(64 << 10))
+        {
+            return Err(self.error("JSON nesting too deep"));
+        }
+        Ok(())
     }
 
     #[inline]
@@ -134,12 +309,18 @@ impl<'a> Parser<'a> {
     }
 
     fn array(&mut self, depth: usize) -> RtResult<Value> {
-        let _level = self.nest()?;
+        self.check_depth(depth)?;
         self.pos += 1;
-        let mut xs = Vec::new();
         if self.eat(b']') {
-            return Ok(Value::list(xs));
+            return Ok(Value::list(Vec::new()));
         }
+        let rem = self.s.len().saturating_sub(self.pos);
+        let cap = if depth == 0 && rem > 256 {
+            (rem / 48).clamp(8, 2048)
+        } else {
+            4
+        };
+        let mut xs = Vec::with_capacity(cap);
         loop {
             xs.push(self.value(depth + 1)?);
             if self.eat(b']') {
@@ -153,52 +334,64 @@ impl<'a> Parser<'a> {
     }
 
     fn object(&mut self, depth: usize) -> RtResult<Value> {
-        let _level = self.nest()?;
+        self.check_depth(depth)?;
         self.pos += 1;
         if self.eat(b'}') {
             return Ok(Value::Dict(Dict::new()));
         }
         self.ws();
-        // Fast path: predict shape from recently seen homogeneous objects.
+        // Fast path: index-based shape match (zero Rc<CachedShape> clone, zero per-object Vec alloc).
         let rest_bytes = &self.s.as_bytes()[self.pos..];
-        let matched = self
+        let matched_idx = self
             .shapes
             .iter()
-            .find(|c| rest_bytes.starts_with(&c.raw_keys[0]))
-            .cloned();
-        if let Some(cached) = matched {
-            let nkeys = cached.raw_keys.len();
-            let mut vals = Vec::with_capacity(nkeys);
+            .position(|c| rest_bytes.starts_with(&c.raw_keys[0]));
+        if let Some(sidx) = matched_idx {
+            let nkeys = self.shapes[sidx].raw_keys.len();
+            let base = self.vals_scratch.len();
             let mut full_match = true;
             for slot in 0..nkeys {
                 self.ws();
-                let raw = &cached.raw_keys[slot];
-                if self.s.as_bytes()[self.pos..].starts_with(raw) {
-                    self.pos += raw.len();
+                let raw_len = {
+                    let raw = &self.shapes[sidx].raw_keys[slot];
+                    if self.s.as_bytes()[self.pos..].starts_with(raw) {
+                        Some(raw.len())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(rlen) = raw_len {
+                    self.pos += rlen;
                     if !self.eat(b':') {
                         return Err(self.error("expected colon"));
                     }
-                    vals.push(self.value(depth + 1)?);
+                    let v = self.value(depth + 1)?;
+                    self.vals_scratch.push(v);
                     if slot + 1 < nkeys {
                         if self.eat(b',') {
                             continue;
                         }
                         if self.eat(b'}') {
-                            // Fewer keys than cached shape: build Compact dict from matched prefix.
-                            let mut d = Dict::with_capacity(vals.len());
-                            for (i, v) in vals.into_iter().enumerate() {
-                                d.insert_str(&cached.shape.keys()[i], v);
+                            let shape = self.shapes[sidx].shape.clone();
+                            let mut d = Dict::with_capacity(self.vals_scratch.len() - base);
+                            for (i, v) in self.vals_scratch.drain(base..).enumerate() {
+                                d.insert_str(&shape.keys()[i], v);
                             }
                             return Ok(Value::Dict(d));
                         }
                         return Err(self.error("expected comma"));
                     } else if self.eat(b'}') {
-                        return Ok(Value::Dict(Dict::from_shape_vec(cached.shape.clone(), vals)));
+                        let shape = self.shapes[sidx].shape.clone();
+                        return Ok(Value::Dict(Dict::from_shape_drain_tail(
+                            shape,
+                            &mut self.vals_scratch,
+                            base,
+                        )));
                     } else if self.eat(b',') {
-                        // Extra keys beyond cached shape: finish into Compact dict.
-                        let mut d = Dict::with_capacity(vals.len() + 2);
-                        for (i, v) in vals.into_iter().enumerate() {
-                            d.insert_str(&cached.shape.keys()[i], v);
+                        let shape = self.shapes[sidx].shape.clone();
+                        let mut d = Dict::with_capacity(self.vals_scratch.len() - base + 2);
+                        for (i, v) in self.vals_scratch.drain(base..).enumerate() {
+                            d.insert_str(&shape.keys()[i], v);
                         }
                         return self.finish_compact_object(d, depth);
                     } else {
@@ -210,9 +403,10 @@ impl<'a> Parser<'a> {
                 }
             }
             if !full_match {
+                let shape = self.shapes[sidx].shape.clone();
                 let mut d = Dict::with_capacity(nkeys);
-                for (i, v) in vals.into_iter().enumerate() {
-                    d.insert_str(&cached.shape.keys()[i], v);
+                for (i, v) in self.vals_scratch.drain(base..).enumerate() {
+                    d.insert_str(&shape.keys()[i], v);
                 }
                 return self.finish_compact_object(d, depth);
             }
@@ -252,10 +446,10 @@ impl<'a> Parser<'a> {
         if distinct {
             let shape = DictShape::from_distinct_strs(keys_str);
             if all_plain && !raw_keys.is_empty() && raw_keys.len() <= 32 {
-                let entry = Rc::new(CachedShape {
+                let entry = CachedShape {
                     shape: shape.clone(),
                     raw_keys: raw_keys.into_boxed_slice(),
-                });
+                };
                 if self.shapes.len() >= SHAPE_CACHE {
                     self.shapes.remove(0);
                 }
@@ -415,18 +609,11 @@ impl<'a> Parser<'a> {
             return Err(self.error("expected string"));
         }
         self.pos += 1;
-        // Fast path: no escapes, no control characters.
+        // Fast path: AVX2/SWAR scan for `"`, `\`, or control chars < 0x20.
         let text: &'a str = self.s;
         let start = self.pos;
-        let mut i = start;
         let n = bytes.len();
-        while i < n {
-            let c = bytes[i];
-            if c == b'"' || c == b'\\' || c < 0x20 {
-                break;
-            }
-            i += 1;
-        }
+        let i = scan_json_str(bytes, start, self.avx2);
         if i < n && bytes[i] == b'"' {
             self.pos = i + 1;
             return Ok(std::borrow::Cow::Borrowed(&text[start..i]));
@@ -494,6 +681,7 @@ struct Options {
     item: String,
     key: String,
     allow_nan: bool,
+    avx2: bool,
 }
 
 pub(super) fn dumps(v: &Value, a: &Args) -> RtResult<String> {
@@ -521,6 +709,7 @@ pub(super) fn dumps(v: &Value, a: &Args) -> RtResult<String> {
         item,
         key,
         allow_nan: a.bool_kw("allow_nan", true)?,
+        avx2: has_avx2(),
     };
     let mut steps = 0usize;
     let mut out = String::with_capacity(64);
@@ -562,20 +751,16 @@ fn push_i64(n: i64, out: &mut String) {
     out.push_str(s);
 }
 
-fn quote_into(s: &str, ascii: bool, out: &mut String) {
+fn quote_into(s: &str, ascii: bool, avx2: bool, out: &mut String) {
     out.push('"');
     let bytes = s.as_bytes();
     let mut start = 0;
-    let mut i = 0;
+    let mut i = scan_quote_escape(bytes, 0, ascii, avx2);
     while i < bytes.len() {
-        let b = bytes[i];
-        if b >= 0x20 && b != b'"' && b != b'\\' && (!ascii || b <= 0x7e) {
-            i += 1;
-            continue;
-        }
         if i > start {
             out.push_str(&s[start..i]);
         }
+        let b = bytes[i];
         match b {
             b'"' => {
                 out.push_str("\\\"");
@@ -616,6 +801,7 @@ fn quote_into(s: &str, ascii: bool, out: &mut String) {
             }
         }
         start = i;
+        i = scan_quote_escape(bytes, i, ascii, avx2);
     }
     if start < bytes.len() {
         out.push_str(&s[start..]);
@@ -675,11 +861,19 @@ fn encode_into(
                 }
                 out.push_str(if *n < 0.0 { "-Infinity" } else { "Infinity" });
             } else {
-                out.push_str(&crate::fmt::float_repr(*n));
+                crate::fmt::push_float_repr(*n, out);
             }
         }
-        Value::Str(s) => quote_into(s.as_str(), o.ascii, out),
-        Value::List(l) => encode_seq(l.as_slice(), o, depth, steps, out)?,
+        Value::Str(s) => quote_into(s.as_str(), o.ascii, o.avx2, out),
+        Value::List(l) => {
+            if let Some(ints) = l.as_ints() {
+                encode_ints(ints, o, depth, steps, out)?;
+            } else if let Some(floats) = l.as_floats() {
+                encode_floats(floats, o, depth, steps, out)?;
+            } else {
+                encode_seq(l.as_slice(), o, depth, steps, out)?;
+            }
+        }
         Value::Tuple(t) => encode_seq(t.as_slice(), o, depth, steps, out)?,
         Value::Dict(d) => {
             if d.is_empty() {
@@ -714,6 +908,86 @@ fn encode_into(
             )));
         }
     }
+    Ok(())
+}
+
+fn encode_ints(
+    slice: &[i64],
+    o: &Options,
+    depth: usize,
+    steps: &mut usize,
+    out: &mut String,
+) -> RtResult<()> {
+    if slice.is_empty() {
+        out.push_str("[]");
+        return Ok(());
+    }
+    out.push('[');
+    for (i, &x) in slice.iter().enumerate() {
+        if i > 0 {
+            out.push_str(&o.item);
+        }
+        if let Some(indent) = &o.indent {
+            out.push('\n');
+            push_indent(out, indent, depth + 1)?;
+        }
+        *steps += 1;
+        if *steps & 63 == 0 {
+            crate::sandbox::charge(64)?;
+        }
+        push_i64(x, out);
+    }
+    if let Some(indent) = &o.indent {
+        out.push('\n');
+        push_indent(out, indent, depth)?;
+    }
+    out.push(']');
+    Ok(())
+}
+
+fn encode_floats(
+    slice: &[f64],
+    o: &Options,
+    depth: usize,
+    steps: &mut usize,
+    out: &mut String,
+) -> RtResult<()> {
+    if slice.is_empty() {
+        out.push_str("[]");
+        return Ok(());
+    }
+    out.push('[');
+    for (i, &n) in slice.iter().enumerate() {
+        if i > 0 {
+            out.push_str(&o.item);
+        }
+        if let Some(indent) = &o.indent {
+            out.push('\n');
+            push_indent(out, indent, depth + 1)?;
+        }
+        *steps += 1;
+        if *steps & 63 == 0 {
+            crate::sandbox::charge(64)?;
+        }
+        if n.is_nan() {
+            return Err(Fault::out_of_range("NaN is never a scalar value"));
+        }
+        if n.is_infinite() {
+            if !o.allow_nan {
+                return Err(Fault::out_of_range(
+                    "out of range float is not JSON compliant",
+                ));
+            }
+            out.push_str(if n < 0.0 { "-Infinity" } else { "Infinity" });
+        } else {
+            crate::fmt::push_float_repr(n, out);
+        }
+    }
+    if let Some(indent) = &o.indent {
+        out.push('\n');
+        push_indent(out, indent, depth)?;
+    }
+    out.push(']');
     Ok(())
 }
 
@@ -764,7 +1038,7 @@ fn encode_dict_entry(
         push_indent(out, indent, depth + 1)?;
     }
     match k {
-        Value::Str(s) => quote_into(s.as_str(), o.ascii, out),
+        Value::Str(s) => quote_into(s.as_str(), o.ascii, o.avx2, out),
         Value::Int(n) => {
             out.push('"');
             push_i64(*n, out);
@@ -773,7 +1047,7 @@ fn encode_dict_entry(
         Value::Float(_) | Value::Bool(_) | Value::None => {
             let mut key_buf = String::new();
             encode_into(k, o, depth + 1, steps, &mut key_buf)?;
-            quote_into(&key_buf, o.ascii, out);
+            quote_into(&key_buf, o.ascii, o.avx2, out);
         }
         _ => {
             return Err(Fault::wrong_type(

@@ -61,7 +61,7 @@ pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResu
             rt.host.append_file(text(a.req(0, "path")?)?, text(a.req(1, "s")?)?)?;
             Value::None
         }
-        "json.load" => json::loads(&rt.host.read_file(text(a.req(0, "path")?)?)?)?,
+        "json.load" => rt.host.with_file_str(text(a.req(0, "path")?)?, json::loads)?,
         "json.dump" => {
             let mut s = json::dumps(a.req(0, "x")?, a)?;
             s.push('\n');
@@ -69,9 +69,15 @@ pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResu
             Value::None
         }
         "csv.loads" => parse_csv_rows(text(a.req(0, "s")?)?, delimiter(a)?)?,
-        "csv.read" => parse_csv_rows(&rt.host.read_file(text(a.req(0, "path")?)?)?, delimiter(a)?)?,
+        "csv.read" => {
+            let d = delimiter(a)?;
+            rt.host.with_file_str(text(a.req(0, "path")?)?, |s| parse_csv_rows(s, d))?
+        }
         "csv.loads_dicts" => parse_csv_dicts(text(a.req(0, "s")?)?, delimiter(a)?)?,
-        "csv.read_dicts" => parse_csv_dicts(&rt.host.read_file(text(a.req(0, "path")?)?)?, delimiter(a)?)?,
+        "csv.read_dicts" => {
+            let d = delimiter(a)?;
+            rt.host.with_file_str(text(a.req(0, "path")?)?, |s| parse_csv_dicts(s, d))?
+        }
         "csv.dumps" => Value::str(&write_csv(&table(a.req(0, "rows")?)?, delimiter(a)?)),
         "csv.write" => {
             rt.host.write_file(text(a.req(0, "path")?)?, &write_csv(&table(a.req(1, "rows")?)?, delimiter(a)?))?;
@@ -250,6 +256,94 @@ fn delimiter(a: &Args) -> RtResult<char> {
         _ => Err(Fault::wrong_type("delimiter must be one character")),
     }
 }
+#[inline(always)]
+fn has_zero_byte(x: u64) -> u64 {
+    x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn scan_csv_avx2(b: &[u8], mut i: usize, d: u8) -> usize {
+    use std::arch::x86_64::*;
+    let n = b.len();
+    let vd = _mm256_set1_epi8(d as i8);
+    let vnl = _mm256_set1_epi8(b'\n' as i8);
+    let vcr = _mm256_set1_epi8(b'\r' as i8);
+    let vq = _mm256_set1_epi8(b'"' as i8);
+    while i + 32 <= n {
+        let chunk = unsafe { _mm256_loadu_si256(b.as_ptr().add(i) as *const __m256i) };
+        let m = _mm256_or_si256(
+            _mm256_or_si256(_mm256_cmpeq_epi8(chunk, vd), _mm256_cmpeq_epi8(chunk, vnl)),
+            _mm256_or_si256(_mm256_cmpeq_epi8(chunk, vcr), _mm256_cmpeq_epi8(chunk, vq)),
+        );
+        let mask = _mm256_movemask_epi8(m) as u32;
+        if mask != 0 {
+            return i + mask.trailing_zeros() as usize;
+        }
+        i += 32;
+    }
+    while i < n {
+        let c = b[i];
+        if c == d || c == b'\n' || c == b'\r' || c == b'"' {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+#[inline]
+fn scan_csv_swar(b: &[u8], mut i: usize, d: u8) -> usize {
+    let n = b.len();
+    let dd = 0x0101_0101_0101_0101u64 * (d as u64);
+    let nl = 0x0101_0101_0101_0101u64 * (b'\n' as u64);
+    let cr = 0x0101_0101_0101_0101u64 * (b'\r' as u64);
+    let q = 0x0101_0101_0101_0101u64 * (b'"' as u64);
+    while i + 8 <= n {
+        let w = u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+        let m = has_zero_byte(w ^ dd)
+            | has_zero_byte(w ^ nl)
+            | has_zero_byte(w ^ cr)
+            | has_zero_byte(w ^ q);
+        if m != 0 {
+            return i + (m.trailing_zeros() as usize >> 3);
+        }
+        i += 8;
+    }
+    while i < n {
+        let c = b[i];
+        if c == d || c == b'\n' || c == b'\r' || c == b'"' {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+#[inline]
+fn scan_csv_end(b: &[u8], start: usize, d: u8, avx2: bool) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if avx2 && b.len().saturating_sub(start) >= 32 {
+            return unsafe { scan_csv_avx2(b, start, d) };
+        }
+    }
+    let _ = avx2;
+    scan_csv_swar(b, start, d)
+}
+
+#[inline]
+fn has_avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("avx2")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
 /// Scan one CSV field starting at `*pos` in `s` (ASCII delimiter `d`).
 /// Updates `*pos` to point at the delimiter, newline, or EOF right after the field.
 #[inline]
@@ -260,17 +354,11 @@ fn next_csv_field<'a>(
     delim: char,
     d: u8,
     started: &mut bool,
+    avx2: bool,
 ) -> RtResult<Cow<'a, str>> {
     let n = b.len();
     let start = *pos;
-    let mut i = start;
-    while i < n {
-        let c = b[i];
-        if c == d || c == b'\n' || c == b'\r' || c == b'"' {
-            break;
-        }
-        i += 1;
-    }
+    let i = scan_csv_end(b, start, d, avx2);
     if i < n && b[i] == b'"' {
         let mut f = String::from(&s[start..i]);
         let mut quoted = false;
@@ -341,13 +429,14 @@ fn parse_csv_rows(s: &str, delim: char) -> RtResult<Value> {
     let d = delim as u8;
     let b = s.as_bytes();
     let n = b.len();
+    let avx2 = has_avx2();
     let mut strings = super::Interner::new();
     let mut out = Vec::new();
     let mut row: Vec<Value> = Vec::new();
     let mut started = false;
     let mut pos = 0;
     loop {
-        let field = next_csv_field(s, b, &mut pos, delim, d, &mut started)?;
+        let field = next_csv_field(s, b, &mut pos, delim, d, &mut started, avx2)?;
         if pos >= n {
             if started || !field.is_empty() {
                 row.push(csv_cell(field, &mut strings));
@@ -388,12 +477,13 @@ fn parse_csv_dicts(s: &str, delim: char) -> RtResult<Value> {
     if n == 0 {
         return Ok(Value::list(Vec::new()));
     }
+    let avx2 = has_avx2();
     // Parse header row.
     let mut header: Vec<crate::Str> = Vec::new();
     let mut started = false;
     let mut pos = 0;
     loop {
-        let field = next_csv_field(s, b, &mut pos, delim, d, &mut started)?;
+        let field = next_csv_field(s, b, &mut pos, delim, d, &mut started, avx2)?;
         if pos >= n {
             if started || !field.is_empty() {
                 header.push(crate::Str::new(&field));
@@ -434,7 +524,7 @@ fn parse_csv_dicts(s: &str, delim: char) -> RtResult<Value> {
             let mut row_started = false;
             let mut col = 0usize;
             loop {
-                let field = next_csv_field(s, b, &mut pos, delim, d, &mut row_started)?;
+                let field = next_csv_field(s, b, &mut pos, delim, d, &mut row_started, avx2)?;
                 if pos >= n {
                     if row_started || !field.is_empty() {
                         if col < ncols {
@@ -469,8 +559,7 @@ fn parse_csv_dicts(s: &str, delim: char) -> RtResult<Value> {
                 while vals.len() < ncols {
                     vals.push(Value::None);
                 }
-                let row_vals = std::mem::replace(&mut vals, Vec::with_capacity(ncols));
-                out.push(Value::Dict(Dict::from_shape_vec(shape.clone(), row_vals)));
+                out.push(Value::Dict(Dict::from_shape_drain(shape.clone(), &mut vals)));
             }
         }
         return Ok(Value::list(out));
@@ -489,7 +578,7 @@ fn parse_csv_dicts(s: &str, delim: char) -> RtResult<Value> {
         let mut row_started = false;
         row_cells.clear();
         loop {
-            let field = next_csv_field(s, b, &mut pos, delim, d, &mut row_started)?;
+            let field = next_csv_field(s, b, &mut pos, delim, d, &mut row_started, avx2)?;
             if pos >= n {
                 if row_started || !field.is_empty() {
                     let col = row_cells.len();

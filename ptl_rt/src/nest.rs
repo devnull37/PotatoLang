@@ -38,6 +38,12 @@ impl Drop for Level {
     }
 }
 
+/// Current nesting depth on this thread (for depth-tracked recursive parsers like JSON).
+#[inline]
+pub(crate) fn current_depth() -> usize {
+    DEPTH.with(Cell::get)
+}
+
 /// Enter one more container level: `None` past [`MAX_DEPTH`] or when the native stack is low.
 pub fn enter() -> Option<Level> {
     let depth = DEPTH.with(Cell::get);

@@ -10,6 +10,15 @@ pub trait Host {
     fn read_file(&mut self, path: &str) -> RtResult<String> {
         std::fs::read_to_string(path).map_err(io_fault)
     }
+    /// Borrow a UTF-8 file's text without copying when the host already holds it in memory
+    /// (e.g. `SandboxHost`'s virtual filesystem).
+    fn with_file_str<R>(&mut self, path: &str, f: impl FnOnce(&str) -> RtResult<R>) -> RtResult<R>
+    where
+        Self: Sized,
+    {
+        let s = self.read_file(path)?;
+        f(&s)
+    }
     fn write_file(&mut self, path: &str, text: &str) -> RtResult<()> {
         std::fs::write(path, text).map_err(io_fault)
     }

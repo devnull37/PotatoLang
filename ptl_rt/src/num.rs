@@ -44,6 +44,7 @@ impl NumericFault {
 pub type NumericResult = Result<Number, NumericFault>;
 
 impl Number {
+    #[inline]
     pub fn from_value(value: &Value) -> NumericResult {
         match value {
             Value::Int(n) => Ok(Self::Int(*n)),
@@ -53,18 +54,22 @@ impl Number {
         }
     }
 
+    #[inline]
     pub fn into_value(self) -> Value {
         match self { Self::Int(n) => Value::Int(n), Self::Float(n) => Value::Float(n) }
     }
 
+    #[inline]
     pub fn float(value: f64) -> NumericResult {
         checked_float(value).map(Self::Float)
     }
 
+    #[inline]
     pub fn as_float(self) -> f64 {
         match self { Self::Int(n) => n as f64, Self::Float(n) => n }
     }
 
+    #[inline]
     pub fn neg(self) -> NumericResult {
         match self {
             Self::Int(n) => n.checked_neg().map(Self::Int).ok_or(NumericFault::OutOfRange),
@@ -72,6 +77,7 @@ impl Number {
         }
     }
 
+    #[inline]
     pub fn abs(self) -> NumericResult {
         match self {
             Self::Int(n) => n.checked_abs().map(Self::Int).ok_or(NumericFault::OutOfRange),
@@ -79,18 +85,22 @@ impl Number {
         }
     }
 
+    #[inline]
     pub fn add(self, rhs: Self) -> NumericResult {
         binary(self, rhs, i64::checked_add, |a, b| a + b)
     }
 
+    #[inline]
     pub fn sub(self, rhs: Self) -> NumericResult {
         binary(self, rhs, i64::checked_sub, |a, b| a - b)
     }
 
+    #[inline]
     pub fn mul(self, rhs: Self) -> NumericResult {
         binary(self, rhs, i64::checked_mul, |a, b| a * b)
     }
 
+    #[inline]
     pub fn true_div(self, rhs: Self) -> NumericResult {
         let a = self.as_float();
         let b = rhs.as_float();
@@ -98,6 +108,7 @@ impl Number {
         float_op(a, b, a / b)
     }
 
+    #[inline]
     pub fn floor_div(self, rhs: Self) -> NumericResult {
         match (self, rhs) {
             (Self::Int(a), Self::Int(b)) => int_divmod(a, b).map(|(q, _)| Self::Int(q)),
@@ -105,6 +116,7 @@ impl Number {
         }
     }
 
+    #[inline]
     pub fn modulo(self, rhs: Self) -> NumericResult {
         match (self, rhs) {
             (Self::Int(a), Self::Int(b)) => int_divmod(a, b).map(|(_, r)| Self::Int(r)),
@@ -112,6 +124,7 @@ impl Number {
         }
     }
 
+    #[inline]
     pub fn divmod(self, rhs: Self) -> Result<(Self, Self), NumericFault> {
         match (self, rhs) {
             (Self::Int(a), Self::Int(b)) => int_divmod(a, b).map(|(q, r)| (Self::Int(q), Self::Int(r))),
@@ -119,6 +132,7 @@ impl Number {
         }
     }
 
+    #[inline]
     pub fn pow(self, rhs: Self) -> NumericResult {
         match (self, rhs) {
             (Self::Int(a), Self::Int(b)) if b >= 0 => {
@@ -140,12 +154,17 @@ impl Number {
         }
     }
 
+    #[inline]
     pub fn bit_and(self, rhs: Self) -> NumericResult { int_binary(self, rhs, |a, b| Ok(a & b)) }
+    #[inline]
     pub fn bit_or(self, rhs: Self) -> NumericResult { int_binary(self, rhs, |a, b| Ok(a | b)) }
+    #[inline]
     pub fn bit_xor(self, rhs: Self) -> NumericResult { int_binary(self, rhs, |a, b| Ok(a ^ b)) }
+    #[inline]
     pub fn bit_not(self) -> NumericResult {
         match self { Self::Int(a) => Ok(Self::Int(!a)), _ => Err(NumericFault::WrongType) }
     }
+    #[inline]
     pub fn shl(self, rhs: Self) -> NumericResult {
         int_binary(self, rhs, |a, b| {
             if b < 0 { return Err(NumericFault::OutOfRange); }
@@ -155,6 +174,7 @@ impl Number {
             i64::try_from(wide).map_err(|_| NumericFault::OutOfRange)
         })
     }
+    #[inline]
     pub fn shr(self, rhs: Self) -> NumericResult {
         int_binary(self, rhs, |a, b| {
             if b < 0 { return Err(NumericFault::OutOfRange); }
@@ -163,10 +183,12 @@ impl Number {
     }
 }
 
+#[inline]
 fn checked_float(value: f64) -> Result<f64, NumericFault> {
     if value.is_nan() { Err(NumericFault::OutOfRange) } else { Ok(value) }
 }
 
+#[inline]
 fn float_op(a: f64, b: f64, result: f64) -> NumericResult {
     if result.is_nan() || (a.is_finite() && b.is_finite() && result.is_infinite()) {
         Err(NumericFault::OutOfRange)
@@ -175,6 +197,7 @@ fn float_op(a: f64, b: f64, result: f64) -> NumericResult {
     }
 }
 
+#[inline]
 fn binary(a: Number, b: Number, int: fn(i64, i64) -> Option<i64>, float: fn(f64, f64) -> f64) -> NumericResult {
     match (a, b) {
         (Number::Int(a), Number::Int(b)) => int(a, b).map(Number::Int).ok_or(NumericFault::OutOfRange),
@@ -185,6 +208,7 @@ fn binary(a: Number, b: Number, int: fn(i64, i64) -> Option<i64>, float: fn(f64,
     }
 }
 
+#[inline]
 fn int_binary(a: Number, b: Number, op: impl FnOnce(i64, i64) -> Result<i64, NumericFault>) -> NumericResult {
     match (a, b) {
         (Number::Int(a), Number::Int(b)) => op(a, b).map(Number::Int),
@@ -192,6 +216,7 @@ fn int_binary(a: Number, b: Number, op: impl FnOnce(i64, i64) -> Result<i64, Num
     }
 }
 
+#[inline]
 fn int_divmod(a: i64, b: i64) -> Result<(i64, i64), NumericFault> {
     if b == 0 { return Err(NumericFault::DivideByZero); }
     let q = a.checked_div(b).ok_or(NumericFault::OutOfRange)?;

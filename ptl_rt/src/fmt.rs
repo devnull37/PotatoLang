@@ -153,12 +153,18 @@ fn view_inner<'a>(value: &'a Value, steps: &mut usize, stopped: &mut bool) -> Va
         Value::Float(n) => ValueRef::Float(*n),
         Value::Str(s) => ValueRef::Str(s.as_str()),
         Value::List(xs) => {
-            let mut out = Vec::with_capacity(xs.len());
-            for v in xs.iter() {
-                if *stopped { break; }
-                out.push(view_inner(v, steps, stopped));
+            if let Some(ints) = xs.as_ints() {
+                ValueRef::List(ints.iter().map(|&n| ValueRef::Int(n)).collect())
+            } else if let Some(floats) = xs.as_floats() {
+                ValueRef::List(floats.iter().map(|&f| ValueRef::Float(f)).collect())
+            } else {
+                let mut out = Vec::with_capacity(xs.len());
+                for v in xs.iter() {
+                    if *stopped { break; }
+                    out.push(view_inner(v, steps, stopped));
+                }
+                ValueRef::List(out)
             }
-            ValueRef::List(out)
         }
         Value::Tuple(xs) => {
             let mut out = Vec::with_capacity(xs.len());
@@ -982,69 +988,220 @@ const NONPRINTABLE: &[(u32, u32)] = &[
     (0x323b0, 0xe00ff),
     (0xe01f0, 0x10ffff),
 ];
-/// Python's shortest round-trip spelling, including its fixed/scientific cutoff.
-pub fn float_repr(value: f64) -> String {
-    if value.is_nan() { return "nan".into(); } // NaN is refused at the numeric boundary.
-    if value == f64::INFINITY { return "inf".into(); }
-    if value == f64::NEG_INFINITY { return "-inf".into(); }
-    if value == 0.0 { return if value.is_sign_negative() { "-0.0" } else { "0.0" }.into(); }
-    let negative = value.is_sign_negative();
-    let shortest = format!("{:?}", value.abs());
-    let (mantissa, exponent) = match shortest.find(['e', 'E']) {
-        Some(i) => (&shortest[..i], shortest[i + 1..].parse::<i32>().unwrap()),
-        None => (shortest.as_str(), 0),
-    };
-    let before_dot = mantissa.find('.').unwrap_or(mantissa.len()) as i32;
-    let mut digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let leading = digits.bytes().take_while(|c| *c == b'0').count();
-    let decimal_at = before_dot + exponent - leading as i32;
-    digits.drain(..leading);
-    while digits.ends_with('0') && digits.len() > 1 { digits.pop(); }
-    // Rust and CPython can choose different equally short spellings of a
-    // halfway value. CPython uses the closest decimal, then an even last digit.
-    // Compare the neighboring round-tripping spellings at 35 significant
-    // decimal digits before placing the decimal point.
-    if let Ok(current) = digits.parse::<u64>() {
-        let reference = format!("{:.34e}", value.abs());
-        if let Some(e_at) = reference.find('e') {
-            let ref_digits: i128 = reference[..e_at].chars().filter(|c| *c != '.')
-                .collect::<String>().parse().unwrap();
-            let ref_exp: i32 = reference[e_at + 1..].parse().unwrap();
-            let order = decimal_at - digits.len() as i32;
-            let mut best = current;
-            let mut best_score = i128::MAX;
-            for candidate in [current.checked_sub(1), Some(current), current.checked_add(1)].into_iter().flatten() {
-                if candidate.to_string().len() != digits.len() { continue; }
-                let spelling = format!("{candidate}e{order}");
-                if spelling.parse::<f64>().ok().map(f64::to_bits) != Some(value.abs().to_bits()) { continue; }
-                let scale = order - ref_exp + 34;
-                if !(0..=36).contains(&scale) { continue; }
-                let scaled = (candidate as i128) * 10i128.pow(scale as u32);
-                let score = (scaled - ref_digits).abs();
-                if score < best_score || (score == best_score && candidate & 1 == 0 && best & 1 != 0) {
-                    best = candidate;
-                    best_score = score;
-                }
-            }
-            digits = best.to_string();
+struct StackBuf<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> StackBuf<N> {
+    #[inline]
+    fn new() -> Self {
+        Self { buf: [0u8; N], len: 0 }
+    }
+    #[inline]
+    fn as_str(&self) -> &str {
+        // SAFETY: only valid UTF-8 from `fmt::Write::write_str` is pushed.
+        unsafe { std::str::from_utf8_unchecked(&self.buf[..self.len]) }
+    }
+}
+
+impl<const N: usize> std::fmt::Write for StackBuf<N> {
+    #[inline]
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        if self.len + bytes.len() > N {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
+        Ok(())
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn tie_break_cpython(abs_val: f64, digits: &mut [u8; 32], dlen: &mut usize, decimal_at: i32) {
+    let Ok(s) = std::str::from_utf8(&digits[..*dlen]) else { return };
+    let Ok(current) = s.parse::<u64>() else { return };
+    let mut ref_buf = StackBuf::<64>::new();
+    if std::fmt::Write::write_fmt(&mut ref_buf, format_args!("{:.34e}", abs_val)).is_err() {
+        return;
+    }
+    let reference = ref_buf.as_str();
+    let Some(e_at) = reference.find('e') else { return };
+    let mut ref_digits: i128 = 0;
+    for &b in reference[..e_at].as_bytes() {
+        if b != b'.' {
+            ref_digits = ref_digits * 10 + (b - b'0') as i128;
         }
     }
+    let Ok(ref_exp) = reference[e_at + 1..].parse::<i32>() else { return };
+    let order = decimal_at - *dlen as i32;
+    let target_bits = abs_val.to_bits();
+    let mut best = current;
+    let mut best_score = i128::MAX;
+    let mut lo_bound = 1u64;
+    for _ in 1..*dlen {
+        lo_bound = lo_bound.saturating_mul(10);
+    }
+    let hi_bound = lo_bound.saturating_mul(10);
+    let mut sp_buf = StackBuf::<40>::new();
+    for candidate in [current.checked_sub(1), Some(current), current.checked_add(1)].into_iter().flatten() {
+        if candidate < lo_bound || candidate >= hi_bound {
+            continue;
+        }
+        sp_buf.len = 0;
+        if std::fmt::Write::write_fmt(&mut sp_buf, format_args!("{candidate}e{order}")).is_err() {
+            continue;
+        }
+        if sp_buf.as_str().parse::<f64>().ok().map(f64::to_bits) != Some(target_bits) {
+            continue;
+        }
+        let scale = order - ref_exp + 34;
+        if !(0..=36).contains(&scale) {
+            continue;
+        }
+        let scaled = (candidate as i128) * 10i128.pow(scale as u32);
+        let score = (scaled - ref_digits).abs();
+        if score < best_score || (score == best_score && candidate & 1 == 0 && best & 1 != 0) {
+            best = candidate;
+            best_score = score;
+        }
+    }
+    if best != current {
+        let mut tmp = [0u8; 24];
+        let mut p = tmp.len();
+        let mut v = best;
+        while v > 0 {
+            p -= 1;
+            tmp[p] = b'0' + (v % 10) as u8;
+            v /= 10;
+        }
+        let n = tmp.len() - p;
+        digits[..n].copy_from_slice(&tmp[p..]);
+        *dlen = n;
+    }
+}
+
+/// Append Python's shortest round-trip float spelling directly to `out` with zero heap allocations.
+pub fn push_float_repr(value: f64, out: &mut String) {
+    if value.is_nan() {
+        out.push_str("nan");
+        return;
+    }
+    if value == f64::INFINITY {
+        out.push_str("inf");
+        return;
+    }
+    if value == f64::NEG_INFINITY {
+        out.push_str("-inf");
+        return;
+    }
+    if value == 0.0 {
+        out.push_str(if value.is_sign_negative() { "-0.0" } else { "0.0" });
+        return;
+    }
+    let negative = value.is_sign_negative();
+    let abs_val = value.abs();
+    let mut raw = StackBuf::<64>::new();
+    let _ = std::fmt::Write::write_fmt(&mut raw, format_args!("{:?}", abs_val));
+    let bytes = raw.as_str().as_bytes();
+    let (mantissa, exponent) = match bytes.iter().position(|&b| b == b'e' || b == b'E') {
+        Some(i) => {
+            let exp = unsafe { std::str::from_utf8_unchecked(&bytes[i + 1..]) }
+                .parse::<i32>()
+                .unwrap();
+            (&bytes[..i], exp)
+        }
+        None => (bytes, 0),
+    };
+    let before_dot = mantissa.iter().position(|&b| b == b'.').unwrap_or(mantissa.len()) as i32;
+    let mut digits = [0u8; 32];
+    let mut dlen = 0usize;
+    let mut leading = 0usize;
+    let mut seen_nonzero = false;
+    for &b in mantissa {
+        if b == b'.' {
+            continue;
+        }
+        if !seen_nonzero {
+            if b == b'0' {
+                leading += 1;
+                continue;
+            }
+            seen_nonzero = true;
+        }
+        if dlen < digits.len() {
+            digits[dlen] = b;
+            dlen += 1;
+        }
+    }
+    if dlen == 0 {
+        digits[0] = b'0';
+        dlen = 1;
+    }
+    let decimal_at = before_dot + exponent - leading as i32;
+    while dlen > 1 && digits[dlen - 1] == b'0' {
+        dlen -= 1;
+    }
+    // For normal f64 with <= 15 decimal digits, 1 decimal ULP (>= 1e-15 * x) exceeds 1 binary ULP
+    // (<= 2.22e-16 * x), so no neighboring spelling can round-trip to the same f64.
+    // Only 16+ digit normal floats or subnormals can ever have a halfway tie vs CPython.
+    if dlen >= 16 || abs_val.is_subnormal() {
+        tie_break_cpython(abs_val, &mut digits, &mut dlen, decimal_at);
+    }
+    if negative {
+        out.push('-');
+    }
+    let dstr = unsafe { std::str::from_utf8_unchecked(&digits[..dlen]) };
     let sci_exp = decimal_at - 1;
-    let mut rendered = if (-4..16).contains(&sci_exp) {
-        if decimal_at <= 0 { format!("0.{}{}", "0".repeat((-decimal_at) as usize), digits) }
-        else if decimal_at as usize >= digits.len() {
-            format!("{}{}.0", digits, "0".repeat(decimal_at as usize - digits.len()))
+    if (-4..16).contains(&sci_exp) {
+        if decimal_at <= 0 {
+            out.push_str("0.");
+            for _ in 0..(-decimal_at) as usize {
+                out.push('0');
+            }
+            out.push_str(dstr);
+        } else if decimal_at as usize >= dlen {
+            out.push_str(dstr);
+            for _ in 0..(decimal_at as usize - dlen) {
+                out.push('0');
+            }
+            out.push_str(".0");
         } else {
             let at = decimal_at as usize;
-            format!("{}.{}", &digits[..at], &digits[at..])
+            out.push_str(&dstr[..at]);
+            out.push('.');
+            out.push_str(&dstr[at..]);
         }
     } else {
-        let mantissa = if digits.len() == 1 { digits.clone() }
-            else { format!("{}.{}", &digits[..1], &digits[1..]) };
-        format!("{}e{}{:02}", mantissa, if sci_exp >= 0 { '+' } else { '-' }, sci_exp.abs())
-    };
-    if negative { rendered.insert(0, '-'); }
-    rendered
+        out.push(digits[0] as char);
+        if dlen > 1 {
+            out.push('.');
+            out.push_str(&dstr[1..]);
+        }
+        out.push('e');
+        out.push(if sci_exp >= 0 { '+' } else { '-' });
+        let e = sci_exp.unsigned_abs();
+        if e < 10 {
+            out.push('0');
+            out.push((b'0' + e as u8) as char);
+        } else if e < 100 {
+            out.push((b'0' + (e / 10) as u8) as char);
+            out.push((b'0' + (e % 10) as u8) as char);
+        } else {
+            out.push((b'0' + (e / 100) as u8) as char);
+            out.push((b'0' + ((e / 10) % 10) as u8) as char);
+            out.push((b'0' + (e % 10) as u8) as char);
+        }
+    }
+}
+
+/// Python's shortest round-trip spelling, including its fixed/scientific cutoff.
+pub fn float_repr(value: f64) -> String {
+    let mut out = String::with_capacity(24);
+    push_float_repr(value, &mut out);
+    out
 }
 
 #[derive(Clone, Debug)]

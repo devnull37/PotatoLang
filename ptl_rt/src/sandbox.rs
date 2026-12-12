@@ -20,7 +20,7 @@
 use crate::builtins::host::Host;
 use crate::builtins::Keywords;
 use crate::{Fault, RtResult, Value};
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use ptl_tensor::budget;
@@ -252,6 +252,8 @@ pub struct SandboxState {
     paused_since_ns: AtomicU64,
     /// Set once `tripped` holds a fault (so `poll` locks nothing on the fast path).
     has_tripped: AtomicBool,
+    /// Set once `denied` is non-empty (so `counters` skips the `denied` mutex on clean runs).
+    has_denied: AtomicBool,
     fuel_used: AtomicU64,
     output_bytes: AtomicUsize,
     memory_peak: AtomicUsize,
@@ -281,6 +283,7 @@ impl SandboxState {
             paused_total_ns: AtomicU64::new(0),
             paused_since_ns: AtomicU64::new(NOT_PAUSED),
             has_tripped: AtomicBool::new(false),
+            has_denied: AtomicBool::new(false),
             fuel_used: AtomicU64::new(0),
             output_bytes: AtomicUsize::new(0),
             memory_peak: AtomicUsize::new(0),
@@ -302,11 +305,15 @@ impl SandboxState {
         *self.paused_total_ns.get_mut() = 0;
         *self.paused_since_ns.get_mut() = NOT_PAUSED;
         *self.has_tripped.get_mut() = false;
+        let had_denied = *self.has_denied.get_mut();
+        *self.has_denied.get_mut() = false;
         *self.fuel_used.get_mut() = 0;
         *self.output_bytes.get_mut() = 0;
         *self.memory_peak.get_mut() = 0;
         *self.tripped.get_mut().unwrap_or_else(|p| p.into_inner()) = None;
-        self.denied.get_mut().unwrap_or_else(|p| p.into_inner()).clear();
+        if had_denied {
+            self.denied.get_mut().unwrap_or_else(|p| p.into_inner()).clear();
+        }
         *self.cancelled.get_mut() = false;
         *self.log_level.get_mut() = 30;
     }
@@ -383,12 +390,17 @@ impl SandboxState {
     }
     /// [`SandboxState::usage`] without the clock read (`elapsed` is zero).
     pub fn counters(&self) -> Usage {
+        let capabilities_denied = if self.has_denied.load(Ordering::Acquire) {
+            self.denied.lock().unwrap().clone()
+        } else {
+            Vec::new()
+        };
         Usage {
             fuel_used: self.fuel_used.load(Ordering::SeqCst),
             memory_peak_bytes: self.memory_peak.load(Ordering::SeqCst),
             output_bytes: self.output_bytes.load(Ordering::SeqCst),
             elapsed: Duration::ZERO,
-            capabilities_denied: self.denied.lock().unwrap().clone(),
+            capabilities_denied,
         }
     }
     /// The first budget or capability fault, if any (sticky).
@@ -412,6 +424,7 @@ impl SandboxState {
             if !d.contains(&entry) {
                 d.push(entry);
             }
+            self.has_denied.store(true, Ordering::Release);
         }
         let hint = match c {
             Capability::Unclassified => "this builtin has no sandbox classification and is always denied".to_string(),
@@ -505,17 +518,24 @@ fn memory_fault(limit: usize, used: usize) -> Fault {
 }
 
 thread_local! {
-    static CURRENT: RefCell<Option<Arc<SandboxState>>> = const { RefCell::new(None) };
+    /// Raw pointer to the currently active `SandboxState` on this thread (null when outside a
+    /// sandbox). Every non-null pointer is kept alive by an owning `Arc<SandboxState>` inside a
+    /// live `SandboxGuard` or `SandboxRefGuard` on this thread's stack.
+    static CURRENT: Cell<*const SandboxState> = const { Cell::new(std::ptr::null()) };
 }
-
-/// Installed sandboxes on all threads (fast path: zero means nothing to check).
-static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
 /// While alive, the sandbox stays installed on this thread.
 pub struct SandboxGuard {
-    previous: Option<Arc<SandboxState>>,
+    previous: *const SandboxState,
     previous_meter: Option<budget::Saved>,
     state: Arc<SandboxState>,
+}
+
+/// Borrowed guard for inline reusable runners (avoids `Arc::clone` / `Arc::drop` atomics).
+pub struct SandboxRefGuard<'a> {
+    previous: *const SandboxState,
+    previous_meter: Option<budget::Saved>,
+    state: &'a Arc<SandboxState>,
 }
 
 /// Install a new sandbox on the current thread.
@@ -529,10 +549,18 @@ pub fn enter(config: SandboxConfig) -> SandboxGuard {
 /// Each thread meters its own live heap against the shared memory limit.
 pub fn attach(state: Arc<SandboxState>) -> SandboxGuard {
     let previous_meter = Some(budget::start(state.config.limits.memory_bytes.unwrap_or(usize::MAX)));
-    ACTIVE.fetch_add(1, Ordering::SeqCst);
     ptl_tensor::storage::set_thread_cache_bypass(true);
-    let previous = CURRENT.with(|c| c.borrow_mut().replace(state.clone()));
+    let previous = CURRENT.with(|c| c.replace(Arc::as_ptr(&state)));
     SandboxGuard { previous, previous_meter, state }
+}
+
+/// Install a borrowed `Arc<SandboxState>` on the current thread without `Arc` refcount traffic.
+#[inline]
+pub fn attach_ref(state: &Arc<SandboxState>) -> SandboxRefGuard<'_> {
+    let previous_meter = Some(budget::start(state.config.limits.memory_bytes.unwrap_or(usize::MAX)));
+    ptl_tensor::storage::set_thread_cache_bypass(true);
+    let previous = CURRENT.with(|c| c.replace(Arc::as_ptr(state)));
+    SandboxRefGuard { previous, previous_meter, state }
 }
 
 impl SandboxGuard {
@@ -541,16 +569,33 @@ impl SandboxGuard {
     }
 }
 
+impl SandboxRefGuard<'_> {
+    #[inline]
+    pub fn state(&self) -> &Arc<SandboxState> {
+        self.state
+    }
+}
+
 impl Drop for SandboxGuard {
     fn drop(&mut self) {
-        let previous = self.previous.take();
-        let restore_bypass = previous.is_some();
-        CURRENT.with(|c| *c.borrow_mut() = previous);
+        let restore_bypass = !self.previous.is_null();
+        CURRENT.with(|c| c.set(self.previous));
         if let Some(saved) = self.previous_meter.take() {
             self.state.note_peak(budget::stop(saved).peak);
         }
         ptl_tensor::storage::set_thread_cache_bypass(restore_bypass);
-        ACTIVE.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Drop for SandboxRefGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        let restore_bypass = !self.previous.is_null();
+        CURRENT.with(|c| c.set(self.previous));
+        if let Some(saved) = self.previous_meter.take() {
+            self.state.note_peak(budget::stop(saved).peak);
+        }
+        ptl_tensor::storage::set_thread_cache_bypass(restore_bypass);
     }
 }
 
@@ -559,7 +604,7 @@ impl Drop for SandboxGuard {
 /// so host work is neither denied nor counted. Both come back afterwards, also on a panic.
 pub fn outside<R>(f: impl FnOnce() -> R) -> R {
     struct Restore {
-        state: Option<Arc<SandboxState>>,
+        state: *const SandboxState,
         meter: Option<budget::Saved>,
     }
     impl Drop for Restore {
@@ -567,13 +612,12 @@ pub fn outside<R>(f: impl FnOnce() -> R) -> R {
             if let Some(saved) = self.meter.take() {
                 budget::stop(saved);
             }
-            let state = self.state.take();
-            CURRENT.with(|c| *c.borrow_mut() = state);
+            CURRENT.with(|c| c.set(self.state));
             ptl_tensor::storage::set_thread_cache_bypass(true);
         }
     }
-    let state = CURRENT.with(|c| c.borrow_mut().take());
-    if state.is_none() {
+    let state = CURRENT.with(|c| c.replace(std::ptr::null()));
+    if state.is_null() {
         return f();
     }
     // A fresh, unlimited meter; stopping it restores the sandbox's meter exactly.
@@ -584,23 +628,33 @@ pub fn outside<R>(f: impl FnOnce() -> R) -> R {
 
 /// The sandbox installed on this thread, if any.
 pub fn current() -> Option<Arc<SandboxState>> {
-    if ACTIVE.load(Ordering::Relaxed) == 0 {
+    let ptr = CURRENT.with(Cell::get);
+    if ptr.is_null() {
         return None;
     }
-    CURRENT.with(|c| c.borrow().clone())
+    // SAFETY: every non-null `CURRENT` pointer comes from a live `Arc<SandboxState>` held by
+    // an active `SandboxGuard`/`SandboxRefGuard` on this thread's stack.
+    unsafe {
+        Arc::increment_strong_count(ptr);
+        Some(Arc::from_raw(ptr))
+    }
 }
 
 /// Whether a sandbox is installed on this thread.
-#[inline]
+#[inline(always)]
 pub fn active() -> bool {
-    ACTIVE.load(Ordering::Relaxed) != 0 && CURRENT.with(|c| c.borrow().is_some())
+    !CURRENT.with(Cell::get).is_null()
 }
 
+#[inline(always)]
 fn with<R>(f: impl FnOnce(&SandboxState) -> R) -> Option<R> {
-    if ACTIVE.load(Ordering::Relaxed) == 0 {
-        return None;
+    let ptr = CURRENT.with(Cell::get);
+    if ptr.is_null() {
+        None
+    } else {
+        // SAFETY: pointer is live for the duration of the active guard on this thread.
+        Some(f(unsafe { &*ptr }))
     }
-    CURRENT.with(|c| c.borrow().as_deref().map(f))
 }
 
 /// Whether the installed sandbox (if any) runs deterministically.
@@ -701,7 +755,7 @@ pub fn refund(n: u64) {
 /// Refuse an allocation of `bytes` that would pass the memory budget (R224).
 #[inline]
 pub fn reserve(bytes: usize) -> RtResult<()> {
-    if ACTIVE.load(Ordering::Relaxed) == 0 {
+    if !active() {
         return Ok(());
     }
     reserve_slow(bytes)
@@ -1098,6 +1152,18 @@ impl Host for SandboxHost {
     fn read_file(&mut self, path: &str) -> RtResult<String> {
         let bytes = self.read_bytes(path)?;
         String::from_utf8(bytes).map_err(|_| Fault::new("R218", format!("{path} is not UTF-8 text")))
+    }
+    fn with_file_str<R>(&mut self, path: &str, f: impl FnOnce(&str) -> RtResult<R>) -> RtResult<R>
+    where
+        Self: Sized,
+    {
+        if let Some(b) = self.vfs.get(path) {
+            let s = std::str::from_utf8(b)
+                .map_err(|_| Fault::new("R218", format!("{path} is not UTF-8 text")))?;
+            return f(s);
+        }
+        let s = self.read_file(path)?;
+        f(&s)
     }
     fn write_file(&mut self, path: &str, text: &str) -> RtResult<()> {
         self.write_bytes(path, text.as_bytes())
