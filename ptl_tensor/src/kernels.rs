@@ -6,12 +6,13 @@
 
 use crate::dtype::{DType, Elem, Float, Num};
 use crate::error::{bail, bail_shapes, Result};
-use crate::gemm::{gemm, GemmElem, MatRef};
+use crate::gemm::{gemm_checked, GemmElem, MatRef};
 use crate::pool::{num_threads, par_min_elems, par_range, par_range_aligned, parallel_for};
 use crate::shape::{at, broadcast_yukon, contiguous_strides, numel, walk, walk_range};
-use crate::simd;
+use crate::simd::{self, ArithOp};
 use crate::storage::{ABuf, SyncPtr};
 use crate::tensor::{with_dtype, Idx, Tensor};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Elementwise binary operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,9 +104,26 @@ fn gather_friendly(t: &Tensor) -> Tensor {
     }
 }
 
-/// Direct tensor-scalar binary op without allocating a 0-d Tensor or running broadcast/walk_range.
-/// When `swap` is false computes `x op s`; when `swap` is true computes `s op x`.
-pub(crate) fn binary_scalar(x: &Tensor, s: f64, op: BinOp, swap: bool) -> Result<Tensor> {
+#[inline]
+fn to_arith_op(op: BinOp) -> Option<ArithOp> {
+    match op {
+        BinOp::Add => Some(ArithOp::Add),
+        BinOp::Sub => Some(ArithOp::Sub),
+        BinOp::Mul => Some(ArithOp::Mul),
+        BinOp::Div => Some(ArithOp::Div),
+        _ => None,
+    }
+}
+
+/// Direct tensor-scalar binary op with fused finite checking.
+/// Returns `(output, any_nonfinite)`.
+pub(crate) fn binary_scalar_checked(
+    x: &Tensor,
+    s: f64,
+    op: BinOp,
+    swap: bool,
+    check_finite: bool,
+) -> Result<(Tensor, bool)> {
     let _profile_timer = crate::profile::kernel(|| format!("binary_scalar.{op:?}"), x.numel() as u64);
     macro_rules! int_case {
         ($t:ty) => {{
@@ -113,31 +131,167 @@ pub(crate) fn binary_scalar(x: &Tensor, s: f64, op: BinOp, swap: bool) -> Result
             match op {
                 BinOp::Div => {
                     let xf = cast(x, DType::F64);
-                    return Ok(bin_scalar_typed::<f64>(&xf, s, BinOp::Div, swap));
+                    return Ok(bin_scalar_f64_checked(&xf, s, BinOp::Div, swap, check_finite));
                 }
                 BinOp::FloorDiv | BinOp::Mod => {
                     if (!swap && sv == 0) || (swap && any_elem::<$t>(x, |v| v == 0)) {
                         bail!(ZeroDivision, "integer division or modulo by zero")
                     }
-                    Ok(bin_scalar_typed::<$t>(x, sv, op, swap))
+                    Ok((bin_scalar_typed::<$t>(x, sv, op, swap), false))
                 }
                 BinOp::Pow => {
                     if (!swap && sv < 0) || (swap && any_elem::<$t>(x, |v| v < 0)) {
                         bail!(Value, "integers to negative integer powers are not allowed; use a float tensor")
                     }
-                    Ok(bin_scalar_typed::<$t>(x, sv, op, swap))
+                    Ok((bin_scalar_typed::<$t>(x, sv, op, swap), false))
                 }
-                _ => Ok(bin_scalar_typed::<$t>(x, sv, op, swap)),
+                _ => Ok((bin_scalar_typed::<$t>(x, sv, op, swap), false)),
             }
         }};
     }
     match x.dtype() {
-        DType::F32 => Ok(bin_scalar_typed::<f32>(x, s as f32, op, swap)),
-        DType::F64 => Ok(bin_scalar_typed::<f64>(x, s, op, swap)),
+        DType::F32 => Ok(bin_scalar_f32_checked(x, s as f32, op, swap, check_finite)),
+        DType::F64 => Ok(bin_scalar_f64_checked(x, s, op, swap, check_finite)),
         DType::I32 => int_case!(i32),
         DType::I64 => int_case!(i64),
         DType::Bool => bail!(DType, "arithmetic on bool tensors; use astype(f32) or astype(i64) first"),
     }
+}
+
+fn bin_scalar_f64_checked(
+    x: &Tensor,
+    s: f64,
+    op: BinOp,
+    swap: bool,
+    check_finite: bool,
+) -> (Tensor, bool) {
+    // Mathematically impossible to create non-finite from finite inputs:
+    // finite * s with |s| <= 1, or finite / s with |s| >= 1.
+    let no_new_nonfinite = (op == BinOp::Mul && s.is_finite() && s.abs() <= 1.0)
+        || (op == BinOp::Div && !swap && s.is_finite() && s.abs() >= 1.0);
+    let eff_check = check_finite && !no_new_nonfinite;
+    if x.is_contiguous() {
+        if let Some(aop) = to_arith_op(op) {
+            let n = x.numel();
+            let xd = x.data::<f64>();
+            let base = x.offset();
+            let any_bad = AtomicBool::new(false);
+            let out = unsafe {
+                ABuf::<f64>::from_uninit_fn(n, |optr| {
+                    let optr_s = SyncPtr(optr);
+                    par_elems(n, |st, en| {
+                        let bad = simd::arith_scalar_f64_checked(
+                            aop,
+                            optr_s.get().add(st),
+                            xd.as_ptr().add(base + st),
+                            en - st,
+                            s,
+                            swap,
+                            eff_check,
+                        );
+                        if bad {
+                            any_bad.store(true, Ordering::Relaxed);
+                        }
+                    });
+                })
+            };
+            return (Tensor::from_buf(out, x.shape()), any_bad.load(Ordering::Relaxed));
+        }
+        if op == BinOp::Pow && !swap {
+            let n = x.numel();
+            let xd = x.data::<f64>();
+            let base = x.offset();
+            let any_bad = AtomicBool::new(false);
+            let out = unsafe {
+                ABuf::<f64>::from_uninit_fn(n, |optr| {
+                    let optr_s = SyncPtr(optr);
+                    par_elems(n, |st, en| {
+                        let bad = simd::pow_scalar_f64_checked(
+                            optr_s.get().add(st),
+                            xd.as_ptr().add(base + st),
+                            en - st,
+                            s,
+                            eff_check,
+                        );
+                        if bad {
+                            any_bad.store(true, Ordering::Relaxed);
+                        }
+                    });
+                })
+            };
+            return (Tensor::from_buf(out, x.shape()), any_bad.load(Ordering::Relaxed));
+        }
+    }
+    let out = bin_scalar_typed::<f64>(x, s, op, swap);
+    let bad = eff_check && crate::numerics::bad(&out);
+    (out, bad)
+}
+
+fn bin_scalar_f32_checked(
+    x: &Tensor,
+    s: f32,
+    op: BinOp,
+    swap: bool,
+    check_finite: bool,
+) -> (Tensor, bool) {
+    let no_new_nonfinite = (op == BinOp::Mul && s.is_finite() && s.abs() <= 1.0)
+        || (op == BinOp::Div && !swap && s.is_finite() && s.abs() >= 1.0);
+    let eff_check = check_finite && !no_new_nonfinite;
+    if x.is_contiguous() {
+        if let Some(aop) = to_arith_op(op) {
+            let n = x.numel();
+            let xd = x.data::<f32>();
+            let base = x.offset();
+            let any_bad = AtomicBool::new(false);
+            let out = unsafe {
+                ABuf::<f32>::from_uninit_fn(n, |optr| {
+                    let optr_s = SyncPtr(optr);
+                    par_elems(n, |st, en| {
+                        let bad = simd::arith_scalar_f32_checked(
+                            aop,
+                            optr_s.get().add(st),
+                            xd.as_ptr().add(base + st),
+                            en - st,
+                            s,
+                            swap,
+                            eff_check,
+                        );
+                        if bad {
+                            any_bad.store(true, Ordering::Relaxed);
+                        }
+                    });
+                })
+            };
+            return (Tensor::from_buf(out, x.shape()), any_bad.load(Ordering::Relaxed));
+        }
+        if op == BinOp::Pow && !swap {
+            let n = x.numel();
+            let xd = x.data::<f32>();
+            let base = x.offset();
+            let any_bad = AtomicBool::new(false);
+            let out = unsafe {
+                ABuf::<f32>::from_uninit_fn(n, |optr| {
+                    let optr_s = SyncPtr(optr);
+                    par_elems(n, |st, en| {
+                        let bad = simd::pow_scalar_f32_checked(
+                            optr_s.get().add(st),
+                            xd.as_ptr().add(base + st),
+                            en - st,
+                            s,
+                            eff_check,
+                        );
+                        if bad {
+                            any_bad.store(true, Ordering::Relaxed);
+                        }
+                    });
+                })
+            };
+            return (Tensor::from_buf(out, x.shape()), any_bad.load(Ordering::Relaxed));
+        }
+    }
+    let out = bin_scalar_typed::<f32>(x, s, op, swap);
+    let bad = eff_check && crate::numerics::bad(&out);
+    (out, bad)
 }
 
 fn bin_scalar_typed<T: Num>(x: &Tensor, s: T, op: BinOp, swap: bool) -> Tensor {
@@ -244,6 +398,15 @@ unsafe fn bin_contig_ptr<T: Num>(op: BinOp, o: *mut T, a: *const T, b: *const T,
 }
 
 pub(crate) fn binary(a: &Tensor, b: &Tensor, op: BinOp) -> Result<Tensor> {
+    binary_checked(a, b, op, false).map(|(t, _)| t)
+}
+
+pub(crate) fn binary_checked(
+    a: &Tensor,
+    b: &Tensor,
+    op: BinOp,
+    check_finite: bool,
+) -> Result<(Tensor, bool)> {
     let _profile_timer = crate::profile::kernel(|| format!("binary.{op:?}"), a.numel().max(b.numel()) as u64);
     if a.dtype() != b.dtype() {
         bail_shapes!(
@@ -263,7 +426,7 @@ pub(crate) fn binary(a: &Tensor, b: &Tensor, op: BinOp) -> Result<Tensor> {
             DType::F64 => b.data::<f64>()[b.offset()],
             _ => unreachable!(),
         };
-        return binary_scalar(a, s, op, false);
+        return binary_scalar_checked(a, s, op, false, check_finite);
     }
     if a.ndim() == 0 && b.dtype().is_float() {
         let s = match b.dtype() {
@@ -271,7 +434,7 @@ pub(crate) fn binary(a: &Tensor, b: &Tensor, op: BinOp) -> Result<Tensor> {
             DType::F64 => a.data::<f64>()[a.offset()],
             _ => unreachable!(),
         };
-        return binary_scalar(b, s, op, true);
+        return binary_scalar_checked(b, s, op, true, check_finite);
     }
     // Fast path: equal shape and both contiguous (skips broadcast_yukon/gather_friendly/walk_range).
     if a.shape() == b.shape() && a.is_contiguous() && b.is_contiguous() {
@@ -280,7 +443,7 @@ pub(crate) fn binary(a: &Tensor, b: &Tensor, op: BinOp) -> Result<Tensor> {
                 match op {
                     BinOp::Div => {
                         let (af, bf) = (cast(a, DType::F64), cast(b, DType::F64));
-                        return Ok(bin_contig_typed::<f64>(&af, &bf, BinOp::Div));
+                        return Ok(bin_contig_f64_checked(&af, &bf, BinOp::Div, check_finite));
                     }
                     BinOp::FloorDiv | BinOp::Mod if b.contig_slice::<$t>().iter().any(|&v| v == 0) => {
                         bail!(ZeroDivision, "integer division or modulo by zero")
@@ -288,13 +451,13 @@ pub(crate) fn binary(a: &Tensor, b: &Tensor, op: BinOp) -> Result<Tensor> {
                     BinOp::Pow if b.contig_slice::<$t>().iter().any(|&v| v < 0) => {
                         bail!(Value, "integers to negative integer powers are not allowed; use a float tensor")
                     }
-                    _ => Ok(bin_contig_typed::<$t>(a, b, op)),
+                    _ => Ok((bin_contig_typed::<$t>(a, b, op), false)),
                 }
             }};
         }
         return match a.dtype() {
-            DType::F32 => Ok(bin_contig_typed::<f32>(a, b, op)),
-            DType::F64 => Ok(bin_contig_typed::<f64>(a, b, op)),
+            DType::F32 => Ok(bin_contig_f32_checked(a, b, op, check_finite)),
+            DType::F64 => Ok(bin_contig_f64_checked(a, b, op, check_finite)),
             DType::I32 => int_fast!(i32),
             DType::I64 => int_fast!(i64),
             DType::Bool => bail!(DType, "arithmetic on bool tensors; use astype(f32) or astype(i64) first"),
@@ -310,7 +473,9 @@ pub(crate) fn binary(a: &Tensor, b: &Tensor, op: BinOp) -> Result<Tensor> {
                 BinOp::Div => {
                     // NumPy true division of ints gives f64.
                     let (af, bf) = (cast(&ae, DType::F64), cast(&be, DType::F64));
-                    return Ok(bin_typed::<f64>(&af, &bf, &shape, BinOp::Div));
+                    let out = bin_typed::<f64>(&af, &bf, &shape, BinOp::Div);
+                    let bad = check_finite && crate::numerics::bad(&out);
+                    return Ok((out, bad));
                 }
                 BinOp::FloorDiv | BinOp::Mod if any_elem::<$t>(&be, |v| v == 0) => {
                     bail!(ZeroDivision, "integer division or modulo by zero")
@@ -321,13 +486,21 @@ pub(crate) fn binary(a: &Tensor, b: &Tensor, op: BinOp) -> Result<Tensor> {
                         "integers to negative integer powers are not allowed; use a float tensor"
                     )
                 }
-                _ => Ok(bin_typed::<$t>(&ae, &be, &shape, op)),
+                _ => Ok((bin_typed::<$t>(&ae, &be, &shape, op), false)),
             }
         }};
     }
     match a.dtype() {
-        DType::F32 => Ok(bin_typed::<f32>(&ae, &be, &shape, op)),
-        DType::F64 => Ok(bin_typed::<f64>(&ae, &be, &shape, op)),
+        DType::F32 => {
+            let out = bin_typed::<f32>(&ae, &be, &shape, op);
+            let bad = check_finite && crate::numerics::bad(&out);
+            Ok((out, bad))
+        }
+        DType::F64 => {
+            let out = bin_typed::<f64>(&ae, &be, &shape, op);
+            let bad = check_finite && crate::numerics::bad(&out);
+            Ok((out, bad))
+        }
         DType::I32 => int_case!(i32),
         DType::I64 => int_case!(i64),
         DType::Bool => bail!(
@@ -335,6 +508,108 @@ pub(crate) fn binary(a: &Tensor, b: &Tensor, op: BinOp) -> Result<Tensor> {
             "arithmetic on bool tensors; use astype(f32) or astype(i64) first"
         ),
     }
+}
+
+fn bin_contig_f64_checked(a: &Tensor, b: &Tensor, op: BinOp, check_finite: bool) -> (Tensor, bool) {
+    let n = a.numel();
+    let (ad, bd) = (a.contig_slice::<f64>(), b.contig_slice::<f64>());
+    if let Some(aop) = to_arith_op(op) {
+        let any_bad = AtomicBool::new(false);
+        let out = unsafe {
+            ABuf::<f64>::from_uninit_fn(n, |optr| {
+                let optr_s = SyncPtr(optr);
+                par_elems(n, |s, e| {
+                    let bad = simd::arith_contig_f64_checked(
+                        aop,
+                        optr_s.get().add(s),
+                        ad.as_ptr().add(s),
+                        bd.as_ptr().add(s),
+                        e - s,
+                        check_finite,
+                    );
+                    if bad {
+                        any_bad.store(true, Ordering::Relaxed);
+                    }
+                });
+            })
+        };
+        return (Tensor::from_buf(out, a.shape()), any_bad.load(Ordering::Relaxed));
+    }
+    if op == BinOp::Pow {
+        let any_bad = AtomicBool::new(false);
+        let out = unsafe {
+            ABuf::<f64>::from_uninit_fn(n, |optr| {
+                let optr_s = SyncPtr(optr);
+                par_elems(n, |s, e| {
+                    let bad = simd::pow_contig_f64_checked(
+                        optr_s.get().add(s),
+                        ad.as_ptr().add(s),
+                        bd.as_ptr().add(s),
+                        e - s,
+                        check_finite,
+                    );
+                    if bad {
+                        any_bad.store(true, Ordering::Relaxed);
+                    }
+                });
+            })
+        };
+        return (Tensor::from_buf(out, a.shape()), any_bad.load(Ordering::Relaxed));
+    }
+    let out = bin_contig_typed::<f64>(a, b, op);
+    let bad = check_finite && crate::numerics::bad(&out);
+    (out, bad)
+}
+
+fn bin_contig_f32_checked(a: &Tensor, b: &Tensor, op: BinOp, check_finite: bool) -> (Tensor, bool) {
+    let n = a.numel();
+    let (ad, bd) = (a.contig_slice::<f32>(), b.contig_slice::<f32>());
+    if let Some(aop) = to_arith_op(op) {
+        let any_bad = AtomicBool::new(false);
+        let out = unsafe {
+            ABuf::<f32>::from_uninit_fn(n, |optr| {
+                let optr_s = SyncPtr(optr);
+                par_elems(n, |s, e| {
+                    let bad = simd::arith_contig_f32_checked(
+                        aop,
+                        optr_s.get().add(s),
+                        ad.as_ptr().add(s),
+                        bd.as_ptr().add(s),
+                        e - s,
+                        check_finite,
+                    );
+                    if bad {
+                        any_bad.store(true, Ordering::Relaxed);
+                    }
+                });
+            })
+        };
+        return (Tensor::from_buf(out, a.shape()), any_bad.load(Ordering::Relaxed));
+    }
+    if op == BinOp::Pow {
+        let any_bad = AtomicBool::new(false);
+        let out = unsafe {
+            ABuf::<f32>::from_uninit_fn(n, |optr| {
+                let optr_s = SyncPtr(optr);
+                par_elems(n, |s, e| {
+                    let bad = simd::pow_contig_f32_checked(
+                        optr_s.get().add(s),
+                        ad.as_ptr().add(s),
+                        bd.as_ptr().add(s),
+                        e - s,
+                        check_finite,
+                    );
+                    if bad {
+                        any_bad.store(true, Ordering::Relaxed);
+                    }
+                });
+            })
+        };
+        return (Tensor::from_buf(out, a.shape()), any_bad.load(Ordering::Relaxed));
+    }
+    let out = bin_contig_typed::<f32>(a, b, op);
+    let bad = check_finite && crate::numerics::bad(&out);
+    (out, bad)
 }
 
 fn bin_contig_typed<T: Num>(a: &Tensor, b: &Tensor, op: BinOp) -> Tensor {
@@ -614,27 +889,68 @@ fn map_unary_num<S: Elem, D: Num>(x: &Tensor, run_ptr: impl Fn(*mut D, &[S]) + S
 }
 
 pub(crate) fn unary(x: &Tensor, op: UnOp) -> Result<Tensor> {
+    unary_checked(x, op, false).map(|(t, _)| t)
+}
+
+pub(crate) fn unary_checked(x: &Tensor, op: UnOp, check_finite: bool) -> Result<(Tensor, bool)> {
     let _profile_timer = crate::profile::kernel(|| format!("unary.{op:?}"), x.numel() as u64);
     match x.dtype() {
-        DType::F32 => Ok(un_float::<f32>(x, op)),
-        DType::F64 => Ok(un_float::<f64>(x, op)),
-        DType::I32 => un_int::<i32>(x, op),
-        DType::I64 => un_int::<i64>(x, op),
+        DType::F32 => Ok(un_float_checked::<f32>(x, op, check_finite)),
+        DType::F64 => Ok(un_float_checked::<f64>(x, op, check_finite)),
+        DType::I32 => un_int::<i32>(x, op).map(|t| (t, false)),
+        DType::I64 => un_int::<i64>(x, op).map(|t| (t, false)),
         DType::Bool => bail!(DType, "{:?} is not defined for bool tensors", op),
     }
 }
 
-fn un_float<T: Float>(x: &Tensor, op: UnOp) -> Tensor {
+fn un_float_checked<T: Float>(x: &Tensor, op: UnOp, check_finite: bool) -> (Tensor, bool) {
+    use std::any::TypeId;
     match op {
-        UnOp::Neg => map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| v.neg()) }),
-        UnOp::Abs => map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| v.abs()) }),
-        UnOp::Sqrt => map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| v.sqrt()) }),
-        UnOp::Relu => map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| if v > T::zero() { v } else { T::zero() }) }),
-        UnOp::Exp => map_unary::<T, T>(x, |o, a| T::exp_slice(a, o)),
-        UnOp::Sigmoid => map_unary::<T, T>(x, |o, a| T::sigmoid_slice(a, o)),
-        UnOp::Log => map_unary::<T, T>(x, |o, a| T::log_slice(a, o)),
-        UnOp::Tanh => map_unary::<T, T>(x, |o, a| T::tanh_slice(a, o)),
-        UnOp::Gelu => map_unary::<T, T>(x, |o, a| T::gelu_slice(a, o)),
+        UnOp::Neg => (
+            map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| v.neg()) }),
+            false,
+        ),
+        UnOp::Abs => (
+            map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| v.abs()) }),
+            false,
+        ),
+        UnOp::Relu => (
+            map_unary_num::<T, T>(x, |o, a| unsafe {
+                simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| if v > T::zero() { v } else { T::zero() })
+            }),
+            false,
+        ),
+        UnOp::Sqrt => {
+            let any_bad = AtomicBool::new(false);
+            let out = map_unary_num::<T, T>(x, |o, a| unsafe {
+                let bad = if TypeId::of::<T>() == TypeId::of::<f32>() {
+                    simd::sqrt_f32_checked(o as *mut f32, a.as_ptr() as *const f32, a.len(), check_finite)
+                } else {
+                    simd::sqrt_f64_checked(o as *mut f64, a.as_ptr() as *const f64, a.len(), check_finite)
+                };
+                if bad {
+                    any_bad.store(true, Ordering::Relaxed);
+                }
+            });
+            (out, any_bad.load(Ordering::Relaxed))
+        }
+        UnOp::Exp | UnOp::Sigmoid | UnOp::Log | UnOp::Tanh | UnOp::Gelu => {
+            let any_bad = AtomicBool::new(false);
+            let out = map_unary_num::<T, T>(x, |o, a| unsafe {
+                match op {
+                    UnOp::Exp => T::exp_ptr(a.as_ptr(), o, a.len()),
+                    UnOp::Sigmoid => T::sigmoid_ptr(a.as_ptr(), o, a.len()),
+                    UnOp::Log => T::log_ptr(a.as_ptr(), o, a.len()),
+                    UnOp::Tanh => T::tanh_ptr(a.as_ptr(), o, a.len()),
+                    UnOp::Gelu => T::gelu_ptr(a.as_ptr(), o, a.len()),
+                    _ => unreachable!(),
+                }
+                if check_finite && T::simd_bad_slice(std::slice::from_raw_parts(o, a.len())) {
+                    any_bad.store(true, Ordering::Relaxed);
+                }
+            });
+            (out, any_bad.load(Ordering::Relaxed))
+        }
     }
 }
 
@@ -852,7 +1168,7 @@ fn tree_fold_with<T: Num>(
     pairwise(&parts, combine)
 }
 
-fn tree_fold_op<T: Num>(x: &[T], init: T, op: RedOp) -> T {
+pub(crate) fn tree_fold_op<T: Num>(x: &[T], init: T, op: RedOp) -> T {
     use std::any::TypeId;
     match op {
         RedOp::Sum => {
@@ -1145,49 +1461,61 @@ pub(crate) fn scatter_axis(
 
 // ------------------------------------------------------------------ softmax
 
-/// Softmax (or log-softmax) over the last axis, numerically stable.
-pub(crate) fn softmax_last(x: &Tensor, log: bool) -> Result<Tensor> {
+/// Softmax (or log-softmax) over the last axis, numerically stable, with optional fused finite check.
+pub(crate) fn softmax_last_checked(x: &Tensor, log: bool, check_finite: bool) -> Result<(Tensor, bool)> {
     let _profile_timer = crate::profile::kernel(|| if log { "log_softmax" } else { "softmax" }.into(), (x.numel() * 5) as u64);
     if x.ndim() == 0 {
         bail!(Axis, "softmax needs at least one dimension")
     }
     match x.dtype() {
-        DType::F32 => Ok(softmax_typed::<f32>(x, log)),
-        DType::F64 => Ok(softmax_typed::<f64>(x, log)),
+        DType::F32 => Ok(softmax_typed::<f32>(x, log, check_finite)),
+        DType::F64 => Ok(softmax_typed::<f64>(x, log, check_finite)),
         dt => bail!(DType, "softmax needs a float tensor, got {}", dt),
     }
 }
 
-fn softmax_typed<T: Float>(x: &Tensor, log: bool) -> Tensor {
+fn softmax_typed<T: Float>(x: &Tensor, log: bool, check_finite: bool) -> (Tensor, bool) {
     let n = *x.shape().last().unwrap();
     let xc = x.contiguous();
     let src = xc.contig_slice::<T>();
-    let mut out = T::out_buf(src.len());
-    if n > 0 {
-        let rows = src.len() / n;
-        let optr = SyncPtr(out.as_mut_ptr());
-        par_range(rows, (par_min_elems() / 8 / n).max(1), |s, e| {
-            for r in s..e {
-                let o = unsafe { out_slice(optr, r * n, n) };
-                softmax_row(&src[r * n..(r + 1) * n], o, log);
+    let any_bad = AtomicBool::new(false);
+    let out = unsafe {
+        ABuf::<T>::from_uninit_fn(src.len(), |optr| {
+            if n > 0 {
+                let rows = src.len() / n;
+                let optr_s = SyncPtr(optr);
+                par_range(rows, (par_min_elems() / 8 / n).max(1), |s, e| {
+                    let mut bad_local = false;
+                    for r in s..e {
+                        let o = optr_s.get().add(r * n);
+                        softmax_row_ptr(&src[r * n..(r + 1) * n], o, log);
+                        if check_finite && T::simd_bad_slice(std::slice::from_raw_parts(o, n)) {
+                            bad_local = true;
+                        }
+                    }
+                    if bad_local {
+                        any_bad.store(true, Ordering::Relaxed);
+                    }
+                });
             }
-        });
-    }
-    Tensor::from_buf(out, x.shape().to_vec())
+        })
+    };
+    (Tensor::from_buf(out, x.shape().to_vec()), any_bad.load(Ordering::Relaxed))
 }
 
-fn softmax_row<T: Float>(x: &[T], o: &mut [T], log: bool) {
+unsafe fn softmax_row_ptr<T: Float>(x: &[T], o: *mut T, log: bool) {
     let mut m = T::simd_max(x, x[0]);
     if m == T::neg_infinity() {
         m = T::zero();
     }
-    let s = T::exp_sub_sum(x, o, m);
+    let n = x.len();
+    let s = T::exp_sub_sum_ptr(x.as_ptr(), o, n, m);
     if log {
         let logsum = s.ln();
-        simd::map1(o, x, |v: T| v.sub(m).sub(logsum));
+        simd::map1_ptr(o, x.as_ptr(), n, |v: T| v.sub(m).sub(logsum));
     } else {
         let inv = T::one().div(s);
-        simd::map1_inplace(o, |v: T| v.mul(inv));
+        simd::map1_ptr(o, o as *const T, n, |v: T| v.mul(inv));
     }
 }
 
@@ -1448,8 +1776,13 @@ pub(crate) fn dot_raw(a: &Tensor, b: &Tensor) -> Result<Tensor> {
     }
 }
 
-/// Batched matmul for tensors with ndim >= 2 (batch dims broadcast, NumPy rule).
-pub(crate) fn matmul_raw(a: &Tensor, b: &Tensor) -> Result<Tensor> {
+/// Batched matmul for tensors with ndim >= 2 (batch dims broadcast, NumPy rule),
+/// with optional fused in-register finite check.
+pub(crate) fn matmul_raw_checked(
+    a: &Tensor,
+    b: &Tensor,
+    check_finite: bool,
+) -> Result<(Tensor, bool)> {
     let _profile_timer = crate::profile::kernel(|| "matmul".into(), (2 * a.numel() * b.shape().last().copied().unwrap_or(1)) as u64);
     if a.dtype() != b.dtype() {
         bail_shapes!(
@@ -1479,10 +1812,10 @@ pub(crate) fn matmul_raw(a: &Tensor, b: &Tensor) -> Result<Tensor> {
     // Fast path for plain 2D @ 2D: zero broadcast Vec allocations or view clones!
     if na == 2 && nb == 2 {
         return match a.dtype() {
-            DType::F32 => Ok(mm_2d::<f32>(a, b, m, n, k)),
-            DType::F64 => Ok(mm_2d::<f64>(a, b, m, n, k)),
-            DType::I32 => Ok(mm_2d::<i32>(a, b, m, n, k)),
-            DType::I64 => Ok(mm_2d::<i64>(a, b, m, n, k)),
+            DType::F32 => Ok(mm_2d::<f32>(a, b, m, n, k, check_finite)),
+            DType::F64 => Ok(mm_2d::<f64>(a, b, m, n, k, check_finite)),
+            DType::I32 => Ok(mm_2d::<i32>(a, b, m, n, k, false)),
+            DType::I64 => Ok(mm_2d::<i64>(a, b, m, n, k, false)),
             DType::Bool => bail!(DType, "matmul on bool tensors; use astype first"),
         };
     }
@@ -1495,21 +1828,29 @@ pub(crate) fn matmul_raw(a: &Tensor, b: &Tensor) -> Result<Tensor> {
     let ae = a.broadcast_raw(&ashape)?;
     let be = b.broadcast_raw(&bshape)?;
     match a.dtype() {
-        DType::F32 => Ok(mm_typed::<f32>(&ae, &be, &batch, m, n, k)),
-        DType::F64 => Ok(mm_typed::<f64>(&ae, &be, &batch, m, n, k)),
-        DType::I32 => Ok(mm_typed::<i32>(&ae, &be, &batch, m, n, k)),
-        DType::I64 => Ok(mm_typed::<i64>(&ae, &be, &batch, m, n, k)),
+        DType::F32 => Ok(mm_typed::<f32>(&ae, &be, &batch, m, n, k, check_finite)),
+        DType::F64 => Ok(mm_typed::<f64>(&ae, &be, &batch, m, n, k, check_finite)),
+        DType::I32 => Ok(mm_typed::<i32>(&ae, &be, &batch, m, n, k, false)),
+        DType::I64 => Ok(mm_typed::<i64>(&ae, &be, &batch, m, n, k, false)),
         DType::Bool => bail!(DType, "matmul on bool tensors; use astype first"),
     }
 }
 
-fn mm_2d<T: GemmElem>(a: &Tensor, b: &Tensor, m: usize, n: usize, k: usize) -> Tensor {
+fn mm_2d<T: GemmElem>(
+    a: &Tensor,
+    b: &Tensor,
+    m: usize,
+    n: usize,
+    k: usize,
+    check_finite: bool,
+) -> (Tensor, bool) {
     let (ad, bd) = (a.data::<T>(), b.data::<T>());
     let (ars, acs) = (a.strides()[0], a.strides()[1]);
     let (brs, bcs) = (b.strides()[0], b.strides()[1]);
+    let mut any_bad = false;
     let out = unsafe {
         ABuf::<T>::from_uninit_fn(m * n, |optr| {
-            gemm(
+            any_bad = gemm_checked(
                 m,
                 n,
                 k,
@@ -1525,10 +1866,11 @@ fn mm_2d<T: GemmElem>(a: &Tensor, b: &Tensor, m: usize, n: usize, k: usize) -> T
                 },
                 optr,
                 n,
+                check_finite,
             );
         })
     };
-    Tensor::from_buf(out, [m, n])
+    (Tensor::from_buf(out, [m, n]), any_bad)
 }
 
 fn mm_typed<T: GemmElem>(
@@ -1538,12 +1880,14 @@ fn mm_typed<T: GemmElem>(
     m: usize,
     n: usize,
     k: usize,
-) -> Tensor {
+    check_finite: bool,
+) -> (Tensor, bool) {
     let nb = batch.len();
     let batch_count = numel(batch);
     let (ad, bd) = (a.data::<T>(), b.data::<T>());
     let (ars, acs) = (a.strides()[nb], a.strides()[nb + 1]);
     let (brs, bcs) = (b.strides()[nb], b.strides()[nb + 1]);
+    let any_bad = AtomicBool::new(false);
     let out = unsafe {
         ABuf::<T>::from_uninit_fn(batch_count * m * n, |optr| {
             let par_batches = batch_count >= 2
@@ -1565,7 +1909,7 @@ fn mm_typed<T: GemmElem>(
                 let optr_s = SyncPtr(optr);
                 parallel_for(pairs.len(), &|bi| {
                     let (oa, ob) = pairs[bi];
-                    gemm(
+                    let bad = gemm_checked(
                         m,
                         n,
                         k,
@@ -1581,7 +1925,11 @@ fn mm_typed<T: GemmElem>(
                         },
                         optr_s.get().wrapping_add(bi * m * n),
                         n,
+                        check_finite,
                     );
+                    if bad {
+                        any_bad.store(true, Ordering::Relaxed);
+                    }
                 });
             } else {
                 let mut bi = 0;
@@ -1591,7 +1939,7 @@ fn mm_typed<T: GemmElem>(
                     [a.offset(), b.offset()],
                     |off, len, st| {
                         for i in 0..len {
-                            gemm(
+                            let bad = gemm_checked(
                                 m,
                                 n,
                                 k,
@@ -1607,7 +1955,11 @@ fn mm_typed<T: GemmElem>(
                                 },
                                 optr.wrapping_add(bi * m * n),
                                 n,
+                                check_finite,
                             );
+                            if bad {
+                                any_bad.store(true, Ordering::Relaxed);
+                            }
                             bi += 1;
                         }
                     },
@@ -1617,5 +1969,5 @@ fn mm_typed<T: GemmElem>(
     };
     let mut shape = crate::shape::SmallDims::from_slice(batch);
     shape.extend_from_slice(&[m, n]);
-    Tensor::from_buf(out, shape)
+    (Tensor::from_buf(out, shape), any_bad.load(Ordering::Relaxed))
 }

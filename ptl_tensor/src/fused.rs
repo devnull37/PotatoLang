@@ -372,6 +372,20 @@ impl TileProgram {
                     }
                     TileOp::Binary(op, x, y) => {
                         let a = resolve(x, inputs, done, s, len, &mut left);
+                        if op == TileBinary::Pow {
+                            if let TileValue::Scalar(sc) = y {
+                                pow_scalar_run(dest, a, T::from_f64(sc));
+                                if check {
+                                    let sv = T::from_f64(sc);
+                                    if sv.to_f64().is_finite()
+                                        && dest.iter().zip(a).any(|(o, a)| !o.to_f64().is_finite() && a.to_f64().is_finite())
+                                    {
+                                        bad.fetch_min(i, Ordering::Relaxed);
+                                    }
+                                }
+                                continue;
+                            }
+                        }
                         let b = resolve(y, inputs, done, s, len, &mut right);
                         binary_run(op, dest, a, b);
                         check
@@ -451,7 +465,20 @@ fn unary_run<T: Float>(op: TileUnary, out: &mut [T], x: &[T]) {
         TileUnary::Relu => simd::map1(out, x, |v| if v > T::zero() { v } else { T::zero() }),
     }
 }
+fn pow_scalar_run<T: Float>(out: &mut [T], x: &[T], s: T) {
+    use std::any::TypeId;
+    unsafe {
+        if TypeId::of::<T>() == TypeId::of::<f32>() {
+            let sv: f32 = std::mem::transmute_copy(&s);
+            simd::pow_scalar_f32_checked(out.as_mut_ptr() as *mut f32, x.as_ptr() as *const f32, out.len(), sv, false);
+        } else {
+            let sv: f64 = std::mem::transmute_copy(&s);
+            simd::pow_scalar_f64_checked(out.as_mut_ptr() as *mut f64, x.as_ptr() as *const f64, out.len(), sv, false);
+        }
+    }
+}
 fn binary_run<T: Float>(op: TileBinary, out: &mut [T], x: &[T], y: &[T]) {
+    use std::any::TypeId;
     match op {
         TileBinary::Add => simd::map2(out, x, y, |a, b| a.add(b)),
         TileBinary::Sub => simd::map2(out, x, y, |a, b| a.sub(b)),
@@ -459,7 +486,25 @@ fn binary_run<T: Float>(op: TileBinary, out: &mut [T], x: &[T], y: &[T]) {
         TileBinary::Div => simd::map2(out, x, y, |a, b| a.div(b)),
         TileBinary::FloorDiv => simd::map2(out, x, y, |a, b| a.floor_div(b)),
         TileBinary::Rem => simd::map2(out, x, y, |a, b| a.floor_mod(b)),
-        TileBinary::Pow => simd::map2(out, x, y, |a, b| a.pow(b)),
+        TileBinary::Pow => unsafe {
+            if TypeId::of::<T>() == TypeId::of::<f32>() {
+                simd::pow_contig_f32_checked(
+                    out.as_mut_ptr() as *mut f32,
+                    x.as_ptr() as *const f32,
+                    y.as_ptr() as *const f32,
+                    out.len(),
+                    false,
+                );
+            } else {
+                simd::pow_contig_f64_checked(
+                    out.as_mut_ptr() as *mut f64,
+                    x.as_ptr() as *const f64,
+                    y.as_ptr() as *const f64,
+                    out.len(),
+                    false,
+                );
+            }
+        },
         TileBinary::Maximum => simd::map2(out, x, y, |a, b| if a != a || a > b { a } else { b }),
         TileBinary::Minimum => simd::map2(out, x, y, |a, b| if a != a || a < b { a } else { b }),
     }

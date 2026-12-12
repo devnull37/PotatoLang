@@ -2,11 +2,13 @@
 //! All APIs preserve values and accept f32/f64, including strided views.
 //! Native-dtype AVX2+FMA + GEMM implementations (zero `to_f64_vec()` overhead).
 use crate::autograd::{needs_record, record};
-use crate::dtype::Float;
-use crate::gemm::{gemm, GemmElem, MatRef};
+use crate::dtype::{Float, Num};
+use crate::gemm::{gemm, gemm_checked, gemm_epilogue_checked, GemmActivation, GemmElem, GemmEpilogue, MatRef};
+use crate::pool::{num_threads, par_min_elems, par_range, parallel_for};
 use crate::simd;
-use crate::storage::ABuf;
-use crate::{DType, Elem, ErrorKind, Result, Tensor, TensorError};
+use crate::storage::{ABuf, SyncPtr};
+use crate::{DType, ErrorKind, Result, Tensor, TensorError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 fn error(kind: ErrorKind, msg: &str) -> TensorError {
     TensorError::new(kind, msg)
@@ -86,25 +88,67 @@ impl Conv {
         }
     }
 }
-fn im2col_t<T: Elem + Copy + Default>(x: &Tensor, c: Conv) -> Result<Tensor> {
+fn im2col_t<T: Num>(x: &Tensor, c: Conv) -> Result<Tensor> {
     let x = x.contiguous();
-    let source = x.as_slice::<T>()?;
-    let mut out = Tensor::zeros_dtype(&[c.rows(), c.depth()], x.dtype());
-    let data = out.data_mut::<T>()?;
-    let mut copied = 0usize;
-    for row in 0..c.rows() {
-        for ky in 0..c.kh {
-            for kx in 0..c.kw {
-                if let Some(i) = c.input(row, ky, kx) {
-                    let j = row * c.depth() + (ky * c.kw + kx) * c.ci;
-                    data[j..j + c.ci].copy_from_slice(&source[i..i + c.ci]);
-                    copied += c.ci;
+    let source = x.contig_slice::<T>();
+    let rows = c.rows();
+    let depth = c.depth();
+    let total = rows * depth;
+    let copied = AtomicUsize::new(0);
+    let out = unsafe {
+        ABuf::<T>::from_uninit_fn(total, |optr| {
+            let optr_s = SyncPtr(optr);
+            let n_boh = c.b * c.oh;
+            let elems_per_boh = (c.ow * depth).max(1);
+            par_range(n_boh, (par_min_elems() / elems_per_boh).max(1), |s, e| {
+                let mut local_copied = 0usize;
+                for boh in s..e {
+                    let batch = boh / c.oh;
+                    let oy = boh % c.oh;
+                    let batch_in = batch * c.h * c.w * c.ci;
+                    let row_base = boh * c.ow;
+                    for ox in 0..c.ow {
+                        let dst_row = optr_s.get().add((row_base + ox) * depth);
+                        let mut col_off = 0usize;
+                        for ky in 0..c.kh {
+                            let y = oy * c.stride + ky;
+                            let y_ok = y >= c.pad && (y - c.pad) < c.h;
+                            if !y_ok {
+                                std::ptr::write_bytes(dst_row.add(col_off), 0, c.kw * c.ci);
+                                col_off += c.kw * c.ci;
+                                continue;
+                            }
+                            let row_in = batch_in + (y - c.pad) * c.w * c.ci;
+                            for kx in 0..c.kw {
+                                let x_pos = ox * c.stride + kx;
+                                if x_pos < c.pad || (x_pos - c.pad) >= c.w {
+                                    std::ptr::write_bytes(dst_row.add(col_off), 0, c.ci);
+                                } else {
+                                    let src_off = row_in + (x_pos - c.pad) * c.ci;
+                                    std::ptr::copy_nonoverlapping(
+                                        source.as_ptr().add(src_off),
+                                        dst_row.add(col_off),
+                                        c.ci,
+                                    );
+                                    local_copied += c.ci;
+                                }
+                                col_off += c.ci;
+                            }
+                        }
+                    }
                 }
-            }
-        }
-    }
-    crate::copies::record("convolution packing", "copy input patches to im2col", copied * std::mem::size_of::<T>());
-    Ok(out)
+                if local_copied > 0 {
+                    copied.fetch_add(local_copied, Ordering::Relaxed);
+                }
+            });
+        })
+    };
+    crate::copies::record(
+        "convolution packing",
+        "copy input patches to im2col",
+        copied.load(Ordering::Relaxed) * std::mem::size_of::<T>(),
+    );
+    Ok(Tensor::from_buf(out, [rows, depth]))
 }
 fn im2col(x: &Tensor, c: Conv) -> Result<Tensor> {
     match x.dtype() {
@@ -113,29 +157,90 @@ fn im2col(x: &Tensor, c: Conv) -> Result<Tensor> {
         _ => unreachable!(),
     }
 }
-fn col2im_t<T: Elem + Copy + std::ops::AddAssign>(
-    col: &Tensor,
-    shape: &[usize],
-    c: Conv,
-) -> Result<Tensor> {
+fn col2im_t<T: Num>(col: &Tensor, shape: &[usize], c: Conv) -> Result<Tensor> {
     let col = col.contiguous();
-    let col = col.as_slice::<T>()?;
-    let mut out = Tensor::zeros_dtype(shape, T::DTYPE);
-    let dst = out.data_mut::<T>()?;
-    for row in 0..c.rows() {
-        for ky in 0..c.kh {
-            for kx in 0..c.kw {
-                if let Some(i) = c.input(row, ky, kx) {
-                    let j = row * c.depth() + (ky * c.kw + kx) * c.ci;
-                    for ch in 0..c.ci {
-                        dst[i + ch] += col[j + ch];
+    let col = col.contig_slice::<T>();
+    let total = product(shape)?;
+    let mut out = ABuf::<T>::zeroed(total);
+    let dst_ptr = SyncPtr(out.as_mut_ptr());
+    let depth = c.depth();
+    let batch_stride = c.h * c.w * c.ci;
+    let par_b = c.b >= 2 && !crate::budget::is_active() && num_threads() > 1 && total >= par_min_elems();
+    let run_batch = |batch: usize| unsafe {
+        let dst_b = std::slice::from_raw_parts_mut(dst_ptr.get().add(batch * batch_stride), batch_stride);
+        for oy in 0..c.oh {
+            let row_base = (batch * c.oh + oy) * c.ow;
+            for ox in 0..c.ow {
+                let col_row = (row_base + ox) * depth;
+                let mut col_off = 0usize;
+                for ky in 0..c.kh {
+                    let y = oy * c.stride + ky;
+                    if y < c.pad || (y - c.pad) >= c.h {
+                        col_off += c.kw * c.ci;
+                        continue;
+                    }
+                    let y_off = (y - c.pad) * c.w * c.ci;
+                    for kx in 0..c.kw {
+                        let x_pos = ox * c.stride + kx;
+                        if x_pos >= c.pad && (x_pos - c.pad) < c.w {
+                            let i = y_off + (x_pos - c.pad) * c.ci;
+                            let j = col_row + col_off;
+                            simd::acc(&mut dst_b[i..i + c.ci], &col[j..j + c.ci], |a: T, b: T| a.add(b));
+                        }
+                        col_off += c.ci;
                     }
                 }
             }
         }
+    };
+    if par_b {
+        parallel_for(c.b, &run_batch);
+    } else {
+        for batch in 0..c.b {
+            run_batch(batch);
+        }
     }
-    Ok(out)
+    Ok(Tensor::from_buf(out, shape))
 }
+
+fn conv2d_gemm_bias<T: Float + GemmElem>(
+    cols: &Tensor,
+    matrix: &Tensor,
+    bias: &Tensor,
+    c: Conv,
+    check_finite: bool,
+) -> (Tensor, bool) {
+    let bc = bias.contiguous();
+    let bs = bc.contig_slice::<T>();
+    let rows = c.rows();
+    let depth = c.depth();
+    let co = c.co;
+    let cd = cols.data::<T>();
+    let md = matrix.data::<T>();
+    let (crs, ccs) = (cols.strides()[0], cols.strides()[1]);
+    let (mrs, mcs) = (matrix.strides()[0], matrix.strides()[1]);
+    let mut any_bad = false;
+    let out = unsafe {
+        ABuf::<T>::from_uninit_fn(rows * co, |optr| {
+            any_bad = gemm_epilogue_checked(
+                rows,
+                co,
+                depth,
+                MatRef { ptr: cd.as_ptr().wrapping_add(cols.offset()), rs: crs, cs: ccs },
+                MatRef { ptr: md.as_ptr().wrapping_add(matrix.offset()), rs: mrs, cs: mcs },
+                optr,
+                co,
+                GemmEpilogue {
+                    bias: Some(bs),
+                    activation: GemmActivation::None,
+                },
+                check_finite,
+            );
+        })
+    };
+    (Tensor::from_buf(out, [c.b, c.oh, c.ow, c.co]), any_bad)
+}
+
 /// NHWC cross-correlation with HWIO weights; symmetric zero padding, floor output sizes.
 pub fn conv2d(
     x: &Tensor,
@@ -178,17 +283,34 @@ pub fn conv2d(
             );
         }
     }
-    let cols = im2col(x, c)?;
+    let is_1x1 = c.kh == 1 && c.kw == 1 && c.stride == 1 && c.pad == 0;
+    let cols = if is_1x1 {
+        x.detach().contiguous().reshape(&[c.rows() as isize, c.ci as isize])?
+    } else {
+        im2col(x, c)?
+    };
     let matrix = weight
         .detach()
         .reshape(&[c.depth() as isize, c.co as isize])?;
-    // Keep numerical checks at the product before bias can conceal an overflow.
-    let out = crate::no_grad(|| {
-        let mut out = cols.matmul(&matrix)?;
+    let out = crate::no_grad(|| -> Result<Tensor> {
+        // Fuse bias into GEMM epilogue whenever bias is finite (or nonfinite allowed),
+        // keeping exact overflow detection at the product before any nonfinite bias can mask it.
         if let Some(b) = bias {
-            // Explicit row shape also admits the one-channel case (bias rule excludes 1).
-            out = out.add(&b.detach().reshape(&[1, c.co as isize])?)?;
+            let check = !crate::nonfinite_allowed();
+            let bias_bad = check && crate::numerics::bad(b);
+            if !bias_bad {
+                let (raw, any_bad) = match x.dtype() {
+                    DType::F32 => conv2d_gemm_bias::<f32>(&cols, &matrix, b, c, check),
+                    DType::F64 => conv2d_gemm_bias::<f64>(&cols, &matrix, b, c, check),
+                    _ => unreachable!(),
+                };
+                return crate::numerics::checked_if(raw, any_bad, &[x, weight], "conv2d", false);
+            }
+            let out = cols.matmul(&matrix)?;
+            let out = out.add(&b.detach().reshape(&[1, c.co as isize])?)?;
+            return out.reshape(&[c.b as isize, c.oh as isize, c.ow as isize, c.co as isize]);
         }
+        let out = cols.matmul(&matrix)?;
         out.reshape(&[c.b as isize, c.oh as isize, c.ow as isize, c.co as isize])
     })?;
     let inputs = [Some(x), Some(weight), bias]
@@ -205,10 +327,15 @@ pub fn conv2d(
         let g = g.reshape(&[c.rows() as isize, c.co as isize])?;
         let gx = if need[0] {
             let gc = g.matmul(&matrix.t()?)?;
-            Some(match g.dtype() {
-                DType::F32 => col2im_t::<f32>(&gc, &xs, c)?,
-                DType::F64 => col2im_t::<f64>(&gc, &xs, c)?,
-                _ => unreachable!(),
+            Some(if is_1x1 {
+                let xs_i: Vec<isize> = xs.iter().map(|&d| d as isize).collect();
+                gc.reshape(&xs_i)?
+            } else {
+                match g.dtype() {
+                    DType::F32 => col2im_t::<f32>(&gc, &xs, c)?,
+                    DType::F64 => col2im_t::<f64>(&gc, &xs, c)?,
+                    _ => unreachable!(),
+                }
             })
         } else {
             None
@@ -366,67 +493,77 @@ fn layer_norm_typed<T: Float>(
     let check = !crate::nonfinite_allowed();
     let mut norm = if tracked { vec![T::zero(); xv.len()] } else { Vec::new() };
     let mut inv = if tracked { vec![T::zero(); rows] } else { Vec::new() };
-    let mut y = ABuf::<T>::zeroed(xv.len());
-    let inv_n = 1.0 / n as f64;
-    let mut row_tmp = vec![T::zero(); n];
-    for row in 0..rows {
-        let base = row * n;
-        let vals = &xv[base..base + n];
-        // Center before summing: large equal offsets do not overflow the mean.
-        let x0 = vals[0];
-        simd::map1(&mut row_tmp, vals, |v: T| v.sub(x0));
-        let mean_f64 = x0.to_f64() + T::simd_sum(&row_tmp).to_f64() * inv_n;
-        let mean_t = T::from_f64(mean_f64);
-        simd::map1(&mut row_tmp, vals, |v: T| v.sub(mean_t));
-        let var_f64 = T::simd_sum_sq(&row_tmp).to_f64() * inv_n;
-        let r_f64 = (var_f64 + eps).sqrt().recip();
-        let r_t = T::from_f64(r_f64);
-        if tracked {
-            inv[row] = r_t;
-        }
-        let n_dst: &[T] = if tracked {
-            let dst = &mut norm[base..base + n];
-            simd::map1(dst, &row_tmp, |v: T| v.mul(r_t));
-            dst
-        } else {
-            simd::map1_inplace(&mut row_tmp, |v: T| v.mul(r_t));
-            &row_tmp
-        };
-        if check && (!var_f64.is_finite() || !r_f64.is_finite() || n_dst.iter().any(|v| !v.to_f64().is_finite())) {
-            if vals.iter().all(|v| v.to_f64().is_finite()) {
+    let any_bad = AtomicBool::new(false);
+    let eps_t = T::from_f64(eps);
+    let w_ptr = w_slice.map(|s| SyncPtr(s.as_ptr() as *mut T));
+    let b_ptr = b_slice.map(|s| SyncPtr(s.as_ptr() as *mut T));
+    let norm_ptr = if tracked { Some(SyncPtr(norm.as_mut_ptr())) } else { None };
+    let inv_ptr = if tracked { Some(SyncPtr(inv.as_mut_ptr())) } else { None };
+    let y = unsafe {
+        ABuf::<T>::from_uninit_fn(xv.len(), |yptr| {
+            let y_s = SyncPtr(yptr);
+            par_range(rows, (par_min_elems() / n).max(1), |s, e| {
+                let mut local_bad = false;
+                for row in s..e {
+                    let base = row * n;
+                    let (inv_r, bad) = T::layer_norm_row_checked(
+                        xv.as_ptr().add(base),
+                        w_ptr.map(|p| p.get() as *const T),
+                        b_ptr.map(|p| p.get() as *const T),
+                        y_s.get().add(base),
+                        norm_ptr.map(|p| p.get().add(base)),
+                        n,
+                        eps_t,
+                        check,
+                    );
+                    if let Some(ip) = inv_ptr {
+                        ip.get().add(row).write(inv_r);
+                    }
+                    if bad {
+                        local_bad = true;
+                    }
+                }
+                if local_bad {
+                    any_bad.store(true, Ordering::Relaxed);
+                }
+            });
+        })
+    };
+    if check && any_bad.load(Ordering::Relaxed) {
+        // Rare path: verify per-row whether non-finite came from finite inputs or propagated.
+        let y_slice = &y[..];
+        let inv_n = 1.0 / n as f64;
+        for row in 0..rows {
+            let base = row * n;
+            let vals = &xv[base..base + n];
+            let y_row = &y_slice[base..base + n];
+            let vals_finite = !T::simd_bad_slice(vals);
+            if !vals_finite {
+                continue;
+            }
+            // Check normalization overflow first.
+            let x0 = vals[0];
+            let sum: f64 = vals.iter().map(|v| (v.sub(x0)).to_f64()).sum();
+            let mean = T::from_f64(x0.to_f64() + sum * inv_n);
+            let var_f64: f64 = vals.iter().map(|v| { let d = v.sub(mean).to_f64(); d * d }).sum::<f64>() * inv_n;
+            let r_f64 = (var_f64 + eps).sqrt().recip();
+            if !var_f64.is_finite() || !r_f64.is_finite() {
                 return Err(error(
                     ErrorKind::Nonfinite,
                     "layer_norm normalization created NaN or infinity from finite inputs",
                 ));
             }
-        }
-        let y_row = &mut y[base..base + n];
-        match (w_slice, b_slice) {
-            (Some(w), Some(b)) => {
-                simd::map2(y_row, n_dst, w, |nv: T, wv: T| nv.mul(wv));
-                simd::acc(y_row, b, |yv: T, bv: T| yv.add(bv));
-            }
-            (Some(w), None) => simd::map2(y_row, n_dst, w, |nv: T, wv: T| nv.mul(wv)),
-            (None, Some(b)) => simd::map2(y_row, n_dst, b, |nv: T, bv: T| nv.add(bv)),
-            (None, None) => y_row.copy_from_slice(n_dst),
-        }
-        if check {
-            let mut row_bad = false;
             for j in 0..n {
                 if !y_row[j].to_f64().is_finite() {
                     let wf = w_slice.map_or(true, |w| w[j].to_f64().is_finite());
                     let bf = b_slice.map_or(true, |b| b[j].to_f64().is_finite());
                     if wf && bf {
-                        row_bad = true;
-                        break;
+                        return Err(error(
+                            ErrorKind::Nonfinite,
+                            "layer_norm affine transform created NaN or infinity from finite inputs",
+                        ));
                     }
                 }
-            }
-            if row_bad && vals.iter().all(|v| v.to_f64().is_finite()) {
-                return Err(error(
-                    ErrorKind::Nonfinite,
-                    "layer_norm affine transform created NaN or infinity from finite inputs",
-                ));
             }
         }
     }
@@ -708,7 +845,7 @@ pub fn dropout(x: &Tensor, p: f64, train: bool) -> Result<Tensor> {
 
 #[inline]
 fn any_nonfinite<T: Float>(s: &[T]) -> bool {
-    s.iter().any(|v| !v.to_f64().is_finite())
+    T::simd_bad_slice(s)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -725,7 +862,7 @@ fn attention_typed<T: Float + GemmElem>(
     d: usize,
     dv: usize,
     tracked: bool,
-) -> Result<(Tensor, Vec<T>)> {
+) -> Result<(Tensor, Vec<T>, bool)> {
     let (qc, kc, vc) = (q.contiguous(), k.contiguous(), v.contiguous());
     let (qv, kv, vv) = (qc.contig_slice::<T>(), kc.contig_slice::<T>(), vc.contig_slice::<T>());
     let bool_mask = mask.is_some_and(|m| m.dtype() == DType::Bool);
@@ -736,162 +873,220 @@ fn attention_typed<T: Float + GemmElem>(
     let scale = T::from_f64(1.0 / (d as f64).sqrt());
     let check = !crate::nonfinite_allowed();
     let mut prob = if tracked { vec![T::zero(); batches * n * s] } else { Vec::new() };
-    let mut y = ABuf::<T>::zeroed(batches * n * dv);
     if n == 0 || s == 0 || dv == 0 {
-        return Ok((Tensor::from_buf(y, out_shape), prob));
+        return Ok((Tensor::from_buf(ABuf::<T>::zeroed(batches * n * dv), out_shape), prob, false));
     }
-    let mut scores = vec![T::zero(); n * s];
-    let mut row_tmp = vec![T::zero(); s];
-    for batch in 0..batches {
-        let q_off = batch * n * d;
-        let k_off = batch * s * d;
-        let v_off = batch * s * dv;
-        let y_off = batch * n * dv;
-        let s_off = batch * n * s;
-        // 1. Scores = Q_b @ K_b^T via AVX2+FMA GEMM!
-        unsafe {
-            gemm(
-                n,
-                s,
-                d,
-                MatRef {
-                    ptr: qv.as_ptr().add(q_off),
-                    rs: d as isize,
-                    cs: 1,
-                },
-                MatRef {
-                    ptr: kv.as_ptr().add(k_off),
-                    rs: 1,
-                    cs: d as isize,
-                },
-                scores.as_mut_ptr(),
-                s,
-            );
-        }
-        if check && any_nonfinite(&scores) {
-            for i in 0..n {
-                for j in 0..s {
-                    if !scores[i * s + j].to_f64().is_finite() {
-                        let q_fin = !any_nonfinite(&qv[q_off + i * d..q_off + (i + 1) * d]);
-                        let k_fin = !any_nonfinite(&kv[k_off + j * d..k_off + (j + 1) * d]);
-                        if q_fin && k_fin {
-                            return Err(error(
-                                ErrorKind::Nonfinite,
-                                "attention QK product created NaN or infinity from finite inputs",
-                            ));
+    let mask_bool_slice = if bool_mask { mask_b.as_ref().map(|m| m.contig_slice::<bool>()) } else { None };
+    let mask_val_slice = if !bool_mask { mask_b.as_ref().map(|m| m.contig_slice::<T>()) } else { None };
+
+    let err_slot: std::sync::Mutex<Option<TensorError>> = std::sync::Mutex::new(None);
+    let failed = AtomicBool::new(false);
+    let any_out_bad = AtomicBool::new(false);
+    let prob_ptr = if tracked { Some(SyncPtr(prob.as_mut_ptr())) } else { None };
+
+    let y = unsafe {
+        ABuf::<T>::from_uninit_fn(batches * n * dv, |yptr| {
+            let y_s = SyncPtr(yptr);
+            let run_batch = |batch: usize, scores: &mut [T], row_tmp: &mut [T]| {
+                if failed.load(Ordering::Relaxed) {
+                    return;
+                }
+                let q_off = batch * n * d;
+                let k_off = batch * s * d;
+                let v_off = batch * s * dv;
+                let y_off = batch * n * dv;
+                let s_off = batch * n * s;
+                // 1. Scores = Q_b @ K_b^T via AVX2+FMA GEMM with fused finite check.
+                let qk_bad = gemm_checked(
+                    n,
+                    s,
+                    d,
+                    MatRef { ptr: qv.as_ptr().add(q_off), rs: d as isize, cs: 1 },
+                    MatRef { ptr: kv.as_ptr().add(k_off), rs: 1, cs: d as isize },
+                    scores.as_mut_ptr(),
+                    s,
+                    check,
+                );
+                if check && qk_bad {
+                    for i in 0..n {
+                        for j in 0..s {
+                            if !scores[i * s + j].to_f64().is_finite() {
+                                let q_fin = !any_nonfinite(&qv[q_off + i * d..q_off + (i + 1) * d]);
+                                let k_fin = !any_nonfinite(&kv[k_off + j * d..k_off + (j + 1) * d]);
+                                if q_fin && k_fin {
+                                    *err_slot.lock().unwrap() = Some(error(
+                                        ErrorKind::Nonfinite,
+                                        "attention QK product created NaN or infinity from finite inputs",
+                                    ));
+                                    failed.store(true, Ordering::Relaxed);
+                                    return;
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
-        // 2. Scale scores.
-        simd::map1_inplace(&mut scores, |x: T| x.mul(scale));
-        // 3. Apply mask (if any).
-        if let Some(mb) = &mask_b {
-            if bool_mask {
-                let mv = &mb.contig_slice::<bool>()[s_off..s_off + n * s];
-                let neg_inf = T::neg_infinity();
-                for (sc, &ok) in scores.iter_mut().zip(mv) {
-                    if !ok {
-                        *sc = neg_inf;
-                    }
-                }
-            } else {
-                let mv = &mb.contig_slice::<T>()[s_off..s_off + n * s];
-                if check {
-                    for (sc, &m) in scores.iter_mut().zip(mv) {
-                        let before = *sc;
-                        let after = before.add(m);
-                        if before.to_f64().is_finite() && m.to_f64().is_finite() && !after.to_f64().is_finite() {
-                            return Err(error(
-                                ErrorKind::Nonfinite,
-                                "attention mask addition created NaN or infinity from finite inputs",
-                            ));
+                // 2-4. Scale + mask + row-wise numerically stable AVX2 softmax.
+                if mask_b.is_none() {
+                    // Fused scale + softmax: eliminates an entire N x S read+write pass!
+                    for i in 0..n {
+                        let row = &mut scores[i * s..(i + 1) * s];
+                        let mx_raw = T::simd_max(row, row[0]);
+                        let mx = mx_raw.mul(scale);
+                        if mx == T::neg_infinity() {
+                            row.fill(T::zero());
+                            continue;
                         }
-                        *sc = after;
+                        let total = T::exp_scale_sub_sum_ptr(row.as_ptr(), row_tmp.as_mut_ptr(), s, scale, mx);
+                        let inv = T::one().div(total);
+                        simd::map1(row, row_tmp, |v: T| v.mul(inv));
+                        if check && any_nonfinite(row) {
+                            *err_slot.lock().unwrap() = Some(error(
+                                ErrorKind::Nonfinite,
+                                "attention normalization created NaN or infinity",
+                            ));
+                            failed.store(true, Ordering::Relaxed);
+                            return;
+                        }
                     }
                 } else {
-                    simd::acc(&mut scores, mv, |a: T, b: T| a.add(b));
-                }
-            }
-        }
-        // 4. Row-wise numerically stable AVX2 softmax (fully masked rows -> 0).
-        for i in 0..n {
-            let row = &mut scores[i * s..(i + 1) * s];
-            let mx = T::simd_max(row, row[0]);
-            if mx == T::neg_infinity() {
-                row.fill(T::zero());
-                continue;
-            }
-            let total = T::exp_sub_sum(row, &mut row_tmp, mx);
-            let inv = T::one().div(total);
-            simd::map1(row, &row_tmp, |v: T| v.mul(inv));
-            if check && any_nonfinite(row) {
-                return Err(error(
-                    ErrorKind::Nonfinite,
-                    "attention normalization created NaN or infinity",
-                ));
-            }
-        }
-        if tracked {
-            prob[s_off..s_off + n * s].copy_from_slice(&scores);
-        }
-        // 5. Y_b = P_b @ V_b via AVX2+FMA GEMM!
-        let v_batch = &vv[v_off..v_off + s * dv];
-        if !any_nonfinite(v_batch) {
-            unsafe {
-                gemm(
-                    n,
-                    dv,
-                    s,
-                    MatRef {
-                        ptr: scores.as_ptr(),
-                        rs: s as isize,
-                        cs: 1,
-                    },
-                    MatRef {
-                        ptr: v_batch.as_ptr(),
-                        rs: dv as isize,
-                        cs: 1,
-                    },
-                    y.as_mut_ptr().add(y_off),
-                    dv,
-                );
-            }
-        } else {
-            // Filtered fallback so exact 0.0 attention weights do not multiply non-finite V values.
-            for i in 0..n {
-                for z in 0..dv {
-                    let mut sum = 0.0f64;
-                    for j in 0..s {
-                        let p = scores[i * s + j];
-                        if p != T::zero() {
-                            sum += p.to_f64() * v_batch[j * dv + z].to_f64();
+                    simd::map1_inplace(scores, |x: T| x.mul(scale));
+                    if let Some(mv_all) = mask_bool_slice {
+                        let mv = &mv_all[s_off..s_off + n * s];
+                        let neg_inf = T::neg_infinity();
+                        for (sc, &ok) in scores.iter_mut().zip(mv) {
+                            if !ok {
+                                *sc = neg_inf;
+                            }
+                        }
+                    } else if let Some(mv_all) = mask_val_slice {
+                        let mv = &mv_all[s_off..s_off + n * s];
+                        if check {
+                            for (sc, &m) in scores.iter_mut().zip(mv) {
+                                let before = *sc;
+                                let after = before.add(m);
+                                if before.to_f64().is_finite() && m.to_f64().is_finite() && !after.to_f64().is_finite() {
+                                    *err_slot.lock().unwrap() = Some(error(
+                                        ErrorKind::Nonfinite,
+                                        "attention mask addition created NaN or infinity from finite inputs",
+                                    ));
+                                    failed.store(true, Ordering::Relaxed);
+                                    return;
+                                }
+                                *sc = after;
+                            }
+                        } else {
+                            simd::acc(scores, mv, |a: T, b: T| a.add(b));
                         }
                     }
-                    y[y_off + i * dv + z] = T::from_f64(sum);
-                }
-            }
-        }
-        if check && any_nonfinite(&y[y_off..y_off + n * dv]) {
-            for i in 0..n {
-                let p_row = &scores[i * s..(i + 1) * s];
-                let p_fin = !any_nonfinite(p_row);
-                for z in 0..dv {
-                    if !y[y_off + i * dv + z].to_f64().is_finite()
-                        && p_fin
-                        && (0..s).all(|j| p_row[j] == T::zero() || v_batch[j * dv + z].to_f64().is_finite())
-                    {
-                        return Err(error(
-                            ErrorKind::Nonfinite,
-                            "attention PV product created NaN or infinity from finite inputs",
-                        ));
+                    for i in 0..n {
+                        let row = &mut scores[i * s..(i + 1) * s];
+                        let mx = T::simd_max(row, row[0]);
+                        if mx == T::neg_infinity() {
+                            row.fill(T::zero());
+                            continue;
+                        }
+                        let total = T::exp_sub_sum(row, row_tmp, mx);
+                        let inv = T::one().div(total);
+                        simd::map1(row, row_tmp, |v: T| v.mul(inv));
+                        if check && any_nonfinite(row) {
+                            *err_slot.lock().unwrap() = Some(error(
+                                ErrorKind::Nonfinite,
+                                "attention normalization created NaN or infinity",
+                            ));
+                            failed.store(true, Ordering::Relaxed);
+                            return;
+                        }
                     }
                 }
+                if let Some(pp) = prob_ptr {
+                    std::ptr::copy_nonoverlapping(scores.as_ptr(), pp.get().add(s_off), n * s);
+                }
+                // 5. Y_b = P_b @ V_b via AVX2+FMA GEMM with fused finite check!
+                let v_batch = &vv[v_off..v_off + s * dv];
+                let y_dst = y_s.get().add(y_off);
+                let pv_bad = if !any_nonfinite(v_batch) {
+                    gemm_checked(
+                        n,
+                        dv,
+                        s,
+                        MatRef { ptr: scores.as_ptr(), rs: s as isize, cs: 1 },
+                        MatRef { ptr: v_batch.as_ptr(), rs: dv as isize, cs: 1 },
+                        y_dst,
+                        dv,
+                        check,
+                    )
+                } else {
+                    // Filtered fallback so exact 0.0 attention weights do not multiply non-finite V values.
+                    let mut bad = false;
+                    for i in 0..n {
+                        for z in 0..dv {
+                            let mut sum = 0.0f64;
+                            for j in 0..s {
+                                let p = scores[i * s + j];
+                                if p != T::zero() {
+                                    sum += p.to_f64() * v_batch[j * dv + z].to_f64();
+                                }
+                            }
+                            let val = T::from_f64(sum);
+                            if check && !val.to_f64().is_finite() {
+                                bad = true;
+                            }
+                            y_dst.add(i * dv + z).write(val);
+                        }
+                    }
+                    bad
+                };
+                if check && pv_bad {
+                    any_out_bad.store(true, Ordering::Relaxed);
+                    for i in 0..n {
+                        let p_row = &scores[i * s..(i + 1) * s];
+                        let p_fin = !any_nonfinite(p_row);
+                        for z in 0..dv {
+                            if !(*y_dst.add(i * dv + z)).to_f64().is_finite()
+                                && p_fin
+                                && (0..s).all(|j| p_row[j] == T::zero() || v_batch[j * dv + z].to_f64().is_finite())
+                            {
+                                *err_slot.lock().unwrap() = Some(error(
+                                    ErrorKind::Nonfinite,
+                                    "attention PV product created NaN or infinity from finite inputs",
+                                ));
+                                failed.store(true, Ordering::Relaxed);
+                                return;
+                            }
+                        }
+                    }
+                }
+            };
+
+            let par_batches = batches >= 2
+                && !crate::budget::is_active()
+                && num_threads() > 1
+                && batches.saturating_mul(n).saturating_mul(s).saturating_mul(d + dv) >= 65_536;
+            if par_batches {
+                let nt = num_threads().min(batches);
+                let per = batches.div_ceil(nt);
+                parallel_for(batches.div_ceil(per), &|chunk| {
+                    let b0 = chunk * per;
+                    let b1 = (b0 + per).min(batches);
+                    let mut scores = vec![T::zero(); n * s];
+                    let mut row_tmp = vec![T::zero(); s];
+                    for batch in b0..b1 {
+                        run_batch(batch, &mut scores, &mut row_tmp);
+                    }
+                });
+            } else {
+                let mut scores = vec![T::zero(); n * s];
+                let mut row_tmp = vec![T::zero(); s];
+                for batch in 0..batches {
+                    run_batch(batch, &mut scores, &mut row_tmp);
+                }
             }
-        }
+        })
+    };
+    if let Some(err) = err_slot.into_inner().unwrap() {
+        return Err(err);
     }
-    Ok((Tensor::from_buf(y, out_shape), prob))
+    Ok((Tensor::from_buf(y, out_shape), prob, any_out_bad.load(Ordering::Relaxed)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1091,19 +1286,25 @@ pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, mask: Option<&Tensor>) -> R
     out_shape.extend([n, dv]);
 
     if !tracked {
-        let raw = match q.dtype() {
-            DType::F32 => attention_typed::<f32>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, false)?.0,
-            DType::F64 => attention_typed::<f64>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, false)?.0,
+        let (raw, any_bad) = match q.dtype() {
+            DType::F32 => {
+                let (t, _, b) = attention_typed::<f32>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, false)?;
+                (t, b)
+            }
+            DType::F64 => {
+                let (t, _, b) = attention_typed::<f64>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, false)?;
+                (t, b)
+            }
             _ => unreachable!(),
         };
-        return crate::numerics::checked(raw, &inputs, "attention", false);
+        return crate::numerics::checked_if(raw, any_bad, &inputs, "attention", false);
     }
     let (qs, ks, vs) = (q.shape().to_vec(), k.shape().to_vec(), v.shape().to_vec());
     let ms = mask.map(|m| m.shape().to_vec());
     match q.dtype() {
         DType::F32 => {
-            let (raw, prob) = attention_typed::<f32>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, true)?;
-            let out = crate::numerics::checked(raw, &inputs, "attention", false)?;
+            let (raw, prob, any_bad) = attention_typed::<f32>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, true)?;
+            let out = crate::numerics::checked_if(raw, any_bad, &inputs, "attention", false)?;
             let qv = q.contiguous().contig_slice::<f32>().to_vec();
             let kv = k.contiguous().contig_slice::<f32>().to_vec();
             let vv = v.contiguous().contig_slice::<f32>().to_vec();
@@ -1112,8 +1313,8 @@ pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, mask: Option<&Tensor>) -> R
             }))
         }
         DType::F64 => {
-            let (raw, prob) = attention_typed::<f64>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, true)?;
-            let out = crate::numerics::checked(raw, &inputs, "attention", false)?;
+            let (raw, prob, any_bad) = attention_typed::<f64>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, true)?;
+            let out = crate::numerics::checked_if(raw, any_bad, &inputs, "attention", false)?;
             let qv = q.contiguous().contig_slice::<f64>().to_vec();
             let kv = k.contiguous().contig_slice::<f64>().to_vec();
             let vv = v.contiguous().contig_slice::<f64>().to_vec();

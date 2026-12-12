@@ -303,6 +303,25 @@ pub trait Float: Num {
     fn gelu_slice(x: &[Self], out: &mut [Self]);
     /// Fused `out[i] = exp(x[i] - m)` returning `sum(out)`.
     fn exp_sub_sum(x: &[Self], out: &mut [Self], m: Self) -> Self;
+    /// Pointer-based uninit-safe transcendentals (used with `ABuf::from_uninit_fn`).
+    unsafe fn exp_ptr(x: *const Self, out: *mut Self, n: usize);
+    unsafe fn sigmoid_ptr(x: *const Self, out: *mut Self, n: usize);
+    unsafe fn log_ptr(x: *const Self, out: *mut Self, n: usize);
+    unsafe fn tanh_ptr(x: *const Self, out: *mut Self, n: usize);
+    unsafe fn gelu_ptr(x: *const Self, out: *mut Self, n: usize);
+    unsafe fn exp_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, m: Self) -> Self;
+    unsafe fn exp_scale_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, scale: Self, m: Self) -> Self;
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn layer_norm_row_checked(
+        x: *const Self,
+        w: Option<*const Self>,
+        b: Option<*const Self>,
+        out: *mut Self,
+        norm_out: Option<*mut Self>,
+        n: usize,
+        eps: Self,
+        check_finite: bool,
+    ) -> (Self, bool);
     /// 4-YMM sum reduction.
     fn simd_sum(x: &[Self]) -> Self;
     /// 4-YMM max reduction (NaN-propagating).
@@ -313,6 +332,8 @@ pub trait Float: Num {
     fn simd_sum_sq(x: &[Self]) -> Self;
     /// 4-YMM max(|x|).
     fn simd_abs_max(x: &[Self]) -> Self;
+    /// Fast AVX2 non-finite check on a contiguous slice.
+    fn simd_bad_slice(x: &[Self]) -> bool;
 }
 
 impl Float for f32 {
@@ -336,11 +357,35 @@ impl Float for f32 {
     fn tanh_slice(x: &[Self], out: &mut [Self]) { crate::simd::tanh_f32(x, out) }
     fn gelu_slice(x: &[Self], out: &mut [Self]) { crate::simd::gelu_f32(x, out) }
     fn exp_sub_sum(x: &[Self], out: &mut [Self], m: Self) -> Self { crate::simd::exp_sub_sum_f32(x, out, m) }
+    unsafe fn exp_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::exp_f32_ptr(x, out, n) }
+    unsafe fn sigmoid_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::sigmoid_f32_ptr(x, out, n) }
+    unsafe fn log_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::log_f32_ptr(x, out, n) }
+    unsafe fn tanh_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::tanh_f32_ptr(x, out, n) }
+    unsafe fn gelu_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::gelu_f32_ptr(x, out, n) }
+    unsafe fn exp_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, m: Self) -> Self {
+        crate::simd::exp_sub_sum_f32_ptr(x, out, n, m)
+    }
+    unsafe fn exp_scale_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, scale: Self, m: Self) -> Self {
+        crate::simd::exp_scale_sub_sum_f32_ptr(x, out, n, scale, m)
+    }
+    unsafe fn layer_norm_row_checked(
+        x: *const Self,
+        w: Option<*const Self>,
+        b: Option<*const Self>,
+        out: *mut Self,
+        norm_out: Option<*mut Self>,
+        n: usize,
+        eps: Self,
+        check_finite: bool,
+    ) -> (Self, bool) {
+        crate::simd::layer_norm_row_f32_checked(x, w, b, out, norm_out, n, eps, check_finite)
+    }
     fn simd_sum(x: &[Self]) -> Self { crate::simd::sum_f32(x) }
     fn simd_max(x: &[Self], init: Self) -> Self { crate::simd::max_f32(x, init) }
     fn simd_min(x: &[Self], init: Self) -> Self { crate::simd::min_f32(x, init) }
     fn simd_sum_sq(x: &[Self]) -> Self { crate::simd::sum_sq_f32(x) }
     fn simd_abs_max(x: &[Self]) -> Self { crate::simd::abs_max_f32(x) }
+    fn simd_bad_slice(x: &[Self]) -> bool { crate::numerics::bad_f32_slice(x) }
 }
 
 impl Float for f64 {
@@ -362,15 +407,37 @@ impl Float for f64 {
     fn sigmoid_slice(x: &[Self], out: &mut [Self]) { crate::simd::sigmoid_f64(x, out) }
     fn log_slice(x: &[Self], out: &mut [Self]) { crate::simd::log_f64(x, out) }
     fn tanh_slice(x: &[Self], out: &mut [Self]) { crate::simd::tanh_f64(x, out) }
-    fn gelu_slice(x: &[Self], out: &mut [Self]) {
-        crate::simd::map1(out, x, |v: f64| 0.5 * v * (1.0 + erf_f64(v * std::f64::consts::FRAC_1_SQRT_2)));
-    }
+    fn gelu_slice(x: &[Self], out: &mut [Self]) { crate::simd::gelu_f64(x, out) }
     fn exp_sub_sum(x: &[Self], out: &mut [Self], m: Self) -> Self { crate::simd::exp_sub_sum_f64(x, out, m) }
+    unsafe fn exp_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::exp_f64_ptr(x, out, n) }
+    unsafe fn sigmoid_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::sigmoid_f64_ptr(x, out, n) }
+    unsafe fn log_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::log_f64_ptr(x, out, n) }
+    unsafe fn tanh_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::tanh_f64_ptr(x, out, n) }
+    unsafe fn gelu_ptr(x: *const Self, out: *mut Self, n: usize) { crate::simd::gelu_f64_ptr(x, out, n) }
+    unsafe fn exp_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, m: Self) -> Self {
+        crate::simd::exp_sub_sum_f64_ptr(x, out, n, m)
+    }
+    unsafe fn exp_scale_sub_sum_ptr(x: *const Self, out: *mut Self, n: usize, scale: Self, m: Self) -> Self {
+        crate::simd::exp_scale_sub_sum_f64_ptr(x, out, n, scale, m)
+    }
+    unsafe fn layer_norm_row_checked(
+        x: *const Self,
+        w: Option<*const Self>,
+        b: Option<*const Self>,
+        out: *mut Self,
+        norm_out: Option<*mut Self>,
+        n: usize,
+        eps: Self,
+        check_finite: bool,
+    ) -> (Self, bool) {
+        crate::simd::layer_norm_row_f64_checked(x, w, b, out, norm_out, n, eps, check_finite)
+    }
     fn simd_sum(x: &[Self]) -> Self { crate::simd::sum_f64(x) }
     fn simd_max(x: &[Self], init: Self) -> Self { crate::simd::max_f64(x, init) }
     fn simd_min(x: &[Self], init: Self) -> Self { crate::simd::min_f64(x, init) }
     fn simd_sum_sq(x: &[Self]) -> Self { crate::simd::sum_sq_f64(x) }
     fn simd_abs_max(x: &[Self]) -> Self { crate::simd::abs_max_f64(x) }
+    fn simd_bad_slice(x: &[Self]) -> bool { crate::numerics::bad_f64_slice(x) }
 }
 
 /// Plain-old-data element: every bit pattern is a valid value, so a reused

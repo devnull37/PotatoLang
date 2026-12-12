@@ -297,17 +297,13 @@ impl Tensor {
         Self::arange_dtype(start, end, step, DType::F32)
     }
     /// Direct integer `arange` writing straight into an uninitialized aligned buffer
-    /// (zero intermediate `Vec`, zero redundant `calloc` zeroing).
+    /// using AVX2 vector fills (zero intermediate `Vec`, zero redundant `calloc` zeroing).
     pub fn arange_int(start: i64, step: i64, n: usize, dtype: DType) -> Result<Tensor> {
         match dtype {
             DType::I64 => {
                 let b = unsafe {
                     ABuf::<i64>::from_uninit_fn(n, |dst| {
-                        let mut v = start;
-                        for i in 0..n {
-                            dst.add(i).write(v);
-                            v = v.wrapping_add(step);
-                        }
+                        crate::simd::arange_i64(dst, n, start, step);
                     })
                 };
                 Ok(Self::from_buf(b, [n]))
@@ -315,11 +311,7 @@ impl Tensor {
             DType::I32 => {
                 let b = unsafe {
                     ABuf::<i32>::from_uninit_fn(n, |dst| {
-                        let mut v = start;
-                        for i in 0..n {
-                            dst.add(i).write(v as i32);
-                            v = v.wrapping_add(step);
-                        }
+                        crate::simd::arange_i32(dst, n, start as i32, step as i32);
                     })
                 };
                 Ok(Self::from_buf(b, [n]))
@@ -339,9 +331,7 @@ impl Tensor {
             DType::F32 => {
                 let b = unsafe {
                     ABuf::<f32>::from_uninit_fn(n, |dst| {
-                        for i in 0..n {
-                            dst.add(i).write((start + step * i as f64) as f32);
-                        }
+                        crate::simd::arange_f32(dst, n, start, step);
                     })
                 };
                 Self::from_buf(b, [n])
@@ -349,9 +339,7 @@ impl Tensor {
             DType::F64 => {
                 let b = unsafe {
                     ABuf::<f64>::from_uninit_fn(n, |dst| {
-                        for i in 0..n {
-                            dst.add(i).write(start + step * i as f64);
-                        }
+                        crate::simd::arange_f64(dst, n, start, step);
                     })
                 };
                 Self::from_buf(b, [n])
@@ -683,16 +671,98 @@ impl Tensor {
             });
             let tile_rows = r.div_ceil(TB);
             let optr = crate::storage::SyncPtr(out.as_mut_ptr());
+            let is_f32 = std::any::TypeId::of::<T>() == std::any::TypeId::of::<f32>();
+            let is_f64 = std::any::TypeId::of::<T>() == std::any::TypeId::of::<f64>();
             crate::pool::par_range(bases.len() * tile_rows, (crate::pool::par_min_elems() / (TB * c)).max(1), |s, e| {
+                #[cfg(target_arch = "x86_64")]
+                let avx2 = crate::cpu::has_avx2_fma();
                 let mut tmp = vec![[T::default(); TB]; TB];
                 for t in s..e {
                     let (plane, ti) = (t / tile_rows, t % tile_rows);
                     let (i0, i1) = (ti * TB, ((ti + 1) * TB).min(r));
                     let dst = plane * r * c;
+                    let base_p = bases[plane];
+                    #[cfg(target_arch = "x86_64")]
+                    if avx2 && is_f32 {
+                        let sp = src.as_ptr() as *const f32;
+                        let dp = optr.get() as *mut f32;
+                        let mut j0 = 0;
+                        while j0 < c {
+                            let j1 = (j0 + TB).min(c);
+                            let mut i = i0;
+                            while i + 8 <= i1 {
+                                let mut j = j0;
+                                while j + 8 <= j1 {
+                                    unsafe {
+                                        let src_blk = sp.add(at(base_p, j, sc) + i);
+                                        let dst_blk = dp.add(dst + i * c + j);
+                                        crate::simd::transpose_8x8_f32_avx2(src_blk, sc, dst_blk, c);
+                                    }
+                                    j += 8;
+                                }
+                                while j < j1 {
+                                    let col = at(base_p, j, sc);
+                                    for ii in i..i + 8 {
+                                        unsafe { *dp.add(dst + ii * c + j) = *sp.add(col + ii) };
+                                    }
+                                    j += 1;
+                                }
+                                i += 8;
+                            }
+                            while i < i1 {
+                                for j in j0..j1 {
+                                    let col = at(base_p, j, sc);
+                                    unsafe { *dp.add(dst + i * c + j) = *sp.add(col + i) };
+                                }
+                                i += 1;
+                            }
+                            j0 += TB;
+                        }
+                        continue;
+                    }
+                    #[cfg(target_arch = "x86_64")]
+                    if avx2 && is_f64 {
+                        let sp = src.as_ptr() as *const f64;
+                        let dp = optr.get() as *mut f64;
+                        let mut j0 = 0;
+                        while j0 < c {
+                            let j1 = (j0 + TB).min(c);
+                            let mut i = i0;
+                            while i + 4 <= i1 {
+                                let mut j = j0;
+                                while j + 4 <= j1 {
+                                    unsafe {
+                                        let src_blk = sp.add(at(base_p, j, sc) + i);
+                                        let dst_blk = dp.add(dst + i * c + j);
+                                        crate::simd::transpose_4x4_f64_avx2(src_blk, sc, dst_blk, c);
+                                    }
+                                    j += 4;
+                                }
+                                while j < j1 {
+                                    let col = at(base_p, j, sc);
+                                    for ii in i..i + 4 {
+                                        unsafe { *dp.add(dst + ii * c + j) = *sp.add(col + ii) };
+                                    }
+                                    j += 1;
+                                }
+                                i += 4;
+                            }
+                            while i < i1 {
+                                for j in j0..j1 {
+                                    let col = at(base_p, j, sc);
+                                    unsafe { *dp.add(dst + i * c + j) = *sp.add(col + i) };
+                                }
+                                i += 1;
+                            }
+                            j0 += TB;
+                        }
+                        continue;
+                    }
+                    let _ = (is_f32, is_f64);
                     for j0 in (0..c).step_by(TB) {
                         let j1 = (j0 + TB).min(c);
                         for j in j0..j1 {
-                            let col = at(bases[plane], j, sc);
+                            let col = at(base_p, j, sc);
                             for i in i0..i1 {
                                 tmp[i - i0][j - j0] = src[col + i];
                             }
