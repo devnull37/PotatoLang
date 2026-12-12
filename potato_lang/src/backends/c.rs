@@ -118,16 +118,25 @@ fn compatible(m:&Module,t:Ty)->bool {
     }
 }
 
-/// Compute locals of `Ty::List(_)` that are freshly created by `List`/`ListRepeat` and never
-/// aliased, passed to a call, or stored into another container (returning them at the end is fine).
-fn find_unique_lists(f: &Function, borrowed: &HashSet<LocalId>) -> HashSet<LocalId> {
-    let mut cands: HashSet<LocalId> = f.locals.iter().enumerate().skip(f.n_params)
+/// Compute `(unique_locals, eager_copy_lists)`:
+/// - `eager_copy_lists`: mutated local scalar lists (`l[i] = ...`) that never escape and are
+///   assigned from `Local(src)` (e.g. `var p = perm.copy()`). Emitting `Set(l, Local(src))` as an
+///   in-place `memcpy` into `l`'s own reusable unique buffer avoids incrementing `src->rc`, keeps
+///   BOTH `l` and `src` unique (`rc == 1`), and eliminates per-iteration heap churn.
+/// - `unique_locals`: local lists freshly created by `List`/`ListRepeat` (or eager-copied) that
+///   never escape, so in-place element writes never need `unique(c, l, false)`.
+fn find_unique_and_eager_lists(
+    m: &Module,
+    f: &Function,
+    borrowed: &HashSet<LocalId>,
+    mutated: &HashSet<LocalId>,
+) -> (HashSet<LocalId>, HashSet<LocalId>) {
+    let cands: HashSet<LocalId> = f.locals.iter().enumerate().skip(f.n_params)
         .filter(|(k, l)| matches!(l.ty, Ty::List(_)) && !borrowed.contains(&LocalId(*k as u32)))
         .map(|(k, _)| LocalId(k as u32))
         .collect();
-    if cands.is_empty() { return cands; }
-    let mut bad = HashSet::new();
-    let mut has_set = HashSet::new();
+    if cands.is_empty() { return (HashSet::new(), HashSet::new()); }
+
     fn walk_e(e: &Expr, cands: &HashSet<LocalId>, bad: &mut HashSet<LocalId>) {
         use ExprKind::*;
         match &e.kind {
@@ -145,14 +154,32 @@ fn find_unique_lists(f: &Function, borrowed: &HashSet<LocalId>) -> HashSet<Local
             I64(_) | F64(_) | Bool(_) | NoneOf(_) | Static(..) => {}
         }
     }
-    fn walk_b(ss: &[Stmt], cands: &HashSet<LocalId>, bad: &mut HashSet<LocalId>, has_set: &mut HashSet<LocalId>) {
+
+    // Pass 1: find eager-copy candidates (mutated local scalar lists assigned via Set(l, Local(src))).
+    let eager_cands: HashSet<LocalId> = cands.iter().copied()
+        .filter(|l| {
+            mutated.contains(l)
+                && matches!(f.local_ty(*l), Ty::List(el) if m.ty(el).is_scalar())
+        })
+        .collect();
+    let mut eager_bad = HashSet::new();
+    let mut has_local_copy = HashSet::new();
+    fn walk_eager(
+        ss: &[Stmt],
+        cands: &HashSet<LocalId>,
+        bad: &mut HashSet<LocalId>,
+        has_local_copy: &mut HashSet<LocalId>,
+    ) {
         for s in ss {
             match &s.kind {
                 StmtKind::Set(l, e) if cands.contains(l) => {
-                    has_set.insert(*l);
                     match &e.kind {
                         ExprKind::List(_, args) => for a in args { walk_e(a, cands, bad); },
                         ExprKind::ListRepeat(_, a, n) => { walk_e(a, cands, bad); walk_e(n, cands, bad); },
+                        ExprKind::Local(src) if src != l => {
+                            has_local_copy.insert(*l);
+                            if cands.contains(src) { bad.insert(*src); }
+                        }
                         _ => { bad.insert(*l); walk_e(e, cands, bad); }
                     }
                 }
@@ -174,20 +201,325 @@ fn find_unique_lists(f: &Function, borrowed: &HashSet<LocalId>) -> HashSet<Local
                 StmtKind::Return(Some(e)) => {
                     if !matches!(e.kind, ExprKind::Local(l) if cands.contains(&l)) { walk_e(e, cands, bad); }
                 }
-                StmtKind::If(e, a, b) => { walk_e(e, cands, bad); walk_b(a, cands, bad, has_set); walk_b(b, cands, bad, has_set); }
-                StmtKind::While(e, b) => { walk_e(e, cands, bad); walk_b(b, cands, bad, has_set); }
+                StmtKind::If(e, a, b) => { walk_e(e, cands, bad); walk_eager(a, cands, bad, has_local_copy); walk_eager(b, cands, bad, has_local_copy); }
+                StmtKind::While(e, b) => { walk_e(e, cands, bad); walk_eager(b, cands, bad, has_local_copy); }
                 StmtKind::ForRange { var, start, end, step, body } => {
                     bad.insert(*var); walk_e(start, cands, bad); walk_e(end, cands, bad);
                     if let Some(e) = step { walk_e(e, cands, bad); }
-                    walk_b(body, cands, bad, has_set);
+                    walk_eager(body, cands, bad, has_local_copy);
                 }
                 StmtKind::Break | StmtKind::Continue | StmtKind::Return(None) => {}
             }
         }
     }
-    walk_b(&f.body, &cands, &mut bad, &mut has_set);
-    cands.retain(|l| has_set.contains(l) && !bad.contains(l));
-    cands
+    let mut eager = HashSet::new();
+    if !eager_cands.is_empty() {
+        walk_eager(&f.body, &eager_cands, &mut eager_bad, &mut has_local_copy);
+        for l in &eager_cands {
+            if has_local_copy.contains(l) && !eager_bad.contains(l) {
+                eager.insert(*l);
+            }
+        }
+    }
+
+    // Pass 2: find unique_locals, treating `Set(dst, Local(src))` for `dst in eager` as non-aliasing.
+    let mut unique = cands;
+    let mut bad = HashSet::new();
+    let mut has_set = HashSet::new();
+    fn walk_b(
+        ss: &[Stmt],
+        cands: &HashSet<LocalId>,
+        eager: &HashSet<LocalId>,
+        bad: &mut HashSet<LocalId>,
+        has_set: &mut HashSet<LocalId>,
+    ) {
+        for s in ss {
+            match &s.kind {
+                StmtKind::Set(l, e) if cands.contains(l) => {
+                    has_set.insert(*l);
+                    match &e.kind {
+                        ExprKind::List(_, args) => for a in args { walk_e(a, cands, bad); },
+                        ExprKind::ListRepeat(_, a, n) => { walk_e(a, cands, bad); walk_e(n, cands, bad); },
+                        ExprKind::Local(src) if eager.contains(l) && src != l => {
+                            // Eager memcpy only reads `src` without incrementing `src->rc`.
+                        }
+                        _ => { bad.insert(*l); walk_e(e, cands, bad); }
+                    }
+                }
+                StmtKind::Set(_, e) | StmtKind::Expr(e) => walk_e(e, cands, bad),
+                StmtKind::Assign(p, e) => {
+                    walk_e(e, cands, bad);
+                    if cands.contains(&p.local) && p.path.is_empty() { bad.insert(p.local); }
+                    for el in &p.path { if let PlaceElem::Index(i) = el { walk_e(i, cands, bad); } }
+                }
+                StmtKind::Push(p, e) => {
+                    walk_e(e, cands, bad);
+                    if cands.contains(&p.local) { bad.insert(p.local); }
+                    for el in &p.path { if let PlaceElem::Index(i) = el { walk_e(i, cands, bad); } }
+                }
+                StmtKind::Pop(p, _) => {
+                    if cands.contains(&p.local) { bad.insert(p.local); }
+                    for el in &p.path { if let PlaceElem::Index(i) = el { walk_e(i, cands, bad); } }
+                }
+                StmtKind::Return(Some(e)) => {
+                    if !matches!(e.kind, ExprKind::Local(l) if cands.contains(&l)) { walk_e(e, cands, bad); }
+                }
+                StmtKind::If(e, a, b) => { walk_e(e, cands, bad); walk_b(a, cands, eager, bad, has_set); walk_b(b, cands, eager, bad, has_set); }
+                StmtKind::While(e, b) => { walk_e(e, cands, bad); walk_b(b, cands, eager, bad, has_set); }
+                StmtKind::ForRange { var, start, end, step, body } => {
+                    bad.insert(*var); walk_e(start, cands, bad); walk_e(end, cands, bad);
+                    if let Some(e) = step { walk_e(e, cands, bad); }
+                    walk_b(body, cands, eager, bad, has_set);
+                }
+                StmtKind::Break | StmtKind::Continue | StmtKind::Return(None) => {}
+            }
+        }
+    }
+    walk_b(&f.body, &unique, &eager, &mut bad, &mut has_set);
+    unique.retain(|l| has_set.contains(l) && !bad.contains(l));
+    (unique, eager)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum IdxForm {
+    VarPlus(i64),
+    InvMinusVar(LocalId),
+    InvPlusVar(LocalId),
+}
+
+#[derive(Clone, Debug)]
+struct LoopBce {
+    var: LocalId,
+    tmp_defs: HashMap<LocalId, Expr>,
+    inv_ints: HashSet<LocalId>,
+    proven_accesses: HashSet<(LocalId, IdxForm)>,
+    proven_forms: HashSet<IdxForm>,
+}
+
+impl LoopBce {
+    fn resolve_const(e: &Expr, tmp_defs: &HashMap<LocalId, Expr>, depth: usize) -> Option<i64> {
+        if depth > 8 { return None; }
+        match &e.kind {
+            ExprKind::I64(c) => Some(*c),
+            ExprKind::Local(l) => tmp_defs.get(l).and_then(|d| Self::resolve_const(d, tmp_defs, depth + 1)),
+            _ => None,
+        }
+    }
+    fn resolve_inv(e: &Expr, inv_ints: &HashSet<LocalId>, tmp_defs: &HashMap<LocalId, Expr>, depth: usize) -> Option<LocalId> {
+        if depth > 8 { return None; }
+        match &e.kind {
+            ExprKind::Local(l) if inv_ints.contains(l) => Some(*l),
+            ExprKind::Local(l) => tmp_defs.get(l).and_then(|d| Self::resolve_inv(d, inv_ints, tmp_defs, depth + 1)),
+            _ => None,
+        }
+    }
+    fn resolve_idx(
+        e: &Expr,
+        var: LocalId,
+        tmp_defs: &HashMap<LocalId, Expr>,
+        inv_ints: &HashSet<LocalId>,
+        depth: usize,
+    ) -> Option<IdxForm> {
+        if depth > 8 { return None; }
+        match &e.kind {
+            ExprKind::Local(l) if *l == var => Some(IdxForm::VarPlus(0)),
+            ExprKind::Local(l) => tmp_defs.get(l).and_then(|d| Self::resolve_idx(d, var, tmp_defs, inv_ints, depth + 1)),
+            ExprKind::Binary(BinOp::Add, a, b) => {
+                if Self::resolve_idx(a, var, tmp_defs, inv_ints, depth + 1) == Some(IdxForm::VarPlus(0)) {
+                    if let Some(c) = Self::resolve_const(b, tmp_defs, depth + 1) {
+                        if (0..=16).contains(&c) { return Some(IdxForm::VarPlus(c)); }
+                    }
+                    if let Some(k) = Self::resolve_inv(b, inv_ints, tmp_defs, depth + 1) {
+                        return Some(IdxForm::InvPlusVar(k));
+                    }
+                }
+                if Self::resolve_idx(b, var, tmp_defs, inv_ints, depth + 1) == Some(IdxForm::VarPlus(0)) {
+                    if let Some(c) = Self::resolve_const(a, tmp_defs, depth + 1) {
+                        if (0..=16).contains(&c) { return Some(IdxForm::VarPlus(c)); }
+                    }
+                    if let Some(k) = Self::resolve_inv(a, inv_ints, tmp_defs, depth + 1) {
+                        return Some(IdxForm::InvPlusVar(k));
+                    }
+                }
+                None
+            }
+            ExprKind::Binary(BinOp::Sub, a, b) => {
+                if Self::resolve_idx(b, var, tmp_defs, inv_ints, depth + 1) == Some(IdxForm::VarPlus(0)) {
+                    if let Some(k) = Self::resolve_inv(a, inv_ints, tmp_defs, depth + 1) {
+                        return Some(IdxForm::InvMinusVar(k));
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+    fn proves_index(&self, list: LocalId, idx: &Expr) -> bool {
+        Self::resolve_idx(idx, self.var, &self.tmp_defs, &self.inv_ints, 0)
+            .is_some_and(|form| self.proven_accesses.contains(&(list, form)))
+    }
+    fn proves_arith(&self, e: &Expr) -> bool {
+        Self::resolve_idx(e, self.var, &self.tmp_defs, &self.inv_ints, 0)
+            .is_some_and(|form| self.proven_forms.contains(&form))
+    }
+}
+
+/// Analyze a `for var in range(0, hi, 1)` loop body for hoistable list bounds checks.
+/// Returns `(LoopBce, guard_expr)` where `guard_expr` assumes `hi{n} > 0`.
+fn analyze_loop_bce(
+    g: &Gen<'_>,
+    var: LocalId,
+    n: usize,
+    body: &[Stmt],
+    initialized_before: &HashSet<LocalId>,
+) -> Option<(LoopBce, String)> {
+    // Require a flat loop body without nested loops, calls, list growth/shrink, or ListRepeat.
+    fn body_ok(ss: &[Stmt], var: LocalId, write_counts: &mut [usize], list_reassigned: &mut HashSet<LocalId>) -> bool {
+        fn expr_ok(e: &Expr) -> bool {
+            use ExprKind::*;
+            match &e.kind {
+                Call(..) | CallHost(..) | ListRepeat(..) => false,
+                Unary(_, a) | Some(_, a) | IsNone(a) | Unwrap(a) | Field(a, _) | Len(a) => expr_ok(a),
+                Binary(_, a, b) | Index(a, b) | TensorDim(a, b) => expr_ok(a) && expr_ok(b),
+                Cond(c, a, b) => expr_ok(c) && expr_ok(a) && expr_ok(b),
+                Record(_, xs) | List(_, xs) => xs.iter().all(expr_ok),
+                TensorGet(a, ix) => expr_ok(a) && ix.iter().all(expr_ok),
+                I64(_) | F64(_) | Bool(_) | NoneOf(_) | Local(_) | Static(..) => true,
+            }
+        }
+        for s in ss {
+            match &s.kind {
+                StmtKind::ForRange { .. } | StmtKind::While(..) | StmtKind::Push(..) | StmtKind::Pop(..) => return false,
+                StmtKind::Set(l, e) => {
+                    if *l == var || !expr_ok(e) { return false; }
+                    write_counts[l.0 as usize] += 1;
+                    list_reassigned.insert(*l);
+                }
+                StmtKind::Assign(p, e) => {
+                    if !expr_ok(e) { return false; }
+                    if p.path.is_empty() {
+                        if p.local == var { return false; }
+                        write_counts[p.local.0 as usize] += 1;
+                        list_reassigned.insert(p.local);
+                    } else {
+                        for el in &p.path {
+                            if let PlaceElem::Index(ix) = el {
+                                if !expr_ok(ix) { return false; }
+                            }
+                        }
+                    }
+                }
+                StmtKind::Expr(e) | StmtKind::Return(Some(e)) => { if !expr_ok(e) { return false; } }
+                StmtKind::If(c, a, b) => {
+                    if !expr_ok(c) || !body_ok(a, var, write_counts, list_reassigned) || !body_ok(b, var, write_counts, list_reassigned) {
+                        return false;
+                    }
+                }
+                StmtKind::Break | StmtKind::Continue | StmtKind::Return(None) => {}
+            }
+        }
+        true
+    }
+    let mut write_counts = vec![0usize; g.f.locals.len()];
+    let mut list_reassigned = HashSet::new();
+    if !body_ok(body, var, &mut write_counts, &mut list_reassigned) {
+        return None;
+    }
+
+    let inv_ints: HashSet<LocalId> = initialized_before.iter().copied()
+        .filter(|l| *l != var && g.f.local_ty(*l) == Ty::I64 && write_counts[l.0 as usize] == 0)
+        .collect();
+
+    // Collect top-level single-def temporaries defined before any read in `body`.
+    let mut tmp_defs: HashMap<LocalId, Expr> = HashMap::new();
+    let mut seen_reads: HashSet<LocalId> = HashSet::new();
+    for s in body {
+        if let StmtKind::Set(l, e) = &s.kind {
+            if write_counts[l.0 as usize] == 1 && !seen_reads.contains(l) {
+                let mut only_inv = true;
+                expr_locals(e, &mut |r, _| {
+                    if r != var && !inv_ints.contains(&r) && !tmp_defs.contains_key(&r) {
+                        only_inv = false;
+                    }
+                });
+                if only_inv {
+                    tmp_defs.insert(*l, e.clone());
+                }
+            }
+        }
+        stmt_locals(s, &mut |r, write| { if !write { seen_reads.insert(r); } });
+    }
+
+    // Collect hoistable (list, IdxForm) accesses.
+    let mut accesses: Vec<(LocalId, IdxForm)> = Vec::new();
+    let mut seen_acc: HashSet<(LocalId, IdxForm)> = HashSet::new();
+    let mut record = |list: LocalId, idx: &Expr| {
+        if !initialized_before.contains(&list)
+            || list_reassigned.contains(&list)
+            || g.arrays.contains_key(&list)
+            || !matches!(g.f.local_ty(list), Ty::List(_))
+        {
+            return;
+        }
+        if let Some(form) = LoopBce::resolve_idx(idx, var, &tmp_defs, &inv_ints, 0) {
+            if seen_acc.insert((list, form)) {
+                accesses.push((list, form));
+            }
+        }
+    };
+    fn walk_acc(ss: &[Stmt], record: &mut impl FnMut(LocalId, &Expr)) {
+        fn walk_expr(e: &Expr, record: &mut impl FnMut(LocalId, &Expr)) {
+            use ExprKind::*;
+            match &e.kind {
+                Index(a, b) => {
+                    if let Local(list) = a.kind { record(list, b); } else { walk_expr(a, record); }
+                    walk_expr(b, record);
+                }
+                Unary(_, a) | Some(_, a) | IsNone(a) | Unwrap(a) | Field(a, _) | Len(a) => walk_expr(a, record),
+                Binary(_, a, b) | ListRepeat(_, a, b) | TensorDim(a, b) => { walk_expr(a, record); walk_expr(b, record); }
+                Cond(c, a, b) => { walk_expr(c, record); walk_expr(a, record); walk_expr(b, record); }
+                Call(_, xs) | CallHost(_, xs) | Record(_, xs) | List(_, xs) => for x in xs { walk_expr(x, record); },
+                TensorGet(a, ix) => { walk_expr(a, record); for x in ix { walk_expr(x, record); } }
+                I64(_) | F64(_) | Bool(_) | NoneOf(_) | Local(_) | Static(..) => {}
+            }
+        }
+        for s in ss {
+            match &s.kind {
+                StmtKind::Set(_, e) | StmtKind::Expr(e) | StmtKind::Return(Some(e)) => walk_expr(e, record),
+                StmtKind::Assign(p, e) => {
+                    walk_expr(e, record);
+                    if let Some(PlaceElem::Index(ix)) = p.path.first() {
+                        record(p.local, ix);
+                    }
+                    for el in &p.path {
+                        if let PlaceElem::Index(ix) = el { walk_expr(ix, record); }
+                    }
+                }
+                StmtKind::If(c, a, b) => { walk_expr(c, record); walk_acc(a, record); walk_acc(b, record); }
+                _ => {}
+            }
+        }
+    }
+    walk_acc(body, &mut record);
+    if accesses.is_empty() {
+        return None;
+    }
+
+    let mut guards = Vec::with_capacity(accesses.len());
+    let mut proven_forms = HashSet::new();
+    for &(list, form) in &accesses {
+        proven_forms.insert(form);
+        let l = list.0;
+        let g_str = match form {
+            IdxForm::VarPlus(0) => format!("(hi{n}<=l{l}->len)"),
+            IdxForm::VarPlus(c) => format!("(l{l}->len>=INT64_C({c})&&hi{n}<=l{l}->len-INT64_C({c}))"),
+            IdxForm::InvMinusVar(k) => format!("(l{}>=hi{n}-INT64_C(1)&&l{}<l{l}->len)", k.0, k.0),
+            IdxForm::InvPlusVar(k) => format!("(hi{n}<=l{l}->len&&l{}>=INT64_C(0)&&l{}<=l{l}->len-hi{n})", k.0, k.0),
+        };
+        guards.push(g_str);
+    }
+    let bce = LoopBce { var, tmp_defs, inv_ints, proven_accesses: seen_acc, proven_forms };
+    Some((bce, guards.join("&&")))
 }
 
 /// Collect locals mutated in-place by `Assign(p, _)` (non-empty path), `Push`, or `Pop`.
@@ -209,7 +541,7 @@ fn find_mutated_lists(f: &Function) -> HashSet<LocalId> {
 }
 
 type Facts=(HashMap<LocalId,LocalId>,HashMap<LocalId,LocalId>,HashSet<(LocalId,LocalId,bool)>,HashMap<LocalId,i64>,HashMap<LocalId,ranges::Range>,HashMap<LocalId,ranges::Range>,HashMap<LocalId,ranges::Range>,HashMap<LocalId,LocalId>);
-struct Gen<'a> { lower:&'a Lowered, f:&'a Function, next:usize, aliases:HashMap<LocalId,LocalId>, lengths:HashMap<LocalId,LocalId>, ints:HashMap<LocalId,i64>, initialized:HashSet<LocalId>, proofs:HashSet<(LocalId,LocalId,bool)>, deferred:bool, float_deferred:bool, float_local:bool, borrowed:&'a [HashSet<LocalId>], borrowed_here:HashSet<LocalId>, owners:HashSet<LocalId>, movable:HashSet<LocalId>, regions:Vec<(String,Ty,String,Ty)>, region_candidate:bool, ranges:HashMap<LocalId,ranges::Range>, sizes:HashMap<LocalId,ranges::Range>, elem_ranges:HashMap<LocalId,ranges::Range>, list_same_len:HashMap<LocalId,LocalId>, unique_locals:HashSet<LocalId>, mutated_lists:HashSet<LocalId>, proven_trees:&'a [Option<depth::ProvenAdditive>], range_enabled:bool, arrays:HashMap<LocalId,usize>, skip_check:bool, effectful:&'a [bool], loop_depth:usize, lazy:HashSet<LocalId>, me:usize, clones:&'a [bool], nodepth:bool, ret_unchecked:&'a [bool], acc_active:HashSet<LocalId>, lazy_arrays:HashSet<LocalId>, defs:HashMap<LocalId,Expr>, access:Vec<(usize,usize)> }
+struct Gen<'a> { lower:&'a Lowered, f:&'a Function, next:usize, aliases:HashMap<LocalId,LocalId>, lengths:HashMap<LocalId,LocalId>, ints:HashMap<LocalId,i64>, initialized:HashSet<LocalId>, proofs:HashSet<(LocalId,LocalId,bool)>, deferred:bool, float_deferred:bool, float_local:bool, borrowed:&'a [HashSet<LocalId>], borrowed_here:HashSet<LocalId>, owners:HashSet<LocalId>, movable:HashSet<LocalId>, regions:Vec<(String,Ty,String,Ty)>, region_candidate:bool, ranges:HashMap<LocalId,ranges::Range>, sizes:HashMap<LocalId,ranges::Range>, elem_ranges:HashMap<LocalId,ranges::Range>, list_same_len:HashMap<LocalId,LocalId>, unique_locals:HashSet<LocalId>, eager_copy_lists:HashSet<LocalId>, mutated_lists:HashSet<LocalId>, bce:Option<LoopBce>, proven_trees:&'a [Option<depth::ProvenAdditive>], range_enabled:bool, arrays:HashMap<LocalId,usize>, skip_check:bool, effectful:&'a [bool], loop_depth:usize, lazy:HashSet<LocalId>, me:usize, clones:&'a [bool], nodepth:bool, ret_unchecked:&'a [bool], acc_active:HashSet<LocalId>, lazy_arrays:HashSet<LocalId>, defs:HashMap<LocalId,Expr>, access:Vec<(usize,usize)> }
 impl<'a> Gen<'a> {
     fn m(&self)->&Module { &self.lower.module }
     fn t(&self,e:&Expr)->Result<Ty,String> { verify::type_of(self.m(),self.f,e).ok_or_else(||"unit expression".into()) }
@@ -282,8 +614,8 @@ impl<'a> Gen<'a> {
     fn array_live(&self,l:LocalId)->String {if self.initialized.contains(&l){String::new()}else{format!("if(!live{})fault(c);",l.0)}}
     fn array_idx(&self,k:&str,range:Option<ranges::Range>,n:usize)->String {
         match range {
-            Some(r) if self.range_enabled&&r.0>=0&&r.1<n as i128=>format!("(bounded?{k}:index_at(c,{k},{n}))"),
-            Some(r) if self.range_enabled&&r.0>=0=>format!("(bounded?index_positive(c,{k},{n}):index_at(c,{k},{n}))"),
+            Some(r) if self.range_enabled&&r.0>=0&&r.1<n as i128=>format!("(__builtin_expect(bounded,1)?{k}:index_at(c,{k},{n}))"),
+            Some(r) if self.range_enabled&&r.0>=0=>format!("(__builtin_expect(bounded,1)?index_positive(c,{k},{n}):index_at(c,{k},{n}))"),
             _=>format!("index_at(c,{k},{n})"),
         }
     }
@@ -371,7 +703,31 @@ impl<'a> Gen<'a> {
                     if (at==Ty::I64 && bt==Ty::F64)||(at==Ty::F64 && bt==Ty::I64) {format!("({}ptl_aot_cmp({},{}) {sign} 0)",if at==Ty::F64{"-"}else{""},if at==Ty::I64{&v}else{&w},if at==Ty::I64{&w}else{&v})}
                     else if !at.is_scalar() {if !matches!(op,BinOp::Eq|BinOp::Ne) {return Err("compound ordering".into())} format!("{}eq_{}({v},{w})",if *op==BinOp::Ne{"!"}else{""},key(at))}else{format!("({v} {sign} {w})")}
                 }else if at==Ty::I64 && bt==Ty::I64 {match op {
-                    BinOp::Add|BinOp::Sub|BinOp::Mul=>{let op=match op {BinOp::Add=>"add",BinOp::Sub=>"sub",_=>"mul"};let checked=self.integer(op,&v,&w);if safe {format!("(bounded?({v}{}{w}):{checked})",match op {"add"=>"+","sub"=>"-",_=>"*"})}else{checked}},BinOp::Div=>format!("true_div(c,{v},{w})"),BinOp::FloorDiv|BinOp::Mod=>{let op=if *op==BinOp::FloorDiv{"idiv"}else{"imod"};if safe&&nonnegative {format!("(bounded?({v}{}{w}):{op}(c,{v},{w}))",if op=="idiv"{"/"}else{"%"})}else{format!("{op}(c,{v},{w})")}},BinOp::Pow=>format!("ipow(c,{v},{w})"),BinOp::Shl=>format!("shl(c,{v},{w})"),BinOp::Shr=>format!("shr(c,{v},{w})"),BinOp::BitAnd=>format!("({v}&{w})"),BinOp::BitOr=>format!("({v}|{w})"),BinOp::BitXor=>format!("({v}^{w})"),BinOp::Min=>format!("({w}<{v}?{w}:{v})"),BinOp::Max=>format!("({w}>{v}?{w}:{v})"),_=>return Err(format!("integer op {op:?}"))}
+                    BinOp::Add|BinOp::Sub|BinOp::Mul=>{
+                        let sym=match op {BinOp::Add=>"+",BinOp::Sub=>"-",_=>"*"};
+                        if matches!(op,BinOp::Add|BinOp::Sub) && self.bce.as_ref().is_some_and(|b|b.proves_arith(e)) {
+                            format!("({v}{sym}{w})")
+                        } else {
+                            let op=match op {BinOp::Add=>"add",BinOp::Sub=>"sub",_=>"mul"};
+                            let checked=self.integer(op,&v,&w);
+                            if safe {format!("(__builtin_expect(bounded,1)?({v}{sym}{w}):{checked})")}else{checked}
+                        }
+                    },
+                    BinOp::Div=>format!("true_div(c,{v},{w})"),
+                    BinOp::FloorDiv|BinOp::Mod=>{
+                        if let std::option::Option::Some(c_val)=self.constant(b).filter(|&c|c>0&&(c&(c-1))==0) {
+                            if *op==BinOp::FloorDiv {
+                                let shift=c_val.trailing_zeros();
+                                if shift==0 {v.clone()} else {format!("({v}>>{shift})")}
+                            } else {
+                                format!("({v}&INT64_C({}))",c_val-1)
+                            }
+                        } else {
+                            let op=if *op==BinOp::FloorDiv{"idiv"}else{"imod"};
+                            if safe&&nonnegative {format!("(__builtin_expect(bounded,1)?({v}{}{w}):{op}(c,{v},{w}))",if op=="idiv"{"/"}else{"%"})}else{format!("{op}(c,{v},{w})")}
+                        }
+                    },
+                    BinOp::Pow=>format!("ipow(c,{v},{w})"),BinOp::Shl=>format!("shl(c,{v},{w})"),BinOp::Shr=>format!("shr(c,{v},{w})"),BinOp::BitAnd=>format!("({v}&{w})"),BinOp::BitOr=>format!("({v}|{w})"),BinOp::BitXor=>format!("({v}^{w})"),BinOp::Min=>format!("({w}<{v}?{w}:{v})"),BinOp::Max=>format!("({w}>{v}?{w}:{v})"),_=>return Err(format!("integer op {op:?}"))}
                 }else{match op {
                     BinOp::Add|BinOp::Sub|BinOp::Mul=>{let plain=format!("{v}{}{w}",match op {BinOp::Add=>"+",BinOp::Sub=>"-",_=>"*"});if skip&&chain {plain}else{self.finite(&plain,&v,&w)}},BinOp::Div if self.float_deferred=>{if skip&&chain {format!("{v}/{w}")}else{self.finite(&format!("{v}/{w}"),&v,&w)}},BinOp::Div=>format!("fdiv(c,{v},{w})"),BinOp::FloorDiv=>format!("ffloor(c,{v},{w})"),BinOp::Mod=>format!("fmodulo(c,{v},{w})"),BinOp::Pow=>format!("({{double r=ptl_aot_pow(c->rt,{v},{w}); check(c); r;}})"),BinOp::Atan2=>self.finite(&format!("atan2({v},{w})"),&v,&w),BinOp::Hypot=>self.finite(&format!("ptl_aot_hypot({v},{w})"),&v,&w),BinOp::Min=>format!("({w}<{v}?{w}:{v})"),BinOp::Max=>format!("({w}>{v}?{w}:{v})"),_=>return Err(format!("float op {op:?}"))}}
                 ;let result=self.fresh();format!("({{ {} {v}={x}; {} {w}={y}; {} {result}={r}; {} {} {result}; }})",ty(at),ty(bt),ty(t.ok_or("binary type")?),drop(at,&v),drop(bt,&w))
@@ -406,9 +762,9 @@ impl<'a> Gen<'a> {
                 }) {
                     let pt=self.proven_trees[id.0 as usize].as_ref().unwrap();
                     let lv=&names[pt.list_param];let iv=&names[pt.idx_param];
-                    format!("((depth<=950&&{iv}>=0&&({lv})->len<=INT64_C(1000000000))?fn{}p((const int64_t*)(({lv})+1),({lv})->len,{iv}):fn{}{tail})",id.0,id.0)
+                    format!("(__builtin_expect(depth<=950&&{iv}>=0&&({lv})->len<=INT64_C(1000000000),1)?fn{}p((const int64_t*)(({lv})+1),({lv})->len,{iv}):fn{}{tail})",id.0,id.0)
                 }
-                else if proven {format!("(bounded?fn{}b{tail}:fn{}{tail})",id.0,id.0)}else{format!("fn{}{tail}",id.0)};
+                else if proven {format!("(__builtin_expect(bounded,1)?fn{}b{tail}:fn{}{tail})",id.0,id.0)}else{format!("fn{}{tail}",id.0)};
                 let call=if self.ret_unchecked[id.0 as usize]&&!skip {format!("({{double rc={call};dfinite(&float_overflow,rc,rc,rc);rc;}})")}else{call};
                 if cleanup.is_empty() {format!("({{{pre}{call};}})")}
                 else if let std::option::Option::Some(t)=f.ret {let r=self.fresh();format!("({{{pre}{} {r}={call};{cleanup}{r};}})",ty(t))}
@@ -443,8 +799,8 @@ impl<'a> Gen<'a> {
                 format!("({{int64_t {k}={kx};{}{} {r}=a{}[{idx}];{}{r};}})",self.array_live(l),ty(self.array_elem(l)),l.0,if self.lazy_arrays.contains(&l)&&!skip {format!("dfinite(&float_overflow,{r},{r},{r});")}else{String::new()})
             },
             Len(a)=>{let(x,own)=self.borrow(a)?;let p=self.fresh();format!("({{List *{p}={x};int64_t n={p}->len;{} n;}})",if own{drop(self.t(a)?,&p)}else{String::new()})},
-            Index(a,b)=>{let Ty::List(el)=self.t(a)? else{return Err("nonlist index".into())};let et=self.m().ty(el);let(x,own)=self.borrow(a)?;let(p,k,r)=(self.fresh(),self.fresh(),self.fresh());let pair=self.local(a).zip(self.local(b));let proven=pair.is_some_and(|(x,y)|self.proofs.contains(&(x,y,true)));let below=!proven&&self.range_enabled&&pair.is_some_and(|(x,y)|self.proofs.contains(&(x,y,false)))&&ranges::expr(self,b).is_some_and(|r|r.0>=0);let small=self.range_enabled&&self.local(a).and_then(|l|self.sizes.get(&l)).zip(ranges::expr(self,b)).is_some_and(|(n,i)|i.0>=0&&i.1<n.0);
-                let idx=if proven{k.clone()}else if small||below{format!("(bounded?{k}:index_at(c,{k},{p}->len))")}else if self.range_enabled&&ranges::expr(self,b).is_some_and(|r|r.0>=0){format!("(bounded?index_positive(c,{k},{p}->len):index_at(c,{k},{p}->len))")}else{format!("index_at(c,{k},{p}->len)")};format!("({{List *{p}={x};int64_t {k}={};{} *restrict data=({}*)({p}+1);{} {r}={};{} {r};}})",self.expr(b)?,ty(et),ty(et),ty(et),copy(et,&format!("data[{idx}]")),if own{drop(Ty::List(el),&p)}else{String::new()})},
+            Index(a,b)=>{let Ty::List(el)=self.t(a)? else{return Err("nonlist index".into())};let et=self.m().ty(el);let(x,own)=self.borrow(a)?;let(p,k,r)=(self.fresh(),self.fresh(),self.fresh());let pair=self.local(a).zip(self.local(b));let bce_proven=matches!(a.kind,ExprKind::Local(al) if self.bce.as_ref().is_some_and(|bc|bc.proves_index(al,b)));let proven=bce_proven||pair.is_some_and(|(x,y)|self.proofs.contains(&(x,y,true)));let below=!proven&&self.range_enabled&&pair.is_some_and(|(x,y)|self.proofs.contains(&(x,y,false)))&&ranges::expr(self,b).is_some_and(|r|r.0>=0);let small=self.range_enabled&&self.local(a).and_then(|l|self.sizes.get(&l)).zip(ranges::expr(self,b)).is_some_and(|(n,i)|i.0>=0&&i.1<n.0);
+                let idx=if proven{k.clone()}else if small||below{format!("(__builtin_expect(bounded,1)?{k}:index_at(c,{k},{p}->len))")}else if self.range_enabled&&ranges::expr(self,b).is_some_and(|r|r.0>=0){format!("(__builtin_expect(bounded,1)?index_positive(c,{k},{p}->len):index_at(c,{k},{p}->len))")}else{format!("index_at(c,{k},{p}->len)")};format!("({{List *{p}={x};int64_t {k}={};{} *restrict data=({}*)({p}+1);{} {r}={};{} {r};}})",self.expr(b)?,ty(et),ty(et),ty(et),copy(et,&format!("data[{idx}]")),if own{drop(Ty::List(el),&p)}else{String::new()})},
             TensorDim(a,b)=>{let(p,k)=(self.fresh(),self.fresh());format!("({{Tensor *{p}={};int64_t {k}=index_at(c,{}, {p}->rank);int64_t r={p}->shape[{k}];ptl_aot_tensor_drop({p});r;}})",self.expr(a)?,self.expr(b)?)},
             TensorGet(a,indices)=>{let Ty::Tensor(dtype,_) = self.t(a)? else{unreachable!()};let p=self.fresh();let mut pre=format!("Tensor *{p}={};int64_t off=0;",self.expr(a)?);for(j,e)in indices.iter().enumerate(){write!(pre,"off+=index_at(c,{}, {p}->shape[{j}])*{p}->strides[{j}];",self.expr(e)?).unwrap();}let et=match dtype{DType::F32=>"float",DType::F64=>"double",DType::I32=>"int32_t",DType::I64=>"int64_t",DType::Bool=>"bool"};format!("({{{pre}{} *restrict data=({et}*){p}->data;{} r=data[off];ptl_aot_tensor_drop({p});r;}})",et,ty(t.unwrap()))},
         })
@@ -456,17 +812,20 @@ impl<'a> Gen<'a> {
             PlaceElem::Field(n)=>{let Ty::Rec(r)=t else{return Err("field place".into())};t=self.m().record(r).fields[*n as usize].1;v=format!("{v}.f{n}");},
             PlaceElem::Index(e)=>{let Ty::List(el)=t else{return Err("index place".into())};let k=self.fresh();
                 let root=self.root(p.local);
-                let proven_write=pi==0 && self.local(e).is_some_and(|idx|{
-                    self.proofs.contains(&(root,idx,true))
-                        || self.list_same_len.get(&root).is_some_and(|u|self.proofs.contains(&(*u,idx,true)))
-                });
+                let proven_write=pi==0 && (
+                    self.bce.as_ref().is_some_and(|bc|bc.proves_index(p.local,e))
+                    || self.local(e).is_some_and(|idx|{
+                        self.proofs.contains(&(root,idx,true))
+                            || self.list_same_len.get(&root).is_some_and(|u|self.proofs.contains(&(*u,idx,true)))
+                    })
+                );
                 let small=self.range_enabled&&self.sizes.get(&root).zip(ranges::expr(self,e)).is_some_and(|(n,i)|i.0>=0&&i.1<n.0);
                 let x=self.expr(e)?;
-                let idx=if proven_write{x}else if small{format!("(bounded?{x}:index_at(c,{x},({v})->len))")}else{format!("index_at(c,{x},({v})->len)")};
+                let idx=if proven_write{x}else if small{format!("(__builtin_expect(bounded,1)?{x}:index_at(c,{x},({v})->len))")}else{format!("index_at(c,{x},({v})->len)")};
                 if pi==0 && self.unique_locals.contains(&p.local) {
                     write!(pre,"int64_t {k}={idx};").unwrap();
                 }else{
-                    write!(pre,"int64_t {k}={idx};if(({v})->rc!=1){{{}}}{v}=unique(c,{v},false);",self.barrier()).unwrap();
+                    write!(pre,"int64_t {k}={idx};if(__builtin_expect(({v})->rc!=1,0)){{{}}}{v}=unique(c,{v},false);",self.barrier()).unwrap();
                 }
                 t=self.m().ty(el);v=format!("(({}*)({v}+1))[{k}]",ty(t));},
         }}
@@ -514,6 +873,31 @@ impl<'a> Gen<'a> {
                 writeln!(out,"{{{} {v}={x};int64_t {k}={kx};{}a{}[{idx}]={v};}}",ty(et),self.array_live(p.local),p.local.0).unwrap();
                 self.initialized.insert(p.local);self.invalidate(p.local);
             },
+            Set(l,e) if self.eager_copy_lists.contains(l) && matches!(e.kind, ExprKind::Local(src) if src != *l) => {
+                let ExprKind::Local(src) = e.kind else { unreachable!() };
+                let Ty::List(el) = self.f.local_ty(*l) else { unreachable!() };
+                let et = self.m().ty(el);
+                let size = self.local(e).and_then(|root| self.sizes.get(&root).copied()).or_else(|| self.sizes.get(&src).copied());
+                let elem_range = self.elem_range_of(e);
+                let src_root = self.root(src);
+                let v_src = self.fresh();
+                let v_n = self.fresh();
+                let src_expr = self.read_local(src);
+                let barrier = self.barrier();
+                let drop_old = drop(Ty::List(el), &format!("l{}", l.0));
+                writeln!(
+                    out,
+                    "{{List *{v_src}={src_expr};int64_t {v_n}={v_src}->len;if(__builtin_expect(!l{0}||l{0}->cap<{v_n},0)){{{barrier}{drop_old}l{0}=new_scalar_list(c,{1},{v_n});}}else{{l{0}->len={v_n};}}if(__builtin_expect({v_n}>0,1)){{ptl_copy_scalar((void*)(l{0}+1),(const void*)({v_src}+1),{v_n},sizeof({2}));}}live{0}=true;}}",
+                    l.0, el.0, ty(et)
+                ).unwrap();
+                self.initialized.insert(*l);
+                self.invalidate(*l);
+                self.sizes.remove(l);
+                if let Some(r) = size { self.sizes.insert(*l, r); }
+                if let Some(r) = elem_range { self.elem_ranges.insert(*l, r); }
+                self.list_same_len.insert(*l, src_root);
+                self.proofs.retain(|(_, i, _)| *i != *l);
+            },
             Set(l,e)=>{let range=ranges::expr(self,e);let size=match &e.kind {
                 ExprKind::List(_,args)=>Some(ranges::Range(args.len() as i128,args.len() as i128)),
                 ExprKind::ListRepeat(_,_,n)=>ranges::expr(self,n).map(|r|ranges::Range(r.0.max(0),r.1.max(0))),
@@ -552,7 +936,7 @@ impl<'a> Gen<'a> {
                     (false,false)=>{self.initialized.retain(|l|after_yes.contains(l));let joined=Self::join(st_yes,st_no);self.set_facts(joined);},
                 }
                 writeln!(out,"if({cond}){{{yes}}}else{{{no}}}").unwrap();},
-            While(e,b)=>{let bound=loops::short(self,e,b);let short=bound.is_some();let before=self.initialized.clone();self.invalidate_loop(b);let range_exit=self.ranges.clone();let size_exit=self.sizes.clone();if let Some((k,initial,limit))=bound {self.ranges.insert(k,ranges::Range(initial as i128,limit as i128));}self.proofs.clear();let accs:Vec<LocalId>=if self.float_deferred&&self.float_local{lazy::accumulators(self.f,b,self.effectful,&before).into_iter().filter(|l|!self.acc_active.contains(l)).collect()}else{vec![]};for l in &accs{self.acc_active.insert(*l);}let cond=self.expr(e)?;self.loop_depth+=1;let body=self.block(b);self.loop_depth-=1;for l in &accs{self.acc_active.remove(l);}let body=body?;let exit_checks:String=accs.iter().map(|l|format!("dfinite(&float_overflow,l{0},l{0},l{0});",l.0)).collect();let n=self.fresh();let outer=self.loop_depth==0;let poll_barrier=self.barrier();let exit_barrier=if outer{poll_barrier.clone()}else{String::new()};if short {writeln!(out,"while({cond}){{{body}}}{exit_checks}{exit_barrier}").unwrap();}else{writeln!(out,"{{unsigned {n}=0;while({cond}){{if(++{n}==1024){{{poll_barrier}{n}=0;}}{body}}}{exit_checks}{exit_barrier}}}").unwrap();}self.initialized=before;self.ranges=range_exit;self.sizes=size_exit;self.aliases.clear();self.lengths.clear();self.ints.clear();},
+            While(e,b)=>{let bound=loops::short(self,e,b);let short=bound.is_some();let before=self.initialized.clone();self.invalidate_loop(b);let range_exit=self.ranges.clone();let size_exit=self.sizes.clone();if let Some((k,initial,limit))=bound {self.ranges.insert(k,ranges::Range(initial as i128,limit as i128));}self.proofs.clear();let accs:Vec<LocalId>=if self.float_deferred&&self.float_local{lazy::accumulators(self.f,b,self.effectful,&before).into_iter().filter(|l|!self.acc_active.contains(l)).collect()}else{vec![]};for l in &accs{self.acc_active.insert(*l);}let cond=self.expr(e)?;self.loop_depth+=1;let body=self.block(b);self.loop_depth-=1;for l in &accs{self.acc_active.remove(l);}let body=body?;let exit_checks:String=accs.iter().map(|l|format!("dfinite(&float_overflow,l{0},l{0},l{0});",l.0)).collect();let n=self.fresh();let outer=self.loop_depth==0;let poll_barrier=self.barrier();let exit_barrier=if outer{poll_barrier.clone()}else{String::new()};if short {writeln!(out,"while({cond}){{{body}}}{exit_checks}{exit_barrier}").unwrap();}else{writeln!(out,"{{unsigned {n}=0;while({cond}){{if(__builtin_expect(++{n}==1024,0)){{{poll_barrier}{n}=0;}}{body}}}{exit_checks}{exit_barrier}}}").unwrap();}self.initialized=before;self.ranges=range_exit;self.sizes=size_exit;self.aliases.clear();self.lengths.clear();self.ints.clear();},
             ForRange{var,start,end,step,body}=>{let before=self.initialized.clone();let(a,b)=(self.expr(start)?,self.expr(end)?);let unit_step=step.as_ref().map_or(true,|e|self.constant(e)==Some(1));let step=step.as_ref().map(|e|self.expr(e)).transpose()?.unwrap_or("INT64_C(1)".into());let n=self.next;self.next+=1;
                 let root=if let ExprKind::Len(e)=&end.kind{self.local(e)}else if let ExprKind::Local(l)=end.kind{self.lengths.get(&l).copied()}else{None};
                 let zero_start=self.constant(start)==Some(0);
@@ -567,7 +951,12 @@ impl<'a> Gen<'a> {
                 let same_len_exit=self.list_same_len.clone();
                 self.invalidate_loop(body);self.invalidate(*var);let range_exit=self.ranges.clone();let size_exit=self.sizes.clone();if unit_step {if let Some(r)=index_range {if r.0<=r.1{self.ranges.insert(*var,r);}}}self.ranges.extend(invariants);
                 if zero_start && unit_step {if let Some(root)=root {if !writes(body,self.root(*var),root,&self.aliases,self.f){self.proofs.insert((root,self.root(*var),true));}}}
-                let ss_body=body;self.initialized.insert(*var);let accs:Vec<LocalId>=if self.float_deferred&&self.float_local{lazy::accumulators(self.f,body,self.effectful,&before).into_iter().filter(|l|!self.acc_active.contains(l)).collect()}else{vec![]};for l in &accs{self.acc_active.insert(*l);}self.loop_depth+=1;let body=self.block(body);self.loop_depth-=1;for l in &accs{self.acc_active.remove(l);}let exit_checks:String=accs.iter().map(|l|format!("dfinite(&float_overflow,l{0},l{0},l{0});",l.0)).collect();let mut body=body?;let outer=self.loop_depth==0;let barrier=if outer{self.barrier()}else{String::new()};
+                let ss_body=body;self.initialized.insert(*var);
+                let bce_facts=self.facts();let bce_init=self.initialized.clone();
+                let loop_bce=if reduction.is_none()&&mod_batch.is_none()&&zero_start&&unit_step&&self.bce.is_none()&&std::env::var_os("PTL_AOT_NO_BCE").is_none() {
+                    analyze_loop_bce(self,*var,n,ss_body,&before)
+                }else{None};
+                let accs:Vec<LocalId>=if self.float_deferred&&self.float_local{lazy::accumulators(self.f,body,self.effectful,&before).into_iter().filter(|l|!self.acc_active.contains(l)).collect()}else{vec![]};for l in &accs{self.acc_active.insert(*l);}self.loop_depth+=1;let body=self.block(body);self.loop_depth-=1;for l in &accs{self.acc_active.remove(l);}let exit_checks:String=accs.iter().map(|l|format!("dfinite(&float_overflow,l{0},l{0},l{0});",l.0)).collect();let mut body=body?;let outer=self.loop_depth==0;let barrier=if outer{self.barrier()}else{String::new()};
                 // Poll sticky faults once per iteration of an outer loop with nested loops. This also keeps GCC from sinking every deferred check to the loop exit, which would extend every checked value's live range across the whole unrolled body.
                 if outer&&contains_loop(&ss_body)&&(self.deferred||self.float_local) {let flags=[if self.deferred{Some("overflow")}else{None},if self.float_local{Some("float_overflow")}else{None}].into_iter().flatten().collect::<Vec<_>>().join("|");body.push_str(&format!("if(__builtin_expect({flags},0))fault(c);"));}
                 let mut loop_code=format!("bool done{n}=false;for(int64_t counter{n}=lo{n};!done{n}&&(step{n}>0?counter{n}<hi{n}:counter{n}>hi{n});done{n}=__builtin_add_overflow(counter{n},step{n},&counter{n})){{l{}=counter{n};live{}=true;{body}}}",var.0,var.0);
@@ -606,17 +995,42 @@ impl<'a> Gen<'a> {
                         loop_code=batched;
                     }
                 } else if unit_step {
+                    let mut simd_applied=false;
                     if let Some(vec_code)=simd::try_lockstep_while(self,*var,n,ss_body,&body,&loop_code) {
-                        loop_code=vec_code;
+                        loop_code=vec_code;simd_applied=true;
                     } else if let Some(vec_code)=simd::try_float_reduction(self,*var,n,zero_start,ss_body,&body,&loop_code) {
-                        loop_code=vec_code;
+                        loop_code=vec_code;simd_applied=true;
                     } else if let (Some(i_lo),Some(i_hi))=(lo_const,hi_const) {
                         if let Some(vec_code)=simd::try_pair_loop(self,*var,i_lo,i_hi,n,ss_body,&loop_code) {
-                            loop_code=vec_code;
+                            loop_code=vec_code;simd_applied=true;
+                        }
+                    }
+                    if !simd_applied {
+                        if let Some((bce,guard))=loop_bce {
+                            let split_small=trip.is_none()&&bce.proven_forms.iter().any(|f|matches!(f,IdxForm::InvMinusVar(_)|IdxForm::VarPlus(1..)));
+                            self.initialized=bce_init;self.set_facts(bce_facts);
+                            self.bce=Some(bce);
+                            for l in &accs{self.acc_active.insert(*l);}
+                            self.loop_depth+=1;
+                            let fast_body=self.block(ss_body);
+                            self.loop_depth-=1;
+                            for l in &accs{self.acc_active.remove(l);}
+                            self.bce=None;
+                            let fast_body=fast_body?;
+                            let hint=if trip.is_some_and(|t|(1..=16).contains(&t)) {format!("_Pragma(\"GCC unroll {}\") ",trip.unwrap())}else{String::new()};
+                            let fast_loop=if split_small {
+                                format!(
+                                    "if(__builtin_expect(hi{n}<=8,1)){{_Pragma(\"GCC novector\") for(int64_t counter{n}=lo{n};counter{n}<hi{n};++counter{n}){{l{0}=counter{n};live{0}=true;{fast_body}}}}}else{{for(int64_t counter{n}=lo{n};counter{n}<hi{n};++counter{n}){{l{0}=counter{n};live{0}=true;{fast_body}}}}}",
+                                    var.0
+                                )
+                            }else{
+                                format!("{hint}for(int64_t counter{n}=lo{n};counter{n}<hi{n};++counter{n}){{l{}=counter{n};live{}=true;{fast_body}}}",var.0,var.0)
+                            };
+                            loop_code=format!("if(__builtin_expect(hi{n}<=0||({guard}),1)){{{fast_loop}}}else{{{loop_code}}}");
                         }
                     }
                 }
-                writeln!(out,"{{int64_t lo{n}={a},hi{n}={b},step{n}={step};if(!step{n})fault(c);{loop_code}{exit_checks}{barrier}}}").unwrap();self.initialized=before;self.ranges=range_exit;self.sizes=size_exit;self.list_same_len=same_len_exit;self.proofs.clear();self.aliases.clear();self.lengths.clear();self.ints.clear();},
+                writeln!(out,"{{int64_t lo{n}={a},hi{n}={b},step{n}={step};if(__builtin_expect(!step{n},0))fault(c);{loop_code}{exit_checks}{barrier}}}").unwrap();self.initialized=before;self.ranges=range_exit;self.sizes=size_exit;self.list_same_len=same_len_exit;self.proofs.clear();self.aliases.clear();self.lengths.clear();self.ints.clear();},
             Return(e)=>{if let Some(e)=e{let t=self.t(e)?;let v=self.fresh();self.skip_check=self.ret_unchecked[self.me];writeln!(out,"{{{} {v}={};{}return {v};}}",ty(t),self.expr(e)?,format!("{}{}{}",if self.deferred{"int_check(c,overflow);"}else{""},self.exit_float(),self.cleanup())).unwrap();}else{writeln!(out,"{}return;",format!("{}{}{}",if self.deferred{"int_check(c,overflow);"}else{""},self.exit_float(),self.cleanup())).unwrap();}},
             Break=>out.push_str("break;\n"),Continue=>out.push_str("continue;\n"),
         }
@@ -713,7 +1127,7 @@ fn emit_lowered(lower:&Lowered,source:&str,file:&str)->Result<Emitted,Diag> {
     });}
 
     if recursive_types(m) {
-        writeln!(out,"static int dispatch(void*rt,uint32_t id,const uint64_t *restrict args,uint64_t *restrict result,uint32_t depth){{return 2;}}\nint main(void){{return ptl_aot_run({}, {}, {}, dispatch, NULL, 0, 0);}}",quote(source),source.len(),quote(file)).unwrap();
+        writeln!(out,"static int dispatch(void*rt,uint32_t id,const uint64_t *restrict args,uint64_t *restrict result,uint32_t depth){{return 2;}}\nint main(void){{int r=ptl_aot_run({}, {}, {}, dispatch, NULL, 0, 0);ptl_list_cache_drain();return r;}}",quote(source),source.len(),quote(file)).unwrap();
         return Ok(Emitted{code:out,native:vec![],fallback:vec!["<program>: recursive record graph requires VM fallback".into()]});
     }
     let mut types=Vec::new();fn add(m:&Module,t:Ty,ts:&mut Vec<Ty>){if ts.contains(&t){return}match t{Ty::Rec(r)=>for(_,f)in &m.record(r).fields{add(m,*f,ts)},Ty::Opt(r)|Ty::List(r)=>add(m,m.ty(r),ts),_=>()}ts.push(t);}
@@ -767,17 +1181,32 @@ fn emit_lowered(lower:&Lowered,source:&str,file:&str)->Result<Emitted,Diag> {
                     ExprKind::Unary(op,_)=>!matches!(op,UnOp::Neg|UnOp::Abs|UnOp::Not|UnOp::BitNot|UnOp::IntToFloat|UnOp::FloatToInt|UnOp::Round),
                     ExprKind::Call(c,_)=>ret_unchecked[c.0 as usize],
                     _=>false,
-                };});if host_rejected {fallback.push(format!("{}: mutating runtime import requires VM write-back",f.name));continue;}if layout_rejected || !f.locals.iter().all(|l|compatible(m,l.ty)) || f.ret.is_some_and(|t|!compatible(m,t)) {fallback.push(format!("{}: nested C element layout requires VM fallback",f.name));continue;}for variant in 0..3usize {if (variant==1&&!clone_ok[id])||(variant==2&&depth_bounds[id].is_none())||(variant>0&&!bodies.contains_key(&id)){continue}let arrs=arrays::promotable(m,f,&borrowed[id]);let lazy_arrs=if float_deferred&&float_local{arrays::lazy_arrays(m,f,&arrs,&effectful)}else{HashSet::new()};let unique_locals=find_unique_lists(f,&borrowed[id]);let mutated_lists=find_mutated_lists(f);let mut g=Gen{lower,f,next:0,aliases:HashMap::new(),lengths:HashMap::new(),ints:HashMap::new(),initialized:(0..f.n_params).map(|n|LocalId(n as u32)).collect(),proofs:HashSet::new(),deferred:deferred&&variant!=2,float_deferred,float_local:float_deferred&&float_local,borrowed:&borrowed,borrowed_here:borrowed[id].clone(),owners:ownership::owners(f,&borrowed[id]),movable:HashSet::new(),regions:vec![],region_candidate:false,elem_ranges:HashMap::new(),list_same_len:HashMap::new(),unique_locals,mutated_lists,proven_trees:&proven_trees,range_enabled:std::env::var_os("PTL_AOT_NO_RANGES").is_none()&&(!multi[id]||variant==2),arrays:arrs,skip_check:false,effectful:&effectful,loop_depth:0,lazy:if float_deferred&&float_local{lazy::lazy_floats(f,&effectful)}else{HashSet::new()},me:id,clones:&clone_ok,nodepth:variant==2,ret_unchecked:&ret_unchecked,acc_active:HashSet::new(),lazy_arrays:lazy_arrs,defs:HashMap::new(),access:local_accesses(f),
+                };});if host_rejected {fallback.push(format!("{}: mutating runtime import requires VM write-back",f.name));continue;}if layout_rejected || !f.locals.iter().all(|l|compatible(m,l.ty)) || f.ret.is_some_and(|t|!compatible(m,t)) {fallback.push(format!("{}: nested C element layout requires VM fallback",f.name));continue;}for variant in 0..3usize {if (variant==1&&!clone_ok[id])||(variant==2&&depth_bounds[id].is_none())||(variant>0&&!bodies.contains_key(&id)){continue}let arrs=arrays::promotable(m,f,&borrowed[id]);let lazy_arrs=if float_deferred&&float_local{arrays::lazy_arrays(m,f,&arrs,&effectful)}else{HashSet::new()};let mutated_lists=find_mutated_lists(f);let (unique_locals,eager_copy_lists)=find_unique_and_eager_lists(m,f,&borrowed[id],&mutated_lists);let mut g=Gen{lower,f,next:0,aliases:HashMap::new(),lengths:HashMap::new(),ints:HashMap::new(),initialized:(0..f.n_params).map(|n|LocalId(n as u32)).collect(),proofs:HashSet::new(),deferred:deferred&&variant!=2,float_deferred,float_local:float_deferred&&float_local,borrowed:&borrowed,borrowed_here:borrowed[id].clone(),owners:ownership::owners(f,&borrowed[id]),movable:HashSet::new(),regions:vec![],region_candidate:false,elem_ranges:HashMap::new(),list_same_len:HashMap::new(),unique_locals,eager_copy_lists,mutated_lists,bce:None,proven_trees:&proven_trees,range_enabled:std::env::var_os("PTL_AOT_NO_RANGES").is_none()&&(!multi[id]||variant==2),arrays:arrs,skip_check:false,effectful:&effectful,loop_depth:0,lazy:if float_deferred&&float_local{lazy::lazy_floats(f,&effectful)}else{HashSet::new()},me:id,clones:&clone_ok,nodepth:variant==2,ret_unchecked:&ret_unchecked,acc_active:HashSet::new(),lazy_arrays:lazy_arrs,defs:HashMap::new(),access:local_accesses(f),
                 ranges:f.locals[..f.n_params].iter().enumerate().filter(|(_,l)|l.ty==Ty::I64).map(|(k,_)|(LocalId(k as u32),ranges::Range(0,1000000000))).collect(),
                 sizes:f.locals[..f.n_params].iter().enumerate().filter(|(_,l)|matches!(l.ty,Ty::List(_))).map(|(k,_)|(LocalId(k as u32),ranges::Range(0,1000000000))).collect()};match g.block(&f.body){Ok(body)=>{let decl=g.arrays.iter().map(|(l,n)|{let Ty::List(el)=f.local_ty(*l) else{unreachable!()};format!("{} a{}[{}]={{0}};\n",ty(m.ty(el)),l.0,n)}).collect::<String>();let scan=if g.float_local{g.lazy_scan()}else{String::new()};let entry=(format!("{decl}{body}{scan}"),g.cleanup(),g.regions,g.float_local);match variant {0=>{bodies.insert(id,entry);},1=>{clone_bodies.insert(id,entry);},_=>{depth_bodies.insert(id,entry);}}},Err(e)=>{fallback.push(format!("{}: {e}",f.name));if variant>0{bodies.remove(&id);}}}}}
     loop{let mut rejected=vec![];for id in bodies.keys(){let mut ss=m.funcs[*id].body.clone();crate::jit::walk::visit_block(&mut ss,&mut |e|if let ExprKind::Call(c,_) =e.kind {if !bodies.contains_key(&(c.0 as usize)){rejected.push(*id)}});}if rejected.is_empty(){break}for id in rejected{clone_bodies.remove(&id);depth_bodies.remove(&id);if bodies.remove(&id).is_some(){fallback.push(format!("{}: unsupported callee",m.funcs[id].name))}}}
     let params=|f:&Function|f.locals[..f.n_params].iter().enumerate().map(|(k,l)|format!(",{} l{k}",ty(l.ty))).collect::<String>();
     for(id,f)in m.funcs.iter().enumerate(){if bodies.contains_key(&id){writeln!(out,"static {} fn{id}(Context*c,uint32_t depth{});",f.ret.map_or("void".into(),ty),params(f)).unwrap();if clone_bodies.contains_key(&id){writeln!(out,"static {} fn{id}b(Context*c,uint32_t depth{});",f.ret.map_or("void".into(),ty),params(f)).unwrap();}if depth_bodies.contains_key(&id){writeln!(out,"static {} fn{id}d(Context*c{});",f.ret.map_or("void".into(),ty),params(f)).unwrap();}if proven_trees[id].is_some(){writeln!(out,"static int64_t fn{id}p(const int64_t *restrict data,int64_t len,int64_t i);").unwrap();}}}
-    for(id,pt)in proven_trees.iter().enumerate(){if bodies.contains_key(&id){if let Some(pt)=pt{writeln!(out,"static int64_t fn{id}p(const int64_t *restrict data,int64_t len,int64_t i){{if(i>=len)return INT64_C({});return {};}}",pt.base_val,pt.body_expr).unwrap();}}}
-    for(id,f)in m.funcs.iter().enumerate(){for variant in 0..3usize{let found=if variant==0{bodies.get(&id)}else if bodies.contains_key(&id){if variant==1{clone_bodies.get(&id)}else{depth_bodies.get(&id)}}else{None};let suffix=match variant{1=>"b",2=>"d",_=>""};if let Some((body,cleanup,regions,float_local))=found{if variant==2 {writeln!(out,"static {} fn{id}d(Context*c{}){{",f.ret.map_or("void".into(),ty),params(f)).unwrap();}else{writeln!(out,"static {} fn{id}{suffix}(Context*c,uint32_t depth{}){{if(depth>1001)fault(c);",f.ret.map_or("void".into(),ty),params(f)).unwrap();}
-        if variant==0 {if let Some(bound)=&depth_bounds[id] {let args:String=(0..f.n_params).map(|k|format!(",l{k}")).collect();if f.ret.is_some() {writeln!(out,"if({}) return fn{id}d(c{args});",bound.condition()).unwrap();}else{writeln!(out,"if({}) {{fn{id}d(c{args});return;}}",bound.condition()).unwrap();}}}if deferred {out.push_str("bool overflow=false;\n");}if *float_local {out.push_str("bool float_overflow=false;\n");}if variant==1{out.push_str("const bool bounded=true;\n");}else{writeln!(out,"bool bounded={};",ranges::guard(f)).unwrap();}for(v,t,rv,et)in regions {writeln!(out,"{} {v}={{0}};{} {rv}={{0}};",ty(*t),ty(*et)).unwrap();}for(k,l)in f.locals.iter().enumerate().skip(f.n_params){writeln!(out,"{} l{k}={{0}};",ty(l.ty)).unwrap();}for k in 0..f.locals.len(){writeln!(out,"bool live{k}={};",if k<f.n_params{"true"}else{"false"}).unwrap();}
+    for(id,pt)in proven_trees.iter().enumerate(){if bodies.contains_key(&id){if let Some(pt)=pt{
+        if let Some((branch,coeff,kconst))=pt.linear_sum {
+            if coeff==1 && kconst==0 {
+                writeln!(out,"static int64_t fn{id}p(const int64_t *restrict data,int64_t len,int64_t i){{if(__builtin_expect(i>=len,0))return INT64_C(0);if(__builtin_expect(i==0,1)){{int64_t s=0;for(int64_t k=0;k<len;k++)s+=data[k];return s;}}int64_t s=0;for(int64_t lo=i,hi=i+1;lo<len;){{int64_t end=hi<len?hi:len;for(int64_t k=lo;k<end;k++)s+=data[k];lo=lo*INT64_C({branch})+INT64_C(1);hi=end*INT64_C({branch})+INT64_C(1);}}return s;}}").unwrap();
+            } else {
+                writeln!(out,"static int64_t fn{id}p(const int64_t *restrict data,int64_t len,int64_t i){{if(__builtin_expect(i>=len,0))return INT64_C(0);if(__builtin_expect(i==0,1)){{int64_t s=0;for(int64_t k=0;k<len;k++)s+=data[k];return s*INT64_C({coeff})+len*INT64_C({kconst});}}int64_t s=0,cnt=0;for(int64_t lo=i,hi=i+1;lo<len;){{int64_t end=hi<len?hi:len;for(int64_t k=lo;k<end;k++)s+=data[k];cnt+=end-lo;lo=lo*INT64_C({branch})+INT64_C(1);hi=end*INT64_C({branch})+INT64_C(1);}}return s*INT64_C({coeff})+cnt*INT64_C({kconst});}}").unwrap();
+            }
+        } else {
+            writeln!(out,"static int64_t fn{id}p(const int64_t *restrict data,int64_t len,int64_t i){{if(__builtin_expect(i>=len,0))return INT64_C({});return {};}}",pt.base_val,pt.body_expr).unwrap();
+        }
+    }}}
+    for(id,f)in m.funcs.iter().enumerate(){for variant in 0..3usize{let found=if variant==0{bodies.get(&id)}else if bodies.contains_key(&id){if variant==1{clone_bodies.get(&id)}else{depth_bodies.get(&id)}}else{None};let suffix=match variant{1=>"b",2=>"d",_=>""};if let Some((body,cleanup,regions,float_local))=found{if variant==2 {writeln!(out,"static {} fn{id}d(Context*c{}){{",f.ret.map_or("void".into(),ty),params(f)).unwrap();}else{writeln!(out,"static {} fn{id}{suffix}(Context*c,uint32_t depth{}){{if(__builtin_expect(depth>1001,0))fault(c);",f.ret.map_or("void".into(),ty),params(f)).unwrap();}
+        if variant==0 {if let Some(bound)=&depth_bounds[id] {let args:String=(0..f.n_params).map(|k|format!(",l{k}")).collect();if f.ret.is_some() {writeln!(out,"if(__builtin_expect({},1)) return fn{id}d(c{args});",bound.condition()).unwrap();}else{writeln!(out,"if(__builtin_expect({},1)) {{fn{id}d(c{args});return;}}",bound.condition()).unwrap();}}}if deferred {out.push_str("bool overflow=false;\n");}if *float_local {out.push_str("bool float_overflow=false;\n");}if variant==1{out.push_str("const bool bounded=true;\n");}else{writeln!(out,"bool bounded={};",ranges::guard(f)).unwrap();}for(v,t,rv,et)in regions {writeln!(out,"{} {v}={{0}};{} {rv}={{0}};",ty(*t),ty(*et)).unwrap();}for(k,l)in f.locals.iter().enumerate().skip(f.n_params){writeln!(out,"{} l{k}={{0}};",ty(l.ty)).unwrap();}for k in 0..f.locals.len(){writeln!(out,"bool live{k}={};",if k<f.n_params{"true"}else{"false"}).unwrap();}
         let guards=f.param_types().iter().enumerate().flat_map(|(k,t)|slots(m,*t,&format!("l{k}"))).map(|(t,v)|encode(t,&v)).collect::<Vec<_>>().join(",");
         if variant==0&&lower.entries.iter().find(|e|e.function.0 as usize==id).is_some_and(|e|!e.shape_guards.is_empty()){writeln!(out,"ptl_aot_guard(c->rt,{id},(uint64_t[]){{{guards}}});check(c);").unwrap();}
+        if variant==0&&clone_bodies.contains_key(&id)&&depth_bounds[id].is_none() {
+            let args:String=(0..f.n_params).map(|k|format!(",l{k}")).collect();
+            if f.ret.is_some() {writeln!(out,"if(__builtin_expect(bounded,1)) return fn{id}b(c,depth{args});").unwrap();}
+            else {writeln!(out,"if(__builtin_expect(bounded,1)) {{fn{id}b(c,depth{args});return;}}").unwrap();}
+        }
         let int_barrier=if deferred{"int_check(c,overflow);"}else{""};let float_publish=if *float_local{"if(__builtin_expect(float_overflow,0))fault(c);"}else{""};writeln!(out,"{body}\n{int_barrier}{float_publish}{cleanup}{}\n}}",f.ret.map_or("return;".into(),|t|format!("fault(c);return ({}){{0}};",ty(t)))).unwrap();}}}
     out.push_str("static int dispatch(void*rt,uint32_t id,const uint64_t *restrict args,uint64_t *restrict result,uint32_t depth){if(!rt){switch(id){");
     for id in bodies.keys(){writeln!(out,"case {id}:return 0;").unwrap();}
@@ -790,7 +1219,7 @@ fn emit_lowered(lower:&Lowered,source:&str,file:&str)->Result<Emitted,Diag> {
     let (metadata,len,entry)=if let Some(id)=fast_entry {
         let data=aot::encode_metadata(lower); (format!("(const unsigned char*){}",bytes(&data)),data.len(),id)
     }else{("NULL".into(),0,0)};
-    writeln!(out,"default:return 2;}}}}\nint main(void){{return ptl_aot_run({}, {}, {}, dispatch, {metadata}, {len}, {entry});}}",quote(source),source.len(),quote(file)).unwrap();
+    writeln!(out,"default:return 2;}}}}\nint main(void){{int r=ptl_aot_run({}, {}, {}, dispatch, {metadata}, {len}, {entry});ptl_list_cache_drain();return r;}}",quote(source),source.len(),quote(file)).unwrap();
     Ok(Emitted{code:out,native,fallback})
 }
 
