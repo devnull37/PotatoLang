@@ -22,6 +22,7 @@ pub mod error;
 pub mod ir;
 pub mod divmagic;
 mod jit;
+mod opt;
 mod range;
 pub mod cache;
 pub mod background;

@@ -613,7 +613,7 @@ pub fn compile(c:&Path,out:&Path)->Result<(),String>{
         }
         candidates.into_iter().max_by_key(|(time,_)|*time).map(|(_,path)|path).ok_or("C AOT runtime archive not found: build with cargo build --release --lib --bin potato or set PTL_AOT_RUNTIME")?
     };
-    let mut cmd=Command::new("nice");cmd.args(["-n","10","gcc","-std=gnu11","-O3","-march=native","-ffp-contract=off","-fno-fast-math","-fno-math-errno","-ffunction-sections","-fdata-sections","-no-pie","-static-libgcc"]).arg(c);
+    let mut cmd=Command::new("nice");cmd.args(["-n","10","gcc","-std=gnu11","-O3","-march=native","-ffp-contract=off","-fno-fast-math","-fno-math-errno","-fno-semantic-interposition","-fno-plt","-ffunction-sections","-fdata-sections","-no-pie","-static-libgcc"]).arg(c);
     // W-FFI: resolve requested libraries before weak compiler-builtins in the runtime archive.
     cmd.args(ffi::link_args(&std::fs::read_to_string(c).map_err(|e|e.to_string())?)?).arg(&archive);
     let root=archive.parent().unwrap();

@@ -2,7 +2,16 @@
 //! Cache failures are misses; a cache is an optional performance hint.
 use cranelift_codegen::{binemit::Reloc, Context};
 use cranelift_module::{FuncId, ModuleReloc, ModuleRelocTarget};
-use std::{fs, io::{Read, Write}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+use std::{
+    collections::{HashMap, VecDeque},
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
+};
 
 /// Compact structural key, preserving float bits, source lines, local names and
 /// every IR operand. Static addresses are replaced by caller-supplied identities.
@@ -221,6 +230,113 @@ pub(crate) struct CachedCode {
     base: *mut u8,
     len: usize,
     pub addresses: Vec<usize>,
+}
+
+/// Shareable wrapper for a finalized, immutable RX `CachedCode` allocation.
+pub(crate) struct SharedCode(pub(crate) CachedCode);
+// SAFETY: `SharedCode` is only constructed after `CachedCode` has been finalized
+// into read-only executable pages; the backing allocation is never mutated again
+// and is freed only when the final `Arc<SharedCode>` is dropped.
+unsafe impl Send for SharedCode {}
+unsafe impl Sync for SharedCode {}
+
+impl SharedCode {
+    pub(crate) fn addresses(&self) -> &[usize] {
+        &self.0.addresses
+    }
+}
+
+const MAX_MEM_ENTRIES: usize = 256;
+const MAX_MEM_ARTIFACT_BYTES: usize = 2 * 1024 * 1024;
+
+struct MemEntry {
+    data: Vec<String>,
+    blobs: Vec<Blob>,
+    linked: Option<(Vec<usize>, u64, Arc<SharedCode>)>,
+}
+
+struct MemCache {
+    entries: HashMap<Vec<u8>, MemEntry>,
+    order: VecDeque<Vec<u8>>,
+}
+
+fn mem_cache() -> &'static Mutex<MemCache> {
+    static CACHE: OnceLock<Mutex<MemCache>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(MemCache {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        })
+    })
+}
+
+/// Look up a process-local cached artifact by its full structural+flag key.
+/// Never touches the filesystem; keys include `fuel=` so metered and unmetered
+/// code are strictly isolated.
+pub(crate) fn mem_load(
+    key: &[u8],
+    functions: usize,
+    names: &[String],
+    symbols: &[usize],
+    min_align: u64,
+) -> Option<(Arc<SharedCode>, usize)> {
+    let cloned = {
+        let guard = mem_cache().lock().ok()?;
+        let entry = guard.entries.get(key)?;
+        if entry.data != names || entry.blobs.len() != functions.checked_mul(2)? {
+            return None;
+        }
+        let code_size = entry.blobs[..functions].iter().map(|b| b.len()).sum();
+        if let Some((ref addrs, align, ref code)) = entry.linked {
+            if addrs.as_slice() == symbols && align == min_align {
+                return Some((Arc::clone(code), code_size));
+            }
+        }
+        let artifact = Artifact {
+            data: entry.data.clone(),
+            blobs: entry.blobs.clone(),
+            memory: None,
+        };
+        (artifact, code_size)
+    };
+    let (mut artifact, code_size) = cloned;
+    let code = Arc::new(SharedCode(artifact.link(symbols, min_align)?));
+    if let Ok(mut guard) = mem_cache().lock() {
+        if let Some(entry) = guard.entries.get_mut(key) {
+            entry.linked = Some((symbols.to_vec(), min_align, Arc::clone(&code)));
+        }
+    }
+    Some((code, code_size))
+}
+
+/// Store a freshly compiled artifact in the bounded process-local memory cache.
+pub(crate) fn mem_save(key: Vec<u8>, artifact: Artifact) {
+    let total_bytes: usize = artifact.blobs.iter().map(|b| b.bytes.len()).sum();
+    if total_bytes > MAX_MEM_ARTIFACT_BYTES {
+        return;
+    }
+    let Ok(mut guard) = mem_cache().lock() else { return };
+    if guard.entries.contains_key(&key) {
+        return;
+    }
+    while guard.order.len() >= MAX_MEM_ENTRIES {
+        if let Some(oldest) = guard.order.pop_front() {
+            guard.entries.remove(&oldest);
+        }
+    }
+    let blobs = artifact
+        .blobs
+        .iter()
+        .map(|b| Blob {
+            id: b.id,
+            align: b.align,
+            bytes: artifact.code(b).to_vec(),
+            range: None,
+            relocs: b.relocs.clone(),
+        })
+        .collect();
+    guard.order.push_back(key.clone());
+    guard.entries.insert(key, MemEntry { data: artifact.data, blobs, linked: None });
 }
 impl CachedCode {
     fn allocate(len: usize, alignment: u64) -> Option<Self> {

@@ -126,9 +126,21 @@ fn unknown(m: &Module, t: Ty, zero: bool) -> Val {
     }
 }
 
-pub(crate) struct Facts { exprs: HashMap<usize, Range>, lengths: HashMap<usize, Range>, places: HashMap<usize, Range> }
+pub(crate) struct Facts {
+    exprs: HashMap<usize, Range>,
+    lengths: HashMap<usize, Range>,
+    places: HashMap<usize, Range>,
+    loop_entries: HashMap<usize, Flow>,
+}
 impl Facts {
-    pub fn empty() -> Self { Self { exprs: HashMap::new(), lengths: HashMap::new(), places: HashMap::new() } }
+    pub fn empty() -> Self {
+        Self {
+            exprs: HashMap::new(),
+            lengths: HashMap::new(),
+            places: HashMap::new(),
+            loop_entries: HashMap::new(),
+        }
+    }
     pub fn get(&self, e: &Expr) -> Range {
         self.exprs.get(&(e as *const Expr as usize)).copied().unwrap_or(Range::FULL)
     }
@@ -146,6 +158,37 @@ impl Facts {
                               predicates: HashMap::new(), aliases: HashMap::new() };
         a.block(&f.body, &mut flow);
         a.facts
+    }
+    /// Re-analyze a `ForRange` body under a runtime-guarded counter interval `counter_range`.
+    /// Preserves pre-loop facts for outer expressions (needed when resolving `$tmp` aliases)
+    /// while recomputing sound widened facts for every expression and nested loop inside `target_body`.
+    pub fn specialize_loop_body(
+        &self,
+        m: &Module,
+        f: &Function,
+        var: LocalId,
+        counter_range: Range,
+        orig_body: &[Stmt],
+        target_body: &[Stmt],
+    ) -> Option<Self> {
+        let mut flow = self.loop_entries.get(&(orig_body.as_ptr() as usize))?.clone();
+        let seed = Self {
+            exprs: self.exprs.clone(),
+            lengths: self.lengths.clone(),
+            places: self.places.clone(),
+            loop_entries: HashMap::new(),
+        };
+        let mut a = Analysis { m, f, facts: seed };
+        a.loop_body(None, Some((var, counter_range)), target_body, &mut flow);
+        Some(a.facts)
+    }
+    /// Conservative pre-loop integer interval for a local entering a `ForRange` body.
+    pub fn local_at_loop_entry(&self, body: &[Stmt], l: LocalId) -> Option<Range> {
+        let flow = self.loop_entries.get(&(body.as_ptr() as usize))?;
+        match flow.vals.get(l.0 as usize) {
+            Some(Val::Int(r)) => Some(*r),
+            _ => None,
+        }
     }
 }
 struct Analysis<'a> { m: &'a Module, f: &'a Function, facts: Facts }
@@ -347,6 +390,7 @@ impl Analysis<'_> {
             StmtKind::ForRange { var,start,end,step,body } => {
                 let start=self.expr(start,flow).range(); let end=self.expr(end,flow).range();
                 let step=step.as_ref().map(|e| self.expr(e,flow).range()).unwrap_or(Range::point(1));
+                self.facts.loop_entries.insert(body.as_ptr() as usize, flow.clone());
                 let r=if step.lo>0 { Range { lo:start.lo,hi:end.hi.saturating_sub(1) } }
                     else if step.hi<0 { Range { lo:end.lo.saturating_add(1),hi:start.hi } } else { Range::FULL };
                 self.loop_body(None,Some((*var,if r.lo<=r.hi { r } else { Range::FULL })),body,flow);

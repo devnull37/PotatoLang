@@ -188,13 +188,20 @@ impl Group {
         if ptl_tensor::profile::enabled() { super::profiling::instrument(&mut module, file); }
         let mut jit = Jit::new().with_opt_level(OptLevel::None);
         // Sandboxed code is metered (fuel ticks on entries and back-edges) and never shares
-        // the persistent code cache with unmetered runs.
+        // the persistent disk code cache with unmetered runs. It uses the bounded process-local
+        // in-memory artifact cache (keyed by fuel=true + ISA + structural IR) and compiles
+        // straight to the speed tier (no redundant cold compile or OSR overhead).
         let sandboxed = ptl_rt::sandbox::active();
+        let direct_speed = sandboxed && !background && std::env::var_os("PTL_TIER_AFTER").is_none();
         jit.fuel_checks = sandboxed;
         jit.cache_dir = if sandboxed { None } else { cache_dir };
+        jit.memory_cache = sandboxed;
         jit.max_call_depth = Some(1001);
-        jit.tiered = true;
-        jit.osr = true;
+        jit.tiered = !direct_speed;
+        jit.osr = !direct_speed;
+        if direct_speed {
+            jit = jit.with_opt_level(OptLevel::Speed);
+        }
         jit.profiling = ptl_tensor::profile::enabled();
         lower.constants.configure(&mut jit, &module);
         for (id, old) in entries.iter().enumerate() {
@@ -218,8 +225,11 @@ impl Group {
         // artifact or scheduling a redundant optimization job.
         let mut speed_jit = jit.clone().with_opt_level(OptLevel::Speed);
         speed_jit.tiered = false;
-        let (cold, already_speed) = crate::vm::threads::compile_cold(&jit, &module)
-            .map_err(|e| e.to_string())?;
+        let (cold, already_speed) = if direct_speed {
+            (crate::vm::threads::compile_speed(&speed_jit, &module).map_err(|e| e.to_string())?, true)
+        } else {
+            crate::vm::threads::compile_cold(&jit, &module).map_err(|e| e.to_string())?
+        };
         {
             let mut s = stats.borrow_mut();
             if cold.cache_hit() {
