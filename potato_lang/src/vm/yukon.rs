@@ -4,6 +4,7 @@ use crate::{
     error::diag::{Diag, Frame},
     yukon::{
         ast::*,
+        fx::FxHashMap,
         resolver::{BindingKind, CheckedProgram, Resolution},
     },
 };
@@ -19,9 +20,9 @@ enum Unit {
 #[derive(Clone)]
 struct Context {
     resolution: Rc<Resolution>,
-    globals: HashMap<usize, u32>,
-    functions: HashMap<usize, u32>,
-    lambdas: HashMap<Pos, u32>,
+    globals: FxHashMap<usize, u32>,
+    functions: FxHashMap<usize, u32>,
+    lambdas: FxHashMap<Pos, u32>,
     frame_scopes: Vec<usize>,
     imports: HashMap<String, Rc<Context>>,
     import_entries: HashMap<String, u32>,
@@ -58,8 +59,8 @@ fn compile_resolved(
     super::threads::install(source, file);
     compile_resolved_untracked(ast, resolution, source, file)
 }
-/// `compile_hir` without (re)installing the thread runner: used by the runner itself.
-pub(super) fn compile_hir_untracked(
+/// `compile_hir` without (re)installing the thread runner: used by the runner itself and the sandbox.
+pub(crate) fn compile_hir_untracked(
     hir: &crate::yukon::hir::Hir,
     source: &str,
     file: &str,
@@ -101,9 +102,9 @@ impl Build {
     ) -> Result<(Rc<Context>, u32), Fault> {
         let mut ctx = Context {
             resolution: Rc::new(resolution.clone()),
-            globals: HashMap::new(),
-            functions: HashMap::new(),
-            lambdas: HashMap::new(),
+            globals: FxHashMap::default(),
+            functions: FxHashMap::default(),
+            lambdas: FxHashMap::default(),
             frame_scopes: vec![],
             imports: HashMap::new(),
             import_entries: HashMap::new(),
@@ -114,8 +115,7 @@ impl Build {
         names.sort();
         for name in names {
             let m = &resolution.modules[&name];
-            let src = std::fs::read_to_string(&m.file).unwrap_or_default();
-            let (c, e) = self.module(&m.program, &m.resolution, &src, &m.file)?;
+            let (c, e) = self.module(&m.program, &m.resolution, &m.source, &m.file)?;
             ctx.imports.insert(name.clone(), c);
             ctx.import_entries.insert(name, e);
         }

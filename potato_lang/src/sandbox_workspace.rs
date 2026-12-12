@@ -32,7 +32,7 @@
 //! values are records of a type that a later turn redefines is dropped by that turn.
 
 use super::*;
-use crate::py_dialect::{Known, PyClass};
+use crate::py_dialect::PyClass;
 use crate::yukon::ast::{StmtKind, Target};
 use crate::yukon::hir::Ty;
 use crate::yukon::resolver::BindingKind;
@@ -241,17 +241,18 @@ impl SandboxWorkspace {
             Dialect::Yukon => top_level_names(code),
             Dialect::Python => {
                 let names: Vec<String> = st.vars.iter().map(|v| v.name.clone()).collect();
-                let fresh: HashSet<String> = crate::py_dialect::fresh_rebinds(code, SANDBOX_FILE, &names).into_iter().collect();
-                let k = Known {
-                    globals: names.into_iter().chain(inputs.iter().map(|n| n.to_string())).filter(|n| !fresh.contains(n)).collect(),
-                    defs: st.defs.iter().map(|d| d.name.clone()).collect(),
-                    aliases: (*st.aliases).clone(),
-                    imported: (*st.imported).clone(),
-                    classes: (*st.classes).clone(),
-                };
-                let names = crate::py_dialect::lower_known(code, SANDBOX_FILE, Some(&k)).map(|l| top_level_names(&l.text)).unwrap_or_default();
+                let (k, declared) = crate::py_dialect::workspace_turn_plan(
+                    code,
+                    SANDBOX_FILE,
+                    &names,
+                    &inputs,
+                    st.defs.iter().map(|d| d.name.clone()).collect(),
+                    (*st.aliases).clone(),
+                    (*st.imported).clone(),
+                    (*st.classes).clone(),
+                );
                 known = Some(Arc::new(k));
-                names
+                declared
             }
         };
         // A redefined record (or Python class) replaces its old methods and constructor too.

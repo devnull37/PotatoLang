@@ -1471,3 +1471,201 @@ print(date(2024, 2, 28) + timedelta(days=1), date(2023, 12, 31) + timedelta(days
     let r = fault("from datetime import date\nd = date(2024, 2, 30)\n", "R213");
     assert_eq!(r.error.as_ref().unwrap().line, 2);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Phase-2 frontend-turbo: Python idioms, strict str+int, diagnostics & eval cache
+
+#[test]
+fn python_str_plus_int_is_rejected() {
+    let r = fault("x = 'a' + 1\n", "T300");
+    assert!(r.error.as_ref().unwrap().message.contains("concatenate str"), "{}", r.to_json());
+    let r2 = fault("x = 1 + 'a'\n", "T300");
+    assert!(r2.error.as_ref().unwrap().message.contains("unsupported operand"), "{}", r2.to_json());
+    // Trailing expression error is NOT masked by E124.
+    let r3 = fault("'a' + 1", "T300");
+    assert_eq!(r3.error.as_ref().unwrap().code, "T300", "{}", r3.to_json());
+    let r4 = fault("1 | 'x'", "T300");
+    assert_eq!(r4.error.as_ref().unwrap().code, "T300", "{}", r4.to_json());
+}
+
+#[test]
+fn star_unpacking_idioms() {
+    out(
+        r#"xs = [1, 2, 3, 4]
+a, *b, c = xs
+print(a, b, c)
+first, *rest = [10, 20, 30]
+*init, last = [10, 20, 30]
+p, *mid, q = [7, 8]
+print(first, rest, init, last, p, mid, q)
+# Rebinding existing variables via star unpacking
+a, *b, c = [9, 8, 7, 6, 5]
+print(a, b, c)
+"#,
+        "1 [2, 3] 4\n10 [20, 30] [10, 20] 30 7 [] 8\n9 [8, 7, 6] 5\n",
+    );
+}
+
+#[test]
+fn walrus_operator_idioms() {
+    out(
+        r#"xs = [1, 2, 3, 4]
+if (n := len(xs)) > 2:
+    print("len", n)
+
+v = 5
+if (a := v - 10) > 0:
+    print("pos", a)
+elif (b := v + 1) == 6:
+    print("elif", b)
+
+i = 4
+acc = []
+while (i := i - 1) > 0:
+    acc.append(i)
+print(acc)
+
+y = (x := 3) + x * 2
+print(x, y)
+
+doubled = [t * 2 for k in range(5) if (t := k * 3) > 5]
+print(doubled)
+"#,
+        "len 4\nelif 6\n[3, 2, 1]\n3 9\n[12, 18, 24]\n",
+    );
+}
+
+#[test]
+fn dict_merge_and_percent_formatting() {
+    out(
+        r#"a = {"x": 1, "y": 2}
+b = {"y": 20, "z": 3}
+c = a | b
+print(c["x"], c["y"], c["z"], a["y"])
+a |= {"w": 4, "x": 10}
+print(a["x"], a["w"])
+# Int and set | still work normally
+print(3 | 4, sorted({1, 2} | {2, 3}))
+# Percent string formatting
+print("%d items" % 3)
+print("%s=%04d (%.2f)" % ("k", 7, 3.14159))
+print("100%% %s" % "ok")
+pair = ("hi", 42)
+print("%s:%d" % pair)
+"#,
+        "1 20 3 2\n10 4\n7 [1, 2, 3]\n3 items\nk=0007 (3.14)\n100% ok\nhi:42\n",
+    );
+}
+
+#[test]
+fn for_and_while_else_idioms() {
+    out(
+        r#"found = -1
+for i in range(5):
+    if i == 3:
+        found = i
+        break
+else:
+    found = 99
+print(found)
+
+for i in range(3):
+    if i == 99:
+        break
+else:
+    print("completed")
+
+n = 0
+while n < 3:
+    n += 1
+else:
+    print("while_done", n)
+
+m = 0
+while m < 5:
+    if m == 2:
+        break
+    m += 1
+else:
+    print("should_not_print")
+print("m", m)
+
+# Nested loop break does not cancel outer else
+for i in range(2):
+    for j in range(3):
+        if j == 1:
+            break
+else:
+    print("outer_else")
+"#,
+        "3\ncompleted\nwhile_done 3\nm 2\nouter_else\n",
+    );
+}
+
+#[test]
+fn isinstance_tuple_filter_truthy_and_none_default() {
+    out(
+        r#"def kind(x):
+    return isinstance(x, (int, float))
+print(kind(3), kind(2.5), kind("hi"))
+
+res = list(map(lambda x: x * 2, filter(lambda x: x % 2, range(6))))
+print(res)
+
+def make_list(x=None):
+    if x is None:
+        x = []
+    x.append(1)
+    return x
+print(make_list(), make_list([9]))
+"#,
+        "True True False\n[2, 6, 10]\n[1] [9, 1]\n",
+    );
+}
+
+#[test]
+fn diagnostics_did_you_mean_and_arity_details() {
+    let r = fault("s = 'abc'\ns.uper()\n", "T302");
+    assert_eq!(r.error.as_ref().unwrap().hint.as_deref(), Some("did you mean `upper`?"), "{}", r.to_json());
+
+    let r2 = fault("nums = [1, 2]\nnums.apend(3)\n", "T302");
+    assert_eq!(r2.error.as_ref().unwrap().hint.as_deref(), Some("did you mean `append`?"), "{}", r2.to_json());
+
+    let r3 = fault("import jsn\n", "E126");
+    assert!(r3.error.as_ref().unwrap().hint.as_deref().unwrap_or("").contains("did you mean `json`?"), "{}", r3.to_json());
+
+    let diags = check_source_with_dialect("def add(a, b):\n    return a + b\nadd(1)\n", "t.py", Dialect::Python);
+    let e = diags.iter().find(|d| d.code == "E106").expect("E106");
+    assert!(e.msg.contains("`add`"), "{:?}", e);
+    assert!(e.related.iter().any(|r| r.msg.contains("add(a, b)")), "{:?}", e);
+
+    let yukon = potatolang::py_dialect::lower_to_yukon("x = 1 + 2\n", "t.py").unwrap();
+    assert!(yukon.contains("var x = 1 + 2"), "{yukon}");
+}
+
+#[test]
+fn eval_cache_respects_inputs_vfs_and_policy() {
+    let mut sb = Sandbox::strict_python();
+    let r1 = sb.eval("1 + 2 * 3");
+    let r2 = sb.eval("1 + 2 * 3");
+    assert_eq!(comparable(&r1), comparable(&r2));
+    assert_eq!(r2.result_json, "7");
+
+    // Changing inputs must not hit a stale cache entry.
+    let mut sb_in = Sandbox::strict_python().with_input("n", Value::Int(10));
+    assert_eq!(sb_in.eval("n * 2").result_json, "20");
+    sb_in.set_input("n", Value::Int(25));
+    assert_eq!(sb_in.eval("n * 2").result_json, "50");
+
+    // Changing an imported virtual Yukon module must invalidate the eval cache.
+    let mut sb_mod = Sandbox::strict().with_virtual_text("m.ptl", "fn val() -> int\n    return 1\nend\n");
+    assert_eq!(sb_mod.eval("import m\nm.val()\n").result_json, "1");
+    sb_mod.virtual_fs_mut().write("m.ptl", b"fn val() -> int\n    return 2\nend\n").unwrap();
+    assert_eq!(sb_mod.eval("import m\nm.val()\n").result_json, "2");
+
+    // Tightening fuel policy on identical source must still enforce the new budget.
+    let spin = "n = 0\nfor i in range(10000):\n    n += i\nn\n";
+    assert!(sb.eval(spin).ok);
+    let mut tight = Sandbox::new(SandboxPolicy::strict_python().with_fuel(Some(50)));
+    assert_eq!(code(&tight.eval(spin)), "R223");
+}

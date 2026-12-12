@@ -72,6 +72,12 @@ impl Registry {
         let e = &ENTRIES[*INDEX.get(at)? as usize];
         (e.name == name && e.receiver == receiver).then_some(e)
     }
+    pub fn names_for<'a>(&'a self, receiver: &'a str) -> impl Iterator<Item = &'static str> + 'a {
+        self.entries
+            .iter()
+            .filter(move |e| e.receiver == receiver)
+            .map(|e| e.name)
+    }
 }
 fn quoted(s: &str) -> Vec<String> {
     let mut out = Vec::new();

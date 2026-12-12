@@ -501,8 +501,18 @@ impl Sandbox {
         if !stack::inline_ok() {
             return self.eval_on_worker(source);
         }
+        if self.input_error.is_none() {
+            if let Some((compiled, local)) = cache::get_eval(self.policy.dialect, source, &self.inputs, &self.vfs) {
+                let core = self.core.get_or_insert_with(|| Box::new(RunCore::new(&self.policy, &self.vfs, &self.tools)));
+                return core.receipt(&self.policy, &self.vfs, &compiled, &local);
+            }
+        }
         match self.compile_parts(source) {
             Ok((compiled, local)) => {
+                let local = Rc::new(local);
+                if !compiled.real_imports {
+                    cache::insert_eval(compiled.clone(), local.clone());
+                }
                 let core = self.core.get_or_insert_with(|| Box::new(RunCore::new(&self.policy, &self.vfs, &self.tools)));
                 core.receipt(&self.policy, &self.vfs, &compiled, &local)
             }
@@ -1026,11 +1036,19 @@ fn rebuild(c: &CompiledInner) -> Result<Local, SandboxError> {
             None => Err(format!("R222 capability denied: import of {path} (not in the virtual filesystem)")),
         }
     };
-    let checked = crate::yukon::check_typed_fast(&c.text, SANDBOX_FILE, &mut loader);
+    let is_py = c.dialect == Dialect::Python;
+    let opts = crate::yukon::SandboxCheckOpts {
+        canonical: is_py,
+        python: is_py,
+        capture_after_line: c.capture.then_some(c.offset),
+        skip_warnings: true,
+    };
+    let (checked, _) = crate::yukon::check_typed_sandbox(&c.text, SANDBOX_FILE, opts, &mut loader);
     if let Some(d) = checked.diags.iter().find(|d| d.is_error()) {
         return Err(sandbox_error(d, c.offset, c.map.as_deref()));
     }
-    let program = crate::vm::yukon::compile_hir(&checked.hir, &c.text, SANDBOX_FILE).map_err(|d| sandbox_error(&d, c.offset, c.map.as_deref()))?;
+    let program = crate::vm::yukon::compile_hir_untracked(&checked.hir, &c.text, SANDBOX_FILE)
+        .map_err(|d| sandbox_error(&d, c.offset, c.map.as_deref()))?;
     Ok(Local::new(checked.hir, program, c.capture))
 }
 
@@ -1038,16 +1056,39 @@ fn rebuild(c: &CompiledInner) -> Result<Local, SandboxError> {
 /// thread builds its own). Small and most-recent-first; a dropped program leaves the cache
 /// of the thread that drops it.
 mod cache {
-    use super::Local;
+    use super::{CompiledInner, Dialect, Local};
+    use ptl_rt::sandbox::VirtualFs;
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
 
     // As large as the `potato code-mode` compiled cache, so its hits never rebuild bytecode.
     const CAPACITY: usize = 64;
+    const EVAL_CAPACITY: usize = 64;
+    const EVAL_MAX_SOURCE_BYTES: usize = 256 << 10;
+    const EVAL_MAX_TOTAL_BYTES: usize = 2 << 20;
+
+    struct EvalEntry {
+        compiled: Arc<CompiledInner>,
+        local: Rc<Local>,
+        bytes: usize,
+    }
+
+    struct EvalCache {
+        entries: Vec<EvalEntry>,
+        total_bytes: usize,
+    }
+
+    impl EvalCache {
+        const fn new() -> Self {
+            Self { entries: Vec::new(), total_bytes: 0 }
+        }
+    }
 
     thread_local! {
         static LOCALS: RefCell<Vec<(u64, Rc<Local>)>> = const { RefCell::new(Vec::new()) };
+        static EVALS: RefCell<EvalCache> = const { RefCell::new(EvalCache::new()) };
     }
 
     pub(super) fn next_id() -> u64 {
@@ -1079,6 +1120,64 @@ mod cache {
             Some(c.remove(i))
         }));
         drop(removed);
+    }
+    /// Source-keyed LRU lookup for `Sandbox::eval`: matches dialect, full source bytes,
+    /// inputs, and exact contents of all imported virtual files (never caches host imports).
+    pub(super) fn get_eval(
+        dialect: Dialect,
+        source: &str,
+        inputs: &[(String, String)],
+        vfs: &VirtualFs,
+    ) -> Option<(Arc<CompiledInner>, Rc<Local>)> {
+        if source.len() > EVAL_MAX_SOURCE_BYTES {
+            return None;
+        }
+        EVALS.with(|c| {
+            let mut c = c.borrow_mut();
+            let i = c.entries.iter().position(|e| {
+                let ci = &e.compiled;
+                ci.dialect == dialect
+                    && ci.source == source
+                    && ci.inputs == inputs
+                    && !ci.real_imports
+                    && ci.imports.iter().all(|(path, bytes)| vfs.get(path) == Some(bytes.as_slice()))
+            })?;
+            let hit = (c.entries[i].compiled.clone(), c.entries[i].local.clone());
+            if i != 0 {
+                let entry = c.entries.remove(i);
+                c.entries.insert(0, entry);
+            }
+            Some(hit)
+        })
+    }
+    pub(super) fn insert_eval(compiled: Arc<CompiledInner>, local: Rc<Local>) {
+        let bytes = compiled.source.len() + compiled.text.len();
+        if compiled.source.len() > EVAL_MAX_SOURCE_BYTES || bytes > EVAL_MAX_TOTAL_BYTES || compiled.real_imports {
+            return;
+        }
+        let mut evicted: Vec<EvalEntry> = Vec::new();
+        EVALS.with(|c| {
+            let mut c = c.borrow_mut();
+            if let Some(i) = c.entries.iter().position(|e| {
+                e.compiled.dialect == compiled.dialect
+                    && e.compiled.source == compiled.source
+                    && e.compiled.inputs == compiled.inputs
+                    && e.compiled.imports == compiled.imports
+            }) {
+                let old = c.entries.remove(i);
+                c.total_bytes = c.total_bytes.saturating_sub(old.bytes);
+                evicted.push(old);
+            }
+            c.total_bytes += bytes;
+            c.entries.insert(0, EvalEntry { compiled, local, bytes });
+            while c.entries.len() > EVAL_CAPACITY || (c.total_bytes > EVAL_MAX_TOTAL_BYTES && c.entries.len() > 1) {
+                if let Some(old) = c.entries.pop() {
+                    c.total_bytes = c.total_bytes.saturating_sub(old.bytes);
+                    evicted.push(old);
+                }
+            }
+        });
+        drop(evicted);
     }
 }
 
@@ -1472,7 +1571,7 @@ fn compile_job(job: &Job) -> Result<(Arc<CompiledInner>, Local), SandboxError> {
     if let Some((first, last)) = job.skip {
         prepared.checked.hir.program.body.retain(|s| !(first..=last).contains(&(s.pos.line as usize)));
     }
-    let program = crate::vm::yukon::compile_hir(&prepared.checked.hir, &prepared.source, SANDBOX_FILE)
+    let program = crate::vm::yukon::compile_hir_untracked(&prepared.checked.hir, &prepared.source, SANDBOX_FILE)
         .map_err(|d| sandbox_error(&d, job.prelude_lines, prepared.map.as_deref()))?;
     let inner = Arc::new(CompiledInner {
         id: cache::next_id(),
@@ -1513,35 +1612,30 @@ fn prepare(job: &Job) -> Result<Prepared, SandboxError> {
         }
         Err(format!("R222 capability denied: import of {path} (not in the virtual filesystem)"))
     };
-    // Fix suggestions are not part of sandbox errors, so the checker does not verify them.
-    let check = |text: &str, loader: &mut dyn FnMut(&std::path::Path) -> Result<String, String>| {
-        crate::yukon::check_typed_fast(text, SANDBOX_FILE, loader)
-    };
-    // Check `text` with the result capture when the program ends in an expression, else (or
-    // when the capture does not check) as it is. Returns the checked text and the capture flag.
-    let check_body = |body: &str, loader: &mut dyn FnMut(&std::path::Path) -> Result<String, String>| {
-        if let Some(captured) = capture_last_expression(body) {
-            let text = format!("{}{}", job.prelude, captured);
-            let c = check(&text, loader);
-            if c.ok() {
-                return (c, text, true);
-            }
-        }
-        let text = format!("{}{}", job.prelude, body);
-        let c = check(&text, loader);
-        (c, text, false)
+    let check_body = |body: &str, canonical: bool, python: bool, loader: &mut dyn FnMut(&std::path::Path) -> Result<String, String>| {
+        let text = if job.prelude.is_empty() {
+            body.to_string()
+        } else {
+            format!("{}{}", job.prelude, body)
+        };
+        let opts = crate::yukon::SandboxCheckOpts {
+            canonical,
+            python,
+            capture_after_line: Some(offset),
+            skip_warnings: true,
+        };
+        let (c, captured) = crate::yukon::check_typed_sandbox(&text, SANDBOX_FILE, opts, loader);
+        (c, text, captured)
     };
     let (checked, source, capture, map) = match job.policy.dialect {
         Dialect::Yukon => {
-            let (c, text, capture) = check_body(&job.source, &mut loader);
+            let (c, text, capture) = check_body(&job.source, false, false, &mut loader);
             (c, text, capture, None)
         }
         Dialect::Python => {
-            // The repair rounds check the captured text when they can: the round that finds
-            // nothing to repair is then the final check.
             let mut last: Option<(String, bool)> = None;
             let mut check_text = |text: &str| {
-                let (c, text, capture) = check_body(text, &mut loader);
+                let (c, text, capture) = check_body(text, true, true, &mut loader);
                 last = Some((text, capture));
                 c
             };
@@ -1561,29 +1655,6 @@ fn prepare(job: &Job) -> Result<Prepared, SandboxError> {
         return Err(sandbox_error(d, offset, map.as_deref()));
     }
     Ok(Prepared { checked, source, capture, map, imports, real_imports })
-}
-
-/// Rewrite the last top-level expression statement into `let __sandbox_result = <expr>`.
-fn capture_last_expression(source: &str) -> Option<String> {
-    use crate::yukon::ast::{ExprKind, StmtKind};
-    let (program, diags) = crate::yukon::parse_program_unverified(source, SANDBOX_FILE);
-    if diags.iter().any(Diag::is_error) {
-        return None;
-    }
-    let stmt = program.body.last()?;
-    let StmtKind::Expr(e) = &stmt.kind else { return None };
-    if stmt.pos.col != 1 {
-        return None;
-    }
-    // `print(...)` gives None: nothing to capture (and a check saved).
-    if matches!(&e.kind, ExprKind::Call { func, .. } if matches!(&func.kind, ExprKind::Name(n) if n == "print")) {
-        return None;
-    }
-    let line = stmt.pos.line as usize;
-    let offset: usize = source.split_inclusive('\n').take(line - 1).map(str::len).sum();
-    let mut text = source.to_string();
-    text.insert_str(offset, &format!("let {RESULT_NAME} = "));
-    Some(text)
 }
 
 /// A borrowed JIT tier as the VM's native executor (the tier outlives the run).

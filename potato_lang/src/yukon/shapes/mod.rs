@@ -71,35 +71,68 @@ struct View { parent: BindingId, init: Pos, written: Option<Pos> }
 pub fn named_axis(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Name(n) if n.chars().next().is_some_and(char::is_uppercase))
 }
-pub fn analyze(hir: &mut Hir, source: &str, file: &str) -> Vec<Diag> {
-    let mut pass = Check::new(hir, source, file);
-    // Shapes flow across forward function calls. The final pass alone emits diagnostics.
-    for _ in 0..16 {
-        let before = (pass.results.clone(), pass.observed.clone());
-        pass.env.clear(); pass.block(&hir.program.body);
-        if (pass.results.clone(), pass.observed.clone()) == before { break; }
+fn ty_has_tensor(t: &Ty) -> bool {
+    match t {
+        Ty::Tensor { .. } => true,
+        Ty::List(e) | Ty::Set(e) | Ty::TupleOf(e) | Ty::Optional(e) => ty_has_tensor(e),
+        Ty::Dict(k, v) => ty_has_tensor(k) || ty_has_tensor(v),
+        Ty::Tuple(ts) => ts.iter().any(ty_has_tensor),
+        Ty::Function(f) => f.params.iter().any(ty_has_tensor) || ty_has_tensor(&f.returns),
+        _ => false,
     }
-    pass.report = true; pass.env.clear(); pass.views.clear();
+}
+
+fn has_tensors(hir: &Hir) -> bool {
+    hir.bindings.iter().any(ty_has_tensor)
+        || hir.expressions.values().any(ty_has_tensor)
+        || hir.resolution.builtins.values().any(|b| {
+            tensors::signature(b).is_some()
+                || matches!(*b, "rearrange" | "tensor" | "zeros" | "ones" | "randn" | "rand" | "empty" | "arange" | "linspace" | "eye" | "full")
+        })
+}
+
+pub fn analyze(hir: &mut Hir, source: &str, file: &str) -> Vec<Diag> {
+    if !has_tensors(hir) {
+        return Vec::new();
+    }
+    let mut pass = Check::new(hir, source, file);
+    // Shapes flow across forward function calls. Skip the fixpoint loop when no functions exist.
+    if !pass.functions.is_empty() {
+        for _ in 0..16 {
+            let before_results = pass.results.clone();
+            let before_observed = pass.observed.clone();
+            pass.env.clear(); pass.block(&hir.program.body);
+            if pass.results == before_results && pass.observed == before_observed { break; }
+        }
+        pass.env.clear();
+        pass.views.clear();
+    }
+    pass.report = true;
     pass.block(&hir.program.body);
+    let has_fns = !pass.functions.is_empty();
     let Check { mut analysis, refined: types, expression_types, results, param_types, mut diags, .. } = pass;
     for (id, t) in types { hir.bindings[id] = t; }
     for (p, t) in expression_types { hir.expressions.insert(p, t); }
-    let original_types = hir.bindings.clone();
-    for (id, b) in hir.resolution.bindings.iter().enumerate() {
-        if b.kind == BindingKind::Function {
-            if let Ty::Function(f) = &mut hir.bindings[id] {
-                if let Some(result) = f.origin.and_then(|s| results.get(&s)).filter(|v| v.has_tensor()) { f.returns = result.ty(b.pos); }
-                if let Some(scope) = f.origin {
-                    f.params = hir.resolution.scopes[scope].bindings.iter()
-                        .filter(|id| matches!(hir.resolution.bindings[**id].kind, BindingKind::Param | BindingKind::MutableParam))
-                        .map(|id| param_types.get(id).cloned().unwrap_or_else(|| original_types[*id].clone())).collect();
+    if has_fns {
+        let original_types = hir.bindings.clone();
+        for (id, b) in hir.resolution.bindings.iter().enumerate() {
+            if b.kind == BindingKind::Function {
+                if let Ty::Function(f) = &mut hir.bindings[id] {
+                    if let Some(result) = f.origin.and_then(|s| results.get(&s)).filter(|v| v.has_tensor()) { f.returns = result.ty(b.pos); }
+                    if let Some(scope) = f.origin {
+                        f.params = hir.resolution.scopes[scope].bindings.iter()
+                            .filter(|id| matches!(hir.resolution.bindings[**id].kind, BindingKind::Param | BindingKind::MutableParam))
+                            .map(|id| param_types.get(id).cloned().unwrap_or_else(|| original_types[*id].clone())).collect();
+                    }
                 }
             }
         }
     }
     analysis.entry_guards.sort_by_key(|g| (g.scope, g.binding, g.path.clone()));
     analysis.entry_guards.dedup();
-    rewrite_block(&mut hir.program.body, &analysis.named_axes);
+    if !analysis.named_axes.is_empty() {
+        rewrite_block(&mut hir.program.body, &analysis.named_axes);
+    }
     hir.shapes = analysis;
     sort_diags(&mut diags);
     diags.dedup_by(|a, b| a.code == b.code && a.at == b.at);
