@@ -1,8 +1,10 @@
-//! Single-pass direct bytecode compiler for simple single-line expressions.
+//! Single-pass direct bytecode compiler for simple straight-line expressions and multi-statement
+//! scripts.
 //!
-//! Compiles pure expression-only programs (and `print(<expr>, ...)`) directly from UTF-8 bytes
-//! into a `ptl_vm::Program` without invoking `py_dialect`, the Yukon AST/resolver/checker, or
-//! HIR construction. Any construct outside the strictly verified subset returns `None` and falls
+//! Compiles pure expressions, `print(<expr>, ...)`, and straight-line variable bindings/updates
+//! (`x = <expr>`, `x += <expr>`, and `let`/`var` in Yukon) directly from UTF-8 bytes into a
+//! `ptl_vm::Program` without invoking `py_dialect`, the Yukon AST/resolver/checker, or HIR
+//! construction. Any construct outside the strictly verified subset returns `None` and falls
 //! back immediately to the full compiler pipeline, guaranteeing 100% identical diagnostics,
 //! static type errors, runtime faults, fuel counts, and receipts.
 
@@ -14,6 +16,8 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 
 const MAX_FAST_BYTES: usize = 2048;
+const MAX_FAST_STMTS: usize = 64;
+const MAX_REGS: Reg = 512;
 const MAX_DEPTH: u32 = 64;
 const RESULT_NAME: &str = "__sandbox_result";
 
@@ -52,6 +56,18 @@ enum TokKind<'a> {
     Tilde,
     Shl,
     Shr,
+    Eq,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    DSlashEq,
+    PercentEq,
+    AmpEq,
+    PipeEq,
+    CaretEq,
+    ShlEq,
+    ShrEq,
     EqEq,
     Ne,
     Lt,
@@ -61,6 +77,7 @@ enum TokKind<'a> {
     LParen,
     RParen,
     Comma,
+    Semi,
     Eof,
 }
 
@@ -83,12 +100,25 @@ impl Tok<'_> {
     }
 }
 
+struct Var<'a> {
+    name: &'a str,
+    reg: Reg,
+    ty: FastTy,
+    mutable: bool,
+}
+
+enum LastStmt {
+    None,
+    Expr { reg: Reg, span: Span },
+    Other { span: Span },
+}
+
 /// Attempt to compile `source` directly to VM bytecode.
-/// Returns `None` on anything outside the verified pure-expression subset (including syntax or
+/// Returns `None` on anything outside the verified straight-line subset (including syntax or
 /// type errors, which the full compiler reports with full diagnostics).
 pub(crate) fn try_compile(
     source: &str,
-    _dialect: Dialect,
+    dialect: Dialect,
     inputs: &[(String, String)],
 ) -> Option<FastProgram> {
     if source.len() > MAX_FAST_BYTES || !source.is_ascii() {
@@ -102,123 +132,149 @@ pub(crate) fn try_compile(
         input_vals.push((name.as_str(), v, ty));
     }
 
-    // Extract the single non-empty, non-comment line (with its 1-based line number).
-    let (expr_line_no, expr_line) = single_code_line(source)?;
-
-    // Fast reject: leading indentation (col != 1) doesn't capture in `try_capture_last` and may
-    // be an indentation error in Python.
-    if expr_line.as_bytes().first().is_some_and(|b| b.is_ascii_whitespace()) {
-        return None;
-    }
-
-    // Tokenize the single line in one byte pass.
-    let toks = lex_line(expr_line, expr_line_no)?;
-    if toks.len() <= 1 {
-        return None;
-    }
-
-    // Check for `print(arg1, arg2, ...)` when `print` is not shadowed by an input.
-    let is_print = matches!(toks[0].kind, TokKind::Ident("print"))
-        && toks.get(1).is_some_and(|t| t.kind == TokKind::LParen)
-        && !input_vals.iter().any(|(n, _, _)| *n == "print");
-
-    let mut globals: Vec<String> = Vec::with_capacity(input_vals.len() + usize::from(!is_print));
-    for (n, _, _) in &input_vals {
-        globals.push((*n).to_string());
-    }
-    let result_slot = if is_print {
-        globals.iter().position(|n| n == "result")
-    } else {
-        let slot = globals.len();
-        globals.push(RESULT_NAME.to_string());
-        Some(slot)
-    };
-
-    let stmt_span = Span {
-        line: expr_line_no,
-        col: 1,
-        end_line: expr_line_no,
-        end_col: expr_line.len() as u32 + 1,
-    };
-
     let mut em = Emitter {
-        toks: &toks,
-        i: 0,
-        depth: 0,
-        inputs: &input_vals,
+        dialect,
+        vars: Vec::with_capacity(input_vals.len() + 4),
         next_reg: 0,
         proto: Proto {
             name: "<module>".into(),
             file: SANDBOX_FILE.into(),
-            source: source.to_string(),
+            // `crate::vm::yukon::diagnostic` falls back to the caller's `&str` when empty.
+            source: String::new(),
             definition: Span::default(),
-            globals: globals
-                .iter()
-                .enumerate()
-                .map(|(idx, n)| (n.clone(), idx as u32))
-                .collect(),
             ..Proto::default()
         },
-        stmt_span,
+        stmt_span: Span::default(),
     };
 
-    // Initialize input globals if any.
-    for (slot, (_, val, _)) in input_vals.iter().enumerate() {
-        let r = em.emit_const(val.clone(), Span::default());
-        em.emit(Op::GlobalSet(slot as u32, r), Span::default());
+    // Initialize input bindings straight into VM registers (immutable like `let` in prelude).
+    for (name, val, ty) in &input_vals {
+        let r = em.emit_const(val.clone(), Span::default())?;
+        em.vars.push(Var {
+            name,
+            reg: r,
+            ty: *ty,
+            mutable: false,
+        });
     }
 
-    if is_print {
-        // Parse `print(e1, e2, ...)`
-        let call_span = toks[0].span();
-        em.i = 2; // skip `print` and `(`
-        let mut arg_regs: Vec<(Reg, bool)> = Vec::new();
-        if em.peek().kind != TokKind::RParen {
-            loop {
-                // Reject keyword arguments like `end=...` (fall back to full compiler).
-                if matches!(em.peek().kind, TokKind::Ident(_))
-                    && em.toks.get(em.i + 1).is_some_and(|t| matches!(t.kind, TokKind::Ident(_)))
-                {
+    let mut line_toks: Vec<Tok<'_>> = Vec::with_capacity(24);
+    let mut stmt_count = 0usize;
+    let mut last_stmt = LastStmt::None;
+
+    for (idx, raw) in source.split('\n').enumerate() {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            if trimmed.contains("edition") {
+                return None;
+            }
+            continue;
+        }
+        // Fast reject: leading indentation (col != 1) doesn't capture in `try_capture_last` and
+        // may be an indentation error or block body.
+        if line.as_bytes().first().is_some_and(|b| b.is_ascii_whitespace()) {
+            return None;
+        }
+
+        let line_no = idx as u32 + 1;
+        line_toks.clear();
+        lex_line(line, line_no, &mut line_toks)?;
+        // Only the sentinel Eof token (shouldn't happen after trimmed check, guard anyway).
+        if line_toks.len() <= 1 {
+            continue;
+        }
+
+        // Split the line into one or more statements separated by `;` (Python only).
+        let mut s_start = 0usize;
+        let last_tok_idx = line_toks.len() - 1; // Eof sentinel
+        loop {
+            let mut s_end = s_start;
+            while s_end < last_tok_idx && line_toks[s_end].kind != TokKind::Semi {
+                s_end += 1;
+            }
+            if s_end < last_tok_idx {
+                // Semicolon separator: only allow in Python, and reject trailing `;` or `;;`.
+                if dialect != Dialect::Python || s_end == s_start || s_end + 1 == last_tok_idx {
                     return None;
                 }
-                let (r, _) = em.parse_expr(0)?;
-                arg_regs.push((r, false));
-                if em.peek().kind == TokKind::Comma {
-                    em.i += 1;
-                    if em.peek().kind == TokKind::RParen {
-                        break;
-                    }
-                } else {
-                    break;
-                }
             }
+            if s_end == s_start {
+                return None;
+            }
+            stmt_count += 1;
+            if stmt_count > MAX_FAST_STMTS {
+                return None;
+            }
+
+            let stmt_span = Span {
+                line: line_no,
+                col: line_toks[s_start].col,
+                end_line: line_no,
+                end_col: line_toks[s_end - 1].end_col,
+            };
+            // For single-statement lines, match full-line span (`col: 1..line.len()+1`).
+            let stmt_span = if s_start == 0 && s_end == last_tok_idx {
+                Span {
+                    line: line_no,
+                    col: 1,
+                    end_line: line_no,
+                    end_col: line.len() as u32 + 1,
+                }
+            } else {
+                stmt_span
+            };
+
+            em.stmt_span = stmt_span;
+            let mut parser = Parser {
+                em: &mut em,
+                toks: &line_toks,
+                i: s_start,
+                end: s_end,
+                depth: 0,
+            };
+            last_stmt = parser.parse_stmt()?;
+
+            if s_end == last_tok_idx {
+                break;
+            }
+            s_start = s_end + 1;
         }
-        if em.peek().kind != TokKind::RParen {
-            return None;
-        }
-        em.i += 1;
-        if em.peek().kind != TokKind::Eof {
-            return None;
-        }
-        let dst = em.alloc_reg();
-        let call_idx = em.proto.calls.len() as u32;
-        em.proto.calls.push(Call {
-            callee: Callee::Builtin("print".into()),
-            args: arg_regs,
-            kwargs: Vec::new(),
-            dst,
-        });
-        em.emit(Op::Call(call_idx), call_span);
-    } else {
-        let (r, _) = em.parse_expr(0)?;
-        if em.peek().kind != TokKind::Eof {
-            return None;
-        }
-        em.emit(Op::GlobalSet(result_slot.unwrap() as u32, r), stmt_span);
     }
 
-    let ret_r = em.emit_const(Value::None, stmt_span);
-    em.emit(Op::Return(ret_r), stmt_span);
+    if stmt_count == 0 {
+        return None;
+    }
+
+    let (capture, globals, result_slot, end_span) = match last_stmt {
+        LastStmt::None => return None,
+        LastStmt::Expr { reg, span } => {
+            em.stmt_span = span;
+            em.emit(Op::GlobalSet(0, reg), span);
+            let name = RESULT_NAME.to_string();
+            em.proto.globals.push((name.clone(), 0));
+            (true, vec![name], Some(0), span)
+        }
+        LastStmt::Other { span } => {
+            if let Some(v) = em.vars.iter().find(|v| v.name == "result") {
+                let reg = v.reg;
+                em.stmt_span = span;
+                em.emit(Op::GlobalSet(0, reg), span);
+                let name = "result".to_string();
+                em.proto.globals.push((name.clone(), 0));
+                (false, vec![name], Some(0), span)
+            } else {
+                (false, Vec::new(), None, span)
+            }
+        }
+    };
+
+    em.stmt_span = end_span;
+    let ret_r = em.emit_const(Value::None, end_span)?;
+    em.emit(Op::Return(ret_r), end_span);
 
     let proto = Rc::new(em.proto);
     let func = bc::Function {
@@ -235,33 +291,87 @@ pub(crate) fn try_compile(
             entry: 0,
             tests: Vec::new(),
         },
-        capture: !is_print,
+        capture,
         result_slot,
     })
 }
 
-/// Find the single non-blank, non-comment line in `source`. Returns `None` if there are 0 or >1
-/// code lines (or any header directive like `# edition`).
-fn single_code_line(source: &str) -> Option<(u32, &str)> {
-    let mut found: Option<(u32, &str)> = None;
-    for (idx, raw) in source.split('\n').enumerate() {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
-        let trimmed = line.trim_start();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if trimmed.starts_with('#') {
-            if trimmed.contains("edition") {
-                return None;
-            }
-            continue;
-        }
-        if found.is_some() {
-            return None;
-        }
-        found = Some((idx as u32 + 1, line));
+fn is_valid_var_name(name: &str) -> bool {
+    if name.starts_with("__") {
+        return false;
     }
-    found
+    if matches!(
+        name,
+        "False"
+            | "None"
+            | "True"
+            | "and"
+            | "as"
+            | "assert"
+            | "async"
+            | "await"
+            | "break"
+            | "case"
+            | "class"
+            | "const"
+            | "continue"
+            | "def"
+            | "del"
+            | "elif"
+            | "else"
+            | "end"
+            | "enum"
+            | "except"
+            | "exit"
+            | "extern"
+            | "fail"
+            | "false"
+            | "finally"
+            | "fn"
+            | "for"
+            | "from"
+            | "global"
+            | "if"
+            | "impl"
+            | "import"
+            | "in"
+            | "inf"
+            | "is"
+            | "lambda"
+            | "let"
+            | "match"
+            | "module"
+            | "mut"
+            | "nan"
+            | "nonlocal"
+            | "not"
+            | "null"
+            | "or"
+            | "par_for"
+            | "par_map"
+            | "pass"
+            | "print"
+            | "pub"
+            | "raise"
+            | "return"
+            | "self"
+            | "spawn"
+            | "struct"
+            | "super"
+            | "tools"
+            | "trait"
+            | "true"
+            | "try"
+            | "type"
+            | "use"
+            | "var"
+            | "while"
+            | "with"
+            | "yield"
+    ) {
+        return false;
+    }
+    ptl_rt::builtins::lookup("", name).is_none() && ptl_rt::builtins::constant(name).is_none()
 }
 
 fn parse_scalar_literal(lit: &str) -> Option<(Value, FastTy)> {
@@ -287,11 +397,10 @@ fn parse_scalar_literal(lit: &str) -> Option<(Value, FastTy)> {
     }
 }
 
-fn lex_line<'a>(line: &'a str, line_no: u32) -> Option<Vec<Tok<'a>>> {
+fn lex_line<'a>(line: &'a str, line_no: u32, out: &mut Vec<Tok<'a>>) -> Option<()> {
     let b = line.as_bytes();
     let n = b.len();
     let mut i = 0usize;
-    let mut out = Vec::with_capacity(16);
 
     while i < n {
         let c = b[i];
@@ -391,18 +500,24 @@ fn lex_line<'a>(line: &'a str, line_no: u32) -> Option<Vec<Tok<'a>>> {
                 TokKind::Ident(&line[start..i])
             }
             b'+' => {
-                i += 1;
-                if i < n && b[i] == b'=' {
-                    return None;
+                if i + 1 < n && b[i + 1] == b'=' {
+                    i += 2;
+                    TokKind::PlusEq
+                } else {
+                    i += 1;
+                    TokKind::Plus
                 }
-                TokKind::Plus
             }
             b'-' => {
-                i += 1;
-                if i < n && (b[i] == b'=' || b[i] == b'>') {
+                if i + 1 < n && b[i + 1] == b'=' {
+                    i += 2;
+                    TokKind::MinusEq
+                } else if i + 1 < n && b[i + 1] == b'>' {
                     return None;
+                } else {
+                    i += 1;
+                    TokKind::Minus
                 }
-                TokKind::Minus
             }
             b'*' => {
                 if i + 1 < n && b[i + 1] == b'*' {
@@ -411,11 +526,11 @@ fn lex_line<'a>(line: &'a str, line_no: u32) -> Option<Vec<Tok<'a>>> {
                         return None;
                     }
                     TokKind::DStar
+                } else if i + 1 < n && b[i + 1] == b'=' {
+                    i += 2;
+                    TokKind::StarEq
                 } else {
                     i += 1;
-                    if i < n && b[i] == b'=' {
-                        return None;
-                    }
                     TokKind::Star
                 }
             }
@@ -423,44 +538,60 @@ fn lex_line<'a>(line: &'a str, line_no: u32) -> Option<Vec<Tok<'a>>> {
                 if i + 1 < n && b[i + 1] == b'/' {
                     i += 2;
                     if i < n && b[i] == b'=' {
-                        return None;
+                        i += 1;
+                        TokKind::DSlashEq
+                    } else {
+                        TokKind::DSlash
                     }
-                    TokKind::DSlash
+                } else if i + 1 < n && b[i + 1] == b'=' {
+                    i += 2;
+                    TokKind::SlashEq
                 } else {
                     i += 1;
-                    if i < n && b[i] == b'=' {
-                        return None;
-                    }
                     TokKind::Slash
                 }
             }
             b'%' => {
-                i += 1;
-                if i < n && b[i] == b'=' {
-                    return None;
+                if i + 1 < n && b[i + 1] == b'=' {
+                    i += 2;
+                    TokKind::PercentEq
+                } else {
+                    i += 1;
+                    TokKind::Percent
                 }
-                TokKind::Percent
             }
             b'&' => {
-                i += 1;
-                if i < n && (b[i] == b'=' || b[i] == b'&') {
+                if i + 1 < n && b[i + 1] == b'&' {
                     return None;
                 }
-                TokKind::Amp
+                if i + 1 < n && b[i + 1] == b'=' {
+                    i += 2;
+                    TokKind::AmpEq
+                } else {
+                    i += 1;
+                    TokKind::Amp
+                }
             }
             b'|' => {
-                i += 1;
-                if i < n && (b[i] == b'=' || b[i] == b'|') {
+                if i + 1 < n && b[i + 1] == b'|' {
                     return None;
                 }
-                TokKind::Pipe
+                if i + 1 < n && b[i + 1] == b'=' {
+                    i += 2;
+                    TokKind::PipeEq
+                } else {
+                    i += 1;
+                    TokKind::Pipe
+                }
             }
             b'^' => {
-                i += 1;
-                if i < n && b[i] == b'=' {
-                    return None;
+                if i + 1 < n && b[i + 1] == b'=' {
+                    i += 2;
+                    TokKind::CaretEq
+                } else {
+                    i += 1;
+                    TokKind::Caret
                 }
-                TokKind::Caret
             }
             b'~' => {
                 i += 1;
@@ -470,9 +601,11 @@ fn lex_line<'a>(line: &'a str, line_no: u32) -> Option<Vec<Tok<'a>>> {
                 if i + 1 < n && b[i + 1] == b'<' {
                     i += 2;
                     if i < n && b[i] == b'=' {
-                        return None;
+                        i += 1;
+                        TokKind::ShlEq
+                    } else {
+                        TokKind::Shl
                     }
-                    TokKind::Shl
                 } else if i + 1 < n && b[i + 1] == b'=' {
                     i += 2;
                     TokKind::Le
@@ -485,9 +618,11 @@ fn lex_line<'a>(line: &'a str, line_no: u32) -> Option<Vec<Tok<'a>>> {
                 if i + 1 < n && b[i + 1] == b'>' {
                     i += 2;
                     if i < n && b[i] == b'=' {
-                        return None;
+                        i += 1;
+                        TokKind::ShrEq
+                    } else {
+                        TokKind::Shr
                     }
-                    TokKind::Shr
                 } else if i + 1 < n && b[i + 1] == b'=' {
                     i += 2;
                     TokKind::Ge
@@ -504,7 +639,8 @@ fn lex_line<'a>(line: &'a str, line_no: u32) -> Option<Vec<Tok<'a>>> {
                     }
                     TokKind::EqEq
                 } else {
-                    return None;
+                    i += 1;
+                    TokKind::Eq
                 }
             }
             b'!' => {
@@ -530,6 +666,10 @@ fn lex_line<'a>(line: &'a str, line_no: u32) -> Option<Vec<Tok<'a>>> {
                 i += 1;
                 TokKind::Comma
             }
+            b';' => {
+                i += 1;
+                TokKind::Semi
+            }
             _ => return None,
         };
         out.push(Tok {
@@ -546,14 +686,12 @@ fn lex_line<'a>(line: &'a str, line_no: u32) -> Option<Vec<Tok<'a>>> {
         col: n as u32 + 1,
         end_col: n as u32 + 1,
     });
-    Some(out)
+    Some(())
 }
 
 struct Emitter<'a> {
-    toks: &'a [Tok<'a>],
-    i: usize,
-    depth: u32,
-    inputs: &'a [(&'a str, Value, FastTy)],
+    dialect: Dialect,
+    vars: Vec<Var<'a>>,
     next_reg: Reg,
     proto: Proto,
     stmt_span: Span,
@@ -561,16 +699,14 @@ struct Emitter<'a> {
 
 impl<'a> Emitter<'a> {
     #[inline]
-    fn peek(&self) -> Tok<'a> {
-        self.toks[self.i]
-    }
-
-    #[inline]
-    fn alloc_reg(&mut self) -> Reg {
+    fn alloc_reg(&mut self) -> Option<Reg> {
+        if self.next_reg >= MAX_REGS {
+            return None;
+        }
         let r = self.next_reg;
         self.next_reg += 1;
         self.proto.nregs = self.proto.nregs.max(self.next_reg as usize);
-        r
+        Some(r)
     }
 
     #[inline]
@@ -583,12 +719,201 @@ impl<'a> Emitter<'a> {
     }
 
     #[inline]
-    fn emit_const(&mut self, v: Value, span: Span) -> Reg {
-        let r = self.alloc_reg();
+    fn emit_const(&mut self, v: Value, span: Span) -> Option<Reg> {
+        let r = self.alloc_reg()?;
         let k = self.proto.constants.len() as u32;
         self.proto.constants.push(v);
         self.emit(Op::Const(r, k), span);
-        r
+        Some(r)
+    }
+}
+
+struct Parser<'a, 't, 'e> {
+    em: &'e mut Emitter<'a>,
+    toks: &'t [Tok<'a>],
+    i: usize,
+    end: usize,
+    depth: u32,
+}
+
+impl<'a, 't, 'e> Parser<'a, 't, 'e> {
+    #[inline]
+    fn at_end(&self) -> bool {
+        self.i >= self.end
+    }
+
+    #[inline]
+    fn peek(&self) -> Tok<'a> {
+        if self.i < self.end {
+            self.toks[self.i]
+        } else {
+            // Return the Eof sentinel at the end of `self.toks`.
+            self.toks[self.toks.len() - 1]
+        }
+    }
+
+    #[inline]
+    fn peek_at(&self, offset: usize) -> Option<Tok<'a>> {
+        let idx = self.i + offset;
+        (idx < self.end).then(|| self.toks[idx])
+    }
+
+    fn parse_stmt(&mut self) -> Option<LastStmt> {
+        let t0 = self.peek();
+        let t1 = self.peek_at(1);
+        let t2 = self.peek_at(2);
+
+        // Case A (Yukon only): `let ident = <expr>` or `var ident = <expr>`.
+        if self.em.dialect == Dialect::Yukon {
+            if let (
+                TokKind::Ident(kw @ ("let" | "var")),
+                Some(Tok { kind: TokKind::Ident(name), .. }),
+                Some(Tok { kind: TokKind::Eq, .. }),
+            ) = (t0.kind, t1, t2)
+            {
+                if !is_valid_var_name(name) || self.em.vars.iter().any(|v| v.name == name) {
+                    return None;
+                }
+                self.i += 3;
+                let (reg, ty) = self.parse_expr(0)?;
+                if !self.at_end() {
+                    return None;
+                }
+                self.em.vars.push(Var {
+                    name,
+                    reg,
+                    ty,
+                    mutable: kw == "var",
+                });
+                return Some(LastStmt::Other { span: self.em.stmt_span });
+            }
+        }
+
+        // Case B: `ident = <expr>`.
+        if let (TokKind::Ident(name), Some(Tok { kind: TokKind::Eq, .. })) = (t0.kind, t1) {
+            if !is_valid_var_name(name) {
+                return None;
+            }
+            self.i += 2;
+            // Parse RHS before inserting `name` so `x = x + 1` on undeclared `x` falls back.
+            let (reg, ty) = self.parse_expr(0)?;
+            if !self.at_end() {
+                return None;
+            }
+            if let Some(v) = self.em.vars.iter_mut().find(|v| v.name == name) {
+                if !v.mutable || v.ty != ty {
+                    return None;
+                }
+                v.reg = reg;
+            } else {
+                // Only Python introduces a new variable via bare `ident = expr`.
+                if self.em.dialect != Dialect::Python {
+                    return None;
+                }
+                self.em.vars.push(Var {
+                    name,
+                    reg,
+                    ty,
+                    mutable: true,
+                });
+            }
+            return Some(LastStmt::Other { span: self.em.stmt_span });
+        }
+
+        // Case C: `ident <augop> <expr>`.
+        if let (TokKind::Ident(name), Some(op_tok)) = (t0.kind, t1) {
+            if let Some(bin) = match op_tok.kind {
+                TokKind::PlusEq => Some(Binary::Add),
+                TokKind::MinusEq => Some(Binary::Sub),
+                TokKind::StarEq => Some(Binary::Mul),
+                TokKind::SlashEq => Some(Binary::Div),
+                TokKind::DSlashEq => Some(Binary::FloorDiv),
+                TokKind::PercentEq => Some(Binary::Mod),
+                TokKind::AmpEq => Some(Binary::BitAnd),
+                TokKind::PipeEq => Some(Binary::BitOr),
+                TokKind::CaretEq => Some(Binary::BitXor),
+                TokKind::ShlEq => Some(Binary::Shl),
+                TokKind::ShrEq => Some(Binary::Shr),
+                _ => None,
+            } {
+                let pos = self.em.vars.iter().position(|v| v.name == name)?;
+                if !self.em.vars[pos].mutable {
+                    return None;
+                }
+                let lhs_reg = self.em.vars[pos].reg;
+                let lhs_ty = self.em.vars[pos].ty;
+                self.i += 2;
+                let (rhs_reg, rhs_ty) = self.parse_expr(0)?;
+                if !self.at_end() {
+                    return None;
+                }
+                let out_ty = check_binary(bin, lhs_ty, rhs_ty, false)?;
+                if out_ty != lhs_ty {
+                    return None;
+                }
+                let dst = self.em.alloc_reg()?;
+                self.em.emit(Op::Binary(bin, dst, lhs_reg, rhs_reg), op_tok.span());
+                self.em.vars[pos].reg = dst;
+                return Some(LastStmt::Other { span: self.em.stmt_span });
+            }
+        }
+
+        // Case D: `print(e1, e2, ...)` when `print` is not shadowed.
+        if matches!(t0.kind, TokKind::Ident("print"))
+            && t1.is_some_and(|t| t.kind == TokKind::LParen)
+            && !self.em.vars.iter().any(|v| v.name == "print")
+        {
+            let call_span = t0.span();
+            self.i += 2; // skip `print` and `(`
+            let mut arg_regs: Vec<(Reg, bool)> = Vec::new();
+            if self.peek().kind != TokKind::RParen {
+                loop {
+                    // Reject keyword arguments like `end=...` or `sep=...`.
+                    if matches!(self.peek().kind, TokKind::Ident(_))
+                        && self.peek_at(1).is_some_and(|t| t.kind == TokKind::Eq)
+                    {
+                        return None;
+                    }
+                    let (r, _) = self.parse_expr(0)?;
+                    arg_regs.push((r, false));
+                    if self.peek().kind == TokKind::Comma {
+                        self.i += 1;
+                        if self.peek().kind == TokKind::RParen {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            }
+            if self.peek().kind != TokKind::RParen {
+                return None;
+            }
+            self.i += 1;
+            if !self.at_end() {
+                return None;
+            }
+            let dst = self.em.alloc_reg()?;
+            let call_idx = self.em.proto.calls.len() as u32;
+            self.em.proto.calls.push(Call {
+                callee: Callee::Builtin("print".into()),
+                args: arg_regs,
+                kwargs: Vec::new(),
+                dst,
+            });
+            self.em.emit(Op::Call(call_idx), call_span);
+            return Some(LastStmt::Other { span: self.em.stmt_span });
+        }
+
+        // Case E: pure expression statement.
+        let (reg, _) = self.parse_expr(0)?;
+        if !self.at_end() {
+            return None;
+        }
+        Some(LastStmt::Expr {
+            reg,
+            span: self.em.stmt_span,
+        })
     }
 
     /// Pratt expression parser matching Python / Yukon precedence:
@@ -628,16 +953,16 @@ impl<'a> Emitter<'a> {
                     return None;
                 }
                 self.i += 1;
-                let dst = self.alloc_reg();
-                self.emit(Op::Move(dst, lhs.0), tok.span());
-                let jmp = self.emit(Op::Branch(dst, true, 0), tok.span());
+                let dst = self.em.alloc_reg()?;
+                self.em.emit(Op::Move(dst, lhs.0), tok.span());
+                let jmp = self.em.emit(Op::Branch(dst, true, 0), tok.span());
                 let rhs = self.parse_expr(3)?;
                 if rhs.1 != FastTy::Bool {
                     return None;
                 }
-                self.emit(Op::Move(dst, rhs.0), tok.span());
-                let target = self.proto.code.len() as u32;
-                self.proto.code[jmp].patch(target);
+                self.em.emit(Op::Move(dst, rhs.0), tok.span());
+                let target = self.em.proto.code.len() as u32;
+                self.em.proto.code[jmp].patch(target);
                 lhs = (dst, FastTy::Bool);
                 continue;
             }
@@ -649,16 +974,16 @@ impl<'a> Emitter<'a> {
                     return None;
                 }
                 self.i += 1;
-                let dst = self.alloc_reg();
-                self.emit(Op::Move(dst, lhs.0), tok.span());
-                let jmp = self.emit(Op::Branch(dst, false, 0), tok.span());
+                let dst = self.em.alloc_reg()?;
+                self.em.emit(Op::Move(dst, lhs.0), tok.span());
+                let jmp = self.em.emit(Op::Branch(dst, false, 0), tok.span());
                 let rhs = self.parse_expr(5)?;
                 if rhs.1 != FastTy::Bool {
                     return None;
                 }
-                self.emit(Op::Move(dst, rhs.0), tok.span());
-                let target = self.proto.code.len() as u32;
-                self.proto.code[jmp].patch(target);
+                self.em.emit(Op::Move(dst, rhs.0), tok.span());
+                let target = self.em.proto.code.len() as u32;
+                self.em.proto.code[jmp].patch(target);
                 lhs = (dst, FastTy::Bool);
                 continue;
             }
@@ -702,8 +1027,8 @@ impl<'a> Emitter<'a> {
                 if !ok {
                     return None;
                 }
-                let dst = self.alloc_reg();
-                self.emit(Op::Compare(cmp, dst, lhs.0, rhs.0), tok.span());
+                let dst = self.em.alloc_reg()?;
+                self.em.emit(Op::Compare(cmp, dst, lhs.0, rhs.0), tok.span());
                 lhs = (dst, FastTy::Bool);
                 continue;
             }
@@ -730,14 +1055,14 @@ impl<'a> Emitter<'a> {
             self.i += 1;
             // Remember if RHS is a non-negative integer literal for `Int ** Int`.
             let rhs_nonneg_int_lit = matches!(self.peek().kind, TokKind::Int(v) if v >= 0)
-                && self
-                    .toks
-                    .get(self.i + 1)
-                    .is_some_and(|t| matches!(t.kind, TokKind::Eof | TokKind::RParen | TokKind::Comma));
+                && match self.peek_at(1) {
+                    None => true,
+                    Some(t) => matches!(t.kind, TokKind::Eof | TokKind::RParen | TokKind::Comma | TokKind::Semi),
+                };
             let rhs = self.parse_expr(r_bp)?;
             let out_ty = check_binary(bin, lhs.1, rhs.1, rhs_nonneg_int_lit)?;
-            let dst = self.alloc_reg();
-            self.emit(Op::Binary(bin, dst, lhs.0, rhs.0), tok.span());
+            let dst = self.em.alloc_reg()?;
+            self.em.emit(Op::Binary(bin, dst, lhs.0, rhs.0), tok.span());
             lhs = (dst, out_ty);
         }
 
@@ -749,27 +1074,27 @@ impl<'a> Emitter<'a> {
         match tok.kind {
             TokKind::Int(v) => {
                 self.i += 1;
-                Some((self.emit_const(Value::Int(v), tok.span()), FastTy::Int))
+                Some((self.em.emit_const(Value::Int(v), tok.span())?, FastTy::Int))
             }
             TokKind::Float(v) => {
                 self.i += 1;
-                Some((self.emit_const(Value::Float(v), tok.span()), FastTy::Float))
+                Some((self.em.emit_const(Value::Float(v), tok.span())?, FastTy::Float))
             }
             TokKind::Str(s) => {
                 self.i += 1;
-                Some((self.emit_const(Value::str(s), tok.span()), FastTy::Str))
+                Some((self.em.emit_const(Value::str(s), tok.span())?, FastTy::Str))
             }
             TokKind::Ident("True") => {
                 self.i += 1;
-                Some((self.emit_const(Value::Bool(true), tok.span()), FastTy::Bool))
+                Some((self.em.emit_const(Value::Bool(true), tok.span())?, FastTy::Bool))
             }
             TokKind::Ident("False") => {
                 self.i += 1;
-                Some((self.emit_const(Value::Bool(false), tok.span()), FastTy::Bool))
+                Some((self.em.emit_const(Value::Bool(false), tok.span())?, FastTy::Bool))
             }
             TokKind::Ident("None") => {
                 self.i += 1;
-                Some((self.emit_const(Value::None, tok.span()), FastTy::None))
+                Some((self.em.emit_const(Value::None, tok.span())?, FastTy::None))
             }
             TokKind::Ident("not") => {
                 self.i += 1;
@@ -777,17 +1102,15 @@ impl<'a> Emitter<'a> {
                 if ty != FastTy::Bool {
                     return None;
                 }
-                let dst = self.alloc_reg();
-                self.emit(Op::Unary(Unary::Not, dst, r), tok.span());
+                let dst = self.em.alloc_reg()?;
+                self.em.emit(Op::Unary(Unary::Not, dst, r), tok.span());
                 Some((dst, FastTy::Bool))
             }
             TokKind::Ident(name) => {
                 // Reject keywords and unknown names (fall back to full compiler).
-                let pos = self.inputs.iter().position(|(n, _, _)| *n == name)?;
+                let pos = self.em.vars.iter().position(|v| v.name == name)?;
                 self.i += 1;
-                let dst = self.alloc_reg();
-                self.emit(Op::GlobalGet(dst, pos as u32), tok.span());
-                Some((dst, self.inputs[pos].2))
+                Some((self.em.vars[pos].reg, self.em.vars[pos].ty))
             }
             TokKind::Minus | TokKind::Plus | TokKind::Tilde => {
                 self.i += 1;
@@ -801,8 +1124,8 @@ impl<'a> Emitter<'a> {
                     (TokKind::Tilde, FastTy::Int) => (Unary::Invert, FastTy::Int),
                     _ => return None,
                 };
-                let dst = self.alloc_reg();
-                self.emit(Op::Unary(op, dst, r), tok.span());
+                let dst = self.em.alloc_reg()?;
+                self.em.emit(Op::Unary(op, dst, r), tok.span());
                 Some((dst, out_ty))
             }
             TokKind::LParen => {
@@ -858,5 +1181,114 @@ fn check_binary(op: Binary, a: FastTy, b: FastTy, rhs_nonneg_int: bool) -> Optio
             }
         }
         Binary::MatMul => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::{Sandbox, SandboxPolicy};
+
+    #[test]
+    fn fast_multi_stmt_matches_full_compiler() {
+        let py_cases = [
+            "1 + 2 * 3",
+            "x = 42\ny = x * 3 + 1\ny",
+            "x = 10\nx += 5\ny = x * 2\ny -= 3\ny",
+            "x = 5; y = x * 4 + 2; y",
+            "a = 2.0\na /= 4\na + 0.5",
+            "a = 15\na //= 4\na %= 3\na",
+            "b = 7\nb &= 3\nb |= 8\nb ^= 1\nb <<= 2\nb >>= 1\nb",
+            "x = 10\ny = x\nx = 20\ny",
+            "x = 3\nprint('hi', x)\nx * 10",
+            "result = 10\nresult += 5",
+            "result = 10\nprint(result)",
+            "# comment\nx = 7\n# another\ny = x ** 2\ny\n",
+            "flag = True and not False\nflag or False",
+            "s = 'hello' + ' ' + 'world'\ns == 'hello world'",
+        ];
+        for src in py_cases {
+            assert!(try_compile(src, Dialect::Python, &[]).is_some(), "expected fast_expr hit: {src:?}");
+            let r_fast = Sandbox::strict_python().eval(src);
+            assert!(r_fast.ok, "{src:?}: {}", r_fast.to_json());
+            // Compare against full compiler (worker path via start_session never uses fast_expr).
+            let mut sb = Sandbox::strict_python();
+            let mut session = sb.start_session(src).unwrap_or_else(|e| panic!("{src:?}: {}", e.to_json()));
+            let crate::sandbox::SessionStep::Completed(r_full) = session.step() else { panic!() };
+            assert_eq!(r_fast.ok, r_full.ok, "{src:?}");
+            assert_eq!(r_fast.result_json, r_full.result_json, "{src:?}");
+            assert_eq!(r_fast.stdout, r_full.stdout, "{src:?}");
+            assert_eq!(r_fast.fuel_used, r_full.fuel_used, "{src:?}");
+        }
+
+        let yukon_cases = [
+            "let x = 42\nlet y = x * 3 + 1\ny",
+            "var x = 10\nx += 5\nlet y = x * 2\ny",
+            "var result = 7\nresult *= 6",
+        ];
+        for src in yukon_cases {
+            assert!(try_compile(src, Dialect::Yukon, &[]).is_some(), "expected fast_expr hit: {src:?}");
+            let r_fast = Sandbox::strict().eval(src);
+            assert!(r_fast.ok, "{src:?}: {}", r_fast.to_json());
+            let mut sb = Sandbox::strict();
+            let mut session = sb.start_session(src).unwrap_or_else(|e| panic!("{src:?}: {}", e.to_json()));
+            let crate::sandbox::SessionStep::Completed(r_full) = session.step() else { panic!() };
+            assert_eq!(r_fast.result_json, r_full.result_json, "{src:?}");
+            assert_eq!(r_fast.stdout, r_full.stdout, "{src:?}");
+            assert_eq!(r_fast.fuel_used, r_full.fuel_used, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn fast_multi_stmt_rejects_unsafe_or_invalid_constructs() {
+        let py_reject = [
+            "x = x + 1",
+            "x = 1\nx = 'str'",
+            "x = 1\nx /= 2",
+            "x = 1\nx += 'a'",
+            "let x = 1\nx",
+            "var x = 1\nx",
+            "if = 1",
+            "def f():\n    return 1\nf()",
+            "a = b = 1",
+            "a, b = 1, 2",
+            "print(1, end='')",
+            "x = 1;",
+            "sum = 1\nsum",
+            "__x = 1\n__x",
+            "x = [1, 2]\nx[0]",
+            "  x = 1",
+            "1 < 2 < 3",
+            "1 or 2",
+        ];
+        for src in py_reject {
+            assert!(try_compile(src, Dialect::Python, &[]).is_none(), "expected fallback: {src:?}");
+        }
+
+        let yukon_reject = [
+            "x = 1\nx",
+            "let x = 1\nx = 2\nx",
+            "let x = 1\nx += 2\nx",
+            "let x = 1\nlet x = 2\nx",
+            "let x = 1; x",
+        ];
+        for src in yukon_reject {
+            assert!(try_compile(src, Dialect::Yukon, &[]).is_none(), "expected fallback: {src:?}");
+        }
+
+        // Reassigning an input must fall back.
+        let inputs = vec![("n".to_string(), "10".to_string())];
+        assert!(try_compile("n = 20\nn", Dialect::Python, &inputs).is_none());
+        assert!(try_compile("n += 1\nn", Dialect::Python, &inputs).is_none());
+        assert!(try_compile("y = n * 2\ny", Dialect::Python, &inputs).is_some());
+
+        // Runtime fault line parity on multi-statement fast path.
+        let div_src = "x = 10\ny = x / 0\ny";
+        assert!(try_compile(div_src, Dialect::Python, &[]).is_some());
+        let r_fast = Sandbox::new(SandboxPolicy::strict_python()).eval(div_src);
+        assert!(!r_fast.ok);
+        let err = r_fast.error.as_ref().unwrap();
+        assert_eq!(err.code, "R201");
+        assert_eq!(err.line, 2);
     }
 }

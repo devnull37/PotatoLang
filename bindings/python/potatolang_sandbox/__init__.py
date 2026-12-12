@@ -124,10 +124,13 @@ _lib_lock = threading.Lock()
 _fn_scalar: Any = None
 _fn_flat: Any = None
 _fn_value_buf: Any = None
+_fn_eval_flat: Any = None
+_fn_eval_scalar: Any = None
+_string_at = ctypes.string_at
 
 
 def _load() -> ctypes.CDLL:
-    global _lib, _fn_scalar, _fn_flat, _fn_value_buf
+    global _lib, _fn_scalar, _fn_flat, _fn_value_buf, _fn_eval_flat, _fn_eval_scalar
     if _lib is not None:
         return _lib
     with _lib_lock:
@@ -183,6 +186,36 @@ def _load() -> ctypes.CDLL:
                 _fn_flat = f
             except AttributeError:
                 _fn_flat = None
+            try:
+                f = lib.ptl_sandbox_runner_eval_flat
+                f.restype = ctypes.c_void_p
+                f.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_char_p,
+                    ctypes.c_size_t,
+                    ctypes.c_char_p,
+                    ctypes.POINTER(_PtlReceiptFlat),
+                    ctypes.c_void_p,
+                    ctypes.c_size_t,
+                ]
+                _fn_eval_flat = f
+            except AttributeError:
+                _fn_eval_flat = None
+            try:
+                f = lib.ptl_sandbox_runner_eval_scalar
+                f.restype = ctypes.c_void_p
+                f.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_char_p,
+                    ctypes.c_size_t,
+                    ctypes.c_char_p,
+                    ctypes.POINTER(_PtlScalarOut),
+                    ctypes.c_void_p,
+                    ctypes.c_size_t,
+                ]
+                _fn_eval_scalar = f
+            except AttributeError:
+                _fn_eval_scalar = None
             lib.ptl_sandbox_runner_free.restype = None
             lib.ptl_sandbox_runner_free.argtypes = [ctypes.c_void_p]
             if hasattr(lib, "ptl_sandbox_workspace_new"):
@@ -637,17 +670,122 @@ class Sandbox:
             raise escaped[0]
         return receipt
 
-    def eval(self, code: str) -> Receipt:
-        """Check, compile and run ``code`` once."""
-        lib = _load()
+    def _eval_json(self, code: str) -> Receipt:
+        """Fallback JSON request path for eval (when runner is unavailable or policy is invalid)."""
+        lib = _lib or _load()
         req = json.dumps(self._request(code)).encode()
         if self._tools:
             return self._with_tools(lambda cb: lib.ptl_sandbox_eval_with_tools_json(req, cb, None))
         return Receipt.from_json(_take_string(lib, lib.ptl_sandbox_eval_json(req)))
 
+    def eval(self, code: str) -> Receipt:
+        """Check, compile and run ``code`` once."""
+        lib = _lib or _load()
+        run_eval_flat = _fn_eval_flat
+        if run_eval_flat is not None:
+            code_bytes = code.encode("utf-8")
+            with self._runner_lock:
+                runner = self._runner
+                handle = runner[1] if runner is not None and runner[0] == self._version else self._runner_handle(lib)
+                if handle is not None:
+                    flat = self._flat_out
+                    buf_ptr = self._value_buf_ptr
+                    owned = run_eval_flat(
+                        handle, code_bytes, len(code_bytes), None, self._flat_ref, buf_ptr, _VALUE_BUF
+                    )
+                    if self._escaped:
+                        if owned:
+                            lib.ptl_sandbox_free_string(owned)
+                        self._rethrow()
+                    if flat.flags == 0:
+                        slen = flat.stdout_len
+                        rlen = flat.result_len
+                        stdout = _string_at(buf_ptr, slen).decode("utf-8", errors="replace") if slen else ""
+                        tag = flat.result_tag
+                        if tag == 2:
+                            result: Any = flat.result_i64
+                        elif tag == 0:
+                            result = None
+                        elif tag == 3:
+                            result = flat.result_f64
+                        elif tag == 1:
+                            result = bool(flat.result_i64)
+                        elif tag == 8:
+                            result = _string_at(buf_ptr + slen, rlen).decode("utf-8", errors="replace")
+                        else:
+                            result = json.loads(_string_at(buf_ptr + slen, rlen).decode("utf-8", errors="replace"))
+                        sha = _string_at(buf_ptr + slen + rlen, 64).decode("ascii")
+                        r = object.__new__(Receipt)
+                        object.__setattr__(
+                            r,
+                            "__dict__",
+                            {
+                                "ok": bool(flat.ok),
+                                "exit_code": flat.exit_code,
+                                "result": result,
+                                "stdout": stdout,
+                                "fuel_used": flat.fuel_used,
+                                "memory_peak_bytes": flat.memory_peak_bytes,
+                                "native_calls": flat.native_calls,
+                                "elapsed_ms": flat.elapsed_ms,
+                                "source_sha256": sha,
+                                "deterministic": bool(flat.deterministic),
+                                "tool_calls": [],
+                                "capabilities_denied": [],
+                                "files": {},
+                                "error": None,
+                            },
+                        )
+                        return r
+                    text = (
+                        _take_string(lib, owned)
+                        if owned
+                        else _string_at(buf_ptr, flat.result_len).decode("utf-8", errors="replace")
+                    )
+                    return Receipt.from_json(text)
+        return self._eval_json(code)
+
     def eval_value(self, code: str) -> Any:
         """Check, compile, and run ``code`` once, returning its result value directly.
         Raises ``CapabilityDeniedError``, ``BudgetExceededError``, or ``SandboxRunError`` on failure."""
+        lib = _lib or _load()
+        run_eval_scalar = _fn_eval_scalar
+        if run_eval_scalar is not None:
+            code_bytes = code.encode("utf-8")
+            with self._runner_lock:
+                runner = self._runner
+                handle = runner[1] if runner is not None and runner[0] == self._version else self._runner_handle(lib)
+                if handle is not None:
+                    out = self._scalar_out
+                    buf_ptr = self._value_buf_ptr
+                    owned = run_eval_scalar(
+                        handle, code_bytes, len(code_bytes), None, self._scalar_ref, buf_ptr, _VALUE_BUF
+                    )
+                    if self._escaped:
+                        if owned:
+                            lib.ptl_sandbox_free_string(owned)
+                        self._rethrow()
+                    tag = out.tag
+                    if tag == 2:
+                        return out.i64_val
+                    if tag == 0:
+                        return None
+                    if tag == 3:
+                        return out.f64_val
+                    if tag == 1:
+                        return bool(out.i64_val)
+                    if tag == 8:
+                        return _string_at(buf_ptr, out.i64_val).decode("utf-8", errors="replace")
+                    if tag == 4:
+                        return json.loads(_string_at(buf_ptr, out.i64_val).decode("utf-8", errors="replace"))
+                    if tag == 5:
+                        return json.loads(_take_string(lib, owned))
+                    text = (
+                        _string_at(buf_ptr, out.i64_val).decode("utf-8", errors="replace")
+                        if tag == 6
+                        else _take_string(lib, owned)
+                    )
+                    Receipt.from_json(text).raise_for_error()
         return self.eval(code).raise_for_error().result
 
     def compile(self, code: str) -> CompiledProgram:
@@ -747,15 +885,15 @@ class Sandbox:
                 run_flat = _fn_flat
                 if run_flat is not None:
                     flat = self._flat_out
-                    buf = self._value_buf
-                    owned = run_flat(handle, ptr, self._flat_ref, self._value_buf_ptr, _VALUE_BUF)
+                    buf_ptr = self._value_buf_ptr
+                    owned = run_flat(handle, ptr, self._flat_ref, buf_ptr, _VALUE_BUF)
                     if self._escaped:
                         if owned:
                             lib.ptl_sandbox_free_string(owned)
                         self._rethrow()
                     if flat.flags == 0:
                         slen = flat.stdout_len
-                        stdout = buf.raw[:slen].decode("utf-8", errors="replace") if slen else ""
+                        stdout = _string_at(buf_ptr, slen).decode("utf-8", errors="replace") if slen else ""
                         tag = flat.result_tag
                         if tag == 2:
                             result: Any = flat.result_i64
@@ -766,9 +904,9 @@ class Sandbox:
                         elif tag == 1:
                             result = bool(flat.result_i64)
                         elif tag == 8:
-                            result = buf.raw[slen : slen + flat.result_len].decode("utf-8", errors="replace")
+                            result = _string_at(buf_ptr + slen, flat.result_len).decode("utf-8", errors="replace")
                         else:
-                            result = json.loads(buf.raw[slen : slen + flat.result_len].decode("utf-8", errors="replace"))
+                            result = json.loads(_string_at(buf_ptr + slen, flat.result_len).decode("utf-8", errors="replace"))
                         r = object.__new__(Receipt)
                         object.__setattr__(
                             r,
@@ -791,7 +929,11 @@ class Sandbox:
                             },
                         )
                         return r
-                    text = _take_string(lib, owned) if owned else buf.raw[: flat.result_len].decode("utf-8", errors="replace")
+                    text = (
+                        _take_string(lib, owned)
+                        if owned
+                        else _string_at(buf_ptr, flat.result_len).decode("utf-8", errors="replace")
+                    )
                     return Receipt.from_json(text)
                 text = _take_string(lib, lib.ptl_sandbox_runner_run_compiled(handle, ptr))
                 if self._escaped:
@@ -830,13 +972,13 @@ class Sandbox:
                     if tag == 1:
                         return bool(out.i64_val)
                     if tag == 8:
-                        return self._value_buf.raw[: out.i64_val].decode("utf-8", errors="replace")
+                        return _string_at(self._value_buf_ptr, out.i64_val).decode("utf-8", errors="replace")
                     if tag == 4:
-                        return json.loads(self._value_buf.raw[: out.i64_val].decode("utf-8", errors="replace"))
+                        return json.loads(_string_at(self._value_buf_ptr, out.i64_val).decode("utf-8", errors="replace"))
                     if tag == 5:
                         return json.loads(_take_string(lib, owned))
                     if tag == 6:
-                        raise _error(json.loads(self._value_buf.raw[: out.i64_val].decode("utf-8", errors="replace")))
+                        raise _error(json.loads(_string_at(self._value_buf_ptr, out.i64_val).decode("utf-8", errors="replace")))
                     raise _error(json.loads(_take_string(lib, owned)))
                 buf = self._value_buf
                 run = _fn_value_buf

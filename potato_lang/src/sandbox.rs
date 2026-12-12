@@ -568,11 +568,10 @@ impl Sandbox {
                 let core = self.core.get_or_insert_with(|| Box::new(RunCore::new(&self.policy, &self.vfs, &self.tools)));
                 return core.receipt(&self.policy, &self.vfs, &compiled, &local);
             }
-            // Direct single-pass bytecode compilation for simple pure expressions (zero cache tricks).
+            // Direct single-pass bytecode compilation for simple pure expressions & straight-line scripts.
             if let Some(fast) = crate::fast_expr::try_compile(source, self.policy.dialect, &self.inputs) {
                 let core = self.core.get_or_insert_with(|| Box::new(RunCore::new(&self.policy, &self.vfs, &self.tools)));
-                let sha = rt_sandbox::sha256_hex(source.as_bytes());
-                core.set_last_fast(self.policy.dialect, hash, source, &self.inputs, fast, sha);
+                core.set_last_fast(self.policy.dialect, hash, source, &self.inputs, fast);
                 return core.receipt_last_fast(&self.policy, &self.vfs);
             }
         }
@@ -930,16 +929,26 @@ impl RunCore {
         source: &str,
         inputs: &[(String, String)],
         fast: crate::fast_expr::FastProgram,
-        source_sha256: String,
     ) {
-        self.last_fast = Some(FastSlot {
-            dialect,
-            hash,
-            source: source.to_string(),
-            inputs: inputs.to_vec(),
-            fast,
-            source_sha256,
-        });
+        if let Some(slot) = self.last_fast.as_mut() {
+            slot.dialect = dialect;
+            slot.hash = hash;
+            slot.source.clear();
+            slot.source.push_str(source);
+            slot.inputs.clear();
+            slot.inputs.extend_from_slice(inputs);
+            slot.fast = fast;
+            slot.source_sha256.clear();
+        } else {
+            self.last_fast = Some(FastSlot {
+                dialect,
+                hash,
+                source: source.to_string(),
+                inputs: inputs.to_vec(),
+                fast,
+                source_sha256: String::new(),
+            });
+        }
     }
 
     /// Reset everything for a new run (see the type's docs).
@@ -979,8 +988,8 @@ impl RunCore {
         Some(run)
     }
 
-    /// Run `self.last_fast` directly without `CompiledInner`/`Local`/`Hir` or JIT setup.
-    fn receipt_last_fast(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs) -> ExecutionReceipt {
+    /// Execute `self.last_fast` directly without `CompiledInner`/`Local`/`Hir` or JIT setup.
+    fn run_last_fast(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs, timed: bool) -> Option<Run> {
         if self.poisoned {
             let saved = self.last_fast.take();
             *self = RunCore::new(policy, vfs, &self.tools.clone());
@@ -998,7 +1007,9 @@ impl RunCore {
         let truthy = slot.dialect == Dialect::Python;
         let run = catch_unwind(AssertUnwindSafe(|| {
             let _guard = rt_sandbox::attach_ref(state);
-            state.start_clock();
+            if timed {
+                state.start_clock();
+            }
             let (vm_res, result) = {
                 let mut vm = ptl_vm::Vm::with_buffers(program, std::mem::take(buffers));
                 vm.max_depth = 1000;
@@ -1008,7 +1019,7 @@ impl RunCore {
                 *buffers = vm.into_buffers();
                 (vm_res, result)
             };
-            let elapsed = state.elapsed();
+            let elapsed = if timed { state.elapsed() } else { Duration::ZERO };
             let (exit_code, error) = match vm_res {
                 Ok(code) => (code, None),
                 Err(e) => {
@@ -1032,8 +1043,12 @@ impl RunCore {
             };
             Run { exit_code, error, result, elapsed, native_calls: 0 }
         }))
-        .ok();
-        let sha = self.last_fast.as_ref().unwrap().source_sha256.as_str();
+        .ok()?;
+        self.poisoned = false;
+        Some(run)
+    }
+
+    fn finish_receipt(&mut self, policy: &SandboxPolicy, run: Option<Run>, sha: &str) -> ExecutionReceipt {
         let records = if self.next_call.get() != 1 { std::mem::take(&mut *self.records.borrow_mut()) } else { Vec::new() };
         let Some(run) = run else {
             let mut r = receipt(&self.state, Outcome::default(), records, sha, policy.deterministic);
@@ -1042,7 +1057,6 @@ impl RunCore {
             r.error = Some(SandboxError::new("I799", "the sandbox stopped without a result"));
             return r;
         };
-        self.poisoned = false;
         let host = &mut self.runtime.host.inner;
         let (written, files) = if host.vfs.is_dirty() {
             let w = host.vfs.written();
@@ -1055,27 +1069,51 @@ impl RunCore {
         receipt_inline(&self.state, run, stdout, written, files, records, sha, policy.deterministic)
     }
 
+    /// Run `self.last_fast` and build a full receipt.
+    fn receipt_last_fast(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs) -> ExecutionReceipt {
+        let run = self.run_last_fast(policy, vfs, true);
+        let slot = self.last_fast.as_mut().expect("last_fast populated");
+        if slot.source_sha256.is_empty() {
+            slot.source_sha256 = rt_sandbox::sha256_hex(slot.source.as_bytes());
+        }
+        let sha = slot.source_sha256.clone();
+        self.finish_receipt(policy, run, &sha)
+    }
+
+    /// Run `self.last_fast` returning only the value on clean success (zero sha256/receipt/clock),
+    /// or a full `ExecutionReceipt` on any error or non-zero exit.
+    fn value_or_receipt_last_fast(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs) -> Result<Value, ExecutionReceipt> {
+        let run = self.run_last_fast(policy, vfs, false);
+        if let Some(ref r) = run {
+            if r.error.is_none() && r.exit_code == 0 {
+                let res = run.unwrap().result;
+                return Ok(plain_result(res));
+            }
+        }
+        let slot = self.last_fast.as_mut().expect("last_fast populated");
+        if slot.source_sha256.is_empty() {
+            slot.source_sha256 = rt_sandbox::sha256_hex(slot.source.as_bytes());
+        }
+        let sha = slot.source_sha256.clone();
+        Err(self.finish_receipt(policy, run, &sha))
+    }
+
     /// A full receipt (the one [`Sandbox::eval`] gives).
     fn receipt(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs, c: &CompiledInner, local: &Local) -> ExecutionReceipt {
         let run = self.run(policy, vfs, c, local, true);
-        let records = if self.next_call.get() != 1 { std::mem::take(&mut *self.records.borrow_mut()) } else { Vec::new() };
-        let Some(run) = run else {
-            let mut r = receipt(&self.state, Outcome::default(), records, &c.source_sha256, policy.deterministic);
-            r.ok = false;
-            r.exit_code = 70;
-            r.error = Some(SandboxError::new("I799", "the sandbox stopped without a result"));
-            return r;
-        };
-        let host = &mut self.runtime.host.inner;
-        let (written, files) = if host.vfs.is_dirty() {
-            let w = host.vfs.written();
-            let f = w.iter().filter_map(|n| host.vfs.get(n).map(|b| (n.clone(), b.to_vec()))).collect();
-            (w, f)
-        } else {
-            (Vec::new(), BTreeMap::new())
-        };
-        let stdout = if host.stdout.is_empty() { String::new() } else { std::mem::take(&mut host.stdout) };
-        receipt_inline(&self.state, run, stdout, written, files, records, &c.source_sha256, policy.deterministic)
+        self.finish_receipt(policy, run, &c.source_sha256)
+    }
+
+    /// Value on clean success (zero receipt/JSON/clock), or a full `ExecutionReceipt` on failure.
+    fn value_or_receipt(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs, c: &CompiledInner, local: &Local) -> Result<Value, ExecutionReceipt> {
+        let run = self.run(policy, vfs, c, local, false);
+        if let Some(ref r) = run {
+            if r.error.is_none() && r.exit_code == 0 {
+                let res = run.unwrap().result;
+                return Ok(plain_result(res));
+            }
+        }
+        Err(self.finish_receipt(policy, run, &c.source_sha256))
     }
 
     /// Only the result value (no receipt, no JSON).
@@ -1090,12 +1128,17 @@ impl RunCore {
         if run.exit_code != 0 {
             return Err(SandboxError::new(EXIT_CODE, format!("the program exited with code {}", run.exit_code)));
         }
-        Ok(match run.result {
-            None => Value::None,
-            // The receipt's result is the value as it leaves the sandbox: plain data, copied.
-            Some(v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_))) => v,
-            Some(v) => pack(v).map(unpack).unwrap_or(Value::None),
-        })
+        Ok(plain_result(run.result))
+    }
+}
+
+#[inline]
+fn plain_result(result: Option<Value>) -> Value {
+    match result {
+        None => Value::None,
+        // The receipt's result is the value as it leaves the sandbox: plain data, copied.
+        Some(v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_))) => v,
+        Some(v) => pack(v).map(unpack).unwrap_or(Value::None),
     }
 }
 
@@ -1116,6 +1159,56 @@ impl SandboxRunner {
     /// The full receipt ([`Sandbox::eval_compiled`] gives the same one).
     pub fn run(&mut self, program: &CompiledProgram) -> ExecutionReceipt {
         self.sandbox.eval_compiled(program)
+    }
+
+    /// Check, compile, and run `source` on this reusable runner, returning a full receipt.
+    pub fn eval(&mut self, source: &str) -> ExecutionReceipt {
+        self.sandbox.eval(source)
+    }
+
+    /// Check, compile, and run `source`, returning only its result value on clean success
+    /// (skipping receipt, JSON, SHA-256, and wall-clock work), or the full [`ExecutionReceipt`]
+    /// on any error or non-zero exit code.
+    pub fn eval_value_or_receipt(&mut self, source: &str) -> Result<Value, ExecutionReceipt> {
+        let sb = &mut self.sandbox;
+        if !stack::inline_ok() || sb.input_error.is_some() {
+            let r = sb.eval(source);
+            return if r.ok { Ok(r.result.unwrap_or(Value::None)) } else { Err(r) };
+        }
+        let hash = fnv1a64(source.as_bytes());
+        if let Some(core) = sb.core.as_mut() {
+            if core.match_fast(sb.policy.dialect, hash, source, &sb.inputs).is_some() {
+                return core.value_or_receipt_last_fast(&sb.policy, &sb.vfs);
+            }
+        }
+        if let Some((compiled, local)) = cache::get_eval(sb.policy.dialect, sb.policy.jit, hash, source, &sb.inputs, &sb.vfs) {
+            let core = sb.core.get_or_insert_with(|| Box::new(RunCore::new(&sb.policy, &sb.vfs, &sb.tools)));
+            return core.value_or_receipt(&sb.policy, &sb.vfs, &compiled, &local);
+        }
+        if let Some(fast) = crate::fast_expr::try_compile(source, sb.policy.dialect, &sb.inputs) {
+            let core = sb.core.get_or_insert_with(|| Box::new(RunCore::new(&sb.policy, &sb.vfs, &sb.tools)));
+            core.set_last_fast(sb.policy.dialect, hash, source, &sb.inputs, fast);
+            return core.value_or_receipt_last_fast(&sb.policy, &sb.vfs);
+        }
+        match sb.compile_parts(source) {
+            Ok((compiled, local)) => {
+                let local = Rc::new(local);
+                if !compiled.real_imports {
+                    cache::insert_eval(compiled.clone(), local.clone());
+                }
+                let core = sb.core.get_or_insert_with(|| Box::new(RunCore::new(&sb.policy, &sb.vfs, &sb.tools)));
+                core.value_or_receipt(&sb.policy, &sb.vfs, &compiled, &local)
+            }
+            Err(r) => Err(r),
+        }
+    }
+
+    /// Check, compile, and run `source`, returning only its result value or [`SandboxError`].
+    pub fn eval_value(&mut self, source: &str) -> Result<Value, SandboxError> {
+        self.eval_value_or_receipt(source).map_err(|r| match r.error {
+            Some(e) => e,
+            None => SandboxError::new(EXIT_CODE, format!("the program exited with code {}", r.exit_code)),
+        })
     }
 
     /// Only the result: the value of the last top-level expression (else of a global
