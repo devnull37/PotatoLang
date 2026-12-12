@@ -189,7 +189,7 @@ thread_local! {
 /// Enable or disable the thread-local list buffer recycle pool.
 /// Disabling immediately drains any cached buffers so memory accounting (R224) stays exact.
 pub fn set_list_pool_enabled(enabled: bool) -> bool {
-    let prev = LIST_POOL_ENABLED.with(|c| c.replace(enabled));
+    let prev = LIST_POOL_ENABLED.try_with(|c| c.replace(enabled)).unwrap_or(false);
     if !enabled {
         clear_list_pool();
     }
@@ -198,12 +198,12 @@ pub fn set_list_pool_enabled(enabled: bool) -> bool {
 
 /// Immediately free all buffers held in the thread-local list recycle pool.
 pub fn clear_list_pool() {
-    LIST_POOL.with(|pool| pool.borrow_mut().clear());
+    let _ = LIST_POOL.try_with(|pool| pool.borrow_mut().clear());
 }
 
 /// Number of list blocks allocated and not yet freed on this thread (for leak tests).
 pub fn live_lists() -> i64 {
-    LIVE_LISTS.with(|c| c.get())
+    LIVE_LISTS.try_with(|c| c.get()).unwrap_or(0)
 }
 
 fn block_layout(cap: usize, size: usize) -> Option<Layout> {
@@ -219,16 +219,20 @@ fn list_alloc_raw(info: &'static ElemInfo, len: usize, zeroed: bool) -> *mut Lis
         return std::ptr::null_mut();
     };
     let mut from_pool = false;
-    let raw = if layout.size() <= LIST_POOL_MAX_BYTES && LIST_POOL_ENABLED.with(|c| c.get()) {
-        LIST_POOL.with(|pool| {
-            let mut p = pool.borrow_mut();
-            if let Some(pos) = p.entries.iter().rposition(|(_, l)| l.size() == layout.size() && l.align() == layout.align()) {
-                from_pool = true;
-                Some(p.entries.swap_remove(pos).0)
-            } else {
-                None
-            }
-        })
+    let pool_enabled = LIST_POOL_ENABLED.try_with(|c| c.get()).unwrap_or(false);
+    let raw = if layout.size() <= LIST_POOL_MAX_BYTES && pool_enabled {
+        LIST_POOL
+            .try_with(|pool| {
+                let mut p = pool.borrow_mut();
+                if let Some(pos) = p.entries.iter().rposition(|(_, l)| l.size() == layout.size() && l.align() == layout.align()) {
+                    from_pool = true;
+                    Some(p.entries.swap_remove(pos).0)
+                } else {
+                    None
+                }
+            })
+            .ok()
+            .flatten()
     } else {
         None
     };
@@ -254,7 +258,7 @@ fn list_alloc_raw(info: &'static ElemInfo, len: usize, zeroed: bool) -> *mut Lis
         (*p).info = info;
     }
     let _ = from_pool;
-    LIVE_LISTS.with(|c| c.set(c.get() + 1));
+    let _ = LIVE_LISTS.try_with(|c| c.set(c.get() + 1));
     p
 }
 
@@ -369,15 +373,20 @@ pub(crate) extern "C" fn rt_list_free(p: *mut ListHdr) {
             }
         }
         let layout = block_layout((*p).cap as usize, info.size).expect("layout of a live block");
-        if layout.size() <= LIST_POOL_MAX_BYTES && LIST_POOL_ENABLED.with(|c| c.get()) {
-            let mut evicted = None;
-            LIST_POOL.with(|pool| {
+        let pool_enabled = LIST_POOL_ENABLED.try_with(|c| c.get()).unwrap_or(false);
+        let mut cached = false;
+        let mut evicted = None;
+        if layout.size() <= LIST_POOL_MAX_BYTES && pool_enabled {
+            let _ = LIST_POOL.try_with(|pool| {
                 let mut pool = pool.borrow_mut();
                 if pool.entries.len() >= LIST_POOL_SLOTS {
                     evicted = Some(pool.entries.remove(0));
                 }
                 pool.entries.push((p as *mut u8, layout));
+                cached = true;
             });
+        }
+        if cached {
             if let Some((old, old_layout)) = evicted {
                 dealloc(old, old_layout);
             }
@@ -385,7 +394,7 @@ pub(crate) extern "C" fn rt_list_free(p: *mut ListHdr) {
             dealloc(p as *mut u8, layout);
         }
     }
-    LIVE_LISTS.with(|c| c.set(c.get() - 1));
+    let _ = LIVE_LISTS.try_with(|c| c.set(c.get() - 1));
 }
 
 /// A unique copy of a shared list (`rc > 1`): the copy has `rc == 1` and the original loses

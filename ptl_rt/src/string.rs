@@ -572,9 +572,10 @@ impl Str {
         new_byte_len: usize,
         new_char_len: usize,
     ) -> RtResult<()> {
-        // If `self` is shared and already large, keep O(1) rope concat to avoid O(N^2) copies.
+        // If `self` is shared and already large, keep O(1) rope concat to avoid O(N^2) copies,
+        // while still enforcing the sandbox memory budget against the logical byte length (R224).
         if !self.is_unique() && self.byte_len() >= 4096 {
-            crate::sandbox::reserve(std::mem::size_of::<RopeStr>() + std::mem::size_of::<(Str, Str)>())?;
+            crate::sandbox::reserve(new_byte_len)?;
             *self = Str::concat(self, rhs);
             return Ok(());
         }

@@ -1260,6 +1260,95 @@ fn try_next_store(proto: &Proto, targets: &[u32], pc: usize) -> Option<(ExecOp, 
     }
 }
 
+/// Match `Binary(Add, d, a, b)` followed directly by storing `d` back into a plain global/local
+/// when both `a` and `d` are dead after the store and no jump targets `pc + 1`.
+/// Called dynamically from `Adaptive::binary` once `(Str, Str)` is observed.
+pub(crate) fn try_str_append_at(
+    proto: &Proto,
+    pc: usize,
+    d: Reg16,
+    a: Reg16,
+    b: Reg16,
+) -> Option<ExecOp> {
+    if a == b {
+        return None;
+    }
+    let next = *proto.code.get(pc + 1)?;
+    let targets = jump_target_counts(&proto.code);
+    if !no_internal_jumps(&targets, pc, 2) {
+        return None;
+    }
+    let after = pc + 2;
+    if !is_dead(proto, after, d as Reg) || !is_dead(proto, after, a as Reg) {
+        return None;
+    }
+    match next {
+        Op::GlobalSet(g, s) if s == d as Reg => Some(ExecOp::StrAddStoreGlobal(g, a, b)),
+        Op::Move(loc, s) if s == d as Reg && loc != a as Reg => {
+            Some(ExecOp::StrAddStoreLocal(r16(loc)?, a, b))
+        }
+        Op::PlaceSet(pi, s) if s == d as Reg => {
+            let p = &proto.places[pi as usize];
+            if !p.parts.is_empty() || p.guard.is_some() {
+                return None;
+            }
+            if p.global {
+                Some(ExecOp::StrAddStoreGlobal(p.root, a, b))
+            } else if p.root != a as Reg {
+                Some(ExecOp::StrAddStoreLocal(r16(p.root)?, a, b))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Match `Call(abs, [x]) -> tmp; [Clear*]; Call(max, [tmp]) -> dst` when `tmp` is dead after
+/// `max`, enabling zero-allocation single-pass `Tensor::abs_max_scalar` on tensor inputs.
+fn try_tensor_abs_max(proto: &Proto, targets: &[u32], pc: usize) -> Option<(ExecOp, usize)> {
+    let Op::Call(c1_idx) = *proto.code.get(pc)? else {
+        return None;
+    };
+    let c1 = &proto.calls[c1_idx as usize];
+    if !c1.kwargs.is_empty() {
+        return None;
+    }
+    let (Callee::Builtin(n1), [(x_reg, false)]) = (&c1.callee, &c1.args[..]) else {
+        return None;
+    };
+    if n1 != "abs" {
+        return None;
+    }
+    let tmp = c1.dst;
+    let mut cur = pc + 1;
+    while matches!(proto.code.get(cur), Some(Op::Clear(..))) {
+        cur += 1;
+    }
+    let Op::Call(c2_idx) = *proto.code.get(cur)? else {
+        return None;
+    };
+    let c2 = &proto.calls[c2_idx as usize];
+    if !c2.kwargs.is_empty() {
+        return None;
+    }
+    let (Callee::Builtin(n2), [(arg2, false)]) = (&c2.callee, &c2.args[..]) else {
+        return None;
+    };
+    if n2 != "max" || *arg2 != tmp {
+        return None;
+    }
+    let skip = (cur + 1) - pc;
+    if skip > u8::MAX as usize || !no_internal_jumps(targets, pc, skip) {
+        return None;
+    }
+    let after = pc + skip;
+    if tmp != c2.dst && !is_dead(proto, after, tmp) {
+        return None;
+    }
+    Some((ExecOp::TensorAbsMax(r16(c2.dst)?, r16(*x_reg)?, skip as u8), skip))
+}
+
 /// Match a standalone 1-arg pure scalar builtin `Call(i)`.
 fn try_call_scalar1(proto: &Proto, pc: usize) -> Option<ExecOp> {
     let Op::Call(i) = *proto.code.get(pc)? else {
@@ -1354,6 +1443,11 @@ pub(crate) fn optimize(
             continue;
         }
         if let Some((op, skip)) = try_next_store(proto, &targets, pc) {
+            code[pc].set(op);
+            pc += skip;
+            continue;
+        }
+        if let Some((op, skip)) = try_tensor_abs_max(proto, &targets, pc) {
             code[pc].set(op);
             pc += skip;
             continue;

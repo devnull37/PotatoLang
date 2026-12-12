@@ -9,17 +9,52 @@
 //! Each outlined candidate is re-resolved, type-inferred, and verified against `lower_safe`
 //! before being accepted; unsupported loops cleanly stay in the VM.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::error::Diag;
 use crate::yukon::{
     self,
     ast as a,
-    hir::Hir,
+    hir::{Hir, Ty as HirTy},
     resolver::BindingKind,
 };
 
 const MAX_OUTLINE_VARS: usize = 8;
+
+fn hir_ty_to_ast(ty: &HirTy, next_pos: &mut impl FnMut() -> a::Pos) -> Option<a::Type> {
+    let pos = next_pos();
+    let kind = match ty {
+        HirTy::Int => a::TypeKind::Name("int".into()),
+        HirTy::Float => a::TypeKind::Name("float".into()),
+        HirTy::Bool => a::TypeKind::Name("bool".into()),
+        HirTy::Str => a::TypeKind::Name("str".into()),
+        HirTy::None => a::TypeKind::None,
+        HirTy::Record(name) => a::TypeKind::Name(name.clone()),
+        HirTy::List(elem) => a::TypeKind::Apply {
+            name: "list".into(),
+            args: vec![hir_ty_to_ast(elem, next_pos)?],
+        },
+        HirTy::Tuple(elems) if !elems.is_empty() => {
+            let mut args = Vec::with_capacity(elems.len());
+            for el in elems {
+                args.push(hir_ty_to_ast(el, next_pos)?);
+            }
+            a::TypeKind::Apply { name: "tuple".into(), args }
+        }
+        HirTy::Optional(inner) => a::TypeKind::Union(vec![
+            hir_ty_to_ast(inner, next_pos)?,
+            a::Type { kind: a::TypeKind::None, pos: next_pos() },
+        ]),
+        HirTy::Tensor { dtype, shape } => a::TypeKind::Tensor {
+            dtype: dtype.as_ref().map(|d| {
+                Box::new(a::Type { kind: a::TypeKind::Name(d.clone()), pos: next_pos() })
+            }),
+            shape: shape.clone(),
+        },
+        _ => return None,
+    };
+    Some(a::Type { kind, pos })
+}
 
 /// Prefix used for synthetic outlined top-level loop functions.
 pub const LOOP_FN_PREFIX: &str = "$p5_loop_";
@@ -257,14 +292,15 @@ pub fn outline_top_level_loops(hir: &Hir, source: &str, file: &str) -> Option<Hi
     if !hir.program.body.iter().any(|s| matches!(s.kind, a::StmtKind::For { .. } | a::StmtKind::While { .. })) {
         return None;
     }
-    // Collect all module-scope value bindings (`Let` / `Var`) so we know which referenced names
-    // are module globals vs builtins / functions / records / imported modules.
-    let module_vars: HashSet<String> = hir
+    // Collect all module-scope value bindings (`Let` / `Var`) and their inferred types so we
+    // know which referenced names are module globals and can annotate outlined params cleanly.
+    let module_vars: HashMap<String, HirTy> = hir
         .resolution
         .bindings
         .iter()
-        .filter(|b| b.scope == 0 && matches!(b.kind, BindingKind::Let | BindingKind::Var))
-        .map(|b| b.name.clone())
+        .enumerate()
+        .filter(|(_, b)| b.scope == 0 && matches!(b.kind, BindingKind::Let | BindingKind::Var))
+        .map(|(id, b)| (b.name.clone(), hir.bindings[id].clone()))
         .collect();
     // Module-level functions/records that read scope-0 variables could observe mid-loop mutations
     // if called inside the loop; collect any functions that read scope-0 vars so we don't outline
@@ -274,6 +310,7 @@ pub fn outline_top_level_loops(hir: &Hir, source: &str, file: &str) -> Option<Hi
     let mut outlined_count = 0usize;
     let mut defined_before: HashSet<String> = HashSet::new();
     let mut idx = 0usize;
+    let mut synth_line = source.lines().count() as u32 + 10;
 
     while idx < current_prog.body.len() {
         let stmt = current_prog.body[idx].clone();
@@ -305,8 +342,8 @@ pub fn outline_top_level_loops(hir: &Hir, source: &str, file: &str) -> Option<Hi
             continue;
         }
         // Keep only module-scope value variables (ignore builtins, functions, imported modules).
-        let live_reads: Vec<String> = reads.into_iter().filter(|n| module_vars.contains(n)).collect();
-        let live_writes: Vec<String> = writes.into_iter().filter(|n| module_vars.contains(n)).collect();
+        let live_reads: Vec<String> = reads.into_iter().filter(|n| module_vars.contains_key(n)).collect();
+        let live_writes: Vec<String> = writes.into_iter().filter(|n| module_vars.contains_key(n)).collect();
         // Every referenced module var (read or written) must already be bound before this loop
         // so it can be passed as an argument and assigned back cleanly.
         let mut param_names: Vec<String> = Vec::new();
@@ -325,93 +362,133 @@ pub fn outline_top_level_loops(hir: &Hir, source: &str, file: &str) -> Option<Hi
             continue;
         }
 
+        synth_line += 1;
+        let mut synth_col = 0u32;
+        let mut next_pos = || {
+            synth_col += 1;
+            a::Pos {
+                line: synth_line,
+                col: synth_col,
+                end_line: synth_line,
+                end_col: synth_col,
+            }
+        };
+
         let fn_name = format!("{LOOP_FN_PREFIX}{outlined_count}");
-        let pos = stmt.pos;
-        let params: Vec<a::Param> = param_names
-            .iter()
-            .map(|n| a::Param {
+        let mut params: Vec<a::Param> = Vec::with_capacity(param_names.len());
+        let mut all_typed = true;
+        for n in &param_names {
+            let Some(ann) = module_vars.get(n).and_then(|ty| hir_ty_to_ast(ty, &mut next_pos)) else {
+                all_typed = false;
+                break;
+            };
+            let p_pos = next_pos();
+            let p_name_pos = next_pos();
+            params.push(a::Param {
                 name: n.clone(),
-                name_pos: pos,
+                name_pos: p_name_pos,
                 mutable: true,
-                annotation: None,
+                annotation: Some(ann),
                 default: None,
-                pos,
-            })
-            .collect();
+                pos: p_pos,
+            });
+        }
+        if !all_typed {
+            idx += 1;
+            continue;
+        }
         let mut fn_body = vec![stmt.clone()];
         if live_writes.len() == 1 {
+            let ret_stmt_pos = next_pos();
+            let ret_expr_pos = next_pos();
             fn_body.push(a::Stmt {
-                pos,
+                pos: ret_stmt_pos,
                 kind: a::StmtKind::Return(Some(a::Expr::new(
                     a::ExprKind::Name(live_writes[0].clone()),
-                    pos,
+                    ret_expr_pos,
                 ))),
             });
         } else if live_writes.len() > 1 {
+            let ret_stmt_pos = next_pos();
             let elems = live_writes
                 .iter()
-                .map(|n| a::Expr::new(a::ExprKind::Name(n.clone()), pos))
+                .map(|n| a::Expr::new(a::ExprKind::Name(n.clone()), next_pos()))
                 .collect();
+            let tup_pos = next_pos();
             fn_body.push(a::Stmt {
-                pos,
-                kind: a::StmtKind::Return(Some(a::Expr::new(a::ExprKind::Tuple(elems), pos))),
+                pos: ret_stmt_pos,
+                kind: a::StmtKind::Return(Some(a::Expr::new(a::ExprKind::Tuple(elems), tup_pos))),
             });
         }
 
+        let fn_pos = next_pos();
+        let fn_name_pos = next_pos();
         let fn_stmt = a::Stmt {
-            pos,
+            pos: fn_pos,
             kind: a::StmtKind::Fn {
                 name: fn_name.clone(),
-                name_pos: pos,
+                name_pos: fn_name_pos,
                 params,
                 returns: None,
                 body: fn_body,
             },
         };
+        let call_callee_pos = next_pos();
+        let call_args = param_names
+            .iter()
+            .map(|n| a::Expr::new(a::ExprKind::Name(n.clone()), next_pos()))
+            .collect();
+        let call_expr_pos = next_pos();
         let call_expr = a::Expr::new(
             a::ExprKind::Call {
-                func: Box::new(a::Expr::new(a::ExprKind::Name(fn_name.clone()), pos)),
-                args: param_names
-                    .iter()
-                    .map(|n| a::Expr::new(a::ExprKind::Name(n.clone()), pos))
-                    .collect(),
+                func: Box::new(a::Expr::new(a::ExprKind::Name(fn_name.clone()), call_callee_pos)),
+                args: call_args,
                 kwargs: vec![],
             },
-            pos,
+            call_expr_pos,
         );
         let mut replacement: Vec<a::Stmt> = Vec::new();
         if live_writes.is_empty() {
-            replacement.push(a::Stmt { pos, kind: a::StmtKind::Expr(call_expr) });
+            replacement.push(a::Stmt { pos: next_pos(), kind: a::StmtKind::Expr(call_expr) });
         } else if live_writes.len() == 1 {
+            let assign_pos = next_pos();
+            let target_pos = next_pos();
             replacement.push(a::Stmt {
-                pos,
+                pos: assign_pos,
                 kind: a::StmtKind::Assign {
-                    target: a::Expr::new(a::ExprKind::Name(live_writes[0].clone()), pos),
+                    target: a::Expr::new(a::ExprKind::Name(live_writes[0].clone()), target_pos),
                     value: call_expr,
                 },
             });
         } else {
             let ret_tmp = format!("$p5_loop_ret_{outlined_count}");
+            let bind_pos = next_pos();
+            let bind_name_pos = next_pos();
             replacement.push(a::Stmt {
-                pos,
+                pos: bind_pos,
                 kind: a::StmtKind::Bind {
                     mutable: false,
-                    target: a::Target::Name(ret_tmp.clone(), pos),
+                    target: a::Target::Name(ret_tmp.clone(), bind_name_pos),
                     annotation: None,
                     value: call_expr,
                 },
             });
             for (k, w) in live_writes.iter().enumerate() {
+                let assign_pos = next_pos();
+                let target_pos = next_pos();
+                let idx_obj_pos = next_pos();
+                let idx_val_pos = next_pos();
+                let idx_expr_pos = next_pos();
                 replacement.push(a::Stmt {
-                    pos,
+                    pos: assign_pos,
                     kind: a::StmtKind::Assign {
-                        target: a::Expr::new(a::ExprKind::Name(w.clone()), pos),
+                        target: a::Expr::new(a::ExprKind::Name(w.clone()), target_pos),
                         value: a::Expr::new(
                             a::ExprKind::Index {
-                                obj: Box::new(a::Expr::new(a::ExprKind::Name(ret_tmp.clone()), pos)),
-                                index: Box::new(a::Expr::new(a::ExprKind::Int(k as i64), pos)),
+                                obj: Box::new(a::Expr::new(a::ExprKind::Name(ret_tmp.clone()), idx_obj_pos)),
+                                index: Box::new(a::Expr::new(a::ExprKind::Int(k as i64), idx_val_pos)),
                             },
-                            pos,
+                            idx_expr_pos,
                         ),
                     },
                 });
@@ -472,7 +549,7 @@ for i in range(1000)
 end
 let res = total + int(math.sqrt(9.0))
 ";
-        let checked = yukon::check_typed(src, "<test>");
+        let checked = yukon::check_typed_program(src, "<test>");
         assert!(!checked.diags.iter().any(Diag::is_error), "{:?}", checked.diags);
         let outlined = outline_top_level_loops(&checked.hir, src, "<test>")
             .expect("top-level loop should be outlined despite import");
@@ -489,7 +566,7 @@ for i in range(500)
 end
 let result = acc
 ";
-        let checked = yukon::check_typed(src, "<test>");
+        let checked = yukon::check_typed_program(src, "<test>");
         assert!(!checked.diags.iter().any(Diag::is_error), "{:?}", checked.diags);
         let lifted = super::super::tier::sandbox_module_function(
             &checked.hir, src, "<test>", Some("result"),
@@ -497,7 +574,7 @@ let result = acc
         let program = crate::vm::yukon::compile_hir(&lifted, src, "<test>").expect("vm compile");
         let slot = program.globals.iter().position(|n| n == "result").expect("result global preserved");
         let mut vm = ptl_vm::Vm::new(&program);
-        let mut rt = ptl_rt::Runtime::new(ptl_rt::builtins::host::MemoryHost::default(), 0);
+        let mut rt = ptl_rt::builtins::Runtime::new(ptl_rt::builtins::host::MemoryHost::default(), 0);
         let tier = super::super::tier::Tiered::new(&program, &lifted).with_background(false).with_cache_dir(None);
         let stats = tier.stats.clone();
         vm.native = Some(Box::new(tier));

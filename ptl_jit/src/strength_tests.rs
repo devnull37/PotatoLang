@@ -775,12 +775,25 @@ fn array_tree_check_and_pure_rec_cse_exact_depth_overflow_and_fuel() {
         code.call_with("fib", &[Value::I64(4)], &mut bad_d).unwrap_err().runtime().unwrap().kind,
         crate::ErrorKind::StackOverflow
     );
-    // `fib(93)` overflows i64 (must trap IntOverflow, never wrap!).
+    // `fib(35)` runs cleanly and matches exact value via 1-level pure-call CSE.
     let mut big_jit = Jit::new();
     big_jit.max_call_depth = Some(200);
     let big_code = big_jit.compile(&m).unwrap();
+    assert_eq!(big_code.call_i64("fib", &[35]).unwrap(), 9_227_465);
+
+    // Overflowing pure binary recursion must trap IntOverflow (never wrap!).
+    let mut ovf_m = Module::new();
+    let mut ovf_f = Function::new("fib_ovf", &[("n", Ty::I64)], Some(Ty::I64));
+    let on = ovf_f.param(0);
+    let ofid = crate::ir::FuncId(0);
+    ovf_f.body = vec![
+        if_(lt(var(on), int(2)), vec![ret(int(i64::MAX / 2)).at(11)], vec![]).at(10),
+        ret(add(call(ofid, vec![sub(var(on), int(1))]), call(ofid, vec![sub(var(on), int(2))]))).at(12),
+    ];
+    ovf_m.add(ovf_f);
+    let ovf_code = Jit::new().compile(&ovf_m).unwrap();
     assert_eq!(
-        big_code.call_i64("fib", &[93]).unwrap_err().runtime().unwrap().kind,
+        ovf_code.call_i64("fib_ovf", &[6]).unwrap_err().runtime().unwrap().kind,
         crate::ErrorKind::IntOverflow
     );
 

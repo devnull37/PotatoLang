@@ -1315,7 +1315,7 @@ impl<'p> Vm<'p> {
                     let i_slot = base + i as usize;
                     if self.live[g_slot] && self.live[i_slot] {
                         let v = match (&self.regs[g_slot], &self.regs[i_slot]) {
-                            (Value::List(l), Value::Int(n)) => l.get(*n).ok().map(clone_val),
+                            (Value::List(l), Value::Int(n)) => l.get_value(*n).ok(),
                             (Value::Dict(m), Value::Str(k)) => m.get_str(k).map(clone_val),
                             _ => None,
                         };
@@ -1331,7 +1331,7 @@ impl<'p> Vm<'p> {
                     let i_slot = ig as usize;
                     if self.live[g_slot] && self.live[i_slot] {
                         let v = match (&self.regs[g_slot], &self.regs[i_slot]) {
-                            (Value::List(l), Value::Int(n)) => l.get(*n).ok().map(clone_val),
+                            (Value::List(l), Value::Int(n)) => l.get_value(*n).ok(),
                             (Value::Dict(m), Value::Str(k)) => m.get_str(k).map(clone_val),
                             _ => None,
                         };
@@ -1347,7 +1347,7 @@ impl<'p> Vm<'p> {
                     let i_slot = base + i as usize;
                     if self.live[l_slot] && self.live[i_slot] {
                         let v = match (&self.regs[l_slot], &self.regs[i_slot]) {
-                            (Value::List(xs), Value::Int(n)) => xs.get(*n).ok().map(clone_val),
+                            (Value::List(xs), Value::Int(n)) => xs.get_value(*n).ok(),
                             (Value::Dict(m), Value::Str(k)) => m.get_str(k).map(clone_val),
                             _ => None,
                         };
@@ -1628,6 +1628,7 @@ impl<'p> Vm<'p> {
                     if QUICKEN {
                         let cache = unsafe { adaptive.unwrap_unchecked() };
                         cache.binary(
+                            proto,
                             site,
                             o,
                             d,
@@ -1895,6 +1896,69 @@ impl<'p> Vm<'p> {
                         }
                     }
                 }
+                StrAddStoreGlobal(g, a, b) => {
+                    let root = g as usize;
+                    let a_slot = base + a as usize;
+                    let b_slot = base + b as usize;
+                    if self.live[root] {
+                        let can = matches!(
+                            (&self.regs[root], &self.regs[a_slot], &self.regs[b_slot]),
+                            (Value::Str(s1), Value::Str(s2), Value::Str(_)) if Str::ptr_eq(s1, s2)
+                        );
+                        if can {
+                            let rhs = match &self.regs[b_slot] {
+                                Value::Str(s) => s.clone(),
+                                _ => unreachable!(),
+                            };
+                            // Release the dead temp copy so `self.regs[root]` can mutate in place (`rc == 1`).
+                            self.regs[a_slot] = Value::None;
+                            if let Value::Str(target) = &mut self.regs[root] {
+                                if target.append_in_place(&rhs).is_ok() {
+                                    pc = site + 2;
+                                    continue;
+                                }
+                                // Restore `a_slot` so the slow path raises the exact fault/try-except.
+                                self.regs[a_slot] = Value::Str(target.clone());
+                            }
+                        }
+                    }
+                }
+                StrAddStoreLocal(loc, a, b) => {
+                    let root = base + loc as usize;
+                    let a_slot = base + a as usize;
+                    let b_slot = base + b as usize;
+                    if self.live[root] {
+                        let can = matches!(
+                            (&self.regs[root], &self.regs[a_slot], &self.regs[b_slot]),
+                            (Value::Str(s1), Value::Str(s2), Value::Str(_)) if Str::ptr_eq(s1, s2)
+                        );
+                        if can {
+                            let rhs = match &self.regs[b_slot] {
+                                Value::Str(s) => s.clone(),
+                                _ => unreachable!(),
+                            };
+                            self.regs[a_slot] = Value::None;
+                            if let Value::Str(target) = &mut self.regs[root] {
+                                if target.append_in_place(&rhs).is_ok() {
+                                    frame_heap = true;
+                                    pc = site + 2;
+                                    continue;
+                                }
+                                self.regs[a_slot] = Value::Str(target.clone());
+                            }
+                        }
+                    }
+                }
+                TensorAbsMax(d, x, skip) => {
+                    let x_slot = base + x as usize;
+                    if matches!(&self.regs[x_slot], Value::Tensor(_)) {
+                        if let Ok(v) = ptl_rt::builtins::tensors::abs_max_scalar(&self.regs[x_slot]) {
+                            put_local!(base, d, v, frame_heap);
+                            pc = site + skip as usize;
+                            continue;
+                        }
+                    }
+                }
                 CompareInt(o, d, a, b) => {
                     if let (Value::Int(x), Value::Int(y)) =
                         (&self.regs[base + a as usize], &self.regs[base + b as usize])
@@ -2010,7 +2074,7 @@ impl<'p> Vm<'p> {
                 Index(d, s, i) => {
                     let v = match (&self.regs[base + s as usize], &self.regs[base + i as usize]) {
                         (Value::Dict(m), Value::Str(k)) => m.get_str(k).map(clone_val),
-                        (Value::List(l), Value::Int(n)) => l.get(*n).ok().map(clone_val),
+                        (Value::List(l), Value::Int(n)) => l.get_value(*n).ok(),
                         _ => None,
                     };
                     if let Some(v) = v {
@@ -2084,7 +2148,7 @@ impl<'p> Vm<'p> {
                         }
                         if let [Segment::Item(k)] = &p.parts[..] {
                             let v = match (&self.regs[root], &self.regs[base + *k as usize]) {
-                                (Value::List(l), Value::Int(n)) => l.get(*n).ok().map(clone_val),
+                                (Value::List(l), Value::Int(n)) => l.get_value(*n).ok(),
                                 (Value::Dict(m), Value::Str(key)) => m.get_str(key).map(clone_val),
                                 _ => None,
                             };
@@ -2394,12 +2458,70 @@ impl<'p> Vm<'p> {
                 }
             }
             Binary(o, d, a, b) => {
-                let lhs = &self.regs[base + a as usize];
-                let rhs = &self.regs[base + b as usize];
+                let a_slot = base + a as usize;
+                let b_slot = base + b as usize;
+                let tensor_lhs = matches!(&self.regs[a_slot], Value::Tensor(_));
+                let tensor_rhs = matches!(&self.regs[b_slot], Value::Tensor(_));
+                if tensor_lhs || tensor_rhs {
+                    // Case 1: `a` is an unnamed temporary cleared immediately after this op
+                    // (e.g. `np.arange(4096).astype(np.float64).reshape((64, 64)) * 0.001`).
+                    let a_cleared = a != b
+                        && tensor_lhs
+                        && !tensor_rhs
+                        && matches!(proto.code.get(*pc), Some(Op::Clear(cs, ce)) if (*cs..*ce).contains(&a))
+                        && !proto.locals.iter().any(|(_, r)| *r == a);
+                    if a_cleared {
+                        let rhs = clone_val(&self.regs[b_slot]);
+                        let lhs = std::mem::replace(&mut self.regs[a_slot], Value::None);
+                        let v = ptl_rt::tensor::binary_owned(o.text(), lhs, rhs)?;
+                        self.put(base + d as usize, v);
+                        return Ok(None);
+                    }
+                    // Case 2: safe-scalar in-place overwrite `c = c / m` or `c = c * s` where
+                    // `GlobalSet`/`PlaceSet` immediately writes `d` back to the same tensor root.
+                    let safe_scalar = match (o, &self.regs[b_slot]) {
+                        (crate::bytecode::Binary::Mul, Value::Float(f)) => f.is_finite() && f.abs() <= 1.0,
+                        (crate::bytecode::Binary::Div, Value::Float(f)) => f.is_finite() && f.abs() >= 1.0,
+                        _ => false,
+                    };
+                    if a != b && tensor_lhs && safe_scalar {
+                        let root_opt = match proto.code.get(*pc).copied() {
+                            Some(Op::GlobalSet(g, s)) if s == d => Some(g as usize),
+                            Some(Op::PlaceSet(pi, s)) if s == d => {
+                                let p = &proto.places[pi as usize];
+                                if p.parts.is_empty() && p.guard.is_none() {
+                                    Some(if p.global { p.root as usize } else { base + p.root as usize })
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        };
+                        if let Some(root) = root_opt {
+                            let same = self.live[root]
+                                && matches!(
+                                    (&self.regs[root], &self.regs[a_slot]),
+                                    (Value::Tensor(t1), Value::Tensor(t2))
+                                        if std::ptr::eq(t1.raw() as *const _, t2.raw() as *const _)
+                                )
+                                && matches!(proto.code.get(*pc + 1), Some(Op::Clear(cs, ce)) if (*cs..*ce).contains(&a))
+                                && !proto.locals.iter().any(|(_, r)| *r == a);
+                            if same {
+                                let rhs = clone_val(&self.regs[b_slot]);
+                                self.regs[a_slot] = Value::None;
+                                let lhs = std::mem::replace(&mut self.regs[root], Value::None);
+                                let v = ptl_rt::tensor::binary_owned(o.text(), lhs, rhs)?;
+                                self.put(base + d as usize, v);
+                                return Ok(None);
+                            }
+                        }
+                    }
+                }
+                let lhs = &self.regs[a_slot];
+                let rhs = &self.regs[b_slot];
                 let v = ops::binary(o, lhs, rhs)?;
                 if !self.allow_nonfinite
-                    && !(matches!(&v, Value::Tensor(_))
-                        && (matches!(lhs, Value::Tensor(_)) || matches!(rhs, Value::Tensor(_))))
+                    && !(matches!(&v, Value::Tensor(_)) && (tensor_lhs || tensor_rhs))
                 {
                     ops::finite_result(&v, [lhs, rhs])?;
                 }
@@ -2529,6 +2651,30 @@ impl<'p> Vm<'p> {
                     }
                     Callee::Method { receiver, name } => {
                         let at = base + *receiver as usize;
+                        // Fast owned tensor method path when receiver is a dead unnamed temporary
+                        // (e.g. `.astype(np.float64)` / `.reshape((64, 64))` chains): avoids clone & copy.
+                        if matches!(&self.regs[at], Value::Tensor(_))
+                            && !proto.locals.iter().any(|(_, r)| r == receiver)
+                            && matches!(proto.code.get(*pc), Some(Op::Clear(cs, ce)) if (*cs..*ce).contains(receiver))
+                        {
+                            let v = std::mem::replace(&mut self.regs[at], Value::None);
+                            match ptl_rt::builtins::tensors::try_method_owned(v, name, &args, &kwargs) {
+                                Ok(res) => {
+                                    let result = res?;
+                                    if !self.allow_nonfinite
+                                        && name == "astype"
+                                        && matches!(&result, Value::Tensor(t) if !t.raw().all_finite())
+                                    {
+                                        ops::finite_result(&result, std::iter::empty())?;
+                                    }
+                                    self.put(dst, result);
+                                    return Ok(None);
+                                }
+                                Err(v) => {
+                                    self.regs[at] = v;
+                                }
+                            }
+                        }
                         let mutable = ptl_rt::builtins::lookup(self.regs[at].type_name(), name)
                             .is_some_and(|s| s.purity == ptl_rt::builtins::Purity::Mutates);
                         let mut v = std::mem::replace(&mut self.regs[at], Value::None);
@@ -2816,13 +2962,14 @@ impl<'p> Vm<'p> {
                 }
             }
             Record(d, start, n) => {
-                let values =
-                    self.regs[base + start as usize..base + start as usize + n as usize].to_vec();
                 let ty = proto
                     .record
                     .clone()
                     .ok_or_else(|| Fault::wrong_type("missing record type"))?;
-                let v = ptl_rt::Record::new(ty, values)?;
+                let v = ptl_rt::Record::from_slice(
+                    ty,
+                    &self.regs[base + start as usize..base + start as usize + n as usize],
+                )?;
                 self.put(base + d as usize, Value::Record(v));
             }
             Closure(d, i) => {

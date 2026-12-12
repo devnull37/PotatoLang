@@ -226,6 +226,7 @@ impl Adaptive {
 
     pub(crate) fn binary(
         &self,
+        proto: &Proto,
         pc: usize,
         op: Binary,
         d: Reg16,
@@ -267,7 +268,10 @@ impl Adaptive {
                 Div => ExecOp::FloatMixedDiv(d, a, b),
                 _ => return,
             },
-            (Value::Str(_), Value::Str(_)) if op == Add => ExecOp::TextAdd(d, a, b),
+            (Value::Str(_), Value::Str(_)) if op == Add => {
+                crate::fuse::try_str_append_at(proto, pc, d, a, b)
+                    .unwrap_or(ExecOp::TextAdd(d, a, b))
+            }
             _ => return,
         };
         self.install(pc, specialized);

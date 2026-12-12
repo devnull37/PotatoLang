@@ -704,34 +704,45 @@ fn lift_module(
         return None;
     }
     let line = source.lines().count() as u32 + 2;
-    let pos = a::Pos { line, col: 1, ..Default::default() };
+    let mut synth_col = 0u32;
+    let mut synth_pos = |ln: u32| {
+        synth_col += 1;
+        a::Pos { line: ln, col: synth_col, end_line: ln, end_col: synth_col }
+    };
     let name = "$p5_module";
     let ret_name = return_global.filter(|n| body_defines_name(&body, n));
     if let Some(rn) = ret_name {
+        let ret_stmt_pos = synth_pos(line);
+        let ret_expr_pos = synth_pos(line);
         body.push(a::Stmt {
-            pos,
+            pos: ret_stmt_pos,
             kind: a::StmtKind::Return(Some(a::Expr {
-                pos,
+                pos: ret_expr_pos,
                 kind: a::ExprKind::Name(rn.to_string()),
             })),
         });
     }
+    let fn_pos = synth_pos(line);
+    let fn_name_pos = synth_pos(line);
     program.body.push(a::Stmt {
-            pos,
-            kind: a::StmtKind::Fn {
-                name: name.into(),
-                name_pos: pos,
-                params: vec![],
-                returns: None,
-                body,
-            },
-        });
-    let callpos = a::Pos { line: line + 1, ..pos };
+        pos: fn_pos,
+        kind: a::StmtKind::Fn {
+            name: name.into(),
+            name_pos: fn_name_pos,
+            params: vec![],
+            returns: None,
+            body,
+        },
+    });
+    let call_line = line + 1;
+    let call_stmt_pos = synth_pos(call_line);
+    let call_expr_pos = synth_pos(call_line);
+    let callee_pos = synth_pos(call_line);
     let call_expr = a::Expr {
-        pos: callpos,
+        pos: call_expr_pos,
         kind: a::ExprKind::Call {
             func: Box::new(a::Expr {
-                pos: callpos,
+                pos: callee_pos,
                 kind: a::ExprKind::Name(name.into()),
             }),
             args: vec![],
@@ -739,18 +750,19 @@ fn lift_module(
         },
     };
     if let Some(rn) = ret_name {
+        let bind_name_pos = synth_pos(call_line);
         program.body.push(a::Stmt {
-            pos: callpos,
+            pos: call_stmt_pos,
             kind: a::StmtKind::Bind {
                 mutable: false,
-                target: a::Target::Name(rn.to_string(), callpos),
+                target: a::Target::Name(rn.to_string(), bind_name_pos),
                 annotation: None,
                 value: call_expr,
             },
         });
     } else {
         program.body.push(a::Stmt {
-            pos: callpos,
+            pos: call_stmt_pos,
             kind: a::StmtKind::Expr(call_expr),
         });
     }

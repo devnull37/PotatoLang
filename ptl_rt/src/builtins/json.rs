@@ -175,6 +175,8 @@ pub fn loads(s: &str) -> RtResult<Value> {
         keys: Vec::new(),
         strings: super::Interner::new(),
         shapes: Vec::new(),
+        shape_pins: [0; SHAPE_CACHE],
+        shape_evict: 0,
         vals_scratch: Vec::with_capacity(16),
         base_depth,
         avx2: has_avx2(),
@@ -201,6 +203,9 @@ struct Parser<'a> {
     strings: super::Interner<'a>,
     /// Up to 4 recently seen object shapes for zero-probe split-table dict parsing.
     shapes: Vec<CachedShape>,
+    /// Active recursion pin count per cached shape slot so nested objects never evict an in-use shape.
+    shape_pins: [u16; SHAPE_CACHE],
+    shape_evict: usize,
     /// Reusable value stack across objects (eliminates per-object `Vec<Value>` allocations).
     vals_scratch: Vec<Value>,
     base_depth: usize,
@@ -347,69 +352,10 @@ impl<'a> Parser<'a> {
             .iter()
             .position(|c| rest_bytes.starts_with(&c.raw_keys[0]));
         if let Some(sidx) = matched_idx {
-            let nkeys = self.shapes[sidx].raw_keys.len();
-            let base = self.vals_scratch.len();
-            let mut full_match = true;
-            for slot in 0..nkeys {
-                self.ws();
-                let raw_len = {
-                    let raw = &self.shapes[sidx].raw_keys[slot];
-                    if self.s.as_bytes()[self.pos..].starts_with(raw) {
-                        Some(raw.len())
-                    } else {
-                        None
-                    }
-                };
-                if let Some(rlen) = raw_len {
-                    self.pos += rlen;
-                    if !self.eat(b':') {
-                        return Err(self.error("expected colon"));
-                    }
-                    let v = self.value(depth + 1)?;
-                    self.vals_scratch.push(v);
-                    if slot + 1 < nkeys {
-                        if self.eat(b',') {
-                            continue;
-                        }
-                        if self.eat(b'}') {
-                            let shape = self.shapes[sidx].shape.clone();
-                            let mut d = Dict::with_capacity(self.vals_scratch.len() - base);
-                            for (i, v) in self.vals_scratch.drain(base..).enumerate() {
-                                d.insert_str(&shape.keys()[i], v);
-                            }
-                            return Ok(Value::Dict(d));
-                        }
-                        return Err(self.error("expected comma"));
-                    } else if self.eat(b'}') {
-                        let shape = self.shapes[sidx].shape.clone();
-                        return Ok(Value::Dict(Dict::from_shape_drain_tail(
-                            shape,
-                            &mut self.vals_scratch,
-                            base,
-                        )));
-                    } else if self.eat(b',') {
-                        let shape = self.shapes[sidx].shape.clone();
-                        let mut d = Dict::with_capacity(self.vals_scratch.len() - base + 2);
-                        for (i, v) in self.vals_scratch.drain(base..).enumerate() {
-                            d.insert_str(&shape.keys()[i], v);
-                        }
-                        return self.finish_compact_object(d, depth);
-                    } else {
-                        return Err(self.error("expected comma"));
-                    }
-                } else {
-                    full_match = false;
-                    break;
-                }
-            }
-            if !full_match {
-                let shape = self.shapes[sidx].shape.clone();
-                let mut d = Dict::with_capacity(nkeys);
-                for (i, v) in self.vals_scratch.drain(base..).enumerate() {
-                    d.insert_str(&shape.keys()[i], v);
-                }
-                return self.finish_compact_object(d, depth);
-            }
+            self.shape_pins[sidx] += 1;
+            let res = self.object_matched(sidx, depth);
+            self.shape_pins[sidx] -= 1;
+            return res;
         }
 
         // Uncached shape: collect keys and values, then build a Split dict if keys are distinct.
@@ -450,10 +396,18 @@ impl<'a> Parser<'a> {
                     shape: shape.clone(),
                     raw_keys: raw_keys.into_boxed_slice(),
                 };
-                if self.shapes.len() >= SHAPE_CACHE {
-                    self.shapes.remove(0);
+                if self.shapes.len() < SHAPE_CACHE {
+                    self.shapes.push(entry);
+                } else {
+                    for off in 0..SHAPE_CACHE {
+                        let slot = (self.shape_evict + off) % SHAPE_CACHE;
+                        if self.shape_pins[slot] == 0 {
+                            self.shapes[slot] = entry;
+                            self.shape_evict = (slot + 1) % SHAPE_CACHE;
+                            break;
+                        }
+                    }
                 }
-                self.shapes.push(entry);
             }
             Ok(Value::Dict(Dict::from_shape_vec(shape, vals)))
         } else {
@@ -463,6 +417,71 @@ impl<'a> Parser<'a> {
             }
             Ok(Value::Dict(d))
         }
+    }
+
+    fn object_matched(&mut self, sidx: usize, depth: usize) -> RtResult<Value> {
+        let nkeys = self.shapes[sidx].raw_keys.len();
+        let base = self.vals_scratch.len();
+        let mut full_match = true;
+        for slot in 0..nkeys {
+            self.ws();
+            let raw_len = {
+                let raw = &self.shapes[sidx].raw_keys[slot];
+                if self.s.as_bytes()[self.pos..].starts_with(raw) {
+                    Some(raw.len())
+                } else {
+                    None
+                }
+            };
+            if let Some(rlen) = raw_len {
+                self.pos += rlen;
+                if !self.eat(b':') {
+                    return Err(self.error("expected colon"));
+                }
+                let v = self.value(depth + 1)?;
+                self.vals_scratch.push(v);
+                if slot + 1 < nkeys {
+                    if self.eat(b',') {
+                        continue;
+                    }
+                    if self.eat(b'}') {
+                        let shape = self.shapes[sidx].shape.clone();
+                        let mut d = Dict::with_capacity(self.vals_scratch.len() - base);
+                        for (i, v) in self.vals_scratch.drain(base..).enumerate() {
+                            d.insert_str(&shape.keys()[i], v);
+                        }
+                        return Ok(Value::Dict(d));
+                    }
+                    return Err(self.error("expected comma"));
+                } else if self.eat(b'}') {
+                    let shape = self.shapes[sidx].shape.clone();
+                    return Ok(Value::Dict(Dict::from_shape_drain_tail(
+                        shape,
+                        &mut self.vals_scratch,
+                        base,
+                    )));
+                } else if self.eat(b',') {
+                    let shape = self.shapes[sidx].shape.clone();
+                    let mut d = Dict::with_capacity(self.vals_scratch.len() - base + 2);
+                    for (i, v) in self.vals_scratch.drain(base..).enumerate() {
+                        d.insert_str(&shape.keys()[i], v);
+                    }
+                    return self.finish_compact_object(d, depth);
+                } else {
+                    return Err(self.error("expected comma"));
+                }
+            } else {
+                full_match = false;
+                break;
+            }
+        }
+        let shape = self.shapes[sidx].shape.clone();
+        let mut d = Dict::with_capacity(nkeys);
+        for (i, v) in self.vals_scratch.drain(base..).enumerate() {
+            d.insert_str(&shape.keys()[i], v);
+        }
+        let _ = full_match;
+        self.finish_compact_object(d, depth)
     }
 
     fn finish_compact_object(&mut self, mut d: Dict, depth: usize) -> RtResult<Value> {

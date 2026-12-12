@@ -559,6 +559,67 @@ pub fn abs_max_scalar(v: &Value) -> RtResult<Value> {
     Tensor::new(x.abs()?.max()?).scalar_value()
 }
 
+/// Fast owned tensor method dispatch (no `Runtime` needed).
+/// Returns `Ok(result)` if handled, or `Err(receiver)` unchanged to fall back to `method`.
+pub fn try_method_owned(
+    receiver: Value,
+    name: &str,
+    args: &[Value],
+    kwargs: &Keywords,
+) -> Result<RtResult<Value>, Value> {
+    if !kwargs.is_empty() {
+        return Err(receiver);
+    }
+    let Value::Tensor(mut t) = receiver else {
+        return Err(receiver);
+    };
+    match name {
+        "astype" if args.len() == 1 => Ok((|| {
+            let dt = tensor::dtype(&args[0])?;
+            if !t.is_scalar_carrier() {
+                if let Some(raw) = t.unique_raw_mut() {
+                    if raw.try_cast_same_width_in_place(dt) {
+                        return Ok(Value::Tensor(t));
+                    }
+                }
+            }
+            Ok(tensor::wrap(t.raw().astype(dt)?))
+        })()),
+        "reshape" if !args.is_empty() => Ok((|| {
+            let d = if args.len() == 1 {
+                dims_inline(&args[0])?
+            } else {
+                dims_from_slice(args)?
+            };
+            match t.into_unique_raw() {
+                Ok(raw) => Ok(tensor::wrap(raw.reshape_owned(d.as_slice())?)),
+                Err(t) => Ok(tensor::wrap(t.raw().reshape(d.as_slice())?)),
+            }
+        })()),
+        "sum" | "mean" | "max" | "min"
+            if args.is_empty() && (!t.raw().is_tracked() || !ptl_tensor::is_grad_enabled()) =>
+        {
+            Ok((|| {
+                let x = t.raw();
+                match name {
+                    "sum" => scalar_val_to_value(x.sum_scalar()?),
+                    "mean" => {
+                        let v = x.mean_scalar()?;
+                        if v.is_nan() {
+                            return Err(Fault::out_of_range("NaN cannot be a scalar value"));
+                        }
+                        Ok(Value::Float(v))
+                    }
+                    "max" => scalar_val_to_value(x.max_scalar()?),
+                    "min" => scalar_val_to_value(x.min_scalar()?),
+                    _ => unreachable!(),
+                }
+            })())
+        }
+        _ => Err(Value::Tensor(t)),
+    }
+}
+
 /// Owned tensor method dispatch: avoids cloning the receiver into a `Vec<Value>`,
 /// parses small shapes inline on the stack, executes in-place `.astype()` / `.reshape()`
 /// when the receiver is uniquely owned, and uses zero-allocation full reductions.
@@ -569,55 +630,10 @@ pub fn method_owned<H: Host>(
     args: &[Value],
     kwargs: &Keywords,
 ) -> RtResult<Value> {
-    if kwargs.is_empty() {
-        if let Value::Tensor(mut t) = receiver {
-            match name {
-                "astype" if args.len() == 1 => {
-                    let dt = tensor::dtype(&args[0])?;
-                    if !t.is_scalar_carrier() {
-                        if let Some(raw) = t.unique_raw_mut() {
-                            if raw.try_cast_same_width_in_place(dt) {
-                                return Ok(Value::Tensor(t));
-                            }
-                        }
-                    }
-                    return Ok(tensor::wrap(t.raw().astype(dt)?));
-                }
-                "reshape" if !args.is_empty() => {
-                    let d = if args.len() == 1 {
-                        dims_inline(&args[0])?
-                    } else {
-                        dims_from_slice(args)?
-                    };
-                    return match t.into_unique_raw() {
-                        Ok(raw) => Ok(tensor::wrap(raw.reshape_owned(d.as_slice())?)),
-                        Err(t) => Ok(tensor::wrap(t.raw().reshape(d.as_slice())?)),
-                    };
-                }
-                "sum" | "mean" | "max" | "min"
-                    if args.is_empty()
-                        && (!t.raw().is_tracked() || !ptl_tensor::is_grad_enabled()) =>
-                {
-                    let x = t.raw();
-                    return match name {
-                        "sum" => scalar_val_to_value(x.sum_scalar()?),
-                        "mean" => {
-                            let v = x.mean_scalar()?;
-                            if v.is_nan() {
-                                return Err(Fault::out_of_range("NaN cannot be a scalar value"));
-                            }
-                            Ok(Value::Float(v))
-                        }
-                        "max" => scalar_val_to_value(x.max_scalar()?),
-                        "min" => scalar_val_to_value(x.min_scalar()?),
-                        _ => unreachable!(),
-                    };
-                }
-                _ => return method(rt, &Value::Tensor(t), name, args, kwargs),
-            }
-        }
+    match try_method_owned(receiver, name, args, kwargs) {
+        Ok(res) => res,
+        Err(receiver) => method(rt, &receiver, name, args, kwargs),
     }
-    method(rt, &receiver, name, args, kwargs)
 }
 
 pub(super) fn method<H: Host>(

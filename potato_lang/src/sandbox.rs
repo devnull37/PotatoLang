@@ -564,7 +564,7 @@ impl Sandbox {
                     return core.receipt_last_fast(&self.policy, &self.vfs);
                 }
             }
-            if let Some((compiled, local)) = cache::get_eval(self.policy.dialect, hash, source, &self.inputs, &self.vfs) {
+            if let Some((compiled, local)) = cache::get_eval(self.policy.dialect, self.policy.jit, hash, source, &self.inputs, &self.vfs) {
                 let core = self.core.get_or_insert_with(|| Box::new(RunCore::new(&self.policy, &self.vfs, &self.tools)));
                 return core.receipt(&self.policy, &self.vfs, &compiled, &local);
             }
@@ -735,6 +735,8 @@ impl Sandbox {
                 real_imports: false,
                 facts: StaticFacts::default(),
                 fast: true,
+                lift_jit: false,
+                jit_checked: true,
             });
             return Ok((inner, Local::from_fast(fast)));
         }
@@ -966,7 +968,7 @@ impl RunCore {
         let runtime = &mut self.runtime;
         let buffers = &mut self.buffers;
         let run = catch_unwind(AssertUnwindSafe(|| {
-            let _guard = rt_sandbox::attach(state.clone());
+            let _guard = rt_sandbox::attach_ref(state);
             if let Err(error) = c.facts.check(&policy.capabilities, c.offset, c.map.as_deref()) {
                 return Run { exit_code: 1, error: Some(error), result: None, elapsed: Duration::ZERO, native_calls: 0 };
             }
@@ -995,7 +997,7 @@ impl RunCore {
         let source = &slot.source;
         let truthy = slot.dialect == Dialect::Python;
         let run = catch_unwind(AssertUnwindSafe(|| {
-            let _guard = rt_sandbox::attach(state.clone());
+            let _guard = rt_sandbox::attach_ref(state);
             state.start_clock();
             let (vm_res, result) = {
                 let mut vm = ptl_vm::Vm::with_buffers(program, std::mem::take(buffers));
@@ -1280,6 +1282,11 @@ struct CompiledInner {
     facts: StaticFacts,
     /// Compiled via `fast_expr` (cross-thread rebuilds take the same direct path).
     fast: bool,
+    /// Whether top-level loops were lifted/outlined for JIT compilation.
+    #[cfg_attr(not(feature = "jit"), allow(dead_code))]
+    lift_jit: bool,
+    /// Policy `jit` value used when compiling this entry.
+    jit_checked: bool,
 }
 
 impl Drop for CompiledInner {
@@ -1367,9 +1374,19 @@ fn rebuild(c: &CompiledInner) -> Result<Local, SandboxError> {
     if let Some(d) = checked.diags.iter().find(|d| d.is_error()) {
         return Err(sandbox_error(d, c.offset, c.map.as_deref()));
     }
-    let program = crate::vm::yukon::compile_hir_untracked(&checked.hir, &c.text, SANDBOX_FILE)
+    #[cfg(feature = "jit")]
+    let hir = if c.lift_jit {
+        let wanted = if c.capture { RESULT_NAME } else { "result" };
+        crate::jit::tier::sandbox_module_function(&checked.hir, &c.text, SANDBOX_FILE, Some(wanted))
+            .unwrap_or(checked.hir)
+    } else {
+        checked.hir
+    };
+    #[cfg(not(feature = "jit"))]
+    let hir = checked.hir;
+    let program = crate::vm::yukon::compile_hir_untracked(&hir, &c.text, SANDBOX_FILE)
         .map_err(|d| sandbox_error(&d, c.offset, c.map.as_deref()))?;
-    Ok(Local::new(checked.hir, program, c.capture))
+    Ok(Local::new(hir, program, c.capture))
 }
 
 /// Per-thread bytecode of recently run compiled programs (bytecode holds `Rc`s, so each
@@ -1448,6 +1465,7 @@ mod cache {
     /// inputs, and exact contents of all imported virtual files (never caches host imports).
     pub(super) fn get_eval(
         dialect: Dialect,
+        jit: bool,
         hash: u64,
         source: &str,
         inputs: &[(String, String)],
@@ -1464,6 +1482,7 @@ mod cache {
                 }
                 let ci = &e.compiled;
                 ci.dialect == dialect
+                    && (ci.fast || ci.jit_checked == jit)
                     && ci.source.len() == source.len()
                     && ci.source == source
                     && ci.inputs == inputs
@@ -1935,6 +1954,8 @@ fn compile_job_or_fast(job: &Job) -> Result<(Arc<CompiledInner>, Local), Sandbox
                 real_imports: false,
                 facts: StaticFacts::default(),
                 fast: true,
+                lift_jit: false,
+                jit_checked: true,
             });
             return Ok((inner, Local::from_fast(fast)));
         }
@@ -1957,7 +1978,28 @@ fn compile_borrowed(
     if let Some((first, last)) = skip {
         prepared.checked.hir.program.body.retain(|s| !(first..=last).contains(&(s.pos.line as usize)));
     }
-    let program = crate::vm::yukon::compile_hir_untracked(&prepared.checked.hir, &prepared.source, SANDBOX_FILE)
+    let facts = StaticFacts::of(&prepared.checked);
+    #[cfg(feature = "jit")]
+    let (hir, lift_jit) = if policy.jit
+        && skip.is_none()
+        && known.is_none()
+        && prepared.checked.hir.program.body.iter().any(|s| {
+            matches!(
+                s.kind,
+                crate::yukon::ast::StmtKind::For { .. } | crate::yukon::ast::StmtKind::While { .. }
+            )
+        }) {
+        let wanted = if prepared.capture { RESULT_NAME } else { "result" };
+        match crate::jit::tier::sandbox_module_function(&prepared.checked.hir, &prepared.source, SANDBOX_FILE, Some(wanted)) {
+            Some(lifted) => (lifted, true),
+            None => (prepared.checked.hir, false),
+        }
+    } else {
+        (prepared.checked.hir, false)
+    };
+    #[cfg(not(feature = "jit"))]
+    let (hir, lift_jit) = (prepared.checked.hir, false);
+    let program = crate::vm::yukon::compile_hir_untracked(&hir, &prepared.source, SANDBOX_FILE)
         .map_err(|d| sandbox_error(&d, prelude_lines, prepared.map.as_deref()))?;
     let inner = Arc::new(CompiledInner {
         id: cache::next_id(),
@@ -1971,11 +2013,13 @@ fn compile_borrowed(
         map: prepared.map,
         imports: prepared.imports,
         real_imports: prepared.real_imports,
-        facts: StaticFacts::of(&prepared.checked),
+        facts,
         fast: false,
+        lift_jit,
+        jit_checked: policy.jit,
     });
     let capture = inner.capture;
-    Ok((inner, Local::new(prepared.checked.hir, program, capture)))
+    Ok((inner, Local::new(hir, program, capture)))
 }
 
 /// Check the program (with inputs and result capture), borrowing policy and virtual FS.
@@ -2281,6 +2325,9 @@ impl Host for ObservedHost {
     }
     fn read_file(&mut self, path: &str) -> ptl_rt::RtResult<String> {
         self.inner.read_file(path)
+    }
+    fn with_file_str<R>(&mut self, path: &str, f: impl FnOnce(&str) -> ptl_rt::RtResult<R>) -> ptl_rt::RtResult<R> {
+        self.inner.with_file_str(path, f)
     }
     fn write_file(&mut self, path: &str, text: &str) -> ptl_rt::RtResult<()> {
         self.inner.write_file(path, text)

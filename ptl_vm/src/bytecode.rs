@@ -415,6 +415,9 @@ pub enum ExecOp {
     IncGlobalConst(u32, i32, u8),
     IncLocalConst(Reg16, i32, u8),
     DictAccum(u32),
+    StrAddStoreGlobal(u32, Reg16, Reg16),
+    StrAddStoreLocal(Reg16, Reg16, Reg16),
+    TensorAbsMax(Reg16, Reg16, u8),
 }
 
 const _: () = assert!(std::mem::size_of::<ExecOp>() == 16);
@@ -570,6 +573,7 @@ impl ExecOp {
             Self::IncGlobalConst(g, d, s) => Op::IncGlobalConst(g, d, s),
             Self::IncLocalConst(l, d, s) => Op::IncLocalConst(l as u32, d, s),
             Self::DictAccum(idx) => Op::DictAccum(idx),
+            Self::StrAddStoreGlobal(..) | Self::StrAddStoreLocal(..) | Self::TensorAbsMax(..) => fallback,
         }
     }
 
@@ -623,6 +627,9 @@ impl ExecOp {
                 | Self::StoreIndexLocalInt(..)
                 | Self::AppendGlobal(..)
                 | Self::AppendLocal(..)
+                | Self::StrAddStoreGlobal(..)
+                | Self::StrAddStoreLocal(..)
+                | Self::TensorAbsMax(..)
                 | Self::CompareConstBranch(..)
                 | Self::CompareGlobalConstBranch(..)
                 | Self::CompareLocalConstBranch(..)
