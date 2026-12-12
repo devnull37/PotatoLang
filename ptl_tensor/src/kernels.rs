@@ -103,6 +103,146 @@ fn gather_friendly(t: &Tensor) -> Tensor {
     }
 }
 
+/// Direct tensor-scalar binary op without allocating a 0-d Tensor or running broadcast/walk_range.
+/// When `swap` is false computes `x op s`; when `swap` is true computes `s op x`.
+pub(crate) fn binary_scalar(x: &Tensor, s: f64, op: BinOp, swap: bool) -> Result<Tensor> {
+    let _profile_timer = crate::profile::kernel(|| format!("binary_scalar.{op:?}"), x.numel() as u64);
+    macro_rules! int_case {
+        ($t:ty) => {{
+            let sv = <$t as Elem>::from_f64(s);
+            match op {
+                BinOp::Div => {
+                    let xf = cast(x, DType::F64);
+                    return Ok(bin_scalar_typed::<f64>(&xf, s, BinOp::Div, swap));
+                }
+                BinOp::FloorDiv | BinOp::Mod => {
+                    if (!swap && sv == 0) || (swap && any_elem::<$t>(x, |v| v == 0)) {
+                        bail!(ZeroDivision, "integer division or modulo by zero")
+                    }
+                    Ok(bin_scalar_typed::<$t>(x, sv, op, swap))
+                }
+                BinOp::Pow => {
+                    if (!swap && sv < 0) || (swap && any_elem::<$t>(x, |v| v < 0)) {
+                        bail!(Value, "integers to negative integer powers are not allowed; use a float tensor")
+                    }
+                    Ok(bin_scalar_typed::<$t>(x, sv, op, swap))
+                }
+                _ => Ok(bin_scalar_typed::<$t>(x, sv, op, swap)),
+            }
+        }};
+    }
+    match x.dtype() {
+        DType::F32 => Ok(bin_scalar_typed::<f32>(x, s as f32, op, swap)),
+        DType::F64 => Ok(bin_scalar_typed::<f64>(x, s, op, swap)),
+        DType::I32 => int_case!(i32),
+        DType::I64 => int_case!(i64),
+        DType::Bool => bail!(DType, "arithmetic on bool tensors; use astype(f32) or astype(i64) first"),
+    }
+}
+
+fn bin_scalar_typed<T: Num>(x: &Tensor, s: T, op: BinOp, swap: bool) -> Tensor {
+    let n = x.numel();
+    let xd = x.data::<T>();
+    if x.is_contiguous() {
+        let base = x.offset();
+        let out = unsafe {
+            ABuf::<T>::from_uninit_fn(n, |optr| {
+                let optr_s = SyncPtr(optr);
+                par_elems(n, |st, en| {
+                    let len = en - st;
+                    let dst = optr_s.get().add(st);
+                    let src = xd.as_ptr().add(base + st);
+                    bin_scalar_ptr(op, dst, src, len, s, swap);
+                });
+            })
+        };
+        return Tensor::from_buf(out, x.shape());
+    }
+    let os = crate::shape::contiguous_strides_small(x.shape());
+    let out = unsafe {
+        ABuf::<T>::from_uninit_fn(n, |optr| {
+            let optr_s = SyncPtr(optr);
+            par_elems(n, |st, en| {
+                walk_range(
+                    x.shape(),
+                    [&os, x.strides()],
+                    [0, x.offset()],
+                    st,
+                    en,
+                    |off, len, stride| {
+                        let dst = optr_s.get().add(off[0]);
+                        if stride[1] == 1 {
+                            bin_scalar_ptr(op, dst, xd.as_ptr().add(off[1]), len, s, swap);
+                        } else {
+                            for i in 0..len {
+                                let v = xd[at(off[1], i, stride[1])];
+                                let (a, b) = if swap { (s, v) } else { (v, s) };
+                                dst.add(i).write(eval_bin(op, a, b));
+                            }
+                        }
+                    },
+                );
+            });
+        })
+    };
+    Tensor::from_buf(out, x.shape())
+}
+
+#[inline(always)]
+fn eval_bin<T: Num>(op: BinOp, x: T, y: T) -> T {
+    match op {
+        BinOp::Add => x.add(y),
+        BinOp::Sub => x.sub(y),
+        BinOp::Mul => x.mul(y),
+        BinOp::Div => x.div(y),
+        BinOp::FloorDiv => x.floor_div(y),
+        BinOp::Mod => x.floor_mod(y),
+        BinOp::Pow => x.pow(y),
+        BinOp::Maximum => if x != x || x > y { x } else { y },
+        BinOp::Minimum => if x != x || x < y { x } else { y },
+    }
+}
+
+#[inline]
+unsafe fn bin_scalar_ptr<T: Num>(op: BinOp, o: *mut T, a: *const T, n: usize, s: T, swap: bool) {
+    macro_rules! go {
+        ($f:expr) => {{
+            let f = $f;
+            if swap {
+                simd::map1_ptr(o, a, n, move |v| f(s, v))
+            } else {
+                simd::map1_ptr(o, a, n, move |v| f(v, s))
+            }
+        }};
+    }
+    match op {
+        BinOp::Add => go!(|x: T, y: T| x.add(y)),
+        BinOp::Sub => go!(|x: T, y: T| x.sub(y)),
+        BinOp::Mul => go!(|x: T, y: T| x.mul(y)),
+        BinOp::Div => go!(|x: T, y: T| x.div(y)),
+        BinOp::FloorDiv => go!(|x: T, y: T| x.floor_div(y)),
+        BinOp::Mod => go!(|x: T, y: T| x.floor_mod(y)),
+        BinOp::Pow => go!(|x: T, y: T| x.pow(y)),
+        BinOp::Maximum => go!(|x: T, y: T| if x != x || x > y { x } else { y }),
+        BinOp::Minimum => go!(|x: T, y: T| if x != x || x < y { x } else { y }),
+    }
+}
+
+#[inline]
+unsafe fn bin_contig_ptr<T: Num>(op: BinOp, o: *mut T, a: *const T, b: *const T, n: usize) {
+    match op {
+        BinOp::Add => simd::map2_ptr(o, a, b, n, |x: T, y: T| x.add(y)),
+        BinOp::Sub => simd::map2_ptr(o, a, b, n, |x: T, y: T| x.sub(y)),
+        BinOp::Mul => simd::map2_ptr(o, a, b, n, |x: T, y: T| x.mul(y)),
+        BinOp::Div => simd::map2_ptr(o, a, b, n, |x: T, y: T| x.div(y)),
+        BinOp::FloorDiv => simd::map2_ptr(o, a, b, n, |x: T, y: T| x.floor_div(y)),
+        BinOp::Mod => simd::map2_ptr(o, a, b, n, |x: T, y: T| x.floor_mod(y)),
+        BinOp::Pow => simd::map2_ptr(o, a, b, n, |x: T, y: T| x.pow(y)),
+        BinOp::Maximum => simd::map2_ptr(o, a, b, n, |x: T, y: T| if x != x || x > y { x } else { y }),
+        BinOp::Minimum => simd::map2_ptr(o, a, b, n, |x: T, y: T| if x != x || x < y { x } else { y }),
+    }
+}
+
 pub(crate) fn binary(a: &Tensor, b: &Tensor, op: BinOp) -> Result<Tensor> {
     let _profile_timer = crate::profile::kernel(|| format!("binary.{op:?}"), a.numel().max(b.numel()) as u64);
     if a.dtype() != b.dtype() {
@@ -115,6 +255,50 @@ pub(crate) fn binary(a: &Tensor, b: &Tensor, op: BinOp) -> Result<Tensor> {
             a.dtype(),
             b.dtype()
         )
+    }
+    // Fast path: 0-d scalar operand (skips gather_friendly, broadcast_raw, walk_range).
+    if b.ndim() == 0 && a.dtype().is_float() {
+        let s = match a.dtype() {
+            DType::F32 => b.data::<f32>()[b.offset()] as f64,
+            DType::F64 => b.data::<f64>()[b.offset()],
+            _ => unreachable!(),
+        };
+        return binary_scalar(a, s, op, false);
+    }
+    if a.ndim() == 0 && b.dtype().is_float() {
+        let s = match b.dtype() {
+            DType::F32 => a.data::<f32>()[a.offset()] as f64,
+            DType::F64 => a.data::<f64>()[a.offset()],
+            _ => unreachable!(),
+        };
+        return binary_scalar(b, s, op, true);
+    }
+    // Fast path: equal shape and both contiguous (skips broadcast_yukon/gather_friendly/walk_range).
+    if a.shape() == b.shape() && a.is_contiguous() && b.is_contiguous() {
+        macro_rules! int_fast {
+            ($t:ty) => {{
+                match op {
+                    BinOp::Div => {
+                        let (af, bf) = (cast(a, DType::F64), cast(b, DType::F64));
+                        return Ok(bin_contig_typed::<f64>(&af, &bf, BinOp::Div));
+                    }
+                    BinOp::FloorDiv | BinOp::Mod if b.contig_slice::<$t>().iter().any(|&v| v == 0) => {
+                        bail!(ZeroDivision, "integer division or modulo by zero")
+                    }
+                    BinOp::Pow if b.contig_slice::<$t>().iter().any(|&v| v < 0) => {
+                        bail!(Value, "integers to negative integer powers are not allowed; use a float tensor")
+                    }
+                    _ => Ok(bin_contig_typed::<$t>(a, b, op)),
+                }
+            }};
+        }
+        return match a.dtype() {
+            DType::F32 => Ok(bin_contig_typed::<f32>(a, b, op)),
+            DType::F64 => Ok(bin_contig_typed::<f64>(a, b, op)),
+            DType::I32 => int_fast!(i32),
+            DType::I64 => int_fast!(i64),
+            DType::Bool => bail!(DType, "arithmetic on bool tensors; use astype(f32) or astype(i64) first"),
+        };
     }
     let shape = broadcast_yukon(a.shape(), b.shape())?;
     let (a, b) = (&gather_friendly(a), &gather_friendly(b));
@@ -153,32 +337,49 @@ pub(crate) fn binary(a: &Tensor, b: &Tensor, op: BinOp) -> Result<Tensor> {
     }
 }
 
+fn bin_contig_typed<T: Num>(a: &Tensor, b: &Tensor, op: BinOp) -> Tensor {
+    let n = a.numel();
+    let (ad, bd) = (a.contig_slice::<T>(), b.contig_slice::<T>());
+    let out = unsafe {
+        ABuf::<T>::from_uninit_fn(n, |optr| {
+            let optr_s = SyncPtr(optr);
+            par_elems(n, |s, e| {
+                bin_contig_ptr(op, optr_s.get().add(s), ad.as_ptr().add(s), bd.as_ptr().add(s), e - s);
+            });
+        })
+    };
+    Tensor::from_buf(out, a.shape())
+}
+
 fn bin_typed<T: Num>(a: &Tensor, b: &Tensor, shape: &[usize], op: BinOp) -> Tensor {
     let n = numel(shape);
-    let mut out = T::out_buf(n);
     let (ad, bd) = (a.data::<T>(), b.data::<T>());
-    let optr = SyncPtr(out.as_mut_ptr());
-    let os = contiguous_strides(shape);
-    par_elems(n, |s, e| {
-        walk_range(
-            shape,
-            [&os, a.strides(), b.strides()],
-            [0, a.offset(), b.offset()],
-            s,
-            e,
-            |off, len, st| {
-                let o = unsafe { out_slice(optr, off[0], len) };
-                bin_run(op, o, ad, off[1], st[1], bd, off[2], st[2]);
-            },
-        );
-    });
-    Tensor::from_buf(out, shape.to_vec())
+    let os = crate::shape::contiguous_strides_small(shape);
+    let out = unsafe {
+        ABuf::<T>::from_uninit_fn(n, |optr| {
+            let optr_s = SyncPtr(optr);
+            par_elems(n, |s, e| {
+                walk_range(
+                    shape,
+                    [&os, a.strides(), b.strides()],
+                    [0, a.offset(), b.offset()],
+                    s,
+                    e,
+                    |off, len, st| {
+                        bin_run_ptr(op, optr_s.get().add(off[0]), len, ad, off[1], st[1], bd, off[2], st[2]);
+                    },
+                );
+            });
+        })
+    };
+    Tensor::from_buf(out, shape)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn bin_run<T: Num>(
+unsafe fn bin_run_ptr<T: Num>(
     op: BinOp,
-    o: &mut [T],
+    o: *mut T,
+    n: usize,
     a: &[T],
     ao: usize,
     sa: isize,
@@ -186,36 +387,16 @@ fn bin_run<T: Num>(
     bo: usize,
     sb: isize,
 ) {
-    let n = o.len();
-    macro_rules! go {
-        ($f:expr) => {{
-            let f = $f;
-            if sa == 1 && sb == 1 {
-                simd::map2(o, &a[ao..ao + n], &b[bo..bo + n], f)
-            } else if sa == 1 && sb == 0 {
-                let s = b[bo];
-                simd::map1(o, &a[ao..ao + n], move |x| f(x, s))
-            } else if sa == 0 && sb == 1 {
-                let s = a[ao];
-                simd::map1(o, &b[bo..bo + n], move |y| f(s, y))
-            } else {
-                for i in 0..n {
-                    o[i] = f(a[at(ao, i, sa)], b[at(bo, i, sb)]);
-                }
-            }
-        }};
-    }
-    match op {
-        BinOp::Add => go!(|x: T, y: T| x.add(y)),
-        BinOp::Sub => go!(|x: T, y: T| x.sub(y)),
-        BinOp::Mul => go!(|x: T, y: T| x.mul(y)),
-        BinOp::Div => go!(|x: T, y: T| x.div(y)),
-        BinOp::FloorDiv => go!(|x: T, y: T| x.floor_div(y)),
-        BinOp::Mod => go!(|x: T, y: T| x.floor_mod(y)),
-        BinOp::Pow => go!(|x: T, y: T| x.pow(y)),
-        // NumPy maximum/minimum propagate NaN.
-        BinOp::Maximum => go!(|x: T, y: T| if x != x || x > y { x } else { y }),
-        BinOp::Minimum => go!(|x: T, y: T| if x != x || x < y { x } else { y }),
+    if sa == 1 && sb == 1 {
+        bin_contig_ptr(op, o, a.as_ptr().add(ao), b.as_ptr().add(bo), n);
+    } else if sa == 1 && sb == 0 {
+        bin_scalar_ptr(op, o, a.as_ptr().add(ao), n, b[bo], false);
+    } else if sa == 0 && sb == 1 {
+        bin_scalar_ptr(op, o, b.as_ptr().add(bo), n, a[ao], true);
+    } else {
+        for i in 0..n {
+            o.add(i).write(eval_bin(op, a[at(ao, i, sa)], b[at(bo, i, sb)]));
+        }
     }
 }
 
@@ -240,10 +421,10 @@ pub(crate) fn compare(a: &Tensor, b: &Tensor, op: CmpOp) -> Result<Tensor> {
 }
 
 fn cmp_typed<T: Elem>(a: &Tensor, b: &Tensor, shape: &[usize], op: CmpOp) -> Tensor {
+    use std::any::TypeId;
     let n = numel(shape);
     let mut out = ABuf::<bool>::zeroed(n);
     let (ad, bd) = (a.data::<T>(), b.data::<T>());
-    let os = contiguous_strides(shape);
     let f: fn(T, T) -> bool = match op {
         CmpOp::Eq => |x: T, y: T| x == y,
         CmpOp::Ne => |x: T, y: T| x != y,
@@ -253,6 +434,28 @@ fn cmp_typed<T: Elem>(a: &Tensor, b: &Tensor, shape: &[usize], op: CmpOp) -> Ten
         CmpOp::Ge => |x: T, y: T| x >= y,
     };
     let optr = SyncPtr(out.as_mut_ptr());
+    let run_contig = |o: &mut [bool], ao: usize, bo: usize, len: usize| {
+        if TypeId::of::<T>() == TypeId::of::<f32>() {
+            let a_s = unsafe { std::slice::from_raw_parts(ad.as_ptr().add(ao) as *const f32, len) };
+            let b_s = unsafe { std::slice::from_raw_parts(bd.as_ptr().add(bo) as *const f32, len) };
+            simd::cmp_f32_contig(a_s, b_s, o, op);
+        } else if TypeId::of::<T>() == TypeId::of::<f64>() {
+            let a_s = unsafe { std::slice::from_raw_parts(ad.as_ptr().add(ao) as *const f64, len) };
+            let b_s = unsafe { std::slice::from_raw_parts(bd.as_ptr().add(bo) as *const f64, len) };
+            simd::cmp_f64_contig(a_s, b_s, o, op);
+        } else {
+            simd::map2(o, &ad[ao..ao + len], &bd[bo..bo + len], f);
+        }
+    };
+    if a.is_contiguous() && b.is_contiguous() && a.shape() == shape && b.shape() == shape {
+        let (ao0, bo0) = (a.offset(), b.offset());
+        par_elems(n, |s, e| {
+            let o = unsafe { out_slice(optr, s, e - s) };
+            run_contig(o, ao0 + s, bo0 + s, e - s);
+        });
+        return Tensor::from_buf(out, shape);
+    }
+    let os = crate::shape::contiguous_strides_small(shape);
     par_elems(n, |s, e| {
         walk_range(
             shape,
@@ -262,13 +465,17 @@ fn cmp_typed<T: Elem>(a: &Tensor, b: &Tensor, shape: &[usize], op: CmpOp) -> Ten
             e,
             |off, len, st| {
                 let o = unsafe { out_slice(optr, off[0], len) };
-                for (i, v) in o.iter_mut().enumerate() {
-                    *v = f(ad[at(off[1], i, st[1])], bd[at(off[2], i, st[2])]);
+                if st[1] == 1 && st[2] == 1 {
+                    run_contig(o, off[1], off[2], len);
+                } else {
+                    for (i, v) in o.iter_mut().enumerate() {
+                        *v = f(ad[at(off[1], i, st[1])], bd[at(off[2], i, st[2])]);
+                    }
                 }
             },
         );
     });
-    Tensor::from_buf(out, shape.to_vec())
+    Tensor::from_buf(out, shape)
 }
 
 pub(crate) fn where_raw(cond: &Tensor, a: &Tensor, b: &Tensor) -> Result<Tensor> {
@@ -291,7 +498,7 @@ pub(crate) fn where_raw(cond: &Tensor, a: &Tensor, b: &Tensor) -> Result<Tensor>
         a.broadcast_raw(&shape)?,
         b.broadcast_raw(&shape)?,
     );
-    let os = contiguous_strides(&shape);
+    let os = crate::shape::contiguous_strides_small(&shape);
     let n = numel(&shape);
     Ok(with_dtype!(a.dtype(), T => {
         let mut out = T::out_buf(n);
@@ -300,12 +507,24 @@ pub(crate) fn where_raw(cond: &Tensor, a: &Tensor, b: &Tensor) -> Result<Tensor>
         par_elems(n, |s, e| {
             walk_range(&shape, [&os, ce.strides(), ae.strides(), be.strides()], [0, ce.offset(), ae.offset(), be.offset()], s, e, |off, len, st| {
                 let o = unsafe { out_slice(optr, off[0], len) };
-                for (i, v) in o.iter_mut().enumerate() {
-                    *v = if cd[at(off[1], i, st[1])] { ad[at(off[2], i, st[2])] } else { bd[at(off[3], i, st[3])] };
+                if st[1] == 1 && st[2] == 1 && st[3] == 1 && std::any::TypeId::of::<T>() == std::any::TypeId::of::<f32>() {
+                    let a_s = unsafe { std::slice::from_raw_parts(ad.as_ptr().add(off[2]) as *const f32, len) };
+                    let b_s = unsafe { std::slice::from_raw_parts(bd.as_ptr().add(off[3]) as *const f32, len) };
+                    let o_s = unsafe { std::slice::from_raw_parts_mut(o.as_mut_ptr() as *mut f32, len) };
+                    simd::where_f32_contig(&cd[off[1]..off[1] + len], a_s, b_s, o_s);
+                } else if st[1] == 1 && st[2] == 1 && st[3] == 1 && std::any::TypeId::of::<T>() == std::any::TypeId::of::<f64>() {
+                    let a_s = unsafe { std::slice::from_raw_parts(ad.as_ptr().add(off[2]) as *const f64, len) };
+                    let b_s = unsafe { std::slice::from_raw_parts(bd.as_ptr().add(off[3]) as *const f64, len) };
+                    let o_s = unsafe { std::slice::from_raw_parts_mut(o.as_mut_ptr() as *mut f64, len) };
+                    simd::where_f64_contig(&cd[off[1]..off[1] + len], a_s, b_s, o_s);
+                } else {
+                    for (i, v) in o.iter_mut().enumerate() {
+                        *v = if cd[at(off[1], i, st[1])] { ad[at(off[2], i, st[2])] } else { bd[at(off[3], i, st[3])] };
+                    }
                 }
             });
         });
-        Tensor::from_buf(out, shape.clone())
+        Tensor::from_buf(out, shape.as_slice())
     }))
 }
 
@@ -317,7 +536,15 @@ fn map_unary<S: Elem, D: Elem>(x: &Tensor, run: impl Fn(&mut [D], &[S]) + Sync) 
     let mut out = D::out_buf(n);
     let src = x.data::<S>();
     let optr = SyncPtr(out.as_mut_ptr());
-    let os = contiguous_strides(x.shape());
+    if x.is_contiguous() {
+        let base = x.offset();
+        par_elems(n, |s, e| {
+            let o = unsafe { out_slice(optr, s, e - s) };
+            run(o, &src[base + s..base + e]);
+        });
+        return Tensor::from_buf(out, x.shape());
+    }
+    let os = crate::shape::contiguous_strides_small(x.shape());
     par_elems(n, |s, e| {
         let mut tmp: Vec<S> = Vec::new();
         walk_range(
@@ -338,7 +565,52 @@ fn map_unary<S: Elem, D: Elem>(x: &Tensor, run: impl Fn(&mut [D], &[S]) + Sync) 
             },
         );
     });
-    Tensor::from_buf(out, x.shape().to_vec())
+    Tensor::from_buf(out, x.shape())
+}
+
+/// Zero-zeroing unary map into `ABuf::from_uninit_fn` for `D: Num` (skips `calloc` memset!).
+fn map_unary_num<S: Elem, D: Num>(x: &Tensor, run_ptr: impl Fn(*mut D, &[S]) + Sync) -> Tensor {
+    let n = x.numel();
+    let src = x.data::<S>();
+    if x.is_contiguous() {
+        let base = x.offset();
+        let out = unsafe {
+            ABuf::<D>::from_uninit_fn(n, |optr| {
+                let optr_s = SyncPtr(optr);
+                par_elems(n, |s, e| {
+                    run_ptr(optr_s.get().add(s), &src[base + s..base + e]);
+                });
+            })
+        };
+        return Tensor::from_buf(out, x.shape());
+    }
+    let os = crate::shape::contiguous_strides_small(x.shape());
+    let out = unsafe {
+        ABuf::<D>::from_uninit_fn(n, |optr| {
+            let optr_s = SyncPtr(optr);
+            par_elems(n, |s, e| {
+                let mut tmp: Vec<S> = Vec::new();
+                walk_range(
+                    x.shape(),
+                    [&os, x.strides()],
+                    [0, x.offset()],
+                    s,
+                    e,
+                    |off, len, st| {
+                        let o = optr_s.get().add(off[0]);
+                        if st[1] == 1 {
+                            run_ptr(o, &src[off[1]..off[1] + len]);
+                        } else {
+                            tmp.clear();
+                            tmp.extend((0..len).map(|i| src[at(off[1], i, st[1])]));
+                            run_ptr(o, &tmp);
+                        }
+                    },
+                );
+            });
+        })
+    };
+    Tensor::from_buf(out, x.shape())
 }
 
 pub(crate) fn unary(x: &Tensor, op: UnOp) -> Result<Tensor> {
@@ -352,31 +624,26 @@ pub(crate) fn unary(x: &Tensor, op: UnOp) -> Result<Tensor> {
     }
 }
 
-fn gelu_scalar<T: Float>(v: T) -> T {
-    let x = v.to_f64();
-    T::from_f64(0.5 * x * (1.0 + crate::dtype::erf_f64(x * std::f64::consts::FRAC_1_SQRT_2)))
-}
-
 fn un_float<T: Float>(x: &Tensor, op: UnOp) -> Tensor {
-    map_unary::<T, T>(x, move |o, a| match op {
-        UnOp::Exp => T::exp_slice(a, o),
-        UnOp::Sigmoid => T::sigmoid_slice(a, o),
-        UnOp::Log => simd::map1(o, a, |v: T| v.ln()),
-        UnOp::Tanh => simd::map1(o, a, |v: T| v.tanh()),
-        UnOp::Sqrt => simd::map1(o, a, |v: T| v.sqrt()),
-        UnOp::Relu => simd::map1(o, a, |v: T| if v > T::zero() { v } else { T::zero() }),
-        UnOp::Neg => simd::map1(o, a, |v: T| v.neg()),
-        UnOp::Abs => simd::map1(o, a, |v: T| v.abs()),
-        UnOp::Gelu => simd::map1(o, a, gelu_scalar::<T>),
-    })
+    match op {
+        UnOp::Neg => map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| v.neg()) }),
+        UnOp::Abs => map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| v.abs()) }),
+        UnOp::Sqrt => map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| v.sqrt()) }),
+        UnOp::Relu => map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| if v > T::zero() { v } else { T::zero() }) }),
+        UnOp::Exp => map_unary::<T, T>(x, |o, a| T::exp_slice(a, o)),
+        UnOp::Sigmoid => map_unary::<T, T>(x, |o, a| T::sigmoid_slice(a, o)),
+        UnOp::Log => map_unary::<T, T>(x, |o, a| T::log_slice(a, o)),
+        UnOp::Tanh => map_unary::<T, T>(x, |o, a| T::tanh_slice(a, o)),
+        UnOp::Gelu => map_unary::<T, T>(x, |o, a| T::gelu_slice(a, o)),
+    }
 }
 
 fn un_int<T: Num>(x: &Tensor, op: UnOp) -> Result<Tensor> {
     Ok(match op {
-        UnOp::Neg => map_unary::<T, T>(x, |o, a| simd::map1(o, a, |v: T| v.neg())),
-        UnOp::Abs => map_unary::<T, T>(x, |o, a| simd::map1(o, a, |v: T| v.abs())),
-        UnOp::Relu => map_unary::<T, T>(x, |o, a| {
-            simd::map1(o, a, |v: T| if v > T::zero() { v } else { T::zero() })
+        UnOp::Neg => map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| v.neg()) }),
+        UnOp::Abs => map_unary_num::<T, T>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| v.abs()) }),
+        UnOp::Relu => map_unary_num::<T, T>(x, |o, a| unsafe {
+            simd::map1_ptr(o, a.as_ptr(), a.len(), |v: T| if v > T::zero() { v } else { T::zero() })
         }),
         _ => bail!(
             DType,
@@ -393,9 +660,108 @@ pub(crate) fn cast(x: &Tensor, dt: DType) -> Tensor {
     if x.dtype() == dt {
         return x.detach();
     }
+    // Fast uninitialized numeric cast paths for common conversions (i64->f64, i32->f64, f32<->f64).
+    match (x.dtype(), dt) {
+        (DType::I64, DType::F64) => {
+            return map_unary_num::<i64, f64>(x, |o, a| {
+                // SAFETY: `cast_i64_to_f64` overwrites every element in `0..a.len()`;
+                // use pointer-based loop or slice? Use AVX2 ptr write via MaybeUninit helper:
+                unsafe {
+                    let out = std::slice::from_raw_parts_mut(o as *mut std::mem::MaybeUninit<f64>, a.len());
+                    cast_i64_to_f64_uninit(a, out);
+                }
+            });
+        }
+        (DType::I32, DType::F64) => {
+            return map_unary_num::<i32, f64>(x, |o, a| unsafe {
+                let out = std::slice::from_raw_parts_mut(o as *mut std::mem::MaybeUninit<f64>, a.len());
+                cast_i32_to_f64_uninit(a, out);
+            });
+        }
+        (DType::F32, DType::F64) => {
+            return map_unary_num::<f32, f64>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: f32| v as f64) });
+        }
+        (DType::F64, DType::F32) => {
+            return map_unary_num::<f64, f32>(x, |o, a| unsafe { simd::map1_ptr(o, a.as_ptr(), a.len(), |v: f64| v as f32) });
+        }
+        _ => {}
+    }
     with_dtype!(x.dtype(), S => with_dtype!(dt, D => {
         map_unary::<S, D>(x, |o, a| cast_run::<S, D>(o, a))
     }))
+}
+
+#[inline]
+fn cast_i64_to_f64_uninit(a: &[i64], o: &mut [std::mem::MaybeUninit<f64>]) {
+    #[cfg(target_arch = "x86_64")]
+    if crate::cpu::has_avx2_fma() {
+        unsafe {
+            // Write via raw *mut f64 directly into MaybeUninit storage (zero UB!).
+            cast_i64_to_f64_avx2_ptr(a.as_ptr(), o.as_mut_ptr() as *mut f64, a.len());
+        }
+        return;
+    }
+    for (dst, &v) in o.iter_mut().zip(a) {
+        dst.write(v as f64);
+    }
+}
+
+#[inline]
+fn cast_i32_to_f64_uninit(a: &[i32], o: &mut [std::mem::MaybeUninit<f64>]) {
+    #[cfg(target_arch = "x86_64")]
+    if crate::cpu::has_avx2_fma() {
+        unsafe {
+            cast_i32_to_f64_avx2_ptr(a.as_ptr(), o.as_mut_ptr() as *mut f64, a.len());
+        }
+        return;
+    }
+    for (dst, &v) in o.iter_mut().zip(a) {
+        dst.write(v as f64);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn cast_i64_to_f64_avx2_ptr(a: *const i64, o: *mut f64, n: usize) {
+    use std::arch::x86_64::*;
+    let offset_i = _mm256_set1_epi64x(1i64 << 51);
+    let mask_hi = _mm256_set1_epi64x(!((1i64 << 52) - 1));
+    let magic_bits = _mm256_set1_epi64x(0x4330_0000_0000_0000u64 as i64);
+    let magic_sub = _mm256_set1_pd(f64::from_bits(0x4338_0000_0000_0000));
+    let mut i = 0;
+    while i + 4 <= n {
+        let v = _mm256_loadu_si256(a.add(i) as *const __m256i);
+        let biased = _mm256_add_epi64(v, offset_i);
+        if _mm256_testz_si256(biased, mask_hi) != 0 {
+            let f = _mm256_sub_pd(_mm256_castsi256_pd(_mm256_or_si256(biased, magic_bits)), magic_sub);
+            _mm256_storeu_pd(o.add(i), f);
+        } else {
+            for k in 0..4 {
+                o.add(i + k).write(*a.add(i + k) as f64);
+            }
+        }
+        i += 4;
+    }
+    while i < n {
+        o.add(i).write(*a.add(i) as f64);
+        i += 1;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn cast_i32_to_f64_avx2_ptr(a: *const i32, o: *mut f64, n: usize) {
+    use std::arch::x86_64::*;
+    let mut i = 0;
+    while i + 4 <= n {
+        let v = _mm_loadu_si128(a.add(i) as *const __m128i);
+        _mm256_storeu_pd(o.add(i), _mm256_cvtepi32_pd(v));
+        i += 4;
+    }
+    while i < n {
+        o.add(i).write(*a.add(i) as f64);
+        i += 1;
+    }
 }
 
 #[inline]
@@ -410,6 +776,14 @@ fn cast_run<S: Elem, D: Elem>(o: &mut [D], a: &[S]) {
         let a: &[i32] = unsafe { &*(a as *const [S] as *const [i32]) };
         let o: &mut [i64] = unsafe { &mut *(o as *mut [D] as *mut [i64]) };
         simd::map1(o, a, |v: i32| v as i64);
+    } else if TypeId::of::<S>() == TypeId::of::<i64>() && TypeId::of::<D>() == TypeId::of::<f64>() {
+        let a: &[i64] = unsafe { &*(a as *const [S] as *const [i64]) };
+        let o: &mut [f64] = unsafe { &mut *(o as *mut [D] as *mut [f64]) };
+        simd::cast_i64_to_f64(a, o);
+    } else if TypeId::of::<S>() == TypeId::of::<i32>() && TypeId::of::<D>() == TypeId::of::<f64>() {
+        let a: &[i32] = unsafe { &*(a as *const [S] as *const [i32]) };
+        let o: &mut [f64] = unsafe { &mut *(o as *mut [D] as *mut [f64]) };
+        simd::cast_i32_to_f64(a, o);
     } else {
         simd::map1(o, a, |v: S| D::from_f64(v.to_f64()));
     }
@@ -438,19 +812,31 @@ pub(crate) fn split_axis(
 const RED_BLOCK: usize = 1024;
 
 /// Deterministic tree reduction of a contiguous run: leaves of `RED_BLOCK`
-/// elements are folded with 16 lanes, leaves are combined pairwise. The
-/// order depends only on `x.len()`, never on the thread count.
-fn tree_fold<T: Num>(x: &[T], init: T, f: impl Fn(T, T) -> T + Copy + Sync) -> T {
+/// elements are folded with SIMD, leaves are combined pairwise. Uses a stack
+/// buffer for <= 64 blocks (up to 65,536 elements, zero heap allocation).
+fn tree_fold_with<T: Num>(
+    x: &[T],
+    init: T,
+    leaf_fn: impl Fn(&[T]) -> T + Sync,
+    combine: impl Fn(T, T) -> T + Copy + Sync,
+) -> T {
     let nb = x.len().div_ceil(RED_BLOCK).max(1);
     let leaf = |i: usize| {
         let s = i * RED_BLOCK;
-        simd::fold(&x[s..(s + RED_BLOCK).min(x.len())], init, f)
+        leaf_fn(&x[s..(s + RED_BLOCK).min(x.len())])
     };
     if nb == 1 {
         return leaf(0);
     }
+    if nb <= 64 && (x.len() < par_min_elems() || num_threads() <= 1 || crate::budget::is_active()) {
+        let mut parts = [init; 64];
+        for (i, p) in parts[..nb].iter_mut().enumerate() {
+            *p = leaf(i);
+        }
+        return pairwise(&parts[..nb], combine);
+    }
     let mut parts = vec![init; nb];
-    if x.len() >= par_min_elems() && num_threads() > 1 {
+    if x.len() >= par_min_elems() && num_threads() > 1 && !crate::budget::is_active() {
         let pp = SyncPtr(parts.as_mut_ptr());
         let per = nb.div_ceil(num_threads() * 2).max(1);
         parallel_for(nb.div_ceil(per), &|c| {
@@ -463,7 +849,61 @@ fn tree_fold<T: Num>(x: &[T], init: T, f: impl Fn(T, T) -> T + Copy + Sync) -> T
             *p = leaf(i);
         }
     }
-    pairwise(&parts, f)
+    pairwise(&parts, combine)
+}
+
+fn tree_fold_op<T: Num>(x: &[T], init: T, op: RedOp) -> T {
+    use std::any::TypeId;
+    match op {
+        RedOp::Sum => {
+            if TypeId::of::<T>() == TypeId::of::<f32>() {
+                let xs = unsafe { &*(x as *const [T] as *const [f32]) };
+                let r = tree_fold_with(xs, 0.0f32, simd::sum_f32, |a, b| a + b);
+                return unsafe { std::mem::transmute_copy(&r) };
+            }
+            if TypeId::of::<T>() == TypeId::of::<f64>() {
+                let xs = unsafe { &*(x as *const [T] as *const [f64]) };
+                let r = tree_fold_with(xs, 0.0f64, simd::sum_f64, |a, b| a + b);
+                return unsafe { std::mem::transmute_copy(&r) };
+            }
+            tree_fold_with(x, init, |s| simd::fold(s, init, |a, b| a.add(b)), |a, b| a.add(b))
+        }
+        RedOp::Prod => {
+            tree_fold_with(x, init, |s| simd::fold(s, init, |a, b| a.mul(b)), |a, b| a.mul(b))
+        }
+        RedOp::Max => {
+            let comb = |a: T, b: T| if a != a || a > b { a } else { b };
+            if TypeId::of::<T>() == TypeId::of::<f32>() {
+                let xs = unsafe { &*(x as *const [T] as *const [f32]) };
+                let iv: f32 = unsafe { std::mem::transmute_copy(&init) };
+                let r = tree_fold_with(xs, iv, |s| simd::max_f32(s, iv), |a, b| if a != a || a > b { a } else { b });
+                return unsafe { std::mem::transmute_copy(&r) };
+            }
+            if TypeId::of::<T>() == TypeId::of::<f64>() {
+                let xs = unsafe { &*(x as *const [T] as *const [f64]) };
+                let iv: f64 = unsafe { std::mem::transmute_copy(&init) };
+                let r = tree_fold_with(xs, iv, |s| simd::max_f64(s, iv), |a, b| if a != a || a > b { a } else { b });
+                return unsafe { std::mem::transmute_copy(&r) };
+            }
+            tree_fold_with(x, init, |s| simd::fold(s, init, comb), comb)
+        }
+        RedOp::Min => {
+            let comb = |a: T, b: T| if a != a || a < b { a } else { b };
+            if TypeId::of::<T>() == TypeId::of::<f32>() {
+                let xs = unsafe { &*(x as *const [T] as *const [f32]) };
+                let iv: f32 = unsafe { std::mem::transmute_copy(&init) };
+                let r = tree_fold_with(xs, iv, |s| simd::min_f32(s, iv), |a, b| if a != a || a < b { a } else { b });
+                return unsafe { std::mem::transmute_copy(&r) };
+            }
+            if TypeId::of::<T>() == TypeId::of::<f64>() {
+                let xs = unsafe { &*(x as *const [T] as *const [f64]) };
+                let iv: f64 = unsafe { std::mem::transmute_copy(&init) };
+                let r = tree_fold_with(xs, iv, |s| simd::min_f64(s, iv), |a, b| if a != a || a < b { a } else { b });
+                return unsafe { std::mem::transmute_copy(&r) };
+            }
+            tree_fold_with(x, init, |s| simd::fold(s, init, comb), comb)
+        }
+    }
 }
 
 fn pairwise<T: Copy>(p: &[T], f: impl Fn(T, T) -> T + Copy) -> T {
@@ -552,12 +992,12 @@ fn red_typed<T: Num>(x: &Tensor, axis: Option<usize>, op: RedOp) -> Result<Tenso
         out.fill(ident);
     } else if inner == 1 {
         if outer == 1 {
-            out[0] = with_f!(f => tree_fold(src, init_of(src), f));
+            out[0] = tree_fold_op(src, init_of(src), op);
         } else {
             par_range(outer, (par_min_elems() / n).max(1), |s, e| {
                 for o in s..e {
                     let row = &src[o * n..(o + 1) * n];
-                    let v = with_f!(f => tree_fold(row, init_of(row), f));
+                    let v = tree_fold_op(row, init_of(row), op);
                     unsafe { *optr.get().add(o) = v };
                 }
             });
@@ -737,21 +1177,17 @@ fn softmax_typed<T: Float>(x: &Tensor, log: bool) -> Tensor {
 }
 
 fn softmax_row<T: Float>(x: &[T], o: &mut [T], log: bool) {
-    let mut m = simd::fold(x, x[0], |a: T, b: T| a.max_of(b));
+    let mut m = T::simd_max(x, x[0]);
     if m == T::neg_infinity() {
         m = T::zero();
     }
-    simd::map1(o, x, |v: T| v.sub(m));
-    T::exp_inplace(o);
-    let s = simd::fold(o, T::zero(), |a: T, b: T| a.add(b));
+    let s = T::exp_sub_sum(x, o, m);
     if log {
         let logsum = s.ln();
         simd::map1(o, x, |v: T| v.sub(m).sub(logsum));
     } else {
         let inv = T::one().div(s);
-        for v in o.iter_mut() {
-            *v = v.mul(inv);
-        }
+        simd::map1_inplace(o, |v: T| v.mul(inv));
     }
 }
 
@@ -934,6 +1370,84 @@ pub(crate) fn mask_positions(mask: &Tensor) -> Vec<usize> {
 
 // ------------------------------------------------------------------ matmul
 
+/// Fast 1D dot product (zero view/broadcast allocations; uses 4-YMM AVX2+FMA on x86_64).
+pub(crate) fn dot_raw(a: &Tensor, b: &Tensor) -> Result<Tensor> {
+    if a.dtype() != b.dtype() {
+        bail_shapes!(
+            DType,
+            a.shape(),
+            b.shape(),
+            "matmul: dtype mismatch ({} vs {})",
+            a.dtype(),
+            b.dtype()
+        )
+    }
+    let k = a.shape()[0];
+    if k != b.shape()[0] {
+        bail_shapes!(
+            Matmul,
+            a.shape(),
+            b.shape(),
+            "matmul: inner dims differ: {:?} @ {:?} ({} vs {})",
+            a.shape(),
+            b.shape(),
+            k,
+            b.shape()[0]
+        )
+    }
+    let (sa, sb) = (a.strides()[0], b.strides()[0]);
+    let (oa, ob) = (a.offset(), b.offset());
+    match a.dtype() {
+        DType::F64 => {
+            let (ad, bd) = (a.data::<f64>(), b.data::<f64>());
+            let v = if sa == 1 && sb == 1 {
+                #[cfg(target_arch = "x86_64")]
+                if crate::cpu::has_avx2_fma() {
+                    unsafe { crate::gemm::dot_f64_avx2(ad.as_ptr().add(oa), bd.as_ptr().add(ob), k) }
+                } else {
+                    (0..k).fold(0.0f64, |acc, i| acc + ad[oa + i] * bd[ob + i])
+                }
+                #[cfg(not(target_arch = "x86_64"))]
+                {
+                    (0..k).fold(0.0f64, |acc, i| acc + ad[oa + i] * bd[ob + i])
+                }
+            } else {
+                (0..k).fold(0.0f64, |acc, i| acc + ad[at(oa, i, sa)] * bd[at(ob, i, sb)])
+            };
+            Ok(Tensor::from_buf(ABuf::from_slice(&[v]), &[][..]))
+        }
+        DType::F32 => {
+            let (ad, bd) = (a.data::<f32>(), b.data::<f32>());
+            let v = if sa == 1 && sb == 1 {
+                #[cfg(target_arch = "x86_64")]
+                if crate::cpu::has_avx2_fma() {
+                    unsafe { crate::gemm::dot_f32_avx2(ad.as_ptr().add(oa), bd.as_ptr().add(ob), k) }
+                } else {
+                    (0..k).fold(0.0f32, |acc, i| acc + ad[oa + i] * bd[ob + i])
+                }
+                #[cfg(not(target_arch = "x86_64"))]
+                {
+                    (0..k).fold(0.0f32, |acc, i| acc + ad[oa + i] * bd[ob + i])
+                }
+            } else {
+                (0..k).fold(0.0f32, |acc, i| acc + ad[at(oa, i, sa)] * bd[at(ob, i, sb)])
+            };
+            Ok(Tensor::from_buf(ABuf::from_slice(&[v]), &[][..]))
+        }
+        DType::I32 => {
+            let (ad, bd) = (a.data::<i32>(), b.data::<i32>());
+            let v = (0..k).fold(0i32, |acc, i| acc.wrapping_add(ad[at(oa, i, sa)].wrapping_mul(bd[at(ob, i, sb)])));
+            Ok(Tensor::from_buf(ABuf::from_slice(&[v]), &[][..]))
+        }
+        DType::I64 => {
+            let (ad, bd) = (a.data::<i64>(), b.data::<i64>());
+            let v = (0..k).fold(0i64, |acc, i| acc.wrapping_add(ad[at(oa, i, sa)].wrapping_mul(bd[at(ob, i, sb)])));
+            Ok(Tensor::from_buf(ABuf::from_slice(&[v]), &[][..]))
+        }
+        DType::Bool => bail!(DType, "matmul on bool tensors; use astype first"),
+    }
+}
+
 /// Batched matmul for tensors with ndim >= 2 (batch dims broadcast, NumPy rule).
 pub(crate) fn matmul_raw(a: &Tensor, b: &Tensor) -> Result<Tensor> {
     let _profile_timer = crate::profile::kernel(|| "matmul".into(), (2 * a.numel() * b.shape().last().copied().unwrap_or(1)) as u64);
@@ -962,6 +1476,16 @@ pub(crate) fn matmul_raw(a: &Tensor, b: &Tensor) -> Result<Tensor> {
             k2
         )
     }
+    // Fast path for plain 2D @ 2D: zero broadcast Vec allocations or view clones!
+    if na == 2 && nb == 2 {
+        return match a.dtype() {
+            DType::F32 => Ok(mm_2d::<f32>(a, b, m, n, k)),
+            DType::F64 => Ok(mm_2d::<f64>(a, b, m, n, k)),
+            DType::I32 => Ok(mm_2d::<i32>(a, b, m, n, k)),
+            DType::I64 => Ok(mm_2d::<i64>(a, b, m, n, k)),
+            DType::Bool => bail!(DType, "matmul on bool tensors; use astype first"),
+        };
+    }
     let batch = crate::shape::broadcast_shapes(&a.shape()[..na - 2], &b.shape()[..nb - 2])
         .map_err(|e| e.with_shapes(a.shape(), b.shape()))?;
     let mut ashape = batch.clone();
@@ -979,6 +1503,34 @@ pub(crate) fn matmul_raw(a: &Tensor, b: &Tensor) -> Result<Tensor> {
     }
 }
 
+fn mm_2d<T: GemmElem>(a: &Tensor, b: &Tensor, m: usize, n: usize, k: usize) -> Tensor {
+    let (ad, bd) = (a.data::<T>(), b.data::<T>());
+    let (ars, acs) = (a.strides()[0], a.strides()[1]);
+    let (brs, bcs) = (b.strides()[0], b.strides()[1]);
+    let out = unsafe {
+        ABuf::<T>::from_uninit_fn(m * n, |optr| {
+            gemm(
+                m,
+                n,
+                k,
+                MatRef {
+                    ptr: ad.as_ptr().wrapping_add(a.offset()),
+                    rs: ars,
+                    cs: acs,
+                },
+                MatRef {
+                    ptr: bd.as_ptr().wrapping_add(b.offset()),
+                    rs: brs,
+                    cs: bcs,
+                },
+                optr,
+                n,
+            );
+        })
+    };
+    Tensor::from_buf(out, [m, n])
+}
+
 fn mm_typed<T: GemmElem>(
     a: &Tensor,
     b: &Tensor,
@@ -988,42 +1540,82 @@ fn mm_typed<T: GemmElem>(
     k: usize,
 ) -> Tensor {
     let nb = batch.len();
-    let mut out = T::out_buf(numel(batch) * m * n);
+    let batch_count = numel(batch);
     let (ad, bd) = (a.data::<T>(), b.data::<T>());
     let (ars, acs) = (a.strides()[nb], a.strides()[nb + 1]);
     let (brs, bcs) = (b.strides()[nb], b.strides()[nb + 1]);
-    let optr = out.as_mut_ptr();
-    let mut bi = 0;
-    walk(
-        batch,
-        [&a.strides()[..nb], &b.strides()[..nb]],
-        [a.offset(), b.offset()],
-        |off, len, st| {
-            for i in 0..len {
-                unsafe {
+    let out = unsafe {
+        ABuf::<T>::from_uninit_fn(batch_count * m * n, |optr| {
+            let par_batches = batch_count >= 2
+                && !crate::budget::is_active()
+                && num_threads() > 1
+                && batch_count.saturating_mul(m).saturating_mul(n).saturating_mul(k) >= crate::gemm::PAR_GEMM;
+            if par_batches {
+                let mut pairs: Vec<(usize, usize)> = Vec::with_capacity(batch_count);
+                walk(
+                    batch,
+                    [&a.strides()[..nb], &b.strides()[..nb]],
+                    [a.offset(), b.offset()],
+                    |off, len, st| {
+                        for i in 0..len {
+                            pairs.push((at(off[0], i, st[0]), at(off[1], i, st[1])));
+                        }
+                    },
+                );
+                let optr_s = SyncPtr(optr);
+                parallel_for(pairs.len(), &|bi| {
+                    let (oa, ob) = pairs[bi];
                     gemm(
                         m,
                         n,
                         k,
                         MatRef {
-                            ptr: ad.as_ptr().wrapping_add(at(off[0], i, st[0])),
+                            ptr: ad.as_ptr().wrapping_add(oa),
                             rs: ars,
                             cs: acs,
                         },
                         MatRef {
-                            ptr: bd.as_ptr().wrapping_add(at(off[1], i, st[1])),
+                            ptr: bd.as_ptr().wrapping_add(ob),
                             rs: brs,
                             cs: bcs,
                         },
-                        optr.wrapping_add(bi * m * n),
+                        optr_s.get().wrapping_add(bi * m * n),
                         n,
                     );
-                }
-                bi += 1;
+                });
+            } else {
+                let mut bi = 0;
+                walk(
+                    batch,
+                    [&a.strides()[..nb], &b.strides()[..nb]],
+                    [a.offset(), b.offset()],
+                    |off, len, st| {
+                        for i in 0..len {
+                            gemm(
+                                m,
+                                n,
+                                k,
+                                MatRef {
+                                    ptr: ad.as_ptr().wrapping_add(at(off[0], i, st[0])),
+                                    rs: ars,
+                                    cs: acs,
+                                },
+                                MatRef {
+                                    ptr: bd.as_ptr().wrapping_add(at(off[1], i, st[1])),
+                                    rs: brs,
+                                    cs: bcs,
+                                },
+                                optr.wrapping_add(bi * m * n),
+                                n,
+                            );
+                            bi += 1;
+                        }
+                    },
+                );
             }
-        },
-    );
-    let mut shape = batch.to_vec();
-    shape.extend([m, n]);
+        })
+    };
+    let mut shape = crate::shape::SmallDims::from_slice(batch);
+    shape.extend_from_slice(&[m, n]);
     Tensor::from_buf(out, shape)
 }

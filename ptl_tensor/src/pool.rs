@@ -247,7 +247,7 @@ pub(crate) fn par_range(n: usize, min_chunk: usize, f: impl Fn(usize, usize) + S
 /// ranges use 64 so parallel writers never share a cache line).
 pub(crate) fn par_range_aligned(n: usize, min_chunk: usize, align: usize, f: impl Fn(usize, usize) + Sync) {
     let min_chunk = min_chunk.max(1);
-    if n < 2 * min_chunk || IN_POOL.with(|c| c.get()) {
+    if n < 2 * min_chunk || IN_POOL.with(|c| c.get()) || crate::budget::is_active() {
         f(0, n);
         return;
     }

@@ -3,7 +3,7 @@
 use crate::autograd::NodeRef;
 use crate::dtype::{DType, Elem};
 use crate::error::{bail, Result};
-use crate::shape::{at, contiguous_strides, numel, walk};
+use crate::shape::{at, contiguous_strides_small, numel, walk, SmallDims};
 use crate::storage::{ABuf, Storage};
 use std::fmt;
 use std::sync::Arc;
@@ -50,8 +50,8 @@ pub(crate) use with_dtype;
 #[derive(Clone)]
 pub struct Tensor {
     pub(crate) storage: Arc<Storage>,
-    pub(crate) shape: Vec<usize>,
-    pub(crate) strides: Vec<isize>,
+    pub(crate) shape: SmallDims<usize>,
+    pub(crate) strides: SmallDims<isize>,
     pub(crate) offset: usize,
     pub(crate) node: Option<NodeRef>,
 }
@@ -155,21 +155,34 @@ pub(crate) fn slice_indices(d: usize, start: Option<isize>, end: Option<isize>, 
 impl Tensor {
     // ------------------------------------------------------------ construction
 
-    pub(crate) fn from_buf<T: Elem>(buf: ABuf<T>, shape: Vec<usize>) -> Tensor {
+    pub(crate) fn from_buf<T: Elem>(buf: ABuf<T>, shape: impl Into<SmallDims<usize>>) -> Tensor {
+        let shape = shape.into();
         debug_assert_eq!(buf.len(), numel(&shape));
-        let strides = contiguous_strides(&shape);
+        let strides = contiguous_strides_small(&shape);
         Tensor { storage: Arc::new(T::wrap(buf)), shape, strides, offset: 0, node: None }
     }
 
-    pub(crate) fn from_storage(storage: Storage, shape: Vec<usize>) -> Tensor {
+    pub(crate) fn from_storage(storage: Storage, shape: impl Into<SmallDims<usize>>) -> Tensor {
+        let shape = shape.into();
         debug_assert_eq!(storage.len(), numel(&shape));
-        let strides = contiguous_strides(&shape);
+        let strides = contiguous_strides_small(&shape);
         Tensor { storage: Arc::new(storage), shape, strides, offset: 0, node: None }
     }
 
     /// A view on the same storage (no autodiff node).
-    pub(crate) fn view_raw(&self, shape: Vec<usize>, strides: Vec<isize>, offset: usize) -> Tensor {
-        Tensor { storage: self.storage.clone(), shape, strides, offset, node: None }
+    pub(crate) fn view_raw(
+        &self,
+        shape: impl Into<SmallDims<usize>>,
+        strides: impl Into<SmallDims<isize>>,
+        offset: usize,
+    ) -> Tensor {
+        Tensor {
+            storage: self.storage.clone(),
+            shape: shape.into(),
+            strides: strides.into(),
+            offset,
+            node: None,
+        }
     }
 
     /// Build a tensor from a vector in row-major order.
@@ -191,18 +204,51 @@ impl Tensor {
         if data.len() != numel(shape) {
             bail!(Reshape, "{} values do not fill shape {:?} ({} elements)", data.len(), shape, numel(shape))
         }
-        Ok(with_dtype!(dtype, T => {
-            let mut b = ABuf::<T>::zeroed(data.len());
-            for (o, &v) in b.iter_mut().zip(data) {
-                *o = T::from_f64(v);
+        Ok(match dtype {
+            DType::F64 => Self::from_buf(ABuf::from_slice(data), shape),
+            DType::F32 => {
+                let b = unsafe {
+                    ABuf::<f32>::from_uninit_fn(data.len(), |dst| {
+                        for (i, &v) in data.iter().enumerate() {
+                            dst.add(i).write(v as f32);
+                        }
+                    })
+                };
+                Self::from_buf(b, shape)
             }
-            Self::from_buf(b, shape.to_vec())
-        }))
+            DType::I32 => {
+                let b = unsafe {
+                    ABuf::<i32>::from_uninit_fn(data.len(), |dst| {
+                        for (i, &v) in data.iter().enumerate() {
+                            dst.add(i).write(v as i32);
+                        }
+                    })
+                };
+                Self::from_buf(b, shape)
+            }
+            DType::I64 => {
+                let b = unsafe {
+                    ABuf::<i64>::from_uninit_fn(data.len(), |dst| {
+                        for (i, &v) in data.iter().enumerate() {
+                            dst.add(i).write(v as i64);
+                        }
+                    })
+                };
+                Self::from_buf(b, shape)
+            }
+            DType::Bool => {
+                let mut b = ABuf::<bool>::zeroed(data.len());
+                for (o, &v) in b.iter_mut().zip(data) {
+                    *o = v != 0.0;
+                }
+                Self::from_buf(b, shape)
+            }
+        })
     }
 
     /// 0-d f32 tensor.
     pub fn scalar(v: f32) -> Tensor {
-        Self::from_buf(ABuf::from_slice(&[v]), vec![])
+        Self::from_buf(ABuf::from_slice(&[v]), &[][..])
     }
 
     /// 0-d tensor of any dtype.
@@ -213,12 +259,12 @@ impl Tensor {
     /// Tensor filled with `v` (converted to `dtype`).
     pub fn full_dtype(shape: &[usize], v: f64, dtype: DType) -> Tensor {
         let n = numel(shape);
-        with_dtype!(dtype, T => Self::from_buf(ABuf::<T>::filled(n, T::from_f64(v)), shape.to_vec()))
+        with_dtype!(dtype, T => Self::from_buf(ABuf::<T>::filled(n, T::from_f64(v)), shape))
     }
 
     /// f32 tensor filled with `v`.
     pub fn full(shape: &[usize], v: f32) -> Tensor {
-        Self::from_buf(ABuf::filled(numel(shape), v), shape.to_vec())
+        Self::from_buf(ABuf::filled(numel(shape), v), shape)
     }
 
     /// f32 zeros.
@@ -227,7 +273,7 @@ impl Tensor {
     }
     pub fn zeros_dtype(shape: &[usize], dtype: DType) -> Tensor {
         let n = numel(shape);
-        with_dtype!(dtype, T => Self::from_buf(ABuf::<T>::zeroed(n), shape.to_vec()))
+        with_dtype!(dtype, T => Self::from_buf(ABuf::<T>::zeroed(n), shape))
     }
     /// f32 ones.
     pub fn ones(shape: &[usize]) -> Tensor {
@@ -250,6 +296,37 @@ impl Tensor {
     pub fn arange(start: f64, end: f64, step: f64) -> Result<Tensor> {
         Self::arange_dtype(start, end, step, DType::F32)
     }
+    /// Direct integer `arange` writing straight into an uninitialized aligned buffer
+    /// (zero intermediate `Vec`, zero redundant `calloc` zeroing).
+    pub fn arange_int(start: i64, step: i64, n: usize, dtype: DType) -> Result<Tensor> {
+        match dtype {
+            DType::I64 => {
+                let b = unsafe {
+                    ABuf::<i64>::from_uninit_fn(n, |dst| {
+                        let mut v = start;
+                        for i in 0..n {
+                            dst.add(i).write(v);
+                            v = v.wrapping_add(step);
+                        }
+                    })
+                };
+                Ok(Self::from_buf(b, [n]))
+            }
+            DType::I32 => {
+                let b = unsafe {
+                    ABuf::<i32>::from_uninit_fn(n, |dst| {
+                        let mut v = start;
+                        for i in 0..n {
+                            dst.add(i).write(v as i32);
+                            v = v.wrapping_add(step);
+                        }
+                    })
+                };
+                Ok(Self::from_buf(b, [n]))
+            }
+            _ => bail!(DType, "arange_int requires i32 or i64, got {}", dtype),
+        }
+    }
     pub fn arange_dtype(start: f64, end: f64, step: f64, dtype: DType) -> Result<Tensor> {
         if step == 0.0 || !step.is_finite() || !start.is_finite() || !end.is_finite() {
             bail!(Value, "arange needs finite start/end and a non-zero step")
@@ -258,13 +335,49 @@ impl Tensor {
             bail!(DType, "arange does not make bool tensors")
         }
         let n = ((end - start) / step).ceil().max(0.0) as usize;
-        Ok(with_dtype!(dtype, T => {
-            let mut b = ABuf::<T>::zeroed(n);
-            for (i, v) in b.iter_mut().enumerate() {
-                *v = T::from_f64(start + step * i as f64);
+        Ok(match dtype {
+            DType::F32 => {
+                let b = unsafe {
+                    ABuf::<f32>::from_uninit_fn(n, |dst| {
+                        for i in 0..n {
+                            dst.add(i).write((start + step * i as f64) as f32);
+                        }
+                    })
+                };
+                Self::from_buf(b, [n])
             }
-            Self::from_buf(b, vec![n])
-        }))
+            DType::F64 => {
+                let b = unsafe {
+                    ABuf::<f64>::from_uninit_fn(n, |dst| {
+                        for i in 0..n {
+                            dst.add(i).write(start + step * i as f64);
+                        }
+                    })
+                };
+                Self::from_buf(b, [n])
+            }
+            DType::I32 => {
+                let b = unsafe {
+                    ABuf::<i32>::from_uninit_fn(n, |dst| {
+                        for i in 0..n {
+                            dst.add(i).write((start + step * i as f64) as i32);
+                        }
+                    })
+                };
+                Self::from_buf(b, [n])
+            }
+            DType::I64 => {
+                let b = unsafe {
+                    ABuf::<i64>::from_uninit_fn(n, |dst| {
+                        for i in 0..n {
+                            dst.add(i).write((start + step * i as f64) as i64);
+                        }
+                    })
+                };
+                Self::from_buf(b, [n])
+            }
+            DType::Bool => unreachable!(),
+        })
     }
 
     /// `n` evenly spaced values from `start` to `end` inclusive (NumPy
@@ -274,16 +387,46 @@ impl Tensor {
             bail!(DType, "linspace makes float tensors, got {}", dtype)
         }
         let step = if n > 1 { (end - start) / (n - 1) as f64 } else { 0.0 };
-        let v: Vec<f64> = (0..n).map(|i| if i + 1 == n && n > 1 { end } else { start + step * i as f64 }).collect();
-        Self::from_f64s(&v, &[n], dtype)
+        Ok(match dtype {
+            DType::F32 => {
+                let b = unsafe {
+                    ABuf::<f32>::from_uninit_fn(n, |dst| {
+                        for i in 0..n {
+                            let val = if i + 1 == n && n > 1 { end } else { start + step * i as f64 };
+                            dst.add(i).write(val as f32);
+                        }
+                    })
+                };
+                Self::from_buf(b, [n])
+            }
+            DType::F64 => {
+                let b = unsafe {
+                    ABuf::<f64>::from_uninit_fn(n, |dst| {
+                        for i in 0..n {
+                            let val = if i + 1 == n && n > 1 { end } else { start + step * i as f64 };
+                            dst.add(i).write(val);
+                        }
+                    })
+                };
+                Self::from_buf(b, [n])
+            }
+            _ => unreachable!(),
+        })
     }
 
     /// `n x m` matrix with ones on the diagonal (NumPy `eye`).
     pub fn eye(n: usize, m: Option<usize>, dtype: DType) -> Tensor {
         let m = m.unwrap_or(n);
         let mut t = Self::zeros_dtype(&[n, m], dtype);
-        for i in 0..n.min(m) {
-            t.set(&[i, i], 1.0).expect("in range");
+        let k = n.min(m);
+        if k > 0 {
+            with_dtype!(dtype, T => {
+                let buf = t.data_mut::<T>().expect("unique");
+                let one = T::from_f64(1.0);
+                for i in 0..k {
+                    buf[i * m + i] = one;
+                }
+            });
         }
         t
     }
@@ -294,22 +437,30 @@ impl Tensor {
     }
     /// Standard normal samples (f32) from an explicit generator.
     pub fn randn_with(shape: &[usize], rng: &mut crate::rng::Rng) -> Tensor {
-        let mut b = ABuf::<f32>::zeroed(numel(shape));
-        for v in b.iter_mut() {
-            *v = rng.normal() as f32;
-        }
-        Self::from_buf(b, shape.to_vec())
+        let n = numel(shape);
+        let b = unsafe {
+            ABuf::<f32>::from_uninit_fn(n, |dst| {
+                for i in 0..n {
+                    dst.add(i).write(rng.normal() as f32);
+                }
+            })
+        };
+        Self::from_buf(b, shape)
     }
     /// Uniform `[0, 1)` samples (f32) from the thread's seeded generator.
     pub fn rand(shape: &[usize]) -> Tensor {
         crate::rng::with_rng(|r| Self::rand_with(shape, r))
     }
     pub fn rand_with(shape: &[usize], rng: &mut crate::rng::Rng) -> Tensor {
-        let mut b = ABuf::<f32>::zeroed(numel(shape));
-        for v in b.iter_mut() {
-            *v = rng.uniform() as f32;
-        }
-        Self::from_buf(b, shape.to_vec())
+        let n = numel(shape);
+        let b = unsafe {
+            ABuf::<f32>::from_uninit_fn(n, |dst| {
+                for i in 0..n {
+                    dst.add(i).write(rng.uniform() as f32);
+                }
+            })
+        };
+        Self::from_buf(b, shape)
     }
     /// Uniform integers in `[low, high)` (i64), NumPy `randint`.
     pub fn randint(low: i64, high: i64, shape: &[usize]) -> Result<Tensor> {
@@ -320,11 +471,15 @@ impl Tensor {
             bail!(Value, "randint needs low < high, got [{}, {})", low, high)
         }
         let span = high.wrapping_sub(low) as u64;
-        let mut b = ABuf::<i64>::zeroed(numel(shape));
-        for v in b.iter_mut() {
-            *v = low.wrapping_add(rng.below(span) as i64);
-        }
-        Ok(Self::from_buf(b, shape.to_vec()))
+        let n = numel(shape);
+        let b = unsafe {
+            ABuf::<i64>::from_uninit_fn(n, |dst| {
+                for i in 0..n {
+                    dst.add(i).write(low.wrapping_add(rng.below(span) as i64));
+                }
+            })
+        };
+        Ok(Self::from_buf(b, shape))
     }
 
     // ------------------------------------------------------------ metadata
@@ -452,12 +607,23 @@ impl Tensor {
         self.to_f64_vec().into_iter().map(|v| v as f32).collect()
     }
 
-    /// Value of a one-element tensor.
+    /// Value of a one-element tensor (direct offset read, zero heap allocation).
     pub fn item(&self) -> Result<f64> {
         if self.numel() != 1 {
-            bail!(Shape, "item() needs exactly one element, tensor has shape {:?}", self.shape)
+            bail!(Shape, "item() needs exactly one element, tensor has shape {:?}", self.shape())
         }
-        self.get(&vec![0; self.ndim()])
+        Ok(with_dtype!(self.dtype(), T => self.data::<T>()[self.offset].to_f64()))
+    }
+
+    /// Direct typed read of a single-element tensor (zero heap allocation).
+    pub fn item_typed<T: Elem>(&self) -> Result<T> {
+        if self.dtype() != T::DTYPE {
+            bail!(DType, "item_typed::<{}> on a {} tensor", T::DTYPE, self.dtype())
+        }
+        if self.numel() != 1 {
+            bail!(Shape, "item() needs exactly one element, tensor has shape {:?}", self.shape())
+        }
+        Ok(self.data::<T>()[self.offset])
     }
 
     fn elem_offset(&self, index: &[usize]) -> Result<usize> {
@@ -647,10 +813,10 @@ impl Tensor {
     /// Broadcast view to `shape` (NumPy rule; stride 0 on expanded axes). No autodiff.
     pub(crate) fn broadcast_raw(&self, shape: &[usize]) -> Result<Tensor> {
         if shape.len() < self.ndim() {
-            crate::error::bail_shapes!(Shape, &self.shape, shape, "cannot broadcast {:?} to {:?}", self.shape, shape)
+            crate::error::bail_shapes!(Shape, &self.shape, shape, "cannot broadcast {:?} to {:?}", self.shape(), shape)
         }
         let lead = shape.len() - self.ndim();
-        let mut strides = vec![0; shape.len()];
+        let mut strides = SmallDims::from_elem(0isize, shape.len());
         for i in 0..self.ndim() {
             let (d, t) = (self.shape[i], shape[lead + i]);
             strides[lead + i] = if d == t {
@@ -658,10 +824,10 @@ impl Tensor {
             } else if d == 1 {
                 0
             } else {
-                crate::error::bail_shapes!(Shape, &self.shape, shape, "cannot broadcast {:?} to {:?}", self.shape, shape)
+                crate::error::bail_shapes!(Shape, &self.shape, shape, "cannot broadcast {:?} to {:?}", self.shape(), shape)
             };
         }
-        Ok(self.view_raw(shape.to_vec(), strides, self.offset))
+        Ok(self.view_raw(shape, strides, self.offset))
     }
 
     /// Compute the view produced by a basic-index spec. Returns (shape, strides, offset).

@@ -42,6 +42,7 @@ impl Session {
                 interval, paused: 0, native_depth: 0, native_base: vec![] });
         });
         ACTIVE.fetch_add(1, Ordering::Relaxed);
+        crate::budget::hook_add();
         Self { _private: () }
     }
     pub fn finish(self) -> Data {
@@ -53,7 +54,7 @@ impl Session {
         })
     }
 }
-impl Drop for Session { fn drop(&mut self) { DATA.with(|d| { d.borrow_mut().take(); }); ACTIVE.fetch_sub(1, Ordering::Relaxed); } }
+impl Drop for Session { fn drop(&mut self) { DATA.with(|d| { d.borrow_mut().take(); }); crate::budget::hook_sub(); ACTIVE.fetch_sub(1, Ordering::Relaxed); } }
 impl Data {
     fn flush(&mut self, now: Instant) {
         let ns = now.duration_since(self.last).as_nanos().min(u64::MAX as u128) as u64;
@@ -125,12 +126,70 @@ impl Drop for Timer {
         }});
     }}
 }
+/// Generic metering/profiling allocator wrapper around any `GlobalAlloc` (e.g. `System` or `MiMalloc`).
+/// Keeps exact `Layout` byte accounting for both `profile` and `crate::budget`.
+pub struct TrackingAlloc<A>(pub A);
+
+impl<A> TrackingAlloc<A> {
+    pub const fn new(inner: A) -> Self {
+        Self(inner)
+    }
+}
+
+#[inline]
+fn track_alloc_event(alloc_bytes: usize, delta: isize) {
+    if !crate::budget::any_hook_active() {
+        return;
+    }
+    track_alloc_event_slow(alloc_bytes, delta);
+}
+
+#[inline(never)]
+fn track_alloc_event_slow(alloc_bytes: usize, delta: isize) {
+    if ACTIVE.load(Ordering::Relaxed) != 0 && alloc_bytes != 0 {
+        allocated_slow(alloc_bytes);
+    }
+    crate::budget::track(delta);
+}
+
+unsafe impl<A: GlobalAlloc> GlobalAlloc for TrackingAlloc<A> {
+    #[inline]
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { self.0.alloc(l) };
+        if !p.is_null() {
+            track_alloc_event(l.size(), l.size() as isize);
+        }
+        p
+    }
+    #[inline]
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { self.0.alloc_zeroed(l) };
+        if !p.is_null() {
+            track_alloc_event(l.size(), l.size() as isize);
+        }
+        p
+    }
+    #[inline]
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { self.0.dealloc(p, l) };
+        crate::budget::track(-(l.size() as isize));
+    }
+    #[inline]
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        let q = unsafe { self.0.realloc(p, l, n) };
+        if !q.is_null() {
+            track_alloc_event(n, n as isize - l.size() as isize);
+        }
+        q
+    }
+}
+
 /// Install in the executable. Counts actual allocation/reallocation requests on the
 /// profiled thread, including native arrays. Collector recursion is ignored via try_borrow.
 /// Worker scratch and retained/live bytes are deliberately outside this metric.
 pub struct Allocator;
-fn allocated(bytes: usize) {
-    if ACTIVE.load(Ordering::Relaxed) == 0 { return; }
+#[inline(never)]
+fn allocated_slow(bytes: usize) {
     if QUIET.try_with(|v|v.get()!=0).unwrap_or(true) { return; }
     let _ = DATA.try_with(|d| { if let Ok(mut slot) = d.try_borrow_mut() {
         if let Some(d) = slot.as_mut().filter(|d| d.paused == 0) { *d.allocations.entry(d.current).or_default() += bytes as u64; }
@@ -138,10 +197,14 @@ fn allocated(bytes: usize) {
 }
 // It also feeds the sandbox live-heap meter (`crate::budget`).
 unsafe impl GlobalAlloc for Allocator {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { let p = unsafe { System.alloc(l) }; if !p.is_null() { allocated(l.size()); crate::budget::track(l.size() as isize); } p }
-    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 { let p = unsafe { System.alloc_zeroed(l) }; if !p.is_null() { allocated(l.size()); crate::budget::track(l.size() as isize); } p }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { System.dealloc(p, l) }; crate::budget::track(-(l.size() as isize)); }
-    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 { let q = unsafe { System.realloc(p, l, n) }; if !q.is_null() { allocated(n); crate::budget::track(n as isize - l.size() as isize); } q }
+    #[inline]
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { TrackingAlloc(System).alloc(l) } }
+    #[inline]
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 { unsafe { TrackingAlloc(System).alloc_zeroed(l) } }
+    #[inline]
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { unsafe { TrackingAlloc(System).dealloc(p, l) } }
+    #[inline]
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 { unsafe { TrackingAlloc(System).realloc(p, l, n) } }
 }
 
 /// Timed root-cause work. Its byte/count event is recorded separately by the

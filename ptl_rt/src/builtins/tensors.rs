@@ -262,14 +262,7 @@ pub(super) fn call<H: Host>(
                 let n =
                     i64::try_from(n).map_err(|_| Fault::out_of_range("arange size overflow"))?;
                 shape(&Value::Int(n), d)?;
-                let data = (0..n)
-                    .map(|i| (s + i as i128 * st) as i64)
-                    .collect::<Vec<_>>();
-                if d == DType::I64 {
-                    K::from_vec(data, &[n as usize])?
-                } else {
-                    K::from_vec(data.into_iter().map(|i| i as i32).collect(), &[n as usize])?
-                }
+                K::arange_int(s as i64, step, n as usize, d)?
             } else {
                 K::arange_dtype(lo, hi, step, d)?
             }
@@ -409,16 +402,18 @@ pub(super) fn call<H: Host>(
                 }
                 "softmax" => x.softmax(axis(a.opt(1, "axis"))?.unwrap_or(-1))?,
                 "log_softmax" => x.log_softmax(axis(a.opt(1, "axis"))?.unwrap_or(-1))?,
-                "clip" => x.clip(
-                    a.opt(1, "lo")
-                        .filter(|v| !v.is_none())
-                        .map(tensor::scalar_number)
-                        .transpose()?,
-                    a.opt(2, "hi")
-                        .filter(|v| !v.is_none())
-                        .map(tensor::scalar_number)
-                        .transpose()?,
-                )?,
+                "clip" => {
+                    let lo_v = a.opt(1, "lo").or_else(|| a.kw("a_min"));
+                    let hi_v = a.opt(2, "hi").or_else(|| a.kw("a_max"));
+                    x.clip(
+                        lo_v.filter(|v| !v.is_none())
+                            .map(tensor::scalar_number)
+                            .transpose()?,
+                        hi_v.filter(|v| !v.is_none())
+                            .map(tensor::scalar_number)
+                            .transpose()?,
+                    )?
+                }
                 "reshape" => x.reshape(&dims(a.req(1, "shape")?)?)?,
                 "transpose" => match a.opt(1, "axes").filter(|v| !v.is_none()) {
                     None => x.transpose_all()?,

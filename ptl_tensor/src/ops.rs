@@ -5,7 +5,7 @@ use crate::dtype::DType;
 use crate::error::{bail, Result};
 use crate::kernels::{self as k, BinOp, CmpOp, RedOp, UnOp};
 use crate::numerics::{checked, checked_reduction, checked_softmax};
-use crate::shape::{contiguous_strides, norm_axis};
+use crate::shape::norm_axis;
 use crate::tensor::{Idx, Tensor};
 
 macro_rules! opt {
@@ -283,63 +283,103 @@ impl Tensor {
         Ok(Tensor::scalar_dtype(s, self.dtype()))
     }
 
+    fn scalar_op_fast(&self, s: f64, op: BinOp, swap: bool, name: &str) -> Result<Tensor> {
+        if self.dtype() == DType::F32
+            && s.is_finite()
+            && !(s as f32).is_finite()
+            && !crate::nonfinite_allowed()
+        {
+            return Err(crate::TensorError::new(
+                crate::ErrorKind::Nonfinite,
+                "scalar cast to f32 created infinity from a finite input",
+            ));
+        }
+        let out = k::binary_scalar(self, s, op, swap)?;
+        if crate::nonfinite_allowed() || !crate::numerics::bad(&out) {
+            return Ok(out);
+        }
+        let sc = Tensor::scalar_dtype(s, self.dtype());
+        let inputs: [&Tensor; 2] = if swap { [&sc, self] } else { [self, &sc] };
+        checked(out, &inputs, name, true)
+    }
+
     /// `self + s`
     pub fn add_scalar(&self, s: f64) -> Result<Tensor> {
+        if !needs_record(&[self]) {
+            return self.scalar_op_fast(s, BinOp::Add, false, "BinOp::Add");
+        }
         self.add(&self.checked_scalar(s)?)
     }
     /// `self - s`
     pub fn sub_scalar(&self, s: f64) -> Result<Tensor> {
+        if !needs_record(&[self]) {
+            return self.scalar_op_fast(s, BinOp::Sub, false, "BinOp::Sub");
+        }
         self.sub(&self.checked_scalar(s)?)
     }
     /// `s - self`
     pub fn rsub_scalar(&self, s: f64) -> Result<Tensor> {
+        if !needs_record(&[self]) {
+            return self.scalar_op_fast(s, BinOp::Sub, true, "BinOp::Sub");
+        }
         self.checked_scalar(s)?.sub(self)
     }
     /// `self * s`
     pub fn mul_scalar(&self, s: f64) -> Result<Tensor> {
+        if !needs_record(&[self]) {
+            return self.scalar_op_fast(s, BinOp::Mul, false, "BinOp::Mul");
+        }
         self.mul(&self.checked_scalar(s)?)
     }
     /// `self / s`
     pub fn div_scalar(&self, s: f64) -> Result<Tensor> {
+        if !needs_record(&[self]) {
+            return self.scalar_op_fast(s, BinOp::Div, false, "BinOp::Div");
+        }
         self.div(&self.checked_scalar(s)?)
     }
     /// `s / self`
     pub fn rdiv_scalar(&self, s: f64) -> Result<Tensor> {
+        if !needs_record(&[self]) {
+            return self.scalar_op_fast(s, BinOp::Div, true, "BinOp::Div");
+        }
         self.checked_scalar(s)?.div(self)
     }
     /// `self // s`
     pub fn floor_div_scalar(&self, s: f64) -> Result<Tensor> {
+        if !needs_record(&[self]) {
+            return self.scalar_op_fast(s, BinOp::FloorDiv, false, "BinOp::FloorDiv");
+        }
         self.floor_div(&self.checked_scalar(s)?)
     }
     /// `self % s`
     pub fn rem_scalar(&self, s: f64) -> Result<Tensor> {
+        if !needs_record(&[self]) {
+            return self.scalar_op_fast(s, BinOp::Mod, false, "BinOp::Mod");
+        }
         self.rem(&self.checked_scalar(s)?)
     }
     /// `self ** s`
     pub fn pow_scalar(&self, s: f64) -> Result<Tensor> {
+        if !needs_record(&[self]) {
+            return self.scalar_op_fast(s, BinOp::Pow, false, "BinOp::Pow");
+        }
         self.pow(&self.checked_scalar(s)?)
     }
 
     // ============================================================ unary
 
-    /// `-self`
+    /// `-self` (cannot create non-finite values from finite inputs)
     pub fn neg(&self) -> Result<Tensor> {
-        let out = checked(
-            k::unary(self, UnOp::Neg)?,
-            &[self],
-            stringify!(UnOp::Neg),
-            true,
-        )?;
+        let out = k::unary(self, UnOp::Neg)?;
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         Ok(record(out, &[self], |g, _| Ok(vec![Some(g.neg()?)])))
     }
-    /// `|self|`
+    /// `|self|` (cannot create non-finite values from finite inputs)
     pub fn abs(&self) -> Result<Tensor> {
-        let out = checked(
-            k::unary(self, UnOp::Abs)?,
-            &[self],
-            stringify!(UnOp::Abs),
-            true,
-        )?;
+        let out = k::unary(self, UnOp::Abs)?;
         if !needs_record(&[self]) {
             return Ok(out);
         }
@@ -360,6 +400,9 @@ impl Tensor {
             stringify!(UnOp::Exp),
             true,
         )?;
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let o = out.detach();
         Ok(record(out, &[self], move |g, _| Ok(vec![Some(g.mul(&o)?)])))
     }
@@ -371,6 +414,9 @@ impl Tensor {
             stringify!(UnOp::Log),
             true,
         )?;
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let x = self.detach();
         Ok(record(out, &[self], move |g, _| Ok(vec![Some(g.div(&x)?)])))
     }
@@ -381,6 +427,9 @@ impl Tensor {
             stringify!(UnOp::Tanh),
             true,
         )?;
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let o = out.detach();
         Ok(record(out, &[self], move |g, _| {
             Ok(vec![Some(g.mul(&o.mul(&o)?.rsub_scalar(1.0)?)?)])
@@ -393,19 +442,20 @@ impl Tensor {
             stringify!(UnOp::Sigmoid),
             true,
         )?;
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let o = out.detach();
         Ok(record(out, &[self], move |g, _| {
             Ok(vec![Some(g.mul(&o)?.mul(&o.rsub_scalar(1.0)?)?)])
         }))
     }
-    /// `max(self, 0)`
+    /// `max(self, 0)` (cannot create non-finite values from finite inputs)
     pub fn relu(&self) -> Result<Tensor> {
-        let out = checked(
-            k::unary(self, UnOp::Relu)?,
-            &[self],
-            stringify!(UnOp::Relu),
-            true,
-        )?;
+        let out = k::unary(self, UnOp::Relu)?;
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let x = self.detach();
         Ok(record(out, &[self], move |g, _| {
             let mask = x.gt(&x.scalar_like(0.0))?;
@@ -419,6 +469,9 @@ impl Tensor {
             stringify!(UnOp::Sqrt),
             true,
         )?;
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let o = out.detach();
         Ok(record(out, &[self], move |g, _| {
             Ok(vec![Some(g.div(&o.mul_scalar(2.0)?)?)])
@@ -463,11 +516,20 @@ impl Tensor {
     /// float-to-int truncates toward zero (saturating, NaN -> 0); to bool is
     /// `!= 0`; bool to number is 0/1.
     pub fn cast(&self, dtype: DType) -> Result<Tensor> {
-        if dtype == self.dtype() {
+        let src = self.dtype();
+        if dtype == src {
             return Ok(self.clone());
         }
-        let out = checked(k::cast(self, dtype), &[self], "astype", true)?;
-        let src = self.dtype();
+        // Only f64 -> f32 can overflow a finite value into infinity.
+        let raw = k::cast(self, dtype);
+        let out = if src == DType::F64 && dtype == DType::F32 {
+            checked(raw, &[self], "astype", true)?
+        } else {
+            raw
+        };
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         Ok(record(out, &[self], move |g, _| {
             Ok(vec![Some(g.cast(src)?)])
         }))
@@ -540,6 +602,20 @@ impl Tensor {
         }
         let ax = axis_opt(axis, self.ndim())?;
         let n = k::split_axis(&self.shape, ax).1;
+        if ax.is_none() && !keepdim && !needs_record(&[self]) && n > 0 {
+            let s = self.sum_opt(None, false)?;
+            return match self.dtype() {
+                DType::F64 => {
+                    let v = s.data::<f64>()[s.offset()] / n as f64;
+                    Ok(Tensor::from_buf(crate::storage::ABuf::from_slice(&[v]), &[][..]))
+                }
+                DType::F32 => {
+                    let v = s.data::<f32>()[s.offset()] / n as f32;
+                    Ok(Tensor::from_buf(crate::storage::ABuf::from_slice(&[v]), &[][..]))
+                }
+                _ => unreachable!(),
+            };
+        }
         self.sum_opt(axis, keepdim)?.div_scalar(n as f64)
     }
     pub fn mean(&self) -> Result<Tensor> {
@@ -705,6 +781,7 @@ impl Tensor {
     }
 
     /// `log(sum(exp(x)))` over `axis` (None = all), numerically stable.
+    /// Native-dtype AVX2 implementation (zero `to_f64_vec()` overhead).
     pub fn logsumexp_opt(&self, axis: Option<isize>, keepdim: bool) -> Result<Tensor> {
         if !self.dtype().is_float() {
             bail!(
@@ -721,50 +798,82 @@ impl Tensor {
         if n == 0 {
             bail!(Empty, "logsumexp of an empty axis")
         }
-        let values = self.to_f64_vec();
-        let mut result = vec![0.0; outer * inner];
-        let recording = needs_record(&[self]);
-        let mut probabilities = if recording {
-            vec![0.0; values.len()]
-        } else {
-            Vec::new()
-        };
-        for o in 0..outer {
-            for i in 0..inner {
-                let at = |j| (o * n + j) * inner + i;
-                let mut m = f64::NEG_INFINITY;
-                for j in 0..n {
-                    let x = values[at(j)];
-                    if x.is_nan() {
-                        m = f64::NAN;
-                        break;
-                    }
-                    m = m.max(x);
-                }
-                let sum = (0..n).map(|j| (values[at(j)] - m).exp()).sum::<f64>();
-                result[o * inner + i] = if m.is_infinite() { m } else { m + sum.ln() };
-                if recording {
-                    for j in 0..n {
-                        probabilities[at(j)] = (values[at(j)] - m).exp() / sum;
-                    }
-                }
-            }
-        }
         let outshape = if keepdim {
             kshape.clone()
         } else {
             drop_axis(&kshape, ax)
         };
-        let out = checked_reduction(
-            Tensor::from_f64s(&result, &outshape, self.dtype())?,
-            self,
-            ax,
-            "logsumexp",
-        )?;
-        if !recording {
-            return Ok(out);
+        let recording = needs_record(&[self]);
+        fn lse_typed<T: crate::dtype::Float>(
+            x: &Tensor,
+            outer: usize,
+            n: usize,
+            inner: usize,
+            outshape: &[usize],
+            recording: bool,
+        ) -> (Tensor, Option<Tensor>) {
+            let xc = x.contiguous();
+            let vals = xc.contig_slice::<T>();
+            let mut result = crate::storage::ABuf::<T>::zeroed(outer * inner);
+            let mut probs = if recording {
+                crate::storage::ABuf::<T>::zeroed(vals.len())
+            } else {
+                crate::storage::ABuf::<T>::zeroed(0)
+            };
+            if inner == 1 {
+                let mut tmp = vec![T::zero(); n];
+                for o in 0..outer {
+                    let row = &vals[o * n..(o + 1) * n];
+                    let m = T::simd_max(row, row[0]);
+                    if m.to_f64().is_infinite() || m.is_nan() {
+                        result[o] = m;
+                        if recording {
+                            let s = T::exp_sub_sum(row, &mut tmp, m);
+                            let inv = T::one().div(s);
+                            crate::simd::map1(&mut probs[o * n..(o + 1) * n], &tmp, |v: T| v.mul(inv));
+                        }
+                    } else {
+                        let s = T::exp_sub_sum(row, &mut tmp, m);
+                        result[o] = m.add(s.ln());
+                        if recording {
+                            let inv = T::one().div(s);
+                            crate::simd::map1(&mut probs[o * n..(o + 1) * n], &tmp, |v: T| v.mul(inv));
+                        }
+                    }
+                }
+            } else {
+                let mut col = vec![T::zero(); n];
+                let mut tmp = vec![T::zero(); n];
+                for o in 0..outer {
+                    for i in 0..inner {
+                        for j in 0..n {
+                            col[j] = vals[(o * n + j) * inner + i];
+                        }
+                        let m = T::simd_max(&col, col[0]);
+                        let s = T::exp_sub_sum(&col, &mut tmp, m);
+                        result[o * inner + i] = if m.to_f64().is_infinite() || m.is_nan() { m } else { m.add(s.ln()) };
+                        if recording {
+                            let inv = T::one().div(s);
+                            for j in 0..n {
+                                probs[(o * n + j) * inner + i] = tmp[j].mul(inv);
+                            }
+                        }
+                    }
+                }
+            }
+            let out = Tensor::from_buf(result, outshape);
+            let w = recording.then(|| Tensor::from_buf(probs, x.shape()));
+            (out, w)
         }
-        let weights = Tensor::from_f64s(&probabilities, self.shape(), self.dtype())?;
+        let (raw, weights) = match self.dtype() {
+            DType::F32 => lse_typed::<f32>(self, outer, n, inner, &outshape, recording),
+            DType::F64 => lse_typed::<f64>(self, outer, n, inner, &outshape, recording),
+            _ => unreachable!(),
+        };
+        let out = checked_reduction(raw, self, ax, "logsumexp")?;
+        let Some(weights) = weights else {
+            return Ok(out);
+        };
         Ok(record(out, &[self], move |g, _| {
             let g = g.reshape_usize(&kshape)?;
             Ok(vec![Some(weights.mul(&g)?)])
@@ -781,7 +890,7 @@ impl Tensor {
     // ============================================================ shape / views
 
     fn fix_strides(mut self) -> Tensor {
-        self.strides = contiguous_strides(&self.shape);
+        self.strides = crate::shape::contiguous_strides_small(&self.shape);
         self
     }
 
@@ -829,11 +938,18 @@ impl Tensor {
                 shape
             )
         }
-        if new_shape == self.shape {
+        if new_shape == self.shape.as_slice() {
             return Ok(self.clone());
         }
         let c = self.contiguous();
-        let out = c.view_raw(new_shape.clone(), contiguous_strides(&new_shape), c.offset);
+        let out = c.view_raw(
+            new_shape.clone(),
+            crate::shape::contiguous_strides_small(&new_shape),
+            c.offset,
+        );
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let in_shape = self.shape.clone();
         Ok(record(out, &[self], move |g, _| {
             Ok(vec![Some(g.reshape_usize(&in_shape)?)])
@@ -966,9 +1082,12 @@ impl Tensor {
                 nd
             )
         }
-        let shape = perm.iter().map(|&p| self.shape[p]).collect();
-        let strides = perm.iter().map(|&p| self.strides[p]).collect();
+        let shape: crate::shape::SmallDims<usize> = perm.iter().map(|&p| self.shape[p]).collect();
+        let strides: crate::shape::SmallDims<isize> = perm.iter().map(|&p| self.strides[p]).collect();
         let out = self.view_raw(shape, strides, self.offset);
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let mut inv = vec![0; nd];
         for (i, &p) in perm.iter().enumerate() {
             inv[p] = i;
@@ -999,6 +1118,9 @@ impl Tensor {
         let (shape, strides, off) =
             Tensor::slice_meta(&self.shape, &self.strides, self.offset, idx)?;
         let out = self.view_raw(shape, strides, off);
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let in_shape = self.shape.clone();
         let idx = idx.to_vec();
         Ok(record(out, &[self], move |g, _| {
@@ -1026,6 +1148,9 @@ impl Tensor {
     /// Broadcast to `shape` (a view with stride 0 on expanded axes).
     pub fn broadcast_to(&self, shape: &[usize]) -> Result<Tensor> {
         let out = self.broadcast_raw(shape)?;
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let in_shape = self.shape.clone();
         Ok(record(out, &[self], move |g, _| {
             Ok(vec![Some(sum_to_shape(g, &in_shape)?)])
@@ -1041,13 +1166,17 @@ impl Tensor {
             (0, _) | (_, 0) => bail!(
                 Shape,
                 "matmul needs at least 1-D operands, got {:?} @ {:?}",
-                self.shape,
-                other.shape
+                self.shape(),
+                other.shape()
             ),
-            (1, 1) => self
-                .unsqueeze(0)?
-                .matmul_nd(&other.unsqueeze(1)?)?
-                .reshape(&[]),
+            (1, 1) => {
+                if !needs_record(&[self, other]) {
+                    return checked(k::dot_raw(self, other)?, &[self, other], "matmul", false);
+                }
+                self.unsqueeze(0)?
+                    .matmul_nd(&other.unsqueeze(1)?)?
+                    .reshape(&[])
+            }
             (1, _) => self.unsqueeze(0)?.matmul_nd(other)?.squeeze(-2),
             (_, 1) => self.matmul_nd(&other.unsqueeze(1)?)?.squeeze(-1),
             _ => self.matmul_nd(other),
@@ -1080,6 +1209,9 @@ impl Tensor {
                 .transpose(ax as isize, -1);
         }
         let out = checked_softmax(k::softmax_last(self, false)?, self, "softmax")?;
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let s = out.detach();
         Ok(record(out, &[self], move |g, _| {
             let dot = g.mul(&s)?.sum_axis(-1, true)?;
@@ -1097,6 +1229,9 @@ impl Tensor {
                 .transpose(ax as isize, -1);
         }
         let out = checked_softmax(k::softmax_last(self, true)?, self, "log_softmax")?;
+        if !needs_record(&[self]) {
+            return Ok(out);
+        }
         let ls = out.detach();
         Ok(record(out, &[self], move |g, _| {
             let gs = g.sum_axis(-1, true)?;
@@ -1150,68 +1285,80 @@ impl Tensor {
                 "cross_entropy dense labels must have the logits shape"
             )
         }
-        let x = self.to_f64_vec();
-        let labels = target.to_f64_vec();
         let recording = needs_record(&[self, target]);
-        let mut probabilities = if recording {
-            Vec::with_capacity(x.len())
-        } else {
-            Vec::new()
-        };
-        let mut log_probabilities = if recording && !indexed {
-            Vec::with_capacity(x.len())
-        } else {
-            Vec::new()
-        };
-        let mut loss = 0.0;
-        // Fused row reduction: no full log-softmax tensor or gathered loss tensor.
-        // Center before subtracting the log-normalizer to retain small differences at large logits.
-        for r in 0..rows {
-            let row = &x[r * c..(r + 1) * c];
-            let maximum = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let sum: f64 = row.iter().map(|v| (v - maximum).exp()).sum();
-            let logsum = sum.ln();
-            if indexed {
-                let y = labels[r];
-                if y < 0.0 || y >= c as f64 {
-                    bail!(Index, "cross_entropy: class {y} out of range 0..{c}")
-                }
-                loss += logsum - (row[y as usize] - maximum);
-            }
-            for (j, &v) in row.iter().enumerate() {
-                let lp = (v - maximum) - logsum;
-                if !indexed {
-                    let t = labels[r * c + j];
-                    if t != 0.0 {
-                        loss -= t * lp;
+        fn ce_typed<T: crate::dtype::Float>(
+            logits: &Tensor,
+            target: &Tensor,
+            rows: usize,
+            c: usize,
+            indexed: bool,
+            recording: bool,
+        ) -> Result<(f64, Option<Tensor>, Option<Tensor>)> {
+            let xc = logits.contiguous();
+            let xv = xc.contig_slice::<T>();
+            let tc = target.contiguous();
+            let mut probs = if recording {
+                crate::storage::ABuf::<T>::zeroed(xv.len())
+            } else {
+                crate::storage::ABuf::<T>::zeroed(0)
+            };
+            let mut logp = if recording && !indexed {
+                crate::storage::ABuf::<T>::zeroed(xv.len())
+            } else {
+                crate::storage::ABuf::<T>::zeroed(0)
+            };
+            let mut tmp = vec![T::zero(); c];
+            let mut loss = 0.0f64;
+            for r in 0..rows {
+                let row = &xv[r * c..(r + 1) * c];
+                let maximum = T::simd_max(row, row[0]);
+                let sum = T::exp_sub_sum(row, &mut tmp, maximum);
+                let logsum = sum.to_f64().ln();
+                if indexed {
+                    let y = match tc.dtype() {
+                        DType::I64 => tc.contig_slice::<i64>()[r],
+                        DType::I32 => tc.contig_slice::<i32>()[r] as i64,
+                        _ => unreachable!(),
+                    };
+                    if y < 0 || y >= c as i64 {
+                        bail!(Index, "cross_entropy: class {y} out of range 0..{c}")
                     }
-                    if recording {
-                        log_probabilities.push(lp);
+                    loss += logsum - (row[y as usize].to_f64() - maximum.to_f64());
+                } else {
+                    let trow = &tc.contig_slice::<T>()[r * c..(r + 1) * c];
+                    for j in 0..c {
+                        let lp = (row[j].to_f64() - maximum.to_f64()) - logsum;
+                        let tv = trow[j].to_f64();
+                        if tv != 0.0 {
+                            loss -= tv * lp;
+                        }
+                        if recording {
+                            logp[r * c + j] = T::from_f64(lp);
+                        }
                     }
                 }
                 if recording {
-                    probabilities.push((v - maximum).exp() / sum);
+                    let inv = T::one().div(sum);
+                    crate::simd::map1(&mut probs[r * c..(r + 1) * c], &tmp, |v: T| v.mul(inv));
                 }
             }
+            let p_t = recording.then(|| Tensor::from_buf(probs, logits.shape()));
+            let lp_t = (recording && !indexed).then(|| Tensor::from_buf(logp, logits.shape()));
+            Ok((loss, p_t, lp_t))
         }
+        let (loss, probs_opt, logp) = match self.dtype() {
+            DType::F32 => ce_typed::<f32>(self, target, rows, c, indexed, recording)?,
+            DType::F64 => ce_typed::<f64>(self, target, rows, c, indexed, recording)?,
+            _ => unreachable!(),
+        };
         let out = checked(
             Tensor::scalar_dtype(loss / rows.max(1) as f64, self.dtype()),
             &[self, target],
             "cross_entropy",
             false,
         )?;
-        if !recording {
+        let Some(probs) = probs_opt else {
             return Ok(out);
-        }
-        let probs = Tensor::from_f64s(&probabilities, self.shape(), self.dtype())?;
-        let logp = if indexed {
-            None
-        } else {
-            Some(Tensor::from_f64s(
-                &log_probabilities,
-                self.shape(),
-                self.dtype(),
-            )?)
         };
         let tgt = target.detach();
         let inv = 1.0 / rows.max(1) as f64;

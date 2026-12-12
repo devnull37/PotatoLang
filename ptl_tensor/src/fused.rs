@@ -272,8 +272,14 @@ impl TileProgram {
                         let start = i * RED_LEAF;
                         let len = RED_LEAF.min(n.saturating_sub(start));
                         self.run_range(inputs, start, &mut leaf[..len], check, &bad);
-                        let v =
-                            simd::fold(&leaf[..len], init, |a, b| reduce_value(reduction, a, b));
+                        let v = match reduction {
+                            TileReduction::Sum => T::simd_sum(&leaf[..len]),
+                            TileReduction::Max => T::simd_max(&leaf[..len], init),
+                            TileReduction::Min => T::simd_min(&leaf[..len], init),
+                            TileReduction::Prod => {
+                                simd::fold(&leaf[..len], init, |a, b| reduce_value(reduction, a, b))
+                            }
+                        };
                         unsafe {
                             *pp.get().add(i) = v;
                         }
@@ -436,18 +442,13 @@ fn unary_run<T: Float>(op: TileUnary, out: &mut [T], x: &[T]) {
     match op {
         TileUnary::Exp => T::exp_slice(x, out),
         TileUnary::Sigmoid => T::sigmoid_slice(x, out),
+        TileUnary::Log => T::log_slice(x, out),
+        TileUnary::Tanh => T::tanh_slice(x, out),
+        TileUnary::Gelu => T::gelu_slice(x, out),
         TileUnary::Neg => simd::map1(out, x, |v| v.neg()),
         TileUnary::Abs => simd::map1(out, x, |v| v.abs()),
-        TileUnary::Log => simd::map1(out, x, |v| v.ln()),
         TileUnary::Sqrt => simd::map1(out, x, |v| v.sqrt()),
-        TileUnary::Tanh => simd::map1(out, x, |v| v.tanh()),
         TileUnary::Relu => simd::map1(out, x, |v| if v > T::zero() { v } else { T::zero() }),
-        TileUnary::Gelu => simd::map1(out, x, |v| {
-            let x = v.to_f64();
-            T::from_f64(
-                0.5 * x * (1.0 + crate::dtype::erf_f64(x * std::f64::consts::FRAC_1_SQRT_2)),
-            )
-        }),
     }
 }
 fn binary_run<T: Float>(op: TileBinary, out: &mut [T], x: &[T], y: &[T]) {

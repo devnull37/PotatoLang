@@ -1,6 +1,11 @@
 //! M7 model kernels. Images are NHWC; convolution weights are HWIO.
 //! All APIs preserve values and accept f32/f64, including strided views.
+//! Native-dtype AVX2+FMA + GEMM implementations (zero `to_f64_vec()` overhead).
 use crate::autograd::{needs_record, record};
+use crate::dtype::Float;
+use crate::gemm::{gemm, GemmElem, MatRef};
+use crate::simd;
+use crate::storage::ABuf;
 use crate::{DType, Elem, ErrorKind, Result, Tensor, TensorError};
 
 fn error(kind: ErrorKind, msg: &str) -> TensorError {
@@ -228,6 +233,61 @@ pub fn conv2d(
         Ok(gs)
     }))
 }
+fn max_pool2d_typed<T: Float>(x: &Tensor, c: Conv, shape: &[usize], tracked: bool) -> Result<(Tensor, Vec<usize>)> {
+    let xc = x.contiguous();
+    let src = xc.contig_slice::<T>();
+    let count = product(shape)?;
+    let mut selected = if tracked { vec![0usize; count] } else { Vec::new() };
+    let out = unsafe {
+        ABuf::<T>::from_uninit_fn(count, |optr| {
+            let ci = c.ci;
+            let k = c.kh;
+            for row in 0..c.rows() {
+                let obase = row * ci;
+                let base0 = c.input(row, 0, 0).unwrap();
+                if !tracked {
+                    std::ptr::copy_nonoverlapping(src.as_ptr().add(base0), optr.add(obase), ci);
+                    let dst = std::slice::from_raw_parts_mut(optr.add(obase), ci);
+                    for ky in 0..k {
+                        for kx in 0..k {
+                            if ky == 0 && kx == 0 {
+                                continue;
+                            }
+                            let i0 = c.input(row, ky, kx).unwrap();
+                            let win = &src[i0..i0 + ci];
+                            simd::acc(dst, win, |best: T, v: T| {
+                                if v > best || (v.is_nan() && !best.is_nan()) {
+                                    v
+                                } else {
+                                    best
+                                }
+                            });
+                        }
+                    }
+                } else {
+                    for ch in 0..ci {
+                        let mut best = base0 + ch;
+                        let mut best_v = src[best];
+                        for ky in 0..k {
+                            for kx in 0..k {
+                                let i = c.input(row, ky, kx).unwrap() + ch;
+                                let v = src[i];
+                                if v > best_v || (v.is_nan() && !best_v.is_nan()) {
+                                    best = i;
+                                    best_v = v;
+                                }
+                            }
+                        }
+                        optr.add(obase + ch).write(best_v);
+                        selected[obase + ch] = best;
+                    }
+                }
+            }
+        })
+    };
+    Ok((Tensor::from_buf(out, shape), selected))
+}
+
 /// NHWC max pooling, no padding; first maximum wins ties. Overlapping windows accumulate.
 pub fn max_pool2d(x: &Tensor, kernel: usize, stride: Option<usize>) -> Result<Tensor> {
     floating(x)?;
@@ -250,39 +310,129 @@ pub fn max_pool2d(x: &Tensor, kernel: usize, stride: Option<usize>) -> Result<Te
         pad: 0,
     };
     let shape = vec![c.b, c.oh, c.ow, c.ci];
-    let count = product(&shape)?;
-    let source = x.to_f64_vec();
-    let mut out = vec![0.0; count];
-    let mut selected = vec![0; count];
-    for row in 0..c.rows() {
-        for ch in 0..c.ci {
-            let mut best = c.input(row, 0, 0).unwrap() + ch;
-            for ky in 0..kernel {
-                for kx in 0..kernel {
-                    let i = c.input(row, ky, kx).unwrap() + ch;
-                    if source[i] > source[best] || (source[i].is_nan() && !source[best].is_nan()) {
-                        best = i;
-                    }
-                }
-            }
-            out[row * c.ci + ch] = source[best];
-            selected[row * c.ci + ch] = best;
-        }
+    let tracked = needs_record(&[x]);
+    let (out, selected) = match x.dtype() {
+        DType::F32 => max_pool2d_typed::<f32>(x, c, &shape, tracked)?,
+        DType::F64 => max_pool2d_typed::<f64>(x, c, &shape, tracked)?,
+        _ => unreachable!(),
+    };
+    if !tracked {
+        return Ok(out);
     }
-    let out = Tensor::from_f64s(&out, &shape, x.dtype())?;
-    let shape = x.shape().to_vec();
+    let in_shape = x.shape().to_vec();
     let dt = x.dtype();
     Ok(record(out, &[x], move |g, need| {
         if !need[0] {
             return Ok(vec![None]);
         }
-        let mut dx = vec![0.0; product(&shape)?];
-        for (i, v) in selected.into_iter().zip(g.to_f64_vec()) {
-            dx[i] += v;
-        }
-        Ok(vec![Some(Tensor::from_f64s(&dx, &shape, dt)?)])
+        let n_in = product(&in_shape)?;
+        let gc = g.contiguous();
+        let dx = match dt {
+            DType::F32 => {
+                let mut buf = ABuf::<f32>::zeroed(n_in);
+                for (&i, &v) in selected.iter().zip(gc.contig_slice::<f32>()) {
+                    buf[i] += v;
+                }
+                Tensor::from_buf(buf, in_shape.as_slice())
+            }
+            DType::F64 => {
+                let mut buf = ABuf::<f64>::zeroed(n_in);
+                for (&i, &v) in selected.iter().zip(gc.contig_slice::<f64>()) {
+                    buf[i] += v;
+                }
+                Tensor::from_buf(buf, in_shape.as_slice())
+            }
+            _ => unreachable!(),
+        };
+        Ok(vec![Some(dx)])
     }))
 }
+
+fn layer_norm_typed<T: Float>(
+    x: &Tensor,
+    weight: Option<&Tensor>,
+    bias: Option<&Tensor>,
+    eps: f64,
+    n: usize,
+    tracked: bool,
+) -> Result<(Tensor, Vec<T>, Vec<T>)> {
+    let xc = x.contiguous();
+    let xv = xc.contig_slice::<T>();
+    let rows = xv.len() / n;
+    let wc = weight.map(Tensor::contiguous);
+    let bc = bias.map(Tensor::contiguous);
+    let w_slice = wc.as_ref().map(|t| t.contig_slice::<T>());
+    let b_slice = bc.as_ref().map(|t| t.contig_slice::<T>());
+    let check = !crate::nonfinite_allowed();
+    let mut norm = if tracked { vec![T::zero(); xv.len()] } else { Vec::new() };
+    let mut inv = if tracked { vec![T::zero(); rows] } else { Vec::new() };
+    let mut y = ABuf::<T>::zeroed(xv.len());
+    let inv_n = 1.0 / n as f64;
+    let mut row_tmp = vec![T::zero(); n];
+    for row in 0..rows {
+        let base = row * n;
+        let vals = &xv[base..base + n];
+        // Center before summing: large equal offsets do not overflow the mean.
+        let x0 = vals[0];
+        simd::map1(&mut row_tmp, vals, |v: T| v.sub(x0));
+        let mean_f64 = x0.to_f64() + T::simd_sum(&row_tmp).to_f64() * inv_n;
+        let mean_t = T::from_f64(mean_f64);
+        simd::map1(&mut row_tmp, vals, |v: T| v.sub(mean_t));
+        let var_f64 = T::simd_sum_sq(&row_tmp).to_f64() * inv_n;
+        let r_f64 = (var_f64 + eps).sqrt().recip();
+        let r_t = T::from_f64(r_f64);
+        if tracked {
+            inv[row] = r_t;
+        }
+        let n_dst: &[T] = if tracked {
+            let dst = &mut norm[base..base + n];
+            simd::map1(dst, &row_tmp, |v: T| v.mul(r_t));
+            dst
+        } else {
+            simd::map1_inplace(&mut row_tmp, |v: T| v.mul(r_t));
+            &row_tmp
+        };
+        if check && (!var_f64.is_finite() || !r_f64.is_finite() || n_dst.iter().any(|v| !v.to_f64().is_finite())) {
+            if vals.iter().all(|v| v.to_f64().is_finite()) {
+                return Err(error(
+                    ErrorKind::Nonfinite,
+                    "layer_norm normalization created NaN or infinity from finite inputs",
+                ));
+            }
+        }
+        let y_row = &mut y[base..base + n];
+        match (w_slice, b_slice) {
+            (Some(w), Some(b)) => {
+                simd::map2(y_row, n_dst, w, |nv: T, wv: T| nv.mul(wv));
+                simd::acc(y_row, b, |yv: T, bv: T| yv.add(bv));
+            }
+            (Some(w), None) => simd::map2(y_row, n_dst, w, |nv: T, wv: T| nv.mul(wv)),
+            (None, Some(b)) => simd::map2(y_row, n_dst, b, |nv: T, bv: T| nv.add(bv)),
+            (None, None) => y_row.copy_from_slice(n_dst),
+        }
+        if check {
+            let mut row_bad = false;
+            for j in 0..n {
+                if !y_row[j].to_f64().is_finite() {
+                    let wf = w_slice.map_or(true, |w| w[j].to_f64().is_finite());
+                    let bf = b_slice.map_or(true, |b| b[j].to_f64().is_finite());
+                    if wf && bf {
+                        row_bad = true;
+                        break;
+                    }
+                }
+            }
+            if row_bad && vals.iter().all(|v| v.to_f64().is_finite()) {
+                return Err(error(
+                    ErrorKind::Nonfinite,
+                    "layer_norm affine transform created NaN or infinity from finite inputs",
+                ));
+            }
+        }
+    }
+    Ok((Tensor::from_buf(y, x.shape()), norm, inv))
+}
+
 /// Normalize the last axis (population variance), optional per-feature affine weight/bias.
 pub fn layer_norm(
     x: &Tensor,
@@ -313,103 +463,111 @@ pub fn layer_norm(
             .with_shapes(x.shape(), p.shape()));
         }
     }
-    let xv = x.to_f64_vec();
-    let w = weight
-        .map(Tensor::to_f64_vec)
-        .unwrap_or_else(|| vec![1.0; n]);
-    let b = bias.map(Tensor::to_f64_vec).unwrap_or_else(|| vec![0.0; n]);
-    let mut norm = vec![0.0; xv.len()];
-    let mut inv = Vec::with_capacity(xv.len() / n);
-    let mut y = vec![0.0; xv.len()];
-    for (row, values) in xv.chunks(n).enumerate() {
-        // Center before summing: large equal offsets do not overflow the mean.
-        let mean = values[0] + values.iter().map(|v| v - values[0]).sum::<f64>() / n as f64;
-        let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n as f64;
-        let r = (variance + eps).sqrt().recip();
-        inv.push(r);
-        for j in 0..n {
-            let i = row * n + j;
-            norm[i] = (values[j] - mean) * r;
-            y[i] = norm[i] * w[j] + b[j];
-        }
-        if !crate::nonfinite_allowed()
-            && values.iter().all(|v| v.is_finite())
-            && (!variance.is_finite()
-                || !r.is_finite()
-                || norm[row * n..(row + 1) * n].iter().any(|v| !v.is_finite()))
-        {
-            return Err(error(
-                ErrorKind::Nonfinite,
-                "layer_norm normalization created NaN or infinity from finite inputs",
-            ));
-        }
-    }
     let inputs = [Some(x), weight, bias]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-    let out = Tensor::from_f64s(&y, x.shape(), x.dtype())?;
-    if !crate::nonfinite_allowed() {
-        let values = out.to_f64_vec();
-        for (i, &value) in values.iter().enumerate() {
-            let row = i / n;
-            if !value.is_finite()
-                && w[i % n].is_finite()
-                && b[i % n].is_finite()
-                && xv[row * n..(row + 1) * n].iter().all(|v| v.is_finite())
-            {
-                return Err(error(
-                    ErrorKind::Nonfinite,
-                    "layer_norm affine transform created NaN or infinity from finite inputs",
-                ));
-            }
-        }
+    let tracked = needs_record(&inputs);
+    if !tracked {
+        return match x.dtype() {
+            DType::F32 => Ok(layer_norm_typed::<f32>(x, weight, bias, eps, n, false)?.0),
+            DType::F64 => Ok(layer_norm_typed::<f64>(x, weight, bias, eps, n, false)?.0),
+            _ => unreachable!(),
+        };
     }
     let shape = x.shape().to_vec();
     let dt = x.dtype();
     let has_w = weight.is_some();
     let has_b = bias.is_some();
-    Ok(record(out, &inputs, move |g, need| {
-        let gy = g.to_f64_vec();
-        let mut dx = vec![0.0; gy.len()];
-        let mut dw = vec![0.0; n];
-        let mut db = vec![0.0; n];
-        for row in 0..inv.len() {
-            let base = row * n;
-            let mean = (0..n).map(|j| gy[base + j] * w[j]).sum::<f64>() / n as f64;
-            let dot = (0..n)
-                .map(|j| gy[base + j] * w[j] * norm[base + j])
-                .sum::<f64>()
-                / n as f64;
+    match dt {
+        DType::F32 => {
+            let (out, norm, inv) = layer_norm_typed::<f32>(x, weight, bias, eps, n, true)?;
+            let w_saved = weight.map(|t| t.contiguous().contig_slice::<f32>().to_vec());
+            Ok(record(out, &inputs, move |g, need| {
+                layer_norm_bwd::<f32>(g, &norm, &inv, w_saved.as_deref(), &shape, n, has_w, has_b, need)
+            }))
+        }
+        DType::F64 => {
+            let (out, norm, inv) = layer_norm_typed::<f64>(x, weight, bias, eps, n, true)?;
+            let w_saved = weight.map(|t| t.contiguous().contig_slice::<f64>().to_vec());
+            Ok(record(out, &inputs, move |g, need| {
+                layer_norm_bwd::<f64>(g, &norm, &inv, w_saved.as_deref(), &shape, n, has_w, has_b, need)
+            }))
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn layer_norm_bwd<T: Float>(
+    g: &Tensor,
+    norm: &[T],
+    inv: &[T],
+    w: Option<&[T]>,
+    shape: &[usize],
+    n: usize,
+    has_w: bool,
+    has_b: bool,
+    need: &[bool],
+) -> Result<Vec<Option<Tensor>>> {
+    let gc = g.contiguous();
+    let gy = gc.contig_slice::<T>();
+    let mut dx = if need[0] { ABuf::<T>::zeroed(gy.len()) } else { ABuf::<T>::zeroed(0) };
+    let mut dw = if has_w && need[1] { ABuf::<T>::zeroed(n) } else { ABuf::<T>::zeroed(0) };
+    let need_b = has_b && need[1 + usize::from(has_w)];
+    let mut db = if need_b { ABuf::<T>::zeroed(n) } else { ABuf::<T>::zeroed(0) };
+    let inv_n = 1.0 / n as f64;
+    let mut gw = vec![T::zero(); n];
+    for (row, &inv_r) in inv.iter().enumerate() {
+        let base = row * n;
+        let gy_row = &gy[base..base + n];
+        let norm_row = &norm[base..base + n];
+        if need[0] {
+            if let Some(wv) = w {
+                simd::map2(&mut gw, gy_row, wv, |a: T, b: T| a.mul(b));
+            } else {
+                gw.copy_from_slice(gy_row);
+            }
+            let mean = T::from_f64(T::simd_sum(&gw).to_f64() * inv_n);
+            let mut dot_acc = 0.0f64;
             for j in 0..n {
-                let i = base + j;
-                dx[i] = inv[row] * (gy[i] * w[j] - mean - norm[i] * dot);
-                dw[j] += gy[i] * norm[i];
-                db[j] += gy[i];
+                dot_acc += gw[j].to_f64() * norm_row[j].to_f64();
+            }
+            let dot = T::from_f64(dot_acc * inv_n);
+            let dx_row = &mut dx[base..base + n];
+            for j in 0..n {
+                dx_row[j] = inv_r.mul(gw[j].sub(mean).sub(norm_row[j].mul(dot)));
             }
         }
-        let mut gs = vec![if need[0] {
-            Some(Tensor::from_f64s(&dx, &shape, dt)?)
+        if has_w && need[1] {
+            for j in 0..n {
+                dw[j] = dw[j].add(gy_row[j].mul(norm_row[j]));
+            }
+        }
+        if need_b {
+            simd::acc(&mut db, gy_row, |a: T, b: T| a.add(b));
+        }
+    }
+    let mut gs = vec![if need[0] {
+        Some(Tensor::from_buf(dx, shape))
+    } else {
+        None
+    }];
+    if has_w {
+        gs.push(if need[1] {
+            Some(Tensor::from_buf(dw, [n]))
         } else {
             None
-        }];
-        if has_w {
-            gs.push(if need[1] {
-                Some(Tensor::from_f64s(&dw, &[n], dt)?)
-            } else {
-                None
-            });
-        }
-        if has_b {
-            let i = 1 + usize::from(has_w);
-            gs.push(if need[i] {
-                Some(Tensor::from_f64s(&db, &[n], dt)?)
-            } else {
-                None
-            });
-        }
-        Ok(gs)
-    }))
+        });
+    }
+    if has_b {
+        gs.push(if need_b {
+            Some(Tensor::from_buf(db, [n]))
+        } else {
+            None
+        });
+    }
+    Ok(gs)
 }
 /// Gather rows of a (Vocabulary, Features) table. Negative/out-of-range IDs are R205.
 pub fn embedding(weight: &Tensor, indices: &Tensor) -> Result<Tensor> {
@@ -443,13 +601,41 @@ pub fn embedding(weight: &Tensor, indices: &Tensor) -> Result<Tensor> {
     }
     weight.take(indices, 0)
 }
+fn dropout_typed<T: Float>(
+    x: &Tensor,
+    p: f64,
+    scale: f64,
+    tracked: bool,
+    mut draw: impl FnMut() -> f64,
+) -> Result<(Tensor, Vec<T>)> {
+    let xc = x.contiguous();
+    let xv = xc.contig_slice::<T>();
+    let n = xv.len();
+    let sc = T::from_f64(scale);
+    let zero = T::zero();
+    let mut mask = if tracked { Vec::with_capacity(n) } else { Vec::new() };
+    let y = unsafe {
+        ABuf::<T>::from_uninit_fn(n, |optr| {
+            for i in 0..n {
+                let m = if p == 1.0 || draw() < p { zero } else { sc };
+                if tracked {
+                    mask.push(m);
+                }
+                let v = if m == zero { zero } else { xv[i].mul(m) };
+                optr.add(i).write(v);
+            }
+        })
+    };
+    Ok((Tensor::from_buf(y, x.shape()), mask))
+}
+
 /// Inverted dropout using caller-owned randomness. Eval, p=0 and p=1 consume no samples.
 /// The draw callback allows the language to share its Philox stream with random.*.
 pub fn dropout_with(
     x: &Tensor,
     p: f64,
     train: bool,
-    mut draw: impl FnMut() -> f64,
+    draw: impl FnMut() -> f64,
 ) -> Result<Tensor> {
     floating(x)?;
     if !p.is_finite() || !(0.0..=1.0).contains(&p) {
@@ -462,46 +648,390 @@ pub fn dropout_with(
         return Ok(x.clone());
     }
     let scale = if p == 1.0 { 0.0 } else { 1.0 / (1.0 - p) };
-    let mask = (0..x.numel())
-        .map(|_| if p == 1.0 || draw() < p { 0.0 } else { scale })
-        .collect::<Vec<_>>();
-    let xv = x.to_f64_vec();
-    let y = xv
-        .iter()
-        .zip(&mask)
-        .map(|(&v, &m)| if m == 0.0 { 0.0 } else { v * m })
-        .collect::<Vec<_>>();
+    let tracked = needs_record(&[x]);
+    if !tracked {
+        let out = match x.dtype() {
+            DType::F32 => dropout_typed::<f32>(x, p, scale, false, draw)?.0,
+            DType::F64 => dropout_typed::<f64>(x, p, scale, false, draw)?.0,
+            _ => unreachable!(),
+        };
+        return crate::numerics::checked(out, &[x], "dropout", true);
+    }
     let shape = x.shape().to_vec();
-    let dt = x.dtype();
-    let out = crate::numerics::checked(
-        Tensor::from_f64s(&y, x.shape(), x.dtype())?,
-        &[x],
-        "dropout",
-        true,
-    )?;
-    Ok(record(out, &[x], move |g, need| {
-        let values = g
-            .to_f64_vec()
-            .iter()
-            .zip(&mask)
-            .map(|(&v, &m)| if m == 0.0 { 0.0 } else { v * m })
-            .collect::<Vec<_>>();
-        Ok(vec![if need[0] {
-            Some(Tensor::from_f64s(&values, &shape, dt)?)
-        } else {
-            None
-        }])
-    }))
+    match x.dtype() {
+        DType::F32 => {
+            let (raw, mask) = dropout_typed::<f32>(x, p, scale, true, draw)?;
+            let out = crate::numerics::checked(raw, &[x], "dropout", true)?;
+            Ok(record(out, &[x], move |g, need| {
+                if !need[0] {
+                    return Ok(vec![None]);
+                }
+                let gc = g.contiguous();
+                let gv = gc.contig_slice::<f32>();
+                let dx = unsafe {
+                    ABuf::<f32>::from_uninit_fn(gv.len(), |optr| {
+                        for i in 0..gv.len() {
+                            let m = mask[i];
+                            optr.add(i).write(if m == 0.0 { 0.0 } else { gv[i] * m });
+                        }
+                    })
+                };
+                Ok(vec![Some(Tensor::from_buf(dx, shape.as_slice()))])
+            }))
+        }
+        DType::F64 => {
+            let (raw, mask) = dropout_typed::<f64>(x, p, scale, true, draw)?;
+            let out = crate::numerics::checked(raw, &[x], "dropout", true)?;
+            Ok(record(out, &[x], move |g, need| {
+                if !need[0] {
+                    return Ok(vec![None]);
+                }
+                let gc = g.contiguous();
+                let gv = gc.contig_slice::<f64>();
+                let dx = unsafe {
+                    ABuf::<f64>::from_uninit_fn(gv.len(), |optr| {
+                        for i in 0..gv.len() {
+                            let m = mask[i];
+                            optr.add(i).write(if m == 0.0 { 0.0 } else { gv[i] * m });
+                        }
+                    })
+                };
+                Ok(vec![Some(Tensor::from_buf(dx, shape.as_slice()))])
+            }))
+        }
+        _ => unreachable!(),
+    }
 }
 pub fn dropout(x: &Tensor, p: f64, train: bool) -> Result<Tensor> {
     crate::rng::with_rng(|rng| dropout_with(x, p, train, || rng.uniform()))
 }
 
-/// Fused scaled dot-product attention, (..., Queries, Depth) × (..., Keys, Depth).
+#[inline]
+fn any_nonfinite<T: Float>(s: &[T]) -> bool {
+    s.iter().any(|v| !v.to_f64().is_finite())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attention_typed<T: Float + GemmElem>(
+    q: &Tensor,
+    k: &Tensor,
+    v: &Tensor,
+    mask: Option<&Tensor>,
+    score_shape: &[usize],
+    out_shape: &[usize],
+    batches: usize,
+    n: usize,
+    s: usize,
+    d: usize,
+    dv: usize,
+    tracked: bool,
+) -> Result<(Tensor, Vec<T>)> {
+    let (qc, kc, vc) = (q.contiguous(), k.contiguous(), v.contiguous());
+    let (qv, kv, vv) = (qc.contig_slice::<T>(), kc.contig_slice::<T>(), vc.contig_slice::<T>());
+    let bool_mask = mask.is_some_and(|m| m.dtype() == DType::Bool);
+    let mask_b = match mask {
+        Some(m) => Some(m.broadcast_raw(score_shape)?.contiguous()),
+        None => None,
+    };
+    let scale = T::from_f64(1.0 / (d as f64).sqrt());
+    let check = !crate::nonfinite_allowed();
+    let mut prob = if tracked { vec![T::zero(); batches * n * s] } else { Vec::new() };
+    let mut y = ABuf::<T>::zeroed(batches * n * dv);
+    if n == 0 || s == 0 || dv == 0 {
+        return Ok((Tensor::from_buf(y, out_shape), prob));
+    }
+    let mut scores = vec![T::zero(); n * s];
+    let mut row_tmp = vec![T::zero(); s];
+    for batch in 0..batches {
+        let q_off = batch * n * d;
+        let k_off = batch * s * d;
+        let v_off = batch * s * dv;
+        let y_off = batch * n * dv;
+        let s_off = batch * n * s;
+        // 1. Scores = Q_b @ K_b^T via AVX2+FMA GEMM!
+        unsafe {
+            gemm(
+                n,
+                s,
+                d,
+                MatRef {
+                    ptr: qv.as_ptr().add(q_off),
+                    rs: d as isize,
+                    cs: 1,
+                },
+                MatRef {
+                    ptr: kv.as_ptr().add(k_off),
+                    rs: 1,
+                    cs: d as isize,
+                },
+                scores.as_mut_ptr(),
+                s,
+            );
+        }
+        if check && any_nonfinite(&scores) {
+            for i in 0..n {
+                for j in 0..s {
+                    if !scores[i * s + j].to_f64().is_finite() {
+                        let q_fin = !any_nonfinite(&qv[q_off + i * d..q_off + (i + 1) * d]);
+                        let k_fin = !any_nonfinite(&kv[k_off + j * d..k_off + (j + 1) * d]);
+                        if q_fin && k_fin {
+                            return Err(error(
+                                ErrorKind::Nonfinite,
+                                "attention QK product created NaN or infinity from finite inputs",
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        // 2. Scale scores.
+        simd::map1_inplace(&mut scores, |x: T| x.mul(scale));
+        // 3. Apply mask (if any).
+        if let Some(mb) = &mask_b {
+            if bool_mask {
+                let mv = &mb.contig_slice::<bool>()[s_off..s_off + n * s];
+                let neg_inf = T::neg_infinity();
+                for (sc, &ok) in scores.iter_mut().zip(mv) {
+                    if !ok {
+                        *sc = neg_inf;
+                    }
+                }
+            } else {
+                let mv = &mb.contig_slice::<T>()[s_off..s_off + n * s];
+                if check {
+                    for (sc, &m) in scores.iter_mut().zip(mv) {
+                        let before = *sc;
+                        let after = before.add(m);
+                        if before.to_f64().is_finite() && m.to_f64().is_finite() && !after.to_f64().is_finite() {
+                            return Err(error(
+                                ErrorKind::Nonfinite,
+                                "attention mask addition created NaN or infinity from finite inputs",
+                            ));
+                        }
+                        *sc = after;
+                    }
+                } else {
+                    simd::acc(&mut scores, mv, |a: T, b: T| a.add(b));
+                }
+            }
+        }
+        // 4. Row-wise numerically stable AVX2 softmax (fully masked rows -> 0).
+        for i in 0..n {
+            let row = &mut scores[i * s..(i + 1) * s];
+            let mx = T::simd_max(row, row[0]);
+            if mx == T::neg_infinity() {
+                row.fill(T::zero());
+                continue;
+            }
+            let total = T::exp_sub_sum(row, &mut row_tmp, mx);
+            let inv = T::one().div(total);
+            simd::map1(row, &row_tmp, |v: T| v.mul(inv));
+            if check && any_nonfinite(row) {
+                return Err(error(
+                    ErrorKind::Nonfinite,
+                    "attention normalization created NaN or infinity",
+                ));
+            }
+        }
+        if tracked {
+            prob[s_off..s_off + n * s].copy_from_slice(&scores);
+        }
+        // 5. Y_b = P_b @ V_b via AVX2+FMA GEMM!
+        let v_batch = &vv[v_off..v_off + s * dv];
+        if !any_nonfinite(v_batch) {
+            unsafe {
+                gemm(
+                    n,
+                    dv,
+                    s,
+                    MatRef {
+                        ptr: scores.as_ptr(),
+                        rs: s as isize,
+                        cs: 1,
+                    },
+                    MatRef {
+                        ptr: v_batch.as_ptr(),
+                        rs: dv as isize,
+                        cs: 1,
+                    },
+                    y.as_mut_ptr().add(y_off),
+                    dv,
+                );
+            }
+        } else {
+            // Filtered fallback so exact 0.0 attention weights do not multiply non-finite V values.
+            for i in 0..n {
+                for z in 0..dv {
+                    let mut sum = 0.0f64;
+                    for j in 0..s {
+                        let p = scores[i * s + j];
+                        if p != T::zero() {
+                            sum += p.to_f64() * v_batch[j * dv + z].to_f64();
+                        }
+                    }
+                    y[y_off + i * dv + z] = T::from_f64(sum);
+                }
+            }
+        }
+        if check && any_nonfinite(&y[y_off..y_off + n * dv]) {
+            for i in 0..n {
+                let p_row = &scores[i * s..(i + 1) * s];
+                let p_fin = !any_nonfinite(p_row);
+                for z in 0..dv {
+                    if !y[y_off + i * dv + z].to_f64().is_finite()
+                        && p_fin
+                        && (0..s).all(|j| p_row[j] == T::zero() || v_batch[j * dv + z].to_f64().is_finite())
+                    {
+                        return Err(error(
+                            ErrorKind::Nonfinite,
+                            "attention PV product created NaN or infinity from finite inputs",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok((Tensor::from_buf(y, out_shape), prob))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attention_bwd<T: Float + GemmElem>(
+    g: &Tensor,
+    qv: &[T],
+    kv: &[T],
+    vv: &[T],
+    prob: &[T],
+    qs: &[usize],
+    ks: &[usize],
+    vs: &[usize],
+    ms: Option<&[usize]>,
+    bool_mask: bool,
+    score_shape: &[usize],
+    batches: usize,
+    n: usize,
+    s: usize,
+    d: usize,
+    dv: usize,
+    need: &[bool],
+) -> Result<Vec<Option<Tensor>>> {
+    let gc = g.contiguous();
+    let gy = gc.contig_slice::<T>();
+    let scale = T::from_f64(1.0 / (d as f64).sqrt());
+    let mut dq = if need[0] { ABuf::<T>::zeroed(qv.len()) } else { ABuf::<T>::zeroed(0) };
+    let mut dk = if need[1] { ABuf::<T>::zeroed(kv.len()) } else { ABuf::<T>::zeroed(0) };
+    let mut dv_out = if need[2] { ABuf::<T>::zeroed(vv.len()) } else { ABuf::<T>::zeroed(0) };
+    let want_dm = ms.is_some() && !bool_mask && need.get(3).copied().unwrap_or(false);
+    let mut dm = if want_dm { ABuf::<T>::zeroed(prob.len()) } else { ABuf::<T>::zeroed(0) };
+
+    if n > 0 && s > 0 && dv > 0 {
+        let mut dp = vec![T::zero(); n * s];
+        let mut ds = vec![T::zero(); n * s];
+        for batch in 0..batches {
+            let q_off = batch * n * d;
+            let k_off = batch * s * d;
+            let v_off = batch * s * dv;
+            let g_off = batch * n * dv;
+            let s_off = batch * n * s;
+            let p_b = &prob[s_off..s_off + n * s];
+            let gy_b = &gy[g_off..g_off + n * dv];
+            // dV_b = P_b^T @ dY_b
+            if need[2] {
+                unsafe {
+                    gemm(
+                        s,
+                        dv,
+                        n,
+                        MatRef { ptr: p_b.as_ptr(), rs: 1, cs: s as isize },
+                        MatRef { ptr: gy_b.as_ptr(), rs: dv as isize, cs: 1 },
+                        dv_out.as_mut_ptr().add(v_off),
+                        dv,
+                    );
+                }
+            }
+            if need[0] || need[1] || want_dm {
+                // dP_b = dY_b @ V_b^T
+                unsafe {
+                    gemm(
+                        n,
+                        s,
+                        dv,
+                        MatRef { ptr: gy_b.as_ptr(), rs: dv as isize, cs: 1 },
+                        MatRef { ptr: vv.as_ptr().add(v_off), rs: 1, cs: dv as isize },
+                        dp.as_mut_ptr(),
+                        s,
+                    );
+                }
+                for i in 0..n {
+                    let row_p = &p_b[i * s..(i + 1) * s];
+                    let row_dp = &dp[i * s..(i + 1) * s];
+                    let mut dot = 0.0f64;
+                    for j in 0..s {
+                        dot += row_p[j].to_f64() * row_dp[j].to_f64();
+                    }
+                    let dot_t = T::from_f64(dot);
+                    let row_ds = &mut ds[i * s..(i + 1) * s];
+                    for j in 0..s {
+                        let p = row_p[j];
+                        row_ds[j] = if p == T::zero() { T::zero() } else { p.mul(row_dp[j].sub(dot_t)) };
+                    }
+                }
+                if want_dm {
+                    dm[s_off..s_off + n * s].copy_from_slice(&ds);
+                }
+                if need[0] || need[1] {
+                    simd::map1_inplace(&mut ds, |x: T| x.mul(scale));
+                    if need[0] {
+                        // dQ_b = (dS * scale) @ K_b
+                        unsafe {
+                            gemm(
+                                n,
+                                d,
+                                s,
+                                MatRef { ptr: ds.as_ptr(), rs: s as isize, cs: 1 },
+                                MatRef { ptr: kv.as_ptr().add(k_off), rs: d as isize, cs: 1 },
+                                dq.as_mut_ptr().add(q_off),
+                                d,
+                            );
+                        }
+                    }
+                    if need[1] {
+                        // dK_b = (dS * scale)^T @ Q_b
+                        unsafe {
+                            gemm(
+                                s,
+                                d,
+                                n,
+                                MatRef { ptr: ds.as_ptr(), rs: 1, cs: s as isize },
+                                MatRef { ptr: qv.as_ptr().add(q_off), rs: d as isize, cs: 1 },
+                                dk.as_mut_ptr().add(k_off),
+                                d,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut gs = vec![
+        if need[0] { Some(Tensor::from_buf(dq, qs)) } else { None },
+        if need[1] { Some(Tensor::from_buf(dk, ks)) } else { None },
+        if need[2] { Some(Tensor::from_buf(dv_out, vs)) } else { None },
+    ];
+    if let Some(ms) = ms {
+        gs.push(if want_dm {
+            Some(crate::sum_to_shape(&Tensor::from_buf(dm, score_shape), ms)?)
+        } else {
+            None
+        });
+    }
+    Ok(gs)
+}
+
+/// Fused scaled dot-product attention, (..., Queries, Depth) x (..., Keys, Depth).
 /// Leading dimensions match exactly; V is (..., Keys, ValueDepth). Boolean mask
 /// True means allowed; floating masks are additive, with -inf for exclusion.
 /// Masks broadcast explicitly to (..., Queries, Keys). Fully masked rows return zero.
-/// Inference uses one score row of scratch; AD saves probabilities in its arena capture.
+/// Uses native-dtype AVX2+FMA GEMM for Q@K^T and P@V plus AVX2 masked softmax.
 pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, mask: Option<&Tensor>) -> Result<Tensor> {
     same(q, k)?;
     same(q, v)?;
@@ -536,7 +1066,7 @@ pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, mask: Option<&Tensor>) -> R
     let mut score_shape = q.shape()[..rank - 2].to_vec();
     score_shape.extend([n, s]);
     product(&score_shape)?;
-    let mv = if let Some(m) = mask {
+    if let Some(m) = mask {
         if m.dtype() != DType::Bool && m.dtype() != q.dtype() {
             return Err(error(
                 ErrorKind::DType,
@@ -550,203 +1080,49 @@ pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, mask: Option<&Tensor>) -> R
             )
             .with_shapes(m.shape(), &score_shape));
         }
-        Some(m.broadcast_to(&score_shape)?.to_f64_vec())
-    } else {
-        None
-    };
+    }
     let bool_mask = mask.is_some_and(|m| m.dtype() == DType::Bool);
     let inputs = [Some(q), Some(k), Some(v), mask]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
     let tracked = needs_record(&inputs);
-    let (qv, kv, vv) = (q.to_f64_vec(), k.to_f64_vec(), v.to_f64_vec());
-    let scale = 1.0 / (d as f64).sqrt();
-    let mut prob = if tracked {
-        vec![0.0; batches * n * s]
-    } else {
-        Vec::new()
-    };
-    let mut y = vec![0.0; batches * n * dv];
-    let mut scores = vec![0.0; s];
-    let rounded = |a: f64| {
-        if q.dtype() == DType::F32 {
-            a as f32 as f64
-        } else {
-            a
-        }
-    };
-    for batch in 0..batches {
-        for i in 0..n {
-            let qi = (batch * n + i) * d;
-            let si = (batch * n + i) * s;
-            for j in 0..s {
-                let kj = (batch * s + j) * d;
-                let dot = rounded((0..d).map(|z| qv[qi + z] * kv[kj + z]).sum::<f64>());
-                if !crate::nonfinite_allowed()
-                    && !dot.is_finite()
-                    && qv[qi..qi + d]
-                        .iter()
-                        .chain(&kv[kj..kj + d])
-                        .all(|x| x.is_finite())
-                {
-                    return Err(error(
-                        ErrorKind::Nonfinite,
-                        "attention QK product created NaN or infinity from finite inputs",
-                    ));
-                }
-                scores[j] = rounded(dot * scale);
-                if let Some(m) = &mv {
-                    let before = scores[j];
-                    scores[j] = if bool_mask {
-                        if m[si + j] != 0.0 {
-                            scores[j]
-                        } else {
-                            f64::NEG_INFINITY
-                        }
-                    } else {
-                        rounded(scores[j] + m[si + j])
-                    };
-                    if !bool_mask
-                        && !crate::nonfinite_allowed()
-                        && before.is_finite()
-                        && m[si + j].is_finite()
-                        && !scores[j].is_finite()
-                    {
-                        return Err(error(
-                            ErrorKind::Nonfinite,
-                            "attention mask addition created NaN or infinity from finite inputs",
-                        ));
-                    }
-                }
-            }
-            let max = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            if max == f64::NEG_INFINITY {
-                continue;
-            }
-            for a in &mut scores {
-                *a = (*a - max).exp();
-            }
-            let total = scores.iter().sum::<f64>();
-            for a in &mut scores {
-                *a = rounded(*a / total);
-            }
-            if !crate::nonfinite_allowed() && scores.iter().any(|a| !a.is_finite()) {
-                return Err(error(
-                    ErrorKind::Nonfinite,
-                    "attention normalization created NaN or infinity",
-                ));
-            }
-            if tracked {
-                prob[si..si + s].copy_from_slice(&scores);
-            }
-            for z in 0..dv {
-                let yi = (batch * n + i) * dv + z;
-                y[yi] = rounded(
-                    (0..s)
-                        .filter(|&j| scores[j] != 0.0)
-                        .map(|j| scores[j] * vv[(batch * s + j) * dv + z])
-                        .sum(),
-                );
-                if !crate::nonfinite_allowed()
-                    && !y[yi].is_finite()
-                    && (0..s).all(|j| scores[j] == 0.0 || vv[(batch * s + j) * dv + z].is_finite())
-                    && scores.iter().all(|p| p.is_finite())
-                {
-                    return Err(error(
-                        ErrorKind::Nonfinite,
-                        "attention PV product created NaN or infinity from finite inputs",
-                    ));
-                }
-            }
-        }
-    }
     let mut out_shape = q.shape()[..rank - 2].to_vec();
     out_shape.extend([n, dv]);
-    let out = crate::numerics::checked(
-        Tensor::from_f64s(&y, &out_shape, q.dtype())?,
-        &inputs,
-        "attention",
-        false,
-    )?;
+
     if !tracked {
-        return Ok(out);
+        let raw = match q.dtype() {
+            DType::F32 => attention_typed::<f32>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, false)?.0,
+            DType::F64 => attention_typed::<f64>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, false)?.0,
+            _ => unreachable!(),
+        };
+        return crate::numerics::checked(raw, &inputs, "attention", false);
     }
     let (qs, ks, vs) = (q.shape().to_vec(), k.shape().to_vec(), v.shape().to_vec());
-    let dt = q.dtype();
     let ms = mask.map(|m| m.shape().to_vec());
-    Ok(record(out, &inputs, move |g, need| {
-        let gy = g.to_f64_vec();
-        let (mut dq, mut dk, mut dv_out) = (
-            vec![0.0; qv.len()],
-            vec![0.0; kv.len()],
-            vec![0.0; vv.len()],
-        );
-        let mut dm = if ms.is_some() && !bool_mask {
-            vec![0.0; prob.len()]
-        } else {
-            Vec::new()
-        };
-        let mut dp = vec![0.0; s];
-        for batch in 0..batches {
-            for i in 0..n {
-                let si = (batch * n + i) * s;
-                let qi = (batch * n + i) * d;
-                let gi = (batch * n + i) * dv;
-                for j in 0..s {
-                    dp[j] = (0..dv)
-                        .map(|z| gy[gi + z] * vv[(batch * s + j) * dv + z])
-                        .sum();
-                }
-                let dot = (0..s).map(|j| prob[si + j] * dp[j]).sum::<f64>();
-                for j in 0..s {
-                    let p = prob[si + j];
-                    if p == 0.0 {
-                        continue;
-                    }
-                    let ds = p * (dp[j] - dot);
-                    for z in 0..d {
-                        dq[qi + z] += ds * scale * kv[(batch * s + j) * d + z];
-                        dk[(batch * s + j) * d + z] += ds * scale * qv[qi + z];
-                    }
-                    for z in 0..dv {
-                        dv_out[(batch * s + j) * dv + z] += p * gy[gi + z];
-                    }
-                    if !dm.is_empty() {
-                        dm[si + j] = ds;
-                    }
-                }
-            }
+    match q.dtype() {
+        DType::F32 => {
+            let (raw, prob) = attention_typed::<f32>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, true)?;
+            let out = crate::numerics::checked(raw, &inputs, "attention", false)?;
+            let qv = q.contiguous().contig_slice::<f32>().to_vec();
+            let kv = k.contiguous().contig_slice::<f32>().to_vec();
+            let vv = v.contiguous().contig_slice::<f32>().to_vec();
+            Ok(record(out, &inputs, move |g, need| {
+                attention_bwd::<f32>(g, &qv, &kv, &vv, &prob, &qs, &ks, &vs, ms.as_deref(), bool_mask, &score_shape, batches, n, s, d, dv, need)
+            }))
         }
-        let mut gs = vec![
-            if need[0] {
-                Some(Tensor::from_f64s(&dq, &qs, dt)?)
-            } else {
-                None
-            },
-            if need[1] {
-                Some(Tensor::from_f64s(&dk, &ks, dt)?)
-            } else {
-                None
-            },
-            if need[2] {
-                Some(Tensor::from_f64s(&dv_out, &vs, dt)?)
-            } else {
-                None
-            },
-        ];
-        if let Some(ms) = ms {
-            gs.push(if need[3] {
-                Some(crate::sum_to_shape(
-                    &Tensor::from_f64s(&dm, &score_shape, dt)?,
-                    &ms,
-                )?)
-            } else {
-                None
-            });
+        DType::F64 => {
+            let (raw, prob) = attention_typed::<f64>(q, k, v, mask, &score_shape, &out_shape, batches, n, s, d, dv, true)?;
+            let out = crate::numerics::checked(raw, &inputs, "attention", false)?;
+            let qv = q.contiguous().contig_slice::<f64>().to_vec();
+            let kv = k.contiguous().contig_slice::<f64>().to_vec();
+            let vv = v.contiguous().contig_slice::<f64>().to_vec();
+            Ok(record(out, &inputs, move |g, need| {
+                attention_bwd::<f64>(g, &qv, &kv, &vv, &prob, &qs, &ks, &vs, ms.as_deref(), bool_mask, &score_shape, batches, n, s, d, dv, need)
+            }))
         }
-        Ok(gs)
-    }))
+        _ => unreachable!(),
+    }
 }
 
 impl Tensor {

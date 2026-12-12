@@ -128,7 +128,7 @@ fn execute<T: GemmElem + Num>(
     activation: GemmActivation,
 ) -> Tensor {
     let nb = batch.len();
-    let mut out = T::out_buf(numel(batch) * m * n);
+    let total = numel(batch) * m * n;
     // Bias is only O(n). Packing absorbs stepped and negative bias strides.
     let bias = bias.map(|bias| {
         if bias.ndim() == 0 {
@@ -142,38 +142,40 @@ fn execute<T: GemmElem + Num>(
         activation,
     };
     let (ad, bd) = (a.data::<T>(), b.data::<T>());
-    let mut bi = 0;
-    walk(
-        batch,
-        [&a.strides()[..nb], &b.strides()[..nb]],
-        [a.offset(), b.offset()],
-        |off, len, st| {
-            for i in 0..len {
-                unsafe {
-                    gemm_epilogue(
-                        m,
-                        n,
-                        k,
-                        MatRef {
-                            ptr: ad.as_ptr().wrapping_add(at(off[0], i, st[0])),
-                            rs: a.strides()[nb],
-                            cs: a.strides()[nb + 1],
-                        },
-                        MatRef {
-                            ptr: bd.as_ptr().wrapping_add(at(off[1], i, st[1])),
-                            rs: b.strides()[nb],
-                            cs: b.strides()[nb + 1],
-                        },
-                        out.as_mut_ptr().wrapping_add(bi * m * n),
-                        n,
-                        ep,
-                    );
-                }
-                bi += 1;
-            }
-        },
-    );
-    let mut shape = batch.to_vec();
-    shape.extend([m, n]);
+    let out = unsafe {
+        crate::storage::ABuf::<T>::from_uninit_fn(total, |optr| {
+            let mut bi = 0;
+            walk(
+                batch,
+                [&a.strides()[..nb], &b.strides()[..nb]],
+                [a.offset(), b.offset()],
+                |off, len, st| {
+                    for i in 0..len {
+                        gemm_epilogue(
+                            m,
+                            n,
+                            k,
+                            MatRef {
+                                ptr: ad.as_ptr().wrapping_add(at(off[0], i, st[0])),
+                                rs: a.strides()[nb],
+                                cs: a.strides()[nb + 1],
+                            },
+                            MatRef {
+                                ptr: bd.as_ptr().wrapping_add(at(off[1], i, st[1])),
+                                rs: b.strides()[nb],
+                                cs: b.strides()[nb + 1],
+                            },
+                            optr.wrapping_add(bi * m * n),
+                            n,
+                            ep,
+                        );
+                        bi += 1;
+                    }
+                },
+            );
+        })
+    };
+    let mut shape = crate::shape::SmallDims::from_slice(batch);
+    shape.extend_from_slice(&[m, n]);
     Tensor::from_buf(out, shape)
 }

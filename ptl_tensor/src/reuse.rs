@@ -49,4 +49,53 @@ impl Tensor {
         match self.dtype() { DType::F32 => run!(f32), DType::F64 => run!(f64), _ => unreachable!() }
         Ok(true)
     }
+
+    /// In-place `self = self op s` on a consumed, unique contiguous float tensor
+    /// (`op` in `Add | Sub | Mul | Div`). Declines shared/view/tracked tensors.
+    pub fn try_binary_scalar_in_place(&mut self, op: crate::fused::TileBinary, s: f64) -> Result<bool> {
+        use crate::fused::TileBinary;
+        if !self.is_unique()
+            || !self.is_contiguous()
+            || self.is_tracked()
+            || self.offset != 0
+            || self.storage.len() != self.numel()
+            || !self.dtype().is_float()
+            || !matches!(op, TileBinary::Add | TileBinary::Sub | TileBinary::Mul | TileBinary::Div)
+        {
+            return Ok(false);
+        }
+        if !crate::nonfinite_allowed() {
+            if !s.is_finite() || (self.dtype() == DType::F32 && !(s as f32).is_finite()) {
+                return Ok(false);
+            }
+            if op == TileBinary::Div && s == 0.0 {
+                return Ok(false);
+            }
+        }
+        macro_rules! run {
+            ($t:ty) => {{
+                let sv = s as $t;
+                let data = self.data_mut::<$t>()?;
+                match op {
+                    TileBinary::Add => map_in_place(data, |x: $t| x + sv),
+                    TileBinary::Sub => map_in_place(data, |x: $t| x - sv),
+                    TileBinary::Mul => map_in_place(data, |x: $t| x * sv),
+                    TileBinary::Div => map_in_place(data, |x: $t| x / sv),
+                    _ => unreachable!(),
+                }
+            }};
+        }
+        match self.dtype() {
+            DType::F32 => run!(f32),
+            DType::F64 => run!(f64),
+            _ => unreachable!(),
+        }
+        if !crate::nonfinite_allowed() && crate::numerics::bad(self) {
+            return Err(TensorError::new(
+                ErrorKind::Nonfinite,
+                format!("{op:?} created NaN or infinity from finite inputs"),
+            ));
+        }
+        Ok(true)
+    }
 }
