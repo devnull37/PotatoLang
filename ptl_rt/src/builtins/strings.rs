@@ -375,6 +375,33 @@ fn splitlines(s: &str, keep: bool) -> Vec<String> {
     out
 }
 pub(super) fn parse_integer(s: &str, base: i64) -> RtResult<i64> {
+    // Fast path for plain ASCII base-10 integers up to 18 digits (guaranteed no i64 overflow).
+    if base == 10 {
+        let b = s.as_bytes();
+        if !b.is_empty() && b.len() <= 18 {
+            let (neg, digits) = match b[0] {
+                b'-' => (true, &b[1..]),
+                b'+' => (false, &b[1..]),
+                _ => (false, b),
+            };
+            if !digits.is_empty() {
+                let mut acc: i64 = 0;
+                let mut ok = true;
+                for &ch in digits {
+                    let d = ch.wrapping_sub(b'0');
+                    if d < 10 {
+                        acc = acc * 10 + d as i64;
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    return Ok(if neg { -acc } else { acc });
+                }
+            }
+        }
+    }
     let bad = || Fault::new("R217", "invalid literal for int");
     if base != 0 && !(2..=36).contains(&base) {
         return Err(Fault::wrong_type("int base must be 0 or 2 through 36"));
