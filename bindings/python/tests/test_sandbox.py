@@ -11,7 +11,22 @@ import time
 import unittest
 from pathlib import Path
 
-from potatolang_sandbox import CompiledProgram, CompileError, Receipt, Sandbox, SandboxError, SandboxRunError, Workspace, WorkspaceSnapshot, _load, library_path, version
+from potatolang_sandbox import (
+    BudgetExceededError,
+    CapabilityDeniedError,
+    CompileError,
+    CompiledProgram,
+    PotatoError,
+    Receipt,
+    Sandbox,
+    SandboxError,
+    SandboxRunError,
+    Workspace,
+    WorkspaceSnapshot,
+    _load,
+    library_path,
+    version,
+)
 
 
 SALES_CSV = "region,qty,price\nnorth,3,2.5\nsouth,5,1.0\nnorth,2,4.0\n"
@@ -594,3 +609,35 @@ class WorkspaceTests(unittest.TestCase):
         t.join()
         ws.close()
         self.assertEqual(errors, [])
+
+    def test_error_hierarchy_and_eval_value(self):
+        sb = Sandbox.strict_python(fuel=5000)
+        self.assertEqual(sb.eval_value("sum(range(10))"), 45)
+        with self.assertRaises(CapabilityDeniedError) as cm:
+            sb.eval_value("open('/etc/passwd').read()")
+        self.assertIsInstance(cm.exception, SandboxRunError)
+        self.assertIsInstance(cm.exception, PotatoError)
+        self.assertEqual(cm.exception.code, "R222")
+        self.assertTrue(cm.exception.error.is_capability_denied)
+        self.assertFalse(cm.exception.error.is_limit)
+
+        with self.assertRaises(BudgetExceededError) as cm2:
+            sb.eval_value("while True:\n    pass\n")
+        self.assertIsInstance(cm2.exception, SandboxRunError)
+        self.assertIsInstance(cm2.exception, PotatoError)
+        self.assertEqual(cm2.exception.code, "R223")
+        self.assertTrue(cm2.exception.error.is_limit)
+        self.assertFalse(cm2.exception.error.is_capability_denied)
+
+        with self.assertRaises(CompileError) as cm3:
+            sb.compile("def (:")
+        self.assertIsInstance(cm3.exception, PotatoError)
+
+        with sb.workspace() as ws:
+            ws.eval_value("x = 10")
+            self.assertEqual(ws.eval_value("x * 3"), 30)
+
+        # PEP 561 marker is bundled with the package.
+        import potatolang_sandbox
+        py_typed = Path(potatolang_sandbox.__file__).with_name("py.typed")
+        self.assertTrue(py_typed.is_file())

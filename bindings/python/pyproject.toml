@@ -27,4 +27,4 @@ packages = ["potatolang_sandbox"]
 # Copy libptl_sandbox_c.so (or .dylib / .dll) into potatolang_sandbox/ before building a wheel;
 # the module loads it from there first after $PTL_SANDBOX_LIB.
 [tool.setuptools.package-data]
-potatolang_sandbox = ["*.so", "*.dylib", "*.dll"]
+potatolang_sandbox = ["py.typed", "*.so", "*.dylib", "*.dll"]

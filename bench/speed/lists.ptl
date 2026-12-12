@@ -1,10 +1,10 @@
-# Lists: grow a list, index it, sum it, sort it, search it.
-var xs = []
-for i in 0..300000
-    xs += (i * 7919) % 100003
+# Lists: grow a list, index it, sum it, sort it, search it (Yukon 2.0).
+var xs: list[int] = []
+for i in range(300000)
+    xs.append((i * 7919) % 100003)
 end
 var total = 0
-for i in 0..len(xs)
+for i in range(len(xs))
     total += xs[i]
 end
 var big = 0
@@ -13,7 +13,7 @@ for x in xs
         big += 1
     end
 end
-let sorted = sort(xs)
+let ordered = sorted(xs)
 var swaps = 0
 var k = 0
 while k < 1000
@@ -23,4 +23,4 @@ while k < 1000
     swaps += 1
     k += 1
 end
-say total, big, sorted[0], sorted[-1], swaps, xs[0], index_of(xs, 42)
+print(total, big, ordered[0], ordered[-1], swaps, xs[0], xs.index(42) if 42 in xs else -1)

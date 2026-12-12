@@ -309,6 +309,13 @@ fn save(path:&Path,inputs:&[String])->Result<(),Diag> {
 
 pub fn dispatch(args:&[String])->Option<i32> {
     if args.first().map(String::as_str)!=Some("repl") { return None; }
+    // Interactive `potato repl` (without --json or --keep) is handled by main.rs.
+    if !args.iter().any(|a| a == "--json" || a == "--keep") {
+        return None;
+    }
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        return None;
+    }
     let mut keep=None; let mut i=1;
     while i<args.len() {
         match args[i].as_str() {

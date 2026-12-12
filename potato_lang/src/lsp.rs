@@ -251,10 +251,13 @@ impl Server {
             }
             "textDocument/hover" => self.with_doc(params, |s, path, text| s.hover(params, path, text)),
             "textDocument/definition" => self.with_doc(params, |s, path, text| s.definition(params, path, text)),
-            "textDocument/documentSymbol" => self.with_doc(params, |_, path, text| Ok(document_symbols(path, text))),
+            "textDocument/documentSymbol" => self.with_doc(params, |s, path, text| Ok(s.document_symbols(path, text))),
             "textDocument/formatting" => self.with_doc(params, |_, path, text| Ok(formatting(path, text))),
             "textDocument/completion" => self.with_doc(params, |s, path, text| s.completion(params, path, text)),
             "textDocument/codeAction" => self.with_doc(params, |s, path, text| s.code_actions(params, path, text)),
+            "textDocument/signatureHelp" => self.with_doc(params, |s, path, text| s.signature_help(params, path, text)),
+            "textDocument/references" => self.with_doc(params, |s, path, text| s.references(params, path, text)),
+            "textDocument/rename" => self.with_doc(params, |s, path, text| s.rename(params, path, text)),
             _ if is_request => Err((-32601, format!("method `{method}` is not supported"))),
             _ => Ok("null".into()),
         }
@@ -274,6 +277,10 @@ impl Server {
         f(self, &path, &text)
     }
 
+    fn is_python(path: &str) -> bool {
+        crate::py_dialect::Dialect::for_path(path) == crate::py_dialect::Dialect::Python
+    }
+
     fn analyze(&self, path: &str, text: &str) -> TypedProgram {
         let docs = &self.docs;
         yukon::check_typed_with_loader(text, path, &mut |p| {
@@ -285,10 +292,37 @@ impl Server {
         })
     }
 
+    fn analyze_python(&self, path: &str, text: &str) -> Result<(crate::py_dialect::Lowering, TypedProgram), Vec<Diag>> {
+        let docs = &self.docs;
+        let mut loader = |p: &std::path::Path| {
+            let key = p.to_string_lossy();
+            match docs.get(key.as_ref()) {
+                Some(d) => Ok(d.text.clone()),
+                None => std::fs::read_to_string(p).map_err(|e| e.to_string()),
+            }
+        };
+        let mut check = |lowered: &str| yukon::check_typed_unverified(lowered, path, &mut loader);
+        crate::py_dialect::lower_checked(text, path, 0, &mut check)
+    }
+
     fn diagnostics_notification(&self, path: &str) -> String {
         let doc = &self.docs[path];
-        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.analyze(path, &doc.text))).ok();
-        let diags: Vec<String> = checked.map(|c| c.diags.iter().filter(|d| d.at.as_ref().is_none_or(|a| a.file == path)).map(|d| diag_json(d, &doc.text)).collect()).unwrap_or_default();
+        let diags_vec: Vec<Diag> = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if Self::is_python(path) {
+                match self.analyze_python(path, &doc.text) {
+                    Ok((lowering, checked)) => lowering.python_diags(&checked.diags, 0),
+                    Err(diags) => diags,
+                }
+            } else {
+                self.analyze(path, &doc.text).diags
+            }
+        }))
+        .unwrap_or_default();
+        let diags: Vec<String> = diags_vec
+            .iter()
+            .filter(|d| d.at.as_ref().is_none_or(|a| a.file == path))
+            .map(|d| diag_json(d, &doc.text))
+            .collect();
         notification("textDocument/publishDiagnostics", &Obj::new().str("uri", &doc.uri).raw("diagnostics", &json_list(diags)).finish())
     }
 
@@ -296,6 +330,43 @@ impl Server {
 
     fn hover(&self, params: &Json, path: &str, text: &str) -> Result<String, (i32, String)> {
         let (line, col) = cursor(params, text);
+        if Self::is_python(path) {
+            let (word, start) = word_at(text, line, col);
+            if word.is_empty() {
+                return Ok("null".into());
+            }
+            let pos = Pos::new(line, start, line, start + word.chars().count() as u32);
+            let mut found: Option<String> = None;
+            let after_dot = start > 1 && line_of(text, line as usize - 1).chars().nth(start as usize - 2) == Some('.');
+            if !after_dot {
+                if let Ok((_, checked)) = self.analyze_python(path, text) {
+                    let hir = &checked.hir;
+                    if let Some((id, b)) = hir.resolution.bindings.iter().enumerate().find(|(_, b)| b.name == word) {
+                        let ty = &hir.bindings[id];
+                        let head = match b.kind {
+                            BindingKind::Function => format!("def {}: {}", b.name, ty),
+                            BindingKind::Record => format!("class {}", b.name),
+                            _ => format!("{}: {}", b.name, ty),
+                        };
+                        found = Some(format!("```python\n{head}\n```"));
+                    }
+                }
+                if found.is_none() {
+                    if let Some(d) = builtin_docs().iter().find(|d| d.name == word && d.receiver.is_empty()) {
+                        found = Some(format!("```python\n{}\n```\n\n{}", d.signature, d.doc));
+                    }
+                }
+            } else if let Some(d) = builtin_docs().iter().find(|d| d.name == word && !d.receiver.is_empty()) {
+                found = Some(format!("```python\n{}\n```\n\n{}", d.signature, d.doc));
+            }
+            return Ok(match found {
+                Some(md) => Obj::new()
+                    .raw("contents", &Obj::new().str("kind", "markdown").str("value", &md).finish())
+                    .raw("range", &pos_range(text, pos, path))
+                    .finish(),
+                None => "null".into(),
+            });
+        }
         let checked = self.analyze(path, text);
         let hir = &checked.hir;
         let res = &hir.resolution;
@@ -366,9 +437,22 @@ impl Server {
 
     fn definition(&self, params: &Json, path: &str, text: &str) -> Result<String, (i32, String)> {
         let (line, col) = cursor(params, text);
+        let location = |file: &str, body: &str, pos: Pos| Obj::new().str("uri", &self.uri_for(file)).raw("range", &pos_range(body, pos, file)).finish();
+        if Self::is_python(path) {
+            let (word, _) = word_at(text, line, col);
+            if !word.is_empty() {
+                if let Ok((lowering, checked)) = self.analyze_python(path, text) {
+                    if let Some(b) = checked.hir.resolution.bindings.iter().find(|b| b.name == word) {
+                        let (pl, pc) = lowering.python_pos(b.pos.line as usize, b.pos.col as usize);
+                        let p = Pos::new(pl as u32, pc as u32, pl as u32, (pc + word.chars().count()) as u32);
+                        return Ok(location(path, text, p));
+                    }
+                }
+            }
+            return Ok("null".into());
+        }
         let checked = self.analyze(path, text);
         let res = &checked.hir.resolution;
-        let location = |file: &str, body: &str, pos: Pos| Obj::new().str("uri", &self.uri_for(file)).raw("range", &pos_range(body, pos, file)).finish();
         let read = |file: &str| self.docs.get(file).map(|d| d.text.clone()).or_else(|| std::fs::read_to_string(file).ok()).unwrap_or_default();
 
         let by_ref = res.references.iter().filter(|(p, _)| contains(**p, line, col)).min_by_key(|(p, _)| extent(**p)).map(|(_, id)| *id);
@@ -428,6 +512,41 @@ impl Server {
             o.finish()
         };
         let mut items: Vec<String> = Vec::new();
+
+        if Self::is_python(path) {
+            if word_start > 0 && chars[word_start - 1] == '.' {
+                let mut seen = std::collections::HashSet::new();
+                for d in builtin_docs().iter().filter(|d| !d.receiver.is_empty()) {
+                    if seen.insert(d.name.clone()) {
+                        items.push(item(&d.name, 2, &d.signature, &d.doc));
+                    }
+                }
+            } else {
+                let mut seen = std::collections::HashSet::new();
+                if let Ok((_, checked)) = self.analyze_python(path, text) {
+                    for (id, b) in checked.hir.resolution.bindings.iter().enumerate() {
+                        if b.name.starts_with("__") || !seen.insert(b.name.clone()) {
+                            continue;
+                        }
+                        let kind = match b.kind {
+                            BindingKind::Function => 3,
+                            BindingKind::Record => 7,
+                            _ => 6,
+                        };
+                        items.push(item(&b.name, kind, &checked.hir.bindings[id].to_string(), ""));
+                    }
+                }
+                for d in builtin_docs().iter().filter(|d| d.receiver.is_empty() && !d.name.contains('.')) {
+                    if seen.insert(d.name.clone()) {
+                        items.push(item(&d.name, 3, &d.signature, &d.doc));
+                    }
+                }
+                for kw in ["def", "class", "return", "if", "elif", "else", "for", "in", "while", "break", "continue", "pass", "import", "from", "as", "try", "except", "finally", "with", "lambda", "and", "or", "not", "is", "None", "True", "False", "assert", "del", "raise"] {
+                    items.push(item(kw, 14, "keyword", ""));
+                }
+            }
+            return Ok(Obj::new().bool("isIncomplete", false).raw("items", &json_list(items)).finish());
+        }
 
         if word_start > 0 && chars[word_start - 1] == '.' {
             // Member completion: drop `.word` so the object expression parses and ends at the dot.
@@ -508,6 +627,9 @@ impl Server {
     // -- code actions -----------------------------------------------------------------------
 
     fn code_actions(&self, params: &Json, path: &str, text: &str) -> Result<String, (i32, String)> {
+        if Self::is_python(path) {
+            return Ok("[]".into());
+        }
         let uri = self.target(params)?.0;
         let range = params.get("range");
         let num = |j: Option<&Json>, key: &str| match j.and_then(|r| r.get(key)) {
@@ -558,6 +680,191 @@ impl Server {
         }
         Ok(json_list(actions))
     }
+
+    // -- document symbols -------------------------------------------------------------------
+
+    fn document_symbols(&self, path: &str, text: &str) -> String {
+        if Self::is_python(path) {
+            let Ok((lowering, checked)) = self.analyze_python(path, text) else {
+                return "[]".into();
+            };
+            let mut out = Vec::new();
+            for (id, b) in checked.hir.resolution.bindings.iter().enumerate() {
+                if b.name.starts_with("__") || b.scope != 0 {
+                    continue;
+                }
+                let kind = match b.kind {
+                    BindingKind::Function => 12,
+                    BindingKind::Record => 5,
+                    BindingKind::Let | BindingKind::Var => 13,
+                    _ => continue,
+                };
+                let (pl, pc) = lowering.python_pos(b.pos.line as usize, b.pos.col as usize);
+                let sp = Span::on_line(path, pl, pc, pc + b.name.chars().count());
+                let range = range_json(text, &sp);
+                out.push(
+                    Obj::new()
+                        .str("name", &b.name)
+                        .str("detail", &checked.hir.bindings[id].to_string())
+                        .num("kind", kind)
+                        .raw("range", &range)
+                        .raw("selectionRange", &range)
+                        .finish(),
+                );
+            }
+            return json_list(out);
+        }
+        document_symbols(path, text)
+    }
+
+    // -- signature help ---------------------------------------------------------------------
+
+    fn signature_help(&self, params: &Json, path: &str, text: &str) -> Result<String, (i32, String)> {
+        let (line, col) = cursor(params, text);
+        let Some((callee, after_dot, active_param)) = enclosing_call(text, line, col) else {
+            return Ok("null".into());
+        };
+        let mut sigs: Vec<String> = Vec::new();
+        let make_sig = |label: &str, doc: &str, param_labels: &[String]| {
+            let ps = json_list(param_labels.iter().map(|p| Obj::new().str("label", p).finish()));
+            let mut o = Obj::new().str("label", label).raw("parameters", &ps);
+            if !doc.is_empty() {
+                o = o.raw("documentation", &Obj::new().str("kind", "markdown").str("value", doc).finish());
+            }
+            o.finish()
+        };
+
+        // 1. User-defined functions and records in this file.
+        if !after_dot {
+            let checked = if Self::is_python(path) {
+                self.analyze_python(path, text).ok().map(|(_, c)| c)
+            } else {
+                Some(self.analyze(path, text))
+            };
+            if let Some(checked) = checked {
+                let hir = &checked.hir;
+                for (id, b) in hir.resolution.bindings.iter().enumerate() {
+                    if b.name != callee {
+                        continue;
+                    }
+                    if matches!(b.kind, BindingKind::Function | BindingKind::Record) {
+                        if let Ty::Function(ft) = &hir.bindings[id] {
+                            let param_labels: Vec<String> = ft
+                                .names
+                                .iter()
+                                .enumerate()
+                                .map(|(idx, pname)| {
+                                    let pty = ft.params.get(idx).map(ToString::to_string).unwrap_or_else(|| "Any".into());
+                                    format!("{pname}: {pty}")
+                                })
+                                .collect();
+                            let kw = if Self::is_python(path) { "def" } else { "fn" };
+                            let label = format!("{kw} {}({}) -> {}", b.name, param_labels.join(", "), ft.returns);
+                            sigs.push(make_sig(&label, "", &param_labels));
+                        } else if let Some(callable) = &b.callable {
+                            let param_labels: Vec<String> = callable.iter().map(|(n, _)| n.clone()).collect();
+                            let label = format!("{}({})", b.name, param_labels.join(", "));
+                            sigs.push(make_sig(&label, "", &param_labels));
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Builtin functions and methods.
+        if sigs.is_empty() {
+            let matches: Vec<&BuiltinDoc> = if after_dot {
+                builtin_docs().iter().filter(|d| !d.receiver.is_empty() && d.name == callee).collect()
+            } else {
+                builtin_docs().iter().filter(|d| d.receiver.is_empty() && d.name == callee).collect()
+            };
+            for d in matches {
+                let params_list = split_signature_params(&d.signature);
+                sigs.push(make_sig(&d.signature, &d.doc, &params_list));
+            }
+        }
+
+        if sigs.is_empty() {
+            return Ok("null".into());
+        }
+        Ok(Obj::new()
+            .raw("signatures", &json_list(sigs))
+            .num("activeSignature", 0)
+            .num("activeParameter", active_param)
+            .finish())
+    }
+
+    // -- references -------------------------------------------------------------------------
+
+    fn references(&self, params: &Json, path: &str, text: &str) -> Result<String, (i32, String)> {
+        if Self::is_python(path) {
+            return Ok("[]".into());
+        }
+        let (line, col) = cursor(params, text);
+        let include_decl = params
+            .get("context")
+            .and_then(|c| c.get("includeDeclaration"))
+            .and_then(|v| match v {
+                Json::Bool(b) => Some(*b),
+                _ => None,
+            })
+            .unwrap_or(true);
+        let checked = self.analyze(path, text);
+        let res = &checked.hir.resolution;
+        let by_ref = res.references.iter().filter(|(p, _)| contains(**p, line, col)).min_by_key(|(p, _)| extent(**p)).map(|(_, id)| *id);
+        let by_decl = res.bindings.iter().enumerate().find(|(_, b)| contains(b.pos, line, col)).map(|(i, _)| i);
+        let Some(id) = by_ref.or(by_decl) else {
+            return Ok("[]".into());
+        };
+        let uri = self.uri_for(path);
+        let mut spans: Vec<Pos> = res.references.iter().filter(|(_, bid)| **bid == id).map(|(p, _)| *p).collect();
+        if include_decl {
+            spans.push(res.bindings[id].pos);
+        }
+        spans.sort_by_key(|p| (p.line, p.col, p.end_line, p.end_col));
+        spans.dedup();
+        let locs: Vec<String> = spans
+            .into_iter()
+            .map(|p| Obj::new().str("uri", &uri).raw("range", &pos_range(text, p, path)).finish())
+            .collect();
+        Ok(json_list(locs))
+    }
+
+    // -- rename -----------------------------------------------------------------------------
+
+    fn rename(&self, params: &Json, path: &str, text: &str) -> Result<String, (i32, String)> {
+        if Self::is_python(path) {
+            return Ok("null".into());
+        }
+        let new_name = params
+            .get("newName")
+            .and_then(Json::text)
+            .ok_or((-32602, "newName required".to_string()))?;
+        let valid_ident = !new_name.is_empty()
+            && new_name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
+            && new_name.chars().all(|c| c.is_alphanumeric() || c == '_');
+        if !valid_ident {
+            return Err((-32602, format!("`{new_name}` is not a valid identifier")));
+        }
+        let (line, col) = cursor(params, text);
+        let checked = self.analyze(path, text);
+        let res = &checked.hir.resolution;
+        let by_ref = res.references.iter().filter(|(p, _)| contains(**p, line, col)).min_by_key(|(p, _)| extent(**p)).map(|(_, id)| *id);
+        let by_decl = res.bindings.iter().enumerate().find(|(_, b)| contains(b.pos, line, col)).map(|(i, _)| i);
+        let Some(id) = by_ref.or(by_decl) else {
+            return Ok("null".into());
+        };
+        let uri = self.uri_for(path);
+        let mut spans: Vec<Pos> = res.references.iter().filter(|(_, bid)| **bid == id).map(|(p, _)| *p).collect();
+        spans.push(res.bindings[id].pos);
+        spans.sort_by_key(|p| (p.line, p.col, p.end_line, p.end_col));
+        spans.dedup();
+        let edits: Vec<Edit> = spans
+            .into_iter()
+            .map(|p| Edit { at: p.span(path), new: new_name.to_string() })
+            .collect();
+        Ok(workspace_edit(&uri, text, &edits))
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -568,11 +875,123 @@ fn capabilities() -> String {
         .raw("textDocumentSync", "{\"openClose\":true,\"change\":1}")
         .bool("hoverProvider", true)
         .bool("definitionProvider", true)
+        .bool("referencesProvider", true)
+        .bool("renameProvider", true)
         .bool("documentSymbolProvider", true)
         .bool("documentFormattingProvider", true)
         .raw("completionProvider", "{\"triggerCharacters\":[\".\"]}")
+        .raw("signatureHelpProvider", "{\"triggerCharacters\":[\"(\",\",\"]}")
         .raw("codeActionProvider", "{\"codeActionKinds\":[\"quickfix\",\"source.fixAll\"]}")
         .finish()
+}
+
+/// Find the enclosing function call `(callee, after_dot, active_parameter)` at 1-based `(line, col)`.
+fn enclosing_call(text: &str, line: u32, col: u32) -> Option<(String, bool, usize)> {
+    let mut prefix = String::new();
+    for (idx, l) in text.split('\n').enumerate() {
+        let ln = idx as u32 + 1;
+        if ln < line {
+            prefix.push_str(l);
+            prefix.push('\n');
+        } else if ln == line {
+            let take: String = l.chars().take(col.saturating_sub(1) as usize).collect();
+            prefix.push_str(&take);
+            break;
+        }
+    }
+    let chars: Vec<char> = prefix.chars().collect();
+    let mut depth = 0i32;
+    let mut commas = 0usize;
+    let mut open_idx: Option<usize> = None;
+    let mut i = chars.len();
+    while i > 0 {
+        i -= 1;
+        match chars[i] {
+            ')' | ']' | '}' => depth += 1,
+            '[' | '{' => depth -= 1,
+            '(' => {
+                if depth == 0 {
+                    open_idx = Some(i);
+                    break;
+                }
+                depth -= 1;
+            }
+            ',' if depth == 0 => commas += 1,
+            _ => {}
+        }
+    }
+    let open = open_idx?;
+    let mut end = open;
+    while end > 0 && chars[end - 1].is_whitespace() {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && (chars[start - 1].is_alphanumeric() || chars[start - 1] == '_') {
+        start -= 1;
+    }
+    if start == end {
+        return None;
+    }
+    let name: String = chars[start..end].iter().collect();
+    // Check for `mod.fn` or `obj.method`.
+    if start > 0 && chars[start - 1] == '.' {
+        let mut mstart = start - 1;
+        while mstart > 0 && (chars[mstart - 1].is_alphanumeric() || chars[mstart - 1] == '_') {
+            mstart -= 1;
+        }
+        let prefix_word: String = chars[mstart..start - 1].iter().collect();
+        let qualified = format!("{prefix_word}.{name}");
+        if builtin_docs().iter().any(|d| d.receiver.is_empty() && d.name == qualified) {
+            return Some((qualified, false, commas));
+        }
+        return Some((name, true, commas));
+    }
+    Some((name, false, commas))
+}
+
+/// Split parameter labels from a signature like `foo(a: int, b: str = "") -> bool`.
+fn split_signature_params(sig: &str) -> Vec<String> {
+    let Some(l) = sig.find('(') else { return Vec::new() };
+    let mut depth = 0i32;
+    let mut r = None;
+    for (idx, c) in sig[l..].char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                if depth == 0 && c == ')' {
+                    r = Some(l + idx);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(r) = r else { return Vec::new() };
+    let inner = sig[l + 1..r].trim();
+    if inner.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut d = 0i32;
+    for c in inner.chars() {
+        match c {
+            '(' | '[' | '{' => { d += 1; cur.push(c); }
+            ')' | ']' | '}' => { d -= 1; cur.push(c); }
+            ',' if d == 0 => {
+                let t = cur.trim();
+                if !t.is_empty() { out.push(t.to_string()); }
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    let t = cur.trim();
+    if !t.is_empty() {
+        out.push(t.to_string());
+    }
+    out
 }
 
 fn cursor(params: &Json, text: &str) -> (u32, u32) {
@@ -649,6 +1068,9 @@ fn full_replace(uri: &str, old: &str, new: &str) -> String {
 }
 
 fn formatting(path: &str, text: &str) -> String {
+    if path.ends_with(".py") {
+        return "[]".into();
+    }
     match crate::fmt::format_yukon(text, path) {
         Ok(new) if new != text => format!("[{}]", Obj::new().raw("range", &full_range(text)).str("newText", &new).finish()),
         _ => "[]".into(),

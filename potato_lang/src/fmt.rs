@@ -157,6 +157,13 @@ mod walk;
 /// Format Yukon, rejecting unsupported foreign forms without changing the file.
 /// Unlike the phase-1 adapter, this API retains all v2 diagnostics.
 pub fn format_yukon(src: &str, file: &str) -> Result<String, Vec<crate::error::Diag>> {
+    if file.ends_with(".py") {
+        return Err(vec![crate::error::Diag::new(
+            "E126",
+            "potato fmt formats .ptl files; Python (.py) files are left unchanged",
+        )
+        .at(crate::error::Span::point(file, 1, 1))]);
+    }
     let normalized = foreign::normalize(src, file);
     if normalized.diags.iter().any(|d| d.is_error()) { return Err(foreign::parse_program(src, file).1); }
     let source = reindent(&normalized.source, file);

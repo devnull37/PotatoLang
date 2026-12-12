@@ -384,6 +384,159 @@ impl Diag {
         note(&mut out, "more", &format!("potato explain {}", self.code));
         out
     }
+
+    /// Interactive TTY view: bold severity/code, clickable cyan `file:line:col`, blue gutter
+    /// and line numbers, caret underline, and green hints/fixes. Never changes `one_line` or
+    /// `render_pretty` goldens.
+    pub fn render_tty(&self, sources: &SourceMap, color: bool) -> String {
+        let (bold, accent, blue, cyan, green, dim, reset) = if color {
+            let accent = match self.sev {
+                Severity::Error => "\x1b[1;31m",
+                Severity::Warning => "\x1b[1;33m",
+                Severity::Info => "\x1b[1;36m",
+            };
+            ("\x1b[1m", accent, "\x1b[34m", "\x1b[36m", "\x1b[32m", "\x1b[2m", "\x1b[0m")
+        } else {
+            ("", "", "", "", "", "", "")
+        };
+        let label = match self.sev {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Info => "note",
+        };
+        let mut out = String::new();
+        out.push_str(&format!("{accent}{label}[{}]{reset}{bold}: {}{reset}\n", self.code, self.msg));
+        let source = self.at.as_ref().and_then(|a| sources.get(&a.file));
+        let line_src = self.at.as_ref().and_then(|a| source.and_then(|s| line_text(s, a.line)).map(str::to_string).or_else(|| self.src.clone()));
+        let num = self.at.as_ref().filter(|a| a.line > 0).map(|a| a.line.to_string()).unwrap_or_default();
+        let pad = " ".repeat(num.len().max(1));
+        if let Some(at) = &self.at {
+            let loc = if at.line > 0 {
+                format!("{}:{}:{}", at.file, at.line, at.col.max(1))
+            } else {
+                at.file.clone()
+            };
+            let sym = self.sym.as_ref().map(|s| format!(" {dim}(in {s}){reset}")).unwrap_or_default();
+            out.push_str(&format!("{pad}{blue}-->{reset} {cyan}{loc}{reset}{sym}\n"));
+        }
+        if let (Some(at), Some(text)) = (&self.at, line_src) {
+            if at.line > 0 {
+                let (shown, start, len) = caret_layout(&text, at);
+                out.push_str(&format!("{pad} {blue}|{reset}\n"));
+                out.push_str(&format!("{blue}{num:>width$} |{reset} {shown}\n", width = pad.len()));
+                out.push_str(&format!("{pad} {blue}|{reset} {}{accent}{}{reset}\n", " ".repeat(start), "^".repeat(len.max(1))));
+            }
+        }
+        let note = |out: &mut String, color_code: &str, key: &str, text: &str| {
+            out.push_str(&format!("{pad} {color_code}= {key}:{reset} {text}\n"));
+        };
+        if let Some(e) = &self.expected {
+            note(&mut out, cyan, "expected", e);
+        }
+        if let Some(f) = &self.found {
+            note(&mut out, cyan, "found", f);
+        }
+        if let Some(l) = &self.left {
+            note(&mut out, cyan, "left", l);
+        }
+        if let Some(r) = &self.right {
+            note(&mut out, cyan, "right", r);
+        }
+        if let Some((l, r)) = &self.shapes {
+            note(&mut out, cyan, "shapes", &format!("{l} vs {r}"));
+        }
+        for r in &self.related {
+            note(&mut out, cyan, "see", &format!("{} ({})", r.msg, r.at.render()));
+        }
+        for f in &self.stack {
+            note(&mut out, dim, "called from", &format!("{} at {}", f.sym, f.at.render()));
+        }
+        if let Some(h) = &self.hint {
+            note(&mut out, green, "hint", h);
+        } else if let Some(hint) = synthesized_fix_hint(&self.fixes) {
+            note(&mut out, green, "hint", &hint);
+        }
+        for f in &self.fixes {
+            note(&mut out, green, &format!("fix ({})", f.app.as_str()), &f.title);
+            for (l, text) in fix_preview(f, sources) {
+                out.push_str(&format!("{pad}   {blue}{l} |{reset} {green}{}{reset}\n", expand_tabs(&text)));
+            }
+        }
+        note(&mut out, dim, "more", &format!("potato explain {}", self.code));
+        out
+    }
+
+    /// Render for stderr: interactive TTYs get colored `render_tty`, explicit `--pretty` on
+    /// pipes keeps exact `render_pretty`, and default pipes keep exact `one_line`.
+    pub fn render_for_stderr(&self, sources: &SourceMap, pretty: bool, no_color: bool) -> String {
+        let tty = stderr_is_tty();
+        if tty {
+            self.render_tty(sources, color_enabled(no_color))
+        } else if pretty {
+            self.render_pretty(sources, false)
+        } else {
+            format!("{}\n", self.one_line())
+        }
+    }
+}
+
+/// Whether stderr is connected to an interactive terminal.
+pub fn stderr_is_tty() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::io::IsTerminal;
+        std::io::stderr().is_terminal()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+}
+
+static GLOBAL_NO_COLOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Record `--no-color` from the top-level CLI so all subcommands respect it.
+pub fn set_no_color(off: bool) {
+    GLOBAL_NO_COLOR.store(off, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether ANSI color should be emitted to stderr (respects `--no-color`, `NO_COLOR`, `CLICOLOR=0`).
+pub fn color_enabled(no_color_flag: bool) -> bool {
+    if no_color_flag || GLOBAL_NO_COLOR.load(std::sync::atomic::Ordering::Relaxed) || !stderr_is_tty() {
+        return false;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if std::env::var_os("NO_COLOR").is_some() {
+            return false;
+        }
+        if std::env::var("CLICOLOR").ok().as_deref() == Some("0") {
+            return false;
+        }
+        true
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+}
+
+/// Synthesize a readable "did you mean ..." hint from a machine/maybe fix when `hint` is absent.
+fn synthesized_fix_hint(fixes: &[Fix]) -> Option<String> {
+    let f = fixes.first()?;
+    if let Some(rest) = f.title.strip_prefix("use `").and_then(|s| s.strip_suffix('`')) {
+        if !rest.is_empty() && !rest.contains('\n') {
+            return Some(format!("did you mean `{rest}`?"));
+        }
+    }
+    if f.id.contains("did-you-mean") || f.id.contains("typo") {
+        if let Some(edit) = f.edits.first() {
+            if !edit.new.is_empty() {
+                return Some(format!("did you mean `{}`?", edit.new.trim()));
+            }
+        }
+    }
+    None
 }
 
 /// The lines a fix produces (first edit's file, up to 3 lines from the first edit), when the

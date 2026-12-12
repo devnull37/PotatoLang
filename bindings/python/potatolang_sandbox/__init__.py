@@ -201,8 +201,15 @@ def version() -> str:
 # receipts
 
 
+_LIMIT_CODES = frozenset(("R223", "R224", "R225", "R226", "I700", "I701", "I702"))
+
+
+class PotatoError(Exception):
+    """Common base class for all PotatoLang sandbox exceptions."""
+
+
 @dataclass(frozen=True)
-class SandboxError(Exception):
+class SandboxError(PotatoError):
     """Why a run failed: ``code`` is stable (R222 capability, R223 fuel, R224 memory, R225 time,
     R226 output, E1xx check errors, ``EXIT`` for ``exit(n)`` with ``n != 0`` from
     ``Sandbox.eval_compiled_value``, ...); ``line``/``col`` point into the submitted source.
@@ -215,6 +222,16 @@ class SandboxError(Exception):
     line: int = 0
     col: int = 0
     symbol: Optional[str] = None
+
+    @property
+    def is_limit(self) -> bool:
+        """True when the error was a fuel, memory, wall-time, or output budget limit."""
+        return self.code in _LIMIT_CODES
+
+    @property
+    def is_capability_denied(self) -> bool:
+        """True when the error was a denied capability (R222)."""
+        return self.code == "R222"
 
     def __str__(self) -> str:
         at = f"line {self.line}:{self.col}: " if self.line else ""
@@ -272,8 +289,13 @@ class Receipt:
         return self.error.code if self.error else None
 
     def raise_for_error(self) -> "Receipt":
-        """Return self, or raise ``SandboxRunError`` when the run failed."""
+        """Return self, or raise a ``SandboxRunError`` subclass when the run failed."""
         if not self.ok:
+            if self.error is not None:
+                if self.error.is_capability_denied:
+                    raise CapabilityDeniedError(self)
+                if self.error.is_limit:
+                    raise BudgetExceededError(self)
             raise SandboxRunError(self)
         return self
 
@@ -282,20 +304,44 @@ def _error(e: Dict[str, Any]) -> SandboxError:
     return SandboxError(**{k: e.get(k) for k in ("code", "message", "hint", "line", "col", "symbol")})
 
 
-class SandboxRunError(Exception):
-    """A failed run, from ``Receipt.raise_for_error``."""
+class SandboxRunError(PotatoError):
+    """A failed run, from ``Receipt.raise_for_error`` or ``Sandbox.eval_value``."""
 
     def __init__(self, receipt: Receipt):
         self.receipt = receipt
         super().__init__(str(receipt.error) if receipt.error else f"exit code {receipt.exit_code}")
 
+    @property
+    def error(self) -> Optional[SandboxError]:
+        return self.receipt.error
 
-class CompileError(Exception):
+    @property
+    def code(self) -> Optional[str]:
+        return self.receipt.error_code
+
+
+class BudgetExceededError(SandboxRunError):
+    """The sandbox stopped a run for exceeding fuel, memory, wall-time, or output limits."""
+
+
+class CapabilityDeniedError(SandboxRunError):
+    """The sandbox denied a forbidden capability (R222)."""
+
+
+class CompileError(PotatoError):
     """``Sandbox.compile`` found errors; ``receipt`` holds them."""
 
     def __init__(self, receipt: Receipt):
         self.receipt = receipt
         super().__init__(str(receipt.error) if receipt.error else "compile failed")
+
+    @property
+    def error(self) -> Optional[SandboxError]:
+        return self.receipt.error
+
+    @property
+    def code(self) -> Optional[str]:
+        return self.receipt.error_code
 
 
 # ---------------------------------------------------------------------------------------------
@@ -511,6 +557,11 @@ class Sandbox:
         if self._tools:
             return self._with_tools(lambda cb: lib.ptl_sandbox_eval_with_tools_json(req, cb, None))
         return Receipt.from_json(_take_string(lib, lib.ptl_sandbox_eval_json(req)))
+
+    def eval_value(self, code: str) -> Any:
+        """Check, compile, and run ``code`` once, returning its result value directly.
+        Raises ``CapabilityDeniedError``, ``BudgetExceededError``, or ``SandboxRunError`` on failure."""
+        return self.eval(code).raise_for_error().result
 
     def compile(self, code: str) -> CompiledProgram:
         """Compile ``code`` once for this sandbox's dialect and inputs (raises ``CompileError``)."""
@@ -763,6 +814,10 @@ class Workspace:
             self._family.rethrow()
         return Receipt.from_json(text)
 
+    def eval_value(self, code: str, dialect: Optional[str] = None) -> Any:
+        """Run one turn and return its result value directly, raising on failure."""
+        return self.eval(code, dialect=dialect).raise_for_error().result
+
     def variables(self) -> List[str]:
         """The names of the kept variables, in declaration order."""
         with self._family.lock:
@@ -862,3 +917,21 @@ class WorkspaceSnapshot:
 
     def __repr__(self) -> str:
         return "<WorkspaceSnapshot closed>" if self.closed else "<WorkspaceSnapshot>"
+
+
+__all__ = [
+    "BudgetExceededError",
+    "CapabilityDeniedError",
+    "CompileError",
+    "CompiledProgram",
+    "PotatoError",
+    "Receipt",
+    "Sandbox",
+    "SandboxError",
+    "SandboxRunError",
+    "ToolFn",
+    "Workspace",
+    "WorkspaceSnapshot",
+    "library_path",
+    "version",
+]

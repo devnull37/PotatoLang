@@ -56,6 +56,8 @@ export function findPotato() {
   throw new Error("potato not found: build it (cargo build --release --bin potato in potato_lang/) or set PTL_BIN");
 }
 
+const LIMIT_CODES = new Set(["R223", "R224", "R225", "R226", "I700", "I701", "I702"]);
+
 /** A JSON-RPC or tool-level failure (not a sandbox fault: those come back as receipts). */
 export class CodeModeError extends Error {
   constructor(message, { code, data } = {}) {
@@ -64,6 +66,57 @@ export class CodeModeError extends Error {
     this.code = code;
     this.data = data;
   }
+}
+
+/** A throwable sandbox failure, created from a failed `Receipt` (e.g. by `evalValue`). */
+export class SandboxError extends CodeModeError {
+  constructor(err, receipt = null) {
+    const code = err?.code || "R200";
+    const msg = err?.message || "sandbox execution failed";
+    const loc = err?.line ? `line ${err.line}:${err.col || 1}: ` : "";
+    const hint = err?.hint ? ` (hint: ${err.hint})` : "";
+    super(`${loc}${code} ${msg}${hint}`, { code, data: receipt });
+    this.name = "SandboxError";
+    this.code = code;
+    this.errorMessage = msg;
+    this.hint = err?.hint ?? null;
+    this.line = err?.line ?? 0;
+    this.col = err?.col ?? 0;
+    this.symbol = err?.symbol ?? null;
+    this.receipt = receipt;
+  }
+
+  get isLimit() {
+    return LIMIT_CODES.has(this.code);
+  }
+
+  get isCapabilityDenied() {
+    return this.code === "R222";
+  }
+}
+
+/** Raised when a sandboxed program exceeds fuel, memory, wall-time, or output budgets. */
+export class BudgetExceededError extends SandboxError {
+  constructor(err, receipt = null) {
+    super(err, receipt);
+    this.name = "BudgetExceededError";
+  }
+}
+
+/** Raised when a sandboxed program attempts a denied capability (R222). */
+export class CapabilityDeniedError extends SandboxError {
+  constructor(err, receipt = null) {
+    super(err, receipt);
+    this.name = "CapabilityDeniedError";
+  }
+}
+
+/** Turn a failed `Receipt` into the most specific `SandboxError` subclass. */
+export function errorFromReceipt(receipt) {
+  const err = receipt?.error || { code: "EXIT", message: `exit code ${receipt?.exit_code ?? 1}` };
+  if (err.code === "R222") return new CapabilityDeniedError(err, receipt);
+  if (LIMIT_CODES.has(err.code)) return new BudgetExceededError(err, receipt);
+  return new SandboxError(err, receipt);
 }
 
 function serverArgs(o, manifestPath) {
@@ -307,6 +360,13 @@ export class Session {
     return this.client.runCode(code, { ...this.options, ...opts, session_id: this.id });
   }
 
+  /** Run one turn and return its result value directly, throwing a `SandboxError` on failure. */
+  async evalValue(code, opts = {}) {
+    const r = await this.eval(code, opts);
+    if (!r.ok) throw errorFromReceipt(r);
+    return r.result;
+  }
+
   /** Save this session's state as snapshot `snapshotId` (O(1)). */
   snapshot(snapshotId) {
     return this.client.sessionManage("snapshot", { session_id: this.id, snapshot_id: snapshotId });
@@ -331,6 +391,14 @@ export class Session {
   fork(snapshotId, newId, opts = {}) {
     return this.client.fork(snapshotId, newId, opts);
   }
+
+  async [Symbol.asyncDispose]() {
+    try {
+      await this.delete();
+    } catch {
+      // Session may already be deleted or worker already closed.
+    }
+  }
 }
 
 /** The sandbox as a small async API over one `CodeModeClient` worker. */
@@ -343,6 +411,13 @@ export class Sandbox extends CodeModeClient {
   /** Run `code`; resolves with the receipt. */
   eval(code, opts = {}) {
     return this.runCode(code, opts);
+  }
+
+  /** Run `code` and return its result value directly, throwing a `SandboxError` on failure. */
+  async evalValue(code, opts = {}) {
+    const r = await this.eval(code, opts);
+    if (!r.ok) throw errorFromReceipt(r);
+    return r.result;
   }
 
   /** Check `code` without running it. */

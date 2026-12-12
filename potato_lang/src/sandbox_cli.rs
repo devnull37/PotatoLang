@@ -225,6 +225,7 @@ fn run(args: &[String]) -> Result<i32, String> {
     let mut dialect: Option<Dialect> = None;
     let mut inputs: Vec<(String, Value)> = vec![];
     let mut json = false;
+    let mut no_color = false;
     let set_source = |s: Source, source: &mut Option<Source>| {
         if source.is_some() {
             return Err("give one program: a FILE, -e CODE or -".to_string());
@@ -241,6 +242,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 return Ok(0);
             }
             "--json" | "--receipt" if !arg.contains('=') => json = true,
+            "--no-color" if !arg.contains('=') => no_color = true,
             "-e" | "--eval" => {
                 let code = flag_value(args, &mut i, flag_name(arg))?.to_string();
                 set_source(Source::Eval(code), &mut source)?;
@@ -287,13 +289,13 @@ fn run(args: &[String]) -> Result<i32, String> {
     if json {
         println!("{}", receipt.to_json());
     } else {
-        report(&label, &receipt);
+        report(&label, &text, &receipt, no_color);
     }
     Ok(receipt.exit_code)
 }
 
 /// Human output: the program's stdout (or its result), then any error on stderr.
-fn report(label: &str, r: &ExecutionReceipt) {
+fn report(label: &str, source: &str, r: &ExecutionReceipt, no_color: bool) {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(r.stdout.as_bytes());
@@ -304,7 +306,11 @@ fn report(label: &str, r: &ExecutionReceipt) {
     }
     let _ = out.flush();
     if let Some(e) = &r.error {
-        eprintln!("{}", render_error(label, e));
+        if crate::error::render::stderr_is_tty() {
+            eprint!("{}", render_error_tty(label, source, e, crate::error::render::color_enabled(no_color)));
+        } else {
+            eprintln!("{}", render_error(label, e));
+        }
     }
 }
 
@@ -316,4 +322,21 @@ pub fn render_error(label: &str, e: &SandboxError) -> String {
         s.push_str(&format!("\n  hint: {h}"));
     }
     s
+}
+
+/// Interactive TTY rendering of a `SandboxError` with source snippet, caret, and colors.
+pub fn render_error_tty(label: &str, source: &str, e: &SandboxError, color: bool) -> String {
+    let mut d = crate::error::Diag::new(&e.code, &e.message);
+    if e.line > 0 {
+        let col = e.col.max(1);
+        d = d.at(crate::error::Span::on_line(label, e.line, col, col + 1));
+    }
+    if let Some(h) = &e.hint {
+        d = d.hint(h);
+    }
+    if let Some(sym) = &e.symbol {
+        d = d.sym(sym);
+    }
+    let sources = crate::error::SourceMap::single(label, source);
+    d.render_tty(&sources, color)
 }

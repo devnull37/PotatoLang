@@ -5,7 +5,15 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CodeModeClient, CodeModeError, Sandbox, findPotato } from "./index.mjs";
+import {
+  BudgetExceededError,
+  CapabilityDeniedError,
+  CodeModeClient,
+  CodeModeError,
+  Sandbox,
+  SandboxError,
+  findPotato,
+} from "./index.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MANIFEST = join(HERE, "..", "..", "examples", "code_mode_tools.json");
@@ -140,9 +148,33 @@ q = np.array([float(r["qty"]) for r in rows])
     await assert.rejects(sb.eval("1", { dialect: "cobol" }), CodeModeError);
     await assert.rejects(sb.request("no/such/method"), (e) => e instanceof CodeModeError && e.code === -32601);
   });
+
+  test("evalValue throws SandboxError subclasses and sessions support asyncDispose", async () => {
+    assert.equal(await sb.evalValue("sum(range(10))"), 45);
+    await assert.rejects(
+      sb.evalValue("open('/etc/passwd').read()"),
+      (e) => e instanceof CapabilityDeniedError && e instanceof SandboxError && e instanceof CodeModeError && e.code === "R222" && e.isCapabilityDenied && !e.isLimit,
+    );
+    await assert.rejects(
+      sb.evalValue("while True:\n    pass\n", { fuel: 500 }),
+      (e) => e instanceof BudgetExceededError && e instanceof SandboxError && e.code === "R223" && e.isLimit && !e.isCapabilityDenied,
+    );
+    const ws = sb.session("dispose-me");
+    await ws.evalValue("v = 7");
+    assert.equal(await ws.evalValue("v * 6"), 42);
+    await ws[Symbol.asyncDispose]();
+    const list = await sb.sessions();
+    assert.ok(!list.sessions.some((s) => s.id === "dispose-me"));
+  });
 });
 
 describe("CodeModeClient lifecycle", () => {
+  test("Symbol.asyncDispose closes the client", async () => {
+    const client = await CodeModeClient.start({ fuel: 10_000 });
+    assert.equal(client.closed, false);
+    await client[Symbol.asyncDispose]();
+    assert.equal(client.closed, true);
+  });
   test("inline manifests, close() and calls after close", async () => {
     const client = await CodeModeClient.start({
       fuel: 50_000,

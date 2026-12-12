@@ -1,8 +1,8 @@
-# Calls: naive recursive Fibonacci.
-fn fib(n)
+# Calls: naive recursive Fibonacci (Yukon 2.0).
+fn fib(n: int) -> int
     if n < 2
-        ret n
+        return n
     end
-    ret fib(n - 1) + fib(n - 2)
+    return fib(n - 1) + fib(n - 2)
 end
-say fib(30)
+print(fib(30))

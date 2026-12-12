@@ -56,10 +56,40 @@ impl Host for CliHost {
     }
 }
 
+pub const RUN_HELP: &str = "\
+potato run: run a PotatoLang (.ptl) or Python 3 (.py) program
+
+Usage: potato run FILE [options] [-- ARGS...]
+
+Options:
+  --tier vm|jit|interp   execution engine (default: jit)
+  --dialect D            py | ptl | yukon | auto (default: auto by extension)
+  --time                 print wall time in milliseconds
+  --stats                print timing, tier, and dialect summary
+  --seed N               RNG seed (unsigned integer)
+  --input TEXT           provide stdin text
+  --timeout S            wall-clock limit in seconds
+  --output-cap BYTES     stdout byte limit
+  --memory-cap BYTES     memory byte limit
+  --pretty               show source snippet and caret view for errors
+  --format concise|detailed  JSON diagnostic detail level
+  --json                 machine-readable JSON result envelope
+  --stream               stream stdout events as NDJSON
+  --no-sleep             skip sleep() calls (also POTATO_NO_SLEEP=1)
+  --allow-nonfinite      allow NaN/Inf in numeric operations
+  --no-color             disable ANSI colors (also NO_COLOR=1)
+  -- ARGS...             pass arguments to sys.argv
+  -h, --help             show this help
+";
+
 /// Return `None` for commands owned by another work package or legacy execution paths.
 pub fn dispatch(args: &[String]) -> Option<i32> {
     if args.first().map(String::as_str) != Some("run") {
         return None;
+    }
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        print!("{RUN_HELP}");
+        return Some(0);
     }
     let tier = args
         .windows(2)
@@ -79,7 +109,7 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
     let usage = |msg: &str| {
         let u = Usage::new(
             msg,
-            "potato run FILE --tier vm|jit [--json] [--seed N] [--input TEXT]",
+            "potato run FILE --tier vm|jit [--dialect py|ptl|auto] [--json] [--time] [--stats] [--seed N] [--input TEXT]",
         );
         if json {
             println!("{}", u.to_json());
@@ -93,9 +123,12 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
     let mut seed_value = 0u64;
     let mut format = Format::Concise;
     let mut pretty = false;
+    let mut no_color = false;
     let mut no_sleep = std::env::var("POTATO_NO_SLEEP").is_ok_and(|v| v == "1");
     let mut show_time = false;
+    let mut show_stats = false;
     let mut allow_nonfinite = false;
+    let mut dialect_override: Option<crate::py_dialect::Dialect> = None;
     let mut program_args: Vec<String> = Vec::new();
     let mut i = 1;
     while i < args.len() {
@@ -108,7 +141,31 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
             "--tier" => {
                 i += 1;
             }
-            "--tier=vm" | "--tier=jit" | "--json" | "--no-color" => {}
+            "--tier=vm" | "--tier=jit" | "--json" => {}
+            "--no-color" => no_color = true,
+            "--dialect" => {
+                i += 1;
+                let Some(d) = args.get(i).map(String::as_str) else {
+                    return Some(usage("--dialect needs py, ptl, yukon or auto"));
+                };
+                if d == "auto" {
+                    dialect_override = None;
+                } else if let Some(parsed) = crate::py_dialect::Dialect::parse(d) {
+                    dialect_override = Some(parsed);
+                } else {
+                    return Some(usage("--dialect needs py, ptl, yukon or auto"));
+                }
+            }
+            arg if arg.starts_with("--dialect=") => {
+                let d = &arg["--dialect=".len()..];
+                if d == "auto" {
+                    dialect_override = None;
+                } else if let Some(parsed) = crate::py_dialect::Dialect::parse(d) {
+                    dialect_override = Some(parsed);
+                } else {
+                    return Some(usage("--dialect needs py, ptl, yukon or auto"));
+                }
+            }
             "--seed" => {
                 i += 1;
                 let Some(seed) = args.get(i).and_then(|s| s.parse().ok()) else {
@@ -133,9 +190,18 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
             "--pretty" => pretty = true,
             "--no-sleep" => no_sleep = true,
             "--time" => show_time = true,
+            "--stats" => show_stats = true,
+            "--profile" => {
+                let u = Usage::new(
+                    "--profile is a separate subcommand",
+                    "run `potato profile FILE` to profile execution, or `potato run FILE --stats` for timing",
+                );
+                if json { println!("{}", u.to_json()); } else { eprintln!("{}", u.to_text()); }
+                return Some(2);
+            }
             "--allow-nonfinite" => allow_nonfinite = true,
             flag if flag.starts_with('-') => {
-                return Some(usage(&format!("unknown VM option {flag}")))
+                return Some(usage(&format!("unknown run option {flag}")))
             }
             path => {
                 if file.replace(path.to_string()).is_some() {
@@ -167,14 +233,14 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
                     .to_json(format, &crate::error::SourceMap::new())
                 );
             } else {
-                eprintln!("{}", diag.one_line());
+                eprint!("{}", diag.render_for_stderr(&crate::error::SourceMap::new(), pretty, no_color));
             }
             return Some(1);
         }
     };
+    let dialect = dialect_override.unwrap_or_else(|| crate::py_dialect::Dialect::for_path(&file));
     let start = Instant::now();
     ptl_rt::builtins::set_program_args(std::iter::once(file.clone()).chain(program_args).collect());
-    let checked = crate::yukon::check_typed_program(&source, &file);
     let mut runtime = Runtime::new(
         CliHost {
             system: SystemHost::default(),
@@ -184,25 +250,66 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         },
         seed_value,
     );
-    let result = if tier == "jit" {
-        #[cfg(feature = "jit")]
-        { checked.diags.iter().find(|d| d.is_error()).cloned().map_or_else(|| crate::jit::tier::run(&checked.hir, &source, &file, &mut runtime, allow_nonfinite), Err) }
-        #[cfg(not(feature = "jit"))]
-        { unreachable!() }
-    } else { checked
-        .diags
-        .iter()
-        .find(|d| d.is_error())
-        .cloned()
-        .map_or_else(|| yukon::compile_hir(&checked.hir, &source, &file), Err)
-        .and_then(|program| {
-            let mut vm = ptl_vm::Vm::new(&program);
-            vm.max_depth = 1000;
-            vm.allow_nonfinite = allow_nonfinite;
-            vm.run(&mut runtime)
-                .map_err(|error| yukon::diagnostic(error, &source))
-        }) };
-    let elapsed = start.elapsed().as_millis() as u64;
+    let prepared: Result<(crate::yukon::TypedProgram, String, Option<crate::py_dialect::Lowering>), crate::error::Diag> =
+        match dialect {
+            crate::py_dialect::Dialect::Yukon => {
+                let checked = crate::yukon::check_typed_program(&source, &file);
+                if let Some(d) = checked.diags.iter().find(|d| d.is_error()) {
+                    Err(d.clone())
+                } else {
+                    Ok((checked, source.clone(), None))
+                }
+            }
+            crate::py_dialect::Dialect::Python => {
+                let mut loader = |p: &std::path::Path| std::fs::read_to_string(p).map_err(|e| e.to_string());
+                let mut check = |text: &str| crate::yukon::check_typed_unverified(text, &file, &mut loader);
+                match crate::py_dialect::lower_checked(&source, &file, 0, &mut check) {
+                    Ok((lowering, checked)) => {
+                        if let Some(d) = checked.diags.iter().find(|d| d.is_error()) {
+                            Err(lowering.python_diag(d, 0))
+                        } else {
+                            let text = lowering.text.clone();
+                            Ok((checked, text, Some(lowering)))
+                        }
+                    }
+                    Err(diags) => Err(diags
+                        .into_iter()
+                        .find(|d| d.is_error())
+                        .unwrap_or_else(|| crate::error::Diag::new("E100", "invalid Python program"))),
+                }
+            }
+        };
+    let compile_elapsed = start.elapsed();
+    let result = prepared.and_then(|(checked, run_source, lowering)| {
+        let map_err = |d: crate::error::Diag| match &lowering {
+            Some(l) => l.python_diag(&d, 0),
+            None => d,
+        };
+        if tier == "jit" {
+            #[cfg(feature = "jit")]
+            {
+                crate::jit::tier::run(&checked.hir, &run_source, &file, &mut runtime, allow_nonfinite)
+                    .map_err(map_err)
+            }
+            #[cfg(not(feature = "jit"))]
+            {
+                unreachable!()
+            }
+        } else {
+            yukon::compile_hir(&checked.hir, &run_source, &file)
+                .map_err(&map_err)
+                .and_then(|program| {
+                    let mut vm = ptl_vm::Vm::new(&program);
+                    vm.max_depth = 1000;
+                    vm.allow_nonfinite = allow_nonfinite;
+                    vm.truthy = dialect == crate::py_dialect::Dialect::Python;
+                    vm.run(&mut runtime)
+                        .map_err(|error| map_err(yukon::diagnostic(error, &run_source)))
+                })
+        }
+    });
+    let total_elapsed = start.elapsed();
+    let elapsed = total_elapsed.as_millis() as u64;
     let (exit, error) = match result {
         Ok(exit) => (exit, None),
         Err(error) => (1, Some(error)),
@@ -224,13 +331,17 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         );
     } else {
         if let Some(error) = error {
-            if pretty {
-                eprint!("{}", error.render_pretty(&sources, false));
-            } else {
-                eprintln!("{}", error.one_line());
-            }
+            eprint!("{}", error.render_for_stderr(&sources, pretty, no_color));
         }
-        if show_time {
+        if show_stats {
+            let compile_ms = compile_elapsed.as_secs_f64() * 1000.0;
+            let total_ms = total_elapsed.as_secs_f64() * 1000.0;
+            let exec_ms = (total_ms - compile_ms).max(0.0);
+            eprintln!(
+                "stats: total {total_ms:.2} ms (compile {compile_ms:.2} ms, exec {exec_ms:.2} ms) tier={tier} dialect={}",
+                dialect.name()
+            );
+        } else if show_time {
             eprintln!("{elapsed} ms ({tier})");
         }
         let _ = std::io::stdout().flush();

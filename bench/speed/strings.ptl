@@ -1,14 +1,14 @@
-# Text: build a long text piece by piece, then look inside it.
+# Text: build a long text piece by piece, then look inside it (Yukon 2.0).
 var s = ""
-for i in 0..300000
-    s += text(i % 10)
+for i in range(300000)
+    s += str(i % 10)
     if i % 1000 == 999
         s += "\n"
     end
 end
-say len(s)
+print(len(s))
 var words = ""
-for i in 0..20000
-    words = words + "spud{i} "
+for i in range(20000)
+    words = words + f"spud{i} "
 end
-say len(words), len(split(words)), contains(words, "spud19999")
+print(len(words), len(words.split()), "true" if "spud19999" in words else "false")

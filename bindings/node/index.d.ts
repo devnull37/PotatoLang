@@ -54,7 +54,7 @@ export interface RunOptions {
   seed?: number;
 }
 
-export interface SandboxError {
+export interface SandboxErrorData {
   /** R222 capability denied, R223 fuel, R224 memory, R225 time, R226 output, E1xx check, ... */
   code: string;
   message: string;
@@ -80,7 +80,7 @@ export interface Receipt {
   exit_code: number;
   result: unknown;
   stdout: string;
-  error: SandboxError | null;
+  error: SandboxErrorData | null;
   fuel_used: number;
   memory_peak_bytes: number;
   elapsed_ms: number;
@@ -148,9 +148,28 @@ export interface SandboxInfo {
 export declare function findPotato(): string;
 
 export declare class CodeModeError extends Error {
-  code?: number;
+  code?: number | string;
   data?: unknown;
 }
+
+export declare class SandboxError extends CodeModeError {
+  constructor(err: Partial<SandboxErrorData>, receipt?: Receipt | null);
+  code: string;
+  errorMessage: string;
+  hint: string | null;
+  line: number;
+  col: number;
+  symbol: string | null;
+  receipt: Receipt | null;
+  readonly isLimit: boolean;
+  readonly isCapabilityDenied: boolean;
+}
+
+export declare class BudgetExceededError extends SandboxError {}
+
+export declare class CapabilityDeniedError extends SandboxError {}
+
+export declare function errorFromReceipt(receipt: Receipt): SandboxError;
 
 export declare class CodeModeClient {
   static start<T extends CodeModeClient>(this: new (o?: ClientOptions) => T, options?: ClientOptions): Promise<T>;
@@ -183,16 +202,19 @@ export declare class Session {
   readonly client: CodeModeClient;
   readonly id: string;
   eval(code: string, opts?: RunOptions): Promise<Receipt>;
+  evalValue(code: string, opts?: RunOptions): Promise<unknown>;
   snapshot(snapshotId: string): Promise<SessionResult>;
   restore(snapshotId: string): Promise<SessionResult>;
   reset(): Promise<SessionResult>;
   delete(): Promise<SessionResult>;
   fork(snapshotId: string, newId: string, opts?: { dialect?: Dialect }): Promise<Session>;
+  [Symbol.asyncDispose](): Promise<void>;
 }
 
 export declare class Sandbox extends CodeModeClient {
   static strictPython(options?: ClientOptions): Promise<Sandbox>;
   eval(code: string, opts?: RunOptions): Promise<Receipt>;
+  evalValue(code: string, opts?: RunOptions): Promise<unknown>;
   check(code: string, opts?: { dialect?: Dialect }): Promise<CheckResult>;
   info(): Promise<SandboxInfo>;
 }

@@ -1,20 +1,20 @@
-# Loops: integer arithmetic in a counted loop (in a function) and a while loop (top level).
-fn collatz_steps(limit)
+# Loops: integer arithmetic in a counted loop and a while loop (Yukon 2.0).
+fn collatz_steps(limit: int) -> int
     var total = 0
-    for i in 1..limit
+    for i in range(1, limit)
         var n = i
         while n != 1
             if n % 2 == 0
-                n = n / 2
+                n = n // 2
             else
                 n = 3 * n + 1
             end
             total += 1
         end
     end
-    ret total
+    return total
 end
-say collatz_steps(100000)
+print(collatz_steps(100000))
 
 var i = 0
 var acc = 0
@@ -22,4 +22,4 @@ while i < 3000000
     acc = (acc + i * 7) % 1000003
     i += 1
 end
-say acc
+print(acc)
