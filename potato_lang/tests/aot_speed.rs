@@ -345,3 +345,185 @@ print(f'{energy:.9f}')
 ";
     parity_ext(py_nbody, "py-nbody", "py");
 }
+
+fn parity_with_args(source: &str, name: &str, prog_args: &[&str]) {
+    let dir = scratch(name);
+    let input = dir.join("source.ptl");
+    let binary = dir.join("program");
+    std::fs::write(&input, source).unwrap();
+    let potato = env!("CARGO_BIN_EXE_potato");
+    let rt = runtime_archive();
+
+    let baked = Command::new("nice")
+        .env("PTL_AOT_RUNTIME", &rt)
+        .args(["-n", "10", potato, "bake"])
+        .arg(&input)
+        .args(["--to", "exe", "-o"])
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        baked.status.success(),
+        "bake failed for {name}:\n{}",
+        String::from_utf8_lossy(&baked.stderr)
+    );
+
+    let mut vm_cmd = Command::new("nice");
+    vm_cmd.args(["-n", "10", potato, "run"]).arg(&input).args(["--tier", "vm"]);
+    if !prog_args.is_empty() {
+        vm_cmd.arg("--").args(prog_args);
+    }
+    let vm = vm_cmd.output().unwrap();
+
+    let mut aot_cmd = Command::new("nice");
+    aot_cmd.args(["-n", "10"]).arg(&binary).args(prog_args);
+    let aot = aot_cmd.output().unwrap();
+
+    assert_eq!(
+        vm.status.code(),
+        aot.status.code(),
+        "exit code mismatch for {name}\nVM stderr: {}\nAOT stderr: {}",
+        String::from_utf8_lossy(&vm.stderr),
+        String::from_utf8_lossy(&aot.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&vm.stdout),
+        String::from_utf8_lossy(&aot.stdout),
+        "stdout mismatch for {name}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn baked_exe_populates_sys_argv_like_potato_run() {
+    let src = "\
+print(len(sys.argv))
+print(len(sys.argv[0]) > 0)
+for i in range(1, len(sys.argv))
+    print(i, sys.argv[i])
+end
+";
+    parity_with_args(src, "argv-empty", &[]);
+    parity_with_args(src, "argv-two", &["9", "42"]);
+    parity_with_args(src, "argv-mixed", &["hello", "-x", "123", "with spaces"]);
+}
+
+#[test]
+fn fannkuch_redux_baked_eager_copy_bce_and_argv_parity() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let fk_path = manifest_dir.parent().unwrap().join("bench/wide/fannkuch-redux.ptl");
+    let src = std::fs::read_to_string(&fk_path).expect("read fannkuch-redux.ptl");
+
+    let emitted = potatolang::backends::c::emit(&src, "fannkuch-redux.ptl").unwrap();
+    assert!(emitted.code.contains("ptl_copy_scalar("), "expected eager unique-buffer ptl_copy_scalar for perm.copy()");
+    assert!(emitted.code.contains(">>1)"), "expected power-of-2 shift for (k + 1) // 2");
+    assert!(
+        !emitted.code.contains("unique(c,l9,false)") && !emitted.code.contains("unique(c,l2,false)"),
+        "expected unique() elided on perm and p"
+    );
+
+    parity_with_args(&src, "fannkuch-7-42", &["7", "42"]);
+}
+
+#[test]
+fn binary_trees_linear_sum_subtrees_and_large_cache() {
+    let src = "\
+fn check(tree, i: int) -> int
+    if i >= len(tree)
+        return 0
+    end
+    return tree[i] + check(tree, i * 2 + 1) + check(tree, i * 2 + 2)
+end
+fn run_tests() -> int
+    var acc = 0
+    let a = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    for root in range(12)
+        acc = acc * 31 + check(a, root)
+    end
+    let b = [-5, 3, -2, 7, 11]
+    for root in range(6)
+        acc = acc * 31 + check(b, root)
+    end
+    # Depth 16 = 131071 elements (> 65536 old cache cap)
+    for k in range(3)
+        let big = [1] * ((1 << 17) - 1)
+        acc += check(big, 0) + check(big, 1) + check(big, 2)
+    end
+    return acc
+end
+print(run_tests())
+";
+    parity(src, "bt-linear-subtrees");
+}
+
+#[test]
+fn pow2_floordiv_mod_eager_copy_resize_and_bce_edge_cases() {
+    // Power-of-2 floor division and modulo on negative and positive ints.
+    let pow2 = "\
+fn test_pow2(xs: list[int]) -> int
+    var s = 0
+    for i in range(len(xs))
+        let x = xs[i]
+        s += (x // 2) * 3 + (x % 2) * 5 + (x // 4) * 7 + (x % 4) * 11 + (x // 1) + (x % 1)
+    end
+    return s
+end
+print(test_pow2([-9, -8, -7, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 7, 8, 9]))
+";
+    parity(pow2, "pow2-neg-pos");
+
+    // Eager copy where source list changes length (shrink, grow, empty).
+    let resize = "\
+fn work() -> int
+    var a = [1, 2, 3, 4, 5]
+    var b = [10, 20]
+    var c: list[int] = []
+    var total = 0
+    for step in range(4)
+        var p = a.copy()
+        if step == 1
+            p = b.copy()
+        elif step == 2
+            p = c.copy()
+        elif step == 3
+            p = [9, 8, 7, 6, 5, 4, 3, 2]
+        end
+        if len(p) > 0
+            p[0] = p[0] + 100
+            total += p[0] + p[len(p) - 1]
+        end
+    end
+    return total + a[0] + b[0]
+end
+print(work())
+";
+    parity(resize, "eager-copy-resize");
+
+    // BCE negative wrap-around fallback (k - j becomes negative) must match VM!
+    let neg_wrap = "\
+fn work(k: int, hi: int) -> int
+    var p = [10, 20, 30, 40, 50]
+    var s = 0
+    for j in range(hi)
+        s += p[k - j]
+    end
+    return s
+end
+print(work(1, 4))
+";
+    parity(neg_wrap, "bce-neg-wrap");
+
+    // BCE out-of-bounds fallback must trap identically to VM!
+    let oob = "\
+fn work(hi: int) -> int
+    var p = [1, 2, 3]
+    var s = 0
+    for j in range(hi)
+        s += p[j + 1]
+    end
+    return s
+end
+print(work(3))
+";
+    parity(oob, "bce-oob-trap");
+}

@@ -158,26 +158,40 @@ fn run(source: &str, file: &str, dispatch: Option<Dispatch>, runtime: &mut dyn B
 #[no_mangle]
 pub unsafe extern "C" fn ptl_aot_run(source: *const c_char, source_len: usize, file: *const c_char, dispatch: Dispatch,
     metadata: *const u8, metadata_len: usize, entry: u32) -> i32 {
-    let t0 = std::time::Instant::now();
     let trace = std::env::var_os("PTL_AOT_TRACE").is_some();
-    let source = std::str::from_utf8(std::slice::from_raw_parts(source.cast::<u8>(),source_len)).unwrap();
+    let t0 = trace.then(std::time::Instant::now);
+    let source_bytes = std::slice::from_raw_parts(source.cast::<u8>(), source_len);
     let file = CStr::from_ptr(file).to_str().unwrap();
     let seed = std::env::var("POTATO_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    // Populate sys.argv from process arguments (argv[0] = executable path, argv[1..] = user args).
     // --json is a native parity/debugging interface, matching potato run's detailed envelope.
-    let json = std::env::args().any(|s| s == "--json");
+    let raw_args: Vec<String> = std::env::args().collect();
+    let json = raw_args.iter().skip(1).any(|s| s == "--json");
+    let program_args: Vec<String> = if raw_args.is_empty() {
+        vec![file.to_string()]
+    } else if json {
+        raw_args.iter().enumerate()
+            .filter(|(i, s)| *i == 0 || s.as_str() != "--json")
+            .map(|(_, s)| s.clone())
+            .collect()
+    } else {
+        raw_args
+    };
+    ptl_rt::builtins::set_program_args(program_args);
     if json {
         use std::io::Read;
+        let source = std::str::from_utf8(source_bytes).unwrap();
         let mut input = String::new(); std::io::stdin().read_to_string(&mut input).unwrap();
         let mut rt = Runtime::new(AotHost::new(Some(&input)),seed);
-        let result = start(source,file,dispatch,metadata,metadata_len,entry,&mut rt);
+        let result = start(source_bytes,file,dispatch,metadata,metadata_len,entry,&mut rt,trace);
         let (exit,error) = match result { Ok(n) => (n,"null".into()), Err(d) => (1,d.to_json_detailed(&crate::error::SourceMap::single(file,source))) };
         println!("{{\"exit\":{exit},\"stdout\":{},\"error\":{error}}}",crate::error::json_str(&rt.host.memory.as_ref().unwrap().output));
         exit
     } else {
         let mut rt = Runtime::new(AotHost::new(None),seed);
-        if trace { eprintln!("aot: runtime ready {:?}",t0.elapsed()); }
-        let result = match start(source,file,dispatch,metadata,metadata_len,entry,&mut rt) { Ok(n) => n, Err(d) => { eprintln!("{}",d.one_line()); 1 } };
-        if trace { eprintln!("aot: program done {:?}",t0.elapsed()); }
+        if let Some(t0) = t0 { eprintln!("aot: runtime ready {:?}",t0.elapsed()); }
+        let result = match start(source_bytes,file,dispatch,metadata,metadata_len,entry,&mut rt,trace) { Ok(n) => n, Err(d) => { eprintln!("{}",d.one_line()); 1 } };
+        if let Some(t0) = t0 { eprintln!("aot: program done {:?}",t0.elapsed()); }
         result
     }
 }
@@ -185,16 +199,17 @@ pub unsafe extern "C" fn ptl_aot_run(source: *const c_char, source_len: usize, f
 mod metadata;
 pub(crate) use metadata::encode as encode_metadata;
 
-unsafe fn start(source: &str, file: &str, dispatch: Dispatch, metadata: *const u8,
-    metadata_len: usize, entry: u32, runtime: &mut dyn BuiltinContext) -> Result<i32, Diag> {
+unsafe fn start(source_bytes: &[u8], file: &str, dispatch: Dispatch, metadata: *const u8,
+    metadata_len: usize, entry: u32, runtime: &mut dyn BuiltinContext, trace: bool) -> Result<i32, Diag> {
     if metadata.is_null() || std::env::var_os("PTL_AOT_EAGER").is_some() {
+        let source = std::str::from_utf8(source_bytes).unwrap();
         return run(source,file,Some(dispatch),runtime);
     }
     // Only layout/import descriptions are needed by native code. The checked HIR,
     // bytecode and source maps are built only if execution needs diagnostic replay.
-    let t = std::time::Instant::now();
+    let t = trace.then(std::time::Instant::now);
     let lower = metadata::decode(std::slice::from_raw_parts(metadata,metadata_len));
-    if std::env::var_os("PTL_AOT_TRACE").is_some() { eprintln!("aot: metadata decoded {:?}",t.elapsed()); }
+    if let Some(t) = t { eprintln!("aot: metadata decoded {:?}",t.elapsed()); }
     let mut host = hosts::HostState { runtime, module: &lower.module, hosts: &lower.hosts,
         fault: None, exit: None, events: Default::default(), hot: std::ptr::null_mut(),
         allow_nonfinite: false, entries: &[], entry_ids: &[], prepared_entry: None };
@@ -203,6 +218,7 @@ unsafe fn start(source: &str, file: &str, dispatch: Dispatch, metadata: *const u
     let status = dispatch(&mut ctx,entry,std::ptr::null(),out.as_mut_ptr(),0);
     if let Some(exit) = host.exit { return Ok(exit); }
     if status == 0 { return Ok(0); }
+    let source = std::str::from_utf8(source_bytes).unwrap();
     let mut replay = hosts::Replay { events: std::mem::take(&mut host.events),
         pure: Runtime::new(MemoryHost::default(),0) };
     run(source,file,None,&mut replay)
@@ -219,6 +235,40 @@ pub unsafe extern "C" fn ptl_aot_list_new(ctx: *mut RtCtx, ty: u32, n: i64) -> *
     let t = state.module.ty(i::TyRef(ty));
     let p = abi::list_alloc(native_values::info(state.module,t),n.max(0) as usize);
     if p.is_null() { (*ctx).raise("list allocation failed"); }
+    p
+}
+/// Uninitialized scalar list allocator for callers that immediately overwrite every element.
+/// Uses the exact same layout/alignment (16) and global allocator as `ptl_jit::abi::list_alloc`.
+#[no_mangle]
+pub unsafe extern "C" fn ptl_aot_list_new_uninit(ctx: *mut RtCtx, ty: u32, n: i64) -> *mut abi::ListHdr {
+    let state = &*((*ctx).user as *const hosts::HostState<'_>);
+    let t = state.module.ty(i::TyRef(ty));
+    let info = native_values::info(state.module, t);
+    let len = n.max(0) as usize;
+    if info.has_rc {
+        let p = abi::list_alloc(info, len);
+        if p.is_null() { (*ctx).raise("list allocation failed"); }
+        return p;
+    }
+    let layout = len
+        .checked_mul(info.size)
+        .and_then(|b| b.checked_add(abi::LIST_DATA as usize))
+        .filter(|&b| b <= abi::MAX_LIST_BYTES)
+        .and_then(|b| std::alloc::Layout::from_size_align(b, 16).ok());
+    let Some(layout) = layout else {
+        (*ctx).raise("list allocation failed");
+        return std::ptr::null_mut();
+    };
+    let raw = std::alloc::alloc(layout);
+    if raw.is_null() {
+        (*ctx).raise("list allocation failed");
+        return std::ptr::null_mut();
+    }
+    let p = raw as *mut abi::ListHdr;
+    (*p).rc = 1;
+    (*p).len = len as i64;
+    (*p).cap = len as i64;
+    (*p).info = info;
     p
 }
 #[no_mangle]

@@ -32,6 +32,9 @@ pub(super) struct ProvenAdditive {
     pub idx_param: usize,
     pub base_val: i64,
     pub body_expr: String,         // C expression over `data`, `len`, `i`, and `fn{id}p(data, len, ...)`
+    /// `(branch, data_coeff, node_const)` when `base_val == 0` and the body is purely additive
+    /// over `data[i]` + constants + all `branch` children `branch*i + 1..=branch*i + branch`.
+    pub linear_sum: Option<(i64, i64, i64)>,
 }
 
 /// Analyze whether a `Bound::Doubling` function is a purely additive int-list reduction with
@@ -94,6 +97,9 @@ pub(super) fn proven_additive(m: &Module, f: &Function, id: usize, bound: &Bound
     // Walk ret_expr, resolving single-def temporaries, checking only +, -, data[i], small consts, and self-calls.
     let mut children: Vec<(i64, i64)> = vec![];
     let mut ops = 0usize;
+    let mut all_add = true;
+    let mut data_count = 0i64;
+    let mut const_sum = 0i64;
     fn emit_pure(
         e: &Expr,
         id: usize,
@@ -104,19 +110,28 @@ pub(super) fn proven_additive(m: &Module, f: &Function, id: usize, bound: &Bound
         defs: &HashMap<LocalId, &Expr>,
         children: &mut Vec<(i64, i64)>,
         ops: &mut usize,
+        all_add: &mut bool,
+        data_count: &mut i64,
+        const_sum: &mut i64,
         depth: usize,
     ) -> Option<String> {
         if depth > 24 || *ops > 16 { return None; }
         match &e.kind {
-            ExprKind::I64(n) if n.abs() <= 1024 => Some(format!("INT64_C({n})")),
+            ExprKind::I64(n) if n.abs() <= 1024 => {
+                *const_sum = const_sum.saturating_add(*n);
+                Some(format!("INT64_C({n})"))
+            }
             ExprKind::Local(l) => {
                 let d = defs.get(l)?;
-                emit_pure(d, id, list_id, idx_id, list_param, idx_param, defs, children, ops, depth + 1)
+                emit_pure(d, id, list_id, idx_id, list_param, idx_param, defs, children, ops, all_add, data_count, const_sum, depth + 1)
             }
             ExprKind::Index(a, b) => {
                 let al = copy_of(a, defs).or(match &a.kind { ExprKind::Local(l) => Some(*l), _ => None })?;
                 let bl = copy_of(b, defs).or(match &b.kind { ExprKind::Local(l) => Some(*l), _ => None })?;
-                if al == list_id && bl == idx_id { Some("data[i]".into()) } else { None }
+                if al == list_id && bl == idx_id {
+                    *data_count += 1;
+                    Some("data[i]".into())
+                } else { None }
             }
             ExprKind::Call(c, args) if c.0 as usize == id && args.len() == 2 => {
                 let fl = copy_of(&args[list_param], defs).or(match &args[list_param].kind { ExprKind::Local(l) => Some(*l), _ => None })?;
@@ -130,14 +145,18 @@ pub(super) fn proven_additive(m: &Module, f: &Function, id: usize, bound: &Bound
             }
             ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub), a, b) => {
                 *ops += 1;
-                let x = emit_pure(a, id, list_id, idx_id, list_param, idx_param, defs, children, ops, depth + 1)?;
-                let y = emit_pure(b, id, list_id, idx_id, list_param, idx_param, defs, children, ops, depth + 1)?;
+                if *op == BinOp::Sub { *all_add = false; }
+                let x = emit_pure(a, id, list_id, idx_id, list_param, idx_param, defs, children, ops, all_add, data_count, const_sum, depth + 1)?;
+                let y = emit_pure(b, id, list_id, idx_id, list_param, idx_param, defs, children, ops, all_add, data_count, const_sum, depth + 1)?;
                 Some(format!("({x}{}{y})", if *op == BinOp::Add { "+" } else { "-" }))
             }
             _ => None,
         }
     }
-    let body_expr = emit_pure(ret_expr, id, list_id, idx_id, list_param, idx_param, &defs, &mut children, &mut ops, 0)?;
+    let body_expr = emit_pure(
+        ret_expr, id, list_id, idx_id, list_param, idx_param, &defs,
+        &mut children, &mut ops, &mut all_add, &mut data_count, &mut const_sum, 0,
+    )?;
     if children.is_empty() { return None; }
     // All children must share the same branching factor `a` and have distinct offsets `c` in `1..=a`
     // so that every subtree visits strictly disjoint indices in `0..len`.
@@ -146,7 +165,17 @@ pub(super) fn proven_additive(m: &Module, f: &Function, id: usize, bound: &Bound
     for &(a, c_off) in &children {
         if a != branch || !seen_c.insert(c_off) { return None; }
     }
-    Some(ProvenAdditive { list_param, idx_param, base_val, body_expr })
+    let linear_sum = if base_val == 0
+        && all_add
+        && children.len() as i64 == branch
+        && (0..=4).contains(&data_count)
+        && const_sum.abs() <= 1024
+    {
+        Some((branch, data_count, const_sum))
+    } else {
+        None
+    };
+    Some(ProvenAdditive { list_param, idx_param, base_val, body_expr, linear_sum })
 }
 
 fn writes(f:&Function)->Vec<usize> {local_accesses(f).iter().map(|a|a.1).collect()}
