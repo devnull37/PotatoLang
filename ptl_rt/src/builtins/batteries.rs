@@ -68,10 +68,10 @@ pub(crate) fn call<H: Host>(rt: &mut Runtime<H>, name: &str, a: &Args) -> RtResu
             rt.host.write_file(text(a.req(1, "path")?)?, &s)?;
             Value::None
         }
-        "csv.loads" => rows_value(parse_csv(text(a.req(0, "s")?)?, delimiter(a)?)?),
-        "csv.read" => rows_value(parse_csv(&rt.host.read_file(text(a.req(0, "path")?)?)?, delimiter(a)?)?),
-        "csv.loads_dicts" => dicts_value(parse_csv(text(a.req(0, "s")?)?, delimiter(a)?)?)?,
-        "csv.read_dicts" => dicts_value(parse_csv(&rt.host.read_file(text(a.req(0, "path")?)?)?, delimiter(a)?)?)?,
+        "csv.loads" => parse_csv_rows(text(a.req(0, "s")?)?, delimiter(a)?)?,
+        "csv.read" => parse_csv_rows(&rt.host.read_file(text(a.req(0, "path")?)?)?, delimiter(a)?)?,
+        "csv.loads_dicts" => parse_csv_dicts(text(a.req(0, "s")?)?, delimiter(a)?)?,
+        "csv.read_dicts" => parse_csv_dicts(&rt.host.read_file(text(a.req(0, "path")?)?)?, delimiter(a)?)?,
         "csv.dumps" => Value::str(&write_csv(&table(a.req(0, "rows")?)?, delimiter(a)?)),
         "csv.write" => {
             rt.host.write_file(text(a.req(0, "path")?)?, &write_csv(&table(a.req(1, "rows")?)?, delimiter(a)?))?;
@@ -250,89 +250,298 @@ fn delimiter(a: &Args) -> RtResult<char> {
         _ => Err(Fault::wrong_type("delimiter must be one character")),
     }
 }
-/// CSV text into rows of fields (Python `csv.reader` with the default dialect). Fields that
-/// need no unquoting borrow the text.
-fn parse_csv(s: &str, delim: char) -> RtResult<Vec<Vec<Cow<'_, str>>>> {
+/// Scan one CSV field starting at `*pos` in `s` (ASCII delimiter `d`).
+/// Updates `*pos` to point at the delimiter, newline, or EOF right after the field.
+#[inline]
+fn next_csv_field<'a>(
+    s: &'a str,
+    b: &'a [u8],
+    pos: &mut usize,
+    delim: char,
+    d: u8,
+    started: &mut bool,
+) -> RtResult<Cow<'a, str>> {
+    let n = b.len();
+    let start = *pos;
+    let mut i = start;
+    while i < n {
+        let c = b[i];
+        if c == d || c == b'\n' || c == b'\r' || c == b'"' {
+            break;
+        }
+        i += 1;
+    }
+    if i < n && b[i] == b'"' {
+        let mut f = String::from(&s[start..i]);
+        let mut quoted = false;
+        let mut end = n;
+        let mut it = s[i..].char_indices().peekable();
+        while let Some((off, c)) = it.next() {
+            if quoted {
+                if c == '"' {
+                    if it.peek().map(|p| p.1) == Some('"') {
+                        it.next();
+                        f.push('"');
+                    } else {
+                        quoted = false;
+                    }
+                } else {
+                    f.push(c);
+                }
+            } else if c == '"' && f.is_empty() {
+                quoted = true;
+            } else if c == delim || c == '\n' || c == '\r' {
+                end = i + off;
+                break;
+            } else {
+                f.push(c);
+            }
+        }
+        if quoted {
+            return Err(io("csv: unterminated quoted field"));
+        }
+        *pos = end;
+        *started = true;
+        Ok(Cow::Owned(f))
+    } else {
+        if i > start {
+            *started = true;
+        }
+        *pos = i;
+        Ok(Cow::Borrowed(&s[start..i]))
+    }
+}
+
+/// Convert a parsed CSV field to a `Value`: inline SSO-7 strings bypass the interner completely.
+#[inline]
+fn csv_cell<'a>(field: Cow<'a, str>, interner: &mut super::Interner<'a>) -> Value {
+    match field {
+        Cow::Borrowed(b) => {
+            if b.len() <= 7 {
+                Value::Str(crate::Str::new(b))
+            } else {
+                interner.get(b)
+            }
+        }
+        Cow::Owned(o) => Value::Str(crate::Str::from(o)),
+    }
+}
+
+/// Stream CSV directly into `list[list[str]]` without an intermediate `Vec<Vec<Cow>>`.
+fn parse_csv_rows(s: &str, delim: char) -> RtResult<Value> {
     if !delim.is_ascii() || matches!(delim, '"' | '\n' | '\r') {
-        return Ok(parse_csv_chars(s, delim)?.into_iter().map(|r| r.into_iter().map(Cow::Owned).collect()).collect());
+        let rows = parse_csv_chars(s, delim)?;
+        let mut strings = super::Interner::new();
+        return Ok(Value::list(
+            rows.iter()
+                .map(|r| Value::list(r.iter().map(|c| strings.get(c)).collect()))
+                .collect(),
+        ));
     }
     let d = delim as u8;
     let b = s.as_bytes();
     let n = b.len();
-    let (mut rows, mut row): (Vec<Vec<Cow<'_, str>>>, Vec<Cow<'_, str>>) = (Vec::new(), Vec::new());
+    let mut strings = super::Interner::new();
+    let mut out = Vec::new();
+    let mut row: Vec<Value> = Vec::new();
     let mut started = false;
-    let mut i = 0;
+    let mut pos = 0;
     loop {
-        // One field: scan plain bytes; a quote hands the rest of the field to the exact
-        // character machine of `parse_csv_chars`.
-        let start = i;
-        while i < n && b[i] != d && b[i] != b'\n' && b[i] != b'\r' && b[i] != b'"' {
-            i += 1;
-        }
-        let field = if i < n && b[i] == b'"' {
-            let mut f = String::from(&s[start..i]);
-            let mut quoted = false;
-            let mut end = n;
-            let mut it = s[i..].char_indices().peekable();
-            while let Some((off, c)) = it.next() {
-                if quoted {
-                    if c == '"' {
-                        if it.peek().map(|p| p.1) == Some('"') {
-                            it.next();
-                            f.push('"');
-                        } else {
-                            quoted = false;
-                        }
-                    } else {
-                        f.push(c);
-                    }
-                } else if c == '"' && f.is_empty() {
-                    quoted = true;
-                } else if c == delim || c == '\n' || c == '\r' {
-                    end = i + off;
-                    break;
-                } else {
-                    f.push(c);
-                }
-            }
-            if quoted {
-                return Err(io("csv: unterminated quoted field"));
-            }
-            i = end;
-            started = true;
-            Cow::Owned(f)
-        } else {
-            if i > start {
-                started = true;
-            }
-            Cow::Borrowed(&s[start..i])
-        };
-        if i >= n {
+        let field = next_csv_field(s, b, &mut pos, delim, d, &mut started)?;
+        if pos >= n {
             if started || !field.is_empty() {
-                row.push(field);
-                rows.push(row);
+                row.push(csv_cell(field, &mut strings));
+                out.push(Value::list(row));
             }
-            return Ok(rows);
+            return Ok(Value::list(out));
         }
-        if b[i] == d {
-            row.push(field);
+        if b[pos] == d {
+            row.push(csv_cell(field, &mut strings));
             started = true;
-            i += 1;
+            pos += 1;
         } else {
-            if b[i] == b'\r' && b.get(i + 1) == Some(&b'\n') {
-                i += 1;
+            if b[pos] == b'\r' && b.get(pos + 1) == Some(&b'\n') {
+                pos += 1;
             }
-            i += 1;
+            pos += 1;
             if started || !field.is_empty() {
-                row.push(field);
+                row.push(csv_cell(field, &mut strings));
             }
-            // The next row most likely has as many fields: one allocation, no regrowth.
             let width = row.len();
-            rows.push(std::mem::replace(&mut row, Vec::with_capacity(width)));
+            let done = std::mem::replace(&mut row, Vec::with_capacity(width));
+            out.push(Value::list(done));
             started = false;
         }
     }
 }
+
+/// Stream CSV directly into `list[dict[str, str | None]]` using a shared `DictShape` across all
+/// rows (zero per-row key allocations/refcounting, zero `Vec<Vec<Cow>>` intermediate).
+fn parse_csv_dicts(s: &str, delim: char) -> RtResult<Value> {
+    if !delim.is_ascii() || matches!(delim, '"' | '\n' | '\r') {
+        let rows = parse_csv_chars(s, delim)?;
+        return dicts_value_owned(rows);
+    }
+    let d = delim as u8;
+    let b = s.as_bytes();
+    let n = b.len();
+    if n == 0 {
+        return Ok(Value::list(Vec::new()));
+    }
+    // Parse header row.
+    let mut header: Vec<crate::Str> = Vec::new();
+    let mut started = false;
+    let mut pos = 0;
+    loop {
+        let field = next_csv_field(s, b, &mut pos, delim, d, &mut started)?;
+        if pos >= n {
+            if started || !field.is_empty() {
+                header.push(crate::Str::new(&field));
+            }
+            return Ok(Value::list(Vec::new()));
+        }
+        if b[pos] == d {
+            header.push(crate::Str::new(&field));
+            started = true;
+            pos += 1;
+        } else {
+            if b[pos] == b'\r' && b.get(pos + 1) == Some(&b'\n') {
+                pos += 1;
+            }
+            pos += 1;
+            if started || !field.is_empty() {
+                header.push(crate::Str::new(&field));
+            }
+            break;
+        }
+    }
+    if header.is_empty() {
+        return Ok(Value::list(Vec::new()));
+    }
+    let ncols = header.len();
+    let distinct = header
+        .iter()
+        .enumerate()
+        .all(|(i, a)| header[..i].iter().all(|b| a != b));
+    let est_rows = ((n.saturating_sub(pos)) / pos.max(8) + 8).min(65536);
+    let mut out = Vec::with_capacity(est_rows);
+    let mut interners: Vec<super::Interner<'_>> = (0..ncols).map(|_| super::Interner::new()).collect();
+
+    if distinct {
+        let shape = crate::dict::DictShape::from_distinct_strs(header);
+        let mut vals = Vec::with_capacity(ncols);
+        while pos < n {
+            let mut row_started = false;
+            let mut col = 0usize;
+            loop {
+                let field = next_csv_field(s, b, &mut pos, delim, d, &mut row_started)?;
+                if pos >= n {
+                    if row_started || !field.is_empty() {
+                        if col < ncols {
+                            vals.push(csv_cell(field, &mut interners[col]));
+                        }
+                        col += 1;
+                    }
+                    break;
+                }
+                if b[pos] == d {
+                    if col < ncols {
+                        vals.push(csv_cell(field, &mut interners[col]));
+                    }
+                    col += 1;
+                    row_started = true;
+                    pos += 1;
+                } else {
+                    if b[pos] == b'\r' && b.get(pos + 1) == Some(&b'\n') {
+                        pos += 1;
+                    }
+                    pos += 1;
+                    if row_started || !field.is_empty() {
+                        if col < ncols {
+                            vals.push(csv_cell(field, &mut interners[col]));
+                        }
+                        col += 1;
+                    }
+                    break;
+                }
+            }
+            if col > 0 {
+                while vals.len() < ncols {
+                    vals.push(Value::None);
+                }
+                let row_vals = std::mem::replace(&mut vals, Vec::with_capacity(ncols));
+                out.push(Value::Dict(Dict::from_shape_vec(shape.clone(), row_vals)));
+            }
+        }
+        return Ok(Value::list(out));
+    }
+
+    // Duplicate column names: keep first position and last value (Python csv.DictReader).
+    let keys: Vec<(i64, Value)> = header
+        .into_iter()
+        .map(|k| {
+            let h = k.py_hash();
+            (h, Value::Str(k))
+        })
+        .collect();
+    let mut row_cells: Vec<Value> = Vec::with_capacity(ncols);
+    while pos < n {
+        let mut row_started = false;
+        row_cells.clear();
+        loop {
+            let field = next_csv_field(s, b, &mut pos, delim, d, &mut row_started)?;
+            if pos >= n {
+                if row_started || !field.is_empty() {
+                    let col = row_cells.len();
+                    if col < ncols {
+                        row_cells.push(csv_cell(field, &mut interners[col]));
+                    } else {
+                        row_cells.push(Value::None);
+                    }
+                }
+                break;
+            }
+            if b[pos] == d {
+                let col = row_cells.len();
+                if col < ncols {
+                    row_cells.push(csv_cell(field, &mut interners[col]));
+                } else {
+                    row_cells.push(Value::None);
+                }
+                row_started = true;
+                pos += 1;
+            } else {
+                if b[pos] == b'\r' && b.get(pos + 1) == Some(&b'\n') {
+                    pos += 1;
+                }
+                pos += 1;
+                if row_started || !field.is_empty() {
+                    let col = row_cells.len();
+                    if col < ncols {
+                        row_cells.push(csv_cell(field, &mut interners[col]));
+                    } else {
+                        row_cells.push(Value::None);
+                    }
+                }
+                break;
+            }
+        }
+        if !row_cells.is_empty() {
+            let mut dict = Dict::with_capacity(ncols);
+            for (i, (hash, k)) in keys.iter().enumerate() {
+                let v = if i < row_cells.len() {
+                    std::mem::replace(&mut row_cells[i], Value::None)
+                } else {
+                    Value::None
+                };
+                dict.insert_hashed(*hash, k.clone(), v);
+            }
+            out.push(Value::Dict(dict));
+        }
+    }
+    Ok(Value::list(out))
+}
+
 /// The reference CSV machine (any delimiter), one character at a time.
 fn parse_csv_chars(s: &str, delim: char) -> RtResult<Vec<Vec<String>>> {
     let (mut rows, mut row, mut field) = (Vec::new(), Vec::new(), String::new());
@@ -379,15 +588,11 @@ fn parse_csv_chars(s: &str, delim: char) -> RtResult<Vec<Vec<String>>> {
     }
     Ok(rows)
 }
-fn rows_value(rows: Vec<Vec<Cow<'_, str>>>) -> Value {
-    let mut strings = super::Interner::new();
-    Value::list(rows.iter().map(|r| Value::list(r.iter().map(|s| strings.cow(s)).collect())).collect())
-}
-/// `csv.DictReader` rows: every row's dict shares the header's key strings (and their hashes).
-fn dicts_value(rows: Vec<Vec<Cow<'_, str>>>) -> RtResult<Value> {
+
+fn dicts_value_owned(rows: Vec<Vec<String>>) -> RtResult<Value> {
     let mut it = rows.into_iter();
     let header = it.next().unwrap_or_default();
-    let keys = header
+    let keys: Vec<(i64, Value)> = header
         .iter()
         .map(|h| {
             let k = Value::str(h);
@@ -396,23 +601,30 @@ fn dicts_value(rows: Vec<Vec<Cow<'_, str>>>) -> RtResult<Value> {
         })
         .collect::<RtResult<Vec<_>>>()?;
     let rest: Vec<_> = it.collect();
-    // One interner per column: categorical columns share their strings, unique ones opt out.
     let mut strings: Vec<super::Interner<'_>> = keys.iter().map(|_| super::Interner::new()).collect();
     let mut out = Vec::with_capacity(rest.len());
-    // A header of distinct names builds each row without lookups; a repeated name keeps the
-    // first position and the last value, as `insert` gives (csv.DictReader).
-    let distinct = keys.iter().enumerate().all(|(i, (_, a))| keys[..i].iter().all(|(_, b)| !a.py_eq(b)));
-    for r in rest.iter().filter(|r| !r.is_empty()) {
-        if distinct {
-            let cells = keys.iter().zip(strings.iter_mut()).enumerate().map(|(i, ((hash, k), interner))| {
-                (*hash, k.clone(), r.get(i).map_or(Value::None, |v| interner.cow(v)))
-            });
-            out.push(Value::Dict(Dict::from_distinct_hashed(cells)));
-            continue;
+    let distinct = keys
+        .iter()
+        .enumerate()
+        .all(|(i, (_, a))| keys[..i].iter().all(|(_, b)| !a.py_eq(b)));
+    if distinct && !keys.is_empty() {
+        let shape = crate::dict::DictShape::from_distinct_strs(
+            header.iter().map(|h| crate::Str::new(h)).collect(),
+        );
+        let ncols = shape.len();
+        for r in rest.iter().filter(|r| !r.is_empty()) {
+            let mut vals = Vec::with_capacity(ncols);
+            for i in 0..ncols {
+                vals.push(r.get(i).map_or(Value::None, |v| strings[i].get(v)));
+            }
+            out.push(Value::Dict(Dict::from_shape_vec(shape.clone(), vals)));
         }
+        return Ok(Value::list(out));
+    }
+    for r in rest.iter().filter(|r| !r.is_empty()) {
         let mut d = Dict::with_capacity(keys.len());
         for (i, (hash, k)) in keys.iter().enumerate() {
-            d.insert_hashed(*hash, k.clone(), r.get(i).map_or(Value::None, |v| strings[i].cow(v)));
+            d.insert_hashed(*hash, k.clone(), r.get(i).map_or(Value::None, |v| strings[i].get(v)));
         }
         out.push(Value::Dict(d));
     }
@@ -764,9 +976,9 @@ mod csv_tests {
     /// Rows under distinct and repeated header names: as `insert` one key at a time gives.
     #[test]
     fn dict_rows_match_one_insert_at_a_time() {
-        for text in ["a,b,c\n1,2,3\n4,5\n\n6,7,8,9\n", "a,b,a\nx,y,z\n1,2\n", "k\nv\n", "a,b\n", ""] {
-            let Value::List(rows) = dicts_value(parse_csv(text, ',').unwrap()).unwrap() else { panic!() };
-            let parsed = parse_csv(text, ',').unwrap();
+        for text in ["a,b,c\n1,2,3\n4,5\n\n6,7,8,9\n", "a,b,a\nx,y,z\n1,2\n", "k\nv\n", "a,b\n", "", "a,b\n1,"] {
+            let Value::List(rows) = parse_csv_dicts(text, ',').unwrap() else { panic!() };
+            let parsed = parse_csv_chars(text, ',').unwrap();
             let header = parsed.first().cloned().unwrap_or_default();
             let want: Vec<Dict> = parsed[1.min(parsed.len())..]
                 .iter()
@@ -799,7 +1011,22 @@ mod csv_tests {
         for delim in [',', ';', '\t', '|', 'é'] {
             for case in cases {
                 let text = case.replace(',', &delim.to_string());
-                let fast = parse_csv(&text, delim).map(|rows| rows.into_iter().map(|r| r.into_iter().map(|c| c.into_owned()).collect::<Vec<_>>()).collect::<Vec<_>>());
+                let fast = parse_csv_rows(&text, delim).map(|v| {
+                    let Value::List(rows) = v else { panic!() };
+                    rows.as_slice()
+                        .iter()
+                        .map(|r| {
+                            let Value::List(cols) = r else { panic!() };
+                            cols.as_slice()
+                                .iter()
+                                .map(|c| {
+                                    let Value::Str(s) = c else { panic!() };
+                                    s.as_str().to_owned()
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<Vec<_>>()
+                });
                 let reference = parse_csv_chars(&text, delim);
                 assert_eq!(fast.as_ref().ok(), reference.as_ref().ok(), "{text:?} with {delim:?}");
                 assert_eq!(fast.is_err(), reference.is_err(), "{text:?} with {delim:?}");

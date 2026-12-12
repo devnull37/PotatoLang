@@ -1,7 +1,7 @@
 //! R2 builtin library. Tiers call `Runtime::call` / `method`, supply a `Host`, and
 //! implement `Caller` for user functions. Mutation takes an explicit mutable receiver.
 //! `exit` returns `CallResult::Exit`; it never exits the embedding process.
-use crate::{Dict, Fault, List, Range, RtResult, Set, Value};
+use crate::{Dict, Fault, List, Range, RtResult, Set, Str, Value};
 use crate::{
     fmt,
     num::{self, Number, NumericFault},
@@ -91,6 +91,10 @@ impl<'a> Interner<'a> {
     }
     const RECENT: usize = 8;
     pub(crate) fn get(&mut self, s: &'a str) -> Value {
+        // Inline SSO-7 strings allocate nothing and compare in one instruction: skip interning.
+        if s.len() <= 7 {
+            return Value::Str(Str::new(s));
+        }
         // Mostly-unique text (ids, prices) stops the interning: it only costs there.
         if s.len() > Self::MAX_LEN || (self.misses > 64 && self.misses > 4 * self.hits) {
             return Value::str(s);
@@ -115,12 +119,6 @@ impl<'a> Interner<'a> {
             self.map.insert(s, v.clone());
         }
         v
-    }
-    pub(crate) fn cow(&mut self, s: &std::borrow::Cow<'a, str>) -> Value {
-        match s {
-            std::borrow::Cow::Borrowed(b) => self.get(b),
-            std::borrow::Cow::Owned(o) => Value::str(o),
-        }
     }
 }
 
@@ -275,8 +273,16 @@ impl<H: host::Host> Runtime<H> {
         caller: &mut dyn Caller,
     ) -> RtResult<CallResult> {
         if let Some(r) = fast_builtin(name, args, kwargs) {
-            // Pure builtins need no capability; the budget check still follows.
-            if crate::sandbox::active() {
+            // O(1) non-allocating pure scalar builtins need no capability and allocate nothing;
+            // budgets are still enforced on every fuel grant and allocator limit trip.
+            // `str(big)` can allocate, so poll when `str` is called on a non-small value.
+            let may_alloc = name == "str"
+                && !matches!(
+                    args.first(),
+                    Some(Value::None | Value::Int(_) | Value::Float(_) | Value::Bool(_))
+                        | Some(Value::Str(_))
+                );
+            if may_alloc && crate::sandbox::active() {
                 crate::sandbox::poll()?;
             }
             return r.map(CallResult::Value);
@@ -560,7 +566,7 @@ impl<H: host::Host> Runtime<H> {
                     .ok_or_else(|| {
                         Fault::out_of_range("chr() argument must be a Unicode scalar")
                     })?;
-                Value::str(&c.to_string())
+                Value::Str(Str::from_char(c))
             }
             "any" | "all" => {
                 let mut result = name == "all";
@@ -613,7 +619,7 @@ impl<H: host::Host> Runtime<H> {
                         .collect(),
                 )
             }
-            "read_file" => Value::str(&self.host.read_file(text(a.req(0, "path")?)?)?),
+            "read_file" => Value::Str(Str::from(self.host.read_file(text(a.req(0, "path")?)?)?)),
             "write_file" => {
                 self.host
                     .write_file(text(a.req(0, "path")?)?, text(a.req(1, "s")?)?)?;
@@ -1255,12 +1261,191 @@ fn sum(xs: &Value, start: &Value) -> RtResult<Value> {
         Number::Int(i) => Value::Int(i),
     })
 }
+/// Exact IEEE-754 fast path (Clinger's theorem) for plain ASCII decimals `[+-]?[0-9]+(\.[0-9]+)?`
+/// with <= 15 significant digits and <= 9 fractional digits: both the integer mantissa (< 2^53)
+/// and `10^frac` (<= 10^9 < 2^53) are exact in `f64`, so one division is guaranteed correctly
+/// rounded to the exact bit of `str::parse::<f64>()`.
+#[inline]
+pub(crate) fn fast_parse_float_ascii(s: &str) -> Option<f64> {
+    const POW10: [f64; 10] = [
+        1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9,
+    ];
+    let b = s.as_bytes();
+    if b.is_empty() || b.len() > 17 {
+        return None;
+    }
+    let mut i = 0;
+    let neg = match b[0] {
+        b'-' => {
+            i = 1;
+            true
+        }
+        b'+' => {
+            i = 1;
+            false
+        }
+        _ => false,
+    };
+    if i == b.len() {
+        return None;
+    }
+    let mut acc: u64 = 0;
+    let mut digits: usize = 0;
+    let mut frac: usize = 0;
+    let mut seen_dot = false;
+    while i < b.len() {
+        let c = b[i];
+        let d = c.wrapping_sub(b'0');
+        if d < 10 {
+            digits += 1;
+            if digits > 15 {
+                return None;
+            }
+            acc = acc * 10 + d as u64;
+            if seen_dot {
+                frac += 1;
+                if frac > 9 {
+                    return None;
+                }
+            }
+        } else if c == b'.' && !seen_dot {
+            seen_dot = true;
+        } else {
+            return None;
+        }
+        i += 1;
+    }
+    if digits == 0 {
+        return None;
+    }
+    let val = if frac == 0 {
+        acc as f64
+    } else {
+        (acc as f64) / POW10[frac]
+    };
+    Some(if neg { -val } else { val })
+}
+
+/// Format an `i64` directly into a `Str` without intermediate `String` heap allocation
+/// (zero heap allocations for all values fitting in SSO-7, i.e. `-999_999..=9_999_999`).
+#[inline]
+pub fn int_to_str(n: i64) -> Str {
+    if (0..10).contains(&n) {
+        return Str::from_char((b'0' + n as u8) as char);
+    }
+    let mut buf = [0u8; 24];
+    let mut pos = buf.len();
+    let neg = n < 0;
+    let mut v = n.unsigned_abs();
+    while v > 0 {
+        pos -= 1;
+        buf[pos] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    if neg {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    let s = unsafe { std::str::from_utf8_unchecked(&buf[pos..]) };
+    Str::from_ascii(s)
+}
+
 fn parse_float(s: &str) -> RtResult<f64> {
+    if let Some(f) = fast_parse_float_ascii(s) {
+        return Ok(f);
+    }
     let s = unicode::decimal_ascii(s);
     num::parse_float(s.trim_matches(|c| unicode::flags(c) & 8 != 0))
         .map(Number::as_float)
         .map_err(|e| e.into_fault("float conversion", false))
 }
+
+/// Resolved 1-argument pure scalar builtins for direct VM dispatch without string matching.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ScalarBuiltin {
+    Int = 0,
+    Float = 1,
+    Len = 2,
+    Str = 3,
+    Abs = 4,
+    Bool = 5,
+    Ord = 6,
+    Chr = 7,
+}
+
+#[inline]
+pub fn resolve_scalar_builtin(name: &str) -> Option<ScalarBuiltin> {
+    Some(match name {
+        "int" => ScalarBuiltin::Int,
+        "float" => ScalarBuiltin::Float,
+        "len" => ScalarBuiltin::Len,
+        "str" => ScalarBuiltin::Str,
+        "abs" => ScalarBuiltin::Abs,
+        "bool" => ScalarBuiltin::Bool,
+        "ord" => ScalarBuiltin::Ord,
+        "chr" => ScalarBuiltin::Chr,
+        _ => return None,
+    })
+}
+
+/// Execute a resolved 1-arg pure scalar builtin directly from a register value.
+/// Returns `None` if the argument is a tensor or a large container for `str` (caller takes generic path).
+#[inline]
+pub fn call_scalar_builtin(id: ScalarBuiltin, x: &Value) -> Option<RtResult<Value>> {
+    if matches!(x, Value::Tensor(_)) {
+        return None;
+    }
+    Some(match id {
+        ScalarBuiltin::Int => match x {
+            Value::Int(n) => Ok(Value::Int(*n)),
+            Value::Str(s) => strings::parse_integer(s.as_str(), 10).map(Value::Int),
+            _ => convert_int(Some(x), None).map(Value::Int),
+        },
+        ScalarBuiltin::Float => match x {
+            Value::Float(f) => Ok(Value::Float(*f)),
+            Value::Int(n) => Ok(Value::Float(*n as f64)),
+            Value::Str(s) => parse_float(s.as_str()).map(Value::Float),
+            _ => number(x).map(|n| Value::Float(n.as_float())),
+        },
+        ScalarBuiltin::Len => x.len().and_then(size_int).map(Value::Int),
+        ScalarBuiltin::Str => match x {
+            Value::Str(s) => Ok(Value::Str(s.clone())),
+            Value::Int(n) => Ok(Value::Str(int_to_str(*n))),
+            Value::Bool(b) => Ok(Value::Str(Str::from_ascii(if *b { "True" } else { "False" }))),
+            Value::None => Ok(Value::Str(Str::from_ascii("None"))),
+            Value::Float(_) => Ok(Value::str(&fmt::str(x))),
+            _ => return None,
+        },
+        ScalarBuiltin::Abs => match x {
+            Value::Int(n) => n
+                .checked_abs()
+                .map(Value::Int)
+                .ok_or_else(|| Fault::out_of_range("int overflow in abs")),
+            Value::Float(f) => Ok(Value::Float(f.abs())),
+            _ => number(x).and_then(|n| numeric(n.abs(), "abs")),
+        },
+        ScalarBuiltin::Bool => truth(x).map(Value::Bool),
+        ScalarBuiltin::Ord => {
+            let Value::Str(s) = x else { return None };
+            let mut cs = s.as_str().chars();
+            let c = cs
+                .next()
+                .filter(|_| cs.next().is_none())
+                .ok_or_else(|| Fault::wrong_type("ord() needs one Unicode scalar"));
+            c.map(|c| Value::Int(c as i64))
+        }
+        ScalarBuiltin::Chr => {
+            let Value::Int(i) = x else { return None };
+            u32::try_from(*i)
+                .ok()
+                .and_then(char::from_u32)
+                .map(|c| Value::Str(Str::from_char(c)))
+                .ok_or_else(|| Fault::out_of_range("chr() argument must be a Unicode scalar"))
+        }
+    })
+}
+
 /// `int`, `float`, `len` and `str` of one positional, non-tensor argument: the hottest pure
 /// builtins in data scripts. No handler before the general `match` in `call_unchecked` claims
 /// these names (a test checks), so this gives exactly its results and faults without walking
@@ -1279,7 +1464,13 @@ pub fn fast_builtin(name: &str, args: &[Value], kwargs: &Keywords) -> Option<RtR
         }
         .map(Value::Float),
         "len" => x.len().and_then(size_int).map(Value::Int),
-        "str" => Ok(Value::str(&fmt::str(x))),
+        "str" => match x {
+            Value::Str(s) => Ok(Value::Str(s.clone())),
+            Value::Int(n) => Ok(Value::Str(int_to_str(*n))),
+            Value::Bool(b) => Ok(Value::Str(Str::from_ascii(if *b { "True" } else { "False" }))),
+            Value::None => Ok(Value::Str(Str::from_ascii("None"))),
+            _ => Ok(Value::str(&fmt::str(x))),
+        },
         _ => return None,
     })
 }

@@ -64,6 +64,20 @@ pub enum Compare {
     Is,
     IsNot,
 }
+impl Compare {
+    #[inline]
+    pub fn flip(self) -> Option<Self> {
+        Some(match self {
+            Self::Eq => Self::Eq,
+            Self::Ne => Self::Ne,
+            Self::Lt => Self::Gt,
+            Self::Le => Self::Ge,
+            Self::Gt => Self::Lt,
+            Self::Ge => Self::Le,
+            _ => return None,
+        })
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
     /// P5 native entry after the bytecode call binder/default prologue.
@@ -146,7 +160,31 @@ pub enum Op {
     TryBegin(u32, u32, u32),
     /// Leave the innermost `try` body normally.
     TryEnd,
+    // --- Fused adaptive superinstructions (installed only in `Adaptive.code`, never in `Proto.code`) ---
+    /// Resolved 1-arg pure scalar builtin (`int`, `float`, `len`, `str`, `abs`, `bool`, `ord`, `chr`).
+    CallScalar1(Reg, Reg, ptl_rt::builtins::ScalarBuiltin),
+    /// Fused `Next(tmp, it, exit); GlobalSet(g, tmp)`.
+    NextGlobal(u32, Reg, u32),
+    /// Fused `Next(tmp, it, exit); Move(d, tmp)`.
+    NextLocal(Reg, Reg, u32),
+    /// Fused `GlobalGet(a, g); Const(i, k); Index(d, a, i); [Clear]` with shape inline cache.
+    IndexGlobalConst(Reg, u32, u32, u8),
+    /// Fused `[Check(s)]; [Move(a, s)]; Const(i, k); Index(d, a/s, i); [Clear]` with shape inline cache.
+    IndexLocalConst(Reg, Reg, u32, u8),
+    /// Fused `GlobalGet + Const + Index + [Clear] + CallScalar1` borrowing `&Value` from shape cache.
+    IndexGlobalConstScalar(Reg, u32, u32, ptl_rt::builtins::ScalarBuiltin, u8),
+    /// Fused `Const(c, k); Compare(cmp, d, reg, c); Branch(d, want, target)`.
+    CompareConstBranch(Compare, Reg, u32, u32, bool, u8),
+    /// Fused `GlobalGet(a, g); Const(c, k); Compare(cmp, d, a, c); Branch(d, want, target)`.
+    CompareGlobalConstBranch(Compare, u32, u32, u32, bool, u8),
+    /// Fused `PlaceGet(global); Const(int); Binary(Add|Sub); PlaceSet(global)`.
+    IncGlobalConst(u32, i32, u8),
+    /// Fused `PlaceGet(local); Const(int); Binary(Add|Sub); PlaceSet(local)`.
+    IncLocalConst(Reg, i32, u8),
+    /// Fused `d[k] = d.get(k, default) op rhs` in a single dict probe (plan stored in `Adaptive.accums`).
+    DictAccum(u32),
 }
+const _: () = assert!(std::mem::size_of::<Op>() <= 24);
 impl Op {
     pub fn name(self) -> &'static str {
         match self {
@@ -223,11 +261,59 @@ impl Op {
             Self::Fail(..) => "Fail",
             Self::TryBegin(..) => "TryBegin",
             Self::TryEnd => "TryEnd",
+            Self::CallScalar1(..) => "CallScalar1",
+            Self::NextGlobal(..) => "NextGlobal",
+            Self::NextLocal(..) => "NextLocal",
+            Self::IndexGlobalConst(..) => "IndexGlobalConst",
+            Self::IndexLocalConst(..) => "IndexLocalConst",
+            Self::IndexGlobalConstScalar(..) => "IndexGlobalConstScalar",
+            Self::CompareConstBranch(..) => "CompareConstBranch",
+            Self::CompareGlobalConstBranch(..) => "CompareGlobalConstBranch",
+            Self::IncGlobalConst(..) => "IncGlobalConst",
+            Self::IncLocalConst(..) => "IncLocalConst",
+            Self::DictAccum(..) => "DictAccum",
         }
     }
 
     pub(crate) fn is_specialized(self) -> bool {
-        matches!(self, Self::GlobalCached(..) | Self::IntAdd(..) | Self::IntSub(..) | Self::IntMul(..) | Self::IntFloorDiv(..) | Self::IntMod(..) | Self::IntBitAnd(..) | Self::IntBitOr(..) | Self::IntBitXor(..) | Self::FloatAdd(..) | Self::FloatSub(..) | Self::FloatMul(..) | Self::FloatDiv(..) | Self::FloatFloorDiv(..) | Self::FloatMod(..) | Self::FloatPow(..) | Self::TextAdd(..) | Self::CompareInt(..) | Self::CompareFloat(..) | Self::CompareText(..) | Self::CallDirect(..) | Self::CallUser(..) | Self::AttrCached(..) | Self::SetAttrCached(..))
+        matches!(
+            self,
+            Self::GlobalCached(..)
+                | Self::IntAdd(..)
+                | Self::IntSub(..)
+                | Self::IntMul(..)
+                | Self::IntFloorDiv(..)
+                | Self::IntMod(..)
+                | Self::IntBitAnd(..)
+                | Self::IntBitOr(..)
+                | Self::IntBitXor(..)
+                | Self::FloatAdd(..)
+                | Self::FloatSub(..)
+                | Self::FloatMul(..)
+                | Self::FloatDiv(..)
+                | Self::FloatFloorDiv(..)
+                | Self::FloatMod(..)
+                | Self::FloatPow(..)
+                | Self::TextAdd(..)
+                | Self::CompareInt(..)
+                | Self::CompareFloat(..)
+                | Self::CompareText(..)
+                | Self::CallDirect(..)
+                | Self::CallUser(..)
+                | Self::AttrCached(..)
+                | Self::SetAttrCached(..)
+                | Self::CallScalar1(..)
+                | Self::NextGlobal(..)
+                | Self::NextLocal(..)
+                | Self::IndexGlobalConst(..)
+                | Self::IndexLocalConst(..)
+                | Self::IndexGlobalConstScalar(..)
+                | Self::CompareConstBranch(..)
+                | Self::CompareGlobalConstBranch(..)
+                | Self::IncGlobalConst(..)
+                | Self::IncLocalConst(..)
+                | Self::DictAccum(..)
+        )
     }
     pub fn patch(&mut self, target: u32) {
         match self {
