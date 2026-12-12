@@ -9,6 +9,7 @@
 //! interpreter, the VM and the bakers until R3/P1 move them onto this one.
 
 pub mod ast;
+pub(crate) mod fx;
 pub mod lexer;
 pub mod parser;
 pub mod resolver;
@@ -22,7 +23,7 @@ pub use resolver::{check_program, check_with_loader, resolve_program, CheckedPro
 pub mod hir;
 pub mod checker;
 mod signatures;
-pub use checker::{check_typed_fast, check_typed_program, check_typed_unverified, check_typed_with_loader, infer_program, TypedProgram};
+pub use checker::{check_typed_fast, check_typed_program, check_typed_sandbox, check_typed_unverified, check_typed_with_loader, infer_program, SandboxCheckOpts, TypedProgram};
 pub mod type_query;
 pub mod type_cli;
 /// F9 symbolic tensor constraints, entry guards and named-axis lowering.

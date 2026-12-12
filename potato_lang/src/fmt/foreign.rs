@@ -402,6 +402,9 @@ fn remap_diag(d: &mut Diag, map: &SourceMap<'_>) {
 // The F3 lexer reserves ! at field depth zero for !r/!s/!a. Repair foreign unary !
 // before lexing. Skip ordinary literals, field literals, comments and doubled braces.
 fn fstring_bangs(src: &str, file: &str) -> Vec<Edit> {
+    if !src.contains('!') {
+        return Vec::new();
+    }
     let cs: Vec<_> = src.chars().collect(); let mut i = 0; let mut out = Vec::new();
     let mut line = 1; let mut col = 1;
     while i < cs.len() {

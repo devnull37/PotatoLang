@@ -7,6 +7,7 @@
 //! binding IDs at every name occurrence, so F8 and the execution tiers need no string lookup.
 //! `check_program` combines parsing, resolution and compiler verification of published fixes.
 use super::ast::*;
+use super::fx::{FxHashMap, FxHashSet};
 use super::parse_program;
 use crate::fmt::foreign::parse_program_unverified;
 use crate::error::diag::{sort_diags, App, Diag, Fix, Span};
@@ -77,6 +78,7 @@ pub struct Resolution {
 #[derive(Debug, Clone)]
 pub struct Module {
     pub file: String,
+    pub source: String,
     pub program: Program,
     pub resolution: Box<Resolution>,
 }
@@ -110,7 +112,7 @@ pub fn check_with_loader_unverified(source: &str, file: &str, loader: &mut dyn F
 }
 
 fn check_with_loader_impl(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>, verified: bool, host_fs: bool) -> CheckedProgram {
-    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: !verified, host_fs };
+    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: !verified, skip_warnings: false, canonical: false, host_fs };
     let mut checked = ctx.check(source, file);
     // M5 owns this additive diagnostic pass; inference remains in F8.
     let ml = super::ml::warnings(&checked.program, &checked.resolution, source, file);
@@ -137,15 +139,28 @@ fn check_with_loader_impl(source: &str, file: &str, loader: &mut dyn FnMut(&Path
 /// errors (the sandbox): no fix verification (it checks the program again per fix) and no
 /// warning-only passes.
 pub fn check_with_loader_fast(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>) -> CheckedProgram {
-    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: true, host_fs: false };
+    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: true, skip_warnings: true, canonical: false, host_fs: false };
     ctx.check(source, file)
+}
+
+/// Fast sandbox check with optional canonical-only parsing (skips foreign normalizer for
+/// machine-generated Yukon) and optional in-place AST capture of the last top-level expression.
+pub(crate) fn check_with_loader_sandbox(
+    source: &str,
+    file: &str,
+    canonical: bool,
+    capture_after_line: Option<usize>,
+    loader: &mut dyn FnMut(&Path) -> Result<String, String>,
+) -> (CheckedProgram, bool) {
+    let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: true, skip_warnings: true, canonical, host_fs: false };
+    ctx.check_with_capture(source, file, capture_after_line)
 }
 
 /// Resolve an already parsed AST. Syntax diagnostics belong to `parse_program`; use
 /// `check_program` to publish fixes (it verifies them against both stages).
 pub fn resolve_program(program: &Program, source: &str, file: &str) -> Resolution {
     let mut loader = |path: &Path| std::fs::read_to_string(path).map_err(|e| e.to_string());
-    let mut ctx = Project { loader: &mut loader, active: HashSet::new(), cache: HashMap::new(), fast: false, host_fs: true };
+    let mut ctx = Project { loader: &mut loader, active: HashSet::new(), cache: HashMap::new(), fast: false, skip_warnings: false, canonical: false, host_fs: true };
     ctx.active.insert(PathBuf::from(file));
     let mut result = Resolver::new(source, file, &mut ctx).run(program);
     verify(&mut result.diags, source, file, &mut ctx);
@@ -158,36 +173,83 @@ struct Project<'a> {
     cache: HashMap<PathBuf, Result<Module, String>>,
     /// Parse without fix verification (callers that drop fixes, and fix verification itself).
     fast: bool,
+    /// Skip warning-only resolver work (unused bindings, E109 let/var count pass).
+    skip_warnings: bool,
+    /// Source is already canonical Yukon (skip `fmt::foreign` normalizer).
+    canonical: bool,
     /// True only when imports come from the real host filesystem (never for sandbox loaders).
     host_fs: bool,
 }
 impl Project<'_> {
     fn check(&mut self, source: &str, file: &str) -> CheckedProgram {
-        let (program, mut diags) = if self.fast { parse_program_unverified(source, file) } else { parse_program(source, file) };
+        self.check_with_capture(source, file, None).0
+    }
+    fn check_with_capture(&mut self, source: &str, file: &str, capture_after_line: Option<usize>) -> (CheckedProgram, bool) {
+        let (mut program, mut diags) = if self.canonical {
+            super::parser::parse_program_unverified(source, file)
+        } else if self.fast {
+            parse_program_unverified(source, file)
+        } else {
+            parse_program(source, file)
+        };
+        let captured = match capture_after_line {
+            Some(after_line) if !diags.iter().any(Diag::is_error) => try_capture_last(&mut program, after_line),
+            _ => false,
+        };
         let path = PathBuf::from(file);
         let inserted = self.active.insert(path.clone());
         let resolution = Resolver::new(source, file, self).run(&program);
         if inserted { self.active.remove(&path); }
         diags.extend(resolution.diags.iter().cloned());
         sort_diags(&mut diags);
-        CheckedProgram { program, resolution, diags }
+        (CheckedProgram { program, resolution, diags }, captured)
     }
     fn import(&mut self, path: &Path) -> Result<Module, String> {
         if self.active.contains(path) { return Err("cyclic import".into()); }
         if self.active.len() >= 100 { return Err("import nesting exceeds 100 modules".into()); }
         if let Some(module) = self.cache.get(path) { return module.clone(); }
+        let was_canonical = self.canonical;
+        // Imported user modules may use non-canonical Yukon syntax.
+        self.canonical = false;
         let result = (self.loader)(path).and_then(|source| {
             let file = path.to_string_lossy().replace('\\', "/");
             let checked = self.check(&source, &file);
             if let Some(error) = checked.diags.iter().find(|d| d.is_error()) {
                 Err(format!("{}: {}", error.at.as_ref().map(Span::render).unwrap_or(file), error.msg))
             } else {
-                Ok(Module { file, program: checked.program, resolution: Box::new(checked.resolution) })
+                Ok(Module { file, source, program: checked.program, resolution: Box::new(checked.resolution) })
             }
         });
+        self.canonical = was_canonical;
         self.cache.insert(path.to_path_buf(), result.clone());
         result
     }
+}
+
+/// Rewrite the last top-level expression statement into `let __sandbox_result = <expr>` in place,
+/// preserving exact source positions without reparsing.
+fn try_capture_last(program: &mut Program, after_line: usize) -> bool {
+    let Some(last) = program.body.last() else { return false };
+    let StmtKind::Expr(e) = &last.kind else { return false };
+    if last.pos.col != 1 || (last.pos.line as usize) <= after_line {
+        return false;
+    }
+    if matches!(&e.kind, ExprKind::Call { func, .. } if matches!(&func.kind, ExprKind::Name(n) if matches!(n.as_str(), "print" | "exit" | "fail"))) {
+        return false;
+    }
+    let Some(stmt) = program.body.last_mut() else { return false };
+    let pos = stmt.pos;
+    let StmtKind::Expr(value) = std::mem::replace(&mut stmt.kind, StmtKind::Error) else {
+        unreachable!()
+    };
+    stmt.kind = StmtKind::Bind {
+        mutable: false,
+        target: Target::Name("__sandbox_result".into(), Pos::new(0, 0, 0, 0)),
+        annotation: None,
+        value,
+    };
+    stmt.pos = pos;
+    true
 }
 
 fn verify(diags: &mut [Diag], source: &str, file: &str, ctx: &mut Project<'_>) {
@@ -262,19 +324,24 @@ struct Resolver<'s, 'p, 'a> {
     event: usize,
     loops: usize,
     in_fn: bool,
-    missing: HashSet<(ScopeId, String)>,
+    missing: FxHashSet<(ScopeId, String)>,
     /// Names made inside a block that has ended, with the declaration position (for E123 hints).
-    closed: HashMap<(ScopeId, String), Pos>,
+    closed: FxHashMap<(ScopeId, String), Pos>,
     /// Hoisted names (declared later in the same function or file) that an earlier block's own
     /// declaration of the same name temporarily hides; restored when that block ends.
     shadowed: Vec<(ScopeId, String, BindingId)>,
-    assignment_counts: HashMap<(ScopeId, String), usize>,
+    assignment_counts: FxHashMap<(ScopeId, String), usize>,
 }
 impl<'s, 'p, 'a> Resolver<'s, 'p, 'a> {
     fn new(source: &'s str, file: &'s str, project: &'p mut Project<'a>) -> Self {
-        let mut r = Self { source, file, lines: source.split('\n').collect(), project, result: Resolution::default(), scope: 0, event: 0, loops: 0, in_fn: false, missing: HashSet::new(), closed: HashMap::new(), shadowed: Vec::new(), assignment_counts: HashMap::new() };
+        let host_fs = project.host_fs;
+        let mut r = Self { source, file, lines: source.split('\n').collect(), project, result: Resolution::default(), scope: 0, event: 0, loops: 0, in_fn: false, missing: FxHashSet::default(), closed: FxHashMap::default(), shadowed: Vec::new(), assignment_counts: FxHashMap::default() };
         r.scope = r.new_scope(None, None, false);
-        r.result.edition = crate::pkg::edition_of(file, source);
+        r.result.edition = if host_fs {
+            crate::pkg::edition_of(file, source)
+        } else {
+            crate::pkg::header_edition(source).unwrap_or_else(|| crate::pkg::CURRENT_EDITION.into())
+        };
         if !crate::pkg::SUPPORTED_EDITIONS.contains(&r.result.edition.as_str()) {
             let d = r.diag("E130", Pos::new(1, 1, 1, 1), format!("unsupported edition `{}`; this compiler supports {}", r.result.edition, crate::pkg::SUPPORTED_EDITIONS.join(", ")));
             r.result.diags.push(d);
@@ -294,9 +361,13 @@ impl<'s, 'p, 'a> Resolver<'s, 'p, 'a> {
         self.result.builtins.reserve(program.body.len() / 2);
         self.result.scopes[0].names.reserve(program.body.len() / 2);
         self.collect(&program.body);
-        self.count_deep(&program.body);
+        if !self.project.skip_warnings {
+            self.count_deep(&program.body);
+        }
         self.block(&program.body);
-        self.warnings();
+        if !self.project.skip_warnings {
+            self.warnings();
+        }
         sort_diags(&mut self.result.diags);
         self.result
     }
@@ -591,7 +662,9 @@ impl<'s, 'p, 'a> Resolver<'s, 'p, 'a> {
                     self.declare(&p.name, p.name_pos, if p.mutable { BindingKind::MutableParam } else { BindingKind::Param }, p.pos, p.mutable, p.annotation.clone(), p.annotation.as_ref().and_then(type_receiver), None);
                 }
                 self.collect(body);
-                self.count_deep(body);
+                if !self.project.skip_warnings {
+                    self.count_deep(body);
+                }
                 let (in_fn, loops) = (self.in_fn, self.loops);
                 self.in_fn = true; self.loops = 0;
                 self.block(body);
@@ -602,7 +675,9 @@ impl<'s, 'p, 'a> Resolver<'s, 'p, 'a> {
                 self.scope = self.new_scope(Some(0), Some(format!("test \"{name}\"")), false);
                 self.result.scope_at.insert(stmt.pos, self.scope);
                 self.collect(body);
-                self.count_deep(body);
+                if !self.project.skip_warnings {
+                    self.count_deep(body);
+                }
                 let (in_fn, loops) = (self.in_fn, self.loops);
                 self.in_fn = false; self.loops = 0;
                 self.block(body);

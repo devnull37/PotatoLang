@@ -1,12 +1,28 @@
 //! F8: whole-program inference and static checking. Parameters are inferred from all call sites;
 //! an incompatible call-site join becomes Any. Locals, returns and annotations remain checked.
 use super::ast::*;
+use super::fx::{FxHashMap, FxHashSet};
 use super::hir::{accepts, join, BoundaryGuard, FunctionType, Hir, Ty};
 use super::resolver::{self, BindingId, BindingKind, Resolution, ScopeId};
 use super::signatures::{registry, Pattern, Signature};
 use crate::error::diag::{sort_diags, App, Diag, Fix};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+
+/// Options controlling fast sandbox checking.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SandboxCheckOpts {
+    /// Input is already canonical Yukon (e.g., emitted by `py_dialect`): skip `fmt::foreign`.
+    pub canonical: bool,
+    /// Python dialect semantics: truthy conditions, `int -> float` / `None -> Optional` widening,
+    /// empty container `Any` fallback, strict `str + non-str` rejection, truthy `filter`.
+    pub python: bool,
+    /// If set, rewrite the last top-level expression statement (after this line) into
+    /// `let __sandbox_result = <expr>` in the AST without reparsing.
+    pub capture_after_line: Option<usize>,
+    /// Skip warning-only passes (`W507`, resolver unused warnings).
+    pub skip_warnings: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct TypedProgram {
@@ -31,10 +47,13 @@ pub fn check_typed_unverified(
     loader: &mut dyn FnMut(&Path) -> Result<String, String>,
 ) -> TypedProgram {
     let checked = resolver::check_with_loader_unverified(source, file, loader);
-    let (hir, mut types) = infer_program(&checked.program, &checked.resolution, source, file);
     let mut diags = checked.diags;
+    let has_extern = has_extern_fn(&checked.program);
+    let (hir, mut types) = infer_program_owned(checked.program, checked.resolution, source, file, SandboxCheckOpts::default());
     diags.append(&mut types);
-    diags.extend(crate::ffi::validate(&checked.program, file));
+    if has_extern {
+        diags.extend(crate::ffi::validate(&hir.program, file));
+    }
     sort_diags(&mut diags);
     TypedProgram { hir, diags }
 }
@@ -45,13 +64,43 @@ pub fn check_typed_fast(
     file: &str,
     loader: &mut dyn FnMut(&Path) -> Result<String, String>,
 ) -> TypedProgram {
-    let checked = resolver::check_with_loader_fast(source, file, loader);
-    let (hir, mut types) = infer_program(&checked.program, &checked.resolution, source, file);
+    check_typed_sandbox(
+        source,
+        file,
+        SandboxCheckOpts {
+            canonical: false,
+            python: false,
+            capture_after_line: None,
+            skip_warnings: true,
+        },
+        loader,
+    )
+    .0
+}
+/// Fast sandbox check with optional canonical parse, Python mode, and AST-level result capture.
+/// Moves `Program` and `Resolution` into `Hir` without deep-cloning.
+pub fn check_typed_sandbox(
+    source: &str,
+    file: &str,
+    opts: SandboxCheckOpts,
+    loader: &mut dyn FnMut(&Path) -> Result<String, String>,
+) -> (TypedProgram, bool) {
+    let (checked, captured) = resolver::check_with_loader_sandbox(
+        source,
+        file,
+        opts.canonical,
+        opts.capture_after_line,
+        loader,
+    );
     let mut diags = checked.diags;
+    let has_extern = has_extern_fn(&checked.program);
+    let (hir, mut types) = infer_program_owned(checked.program, checked.resolution, source, file, opts);
     diags.append(&mut types);
-    diags.extend(crate::ffi::validate(&checked.program, file));
+    if has_extern {
+        diags.extend(crate::ffi::validate(&hir.program, file));
+    }
     sort_diags(&mut diags);
-    TypedProgram { hir, diags }
+    (TypedProgram { hir, diags }, captured)
 }
 pub fn check_typed_with_loader(
     source: &str,
@@ -59,10 +108,13 @@ pub fn check_typed_with_loader(
     loader: &mut dyn FnMut(&Path) -> Result<String, String>,
 ) -> TypedProgram {
     let checked = resolver::check_with_loader(source, file, loader);
-    let (hir, mut types) = infer_program(&checked.program, &checked.resolution, source, file);
     let mut diags = checked.diags;
+    let has_extern = has_extern_fn(&checked.program);
+    let (hir, mut types) = infer_program_owned(checked.program, checked.resolution, source, file, SandboxCheckOpts::default());
     diags.append(&mut types);
-    diags.extend(crate::ffi::validate(&checked.program,file));
+    if has_extern {
+        diags.extend(crate::ffi::validate(&hir.program, file));
+    }
     sort_diags(&mut diags);
     // Check fixes against the complete pipeline. No recursive fix verification is needed.
     let baseline = diags.clone();
@@ -75,7 +127,7 @@ pub fn check_typed_with_loader(
                 return false;
             };
             let c = resolver::check_with_loader_unverified(&src, file, loader);
-            let (_, ts) = infer_program(&c.program, &c.resolution, &src, file);
+            let (_, ts) = infer_program_owned(c.program, c.resolution, &src, file, SandboxCheckOpts { skip_warnings: true, ..Default::default() });
             let mut ds = c.diags;
             ds.extend(ts);
             if f.app == App::Maybe {
@@ -95,6 +147,9 @@ pub fn check_typed_with_loader(
     }
     TypedProgram { hir, diags }
 }
+fn has_extern_fn(program: &Program) -> bool {
+    program.body.iter().any(|s| crate::ffi::declared(s).is_some())
+}
 /// Type an already resolved AST. This API deliberately does not mutate the resolver's tables.
 pub fn infer_program(
     program: &Program,
@@ -102,18 +157,57 @@ pub fn infer_program(
     source: &str,
     file: &str,
 ) -> (Hir, Vec<Diag>) {
+    infer_program_owned(program.clone(), resolution.clone(), source, file, SandboxCheckOpts::default())
+}
+fn infer_program_owned(
+    program: Program,
+    resolution: Resolution,
+    source: &str,
+    file: &str,
+    opts: SandboxCheckOpts,
+) -> (Hir, Vec<Diag>) {
     // F5 whole-literal rewrites can map multiple f-string children onto the same source
     // range. If the strict source parses to the same syntax, retain its exact child spans
     // before producing HIR; expression/binding tables must address distinct nodes.
-    if has_collapsed_fstring(&program.body) {
+    if !opts.canonical && has_collapsed_fstring(&program.body) {
         let (strict, ds) = super::parser::parse_program_unverified(source, file);
         if !ds.iter().any(Diag::is_error) && strict.dump() == program.dump() {
             let mut resolved = resolver::resolve_program(&strict, source, file);
-            resolved.modules = resolution.modules.clone();
-            return Checker::new(&strict, &resolved, source, file).run();
+            resolved.modules = resolution.modules;
+            let (types, expressions, expected, guards, diags, coercions) = {
+                let checker = Checker::new(&strict, &resolved, source, file, opts);
+                checker.run_tables()
+            };
+            return finish_hir(strict, resolved, source, file, types, expressions, expected, guards, diags, coercions);
         }
     }
-    Checker::new(program, resolution, source, file).run()
+    // Check borrows `program` and `resolution`, then moves them directly into `Hir` without cloning.
+    let (types, expressions, expected, guards, diags, py_rewrites) = {
+        let checker = Checker::new(&program, &resolution, source, file, opts);
+        checker.run_tables()
+    };
+    finish_hir(program, resolution, source, file, types, expressions, expected, guards, diags, py_rewrites)
+}
+#[derive(Default)]
+struct PyRewrites {
+    truthy: FxHashMap<Pos, Ty>,
+    dict_merges: FxHashSet<Pos>,
+    dict_aug_merges: FxHashSet<Pos>,
+    percent_formats: FxHashMap<Pos, bool>,
+}
+impl PyRewrites {
+    fn is_empty(&self) -> bool {
+        self.truthy.is_empty()
+            && self.dict_merges.is_empty()
+            && self.dict_aug_merges.is_empty()
+            && self.percent_formats.is_empty()
+    }
+    fn clear(&mut self) {
+        self.truthy.clear();
+        self.dict_merges.clear();
+        self.dict_aug_merges.clear();
+        self.percent_formats.clear();
+    }
 }
 #[derive(Debug, Clone)]
 struct Function {
@@ -123,6 +217,61 @@ struct Function {
     returns: Ty,
     binding: Option<BindingId>,
 }
+/// Undo-log flow-narrowing environment: avoids cloning `HashMap` on every branch/operator.
+#[derive(Default)]
+struct FlowEnv {
+    map: FxHashMap<BindingId, Ty>,
+    log: Vec<(BindingId, Option<Ty>)>,
+}
+impl FlowEnv {
+    #[inline]
+    fn get(&self, id: &BindingId) -> Option<&Ty> {
+        self.map.get(id)
+    }
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+    #[inline]
+    fn clear(&mut self) {
+        self.map.clear();
+        self.log.clear();
+    }
+    #[inline]
+    fn mark(&self) -> usize {
+        self.log.len()
+    }
+    #[inline]
+    fn insert(&mut self, id: BindingId, ty: Ty) {
+        let prev = self.map.insert(id, ty);
+        self.log.push((id, prev));
+    }
+    #[inline]
+    fn remove(&mut self, id: &BindingId) {
+        if let Some(prev) = self.map.remove(id) {
+            self.log.push((*id, Some(prev)));
+        }
+    }
+    #[inline]
+    fn restore(&mut self, mark: usize) {
+        while self.log.len() > mark {
+            if let Some((id, prev)) = self.log.pop() {
+                match prev {
+                    Some(t) => {
+                        self.map.insert(id, t);
+                    }
+                    None => {
+                        self.map.remove(&id);
+                    }
+                }
+            }
+        }
+    }
+    #[inline]
+    fn snapshot(&self) -> FxHashMap<BindingId, Ty> {
+        self.map.clone()
+    }
+}
 struct Checker<'a> {
     program: &'a Program,
     r: &'a Resolution,
@@ -130,22 +279,32 @@ struct Checker<'a> {
     lines: Vec<&'a str>,
     types: Vec<Ty>,
     annotations: Vec<Option<Ty>>,
-    functions: HashMap<ScopeId, Function>,
-    records: HashMap<String, Vec<(String, Ty, bool)>>,
+    functions: FxHashMap<ScopeId, Function>,
+    records: FxHashMap<String, Vec<(String, Ty, bool)>>,
     expressions: HashMap<Pos, Ty>,
     expected: HashMap<Pos, Ty>,
     guards: Vec<BoundaryGuard>,
-    observations: HashMap<BindingId, Vec<(Pos, Ty)>>,
-    empty: HashMap<BindingId, Pos>,
-    growth_limits: HashSet<Pos>,
-    flow: HashMap<BindingId, Ty>,
+    observations: FxHashMap<BindingId, Vec<(Pos, Ty)>>,
+    empty: FxHashMap<BindingId, Pos>,
+    growth_limits: FxHashSet<Pos>,
+    py_rewrites: PyRewrites,
+    flow: FlowEnv,
     scope: ScopeId,
     statement: Pos,
     diags: Vec<Diag>,
     report: bool,
+    python: bool,
+    skip_warnings: bool,
+    widened: bool,
 }
 impl<'a> Checker<'a> {
-    fn new(program: &'a Program, r: &'a Resolution, source: &'a str, file: &'a str) -> Self {
+    fn new(
+        program: &'a Program,
+        r: &'a Resolution,
+        source: &'a str,
+        file: &'a str,
+        opts: SandboxCheckOpts,
+    ) -> Self {
         let mut c = Self {
             program,
             r,
@@ -153,19 +312,23 @@ impl<'a> Checker<'a> {
             lines: source.split('\n').collect(),
             types: vec![Ty::Unknown; r.bindings.len()],
             annotations: vec![None; r.bindings.len()],
-            functions: HashMap::new(),
-            records: HashMap::new(),
-            expressions: HashMap::new(),
+            functions: FxHashMap::default(),
+            records: FxHashMap::default(),
+            expressions: HashMap::with_capacity(program.body.len() * 2),
             expected: HashMap::new(),
             guards: Vec::new(),
-            observations: HashMap::new(),
-            empty: HashMap::new(),
-            growth_limits: HashSet::new(),
-            flow: HashMap::new(),
+            observations: FxHashMap::default(),
+            empty: FxHashMap::default(),
+            growth_limits: FxHashSet::default(),
+            py_rewrites: PyRewrites::default(),
+            flow: FlowEnv::default(),
             scope: 0,
             statement: Pos::default(),
             diags: Vec::new(),
             report: false,
+            python: opts.python,
+            skip_warnings: opts.skip_warnings,
+            widened: false,
         };
         for b in &r.bindings {
             if b.kind == BindingKind::Record {
@@ -226,30 +389,60 @@ impl<'a> Checker<'a> {
         }
         c
     }
-    fn run(mut self) -> (Hir, Vec<Diag>) {
+    #[allow(clippy::type_complexity)]
+    fn run_tables(
+        mut self,
+    ) -> (
+        Vec<Ty>,
+        HashMap<Pos, Ty>,
+        HashMap<Pos, Ty>,
+        Vec<BoundaryGuard>,
+        Vec<Diag>,
+        PyRewrites,
+    ) {
         let mut converged = false;
-        for _ in 0..128 {
-            let before = self.types.clone();
-            let results: HashMap<_, _> = self
-                .functions
-                .iter()
-                .map(|(s, f)| (*s, f.returns.clone()))
-                .collect();
+        let single_pass_eligible = self.functions.is_empty()
+            && !has_loops_or_lambdas(&self.program.body);
+        if single_pass_eligible {
+            self.report = true;
+            self.widened = false;
             self.pass();
-            self.update_parameters();
-            self.refresh_functions();
-            if before == self.types
-                && self
-                    .functions
-                    .iter()
-                    .all(|(s, f)| results.get(s) == Some(&f.returns))
-            {
+            if self.functions.is_empty() && self.empty.is_empty() && !self.widened {
                 converged = true;
-                break;
+            } else {
+                // Fall back to full fixpoint convergence (e.g., empty container refined or variable widened).
+                self.diags.clear();
+                self.py_rewrites.clear();
+                self.report = false;
             }
         }
-        self.report = true;
-        self.pass();
+        if !converged {
+            let mut before = Vec::with_capacity(self.types.len());
+            let mut results: FxHashMap<ScopeId, Ty> = FxHashMap::default();
+            for _ in 0..128 {
+                before.clear();
+                before.extend(self.types.iter().cloned());
+                results.clear();
+                for (s, f) in &self.functions {
+                    results.insert(*s, f.returns.clone());
+                }
+                self.pass();
+                self.update_parameters();
+                self.refresh_functions();
+                if before == self.types
+                    && self
+                        .functions
+                        .iter()
+                        .all(|(s, f)| results.get(s) == Some(&f.returns))
+                {
+                    converged = true;
+                    break;
+                }
+            }
+            self.report = true;
+            self.py_rewrites.clear();
+            self.pass();
+        }
         if !converged {
             self.diags.push(
                 self.diag(
@@ -260,57 +453,61 @@ impl<'a> Checker<'a> {
                 .hint("add parameter and return annotations to recursive functions"),
             );
         }
-        for (id, pos) in &self.empty {
-            if self.types[*id].has_unknown() && self.annotations[*id].is_none() {
-                let b = &self.r.bindings[*id];
-                let text = match self.types[*id] {
-                    Ty::Dict(..) => "dict[str, Any]",
-                    Ty::Set(_) => "set[Any]",
-                    _ => "list[Any]",
-                };
-                let mut d = self
-                    .diag(
-                        "T307",
-                        *pos,
-                        "cannot infer the element type of this empty literal",
-                    )
-                    .hint("add an annotation or insert a typed element")
-                    .expected("an element type")
-                    .found(self.types[*id].to_string());
-                d.sym = b.symbol.clone();
-                d = d.fix(
-                    Fix::machine("T307.annotate", "annotate the empty container")
-                        .edit(b.pos.end().span(self.file), format!(": {text}")),
-                );
-                self.diags.push(d);
+        if !self.python {
+            for (id, pos) in &self.empty {
+                if self.types[*id].has_unknown() && self.annotations[*id].is_none() {
+                    let b = &self.r.bindings[*id];
+                    let text = match self.types[*id] {
+                        Ty::Dict(..) => "dict[str, Any]",
+                        Ty::Set(_) => "set[Any]",
+                        _ => "list[Any]",
+                    };
+                    let mut d = self
+                        .diag(
+                            "T307",
+                            *pos,
+                            "cannot infer the element type of this empty literal",
+                        )
+                        .hint("add an annotation or insert a typed element")
+                        .expected("an element type")
+                        .found(self.types[*id].to_string());
+                    d.sym = b.symbol.clone();
+                    d = d.fix(
+                        Fix::machine("T307.annotate", "annotate the empty container")
+                            .edit(b.pos.end().span(self.file), format!(": {text}")),
+                    );
+                    self.diags.push(d);
+                }
             }
         }
-        for (id, obs) in &self.observations {
-            if self.annotations[*id].is_none() && self.types[*id] == Ty::Any {
-                let b = &self.r.bindings[*id];
-                let mut d = self
-                    .diag(
-                        "W507",
-                        b.pos,
-                        format!(
-                            "parameter `{}` is inferred as Any from incompatible call sites",
-                            b.name
-                        ),
-                    )
-                    .hint("add an annotation or use consistent argument types")
-                    .found("Any");
-                d.sym = b.symbol.clone();
-                let mut seen = HashSet::new();
-                for (p, t) in obs {
-                    if seen.insert(*p) {
-                        d = d.related(p.span(self.file), format!("argument has type {t}"));
+        if !self.skip_warnings {
+            for (id, obs) in &self.observations {
+                if self.annotations[*id].is_none() && self.types[*id] == Ty::Any {
+                    let b = &self.r.bindings[*id];
+                    let mut d = self
+                        .diag(
+                            "W507",
+                            b.pos,
+                            format!(
+                                "parameter `{}` is inferred as Any from incompatible call sites",
+                                b.name
+                            ),
+                        )
+                        .hint("add an annotation or use consistent argument types")
+                        .found("Any");
+                    d.sym = b.symbol.clone();
+                    let mut seen = FxHashSet::default();
+                    for (p, t) in obs {
+                        if seen.insert(*p) {
+                            d = d.related(p.span(self.file), format!("argument has type {t}"));
+                        }
                     }
+                    d = d.fix(
+                        Fix::maybe("W507.annotate", "make the dynamic boundary explicit")
+                            .edit(b.pos.end().span(self.file), ": Any"),
+                    );
+                    self.diags.push(d);
                 }
-                d = d.fix(
-                    Fix::maybe("W507.annotate", "make the dynamic boundary explicit")
-                        .edit(b.pos.end().span(self.file), ": Any"),
-                );
-                self.diags.push(d);
             }
         }
         for pos in &self.growth_limits {
@@ -325,25 +522,24 @@ impl<'a> Checker<'a> {
         }
         sort_diags(&mut self.diags);
         self.diags.dedup_by(|a, b| a.code == b.code && a.at == b.at);
-        let mut hir = Hir {
-            program: self.program.clone(),
-            resolution: self.r.clone(),
-            bindings: self.types.iter().map(Ty::finish).collect(),
-            expressions: self
-                .expressions
-                .into_iter()
-                .map(|(p, t)| (p, t.finish()))
-                .collect(),
-            expected: self
-                .expected
-                .into_iter()
-                .map(|(p, t)| (p, t.finish()))
-                .collect(),
-            boundary_guards: self.guards,
-            shapes: super::shapes::ShapeAnalysis::default(),
-        };
-        self.diags.extend(super::shapes::analyze(&mut hir, &self.lines.join("\n"), self.file));
-        (hir, self.diags)
+        let bindings = self.types.iter().map(Ty::finish).collect();
+        let expressions = self
+            .expressions
+            .into_iter()
+            .map(|(p, t)| (p, t.finish()))
+            .collect();
+        let expected = self
+            .expected
+            .into_iter()
+            .map(|(p, t)| (p, t.finish()))
+            .collect();
+        let mut rewrites = self.py_rewrites;
+        rewrites.truthy = rewrites
+            .truthy
+            .into_iter()
+            .map(|(p, t)| (p, t.finish()))
+            .collect();
+        (bindings, expressions, expected, self.guards, self.diags, rewrites)
     }
     fn pass(&mut self) {
         self.scope = 0;
@@ -621,6 +817,12 @@ impl<'a> Checker<'a> {
     }
     fn condition(&mut self, e: &Expr) {
         let t = self.expr(e);
+        if self.python {
+            if !matches!(t, Ty::Bool | Ty::Unknown) && self.report {
+                self.py_rewrites.truthy.insert(e.pos, t);
+            }
+            return;
+        }
         let t = self.require_value(e, &t);
         if !matches!(t, Ty::Bool | Ty::Any | Ty::Unknown) && self.report {
             let mut d = self
@@ -718,6 +920,14 @@ impl<'a> Checker<'a> {
                     self.narrow(v, yes);
                 }
             }
+            ExprKind::Name(_) if self.python && yes => {
+                if let Some(id) = self.id(e.pos) {
+                    let t = self.flow.get(&id).unwrap_or(&self.types[id]).clone();
+                    if let Ty::Optional(inner) = t {
+                        self.flow.insert(id, *inner);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -725,10 +935,14 @@ impl<'a> Checker<'a> {
         let mut rs = Vec::new();
         let mut stopped = false;
         for s in body {
-            if stopped {
-                break;
-            }
             self.statement = s.pos;
+            if stopped {
+                let was_report = self.report;
+                self.report = false;
+                let _ = self.stmt(s);
+                self.report = was_report;
+                continue;
+            }
             let (mut returns, stop) = self.stmt(s);
             rs.append(&mut returns);
             stopped = stop;
@@ -773,7 +987,17 @@ impl<'a> Checker<'a> {
             StmtKind::AugAssign { target, op, value } => {
                 let a = self.expr(target);
                 let b = self.expr(value);
-                let t = self.binary(*op, target, &a, value, &b);
+                if self.python && *op == BinOp::BitOr {
+                    if let (Ty::Dict(k1, v1), Ty::Dict(k2, v2)) = (&a, &b) {
+                        let t = Ty::Dict(Box::new(join(k1, k2)), Box::new(join(v1, v2)));
+                        self.assign(target, &t, value);
+                        if self.report {
+                            self.py_rewrites.dict_aug_merges.insert(s.pos);
+                        }
+                        return (Vec::new(), false);
+                    }
+                }
+                let t = self.binary(*op, target, &a, value, &b, s.pos);
                 self.assign(target, &t, value);
             }
             StmtKind::Del(e) => {
@@ -811,40 +1035,59 @@ impl<'a> Checker<'a> {
                 )
             }
             StmtKind::If { arms, otherwise } => {
-                let initial = self.flow.clone();
-                let mut remaining = initial.clone();
-                let mut live = Vec::new();
+                let base_mark = self.flow.mark();
+                let mut live: Vec<FxHashMap<BindingId, Ty>> = Vec::new();
                 let mut returns = Vec::new();
                 for arm in arms {
-                    self.flow = remaining.clone();
                     self.statement = arm.pos;
                     self.condition(&arm.cond);
+                    let arm_mark = self.flow.mark();
                     self.narrow(&arm.cond, true);
                     let (mut rs, stop) = self.block(&arm.body);
                     returns.append(&mut rs);
                     if !stop {
-                        live.push(self.flow.clone());
+                        live.push(if self.flow.is_empty() {
+                            FxHashMap::default()
+                        } else {
+                            self.flow.snapshot()
+                        });
                     }
-                    self.flow = remaining;
+                    self.flow.restore(arm_mark);
                     self.narrow(&arm.cond, false);
-                    remaining = self.flow.clone();
                 }
-                self.flow = remaining;
                 if let Some(b) = otherwise {
                     let (mut rs, stop) = self.block(b);
                     returns.append(&mut rs);
                     if !stop {
-                        live.push(self.flow.clone());
+                        live.push(if self.flow.is_empty() {
+                            FxHashMap::default()
+                        } else {
+                            self.flow.snapshot()
+                        });
                     }
                 } else {
-                    live.push(self.flow.clone());
+                    live.push(if self.flow.is_empty() {
+                        FxHashMap::default()
+                    } else {
+                        self.flow.snapshot()
+                    });
                 }
                 let stopped = live.is_empty();
-                self.flow = initial;
+                self.flow.restore(base_mark);
                 if let Some(first) = live.first() {
+                    if !self.flow.is_empty() {
+                        let keys: Vec<BindingId> = self.flow.map.keys().copied().collect();
+                        for id in keys {
+                            if !first.contains_key(&id) {
+                                self.flow.remove(&id);
+                            }
+                        }
+                    }
                     for (id, t) in first {
                         if live.iter().all(|f| f.get(id) == Some(t)) {
-                            self.flow.insert(*id, t.clone());
+                            if self.flow.get(id) != Some(t) {
+                                self.flow.insert(*id, t.clone());
+                            }
                         } else {
                             self.flow.remove(id);
                         }
@@ -854,10 +1097,10 @@ impl<'a> Checker<'a> {
             }
             StmtKind::While { cond, body } => {
                 self.condition(cond);
-                let flow = self.flow.clone();
+                let mark = self.flow.mark();
                 self.narrow(cond, true);
                 let (rs, _) = self.block(body);
-                self.flow = flow;
+                self.flow.restore(mark);
                 return (
                     rs,
                     matches!(cond.kind, ExprKind::Bool(true)) && !has_break(body),
@@ -877,9 +1120,9 @@ impl<'a> Checker<'a> {
                     Ty::Any
                 });
                 self.bind_target(target, &elt);
-                let flow = self.flow.clone();
+                let mark = self.flow.mark();
                 let (rs, _) = self.block(body);
-                self.flow = flow;
+                self.flow.restore(mark);
                 return (rs, false);
             }
             StmtKind::Fn {
@@ -989,9 +1232,22 @@ impl<'a> Checker<'a> {
         match target {
             Target::Name(_, p) => {
                 if let Some(id) = self.id(*p) {
-                    let t = self.annotations[id]
-                        .clone()
-                        .unwrap_or_else(|| fill(t, &self.types[id]));
+                    let t = self.annotations[id].clone().unwrap_or_else(|| {
+                        let cur = &self.types[id];
+                        if self.python && !matches!(cur, Ty::Unknown) {
+                            if *t == Ty::Int && *cur == Ty::Float {
+                                return Ty::Float;
+                            }
+                            if *t == Ty::None && matches!(cur, Ty::Optional(_)) {
+                                return cur.clone();
+                            }
+                            if matches!(cur, Ty::Optional(inner) if **inner == *t || (**inner == Ty::Float && *t == Ty::Int))
+                            {
+                                return cur.clone();
+                            }
+                        }
+                        fill(t, cur)
+                    });
                     self.types[id] = t;
                     self.flow.remove(&id);
                 }
@@ -1023,11 +1279,61 @@ impl<'a> Checker<'a> {
             ExprKind::Name(_) => {
                 if let Some(id) = self.id(target.pos) {
                     let old = self.types[id].clone();
-                    self.check_expected(value, &old, t, "T300");
-                    if old.has_unknown() {
-                        self.types[id] = fill(&old, t);
+                    let mut widened = None;
+                    if self.python && self.annotations[id].is_none() {
+                        if old == Ty::Int && *t == Ty::Float {
+                            widened = Some(Ty::Float);
+                        } else if old == Ty::None && !matches!(t, Ty::None | Ty::Unknown) {
+                            widened = Some(Ty::optional(t.clone()));
+                        } else if *t == Ty::None
+                            && !matches!(old, Ty::None | Ty::Optional(_) | Ty::Any | Ty::Unknown)
+                        {
+                            widened = Some(Ty::optional(old.clone()));
+                        } else if matches!(&old, Ty::Optional(inner) if **inner == Ty::Int)
+                            && *t == Ty::Float
+                        {
+                            widened = Some(Ty::optional(Ty::Float));
+                        }
                     }
-                    self.flow.remove(&id);
+                    if let Some(w) = widened {
+                        self.types[id] = w.clone();
+                        self.widened = true;
+                        if matches!(
+                            self.r.bindings[id].kind,
+                            BindingKind::Param | BindingKind::MutableParam
+                        ) {
+                            self.observe(id, value.pos, &w);
+                        }
+                    } else {
+                        self.check_expected(value, &old, t, "T300");
+                        if old.has_unknown() {
+                            let filled = fill(&old, t);
+                            if filled != old {
+                                self.types[id] = if self.python && filled.has_unknown() && filled.complexity() > 8 {
+                                    match &old {
+                                        Ty::List(_) => Ty::list(Ty::Any),
+                                        Ty::Dict(..) => Ty::Dict(Box::new(Ty::Any), Box::new(Ty::Any)),
+                                        Ty::Set(_) => Ty::Set(Box::new(Ty::Any)),
+                                        _ => Ty::Any,
+                                    }
+                                } else {
+                                    filled
+                                };
+                                self.widened = true;
+                            }
+                        }
+                    }
+                    if matches!(&self.types[id], Ty::Optional(_))
+                        && !matches!(t, Ty::None | Ty::Optional(_) | Ty::Unknown)
+                    {
+                        let narrowed = match &self.types[id] {
+                            Ty::Optional(inner) => fill(inner, t),
+                            _ => t.clone(),
+                        };
+                        self.flow.insert(id, narrowed);
+                    } else {
+                        self.flow.remove(&id);
+                    }
                 }
             }
             ExprKind::Tuple(xs) | ExprKind::List(xs) => {
@@ -1188,15 +1494,15 @@ impl<'a> Checker<'a> {
             ExprKind::Binary { op, left, right } => {
                 let a = self.expr(left);
                 let b = self.expr(right);
-                self.binary(*op, left, &a, right, &b)
+                self.binary(*op, left, &a, right, &b, e.pos)
             }
             ExprKind::BoolOp { op, values } => {
-                let flow = self.flow.clone();
+                let mark = self.flow.mark();
                 for v in values {
                     self.condition(v);
                     self.narrow(v, *op == BoolOp::And);
                 }
-                self.flow = flow;
+                self.flow.restore(mark);
                 Ty::Bool
             }
             ExprKind::Compare { first, ops, rest } => {
@@ -1250,13 +1556,13 @@ impl<'a> Checker<'a> {
             }
             ExprKind::IfExp { cond, then, other } => {
                 self.condition(cond);
-                let flow = self.flow.clone();
+                let mark = self.flow.mark();
                 self.narrow(cond, true);
                 let a = self.expr(then);
-                self.flow = flow.clone();
+                self.flow.restore(mark);
                 self.narrow(cond, false);
                 let b = self.expr(other);
-                self.flow = flow;
+                self.flow.restore(mark);
                 join(&a, &b)
             }
             ExprKind::Lambda { params, body } => {
@@ -1396,7 +1702,7 @@ impl<'a> Checker<'a> {
             ExprKind::Starred(e) => self.expr(e),
             ExprKind::Comp { kind, elt, gens } => {
                 let old = self.scope;
-                let flow = self.flow.clone();
+                let mark = self.flow.mark();
                 self.scope = self.r.scope_at.get(&e.pos).copied().unwrap_or(old);
                 self.generators(gens);
                 let t = self.expr(elt);
@@ -1404,7 +1710,7 @@ impl<'a> Checker<'a> {
                     self.hashable(elt, &t);
                 }
                 self.scope = old;
-                self.flow = flow;
+                self.flow.restore(mark);
                 if *kind == CompKind::Set {
                     Ty::Set(Box::new(t))
                 } else {
@@ -1413,14 +1719,14 @@ impl<'a> Checker<'a> {
             }
             ExprKind::DictComp { key, value, gens } => {
                 let old = self.scope;
-                let flow = self.flow.clone();
+                let mark = self.flow.mark();
                 self.scope = self.r.scope_at.get(&e.pos).copied().unwrap_or(old);
                 self.generators(gens);
                 let k = self.expr(key);
                 self.hashable(key, &k);
                 let v = self.expr(value);
                 self.scope = old;
-                self.flow = flow;
+                self.flow.restore(mark);
                 Ty::Dict(Box::new(k), Box::new(v))
             }
             ExprKind::Ellipsis | ExprKind::Error => Ty::Any,
@@ -1461,11 +1767,56 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    fn binary(&mut self, op: BinOp, left: &Expr, a: &Ty, right: &Expr, b: &Ty) -> Ty {
+    fn binary(&mut self, op: BinOp, left: &Expr, a: &Ty, right: &Expr, b: &Ty, expr_pos: Pos) -> Ty {
         let a = self.require_value(left, a);
         let b = self.require_value(right, b);
+        if self.python && op == BinOp::Mod && a == Ty::Str {
+            if let ExprKind::Str { value, .. } = &left.kind {
+                if convert_percent_format(value).is_some() {
+                    if self.report {
+                        let is_tuple = matches!(b, Ty::Tuple(_) | Ty::TupleOf(_));
+                        self.py_rewrites.percent_formats.insert(expr_pos, is_tuple);
+                    }
+                    return Ty::Str;
+                }
+            }
+        }
+        if self.python && op == BinOp::BitOr {
+            if let (Ty::Dict(k1, v1), Ty::Dict(k2, v2)) = (&a, &b) {
+                if self.report {
+                    self.py_rewrites.dict_merges.insert(expr_pos);
+                }
+                return Ty::Dict(Box::new(join(k1, k2)), Box::new(join(v1, v2)));
+            }
+        }
         if op == BinOp::Add && (a == Ty::Str || b == Ty::Str) {
-            return Ty::Str;
+            if !self.python
+                || (a == Ty::Str && b == Ty::Str)
+                || matches!(a, Ty::Any | Ty::Unknown)
+                || matches!(b, Ty::Any | Ty::Unknown)
+            {
+                return Ty::Str;
+            }
+            if self.report {
+                let (msg, found) = if a == Ty::Str {
+                    (
+                        format!("can only concatenate str (not \"{b}\") to str"),
+                        b.to_string(),
+                    )
+                } else {
+                    (
+                        format!("unsupported operand type(s) for +: '{a}' and 'str'"),
+                        a.to_string(),
+                    )
+                };
+                self.diags.push(
+                    self.diag("T300", left.pos.to(right.pos), msg)
+                        .expected("str")
+                        .found(found)
+                        .hint("convert with str(...) or use an f-string"),
+                );
+            }
+            return Ty::Any;
         }
         if matches!(a, Ty::Tensor { .. }) || matches!(b, Ty::Tensor { .. }) {
             return if matches!(a, Ty::Tensor { .. }) { a } else { b };
@@ -1635,13 +1986,24 @@ impl<'a> Checker<'a> {
                     receiver: Some(Box::new(t.clone())),
                 };
             }
-            self.error(
-                "T302",
-                pos,
-                format!("{t} has no attribute `{name}`"),
-                &Ty::Any,
-                t,
-            );
+            if self.report {
+                let mut d = self
+                    .diag("T302", pos, format!("{t} has no attribute `{name}`"))
+                    .expected(Ty::Any.to_string())
+                    .found(t.to_string());
+                let extra: &[&str] = if receiver == "Tensor" {
+                    &["shape", "dtype", "T"]
+                } else {
+                    &[]
+                };
+                if let Some(s) = crate::error::suggest(
+                    name,
+                    registry().names_for(receiver).chain(extra.iter().copied()),
+                ) {
+                    d = d.hint(format!("did you mean `{s}`?"));
+                }
+                self.diags.push(d);
+            }
             return Ty::Any;
         }
         if !matches!(t, Ty::Any | Ty::Unknown) {
@@ -1715,19 +2077,19 @@ impl<'a> Checker<'a> {
             actuals.push((k.name.as_deref(), &k.value, self.expr(&k.value)));
         }
         if let ExprKind::Name(name) = &func.kind {
-            if self
-                .id(func.pos)
-                .is_some_and(|id| self.r.bindings[id].kind == BindingKind::Record)
-            {
-                if let Some(fields) = self.records.get(name).cloned() {
-                    let f = FunctionType {
-                        params: fields.iter().map(|(_, t, _)| t.clone()).collect(),
-                        returns: Ty::Record(name.clone()),
-                        names: fields.iter().map(|(n, _, _)| n.clone()).collect(),
-                        defaults: fields.iter().map(|(_, _, d)| *d).collect(),
-                        origin: None,
-                    };
-                    return self.invoke(&f, &actuals, e.pos, "E106");
+            if let Some(id) = self.id(func.pos) {
+                if self.r.bindings[id].kind == BindingKind::Record {
+                    if let Some(fields) = self.records.get(name).cloned() {
+                        let f = FunctionType {
+                            params: fields.iter().map(|(_, t, _)| t.clone()).collect(),
+                            returns: Ty::Record(name.clone()),
+                            names: fields.iter().map(|(n, _, _)| n.clone()).collect(),
+                            defaults: fields.iter().map(|(_, _, d)| *d).collect(),
+                            origin: None,
+                        };
+                        let def_pos = Some(self.r.bindings[id].pos);
+                        return self.invoke(&f, &actuals, e.pos, "E106", Some(name.as_str()), def_pos);
+                    }
                 }
             }
         }
@@ -1743,8 +2105,15 @@ impl<'a> Checker<'a> {
         } else {
             "T310"
         };
+        let callee_info = match &func.kind {
+            ExprKind::Name(n) => (
+                Some(n.as_str()),
+                self.id(func.pos).map(|id| self.r.bindings[id].pos),
+            ),
+            _ => (None, None),
+        };
         match t {
-            Ty::Function(f) => self.invoke(&f, &actuals, e.pos, arity_code),
+            Ty::Function(f) => self.invoke(&f, &actuals, e.pos, arity_code, callee_info.0, callee_info.1),
             Ty::Builtin { name, receiver } => {
                 let receiver_expr = if let ExprKind::Attr { obj, .. } = &func.kind {
                     receiver.as_ref().map(|_| obj.as_ref())
@@ -1785,6 +2154,8 @@ impl<'a> Checker<'a> {
         actuals: &[(Option<&str>, &Expr, Ty)],
         pos: Pos,
         arity_code: &str,
+        callee_name: Option<&str>,
+        def_pos: Option<Pos>,
     ) -> Ty {
         let mut slots = vec![None; f.params.len()];
         let mut i = 0;
@@ -1808,17 +2179,53 @@ impl<'a> Checker<'a> {
             .enumerate()
             .any(|(i, a)| a.is_none() && !f.defaults.get(i).copied().unwrap_or(false));
         if bad {
-            self.error(
-                arity_code,
-                pos,
-                format!(
-                    "function expects {} arguments, found {}",
-                    f.params.len(),
-                    actuals.len()
-                ),
-                &Ty::Tuple(f.params.clone()),
-                &Ty::Tuple(actuals.iter().map(|(_, _, t)| t.clone()).collect()),
-            );
+            if self.report {
+                let min_args = f.defaults.iter().filter(|&&d| !d).count();
+                let max_args = f.params.len();
+                let expected_n = if min_args == max_args {
+                    format!("{max_args}")
+                } else {
+                    format!("{min_args} to {max_args}")
+                };
+                let target_label = callee_name
+                    .map(|n| format!("`{n}`"))
+                    .unwrap_or_else(|| "function".into());
+                let mut d = self
+                    .diag(
+                        arity_code,
+                        pos,
+                        format!(
+                            "{target_label} expects {expected_n} argument{}, found {}",
+                            if min_args == 1 && max_args == 1 { "" } else { "s" },
+                            actuals.len()
+                        ),
+                    )
+                    .expected(Ty::Tuple(f.params.clone()).to_string())
+                    .found(
+                        Ty::Tuple(actuals.iter().map(|(_, _, t)| t.clone()).collect()).to_string(),
+                    );
+                let resolved_def = def_pos.or_else(|| {
+                    f.origin
+                        .and_then(|s| self.functions.get(&s))
+                        .and_then(|fn_info| fn_info.binding)
+                        .map(|id| self.r.bindings[id].pos)
+                });
+                if let Some(dp) = resolved_def {
+                    let sig_name = callee_name
+                        .or_else(|| {
+                            f.origin
+                                .and_then(|s| self.functions.get(&s))
+                                .and_then(|fn_info| fn_info.binding)
+                                .map(|id| self.r.bindings[id].name.as_str())
+                        })
+                        .unwrap_or("fn");
+                    d = d.related(
+                        dp.span(self.file),
+                        format!("defined here as `{sig_name}({})`", f.names.join(", ")),
+                    );
+                }
+                self.diags.push(d);
+            }
             return Ty::Any;
         }
         let state = f.origin.and_then(|s| self.functions.get(&s)).cloned();
@@ -1992,7 +2399,18 @@ impl<'a> Checker<'a> {
                     .skip(1)
                     .map(|(_, _, t)| t.element().unwrap_or(Ty::Any))
                     .collect::<Vec<_>>();
-                self.context_function(&f, &ts, e.pos);
+                let ret = self.context_function(&f, &ts, e.pos);
+                // In Python mode, `filter(pred, xs)` accepts any truthy predicate return type.
+                if self.python && name == "filter" && actuals.len() == 2 && actuals[0].0.is_none() && actuals[1].0.is_none() {
+                    if self.report && !matches!(ret, Ty::Bool | Ty::Unknown) {
+                        if let ExprKind::Lambda { body, .. } = &e.kind {
+                            self.py_rewrites.truthy.insert(body.pos, ret);
+                        }
+                    }
+                    if let Some(elt) = actuals[1].2.element() {
+                        return Ty::list(elt);
+                    }
+                }
             }
         }
         if matches!(name, "grad" | "value_and_grad") {
@@ -2319,6 +2737,7 @@ fn fill(a: &Ty, b: &Ty) -> Ty {
             Ty::Tuple(a.iter().zip(b).map(|(a, b)| fill(a, b)).collect())
         }
         (Ty::Optional(a), Ty::Optional(b)) => Ty::optional(fill(a, b)),
+        (Ty::Optional(a), b) if !matches!(b, Ty::None) => Ty::optional(fill(a, b)),
         (Ty::TupleOf(a), Ty::TupleOf(b)) => Ty::TupleOf(Box::new(fill(a, b))),
         _ => a.clone(),
     }
@@ -2418,4 +2837,625 @@ fn has_collapsed_fstring(body: &[Stmt]) -> bool {
         }
         _ => false,
     })
+}
+
+fn has_loops_or_lambdas(body: &[Stmt]) -> bool {
+    fn expr(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Lambda { .. } | ExprKind::Comp { .. } | ExprKind::DictComp { .. } => true,
+            ExprKind::Call { func, args, kwargs } => {
+                expr(func) || args.iter().any(expr) || kwargs.iter().any(|k| expr(&k.value))
+            }
+            ExprKind::Unary { operand, .. }
+            | ExprKind::Starred(operand)
+            | ExprKind::Attr { obj: operand, .. } => expr(operand),
+            ExprKind::Binary { left, right, .. }
+            | ExprKind::Index {
+                obj: left,
+                index: right,
+            } => expr(left) || expr(right),
+            ExprKind::Tuple(xs)
+            | ExprKind::List(xs)
+            | ExprKind::Set(xs)
+            | ExprKind::BoolOp { values: xs, .. } => xs.iter().any(expr),
+            ExprKind::IfExp { cond, then, other } => expr(cond) || expr(then) || expr(other),
+            ExprKind::Compare { first, rest, .. } => expr(first) || rest.iter().any(expr),
+            ExprKind::Dict(xs) => xs.iter().any(|x| match x {
+                DictItem::Pair(k, v) => expr(k) || expr(v),
+                DictItem::Spread(e) => expr(e),
+            }),
+            ExprKind::FStr { parts, .. } => parts.iter().any(|p| match p {
+                FPart::Lit(_) => false,
+                FPart::Field(f) => expr(&f.expr),
+            }),
+            _ => false,
+        }
+    }
+    body.iter().any(|s| match &s.kind {
+        StmtKind::While { .. } | StmtKind::For { .. } | StmtKind::Fn { .. } | StmtKind::Test { .. } => true,
+        StmtKind::If { arms, otherwise } => {
+            arms.iter().any(|a| expr(&a.cond) || has_loops_or_lambdas(&a.body))
+                || otherwise.as_ref().is_some_and(|b| has_loops_or_lambdas(b))
+        }
+        StmtKind::Bind { value, .. }
+        | StmtKind::Assign { value, .. }
+        | StmtKind::AugAssign { value, .. }
+        | StmtKind::Expr(value)
+        | StmtKind::Fail(value)
+        | StmtKind::Del(value) => expr(value),
+        StmtKind::Return(e) => e.as_ref().is_some_and(expr),
+        StmtKind::Assert { cond, message } => expr(cond) || message.as_ref().is_some_and(expr),
+        _ => false,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_hir(
+    program: Program,
+    resolution: Resolution,
+    source: &str,
+    file: &str,
+    bindings: Vec<Ty>,
+    expressions: HashMap<Pos, Ty>,
+    expected: HashMap<Pos, Ty>,
+    boundary_guards: Vec<BoundaryGuard>,
+    mut diags: Vec<Diag>,
+    mut py_rewrites: PyRewrites,
+) -> (Hir, Vec<Diag>) {
+    let mut hir = Hir {
+        program,
+        resolution,
+        bindings,
+        expressions,
+        expected,
+        boundary_guards,
+        shapes: super::shapes::ShapeAnalysis::default(),
+    };
+    if !py_rewrites.is_empty() {
+        apply_py_rewrites(&mut hir, &mut py_rewrites);
+    }
+    diags.extend(super::shapes::analyze(&mut hir, source, file));
+    (hir, diags)
+}
+
+/// Convert Python printf-style `%` formatting template to a `.format(...)` template.
+fn convert_percent_format(template: &str) -> Option<String> {
+    let bytes = template.as_bytes();
+    let mut out = String::with_capacity(template.len() + 8);
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                out.push_str("{{");
+                i += 1;
+            }
+            b'}' => {
+                out.push_str("}}");
+                i += 1;
+            }
+            b'%' => {
+                i += 1;
+                if i >= bytes.len() {
+                    return None;
+                }
+                if bytes[i] == b'%' {
+                    out.push('%');
+                    i += 1;
+                    continue;
+                }
+                // Named mapping `%(key)s` not lowered here.
+                if bytes[i] == b'(' {
+                    return None;
+                }
+                let mut left_align = false;
+                let mut sign = None;
+                let mut alt = false;
+                let mut zero = false;
+                while i < bytes.len() {
+                    match bytes[i] {
+                        b'-' => left_align = true,
+                        b'+' => sign = Some('+'),
+                        b' ' => {
+                            if sign.is_none() {
+                                sign = Some(' ');
+                            }
+                        }
+                        b'#' => alt = true,
+                        b'0' => zero = true,
+                        _ => break,
+                    }
+                    i += 1;
+                }
+                let w_start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let width = &template[w_start..i];
+                let prec = if i < bytes.len() && bytes[i] == b'.' {
+                    i += 1;
+                    let p_start = i;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    Some(&template[p_start..i])
+                } else {
+                    None
+                };
+                if i >= bytes.len() {
+                    return None;
+                }
+                let conv = bytes[i] as char;
+                i += 1;
+                let has_spec = left_align || sign.is_some() || alt || zero || !width.is_empty() || prec.is_some();
+                match conv {
+                    's' if !has_spec => out.push_str("{}"),
+                    'r' if !has_spec => out.push_str("{!r}"),
+                    's' | 'r' | 'd' | 'i' | 'u' | 'f' | 'F' | 'e' | 'E' | 'g' | 'G' | 'x' | 'X' | 'o' | 'c' => {
+                        out.push('{');
+                        if conv == 'r' {
+                            out.push_str("!r");
+                        }
+                        out.push(':');
+                        if left_align {
+                            out.push('<');
+                        } else if conv == 's' || conv == 'r' {
+                            if !width.is_empty() {
+                                out.push('>');
+                            }
+                        }
+                        if let Some(s) = sign {
+                            out.push(s);
+                        }
+                        if alt {
+                            out.push('#');
+                        }
+                        if zero && !left_align {
+                            out.push('0');
+                        }
+                        out.push_str(width);
+                        if let Some(p) = prec {
+                            out.push('.');
+                            out.push_str(p);
+                        }
+                        let ty_char = match conv {
+                            'i' | 'u' => 'd',
+                            'r' => 's',
+                            c => c,
+                        };
+                        if !(conv == 'r' && !has_spec) {
+                            out.push(ty_char);
+                        }
+                        out.push('}');
+                    }
+                    _ => return None,
+                }
+            }
+            _ => {
+                let ch = template[i..].chars().next()?;
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Apply Python-mode AST rewrites in place (truthy conditions, dict `|` / `|=`, `%` string format)
+/// so both the VM and JIT execute them natively in a single checker round.
+fn apply_py_rewrites(hir: &mut Hir, rewrites: &mut PyRewrites) {
+    struct Rewriter<'a> {
+        rewrites: &'a mut PyRewrites,
+        builtins: &'a mut HashMap<Pos, &'static str>,
+        expressions: &'a mut HashMap<Pos, Ty>,
+        next_col: u32,
+    }
+    impl Rewriter<'_> {
+        fn synth_pos(&mut self, line: u32) -> Pos {
+            let c = self.next_col;
+            self.next_col += 1;
+            Pos::new(line, c, line, c + 1)
+        }
+        fn wrap_non_optional(&mut self, e: Expr, ty: &Ty) -> Expr {
+            let line = e.pos.line;
+            match ty {
+                Ty::Bool => e,
+                Ty::Int => {
+                    let zero_pos = self.synth_pos(line);
+                    let cmp_pos = self.synth_pos(line);
+                    self.expressions.insert(zero_pos, Ty::Int);
+                    self.expressions.insert(cmp_pos, Ty::Bool);
+                    Expr::new(
+                        ExprKind::Compare {
+                            first: Box::new(e),
+                            ops: vec![CmpOp::Ne],
+                            rest: vec![Expr::new(ExprKind::Int(0), zero_pos)],
+                        },
+                        cmp_pos,
+                    )
+                }
+                Ty::Float => {
+                    let zero_pos = self.synth_pos(line);
+                    let cmp_pos = self.synth_pos(line);
+                    self.expressions.insert(zero_pos, Ty::Float);
+                    self.expressions.insert(cmp_pos, Ty::Bool);
+                    Expr::new(
+                        ExprKind::Compare {
+                            first: Box::new(e),
+                            ops: vec![CmpOp::Ne],
+                            rest: vec![Expr::new(ExprKind::Float(0.0), zero_pos)],
+                        },
+                        cmp_pos,
+                    )
+                }
+                Ty::None => {
+                    let none_pos = self.synth_pos(line);
+                    let cmp_pos = self.synth_pos(line);
+                    self.expressions.insert(none_pos, Ty::None);
+                    self.expressions.insert(cmp_pos, Ty::Bool);
+                    Expr::new(
+                        ExprKind::Compare {
+                            first: Box::new(e),
+                            ops: vec![CmpOp::IsNot],
+                            rest: vec![Expr::new(ExprKind::None, none_pos)],
+                        },
+                        cmp_pos,
+                    )
+                }
+                Ty::List(_)
+                | Ty::Dict(..)
+                | Ty::Set(_)
+                | Ty::Tuple(_)
+                | Ty::TupleOf(_)
+                | Ty::Str => {
+                    let fn_pos = self.synth_pos(line);
+                    let call_pos = self.synth_pos(line);
+                    let zero_pos = self.synth_pos(line);
+                    let cmp_pos = self.synth_pos(line);
+                    self.builtins.insert(fn_pos, "len");
+                    self.expressions.insert(
+                        fn_pos,
+                        Ty::Builtin {
+                            name: "len".into(),
+                            receiver: None,
+                        },
+                    );
+                    self.expressions.insert(call_pos, Ty::Int);
+                    self.expressions.insert(zero_pos, Ty::Int);
+                    self.expressions.insert(cmp_pos, Ty::Bool);
+                    let len_call = Expr::new(
+                        ExprKind::Call {
+                            func: Box::new(Expr::new(ExprKind::Name("len".into()), fn_pos)),
+                            args: vec![e],
+                            kwargs: Vec::new(),
+                        },
+                        call_pos,
+                    );
+                    Expr::new(
+                        ExprKind::Compare {
+                            first: Box::new(len_call),
+                            ops: vec![CmpOp::Gt],
+                            rest: vec![Expr::new(ExprKind::Int(0), zero_pos)],
+                        },
+                        cmp_pos,
+                    )
+                }
+                _ => {
+                    let fn_pos = self.synth_pos(line);
+                    let call_pos = self.synth_pos(line);
+                    self.builtins.insert(fn_pos, "bool");
+                    self.expressions.insert(
+                        fn_pos,
+                        Ty::Builtin {
+                            name: "bool".into(),
+                            receiver: None,
+                        },
+                    );
+                    self.expressions.insert(call_pos, Ty::Bool);
+                    Expr::new(
+                        ExprKind::Call {
+                            func: Box::new(Expr::new(ExprKind::Name("bool".into()), fn_pos)),
+                            args: vec![e],
+                            kwargs: Vec::new(),
+                        },
+                        call_pos,
+                    )
+                }
+            }
+        }
+        fn wrap(&mut self, e: Expr, ty: &Ty) -> Expr {
+            if let Ty::Optional(inner) = ty {
+                let line = e.pos.line;
+                if matches!(e.kind, ExprKind::Name(_))
+                    && matches!(
+                        inner.as_ref(),
+                        Ty::Bool
+                            | Ty::Int
+                            | Ty::Float
+                            | Ty::Str
+                            | Ty::List(_)
+                            | Ty::Dict(..)
+                            | Ty::Set(_)
+                            | Ty::Tuple(_)
+                            | Ty::TupleOf(_)
+                    )
+                {
+                    let none_pos = self.synth_pos(line);
+                    let cmp_pos = self.synth_pos(line);
+                    let and_pos = self.synth_pos(line);
+                    self.expressions.insert(none_pos, Ty::None);
+                    self.expressions.insert(cmp_pos, Ty::Bool);
+                    self.expressions.insert(and_pos, Ty::Bool);
+                    let check = Expr::new(
+                        ExprKind::Compare {
+                            first: Box::new(e.clone()),
+                            ops: vec![CmpOp::IsNot],
+                            rest: vec![Expr::new(ExprKind::None, none_pos)],
+                        },
+                        cmp_pos,
+                    );
+                    let inner_cond = self.wrap_non_optional(e, inner);
+                    return Expr::new(
+                        ExprKind::BoolOp {
+                            op: BoolOp::And,
+                            values: vec![check, inner_cond],
+                        },
+                        and_pos,
+                    );
+                }
+                return self.wrap_non_optional(e, &Ty::Any);
+            }
+            self.wrap_non_optional(e, ty)
+        }
+        fn rewrite_expr(&mut self, e: &mut Expr) {
+            match &mut e.kind {
+                ExprKind::Unary { operand, .. } | ExprKind::Starred(operand) | ExprKind::Attr { obj: operand, .. } => {
+                    self.rewrite_expr(operand);
+                }
+                ExprKind::Binary { left, right, .. } | ExprKind::Index { obj: left, index: right } => {
+                    self.rewrite_expr(left);
+                    self.rewrite_expr(right);
+                }
+                ExprKind::Slice { lo, hi, step } => {
+                    if let Some(x) = lo { self.rewrite_expr(x); }
+                    if let Some(x) = hi { self.rewrite_expr(x); }
+                    if let Some(x) = step { self.rewrite_expr(x); }
+                }
+                ExprKind::BoolOp { values, .. }
+                | ExprKind::Tuple(values)
+                | ExprKind::List(values)
+                | ExprKind::Set(values) => {
+                    for v in values {
+                        self.rewrite_expr(v);
+                    }
+                }
+                ExprKind::Compare { first, rest, .. } => {
+                    self.rewrite_expr(first);
+                    for r in rest {
+                        self.rewrite_expr(r);
+                    }
+                }
+                ExprKind::IfExp { cond, then, other } => {
+                    self.rewrite_expr(cond);
+                    self.rewrite_expr(then);
+                    self.rewrite_expr(other);
+                }
+                ExprKind::Lambda { params, body } => {
+                    for p in params {
+                        if let Some(d) = &mut p.default {
+                            self.rewrite_expr(d);
+                        }
+                    }
+                    self.rewrite_expr(body);
+                }
+                ExprKind::Call { func, args, kwargs } => {
+                    self.rewrite_expr(func);
+                    for a in args {
+                        self.rewrite_expr(a);
+                    }
+                    for k in kwargs {
+                        self.rewrite_expr(&mut k.value);
+                    }
+                }
+                ExprKind::Dict(items) => {
+                    for it in items {
+                        match it {
+                            DictItem::Pair(k, v) => {
+                                self.rewrite_expr(k);
+                                self.rewrite_expr(v);
+                            }
+                            DictItem::Spread(x) => self.rewrite_expr(x),
+                        }
+                    }
+                }
+                ExprKind::Comp { elt, gens, .. } => {
+                    for g in gens {
+                        self.rewrite_expr(&mut g.iter);
+                        for c in &mut g.conds {
+                            self.rewrite_expr(c);
+                        }
+                    }
+                    self.rewrite_expr(elt);
+                }
+                ExprKind::DictComp { key, value, gens } => {
+                    for g in gens {
+                        self.rewrite_expr(&mut g.iter);
+                        for c in &mut g.conds {
+                            self.rewrite_expr(c);
+                        }
+                    }
+                    self.rewrite_expr(key);
+                    self.rewrite_expr(value);
+                }
+                ExprKind::FStr { parts, .. } => {
+                    self.rewrite_fparts(parts);
+                }
+                _ => {}
+            }
+            if self.rewrites.dict_merges.remove(&e.pos) {
+                let placeholder = Expr::new(ExprKind::None, e.pos);
+                let orig = std::mem::replace(e, placeholder);
+                if let ExprKind::Binary { left, right, .. } = orig.kind {
+                    *e = Expr::new(
+                        ExprKind::Dict(vec![DictItem::Spread(*left), DictItem::Spread(*right)]),
+                        orig.pos,
+                    );
+                } else {
+                    *e = orig;
+                }
+            }
+            if let Some(is_tuple) = self.rewrites.percent_formats.remove(&e.pos) {
+                let placeholder = Expr::new(ExprKind::None, e.pos);
+                let orig = std::mem::replace(e, placeholder);
+                let line = orig.pos.line;
+                if let ExprKind::Binary { left, right, .. } = orig.kind {
+                    if let ExprKind::Str { value, quote } = left.kind {
+                        if let Some(converted) = convert_percent_format(&value) {
+                            let str_pos = left.pos;
+                            let name_pos = self.synth_pos(line);
+                            let attr_pos = self.synth_pos(line);
+                            self.expressions.insert(str_pos, Ty::Str);
+                            self.expressions.insert(
+                                attr_pos,
+                                Ty::Builtin {
+                                    name: "format".into(),
+                                    receiver: Some(Box::new(Ty::Str)),
+                                },
+                            );
+                            self.expressions.insert(orig.pos, Ty::Str);
+                            let args = match right.kind {
+                                ExprKind::Tuple(xs) => xs,
+                                _ if is_tuple => {
+                                    let sp = self.synth_pos(line);
+                                    vec![Expr::new(ExprKind::Starred(right), sp)]
+                                }
+                                _ => vec![*right],
+                            };
+                            *e = Expr::new(
+                                ExprKind::Call {
+                                    func: Box::new(Expr::new(
+                                        ExprKind::Attr {
+                                            obj: Box::new(Expr::new(
+                                                ExprKind::Str { value: converted, quote },
+                                                str_pos,
+                                            )),
+                                            name: "format".into(),
+                                            name_pos,
+                                        },
+                                        attr_pos,
+                                    )),
+                                    args,
+                                    kwargs: Vec::new(),
+                                },
+                                orig.pos,
+                            );
+                        } else {
+                            *e = Expr::new(ExprKind::Binary { op: BinOp::Mod, left: Box::new(Expr::new(ExprKind::Str { value, quote }, left.pos)), right }, orig.pos);
+                        }
+                    } else {
+                        *e = Expr::new(ExprKind::Binary { op: BinOp::Mod, left, right }, orig.pos);
+                    }
+                } else {
+                    *e = orig;
+                }
+            }
+            if let Some(ty) = self.rewrites.truthy.remove(&e.pos) {
+                let placeholder = Expr::new(ExprKind::None, e.pos);
+                let orig = std::mem::replace(e, placeholder);
+                *e = self.wrap(orig, &ty);
+            }
+        }
+        fn rewrite_fparts(&mut self, parts: &mut [FPart]) {
+            for p in parts {
+                if let FPart::Field(f) = p {
+                    self.rewrite_expr(&mut f.expr);
+                    if let Some(FSpec::Dynamic(ps)) = &mut f.spec {
+                        self.rewrite_fparts(ps);
+                    }
+                }
+            }
+        }
+        fn rewrite_block(&mut self, body: &mut [Stmt]) {
+            for s in body {
+                if self.rewrites.is_empty() {
+                    return;
+                }
+                match &mut s.kind {
+                    StmtKind::Bind { value, .. }
+                    | StmtKind::Expr(value)
+                    | StmtKind::Fail(value)
+                    | StmtKind::Del(value) => self.rewrite_expr(value),
+                    StmtKind::Assign { target, value } => {
+                        self.rewrite_expr(target);
+                        self.rewrite_expr(value);
+                    }
+                    StmtKind::AugAssign { target, value, .. } => {
+                        self.rewrite_expr(target);
+                        self.rewrite_expr(value);
+                        if self.rewrites.dict_aug_merges.remove(&s.pos) {
+                            let val_pos = self.synth_pos(s.pos.line);
+                            let kind = std::mem::replace(&mut s.kind, StmtKind::Pass);
+                            if let StmtKind::AugAssign { target, value, .. } = kind {
+                                let merged = Expr::new(
+                                    ExprKind::Dict(vec![
+                                        DictItem::Spread(target.clone()),
+                                        DictItem::Spread(value),
+                                    ]),
+                                    val_pos,
+                                );
+                                s.kind = StmtKind::Assign { target, value: merged };
+                            }
+                        }
+                    }
+                    StmtKind::Assert { cond, message } => {
+                        self.rewrite_expr(cond);
+                        if let Some(m) = message {
+                            self.rewrite_expr(m);
+                        }
+                    }
+                    StmtKind::Return(Some(e)) => self.rewrite_expr(e),
+                    StmtKind::If { arms, otherwise } => {
+                        for arm in arms {
+                            self.rewrite_expr(&mut arm.cond);
+                            self.rewrite_block(&mut arm.body);
+                        }
+                        if let Some(b) = otherwise {
+                            self.rewrite_block(b);
+                        }
+                    }
+                    StmtKind::While { cond, body } => {
+                        self.rewrite_expr(cond);
+                        self.rewrite_block(body);
+                    }
+                    StmtKind::For { iter, body, .. } => {
+                        self.rewrite_expr(iter);
+                        self.rewrite_block(body);
+                    }
+                    StmtKind::Fn { params, body, .. } => {
+                        for p in params {
+                            if let Some(d) = &mut p.default {
+                                self.rewrite_expr(d);
+                            }
+                        }
+                        self.rewrite_block(body);
+                    }
+                    StmtKind::Test { body, .. } => self.rewrite_block(body),
+                    StmtKind::Record { fields, .. } => {
+                        for f in fields {
+                            if let Some(d) = &mut f.default {
+                                self.rewrite_expr(d);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut rw = Rewriter {
+        rewrites,
+        builtins: &mut hir.resolution.builtins,
+        expressions: &mut hir.expressions,
+        next_col: 1_000_000,
+    };
+    rw.rewrite_block(&mut hir.program.body);
 }
