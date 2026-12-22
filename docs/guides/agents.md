@@ -21,20 +21,20 @@ one short program per task, does loops and filtering inside the sandbox, calls t
 list in the manifest as `tools.NAME(...)`, and gets back only the result. Files, network, environment
 and subprocesses are denied (`R222`); fuel, memory, time and output budgets stop runaway code
 (`R223` to `R226`), and `try`/`except` cannot catch those faults. In the
-[security matrix](../../bench/sandbox/measurements.txt), 28 of 28 escape and exhaustion attacks are
+[security matrix](../../bench/sandbox/measurements.txt), 29 of 29 escape and exhaustion attacks are
 blocked, including `with open()` on host paths, writes to a read-only virtual file, memory,
 combinatorial and exponential DAG bombs, JIT post-loop bounds checks, and a URL that tries to slip past the host allow-list. A repeated
 script skips parsing and checking through the server's compiled-program cache; one compiled
-program runs in a median of 0.95 us in process (0.54 us for the value only on a reusable
-`SandboxRunner`), and 100 small scripts finish in 4.76 ms on two threads against 941.9 ms for
+program runs in a median of 0.86 us in process (0.68 us for the value only on a reusable
+`SandboxRunner`), and 100 small scripts finish in 3.60 ms on two threads against 1180.1 ms for
 two CPython worker processes ([measurements](../../bench/sandbox/measurements.txt)).
 
 Pass a `session_id` to `run_code` and the call runs in a stateful session: variables, functions,
 classes, imports and virtual files stay for the next call, and a call that fails changes nothing.
 `session_manage` takes copy-on-write snapshots and forks, so an agent can try several plans from
 one checkpoint and keep the one that works. On a workspace that holds a 100,000-element list, a
-10,000-entry dict and a 256x256 tensor, a snapshot takes 0.05 us and a fork 0.04 us in Rust
-(1.28 us each from Python) ([measurements](../../bench/sandbox/measurements.txt)). Agent code
+10,000-entry dict and a 256x256 tensor, a snapshot and a fork take 0.05 us each in Rust
+(1.67 us each from Python) ([measurements](../../bench/sandbox/measurements.txt)). Agent code
 is plain Python 3.13: classes, generators, `async`, exceptions and more than 110 standard library
 modules work ([what differs from CPython](sandbox.md#python-support)). To try the sandbox without installing anything, open the **Python Sandbox** mode of the
 [playground](https://devnull37.github.io/PotatoLang/).

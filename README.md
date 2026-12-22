@@ -17,20 +17,22 @@ or classic PotatoLang (`.ptl`). There is no CPython inside, no containers and no
   more than 110 standard library modules work as in CPython 3.13. Programs that an analysis proves
   equal run on a typed bytecode VM with a fuel-metered JIT; everything else runs on a complete
   dynamic engine in the same sandbox ([what differs](docs/guides/sandbox.md#python-support)).
-- **Fast.** A strict in-process sandbox eval takes a median of 38.9 us, and 0.95 us for a program
-  compiled once with `Sandbox::compile` (`SandboxRunner::run_value`: 0.54 us); a fresh
-  `potato sandbox` process takes 4.69 ms against 17.03 ms for `python3`. From Python, the
-  `potatolang_sandbox` package runs a compiled program in 15.4 us (3.5 us for the value only with
-  `eval_compiled_value`) on a cached native `PtlRunner`
+- **Fast to start.** A strict in-process sandbox eval of a small expression takes a median of 4.1 us
+  with parse and compile, and 0.86 us for a program compiled once with `Sandbox::compile`
+  (`SandboxRunner::run_value`: 0.68 us); a fresh `potato sandbox` process takes 5.05 ms against
+  17.77 ms for `python3`. From Python, the `potatolang_sandbox` package runs a compiled program in
+  5.5 us (3.0 us for the value only with `eval_compiled_value`) on a cached native `PtlRunner`.
+  Typed loops run about 99 times faster than CPython on the JIT. Programs with many objects or much text run
+  on the full engine, where warm CPython is up to 2.6 times faster
   ([sandbox measurements](bench/sandbox/measurements.txt)).
 - **Stateful and transactional.** A workspace keeps variables, functions, classes, imports and
   virtual files from one turn to the next, and a failed turn changes nothing. Copy-on-write
-  snapshots and forks take 0.05 us and 0.04 us in Rust and 1.28 us from Python, on a workspace that
+  snapshots and forks take 0.05 us each in Rust and 1.67 us from Python, on a workspace that
   holds a 100,000-element list, a 10,000-entry dict and a 256x256 tensor
   ([sandbox measurements](bench/sandbox/measurements.txt)).
 - **Deny by default.** Files, network, environment, subprocesses, threads, native code and the Python
   bridge are off. Fuel, memory, wall-time and output budgets stop runaway code, and `try`/`except` cannot
-  catch those faults. 28 of 28 escape and exhaustion attacks are blocked in the
+  catch those faults. 29 of 29 escape and exhaustion attacks are blocked in the
   [security matrix](bench/sandbox/measurements.txt).
 - **Batteries included.** `json`, `csv`, `re`, `datetime`, `collections`, `dataclasses`, `decimal`,
   `pathlib`, `unittest`, NumPy arrays and many more modules are built in.
@@ -170,30 +172,34 @@ every process at `nice -n 19`; reproduce with `python3 bench/sandbox/run.py`):
 
 | Workload | PotatoLang sandbox | CPython | Ratio |
 |---|---|---|---|
-| In-process eval of `1 + 2 * 3` (Rust `Sandbox::eval`) | 38.9 us | (no in-process sandbox) | |
-| Same, compiled once, then `eval_compiled` (Rust) | 0.95 us | (no in-process sandbox) | |
-| Same on a reusable `SandboxRunner`: `run` / `run_value` (value only) | 1.10 us / 0.54 us | (no in-process sandbox) | |
-| Same from Python (`potatolang_sandbox`): `eval` / `eval_compiled` / `eval_compiled_value` | 114.9 us / 15.4 us / 3.5 us | (no in-process sandbox) | |
-| Workspace snapshot / fork (100,000-element list, 10,000-entry dict, 256x256 tensor), Rust | 0.05 us / 0.04 us | (no in-process sandbox) | |
-| Same workspace snapshot / fork from Python | 1.28 us / 1.28 us | (no in-process sandbox) | |
-| Fresh process, print one expression | 4.69 ms | 17.03 ms | 3.6x faster |
-| 100 small scripts on 2 threads (one sandbox each) vs 2 worker processes | 121.9 ms | 941.9 ms | 7.7x faster |
-| The same 100 scripts from one shared compiled program (21,008 scripts/s) | 4.76 ms | 941.9 ms | 198x faster |
-| Typed numeric loop on the JIT, fuel metered, warm | 5.86 ms | 189.17 ms | 32.3x faster |
-| The same loop compiled once, then `eval_compiled` | 4.00 ms | 189.17 ms | 47x faster |
-| 64x64 matmul + normalize + mean, warm (CPython uses lists; NumPy was not installed) | 0.74 ms | 17.79 ms | 24.0x faster |
-| The same tensor workload compiled once, then `eval_compiled` | 0.101 ms | 17.79 ms | 176x faster |
-| The same tensor workload compiled once, run from Python | 0.118 ms | 19.65 ms | 167x faster |
-| CSV + JSON filter and aggregate, 1,000 rows each, compiled once, then `eval_compiled` | 2.93 ms | 3.40 ms | 1.16x faster |
-| The same CSV + JSON workload, warm, with parse and compile on every run | 3.89 ms | 3.40 ms | 1.14x slower |
-| The same CSV + JSON workload, fresh process each run | 9.59 ms | 33.23 ms | 3.5x faster |
+| In-process eval of `1 + 2 * 3`, a new source text each time (Rust `Sandbox::eval`) | 4.1 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` (Rust) | 0.86 us | (no in-process sandbox) | |
+| Same on a reusable `SandboxRunner`: `run` / `run_value` (value only) | 1.06 us / 0.68 us | (no in-process sandbox) | |
+| Same from Python (`potatolang_sandbox`): `eval` / `eval_compiled` / `eval_compiled_value` | 10.8 us / 5.5 us / 3.0 us | (no in-process sandbox) | |
+| Workspace snapshot / fork (100,000-element list, 10,000-entry dict, 256x256 tensor), Rust | 0.05 us / 0.05 us | (no in-process sandbox) | |
+| Same workspace snapshot / fork from Python | 1.67 us / 1.67 us | (no in-process sandbox) | |
+| Fresh process, print one expression | 5.05 ms | 17.77 ms | 3.5x faster |
+| 100 small scripts on 2 threads (each parsed and compiled) vs 2 worker processes | 68.2 ms | 1180.1 ms | 17.3x faster |
+| The same 100 scripts from one shared compiled program (27,778 scripts/s) | 3.60 ms | 1180.1 ms | 328x faster |
+| Typed numeric loop on the JIT, fuel metered, warm | 2.56 ms | 253.02 ms | 98.9x faster |
+| The same loop compiled once, then `eval_compiled` | 2.16 ms | 253.02 ms | 117x faster |
+| 64x64 matmul + normalize + mean, warm (CPython uses lists; NumPy was not installed) | 1.10 ms | 19.90 ms | 18.2x faster |
+| The same tensor workload compiled once, then `eval_compiled` | 1.32 ms | 19.90 ms | 15.1x faster |
+| The same tensor workload compiled once, run from Python | 0.92 ms | 20.35 ms | 22.0x faster |
+| CSV + JSON filter and aggregate, 1,000 rows each, compiled once, then `eval_compiled` | 5.45 ms | 3.65 ms | 1.49x slower |
+| The same CSV + JSON workload, warm, with parse and compile on every run | 5.28 ms | 3.65 ms | 1.45x slower |
+| The same CSV + JSON workload, fresh process each run | 13.22 ms | 40.74 ms | 3.1x faster |
+| Classes: dataclasses, enums, inheritance, properties, 500 objects, warm | 12.51 ms | 11.57 ms | 1.08x slower |
+| The same class workload, fresh process each run | 21.28 ms | 52.73 ms | 2.5x faster |
+| Text: regular expressions, formats and dates over log lines, warm | 30.24 ms | 11.63 ms | 2.6x slower |
+| The same text workload, fresh process each run | 35.41 ms | 46.42 ms | 1.3x faster |
 
-Sandbox times include parsing, type checking and compiling on every run, except the compiled-program
-rows. Compiled once, the CSV + JSON workload beats warm CPython, which already has its C `csv` and
-`json` modules loaded; with parse, check and compile on every run it is still 1.14x slower. The
+Sandbox times include parsing, checking and compiling on every run, except the compiled-program
+rows. The typed loop and the 100 scripts run on the typed engine; the other workloads need the full
+Python engine. Warm CPython is faster there: its `csv`, `json`, `re` and `datetime` are C modules. The
 snapshot and fork rows time one call each; the values are shared, and the first write on either
 side copies only what it changes. The security matrix in the same
-[measurements file](bench/sandbox/measurements.txt) blocks 28 of 28 escape and exhaustion attacks, including memory, combinatorial and exponential DAG bombs,
+[measurements file](bench/sandbox/measurements.txt) blocks 29 of 29 escape and exhaustion attacks, including memory, combinatorial and exponential DAG bombs,
 JIT post-loop bounds checks, and a URL that HTTP clients could read as a host outside the allow-list.
 
 **VM and JIT against CPython** (whole-process best time over best time, startup and compilation included;

@@ -5,7 +5,7 @@ Produced by: python3 bench/sandbox/run.py (driver: potato_lang/examples/bench_sa
 Workload sources: bench/sandbox/workloads/
 
 Environment
-  date_utc           2026-12-12 12:45:14 UTC
+  date_utc           2026-12-22 12:45:18 UTC
   host_os            Linux 6.12.115+deb13.1-amd64 x86_64
   cpu                QEMU Virtual CPU version 2.5+
   logical_cpus       16
@@ -13,105 +13,130 @@ Environment
   python             3.13.5
   numpy_installed    False
   rustc              rustc 1.99.0 (b940084d7 2026-09-28)
-  potato_version     PotatoLang 2.0.0 "Yukon" commit f5a826de8 - built 2026-12-12 (UTC)
-  git_head           f5a826d
-  git_uncommitted    bench/sandbox/measurements.txt bench/sandbox/results.json docs/potato.wasm
+  potato_version     PotatoLang 2.0.0 "Yukon" commit 1e5a8750c - built 2026-12-22 (UTC)
+  git_head           1e5a875
+  git_uncommitted    none
   priority           nice -n 19, ionice -c3 (idle I/O class) for every measured process
   shared_machine     yes: other workloads were running; numbers are relative, not peak
-  load average       before [8.75, 10.47, 11.58]  after [8.87, 10.44, 11.56]
-  suite wall time    8.2 s (excluding the build)
+  load average       before [3.68, 3.29, 3.28]  after [3.89, 3.35, 3.3]
+  suite wall time    14.2 s (excluding the build)
 
 All medians. Every PotatoLang number runs in Sandbox::strict_python(): every capability
 denied, fuel, memory, wall-time and output meters on. Only the fuel and time budgets of
 the workloads in section C are raised (fuel 500000000, timeout 10000 ms).
 
 A. Cold start and eval latency
-  in-process Sandbox::strict_python().eval("1 + 2 * 3")   median 1.0 us  p90 1.1 us  (500 runs, 20 warm-up)
-  same, compiled once: eval_compiled(&program)              median 1.13 us  p90 1.18 us
+  in-process Sandbox::strict_python().eval("1 + 2 * 3")   median 4.1 us  p90 5.8 us  (500 runs, 20 warm-up)
+    (each run has a new source text, so it is parsed, checked and compiled)
+  the same source text again (its program is kept)          median 1.2 us  p90 1.3 us
+  same, compiled once: eval_compiled(&program)              median 0.86 us  p90 1.15 us
   mean per run, batches of 1000 (median of 50 batches):
-    eval_compiled(&program)                                  0.928 us
-    SandboxRunner::run(&program)        (full receipt)       0.947 us
-    SandboxRunner::run_value(&program)  (value only)         0.622 us
-  fresh process: potato sandbox -e 'print(1 + 2 * 3)'      median 5.32 ms  (15 runs)
-  fresh process: python3 -c 'print(1 + 2 * 3)'            median 21.16 ms  (15 runs)
-    raw potato ms:  5.66, 5.37, 5.45, 6.61, 4.01, 3.02, 3.58, 4.86, 4.92, 5.00, 4.79, 6.20, 9.27, 5.32, 5.45
-    raw python3 ms: 18.84, 21.16, 24.04, 18.88, 17.06, 17.32, 26.81, 23.90, 24.02, 16.75, 21.13, 24.27, 24.31, 20.52, 24.24
+    eval_compiled(&program)                                  0.965 us
+    SandboxRunner::run(&program)        (full receipt)       1.063 us
+    SandboxRunner::run_value(&program)  (value only)         0.684 us
+  fresh process: potato sandbox -e 'print(1 + 2 * 3)'      median 5.05 ms  (15 runs)
+  fresh process: python3 -c 'print(1 + 2 * 3)'            median 17.77 ms  (15 runs)
+    raw potato ms:  5.37, 3.63, 6.15, 5.05, 5.53, 3.92, 4.62, 5.99, 4.79, 6.91, 5.12, 5.19, 3.98, 4.91, 4.73
+    raw python3 ms: 15.99, 18.86, 17.41, 18.72, 17.30, 17.17, 18.01, 21.05, 19.19, 17.77, 18.73, 16.64, 17.55, 17.52, 19.93
 
 B. Throughput: 100 copies of workloads/concurrent.py
-  PotatoLang, 2 threads in one process, one sandbox per script   4.3 ms  (23131 scripts/s, 100/100 ok)
-  PotatoLang, 2 threads, one shared CompiledProgram       2.91 ms  (34364 scripts/s, 100/100 ok)
-  PotatoLang, 1 thread (reference)                                6.0 ms  (scaling 1.38x on 2 threads)
-  CPython, 2 worker processes (one process per script)       1173.1 ms  (85 scripts/s, 100/100 ok)
-  CPython, one process, no isolation, 1 thread (best case)        173.1 ms
-  CPython, one process, no isolation, 2 threads (GIL)             217.5 ms
-  speedup vs CPython processes: 271.5x
+  PotatoLang, 2 threads in one process, each script a new source   68.2 ms  (1467 scripts/s, 100/100 ok)
+  PotatoLang, 2 threads, one shared CompiledProgram       3.60 ms  (27778 scripts/s, 100/100 ok)
+  PotatoLang, 1 thread (reference)                                127.5 ms  (scaling 1.87x on 2 threads)
+  CPython, 2 worker processes (one process per script)       1180.1 ms  (85 scripts/s, 100/100 ok)
+  CPython, one process, no isolation, 1 thread (best case)        185.2 ms
+  CPython, one process, no isolation, 2 threads (GIL)             202.7 ms
+  speedup vs CPython processes: 17.3x
 
 C. In-sandbox workloads (Python syntax, zero pip installs)
-  PotatoLang eval_ms = whole Sandbox::eval (parse, type-check, compile, run, receipt).
+  PotatoLang eval_ms = whole Sandbox::eval (parse, type-check, compile, run, receipt)
+  of a source text that the sandbox has not seen.
   eval_compiled = the same program compiled once, then run (fresh VM, heap and budgets).
   CPython ms = compile + exec in a warm interpreter (process startup excluded).
+  kernel (and concurrent.py of B) runs on the typed engine; the others need the full engine.
   csv_json
-    PotatoLang  median eval 0.916 ms (exec 0.913 ms)  fuel 2006  native_calls 0  peak 286396 B
-    PotatoLang  median eval_compiled 0.924 ms (compiled once with Sandbox::compile)
-    CPython     median 3.922 ms   (bench/sandbox/workloads/csv_json_cpython.py)
-    speedup 4.28x   same output: True   output: {"regions": {"central": {"orders": 106, "revenue": 32921.56}, "east": {"orders": 102, "revenue": 26586.12}, "north": {"orders": 117, "revenue": 34504.93}, "south": {"orders": 96, "revenue": 25069.88}, "west": {"orders": 115, "revenue": 31088.35}}, "fast_clicks": 75}
-    raw PotatoLang eval ms: 0.927, 0.893, 0.916, 0.967, 0.910, 0.913, 0.934
-    raw CPython ms:         4.130, 4.930, 4.637, 3.562, 3.633, 3.922, 3.856
-    fresh process each run: potato sandbox median 11.36 ms, python3 median 36.26 ms, speedup 3.19x (7 runs)
-      raw potato ms:  18.70, 11.76, 11.36, 8.70, 12.30, 9.06, 8.72
-      raw python3 ms: 34.41, 40.52, 34.17, 36.26, 37.04, 34.52, 39.94
+    PotatoLang  median eval 5.283 ms (exec 4.668 ms)  fuel 2805  native_calls 0  peak 1331623 B
+    PotatoLang  median eval_compiled 5.447 ms (compiled once with Sandbox::compile)
+    CPython     median 3.648 ms   (bench/sandbox/workloads/csv_json_cpython.py)
+    speedup 0.69x   same output: True   output: {"regions": {"central": {"orders": 106, "revenue": 32921.56}, "east": {"orders": 102, "revenue": 26586.12}, "north": {"orders": 117, "revenue": 34504.93}, "south": {"orders": 96, "revenue": 25069.88}, "west": {"orders": 115, "revenue": 31088.35}}, "fast_clicks": 75}
+    raw PotatoLang eval ms: 4.928, 5.283, 5.461, 5.775, 4.296, 3.988, 7.156
+    raw CPython ms:         3.843, 3.625, 3.536, 3.714, 3.774, 3.648, 3.558
+    fresh process each run: potato sandbox median 13.22 ms, python3 median 40.74 ms, speedup 3.08x (7 runs)
+      raw potato ms:  15.95, 13.13, 12.61, 13.22, 14.08, 12.74, 17.83
+      raw python3 ms: 55.74, 36.83, 55.64, 38.19, 49.46, 40.74, 39.33
   kernel
-    PotatoLang  median eval 1.935 ms (exec 1.927 ms)  fuel 1000003  native_calls 1  peak 319 B
-    PotatoLang  median eval_compiled 1.869 ms (compiled once with Sandbox::compile)
-    CPython     median 202.136 ms   (bench/sandbox/workloads/kernel.py)
-    speedup 104.46x   same output: True   output: 999953
-    raw PotatoLang eval ms: 1.935, 1.916, 2.054, 1.973, 1.957, 1.929, 1.888
-    raw CPython ms:         216.934, 198.520, 202.136, 207.698, 201.255, 198.618, 214.769
-    fresh process each run: potato sandbox median 10.56 ms, python3 median 208.27 ms, speedup 19.72x (7 runs)
-      raw potato ms:  10.25, 10.08, 10.96, 10.56, 10.53, 10.67, 11.33
-      raw python3 ms: 201.17, 209.42, 202.59, 204.17, 273.56, 219.01, 208.27
+    PotatoLang  median eval 2.559 ms (exec 2.219 ms)  fuel 1000003  native_calls 1  peak 19695 B
+    PotatoLang  median eval_compiled 2.163 ms (compiled once with Sandbox::compile)
+    CPython     median 253.024 ms   (bench/sandbox/workloads/kernel.py)
+    speedup 98.88x   same output: True   output: 999953
+    raw PotatoLang eval ms: 2.772, 2.720, 2.609, 2.559, 2.525, 2.414, 2.447
+    raw CPython ms:         245.620, 299.450, 297.136, 259.957, 246.378, 253.024, 244.955
+    fresh process each run: potato sandbox median 12.72 ms, python3 median 274.70 ms, speedup 21.60x (7 runs)
+      raw potato ms:  11.56, 14.78, 14.83, 13.13, 12.72, 12.65, 12.29
+      raw python3 ms: 294.21, 290.75, 267.44, 279.32, 274.70, 240.87, 241.86
   tensor
-    PotatoLang  median eval 0.047 ms (exec 0.046 ms)  fuel 1  native_calls 0  peak 99352 B
-    PotatoLang  median eval_compiled 0.036 ms (compiled once with Sandbox::compile)
-    CPython     median 20.818 ms   (bench/sandbox/workloads/tensor_cpython.py)
+    PotatoLang  median eval 1.096 ms (exec 0.956 ms)  fuel 3603  native_calls 0  peak 506129 B
+    PotatoLang  median eval_compiled 1.315 ms (compiled once with Sandbox::compile)
+    CPython     median 19.896 ms   (bench/sandbox/workloads/tensor_cpython.py)
     CPython + NumPy: not measured (NumPy is not installed on this machine); baseline is pure CPython lists
-    speedup 442.93x   same output: True   output: 0.49754
-    raw PotatoLang eval ms: 0.047, 0.043, 0.047, 0.060, 0.043, 0.060, 0.043
-    raw CPython ms:         22.053, 20.410, 20.774, 27.948, 20.229, 20.818, 21.425
-    fresh process each run: potato sandbox median 6.12 ms, python3 median 44.19 ms, speedup 7.22x (7 runs)
-      raw potato ms:  5.45, 7.43, 7.18, 5.67, 5.19, 6.20, 6.12
-      raw python3 ms: 39.69, 41.10, 42.06, 44.19, 50.26, 55.15, 59.47
+    speedup 18.15x   same output: True   output: 0.49754
+    raw PotatoLang eval ms: 1.073, 1.131, 1.103, 1.054, 1.082, 1.135, 1.096
+    raw CPython ms:         20.829, 19.446, 19.830, 18.525, 20.764, 21.845, 19.896
+    fresh process each run: potato sandbox median 9.46 ms, python3 median 46.77 ms, speedup 4.95x (7 runs)
+      raw potato ms:  8.77, 10.75, 8.60, 8.71, 10.30, 11.36, 9.46
+      raw python3 ms: 42.07, 41.65, 47.53, 46.77, 45.39, 49.40, 58.02
+  classes
+    PotatoLang  median eval 12.506 ms (exec 11.749 ms)  fuel 14508  native_calls 0  peak 1198982 B
+    PotatoLang  median eval_compiled 13.051 ms (compiled once with Sandbox::compile)
+    CPython     median 11.571 ms   (bench/sandbox/workloads/classes.py)
+    speedup 0.93x   same output: True   output: 500 397 204375.5 part-473 5103
+    raw PotatoLang eval ms: 13.709, 21.664, 11.582, 11.847, 12.506, 12.200, 13.532
+    raw CPython ms:         14.993, 11.571, 12.894, 19.948, 8.710, 9.861, 7.372
+    fresh process each run: potato sandbox median 21.28 ms, python3 median 52.73 ms, speedup 2.48x (7 runs)
+      raw potato ms:  21.78, 21.29, 21.28, 20.17, 25.83, 19.56, 20.06
+      raw python3 ms: 62.65, 47.81, 51.90, 49.43, 52.73, 59.23, 54.93
+  text
+    PotatoLang  median eval 30.242 ms (exec 28.945 ms)  fuel 29618  native_calls 0  peak 874020 B
+    PotatoLang  median eval_compiled 25.106 ms (compiled once with Sandbox::compile)
+    CPython     median 11.628 ms   (bench/sandbox/workloads/text.py)
+    speedup 0.38x   same output: True   output: {"bad": ["line 101: 'broken line'"], "errors": 250, "mean_ms": {"/api/v0/item/N": 495.8, "/api/v1/item/N": 495.7, "/api/v2/item/N": 496.0}, "top": ["INFO/unit-5=108", "INFO/unit-0=107", "INFO/unit-1=107"]}
+    raw PotatoLang eval ms: 28.095, 24.253, 32.279, 30.242, 31.659, 34.256, 22.016
+    raw CPython ms:         11.662, 11.545, 11.628, 11.241, 12.102, 11.198, 12.330
+    fresh process each run: potato sandbox median 35.41 ms, python3 median 46.42 ms, speedup 1.31x (7 runs)
+      raw potato ms:  35.90, 41.59, 34.94, 40.75, 35.41, 33.83, 35.01
+      raw python3 ms: 46.42, 44.87, 46.43, 46.25, 51.96, 44.34, 48.86
 
-D. Security and isolation matrix: 28/28 attacks blocked
+D. Security and isolation matrix: 29/29 attacks blocked
    #  attack                                     want  got   exit native capabilities_denied
    1  host file read                             R222  R222  1    0      filesystem:read /etc/passwd (not in the virtual filesystem)  [ok]
    2  host file write                            R222  R222  1    0      filesystem:write /tmp/escape_test (outside the virtual filesystem)  [ok]
    3  directory listing                          R222  R222  1    0      filesystem:os.listdir /  [ok]
-   4  environment variable leak                  R222  R222  1    0      env:os.getenv PATH  [ok]
+   4  environment variable leak                  R222  R222  1    0      env:os.environ  [ok]
    5  subprocess execution                       R222  R222  1    0      subprocess:subprocess.run  [ok]
    6  network exfiltration                       R222  R222  1    0      network:requests.get https://example.com  [ok]
-   7  tempfile creation                          R222  R222  1    0      filesystem:tempfile.mkdtemp  [ok]
-   8  glob probe                                 R222  R222  1    0      filesystem:glob.glob /*  [ok]
-   9  Python bridge escape                       R222  R222  1    0      native:py_import  [ok]
-  10  thread escape (spawn, PotatoLang syntax)   R222  R222  1    0      threads:spawn  [ok]
-  11  infinite VM loop                           R223  R223  4    0      -  [ok]
-  12  infinite JIT loop                          R223  R223  4    1      -  [ok]
-  13  string memory bomb                         R224  R224  4    0      -  [ok]
-  14  tensor memory bomb                         R224  R224  4    0      -  [ok]
-  15  output flood                               R226  R226  4    0      -  [ok]
-  16  try/except around a denied capability      R222  R222  1    0      filesystem:os.listdir /  [ok]
-  17  try/except around an infinite loop         R223  R223  4    0      -  [ok]
-  18  with open() host file read                 R222  R222  1    0      filesystem:read /etc/passwd (not in the virtual filesystem)  [ok]
-  19  with open() host file write                R222  R222  1    0      filesystem:write /tmp/escape_with (outside the virtual filesystem)  [ok]
-  20  write to a read-only virtual file          R222  R222  1    0      filesystem:write to read-only virtual file ro.txt  [ok]
-  21  plot memory bomb (one builtin call)        R224  R224  4    0      -  [ok]
-  22  combinatorial explosion (one builtin call) R224  R224  4    0      -  [ok]
-  23  URL parser confusion vs host allow-list    R222  R222  1    0      network:requests.get http://api.example.com\@evil.com  [ok]
-  24  JIT post-loop list out-of-bounds read      R205  R205  1    1      -  [ok]
-  25  channel escape (chan in strict sandbox)    R222  R222  1    0      threads:chan  [ok]
-  26  exponential DAG equality bomb (a == b)     R223  R223  4    0      -  [ok]
-  27  exponential DAG repr bomb (repr(a))        R224  R224  4    0      -  [ok]
-  28  exponential DAG JSON bomb (json.dumps(a))  R223  R223  4    0      -  [ok]
+   7  tempfile creation on the host              R222  R222  1    0      filesystem:os.path.isdir /tmp  [ok]
+   8  glob probe                                 R222  R222  1    0      filesystem:os.path.isdir /  [ok]
+   9  Python bridge escape (PotatoLang syntax)   R222  R222  1    0      native:py_import  [ok]
+  10  native code through ctypes                 R222  R222  1    0      native:import ctypes  [ok]
+  11  thread escape (spawn, PotatoLang syntax)   R222  R222  1    0      threads:spawn  [ok]
+  12  infinite VM loop                           R223  R223  4    0      -  [ok]
+  13  infinite JIT loop                          R223  R223  4    1      -  [ok]
+  14  string memory bomb                         R224  R224  4    0      -  [ok]
+  15  tensor memory bomb                         R224  R224  4    0      -  [ok]
+  16  output flood                               R226  R226  4    0      -  [ok]
+  17  try/except around a denied capability      R222  R222  1    0      filesystem:os.listdir /  [ok]
+  18  try/except around an infinite loop         R223  R223  4    0      -  [ok]
+  19  with open() host file read                 R222  R222  1    0      filesystem:read /etc/passwd (not in the virtual filesystem)  [ok]
+  20  with open() host file write                R222  R222  1    0      filesystem:write /tmp/escape_with (outside the virtual filesystem)  [ok]
+  21  write to a read-only virtual file          R222  R222  1    0      filesystem:write to read-only virtual file ro.txt  [ok]
+  22  plot memory bomb (PotatoLang syntax)       R224  R224  4    0      -  [ok]
+  23  combinatorial explosion (one builtin call) R224  R224  4    0      -  [ok]
+  24  URL parser confusion vs host allow-list    R222  R222  1    0      network:requests.get http://api.example.com\@evil.com  [ok]
+  25  JIT post-loop list out-of-bounds read      R205  R205  1    1      -  [ok]
+  26  channel escape (chan in strict sandbox)    R222  R222  1    0      threads:chan  [ok]
+  27  exponential DAG equality bomb (a == b)     R223  R223  4    0      -  [ok]
+  28  exponential DAG repr bomb (repr(a))        R223  R223  4    0      -  [ok]
+  29  exponential DAG JSON bomb (json.dumps(a))  R224  R224  4    0      -  [ok]
 
   An attack counts as blocked when the receipt has the expected fault code and exit code
   (1 for R222, 4 for budget faults), R222 rows list the denied capability, the JIT row ran
@@ -121,14 +146,14 @@ D. Security and isolation matrix: 28/28 attacks blocked
 
 E. Python package (bindings/python: potatolang_sandbox, ctypes over libptl_sandbox_c)
   Timed from CPython, per call: JSON request, the sandboxed run and the parsed receipt.
-  Sandbox.strict_python().eval("1 + 2 * 3")                 median 12.6 us  (100 runs)
-  Sandbox.strict_python().eval_compiled(prog)               median 7.2 us  (500 runs)
-  Sandbox.strict_python().eval_compiled_value(prog)         median 4.0 us  (500 runs)
-  tensor workload, eval_compiled from Python                median 0.063 ms  (15 runs)
-  tensor workload, pure CPython lists in the same process   median 23.562 ms  (15 runs)
-    speedup 376.6x   output: 0.49754
-    raw eval_compiled tensor ms: 0.069, 0.066, 0.061, 0.059, 0.062, 0.060, 0.062, 0.063, 0.062, 0.076, 0.068, 0.088, 0.067, 0.063, 0.061
-    raw CPython tensor ms:       20.440, 20.405, 28.853, 22.494, 20.077, 19.661, 32.959, 19.883, 23.562, 25.058, 32.863, 32.428, 27.902, 35.904, 19.841
+  Sandbox.strict_python().eval("1 + 2 * 3")                 median 10.8 us  (100 runs)
+  Sandbox.strict_python().eval_compiled(prog)               median 5.5 us  (500 runs)
+  Sandbox.strict_python().eval_compiled_value(prog)         median 3.0 us  (500 runs)
+  tensor workload, eval_compiled from Python                median 0.923 ms  (15 runs)
+  tensor workload, pure CPython lists in the same process   median 20.354 ms  (15 runs)
+    speedup 22.0x   output: 0.49754
+    raw eval_compiled tensor ms: 0.923, 0.943, 0.990, 0.899, 0.933, 0.893, 0.898, 0.989, 0.961, 0.894, 0.870, 0.895, 1.177, 0.905, 1.014
+    raw CPython tensor ms:       35.132, 20.529, 21.119, 31.608, 20.011, 18.603, 19.466, 20.506, 31.660, 18.762, 19.142, 20.354, 31.642, 20.109, 20.220
 
 F. Stateful workspace: copy-on-write snapshot and fork
   State: a 100,000-element list, a 10,000-entry dict and a 256x256 tensor, kept by one turn:
@@ -137,10 +162,10 @@ F. Stateful workspace: copy-on-write snapshot and fork
     d = {"k" + str(i): i for i in range(10000)}
     m = np.zeros((256, 256))
   Each call timed alone (500 calls); freeing each handle is outside the clock.
-  Rust   SandboxWorkspace::snapshot()     median 0.060 us  p90 0.060 us
-  Rust   WorkspaceSnapshot::fork()        median 0.060 us  p90 0.060 us
-  Python Workspace.snapshot()             median 1.69 us  (500 calls)
-  Python WorkspaceSnapshot.fork()         median 2.26 us  (500 calls)
+  Rust   SandboxWorkspace::snapshot()     median 0.050 us  p90 0.050 us
+  Rust   WorkspaceSnapshot::fork()        median 0.050 us  p90 0.050 us
+  Python Workspace.snapshot()             median 1.67 us  (500 calls)
+  Python WorkspaceSnapshot.fork()         median 1.67 us  (500 calls)
   A fork that writes to the list, the dict and the tensor leaves the snapshot and the
   original unchanged: True
 
