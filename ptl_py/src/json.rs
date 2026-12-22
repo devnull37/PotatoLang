@@ -3,7 +3,6 @@ use crate::numfmt::float_repr;
 use crate::sym::{s, Sym};
 use crate::val::*;
 use crate::vm::*;
-use std::fmt::Write;
 use std::rc::Rc;
 
 type F = fn(&mut Vm, &[Val], Kw) -> R<Val>;
@@ -19,15 +18,19 @@ pub const FUNCS: &[(&str, &str, F)] = &[
 struct Out<'a> { o: String, ascii: bool, nan: bool, skip: bool, sort: bool, indent: Option<String>, item: String, colon: String, default: Option<&'a Val>, open: Vec<usize>, hooks: usize, paid: usize, host: bool }
 
 pub fn escape(o: &mut String, t: &str, ascii: bool) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     o.push('"');
-    let mut from = 0;
-    for (i, c) in t.char_indices() {
-        if c >= ' ' && c != '"' && c != '\\' && (c < '\x7f' || !ascii) { continue }
+    let (mut from, mut i) = (0, 0);
+    loop {
+        // (a run ends at the first byte of a char, never inside one)
+        i += crate::fast::json_plain(t.as_bytes().get(i..).unwrap_or_default(), ascii);
+        let Some(c) = t.get(i..).and_then(|x| x.chars().next()) else { break };
         o.push_str(&t[from..i]);
-        from = i + c.len_utf8();
+        i += c.len_utf8();
+        from = i;
         match c {
             '"' => o.push_str("\\\""), '\\' => o.push_str("\\\\"), '\n' => o.push_str("\\n"), '\r' => o.push_str("\\r"), '\t' => o.push_str("\\t"), '\x08' => o.push_str("\\b"), '\x0c' => o.push_str("\\f"),
-            c => { let mut b = [0u16; 2]; for u in c.encode_utf16(&mut b) { let _ = write!(o, "\\u{u:04x}"); } }
+            c => for u in c.encode_utf16(&mut [0u16; 2]) { o.push_str("\\u"); for shift in [12, 8, 4, 0] { o.push(char::from(HEX[usize::from(*u >> shift & 15)])) } },
         }
     }
     o.push_str(&t[from..]);
@@ -188,18 +191,20 @@ fn value(vm: &mut Vm, i: &mut In) -> R<Val> {
             i.p += 1;
             ws(i);
             if i.b.get(i.p) == Some(&b']') { i.p += 1; return Ok(Val::list(vec![])) }
-            let l = ListObj::new(vec![]);
+            let mut items = vec![];
             loop {
-                let v = vm.nested(|vm| value(vm, i))?;
-                l.note(&v);
-                l.v.borrow_mut().push(v);
+                items.push(vm.nested(|vm| value(vm, i))?);
                 ws(i);
                 match i.b.get(i.p) {
                     Some(b',') => { let c = i.p; i.p += 1; ws(i); if i.b.get(i.p) == Some(&b']') { return fail(vm, i, "Illegal trailing comma before end of array", c) } }
-                    Some(b']') => { i.p += 1; return Ok(Val::List(l)) }
+                    Some(b']') => { i.p += 1; break }
                     _ => { let p = i.p; return fail(vm, i, "Expecting ',' delimiter", p) }
                 }
             }
+            let l = ListObj::new(vec![]);
+            if let Some(v) = items.iter().find(|v| v.nests()) { l.note(v) }
+            *l.v.borrow_mut() = items;
+            Ok(Val::List(l))
         }
         Some(b'-' | b'0'..=b'9') => number(vm, i),
         _ => {
@@ -240,6 +245,7 @@ fn string(vm: &mut Vm, i: &mut In) -> R<String> {
     let mut from = i.p;
     let mut o = String::new();
     loop {
+        i.p += crate::fast::json_plain(i.b.get(i.p..).unwrap_or_default(), false);
         let Some(c) = i.b.get(i.p) else { return fail(vm, i, "Unterminated string starting at", begin) };
         match c {
             b'"' => { let t = &i.t.s[from..i.p]; i.p += 1; if o.is_empty() { vm.tick(t.len() as u64 / 32)?; return Ok(t.to_string()) } o.push_str(t); return Ok(o) }
@@ -258,7 +264,7 @@ fn string(vm: &mut Vm, i: &mut In) -> R<String> {
                         i.p += n;
                         o.push(char::from_u32(u).unwrap_or('\u{fffd}'));
                     }
-                    _ => return fail(vm, i, "Invalid \\escape: ", at),
+                    _ => return fail(vm, i, "Invalid \\escape", at),
                 }
                 from = i.p;
             }
@@ -277,7 +283,7 @@ fn object_in(vm: &mut Vm, i: &mut In) -> R<Val> {
             if i.b.get(i.p) != Some(&b'"') { let p = i.p; return fail(vm, i, "Expecting property name enclosed in double quotes", p) }
             i.p += 1;
             // most keys have no escapes and come again in the next object
-            let n = i.b[i.p..].iter().position(|c| matches!(c, b'"' | b'\\' | 0..=31)).unwrap_or(0);
+            let n = crate::fast::json_plain(i.b.get(i.p..).unwrap_or_default(), false);
             let (h, k) = if i.b.get(i.p + n) == Some(&b'"') { vm.tick(n as u64 / 32)?; let k = vm.data_key(&i.t.s[i.p..i.p + n]); i.p += n + 1; k } else { let k = string(vm, i)?; vm.data_key(&k) };
             ws(i);
             if i.b.get(i.p) != Some(&b':') { let p = i.p; return fail(vm, i, "Expecting ':' delimiter", p) }

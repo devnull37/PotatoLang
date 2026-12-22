@@ -23,29 +23,34 @@ class groupby:
                 target = self._target_key
                 if target is _MARK or not (target is current or target == current):
                     break
-            self._advance()
+            value = next(self._it)
+            self._value = value
+            key = self._key
+            self._current_key = value if key is None else key(value)
         self._target_key = self._current_key
         token = self._token = object()
         return (self._current_key, self._group(self._current_key, token))
 
-    def _advance(self):
-        value = next(self._it)
-        self._value = value
-        key = self._key
-        self._current_key = value if key is None else key(value)
-
     def _group(self, target, token):
+        it = self._it
+        keyf = self._key
         while self._token is token:
-            if self._value is _MARK:
+            value = self._value
+            if value is _MARK:
                 try:
-                    self._advance()
+                    value = next(it)
                 except StopIteration:
                     return
-            current = self._current_key
-            if not (target is current or target == current):
-                return
-            value = self._value
-            self._value = _MARK
+                key = value if keyf is None else keyf(value)
+                self._current_key = key
+                if not (target is key or target == key):
+                    self._value = value
+                    return
+            else:
+                key = self._current_key
+                if not (target is key or target == key):
+                    return
+                self._value = _MARK
             yield value
 
 

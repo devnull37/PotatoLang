@@ -152,7 +152,7 @@ impl At {
         let defs = RefCell::new(vec![Val::None]);
         let at_defs = inside((&raw const defs).cast(), defs.as_ptr().cast());
         Some(At { list_reg: ListObj::SLOT, func_free: offset_of!(FuncObj, closure) as i32, func_defs: offset_of!(FuncObj, defaults) as i32 + at_defs, shape: offset_of!(InstObj, shape) as i32, inst_reg: InstObj::SLOT, attrs: offset_of!(InstObj, attrs) as i32 + at_attrs, attr_size: std::mem::size_of::<(Sym, Val)>() as i32, attr_key: offset_of!((Sym, Val), 0) as i32, attr_val: offset_of!((Sym, Val), 1) as i32, cell: offset_of!(CellObj, v) as i32 + at_cell, cell_reg: CellObj::SLOT,
-            rc: ptl_pyjit::probe_rc()?, vec_ptr: v.ptr, vec_len: v.len, vec_cap: v.cap, list: list + cell, list_flag: list + if cell == 0 { 24 } else { 0 }, tuple: offset_of!(TupObj, v) as i32, text: offset_of!(PStr, s) as i32, func_code: offset_of!(FuncObj, code) as i32, iter: offset_of!(IterObj, k) as i32 + state, extreme: 6 })
+            rc: ptl_pyjit::probe_rc()?, vec_ptr: v.ptr, vec_len: v.len, vec_cap: v.cap, list: list + cell, list_flag: list + if cell == 0 { 24 } else { 0 }, tuple: offset_of!(TupObj, v) as i32, text: offset_of!(PStr, s) as i32, func_code: offset_of!(FuncObj, code) as i32, iter: offset_of!(IterObj, k) as i32 + state, extreme: 4 })
     }
 }
 
@@ -405,7 +405,7 @@ impl Compiler {
         while let Some((u, tags)) = self.todo.pop() {
             let co = self.units[u as usize].code.clone();
             let id = self.units[u as usize].id.ok_or("no id")?;
-            let mut start: Vec<Rs> = tags.iter().map(|&(t, k)| if t == tag::POLY { Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: t, known: Known::No } } else { Rs { t: T::Tag(t), dirty: true, heapy: false, pinned: t >= tag::STR, pred: t, known: if k != 0 { Known::Shape(k) } else { Known::No } } }).collect();
+            let mut start: Vec<Rs> = tags.iter().map(|&(t, k)| if t == tag::POLY { Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: t, known: Known::No } } else { Rs { t: T::Tag(t), dirty: true, heapy: false, pinned: t >= tag::STR, pred: t, known: if k == 0 { Known::No } else if t == tag::CLASS { Known::User(k) } else { Known::Shape(k) } } }).collect();
             // a local that may be read before it has a value is empty
             let live = flow::Live::new(co.code());
             for r in start.len()..co.code().nregs as usize { start.push(if live.at(0, r) { Rs { t: T::Tag(tag::UNB), dirty: true, pred: tag::UNB, ..DEAD } } else { DEAD }) }
@@ -817,6 +817,10 @@ fn place(s: &mut Val, v: Away) {
     }
 }
 
+/// Whose the outermost activation is that left: a loop in a frame, a function that a frame called, or
+/// one that native code called.
+#[derive(Clone, Copy, PartialEq)]
+enum Outer { Own, Call, Entry }
 /// What a look at hot code led to.
 pub enum Hot { /// Go on in the interpreter.
     On, /// The frame changed (or the mode of the interpreter): start again from it.
@@ -968,7 +972,7 @@ impl<'h> Vm<'h> {
             return Ok(Hot::On);
         }
         let spent = (self.st.fuel - ctx.fuel).max(0) as u64;
-        self.came_back(f, &ctx, false, pc);
+        self.came_back(f, &ctx, Outer::Own, pc);
         self.judge(&unit, t as u32, spent);
         if let Some(e) = err { return Err(e) }
         Ok(match push { Some(nf) => Hot::Flow(Flow::Push(nf)), None => Hot::Moved })
@@ -1014,7 +1018,7 @@ impl<'h> Vm<'h> {
         f.gen = Some(g.clone());
         f.ret = Ret::Entry;
         let floor = self.st.frames.len();
-        self.came_back(&mut f, ctx, false, pc);
+        self.came_back(&mut f, ctx, Outer::Own, pc);
         self.judge(unit, GENR, spent);
         let first = match (err, push) { (Some(e), _) => Some(Err(e)), (_, Some(nf)) => Some(Ok(Flow::Push(nf))), _ => None };
         self.st.yielded = false;
@@ -1038,7 +1042,7 @@ impl<'h> Vm<'h> {
         walks.len()
     }
     /// Rebuild the frames of the activations that left, innermost last. `f` becomes the innermost.
-    fn came_back(&mut self, f: &mut Box<Frame>, ctx: &Ctx, func: bool, pc: usize) {
+    fn came_back(&mut self, f: &mut Box<Frame>, ctx: &Ctx, outer: Outer, pc: usize) {
         self.st.fuel = ctx.fuel;
         let Some(mut c) = self.st.jit.take() else { return };
         let n = (ctx.rec - c.recs.as_ptr() as u64) as usize / std::mem::size_of::<Rec>();
@@ -1059,7 +1063,10 @@ impl<'h> Vm<'h> {
             let x = &u.exits[r.exit as usize];
             let code = u.code.code();
             let nregs = code.nregs as usize;
-            if func || i + 1 < n {
+            if i + 1 == n && outer == Outer::Entry {
+                let lo = (r.base - c.stack.as_ptr() as u64) as usize / 16;
+                for (a, b) in f.regs[..nregs].iter_mut().zip(&mut c.stack[lo..lo + nregs]) { std::mem::swap(a, b) }
+            } else if outer == Outer::Call || i + 1 < n {
                 // a frame of its own; the instruction before the caller's position says where the result goes
                 let (d, s) = match f.code.ops().get(f.pc.wrapping_sub(1)) { Some(Op::Call { d, s, .. } | Op::CallMethod { d, s, .. } | Op::CallKw { d, s, .. }) => (Some(*d), *s), _ => (None, 0) };
                 let mut nf = self.fresh(&u.code, match d { Some(d) if init => Ret::Init(d, std::mem::take(&mut f.regs[s as usize])), Some(d) => Ret::Reg(d), None => Ret::Op });
@@ -1077,6 +1084,49 @@ impl<'h> Vm<'h> {
             f.pc = if x.why == Why::Other && i == 0 && pc != usize::MAX { pc } else { x.pc as usize };
         }
         self.st.jit = Some(c);
+    }
+    /// The same for a call from native code (a sort key, `__lt__`, the function of `map`). `None`: the
+    /// interpreter does it.
+    pub fn hot_native(&mut self, func: &Rc<FuncObj>, me: Option<&Val>, args: &[Val]) -> Option<R<Val>> {
+        let co = &func.code;
+        let h = co.heat.get().saturating_add(12);
+        co.heat.set(h);
+        let n = args.len() + me.is_some() as usize;
+        if h <= HOT || !co.code().simple || co.code().npos as usize != n || n > 15 || self.st.fuel < 0 { return None }
+        let all = me.into_iter().chain(args);
+        let u = self.func_unit(co, all.clone())?;
+        let (unit, at) = { let c = self.st.jit.as_ref()?; (c.units[u as usize].clone(), c.entries.get(&u).copied().unwrap_or(0)) };
+        if at == 0 || unit.tags.len() != n || self.st.depth >= self.st.limit { return None }
+        let mut words = [0u64; 16];
+        let own = co.code().nfree > 0;
+        if own { words[0] = Rc::as_ptr(func) as u64 }
+        for (i, v) in all.enumerate() {
+            if v.tag() != unit.tags[i].0 || matches!(v, Val::Inst(x) if unit.tags[i].1 != 0 && self.st.shapes.of(x) != unit.tags[i].1) { unit.refused.set(unit.refused.get() + 1); if unit.refused.get() > 20 { self.drop_unit(&unit, FUNC, "argument types") } return None }
+            words[i + own as usize] = ptl_pyjit::words(v)[1];
+        }
+        let fv = Val::Func(func.clone());
+        if own { words[0] = ptl_pyjit::words(&fv)[1] }
+        let mut ctx = self.context()?;
+        ctx.depth += 1;
+        // (nobody handles an exception as far as this call can tell: an empty frame says so)
+        let mut f = self.fresh(co, Ret::Entry);
+        let epoch = self.st.jit.as_ref().map_or(0, |c| c.epoch);
+        let mut b = Bridge { vals: vec![], epoch, vm: self, f: None, base: 0, err: None, push: None, pc: usize::MAX, up: Some(&f) };
+        let r = Engine::run(at, &mut ctx, &mut b, words.as_ptr() as u64);
+        let (err, push, pc) = (b.err, b.push, b.pc);
+        if r != tag::EXIT as u64 {
+            self.st.fuel = ctx.fuel;
+            unit.runs.set(unit.runs.get().saturating_add(1));
+            self.recycle(f);
+            if r != tag::THREW as u64 { return Some(Ok(ctx.take())) }
+            return Some(err.map_or(Ok(Val::None), Err));
+        }
+        let spent = (self.st.fuel - ctx.fuel).max(0) as u64;
+        let floor = self.st.frames.len();
+        self.came_back(&mut f, &ctx, Outer::Entry, pc);
+        self.judge(&unit, FUNC, spent);
+        let first = match (err, push) { (Some(e), _) => Some(Err(e)), (_, Some(nf)) => Some(Ok(Flow::Push(nf))), _ => None };
+        Some(self.run_from(f, floor, first))
     }
     /// Look at why code left, and compile it again (or never) when it leaves too often.
     fn judge(&mut self, root: &Rc<Unit>, at: u32, spent: u64) {
@@ -1123,43 +1173,48 @@ impl<'h> Vm<'h> {
         }
     }
 
-    /// Call hot function `func` with the `n` arguments from register `a` on, as machine code.
-    pub fn hot_call(&mut self, f: &mut Box<Frame>, d: u16, a: usize, n: usize, func: &Rc<FuncObj>) -> R<Hot> {
-        let co = func.code.clone();
+    /// The unit of hot function `co`, compiled for arguments like these. `None`: not (or not yet).
+    fn func_unit<'v>(&mut self, co: &Rc<CodeRt>, args: impl Iterator<Item = &'v Val> + Clone) -> Option<u32> {
         let cool = |n: i32| co.heat.set(HOT - n);
-        if self.st.jit_off || !enabled() || self.st.prof.is_some() { cool(1 << 30); return Ok(Hot::On) }
+        if self.st.jit_off || !enabled() || self.st.prof.is_some() { cool(1 << 30); return None }
         self.jit_facts();
         let stage = co.prof.borrow().as_ref().and_then(|p| p.stage(FUNC));
-        let u = match stage {
-            Some(Stage::Code(u)) => u,
-            _ if !self.arrived() => { cool(WAIT); return Ok(Hot::On) }
-            Some(Stage::Wait) => return Ok(Hot::On),
-            Some(Stage::Off) => { cool(4000); return Ok(Hot::On) }
-            None if !fits(&co) || !co.code().simple || !self.jit_ready() => { cool(1 << 30); return Ok(Hot::On) }
+        match stage {
+            Some(Stage::Code(u)) => Some(u),
+            _ if !self.arrived() => { cool(WAIT); return None }
+            Some(Stage::Wait) => return None,
+            Some(Stage::Off) => { cool(4000); return None }
+            None if !fits(co) || !co.code().simple || !self.jit_ready() => { cool(1 << 30); return None }
             _ => {
-                if self.st.looking == 0 { self.look(&co) }
+                if ptl_rt::stack::low(1 << 20) { cool(WAIT); return None }
+                if self.st.looking == 0 { self.look(co) }
                 let noted = LOOKS.saturating_sub(self.st.looking as u32);
-                if !co.prof.borrow_mut().as_mut().is_some_and(|p| p.turn(FUNC, noted)) { return Ok(Hot::On) }
-                let tags: Key = f.regs[a..a + n].iter().map(|v| (v.tag(), if let Val::Inst(i) = v { self.st.shapes.of(i) } else { 0 })).collect();
-                let Some(mut c) = self.st.jit.take() else { return Ok(Hot::On) };
+                if !co.prof.borrow_mut().as_mut().is_some_and(|p| p.turn(FUNC, noted)) { return None }
+                let tags: Key = args.clone().map(|v| (v.tag(), if let Val::Inst(i) = v { self.st.shapes.of(i) } else { 0 })).collect();
+                let Some(mut c) = self.st.jit.take() else { return None };
                 let r = ptl_rt::sandbox::outside(|| {
                     let t0 = std::time::Instant::now();
-                    let u = c.func(&co, &tags)?;
+                    let u = c.func(co, &tags)?;
                     let mut r = c.prepare(self);
                     // (the stub stays, so that nobody tries again)
                     if r.is_ok() && c.units[u as usize].stub { let r = c.eng.finish(); let _ = c.settle(r, u, None); return None }
                     if r.is_ok() && c.failed { r = Err("too many constants".into()) }
                     let r = r.and_then(|()| c.entry(u).ok_or("no entry".into()));
-                    let r = match r { Ok(e) => c.compile(&co, FUNC, u, Some(e)), Err(e) => { c.give_up(); Some(Err(e)) } };
+                    let r = match r { Ok(e) => c.compile(co, FUNC, u, Some(e)), Err(e) => { c.give_up(); Some(Err(e)) } };
                     if trace() { eprintln!("[jit] function {} {tags:?}: {r:?} {} bytes in {:?}", co.code().qualname, c.eng.code_bytes, t0.elapsed()) }
                     match r { None => Some(Stage::Wait), Some(r) => { r.ok()?; Some(Stage::Code(u)) } }
                 }).unwrap_or(Stage::Off);
                 self.st.jit = Some(c);
                 self.st.looking = 0;
                 if let Some(p) = &mut *co.prof.borrow_mut() { p.set(FUNC, r) }
-                match r { Stage::Code(u) => u, Stage::Wait => { cool(WAIT); return Ok(Hot::On) } _ => return Ok(Hot::On) }
+                match r { Stage::Code(u) => Some(u), Stage::Wait => { cool(WAIT); return None } _ => return None }
             }
-        };
+        }
+    }
+    /// Call hot function `func` with the `n` arguments from register `a` on, as machine code.
+    pub fn hot_call(&mut self, f: &mut Box<Frame>, d: u16, a: usize, n: usize, func: &Rc<FuncObj>) -> R<Hot> {
+        let co = func.code.clone();
+        let Some(u) = self.func_unit(&co, f.regs[a..a + n].iter()) else { return Ok(Hot::On) };
         let (unit, at) = { let Some(c) = &self.st.jit else { return Ok(Hot::On) }; (c.units[u as usize].clone(), c.entries.get(&u).copied().unwrap_or(0)) };
         if at == 0 || unit.tags.len() != n || self.st.depth >= self.st.limit { return Ok(Hot::On) }
         let mut words = [0u64; 16];
@@ -1193,7 +1248,7 @@ impl<'h> Vm<'h> {
             unit.runs.set(unit.runs.get().saturating_add(1));
             return Ok(Hot::Moved);
         }
-        self.came_back(f, &ctx, true, pc);
+        self.came_back(f, &ctx, Outer::Call, pc);
         self.judge(&unit, FUNC, spent);
         if let Some(e) = err { return Err(e) }
         Ok(match push { Some(nf) => Hot::Flow(Flow::Push(nf)), None => Hot::Moved })

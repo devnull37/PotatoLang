@@ -419,11 +419,15 @@ impl<'h> Vm<'h> {
     pub fn call(&mut self, f: &Val, args: &[Val], kw: Kw) -> R<Val> {
         match f {
             Val::Func(func) => {
+                #[cfg(feature = "jit")]
+                if kw.is_empty() { if let Some(r) = self.hot_native(func, None, args) { return r } }
                 let f = self.bind(func, None, args, kw)?;
                 self.start(f)
             }
             Val::Bound(b) => match &b.f {
                 Val::Func(func) => {
+                    #[cfg(feature = "jit")]
+                    if kw.is_empty() { if let Some(r) = self.hot_native(func, Some(&b.me), args) { return r } }
                     let f = self.bind(func, Some(&b.me), args, kw)?;
                     self.start(f)
                 }

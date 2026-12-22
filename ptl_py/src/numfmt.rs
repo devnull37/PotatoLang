@@ -181,18 +181,129 @@ fn exact(x: f64) -> Dec {
     out
 }
 
+/// `|x|` rounded to `n >= 1` significant digits, through the exact std formatter (correct
+/// rounding, ties to even). Slower exact big-number code serves very long precisions.
+fn round_sig(x: f64, n: usize) -> Dec {
+    if x == 0.0 {
+        return Dec::zero();
+    }
+    if n > FAST_DIGITS {
+        let mut dec = exact(x);
+        dec.round(n as i64);
+        return dec;
+    }
+    let mut buf = Buf::new();
+    let _ = std::fmt::Write::write_fmt(&mut buf, format_args!("{:.*e}", n - 1, x));
+    let t = buf.bytes();
+    let epos = t.iter().position(|&c| c == b'e').unwrap_or(t.len());
+    let d: Vec<u8> = t[..epos].iter().copied().filter(u8::is_ascii_digit).collect();
+    let exp = std::str::from_utf8(&t[(epos + 1).min(t.len())..]).ok().and_then(|e| e.parse::<i64>().ok()).unwrap_or(0);
+    let mut out = Dec { d, point: exp + 1 };
+    out.normalize();
+    out
+}
+
+/// `|x|` rounded to `prec` digits after the point (same method as `round_sig`).
+fn round_frac(x: f64, prec: usize) -> Dec {
+    if x == 0.0 {
+        return Dec::zero();
+    }
+    if prec > FAST_DIGITS || x >= 1e100 {
+        let mut dec = exact(x);
+        dec.round(dec.point + prec as i64);
+        return dec;
+    }
+    let mut buf = Buf::new();
+    let _ = std::fmt::Write::write_fmt(&mut buf, format_args!("{:.*}", prec, x));
+    let t = buf.bytes();
+    let dot = t.iter().position(|&c| c == b'.').unwrap_or(t.len());
+    let mut point = dot as i64;
+    let mut d: Vec<u8> = Vec::with_capacity(t.len());
+    d.extend(t.iter().copied().filter(u8::is_ascii_digit));
+    let lead = d.iter().take_while(|&&c| c == b'0').count();
+    d.drain(..lead);
+    point -= lead as i64;
+    let mut out = Dec { d, point };
+    out.normalize();
+    out
+}
+
+/// Longest precision the std formatter serves (its text always fits the buffer below).
+const FAST_DIGITS: usize = 60;
+
+/// A fixed text buffer, so short number text needs no allocation.
+struct Buf {
+    b: [u8; 512],
+    n: usize,
+}
+
+impl Buf {
+    fn new() -> Buf {
+        Buf { b: [0; 512], n: 0 }
+    }
+    fn bytes(&self) -> &[u8] {
+        &self.b[..self.n]
+    }
+}
+
+impl std::fmt::Write for Buf {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let end = self.n + s.len();
+        if end > self.b.len() {
+            return Err(std::fmt::Error);
+        }
+        self.b[self.n..end].copy_from_slice(s.as_bytes());
+        self.n = end;
+        Ok(())
+    }
+}
+
 /// The shortest digits that read back as `|x|` (finite).
 fn shortest(x: f64) -> Dec {
     if x == 0.0 {
         return Dec::zero();
     }
-    let text = format!("{:e}", x.abs());
-    let (mantissa, exp) = text.split_once('e').unwrap_or((text.as_str(), "0"));
-    let d: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).collect();
-    let mut out = Dec { d, point: exp.parse::<i64>().unwrap_or(0) + 1 };
+    let (d, point) = shortest_digits(x.abs());
+    let mut out = Dec { point, d };
     out.normalize();
     even_on_tie(x.abs(), &mut out);
     out
+}
+
+/// Digits (without a trailing zero check) and decimal point of the std shortest form of `x > 0`.
+fn shortest_digits(x: f64) -> (Vec<u8>, i64) {
+    let mut buf = Buf::new();
+    let _ = std::fmt::Write::write_fmt(&mut buf, format_args!("{:e}", x));
+    let t = buf.bytes();
+    let epos = t.iter().position(|&c| c == b'e').unwrap_or(t.len());
+    let d: Vec<u8> = t[..epos].iter().copied().filter(u8::is_ascii_digit).collect();
+    let exp = std::str::from_utf8(&t[(epos + 1).min(t.len())..]).ok().and_then(|e| e.parse::<i64>().ok()).unwrap_or(0);
+    (d, exp + 1)
+}
+
+/// The even digit string and its scale, when `x` could be exactly halfway between two shortest
+/// candidates of `n` digits (the `{:e}` form takes the upper one; CPython takes the even one).
+/// This only checks the numbers; the caller must still test that the candidate reads back as `x`.
+fn tie_candidate(x: f64, n: usize) -> Option<(u128, i64)> {
+    let (m, e) = decompose(x);
+    if m == 0 {
+        return None;
+    }
+    let tz = m.trailing_zeros();
+    let (m, e) = (m >> tz, e + tz as i32);
+    // Only a short non-integer expansion can tie (it then ends in 5).
+    if !(-25..0).contains(&e) {
+        return None;
+    }
+    let exact = u128::from(m) * 5u128.pow((-e) as u32);
+    // A tie needs exactly one digit more than the shortest form.
+    let n = n as u32;
+    if n > 20 || exact < 10u128.pow(n) || exact >= 10u128.pow(n + 1) {
+        return None;
+    }
+    let low = exact / 10;
+    let even = if low & 1 == 0 { low } else { low + 1 };
+    Some((even, i64::from(e) + 1))
 }
 
 /// When `x` is exactly halfway between two shortest candidates, `{:e}` takes
@@ -201,25 +312,7 @@ fn even_on_tie(x: f64, dec: &mut Dec) {
     if dec.d.last().map_or(true, |&c| (c - b'0') & 1 == 0) {
         return;
     }
-    let (m, e) = decompose(x);
-    if m == 0 {
-        return;
-    }
-    let tz = m.trailing_zeros();
-    let (m, e) = (m >> tz, e + tz as i32);
-    // Only a short non-integer expansion can tie (it then ends in 5).
-    if !(-25..0).contains(&e) {
-        return;
-    }
-    let exact = u128::from(m) * 5u128.pow((-e) as u32);
-    // A tie needs exactly one digit more than the shortest form.
-    let n = dec.d.len() as u32;
-    if n > 20 || exact < 10u128.pow(n) || exact >= 10u128.pow(n + 1) {
-        return;
-    }
-    let low = exact / 10;
-    let even = if low & 1 == 0 { low } else { low + 1 };
-    let scale = i64::from(e) + 1;
+    let Some((even, scale)) = tie_candidate(x, dec.d.len()) else { return };
     if format!("{}e{}", even, scale).parse::<f64>() == Ok(x) {
         let digits = even.to_string();
         dec.point = digits.len() as i64 + scale;
@@ -255,20 +348,11 @@ fn render(x: f64, style: Style, prec: usize, alt: bool, dot0: bool) -> Body {
             let sci = dec.point <= -4 || dec.point > 16;
             (dec, sci)
         }
-        Style::Exp => {
-            let mut dec = exact(x);
-            dec.round(prec_i + 1);
-            (dec, true)
-        }
-        Style::Fixed => {
-            let mut dec = exact(x);
-            dec.round(dec.point + prec_i);
-            (dec, false)
-        }
+        Style::Exp => (round_sig(x, prec + 1), true),
+        Style::Fixed => (round_frac(x, prec), false),
         Style::General => {
             let p = prec_i.max(1);
-            let mut dec = exact(x);
-            dec.round(p);
+            let dec = round_sig(x, p as usize);
             let limit = if dot0 { p - 1 } else { p };
             let sci = dec.point <= -4 || dec.point > limit;
             (dec, sci)
@@ -344,9 +428,89 @@ pub fn float_repr(x: f64) -> String {
     if x.is_nan() {
         return "nan".to_string();
     }
-    let body = float_body(x, None, None, false);
-    let sign = if x.is_sign_negative() { "-" } else { "" };
-    [sign, &body.int, &body.rest].concat()
+    let neg = x.is_sign_negative();
+    if x.is_infinite() {
+        return if neg { "-inf" } else { "inf" }.to_string();
+    }
+    if x == 0.0 {
+        return if neg { "-0.0" } else { "0.0" }.to_string();
+    }
+    let ax = x.abs();
+    let mut buf = Buf::new();
+    let _ = std::fmt::Write::write_fmt(&mut buf, format_args!("{:e}", ax));
+    let t = buf.bytes();
+    let epos = t.iter().position(|&c| c == b'e').unwrap_or(t.len());
+    let mut d = [0u8; 24];
+    let mut nd = 0;
+    for &c in &t[..epos] {
+        if c.is_ascii_digit() && nd < d.len() {
+            d[nd] = c;
+            nd += 1;
+        }
+    }
+    let exp = std::str::from_utf8(&t[(epos + 1).min(t.len())..]).ok().and_then(|e| e.parse::<i64>().ok()).unwrap_or(0);
+    while nd > 1 && d[nd - 1] == b'0' {
+        nd -= 1;
+    }
+    let mut digits: &[u8] = &d[..nd];
+    let mut point = exp + 1;
+    let tied;
+    if (d[nd - 1] - b'0') & 1 == 1 {
+        if let Some((even, scale)) = tie_candidate(ax, nd) {
+            if format!("{}e{}", even, scale).parse::<f64>() == Ok(ax) {
+                let mut text = even.to_string().into_bytes();
+                point = text.len() as i64 + scale;
+                while text.len() > 1 && text.last() == Some(&b'0') {
+                    text.pop();
+                }
+                tied = text;
+                digits = &tied;
+            }
+        }
+    }
+    let nd = digits.len() as i64;
+    let sci = point <= -4 || point > 16;
+    let mut out = String::with_capacity(nd as usize + 8 + (point.unsigned_abs() as usize).min(24));
+    if neg {
+        out.push('-');
+    }
+    let text = |ds: &[u8], out: &mut String| out.extend(ds.iter().map(|&c| c as char));
+    if sci {
+        out.push(digits[0] as char);
+        if nd > 1 {
+            out.push('.');
+            text(&digits[1..], &mut out);
+        }
+        let e = point - 1;
+        out.push('e');
+        out.push(if e < 0 { '-' } else { '+' });
+        let a = e.unsigned_abs();
+        if a < 10 {
+            out.push('0');
+        }
+        let mut nb = [0u8; 4];
+        let mut i = nb.len();
+        let mut v = a;
+        while v > 0 {
+            i -= 1;
+            nb[i] = b'0' + (v % 10) as u8;
+            v /= 10;
+        }
+        text(&nb[i..], &mut out);
+    } else if point <= 0 {
+        out.push_str("0.");
+        push_n(&mut out, '0', (-point) as usize);
+        text(digits, &mut out);
+    } else if point >= nd {
+        text(digits, &mut out);
+        push_n(&mut out, '0', (point - nd) as usize);
+        out.push_str(".0");
+    } else {
+        text(&digits[..point as usize], &mut out);
+        out.push('.');
+        text(&digits[point as usize..], &mut out);
+    }
+    out
 }
 
 /// `hash(float)`; NaN gives 0.
@@ -452,6 +616,8 @@ fn strip_underscores(b: &[u8], radix: u32) -> Option<Vec<u8>> {
 
 /// `float(str)`.
 pub fn parse_float(s: &str) -> Option<f64> {
+    // The grammar of Rust and Python agree on plain literals; blanks, underscores and non-ASCII digits take the slow path.
+    if let Ok(f) = s.parse::<f64>() { return Some(f) }
     let b = strip_underscores(&ascii_number(s)?, 10)?;
     let body = match b.first() {
         Some(b'+' | b'-') => &b[1..],
@@ -594,7 +760,25 @@ pub fn parse_spec(s: &str) -> Result<Spec, String> {
 /// Parse `[[fill]align][sign][z][#][0][width][grouping][.precision][type]`.
 /// `type_name` only appears in the "Invalid format specifier" message.
 pub fn parse_spec_for(s: &str, type_name: &str) -> Result<Spec, String> {
-    let c: Vec<char> = s.chars().collect();
+    parse_spec_with(s, &|| type_name.to_string())
+}
+
+/// `parse_spec_for` with the type name built only for an error message.
+pub fn parse_spec_with(s: &str, type_name: &dyn Fn() -> String) -> Result<Spec, String> {
+    // Short specs (nearly all) are split into chars on the stack.
+    let mut stack = ['\0'; 24];
+    let heap: Vec<char>;
+    let c: &[char] = if s.len() <= stack.len() {
+        let mut n = 0;
+        for ch in s.chars() {
+            stack[n] = ch;
+            n += 1;
+        }
+        &stack[..n]
+    } else {
+        heap = s.chars().collect();
+        &heap
+    };
     let mut spec = Spec {
         fill: ' ',
         align: None,
@@ -662,7 +846,8 @@ pub fn parse_spec_for(s: &str, type_name: &str) -> Result<Spec, String> {
     if c.len() > pos + 1 {
         return Err(format!(
             "Invalid format specifier '{}' for object of type '{}'",
-            s, type_name
+            s,
+            type_name()
         ));
     }
     spec.ty = c.get(pos).copied();
@@ -1094,5 +1279,77 @@ pub fn format_percent_one(
             Ok(pad_number(sign_text(negative, flag), "", &text))
         }
         _ => Err("unsupported format character".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    /// Floats worth testing: random bit patterns, short binary fractions (ties) and decimal-looking ones.
+    fn samples() -> Vec<f64> {
+        let mut st = 0x9e3779b97f4a7c15u64;
+        let mut v = vec![0.0, 0.5, 1.5, 2.5, 0.125, 0.375, 1e22, 1e23, 5e-324, 1.7976931348623157e308, 9.999999, 0.99999, 123456789.125];
+        for _ in 0..3000 {
+            let f = f64::from_bits(next(&mut st));
+            if f.is_finite() {
+                v.push(f.abs());
+            }
+        }
+        for k in 0..3000u64 {
+            v.push(k as f64 / 8.0);
+            v.push(k as f64 / 1024.0 + 3.0);
+            v.push(f64::from_bits(next(&mut st) % (1u64 << 52)) * 1e-3);
+            v.push((next(&mut st) % 100000) as f64 / 100.0);
+            let m = next(&mut st) % (1 << 20);
+            v.push(m as f64 * 2f64.powi(-((next(&mut st) % 30) as i32)));
+        }
+        v
+    }
+
+    fn old_repr(x: f64) -> String {
+        if x.is_nan() {
+            return "nan".to_string();
+        }
+        let body = float_body(x, None, None, false);
+        let sign = if x.is_sign_negative() { "-" } else { "" };
+        [sign, &body.int, &body.rest].concat()
+    }
+
+    #[test]
+    fn rounded_digits_match_the_exact_expansion() {
+        for x in samples() {
+            for n in 1..=24usize {
+                let mut want = exact(x);
+                want.round(n as i64);
+                let got = round_sig(x, n);
+                assert!(want.d == got.d && want.point == got.point, "sig {x:e} {n}");
+            }
+            for prec in 0..=20usize {
+                let mut want = exact(x);
+                want.round(want.point + prec as i64);
+                let got = round_frac(x, prec);
+                assert!(want.d == got.d && want.point == got.point, "frac {x:e} {prec}");
+            }
+        }
+    }
+
+    #[test]
+    fn repr_matches_the_slow_path() {
+        for x in samples() {
+            for y in [x, -x] {
+                assert_eq!(float_repr(y), old_repr(y), "repr {:e}", y);
+            }
+        }
+        for x in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 0.0, -0.0] {
+            assert_eq!(float_repr(x), old_repr(x));
+        }
     }
 }

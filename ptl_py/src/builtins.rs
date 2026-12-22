@@ -317,6 +317,17 @@ fn pow(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
 }
 fn radix(vm: &mut Vm, a: &[Val], kw: Kw, name: &str, r: u32, pre: &str) -> R<Val> {
     vm.arity(name, a, 1, 1, kw, &[])?;
+    if let Val::Int(n) = a[0].base() {
+        let mut u = n.unsigned_abs();
+        let mut buf = [0u8; 64];
+        let mut i = buf.len();
+        loop { i -= 1; buf[i] = b"0123456789abcdef"[(u % r as u64) as usize]; u /= r as u64; if u == 0 { break } }
+        let mut t = String::with_capacity(pre.len() + 1 + buf.len() - i);
+        if *n < 0 { t.push('-') }
+        t.push_str(pre);
+        t.extend(buf[i..].iter().map(|&c| c as char));
+        return Ok(Val::string(t));
+    }
     let b = vm.int_value(&a[0])?;
     vm.room(b.bit_length() as usize / r.ilog2() as usize)?;
     vm.tick(b.bit_length() / 64)?;
@@ -350,31 +361,83 @@ fn sum(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
         let t = match a[0].base() { Val::Bytes(b) => Some((b.len(), total(b))), Val::Other(o) => if let Other::ByteArray(b) = &o.o { let b = b.borrow(); Some((b.len(), total(&b))) } else { None }, _ => None };
         if let Some((len, t)) = t { if let Some(t) = n.checked_add(t) { vm.tick(len as u64 / 32 + 1)?; return Ok(Val::Int(t)) } }
     }
-    let it = vm.iter(&a[0])?;
+    // `sum(range(...))` has a closed form
+    if let (Val::Int(n), Val::Range(r)) = (&acc, a[0].base()) {
+        let len = r.len() as i128;
+        let total = len.checked_mul(r.start as i128).and_then(|x| x.checked_add((r.step as i128).checked_mul(len.checked_mul(len - 1)? / 2)?)).and_then(|x| x.checked_add(*n as i128)).and_then(|x| i64::try_from(x).ok());
+        if let Some(t) = total { vm.tick((len as u64).min(1 << 62))?; return Ok(Val::Int(t)) }
+    }
     // floats add with a compensation term, as CPython 3.12+ does
     let mut comp = 0.0f64;
     let mut floating = false;
-    while let Some(v) = vm.next(&it)? {
-        vm.tick(1)?;
-        if let (Val::Int(x), Val::Int(y)) = (&acc, &v) { if let Some(z) = x.checked_add(*y) { acc = Val::Int(z); continue } }
-        if let Val::Float(x) = acc {
-            let x = x.get();
-            let y = match &v { Val::Float(y) => Some(y.get()), Val::Int(y) => Some(*y as f64), Val::Bool(y) => Some(y.get() as i64 as f64), _ => None };
-            if let Some(y) = y {
-                floating = true;
-                if matches!(v, Val::Float(_)) {
-                    let t = x + y;
-                    if x.abs() >= y.abs() { comp += (x - t) + y } else { comp += (y - t) + x }
-                    acc = Val::float(t);
-                } else { acc = Val::float(x + y) }
-                continue;
-            }
-            if floating && comp != 0.0 && comp.is_finite() { acc = Val::float(x + comp); comp = 0.0 }
+    if let Val::List(_) | Val::Tuple(_) = &a[0] {
+        // runs of plain numbers are added without the VM; the rest go one by one
+        let mut i = 0;
+        loop {
+            let (used, next) = match &a[0] {
+                Val::List(l) => { let b = l.v.borrow(); let xs = &b[i.min(b.len())..]; let k = sum_run(&xs[..xs.len().min(4096)], &mut acc, &mut comp, &mut floating); (k, xs.get(k).cloned()) }
+                Val::Tuple(t) => { let xs = &t.v[i.min(t.v.len())..]; let k = sum_run(&xs[..xs.len().min(4096)], &mut acc, &mut comp, &mut floating); (k, xs.get(k).cloned()) }
+                _ => break,
+            };
+            vm.tick(used as u64 + 1)?;
+            i += used;
+            let Some(v) = next else { break };
+            i += 1;
+            sum_step(vm, &mut acc, &mut comp, &mut floating, v)?;
         }
-        acc = vm.binop(BinOp::Add, &acc, &v, false)?;
+    } else {
+        let it = vm.iter(&a[0])?;
+        while let Some(v) = vm.next(&it)? { vm.tick(1)?; sum_step(vm, &mut acc, &mut comp, &mut floating, v)? }
     }
     if let (Val::Float(x), true) = (&acc, comp != 0.0 && comp.is_finite()) { return Ok(Val::float(x.get() + comp)) }
     Ok(acc)
+}
+/// Add the plain numbers at the start of `xs` to `acc`; the number of items used.
+fn sum_run(xs: &[Val], acc: &mut Val, comp: &mut f64, floating: &mut bool) -> usize {
+    let mut k = 0;
+    match acc {
+        Val::Int(a) => {
+            let mut s = *a;
+            while let Some(Val::Int(y)) = xs.get(k) { match s.checked_add(*y) { Some(z) => { s = z; k += 1 } None => break } }
+            *a = s;
+        }
+        Val::Float(x) => {
+            let (mut s, mut c, mut fl) = (x.get(), *comp, *floating);
+            loop {
+                match xs.get(k) {
+                    Some(Val::Float(y)) => { let y = y.get(); let t = s + y; if s.abs() >= y.abs() { c += (s - t) + y } else { c += (y - t) + s } s = t; fl = true }
+                    Some(Val::Int(y)) => { s += *y as f64; fl = true }
+                    Some(Val::Bool(y)) => { s += y.get() as i64 as f64; fl = true }
+                    _ => break,
+                }
+                k += 1;
+            }
+            *acc = Val::float(s);
+            *comp = c;
+            *floating = fl;
+        }
+        _ => {}
+    }
+    k
+}
+fn sum_step(vm: &mut Vm, acc: &mut Val, comp: &mut f64, floating: &mut bool, v: Val) -> R<()> {
+    if let (Val::Int(x), Val::Int(y)) = (&*acc, &v) { if let Some(z) = x.checked_add(*y) { *acc = Val::Int(z); return Ok(()) } }
+    if let Val::Float(x) = *acc {
+        let x = x.get();
+        let y = match &v { Val::Float(y) => Some(y.get()), Val::Int(y) => Some(*y as f64), Val::Bool(y) => Some(y.get() as i64 as f64), _ => None };
+        if let Some(y) = y {
+            *floating = true;
+            if matches!(v, Val::Float(_)) {
+                let t = x + y;
+                if x.abs() >= y.abs() { *comp += (x - t) + y } else { *comp += (y - t) + x }
+                *acc = Val::float(t);
+            } else { *acc = Val::float(x + y) }
+            return Ok(());
+        }
+        if *floating && *comp != 0.0 && comp.is_finite() { *acc = Val::float(x + *comp); *comp = 0.0 }
+    }
+    *acc = vm.binop(BinOp::Add, acc, &v, false)?;
+    Ok(())
 }
 fn extreme(vm: &mut Vm, a: &[Val], kw: Kw, max: bool) -> R<Val> {
     let name = if max { "max" } else { "min" };
@@ -383,6 +446,20 @@ fn extreme(vm: &mut Vm, a: &[Val], kw: Kw, max: bool) -> R<Val> {
     let key = kw_get(kw, s::key).filter(|k| !k.is_none()).cloned();
     let dv = kw_get(kw, s::default).cloned();
     if a.len() > 1 && dv.is_some() { return vm.type_err(format!("Cannot specify a default for {name}() with multiple positional arguments")) }
+    if key.is_none() && a.len() == 1 {
+        match &a[0] {
+            Val::List(_) | Val::Tuple(_) => if let Some(v) = extreme_seq(vm, &a[0], max)? { return Ok(v) },
+            Val::Range(r) if r.len() > 0 => { let n = r.len(); vm.tick((n as u64).min(1 << 62))?; return Ok(Val::Int(if max == (r.step > 0) { r.at(n - 1) } else { r.start })) }
+            _ => {}
+        }
+    } else if key.is_none() && a.len() == 2 {
+        // `max(a, b)` of two plain numbers or strings
+        match (&a[0], &a[1]) {
+            (Val::Int(x), Val::Int(y)) => return Ok(if max { if x < y { a[1].clone() } else { a[0].clone() } } else if y < x { a[1].clone() } else { a[0].clone() }),
+            (Val::Float(x), Val::Float(y)) => { let (x, y) = (x.get(), y.get()); return Ok(if max { if x < y { a[1].clone() } else { a[0].clone() } } else if y < x { a[1].clone() } else { a[0].clone() }) }
+            _ => {}
+        }
+    }
     let it = if a.len() == 1 { vm.iter(&a[0])? } else { Val::vals(a.to_vec()) };
     let mut best: Option<(Val, Val)> = None;
     while let Some(v) = vm.next(&it)? {
@@ -390,13 +467,80 @@ fn extreme(vm: &mut Vm, a: &[Val], kw: Kw, max: bool) -> R<Val> {
         let k = match &key { Some(f) => vm.call1(f, &v)?, None => Val::Unbound };
         let better = match &best {
             None => true,
-            Some((bv, bk)) => { let (x, y) = if key.is_some() { (&k, bk) } else { (&v, bv) }; if max { vm.lt(y, x)? } else { vm.lt(x, y)? } }
+            Some((bv, bk)) => { let (x, y) = if key.is_some() { (&k, bk) } else { (&v, bv) }; if let (Val::Str(a), Val::Str(b)) = (x, y) { vm.tick(a.s.len().min(b.s.len()) as u64 / 256)? } if max { vm.gt(x, y)? } else { vm.lt(x, y)? } }
         };
         if better { best = Some((v, k)) }
     }
     match (best, dv) { (Some(b), _) => Ok(b.0), (None, Some(d)) => Ok(d), _ => vm.value_err(format!("{name}() iterable argument is empty")) }
 }
+/// `min` or `max` of a list or tuple without a key: runs of one plain type need no VM.
+/// `None`: not a case for it (empty).
+fn extreme_seq(vm: &mut Vm, src: &Val, max: bool) -> R<Option<Val>> {
+    let mut best: Option<Val> = None;
+    let mut i = 0;
+    loop {
+        let mut bytes = 0usize;
+        let (used, next) = {
+            let guard = match src { Val::List(l) => Some(l.v.borrow()), _ => None };
+            let all: &[Val] = match (&guard, src) { (Some(g), _) => g, (None, Val::Tuple(t)) => &t.v, _ => &[] };
+            let xs = &all[i.min(all.len())..];
+            let xs = &xs[..xs.len().min(4096)];
+            let mut k = 0;
+            match &best {
+                Some(Val::Int(b)) => {
+                    let mut m = *b;
+                    while let Some(Val::Int(y)) = xs.get(k) { if if max { *y > m } else { *y < m } { m = *y } k += 1 }
+                    if m != *b { best = Some(Val::Int(m)) }
+                }
+                Some(Val::Float(b)) => {
+                    let mut m = b.get();
+                    while let Some(Val::Float(y)) = xs.get(k) { let y = y.get(); if if max { m < y } else { y < m } { m = y } k += 1 }
+                    if m.to_bits() != b.get().to_bits() { best = Some(Val::float(m)) }
+                }
+                Some(Val::Str(b)) => {
+                    let mut m = b;
+                    while let Some(Val::Str(y)) = xs.get(k) { bytes += y.s.len().min(m.s.len()); if if max { m.s < y.s } else { y.s < m.s } { m = y } k += 1 }
+                    if !Rc::ptr_eq(m, b) { best = Some(Val::Str(m.clone())) }
+                }
+                _ => {}
+            }
+            (k, all.get(i + k).cloned())
+        };
+        vm.tick(used as u64 + 1 + bytes as u64 / 256)?;
+        i += used;
+        let Some(v) = next else { break };
+        i += 1;
+        best = Some(match best { None => v, Some(b) => if if max { vm.gt(&v, &b)? } else { vm.lt(&v, &b)? } { v } else { b } });
+    }
+    Ok(best)
+}
 fn quant(vm: &mut Vm, v: &Val, want: bool) -> R<Val> {
+    if let Val::List(_) | Val::Tuple(_) = v {
+        // plain values are tested without the VM
+        let mut i = 0;
+        loop {
+            let (used, hit, next) = {
+                let guard = match v { Val::List(l) => Some(l.v.borrow()), _ => None };
+                let all: &[Val] = match (&guard, v) { (Some(g), _) => g, (None, Val::Tuple(t)) => &t.v, _ => &[] };
+                let xs = &all[i.min(all.len())..];
+                let xs = &xs[..xs.len().min(4096)];
+                let mut k = 0;
+                let mut hit = false;
+                while let Some(x) = xs.get(k) {
+                    let t = match x { Val::Bool(b) => b.get(), Val::Int(n) => *n != 0, Val::None => false, Val::Float(f) => f.get() != 0.0, Val::Str(t) => !t.s.is_empty(), _ => break };
+                    if t == want { hit = true; break }
+                    k += 1;
+                }
+                (k, hit, if hit { None } else { all.get(i + k).cloned() })
+            };
+            vm.tick(used as u64 + 1)?;
+            if hit { return Ok(Val::bool(want)) }
+            i += used;
+            let Some(x) = next else { return Ok(Val::bool(!want)) };
+            i += 1;
+            if vm.truth(&x)? == want { return Ok(Val::bool(want)) }
+        }
+    }
     let it = vm.iter(v)?;
     while let Some(x) = vm.next(&it)? { vm.tick(1)?; if vm.truth(&x)? == want { return Ok(Val::bool(want)) } }
     Ok(Val::bool(!want))
@@ -427,22 +571,52 @@ pub fn reversed(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
 // ----------------------------------------------------------------------------------- constructors
 
 pub const MAX_DIGITS: usize = 4300;
-fn parse_int(vm: &mut Vm, t: &str, base: i64, shown: &str) -> R<Val> {
+
+/// Parse a short plain integer literal without allocation. It handles blanks around the text, one
+/// sign, and digits of the base (a matching `0x`/`0o`/`0b` prefix too). It gives up on anything else
+/// (underscores, base 0 prefixes, other blanks, overflow) and the slow path decides.
+fn fast_int(t: &[u8], base: i64) -> Option<i64> {
+    let blank = |c: &u8| matches!(c, 9..=13 | 32);
+    let mut b = t;
+    while let [f, r @ ..] = b { if blank(f) { b = r } else { break } }
+    while let [r @ .., l] = b { if blank(l) { b = r } else { break } }
+    let neg = match b { [b'-', r @ ..] => { b = r; true } [b'+', r @ ..] => { b = r; false } _ => false };
+    let radix = if base == 0 { 10 } else { base as u32 };
+    if base == 0 { if b.first() == Some(&b'0') { return None } }
+    else if let [b'0', c, r @ ..] = b {
+        let pre = match c | 0x20 { b'x' => 16, b'o' => 8, b'b' => 2, _ => 0 };
+        if pre == radix { b = r }
+    }
+    if b.is_empty() { return None }
+    let mut n: i64 = 0;
+    for &c in b {
+        let d = match c { b'0'..=b'9' => c - b'0', b'a'..=b'z' => c - b'a' + 10, b'A'..=b'Z' => c - b'A' + 10, _ => return None } as u32;
+        if d >= radix { return None }
+        n = n.checked_mul(radix as i64)?.checked_sub(d as i64)?;
+    }
+    if neg { Some(n) } else { n.checked_neg() }
+}
+
+fn parse_int(vm: &mut Vm, t: &str, base: i64, shown: impl FnOnce() -> String) -> R<Val> {
+    let max = vm.st.max_digits;
+    if t.len() <= 40 && (max == 0 || t.len() <= max) && (base == 0 || (2..=36).contains(&base)) {
+        if let Some(n) = fast_int(t.as_bytes(), base) { if t.len() >= 8 { vm.tick(t.len() as u64 / 8)? } return Ok(Val::Int(n)) }
+    }
     if base != 0 && !(2..=36).contains(&base) { return vm.value_err("int() base must be >= 2 and <= 36, or 0") }
     let digits = t.bytes().filter(u8::is_ascii_alphanumeric).count();
-    let max = vm.st.max_digits;
     if max != 0 && digits > max && !matches!(base, 2 | 4 | 8 | 16 | 32) { return vm.value_err(format!("Exceeds the limit ({max} digits) for integer string conversion: value has {digits} digits; use sys.set_int_max_str_digits() to increase the limit")) }
     vm.tick(t.len() as u64 / 8)?;
-    if t.len() < 19 && base == 10 { if let Ok(n) = t.parse::<i64>() { return Ok(Val::Int(n)) } }
-    match numfmt::parse_int(t, base as u32) { Some(b) => Ok(Val::big(b)), None => vm.value_err(format!("invalid literal for int() with base {base}: {shown}")) }
+    match numfmt::parse_int(t, base as u32) { Some(b) => Ok(Val::big(b)), None => { let shown = shown(); vm.value_err(format!("invalid literal for int() with base {base}: {shown}")) } }
 }
 
 impl Vm<'_> {
     /// Call a builtin (non-exception) type.
     pub fn construct(&mut self, c: &Rc<ClassObj>, a: &[Val], kw: Kw) -> R<Val> {
         let empty = a.is_empty() && kw.is_empty();
-        let name = self.class_name(c);
-        let one = |vm: &mut Self| vm.arity(&name, a, 0, 1, kw, &[]);
+        let name_rc = c.name.borrow().clone();
+        // (a loop in place: `rsplit` calls `memrchr`, a large part of `int(x)`)
+        let name: &str = name_rc.s.bytes().rposition(|b| b == b'.').map_or(&name_rc.s, |i| &name_rc.s[i + 1..]);
+        let one = |vm: &mut Self| vm.arity(name, a, 0, 1, kw, &[]);
         Ok(match c.native {
             Bt::Object => { if !empty { return self.type_err("object() takes no arguments") } Val::Inst(InstObj::new(c.clone(), Load::None)) }
             Bt::Type => {
@@ -462,13 +636,13 @@ impl Vm<'_> {
                 if let Some(b) = a.get(1).or_else(|| kw_get(kw, s::base)) {
                     let b = self.index(b)?;
                     let Some(t) = v.as_str().map(|t| t.s.clone()).or_else(|| self.bytes_of(v).map(|b| String::from_utf8_lossy(&b).into_owned())) else { return self.type_err("int() can't convert non-string with explicit base") };
-                    return parse_int(self, &t, b, &repr_str(&t));
+                    return parse_int(self, &t, b, || repr_str(&t));
                 }
                 match v {
                     Val::Int(_) | Val::Big(_) => return Ok(v.clone()),
                     Val::Bool(b) => return Ok(Val::Int(b.get() as i64)),
                     Val::Float(f) => return float_to_int(self, f.get()),
-                    Val::Str(t) => return parse_int(self, &t.s.clone(), 10, &repr_str(&t.s)),
+                    Val::Str(t) => return parse_int(self, &t.s, 10, || repr_str(&t.s)),
                     Val::Other(o) if matches!(o.o, Other::Nd(_)) => { let x = crate::nd::item(self, v)?; return self.construct(c, &[x], NO_KW) }
                     _ => {}
                 }
@@ -480,7 +654,7 @@ impl Vm<'_> {
                 }
                 match v.base() {
                     b @ (Val::Int(_) | Val::Big(_) | Val::Float(_) | Val::Str(_)) if !matches!(b, Val::Inst(_)) => { let b = b.clone(); return self.construct(c, &[b], NO_KW) }
-                    b if self.bytes_of(b).is_some() => { let b = self.bytes_of(b).unwrap_or_default(); return parse_int(self, &String::from_utf8_lossy(&b), 10, &repr_bytes(&b)) }
+                    b if self.bytes_of(b).is_some() => { let b = self.bytes_of(b).unwrap_or_default(); return parse_int(self, &String::from_utf8_lossy(&b), 10, || repr_bytes(&b)) }
                     _ => {}
                 }
                 let t = self.type_name(v);
@@ -497,8 +671,8 @@ impl Vm<'_> {
                     _ => {}
                 }
                 match v.base() {
-                    Val::Str(t) => match numfmt::parse_float(&t.s) { Some(f) => Val::float(f), None => { let t = repr_str(&t.s); return self.value_err(format!("could not convert string to float: {t}")) } },
-                    b if self.bytes_of(b).is_some() => { let b = self.bytes_of(b).unwrap_or_default(); match numfmt::parse_float(&String::from_utf8_lossy(&b)) { Some(f) => Val::float(f), None => return self.value_err(format!("could not convert string to float: {}", repr_bytes(&b))) } }
+                    Val::Str(t) => match { self.tick(t.s.len() as u64 / 16)?; numfmt::parse_float(&t.s) } { Some(f) => Val::float(f), None => { let t = repr_str(&t.s); return self.value_err(format!("could not convert string to float: {t}")) } },
+                    b if self.bytes_of(b).is_some() => { let b = self.bytes_of(b).unwrap_or_default(); self.tick(b.len() as u64 / 16)?; match numfmt::parse_float(&String::from_utf8_lossy(&b)) { Some(f) => Val::float(f), None => return self.value_err(format!("could not convert string to float: {}", repr_bytes(&b))) } }
                     b => match b.num() {
                         Some(Num::B(b)) => match b.to_f64() { Some(f) if f.is_finite() => Val::float(f), _ => return self.err(s::OverflowError, "int too large to convert to float") },
                         Some(Num::I(n)) => Val::float(n as f64), Some(Num::F(f)) => Val::float(f),

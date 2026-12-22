@@ -24,6 +24,9 @@ pub struct Callee { pub id: ptl_pyjit::FuncId, pub regs: u16, /// The function o
     pub func: Option<Value>, /// The registers for `*args` and `**kwargs` hold something.
     pub extra: bool }
 
+/// The shape of an instance, or the first shape of a class, that a parameter is known to have.
+fn root_of(k: Known) -> u32 { match k { Known::Shape(k) | Known::User(k) => k, _ => 0 } }
+
 impl Gen<'_, '_, '_> {
     // ------------------------------------------------------------------------------- slow twins
 
@@ -522,7 +525,7 @@ impl Gen<'_, '_, '_> {
     /// Call Python function `f` (its code is known) with arguments; `false`: not here.
     fn python(&mut self, d: Reg, code: &Rc<CodeRt>, f: Option<(&Rc<FuncObj>, Value)>, a: Vec<V>, kws: &[(Sym, V)], temps: (Reg, usize), post: Post) -> G<bool> {
         let Some(a) = self.arrange(code, f, a, kws)? else { return Ok(false) };
-        let tags: Vec<(u8, u32)> = a.iter().map(|v| (v.t, if let Known::Shape(k) = v.known { k } else { 0 })).collect();
+        let tags: Vec<(u8, u32)> = a.iter().map(|v| (v.t, root_of(v.known))).collect();
         let Some(mut c) = self.c.callee_of(code, &tags) else { return Ok(false) };
         if code.code().nfree > 0 { let Some(f) = f else { return Ok(false) }; c.func = Some(f.1) }
         c.extra = code.code().vararg || code.code().kwarg;
@@ -582,7 +585,7 @@ impl Gen<'_, '_, '_> {
             pos.insert(0, me);
             self.trust();
             let Some(args) = self.arrange(&g.code, Some((g, gv)), pos, &named)? else { return self.slow(op, None) };
-            let tags: Vec<(u8, u32)> = args.iter().map(|v| (v.t, if let Known::Shape(k) = v.known { k } else { 0 })).collect();
+            let tags: Vec<(u8, u32)> = args.iter().map(|v| (v.t, root_of(v.known))).collect();
             let Some(mut c) = self.c.callee_of(&g.code, &tags) else { return self.slow(op, None) };
             c.extra = g.code.code().vararg || g.code.code().kwarg;
             if g.code.code().nfree > 0 { c.func = Some(gv) }
@@ -874,7 +877,7 @@ impl Gen<'_, '_, '_> {
                 let Some(class) = self.vm.st.shapes.get(k).map(|s| s.class.clone()) else { return self.slow(op, None) };
                 if class.meta.is_some() || class.native != Bt::Object { return self.slow(op, None) }
                 let f = self.c.fact(self.vm, &class, name);
-                self.class_call(op, d, sr, n, &f.val, Some(x))
+                self.class_call(op, d, sr, n, &f.val, Some(V { known: Known::User(k), ..x }))
             }
             tag::VIRT => {
                 let l = self.loc(sr);
@@ -1010,7 +1013,7 @@ impl Gen<'_, '_, '_> {
             _ => return self.slow(op, None),
         };
         let Some(mut a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
-        if let Some(c) = me { a.insert(0, V { known: Known::No, ..c }) }
+        if let Some(c) = me { a.insert(0, c) }
         self.trust();
         let gv = self.c.ext_val(&Val::Func(g.clone()));
         let gv = self.load(types::I64, self.ext, gv as i32 * 8);

@@ -11,6 +11,8 @@ pub mod comp;
 mod cplx;
 mod conv;
 mod digest;
+mod fast;
+mod timsort;
 mod iters;
 mod json;
 #[cfg(feature = "jit")]

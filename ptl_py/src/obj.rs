@@ -261,7 +261,13 @@ impl Vm<'_> {
         match &v {
             Val::Func(_) | Val::NMethod(..) => Ok(Val::Bound(Rc::new(BoundObj { f: v, me: me.clone() }))),
             Val::Other(o) => match &o.o {
-                Other::Property { get, .. } => { if get.is_none() { return self.err(s::AttributeError, "unreadable attribute") } let g = get.clone(); self.nested(|vm| vm.call1(&g, me)) }
+                Other::Property { get, .. } => {
+                    // a namedtuple field: `property(itemgetter(i))` of a tuple
+                    if let (Val::Other(g), Val::Inst(i)) = (get, me) { if let (Other::ItemGetter(k), Load::Val(Val::Tuple(t))) = (&g.o, &i.load) { if let [Val::Int(n)] = &k[..] { if let Some(x) = usize::try_from(*n).ok().and_then(|n| t.get(n)) { return Ok(x.clone()) } } } }
+                    if get.is_none() { return self.err(s::AttributeError, "unreadable attribute") }
+                    let g = get.clone();
+                    self.nested(|vm| vm.call1(&g, me))
+                }
                 Other::Static(f) => Ok(f.clone()),
                 Other::ClassM(f) => { let f = f.clone(); self.bind_attr(f, &Val::Class(c.clone()), c) }
                 Other::Lru { .. } => Ok(Val::Bound(Rc::new(BoundObj { f: v, me: me.clone() }))),

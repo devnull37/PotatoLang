@@ -577,7 +577,10 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         self.go(mine);
         let was = self.b.use_var(self.fuel);
         match fuel { Some(f) => self.b.def_var(self.fuel, f), None => self.spend(-self.rest) }
+        // (what is still to come is not charged)
+        let rest = std::mem::take(&mut self.rest);
         self.fuel_out();
+        self.rest = rest;
         let r = self.call_host(W_THROW, self.p.unit as u64 | (self.pc as u64 + 1) << 32);
         self.b.def_var(self.fuel, was);
         let ok = self.b.create_block();

@@ -1116,7 +1116,7 @@ fn listdir(vm: &mut Vm, a: &[Val]) -> R<Val> {
 
 // ------------------------------------------------------------------------------------ random, time
 
-pub fn new_rng(vm: &mut Vm, a: &[Val]) -> R<Val> { let m = rng_seed(vm, a.first())?; Ok(Val::other(Other::Rng(RefCell::new(m)))) }
+pub fn new_rng(vm: &mut Vm, a: &[Val]) -> R<Val> { let m = rng_seed(vm, a.first())?; Ok(Val::other(Other::Rng(Box::new(RefCell::new(m))))) }
 fn rng_seed(vm: &mut Vm, v: Option<&Val>) -> R<crate::mt::Mt> {
     let n = match v {
         None | Some(Val::None) => BigInt::from_u64(if sandbox::deterministic() { vm.st.seed } else { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) }),
@@ -1212,6 +1212,148 @@ fn literal(vm: &mut Vm, e: &crate::ast::E) -> R<Val> {
 fn count_arg(vm: &mut Vm, v: Option<&Val>, d: i64) -> R<i64> { match v { Some(v) if !v.is_none() => vm.index(v), _ => Ok(d) } }
 fn pool(vm: &mut Vm, a: &[Val]) -> R<Rc<TupObj>> { let v = a.first().cloned().unwrap_or(Val::None); Ok(Rc::new(TupObj { v: vm.collect(&v)? })) }
 
+/// `_csv.parse(line, (delimiter, quotechar, escapechar, doublequote, strict, skipinitialspace), limit)`.
+/// The states are those of the Python reader (see `csv.py`).
+fn csv_parse(vm: &mut Vm, a: &[Val]) -> R<Val> {
+    let [Val::Str(line), Val::Tuple(spec), Val::Int(limit)] = a else { return Ok(Val::None) };
+    let [Val::Str(d), Val::Str(q), Val::Str(e), Val::Bool(dq), Val::Bool(strict), Val::Bool(skip)] = &spec.v[..] else { return Ok(Val::None) };
+    let one = |t: &Rc<PStr>| -> Option<Option<u8>> { match t.s.as_bytes() { [] => Some(None), [c] if c.is_ascii() => Some(Some(*c)), _ => None } };
+    let (Some(Some(d)), Some(q), Some(e)) = (one(d), one(q), one(e)) else { return Ok(Val::None) };
+    let (dq, strict, skip) = (dq.get(), strict.get(), skip.get());
+    let text: &str = &line.s;
+    let b = text.as_bytes();
+    let n = b.len();
+    let limit = (*limit).max(0) as usize;
+    const SF: u8 = 0; const IF: u8 = 1; const IQ: u8 = 2; const QQ: u8 = 3; const EC: u8 = 4; const EQ: u8 = 5; const EAT: u8 = 6;
+    let special = |c: u8| c == d || c == b'\n' || c == b'\r' || Some(c) == e;
+    let mut row: Vec<Val> = Vec::with_capacity(8);
+    let mut acc = String::new();
+    let (mut i, mut fs, mut st) = (0usize, 0usize, SF);
+    // the text of a field: what was gathered plus the plain run `text[fs..j]`
+    macro_rules! field { ($j:expr) => {{
+        let plain = &text[fs..$j];
+        let t = if acc.is_empty() { match plain.as_bytes() { [c] => vm.chr(*c as char), _ => Val::str(plain) }
+        } else { acc.push_str(plain); Val::string(std::mem::take(&mut acc)) };
+        if let Val::Str(x) = &t { if x.s.len() > limit { return Ok(Val::None) } }
+        row.push(t);
+    }}; }
+    if n == 0 { return Ok(Val::list(vec![])) }
+    if b[0] == b'\n' || b[0] == b'\r' { st = EAT; i = 1 }
+    while i < n {
+        let c = b[i];
+        match st {
+            SF => {
+                if c == b'\n' || c == b'\r' { fs = i; field!(i); st = EAT; i += 1 }
+                else if Some(c) == q { st = IQ; i += 1; fs = i }
+                else if Some(c) == e { st = EC; i += 1; fs = i }
+                else if c == b' ' && skip { i += 1 }
+                else if c == d { fs = i; field!(i); i += 1 }
+                else { st = IF; fs = i; i += 1 }
+            }
+            IF => {
+                let mut j = i;
+                while j < n && !special(b[j]) { j += 1 }
+                if j == n { field!(n); st = EAT; break }
+                let c = b[j];
+                if c == b'\n' || c == b'\r' { field!(j); st = EAT }
+                else if Some(c) == e { acc.push_str(&text[fs..j]); st = EC }
+                else { field!(j); st = SF }
+                i = j + 1; fs = i;
+            }
+            IQ => {
+                let mut j = i;
+                while j < n && Some(b[j]) != q && Some(b[j]) != e { j += 1 }
+                if j == n { return Ok(Val::None) }
+                acc.push_str(&text[fs..j]);
+                st = if Some(b[j]) == q { if dq { QQ } else { IF } } else { EQ };
+                i = j + 1; fs = i;
+            }
+            QQ => {
+                if Some(c) == q { acc.push(c as char); st = IQ; i += 1; fs = i }
+                else if c == d { fs = i; field!(i); st = SF; i += 1 }
+                else if c == b'\n' || c == b'\r' { fs = i; field!(i); st = EAT; i += 1 }
+                else if !strict { st = IF; fs = i; i += text[i..].chars().next().map_or(1, |c| c.len_utf8()) }
+                else { return Ok(Val::None) }
+            }
+            EC | EQ => {
+                if c == b'\n' || c == b'\r' { return Ok(Val::None) }
+                let ch = text[i..].chars().next().unwrap_or(' ');
+                acc.push(ch);
+                i += ch.len_utf8(); fs = i;
+                st = if st == EC { IF } else { IQ };
+            }
+            _ => { if c != b'\n' && c != b'\r' { return Ok(Val::None) } i += 1 }
+        }
+    }
+    match st {
+        SF => { fs = n; field!(n) }
+        IF => { field!(n) }
+        QQ => { fs = n; field!(n) }
+        EAT => {}
+        _ => return Ok(Val::None),
+    }
+    vm.room(n + row.len() * 64)?;
+    vm.tick(row.len() as u64 + n as u64 / 32)?;
+    Ok(Val::list(row))
+}
+/// The next record of a reader. `st` is `[lines, spec, limit cell, line count cell, slow]`.
+fn csv_record(vm: &mut Vm, st: &Val) -> R<Option<Val>> {
+    let Val::List(sl) = st else { return vm.type_err("bad csv reader state") };
+    let (lines, spec, limit, cnt, slow) = {
+        let b = sl.v.borrow();
+        let [lines, spec, limit, cnt, slow] = &b[..] else { drop(b); return vm.type_err("bad csv reader state") };
+        (lines.clone(), spec.clone(), limit.clone(), cnt.clone(), slow.clone())
+    };
+    vm.st.retval = Val::None;
+    let Some(line) = vm.next(&lines)? else { return Ok(None) };
+    if let Val::List(c) = &cnt { if let Some(Val::Int(n)) = c.v.borrow_mut().get_mut(0) { *n += 1 } }
+    if let Val::Str(_) = &line {
+        let lim = match &limit { Val::List(l) => l.v.borrow().first().cloned().unwrap_or(Val::Int(131072)), v => v.clone() };
+        let r = csv_parse(vm, &[line.clone(), spec, lim])?;
+        if !r.is_none() { return Ok(Some(r)) }
+    }
+    Ok(Some(vm.nested(|vm| vm.call(&slow, std::slice::from_ref(&line), NO_KW))?))
+}
+/// The next row of a DictReader. `st` is `[names, restkey, restval, line_num, reader state, first, rest]`.
+fn csv_next_dict(vm: &mut Vm, st: &Val) -> R<Val> {
+    let Val::List(sl) = st else { return vm.type_err("bad csv reader state") };
+    let (names, restkey, restval, started, rs, first, rest) = {
+        let b = sl.v.borrow();
+        let [names, restkey, restval, ln, rs, first, rest] = &b[..] else { drop(b); return vm.type_err("bad csv reader state") };
+        (names.clone(), restkey.clone(), restval.clone(), matches!(ln, Val::Int(n) if *n != 0), rs.clone(), first.clone(), rest.clone())
+    };
+    // the header and odd cases are the Python code's
+    if !started || !matches!(names, Val::List(_) | Val::Tuple(_)) { return vm.nested(|vm| vm.call(&first, &[], NO_KW)) }
+    let Some(row) = csv_record(vm, &rs)? else { return Ok(Val::None) };
+    // DictReader.line_num = reader.line_num
+    if let Val::List(r) = &rs { let n = r.v.borrow().get(3).cloned(); if let Some(Val::List(c)) = n { let n = c.v.borrow().first().cloned(); if let Some(n) = n { if let Some(x) = sl.v.borrow_mut().get_mut(3) { *x = n } } } }
+    let d = csv_dict_row(vm, &[names, row.clone(), restkey, restval])?;
+    if d.is_none() { return vm.nested(|vm| vm.call(&rest, std::slice::from_ref(&row), NO_KW)) }
+    Ok(d)
+}
+/// `_csv.dict_row(names, row, restkey, restval)`
+fn csv_dict_row(vm: &mut Vm, a: &[Val]) -> R<Val> {
+    let [names, Val::List(row), restkey, restval] = a else { return Ok(Val::None) };
+    let names: Vec<Val> = match names { Val::List(l) => l.v.borrow().clone(), Val::Tuple(t) => t.v.clone(), _ => return Ok(Val::None) };
+    let row: Vec<Val> = row.v.borrow().clone();
+    if row.is_empty() { return Ok(Val::None) }
+    // names that are different strings go in without a lookup
+    let hs: Vec<i64> = names.iter().filter_map(|k| if let Val::Str(s) = k { Some(s.hash()) } else { None }).collect();
+    let distinct = hs.len() == names.len() && if hs.len() <= 16 { hs.iter().enumerate().all(|(i, h)| !hs[..i].contains(h)) } else { let mut seen = std::collections::HashSet::with_capacity(hs.len()); hs.iter().all(|h| seen.insert(*h)) };
+    let d = Val::dict(Table::default());
+    let Val::Dict(dd) = &d else { return Ok(Val::None) };
+    if distinct {
+        let mut t = Table::default();
+        for ((k, v), h) in names.iter().zip(row.iter()).zip(hs.iter()) { dd.note(v); t.push(*h, k.clone(), v.clone()) }
+        *dd.d.borrow_mut() = t;
+    } else {
+        for (k, v) in names.iter().zip(row.iter()) { vm.dict_set(dd, k.clone(), v.clone())? }
+    }
+    if names.len() < row.len() { vm.dict_set(dd, restkey.clone(), Val::list(row[names.len()..].to_vec()))? }
+    else { for k in &names[row.len()..] { vm.dict_set(dd, k.clone(), restval.clone())? } }
+    vm.tick((names.len() + row.len()) as u64 + 2)?;
+    Ok(d)
+}
 fn need(vm: &mut Vm, a: &[Val], n: usize, name: &str) -> R<()> { if a.len() >= n { return Ok(()) } vm.type_err(if n == 1 { format!("{name}() takes exactly one argument ({} given)", a.len()) } else { format!("{name} expected {n} arguments, got {}", a.len()) }) }
 pub const FUNCS: &[(&str, &str, F)] = &[
     ("builtins", "tool_call", tool_call), ("_legacy", "tool", tool_named), ("builtins", "tools", |vm, _, _| vm.type_err("'tools' is not callable; call tools.<name>(...)")),
@@ -1397,6 +1539,14 @@ pub const FUNCS: &[(&str, &str, F)] = &[
         vm.tick(v.len() as u64 + t.len() as u64 / 32)?;
         Ok(Val::list(v))
     }),
+    // one record of a line of a reader; None: the Python code does it (several lines, errors, other modes)
+    ("_csv", "parse", |vm, a, _| csv_parse(vm, a)),
+    // the next record of a reader (None at the end); the state is a list made by csv.py
+    ("_csv", "next_row", |vm, a, _| { let [st] = a else { return Ok(Val::None) }; Ok(csv_record(vm, st)?.unwrap_or(Val::None)) }),
+    // the next row of a DictReader (None at the end)
+    ("_csv", "next_dict", |vm, a, _| { let [st] = a else { return Ok(Val::None) }; csv_next_dict(vm, st) }),
+    // a row of a DictReader; None: the Python code does it (empty row)
+    ("_csv", "dict_row", |vm, a, _| csv_dict_row(vm, a)),
     ("_csv", "join", |vm, a, _| {
         let [row, Val::Str(by), Val::Str(q), Val::Str(end)] = a else { return Ok(Val::None) };
         let held;
