@@ -274,6 +274,8 @@ pub struct Compiler {
     pending: Option<Pending>,
     /// (trace) What the interpreter did for machine code.
     slows: HashMap<(u32, u32), u32>,
+    /// How many modules there were at the last look, and whether one of them asks who its caller is.
+    callers: (usize, bool),
     why: HashMap<(u32, u32), String>,
 }
 /// One unit (and what it calls) that is compiled while the program goes on. `entry`: how the
@@ -286,7 +288,7 @@ impl Compiler {
         let at = At::find()?;
         let mut stack = Vec::with_capacity(STACK);
         stack.resize_with(STACK, || Val::Unbound);
-        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), why: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], young: vec![], pending: None, failed: false })
+        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), callers: (0, false), why: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], young: vec![], pending: None, failed: false })
     }
     fn extern_word(&mut self, key: (u8, usize, u32), word: u64) -> u32 {
         if let Some(i) = self.named.get(&key) { return *i }
@@ -696,6 +698,30 @@ impl Bridge<'_, '_> {
         let v = Self::slot(self.vm, &mut self.f, self.base, base, unit as u64, s as usize);
         matches!(v, Some(Val::NFunc(i)) if *i < crate::builtins::FRAME_FUNCS as u64)
     }
+    /// An instruction entered function `nf`, which has no machine code: the interpreter runs it to
+    /// its end, and machine code goes on. Where that would show (who the caller is, which exceptions
+    /// are handled) or the stack is short, machine code leaves instead.
+    fn inside(&mut self, mut nf: Box<Frame>, unit: usize, base: u64) -> u64 {
+        let handles = |f: &Frame| !f.excs.is_empty();
+        let shows = nf.gen.is_some() || !matches!(nf.ret, Ret::Reg(_) | Ret::Init(..)) || self.f.as_deref().is_some_and(|f| handles(f)) || self.up.is_some_and(handles);
+        if shows || self.vm.names_callers() || self.vm.st.nest > 5000 || ptl_rt::stack::low(900 << 10) { self.push = Some(nf); return 3 }
+        let ret = std::mem::replace(&mut nf.ret, Ret::Entry);
+        let mut r = self.vm.nested(|vm| vm.run(nf));
+        if self.vm.st.fin && has_final() && r.is_ok() { if let Err(e) = self.vm.finalize() { r = Err(e) } }
+        let r = match (r, ret) {
+            (Ok(v), Ret::Reg(d)) => Ok((d, v)),
+            (Ok(Val::None), Ret::Init(d, me)) => Ok((d, me)),
+            (Ok(v), _) => { let t = self.vm.type_name(&v); Err(self.vm.error(crate::sym::s::TypeError, &format!("__init__() should return None, not '{t}'"))) }
+            (Err(e), _) => Err(e),
+        };
+        match r {
+            Ok((d, v)) => {
+                if d < CONST { if let Some(s) = Self::slot(self.vm, &mut self.f, self.base, base, unit as u64, d as usize) { *s = v } } else if let Some(m) = self.vm.st.jit.as_ref().map(|c| c.units[unit].code.module as usize) { self.vm.st.mods[m].g[(d - GLOBAL) as usize] = v }
+                0
+            }
+            Err(e) => { self.err = Some(e); 2 }
+        }
+    }
     /// One instruction in the interpreter. 0: go on, 1: jumped, 2: an error, 3: elsewhere.
     fn one(&mut self, pc: usize, unit: usize, base: u64) -> u64 {
         if trace() { if let Some(c) = self.vm.st.jit.as_mut() { *c.slows.entry((unit as u32, pc as u32)).or_default() += 1 } }
@@ -724,7 +750,7 @@ impl Bridge<'_, '_> {
         self.pc = at;
         match r {
             Ok(Flow::Again) => if at == pc + 1 { 0 } else { 1 + 2 * (self.vm.st.jit.as_ref().and_then(|c| flow::target(&c.units[unit].code.ops()[pc])) != Some(at as u32)) as u64 },
-            Ok(Flow::Push(nf)) => { self.push = Some(nf); 3 }
+            Ok(Flow::Push(nf)) => self.inside(nf, unit, base),
             Ok(_) => 3,
             Err(e) => { self.err = Some(e); 2 }
         }
@@ -863,6 +889,13 @@ impl<'h> Vm<'h> {
     fn since(&mut self) {
         let fuel = self.st.fuel;
         if let Some((u, _, at)) = self.st.jit.as_mut().and_then(|c| c.left.take()) { u.lost.set(u.lost.get() + (at - fuel).clamp(0, 20_000)) }
+    }
+    /// The program has a module that asks for the line of its caller.
+    fn names_callers(&mut self) -> bool {
+        let n = self.st.mods.len();
+        let Some(c) = self.st.jit.as_mut() else { return true };
+        if c.callers.0 != n { c.callers = (n, ["logging", "warnings"].iter().any(|m| self.st.modmap.contains_key(*m))) }
+        c.callers.1
     }
     fn context(&mut self) -> Option<Ctx> {
         self.since();
