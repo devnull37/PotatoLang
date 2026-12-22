@@ -26,7 +26,7 @@ const LAZY: &[(&str, &str, &[&str])] = &[
     ("collections", "_collections_py", &["namedtuple", "Counter", "OrderedDict", "ChainMap", "UserDict", "UserList", "UserString"]),
     ("json", "_json_py", &["JSONEncoder", "JSONDecoder", "JSONDecodeError"]),
     ("re", "_re_py", &["error", "PatternError", "RegexFlag"]),
-    ("os", "_os_py", &["walk", "scandir", "fspath", "fsdecode", "fsencode", "PathLike", "makedirs", "getenv", "putenv", "stat", "access", "get_terminal_size", "uname", "error", "removedirs", "DirEntry", "stat_result", "terminal_size", "fdopen", "close", "write", "_new_fd", "SEEK_SET", "SEEK_CUR", "SEEK_END"]),
+    ("os", "_os_py", &["walk", "scandir", "fspath", "fsdecode", "fsencode", "PathLike", "makedirs", "getenv", "putenv", "stat", "access", "get_terminal_size", "uname", "error", "removedirs", "DirEntry", "stat_result", "terminal_size", "fdopen", "close", "write", "_new_fd", "strerror", "SEEK_SET", "SEEK_CUR", "SEEK_END"]),
     ("http", "_http", &["HTTPStatus", "HTTPMethod"]),
     ("hashlib", "_hashlib_py", &["file_digest"]),
     ("sys", "_sys_py", &["version_info", "float_info", "int_info", "hash_info", "implementation", "flags", "thread_info"]),
@@ -237,7 +237,11 @@ impl Vm<'_> {
             }
             "re" => for (n, v) in [("I", 2), ("IGNORECASE", 2), ("L", 4), ("LOCALE", 4), ("M", 8), ("MULTILINE", 8), ("S", 16), ("DOTALL", 16), ("U", 32), ("UNICODE", 32), ("X", 64), ("VERBOSE", 64), ("A", 256), ("ASCII", 256), ("NOFLAG", 0)] { put(self, n, Val::Int(v)) },
             "hashlib" => { let v = Val::tuple(HASHES.iter().map(|t| Val::str(t)).collect()); let set = crate::obj::builtin_class(s::set); let v = self.construct(&set, &[v], NO_KW)?; put(self, "algorithms_available", v.clone()); put(self, "algorithms_guaranteed", v) }
-            "errno" => for (n, v) in [("EPERM", 1), ("ENOENT", 2), ("EINTR", 4), ("EIO", 5), ("EBADF", 9), ("EAGAIN", 11), ("ENOMEM", 12), ("EACCES", 13), ("EEXIST", 17), ("ENOTDIR", 20), ("EISDIR", 21), ("EINVAL", 22), ("EPIPE", 32), ("ECONNREFUSED", 111), ("ETIMEDOUT", 110)] { put(self, n, Val::Int(v)) },
+            "errno" => {
+                let codes = DictObj::new(Table::default());
+                for (n, v) in [("EPERM", 1), ("ENOENT", 2), ("ESRCH", 3), ("EINTR", 4), ("EIO", 5), ("ENXIO", 6), ("E2BIG", 7), ("ENOEXEC", 8), ("EBADF", 9), ("ECHILD", 10), ("EAGAIN", 11), ("ENOMEM", 12), ("EACCES", 13), ("EFAULT", 14), ("ENOTBLK", 15), ("EBUSY", 16), ("EEXIST", 17), ("EXDEV", 18), ("ENODEV", 19), ("ENOTDIR", 20), ("EISDIR", 21), ("EINVAL", 22), ("ENFILE", 23), ("EMFILE", 24), ("ENOTTY", 25), ("ETXTBSY", 26), ("EFBIG", 27), ("ENOSPC", 28), ("ESPIPE", 29), ("EROFS", 30), ("EMLINK", 31), ("EPIPE", 32), ("EDOM", 33), ("ERANGE", 34), ("EDEADLK", 35), ("ENAMETOOLONG", 36), ("ENOSYS", 38), ("ENOTEMPTY", 39), ("ELOOP", 40), ("EADDRINUSE", 98), ("ECONNABORTED", 103), ("ECONNRESET", 104), ("ENOTCONN", 107), ("ETIMEDOUT", 110), ("ECONNREFUSED", 111), ("EHOSTUNREACH", 113), ("EINPROGRESS", 115)] { put(self, n, Val::Int(v)); self.dict_set(&codes, Val::Int(v), Val::str(n))? }
+                put(self, "errorcode", Val::Dict(codes))
+            }
             "keyword" => { let v = Val::list(["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"].iter().map(|t| Val::str(t)).collect()); put(self, "kwlist", v); let v = Val::list(["_", "case", "match", "type"].iter().map(|t| Val::str(t)).collect()); put(self, "softkwlist", v) }
             "__future__" => for n in ["annotations", "division", "print_function", "absolute_import", "unicode_literals", "generators", "nested_scopes", "with_statement", "generator_stop"] { put(self, n, Val::Bool(true)) },
             "builtins" => for n in crate::builtins::builtin_names() { let k = self.sym(&n); let v = match n.as_str() { "None" => Val::None, "True" => Val::Bool(true), "False" => Val::Bool(false), _ => crate::builtins::builtin(k) }; if !v.unbound() { put(self, &n, v) } },
@@ -976,6 +980,23 @@ pub fn io_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, a: &[Val], kw:
 }
 
 /// What the program may see of a path: a file, a directory or nothing.
+/// Start profiling, or stop and give `(file, line, name, primitive calls, calls, own, total)` rows.
+fn profile(vm: &mut Vm, on: bool) -> R<Val> {
+    if on {
+        if vm.st.prof.is_some() { return vm.value_err("Another profiling tool is already active") }
+        vm.st.prof = Some(Box::new(crate::prof::Prof::new(vm.st.fuel)));
+        return Ok(Val::None);
+    }
+    let fuel = vm.st.fuel;
+    let Some(mut p) = vm.st.prof.take() else { return Ok(Val::list(vec![])) };
+    p.finish(fuel);
+    let rows = p.rows.into_iter().map(|r| {
+        let file = match vm.st.mods[r.module as usize].get(s::__file__) { Some(Val::Str(f)) if r.module != 0 => f.s.clone(), _ if r.name == "<module>" => "<string>".into(), _ => "main.py".into() };
+        let time = |t: i64| Val::Float(t as f64 / crate::prof::PER_SECOND);
+        Val::tuple(vec![Val::string(file), Val::Int(r.line.into()), Val::string(r.name), Val::Int(r.primitive as i64), Val::Int(r.calls as i64), time(r.own), time(r.total)])
+    }).collect();
+    Ok(Val::list(rows))
+}
 fn stat(vm: &mut Vm, name: &'static str, path: &str) -> R<(bool, bool, u64)> {
     settle_files(vm)?;
     let p = sandbox::normalize_path(path);
@@ -1318,6 +1339,8 @@ pub const FUNCS: &[(&str, &str, F)] = &[
         let (name, line) = found.unwrap_or_else(|| ("<module>".to_string(), 0));
         Ok(Val::tuple(vec![Val::string(name), Val::Int(line as i64)]))
     }),
+    ("gc", "_memory", |_, _, _| { let peak = sandbox::current().map_or(0, |c| c.usage().memory_peak_bytes); Ok(Val::tuple(vec![Val::Int(sandbox::live_bytes() as i64), Val::Int(peak as i64)])) }),
+    ("sys", "_profile", |vm, a, _| { need(vm, a, 1, "_profile")?; let on = vm.truth(&a[0])?; profile(vm, on) }),
     ("gc", "collect", |vm, _, _| { vm.finalize()?; Ok(Val::Int(0)) }), ("gc", "disable", |_, _, _| Ok(Val::None)), ("gc", "enable", |_, _, _| Ok(Val::None)), ("gc", "isenabled", |_, _, _| Ok(Val::Bool(true))), ("gc", "get_objects", |_, _, _| Ok(Val::list(vec![]))),
     ("keyword", "issoftkeyword", |_, a, _| Ok(Val::Bool(a.first().and_then(|v| v.as_str()).is_some_and(|t| matches!(t.s.as_str(), "_" | "case" | "match" | "type"))))),
     ("keyword", "iskeyword", |_, a, _| Ok(Val::Bool(a.first().and_then(|v| v.as_str()).and_then(|t| crate::sym::known(&t.s)).is_some_and(crate::sym::is_keyword)))),

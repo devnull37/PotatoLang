@@ -45,6 +45,7 @@ impl Module {
 
 /// Everything a program leaves behind; it outlives one run in a workspace.
 pub struct State {
+    pub prof: Option<Box<crate::prof::Prof>>,
     pub names: Interner,
     pub name_vals: Vec<Option<Rc<PStr>>>,
     pub mods: Vec<Module>,
@@ -134,7 +135,7 @@ impl State {
         static VMS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
         let id = VMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         State {
-            names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), sys_modules: None, frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
+            prof: None, names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), sys_modules: None, frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
             class_ver: 1, chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], result: Val::Unbound,
             calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, argv: vec!["main.py".into()], cwd: "/".into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false,
         }
@@ -191,7 +192,9 @@ impl<'h> Vm<'h> {
     pub fn refill(&mut self) -> R<()> {
         while self.st.fuel < 0 {
             let want = CHUNK.max((-self.st.fuel) as u64);
-            self.st.fuel += (sandbox::grant(want.div_ceil(STEPS))? * STEPS) as i64;
+            let got = (sandbox::grant(want.div_ceil(STEPS))? * STEPS) as i64;
+            self.st.fuel += got;
+            if let Some(p) = &mut self.st.prof { p.granted += got }
         }
         Ok(())
     }
@@ -760,6 +763,7 @@ impl<'h> Vm<'h> {
         if self.st.depth >= self.st.limit { return self.recursion() }
         self.st.depth += 1;
         let mut f = first;
+        if self.st.prof.is_some() { self.profile_call(&f.code) }
         loop {
             let co = f.code.clone();
             let r = if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { Err(Box::new(Er::Exc(e))) } else { self.step(&mut f, &co) };
@@ -772,8 +776,10 @@ impl<'h> Vm<'h> {
                     self.st.depth += 1;
                     let old = std::mem::replace(&mut f, *new);
                     self.st.frames.push(old);
+                    if self.st.prof.is_some() { self.profile_call(&f.code) }
                 }
                 Ok(Flow::Return(v)) => {
+                    if self.st.prof.is_some() { self.profile_return() }
                     self.st.depth -= 1;
                     let regs = std::mem::take(&mut f.regs);
                     self.recycle(regs);
@@ -797,6 +803,7 @@ impl<'h> Vm<'h> {
                     if self.st.fin && has_final() { if let Err(e) = self.finalize() { self.unwind(&mut f, e, floor)?; } }
                 }
                 Ok(Flow::Yield(v)) => {
+                    if self.st.prof.is_some() { self.profile_return() }
                     self.st.depth -= 1;
                     let ret = std::mem::replace(&mut f.ret, Ret::Entry);
                     let Some(g) = f.gen.take() else { return Ok(v) };
@@ -819,6 +826,20 @@ impl<'h> Vm<'h> {
                 Err(e) => { self.unwind(&mut f, e, floor)?; }
             }
         }
+    }
+    #[cold]
+    fn profile_call(&mut self, co: &CodeRt) {
+        let st = &mut self.st;
+        // only the program's own functions: library code counts toward its caller
+        if co.module != 0 && st.mods[co.module as usize].get(s::__file__).is_none() { return }
+        let Some(p) = &mut st.prof else { return };
+        let (c, names) = (co.code(), &st.names);
+        p.enter((Arc::as_ptr(&co.unit) as usize, co.idx, co.module), st.depth, st.fuel, || (c.line.max(1), c.name_text(names)));
+    }
+    #[cold]
+    fn profile_return(&mut self) {
+        let (depth, fuel) = (self.st.depth, self.st.fuel);
+        if let Some(p) = &mut self.st.prof { p.exit(depth, fuel) }
     }
     #[inline]
     fn pop_frame(&mut self, f: &mut Frame) { if let Some(up) = self.st.frames.pop() { *f = up } }
@@ -856,6 +877,7 @@ impl<'h> Vm<'h> {
                 }
             } else if co.module == 0 && co.unit.turn == self.st.turn && self.st.fatal_at.is_none() { self.st.fatal_at = c.lines.get(at).copied() }
             // leave this frame
+            if self.st.prof.is_some() { self.profile_return() }
             self.st.depth -= 1;
             if let Some(g) = &f.gen {
                 g.state.set(GenState::Done);
@@ -965,6 +987,8 @@ impl<'h> Vm<'h> {
                 Op::Sub { d, a, b } => arith!(d, a, b, checked_sub, -, BinOp::Sub, false),
                 Op::Mul { d, a, b } => arith!(d, a, b, checked_mul, *, BinOp::Mul, false),
                 Op::IAdd { d, a, b } => {
+                    // `a` may be a copy of `d` from before the right side ran; when `d` is still the same, let it go
+                    let a = if a != d && a < CONST && get!(d).is(get!(a)) && !get!(a).unbound() { f.regs[a as usize] = Val::Unbound; d } else { a };
                     // `s += t` on a string nobody else holds grows it in place
                     if d == a && matches!(get!(a), Val::Str(_)) {
                         if let Val::Str(t) = get!(b).clone() {

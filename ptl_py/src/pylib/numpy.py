@@ -91,6 +91,7 @@ def imag(a):
 
 
 array, asarray, zeros, ones, empty, full, arange, eye = _np.array, _np.asarray, _np.zeros, _np.ones, _np.empty, _np.full, _np.arange, _np.eye
+frombuffer = _np.frombuffer
 reshape, ravel, transpose, concatenate, where, swapaxes, moveaxis, squeeze = _np.reshape, _np.ravel, _np.transpose, _np.concatenate, _np.where, _np.swapaxes, _np.moveaxis, _np.squeeze
 expand_dims, broadcast_to, repeat, tile, roll, flip, diagonal, diag, tril, triu = _np.expand_dims, _np.broadcast_to, _np.repeat, _np.tile, _np.roll, _np.flip, _np.diagonal, _np.diag, _np.tril, _np.triu
 nonzero, count_nonzero, mean, var, std, argmin, argmax, ptp, median = _np.nonzero, _np.count_nonzero, _np.mean, _np.var, _np.std, _np.argmin, _np.argmax, _np.ptp, _np.median
@@ -366,6 +367,7 @@ _LAZY = {
     "_numpy_poly": "polyval polyfit roots poly poly1d polyder polyint polyadd polymul polysub",
     "_numpy_grid": "mgrid ogrid r_ c_ s_ index_exp diagflat geomspace hanning hamming blackman bartlett unique_all unique_counts unique_inverse unique_values unstack block sort_complex binary_repr base_repr geterr array_equiv astype may_share_memory asarray_chkfinite bitwise_count modf frexp ldexp lib flagsobj",
     "_numpy_tensor": "vdot vecdot inner cross trace tensordot kron einsum einsum_path matvec vecmat",
+    "_numpy_io": "save load savez savez_compressed savetxt loadtxt genfromtxt",
 }
 
 

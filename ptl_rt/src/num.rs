@@ -4,6 +4,36 @@
 use crate::error::Fault;
 use crate::value::Value;
 
+/// `a / b` for ints: correctly rounded (Python's `int.__truediv__`). `b` must not be 0. The same
+/// function as in `ptl_jit`: both tiers must round alike.
+pub fn int_truediv(a: i64, b: i64) -> f64 {
+    const LIM: u64 = 1 << 53;
+    if a.unsigned_abs() <= LIM && b.unsigned_abs() <= LIM {
+        // Both convert exactly, so one IEEE division is correctly rounded.
+        return a as f64 / b as f64;
+    }
+    let neg = (a < 0) != (b < 0);
+    let (x, y) = (a.unsigned_abs() as u128, b.unsigned_abs() as u128);
+    if x == 0 {
+        return if neg { -0.0 } else { 0.0 };
+    }
+    // Scale x so the quotient has >= 62 significant bits, keep a sticky bit for the remainder,
+    // and let the (correctly rounded) u128 -> f64 conversion do the single rounding.
+    let bits = 128 - x.leading_zeros();
+    let s = 126 - bits;
+    let n = x << s;
+    let q = n / y;
+    let sticky = (n % y != 0) as u128;
+    let q2 = (q << 1) | sticky;
+    let scale = f64::from_bits(((1023 - (s as u64 + 1)) as u64) << 52);
+    let r = q2 as f64 * scale;
+    if neg {
+        -r
+    } else {
+        r
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Number {
     Int(i64),
@@ -102,6 +132,9 @@ impl Number {
 
     #[inline]
     pub fn true_div(self, rhs: Self) -> NumericResult {
+        if let (Self::Int(a), Self::Int(b)) = (self, rhs) {
+            return if b == 0 { Err(NumericFault::DivideByZero) } else { Ok(Self::Float(int_truediv(a, b))) };
+        }
         let a = self.as_float();
         let b = rhs.as_float();
         if b == 0.0 { return Err(NumericFault::DivideByZero); }

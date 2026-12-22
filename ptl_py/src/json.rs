@@ -22,7 +22,7 @@ pub fn escape(o: &mut String, t: &str, ascii: bool) {
     o.push('"');
     let mut from = 0;
     for (i, c) in t.char_indices() {
-        if c >= ' ' && c != '"' && c != '\\' && (c < '\x7f' || !ascii || c == '\x7f') { continue }
+        if c >= ' ' && c != '"' && c != '\\' && (c < '\x7f' || !ascii) { continue }
         o.push_str(&t[from..i]);
         from = i + c.len_utf8();
         match c {

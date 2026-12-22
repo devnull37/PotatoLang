@@ -21,6 +21,7 @@ pub mod numfmt;
 mod obj;
 mod ops;
 pub mod parse;
+mod prof;
 pub mod regex;
 pub mod route;
 mod snap;

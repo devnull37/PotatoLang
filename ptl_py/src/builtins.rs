@@ -244,6 +244,7 @@ pub fn float_to_int(vm: &mut Vm, f: f64) -> R<Val> {
 pub fn round(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     let (a, kw) = vm.lead("round", a, kw, &[s::number, s::ndigits])?;
     let (a, kw) = (&a[..], &kw[..]);
+    if a.is_empty() { return vm.type_err("round() missing required argument 'number' (pos 1)") }
     vm.arity("round", a, 1, 2, kw, &[s::ndigits, s::number])?;
     let nd = a.get(1).or_else(|| kw_get(kw, s::ndigits)).filter(|v| !v.is_none()).cloned();
     let v = &a[0];
@@ -500,6 +501,7 @@ impl Vm<'_> {
                 let enc = a.get(1).or_else(|| kw_get(kw, s::encoding));
                 let errs = a.get(2).or_else(|| kw_get(kw, s::errors));
                 if enc.is_some() || errs.is_some() {
+                    for (v, what) in [(enc, "encoding"), (errs, "errors")] { if let Some(v) = v.filter(|v| v.as_str().is_none()) { let t = self.type_name(v); return self.type_err(format!("str() argument '{what}' must be str, not {t}")) } }
                     let Some(b) = self.bytes_of(v) else { let t = self.type_name(v); return self.type_err(if v.as_str().is_some() { "decoding str is not supported".to_string() } else { format!("decoding to str: need a bytes-like object, {t} found") }) };
                     let e = match enc { Some(e) => self.want_str(e, "encoding")?.s.clone(), None => "utf-8".into() };
                     let r = match errs { Some(e) => self.want_str(e, "errors")?.s.clone(), None => "strict".into() };

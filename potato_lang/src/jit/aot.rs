@@ -290,8 +290,7 @@ pub unsafe extern "C" fn ptl_aot_string(s: *const c_char, len: usize) -> *const 
 }
 #[no_mangle]
 pub extern "C" fn ptl_aot_truediv(a: i64, b: i64) -> f64 {
-    // Match the VM Number::true_div representation and rounding at this seam.
-    (a as f64)/(b as f64)
+    ptl_rt::num::int_truediv(a, b)
 }
 #[no_mangle]
 pub extern "C" fn ptl_aot_cmp(a: i64, b: f64) -> i32 {

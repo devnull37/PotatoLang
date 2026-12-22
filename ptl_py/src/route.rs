@@ -373,7 +373,7 @@ impl<'a> A<'a> {
                 need(debug.is_none() && matches!(conv, None | Some('r' | 's')))?;
                 let k = self.kind(e)?;
                 need(spec.is_empty() || (k.plain() && conv.is_none()))?;
-                for q in spec { let FPart::Lit(t) = q else { return None }; need(t.is_ascii())? }
+                for q in spec { let FPart::Lit(t) = q else { return None }; need(plain_spec(t, &k))? }
             } else if let FPart::Lit(t) = p { need(t.is_ascii())? } } TEXT }
             Ek::Bin(op, a, b) => {
                 if *op == BinOp::Pow { need(matches!(&b.k, Ek::Const(K::Int(0..=1000)) | Ek::Const(K::Float(_))))? }
@@ -478,7 +478,7 @@ impl<'a> A<'a> {
                     ("len" | "any" | "all", 1) => NUM,
                     ("repr" | "str", 1) => TEXT,
                     ("range", 1..=3) => { need(flat)?; NUM.wrap() }
-                    ("int" | "float" | "bool" | "abs" | "ord", 1) | ("round", 1 | 2) => { need(flat)?; NUM }
+                    ("int" | "float" | "bool" | "abs" | "ord", 1) | ("round", 1 | 2) => { need(flat && args.get(1).is_none_or(|d| matches!(Self::arg(d).k, Ek::Const(K::Int(0..=300)))))?; NUM }
                     ("divmod", 2) => { need(flat)?; Kd::pair(NUM, NUM) }
                     ("chr", 1) => { need(flat)?; self.chr = true; TEXT }
                     ("sum", 1) => { need(matches!(first.elem(), NUM | Bot))?; NUM }
@@ -599,6 +599,8 @@ impl<'a> A<'a> {
     }
     fn read(&mut self, n: Sym) -> Ok_ {
         if self.comp.iter().any(|c| c.0 == n) || self.math.contains(&n) || self.n(n) == "__name__" { return Some(()) }
+        // a function this statement calls may change `n` between two looks at it
+        need(!(self.mut_call && self.global(n) && self.gmut.contains_key(&n)))?;
         if self.scope > 0 && !self.is_local(n) { return Some(()) } // checked at the call
         need(self.st.has.contains(&n))
     }
@@ -607,7 +609,7 @@ impl<'a> A<'a> {
         self.budget = self.budget.checked_sub(1)?;
         match &e.k {
             Ek::Const(_) => {}
-            Ek::Name(n) => { self.read(*n)?; need(!(self.mut_call && self.global(*n) && self.gmut.contains_key(n) && !self.comp.iter().any(|c| c.0 == *n)))? }
+            Ek::Name(n) => self.read(*n)?,
             Ek::FStr(ps) => for p in ps { if let FPart::Expr { e, .. } = p { self.used(e)? } },
             Ek::Bin(_, a, b) => { self.used(a)?; self.used(b)? }
             Ek::Un(_, a) => self.used(a)?,
@@ -874,9 +876,15 @@ impl<'a> A<'a> {
     /// Names of the containers that a loop over `e` walks while it runs.
     fn roots(&mut self, e: &E) -> Ok_ {
         if let Some((n, _)) = path(e) { if !self.kind_of(n).plain() { self.walking.push(n) } return Some(()) }
+        match &e.k {
+            Ek::Index(b, i) if !matches!(i.k, Ek::Slice(..)) => self.roots(b)?,
+            Ek::List(v) | Ek::Tuple(v) => for x in v { self.roots(x)? },
+            Ek::Dict(v) => for (_, x) in v { self.roots(x)? },
+            _ => {}
+        }
         if let Ek::Call(f, args) = &e.k {
             match &f.k {
-                Ek::Name(n) if matches!(self.n(*n), "enumerate" | "zip" | "reversed") => for a in args { self.roots(Self::arg(a))? },
+                Ek::Name(n) if matches!(self.n(*n), "enumerate" | "zip" | "reversed") || self.by_name.contains_key(n) => for a in args { self.roots(Self::arg(a))? },
                 Ek::Attr(b, _) => self.roots(b)?,
                 _ => {}
             }
@@ -891,6 +899,25 @@ impl<'a> A<'a> {
 
 fn ends(b: &[S]) -> bool {
     match b.last().map(|s| &s.k) { Some(Sk::Return(_)) => true, Some(Sk::If(arms, e)) => !e.is_empty() && ends(e) && arms.iter().all(|a| ends(&a.1)), _ => false }
+}
+/// A format both engines write alike: `[<>^][+][0][width][,][.digits][type]` that fits the value.
+fn plain_spec(t: &str, k: &Kd) -> bool {
+    let num = *k == NUM;
+    let mut b = t.bytes().peekable();
+    b.next_if(|c| matches!(c, b'<' | b'>' | b'^'));
+    if b.next_if_eq(&b'+').is_some() && !num { return false }
+    let zero = b.next_if_eq(&b'0').is_some();
+    while b.next_if(u8::is_ascii_digit).is_some() {}
+    if (b.next_if_eq(&b',').is_some() && (zero || !num)) || (zero && !num) { return false }
+    let digits = b.next_if_eq(&b'.').is_some();
+    while b.next_if(u8::is_ascii_digit).is_some() {}
+    match (b.next(), b.next()) {
+        (None, _) => !digits || *k == TEXT,
+        (Some(b's'), None) => *k == TEXT,
+        (Some(b'd' | b'x' | b'X' | b'b' | b'o'), None) => num && !digits,
+        (Some(b'f' | b'F' | b'e' | b'E' | b'g' | b'G' | b'%'), None) => num,
+        _ => false,
+    }
 }
 fn no_index(t: &E) -> bool { match &t.k { Ek::Name(_) => true, Ek::Tuple(v) | Ek::List(v) => v.iter().all(no_index), _ => false } }
 fn calls(e: &E, f: &mut dyn FnMut(Sym)) {

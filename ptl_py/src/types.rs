@@ -618,7 +618,7 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             let bad = |vm: &mut Vm, v: &Val| { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(v)); vm.type_err(format!("{m} first arg must be str or a tuple of str, not {ty}")) };
             match args[0].base() {
                 Val::Str(p) => { vm.tick(p.s.len() as u64 / 256)?; Val::Bool(test(&p.s)) }
-                Val::Tuple(ps) => { let mut ok = false; for p in ps.iter() { match p.as_str() { Some(p) => { vm.tick(1 + p.s.len() as u64 / 256)?; ok |= test(&p.s) } None => return bad(vm, p) } } Val::Bool(ok) }
+                Val::Tuple(ps) => { let mut ok = false; for p in ps.iter() { match p.as_str() { Some(p) => { vm.tick(1 + p.s.len() as u64 / 256)?; ok |= test(&p.s) } None => { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(p)); return vm.type_err(format!("tuple for {m} must only contain str, not {ty}")) } } } Val::Bool(ok) }
                 _ => return bad(vm, &args[0]),
             }
         }

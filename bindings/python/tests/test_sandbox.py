@@ -145,7 +145,8 @@ c = a @ b + np.eye(2) * 10
         self.assertTrue(a.deterministic)
 
     def test_check_errors_have_positions(self):
-        r = Sandbox.strict_python().eval("def f(a: int) -> int:\n    return a\n\nf('x')\n")
+        # annotations are not checked, as in Python; a wrong operation is
+        r = Sandbox.strict_python().eval("def f(a: int) -> int:\n    return a\n\nf('x') + 1\n")
         self.assertFalse(r.ok)
         self.assertEqual(r.error.line, 4, r.raw_json)
         with self.assertRaises(SandboxRunError):

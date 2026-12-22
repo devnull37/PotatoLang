@@ -400,6 +400,67 @@ fn bincount(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
         }
     }
 }
+/// The elements as little-endian bytes, in C (or Fortran) order.
+fn tobytes(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
+    let p = bind(vm, "tobytes", a, kw, &["a", "order"], 1)?;
+    let mut x = arr(vm, &p[0])?;
+    if p[1].as_ref().and_then(|o| o.as_str()).is_some_and(|o| o.s == "F") { x = shape::transpose(vm, &x, None)? }
+    let (n, width) = (x.size(), x.dt.size());
+    vm.tick(n as u64 / 8 + 1)?;
+    vm.room(n.saturating_mul(width))?;
+    let data = x.data(vm)?;
+    let mut out = Vec::with_capacity(n.saturating_mul(width));
+    macro_rules! le { ($v:ident) => { for x in $v { out.extend_from_slice(&x.to_le_bytes()) } } }
+    match data {
+        Data::Bool(v) => out.extend(v.iter().map(|&b| b as u8)),
+        Data::I8(v) => le!(v), Data::I16(v) => le!(v), Data::I32(v) => le!(v), Data::I64(v) => le!(v),
+        Data::U8(v) => le!(v), Data::U16(v) => le!(v), Data::U32(v) => le!(v), Data::U64(v) => le!(v), Data::F32(v) => le!(v), Data::F64(v) => le!(v),
+        Data::C128(v) => for (re, im) in v { out.extend_from_slice(&re.to_le_bytes()); out.extend_from_slice(&im.to_le_bytes()) },
+        Data::Str(v) => for t in v {
+            let end = out.len() + width;
+            for c in t.chars().take(width / 4) { out.extend_from_slice(&(c as u32).to_le_bytes()) }
+            out.resize(end, 0);
+        },
+        Data::Obj(_) => return vm.value_err("an object array has no bytes"),
+    }
+    Ok(Val::bytes(out))
+}
+/// A one-dimensional array read from little-endian bytes.
+fn frombuffer(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
+    let p = bind(vm, "frombuffer", a, kw, &["buffer", "dtype", "count", "offset", "like"], 1)?;
+    let source = req(&p[0]);
+    let Some(bytes) = vm.bytes_of(&source) else { return vm.type_err("a bytes-like object is required") };
+    let d = match &p[1] { Some(d) if !d.is_none() => to_dtype(vm, d)?, _ => Dt::F64 };
+    let width = d.size();
+    if width == 0 || d == Dt::Obj { return vm.value_err("itemsize cannot be zero in type") }
+    let offset = match &p[3] { Some(v) => vm.index(v)?, None => 0 };
+    if offset < 0 || offset as u64 > bytes.len() as u64 { return vm.value_err(format!("offset must be non-negative and no greater than buffer length ({})", bytes.len())) }
+    let rest = &bytes[offset as usize..];
+    let count = match &p[2] { Some(v) => vm.index(v)?, None => -1 };
+    let n = if count < 0 {
+        if rest.len() % width != 0 { return vm.value_err("buffer size must be a multiple of element size") }
+        rest.len() / width
+    } else {
+        if count as u64 > (rest.len() / width) as u64 { return vm.value_err("buffer is smaller than requested size") }
+        count as usize
+    };
+    vm.tick(n as u64 / 8 + 1)?;
+    budget(vm, d, n)?;
+    let used = &rest[..n * width];
+    macro_rules! le { ($t:ty, $k:ident) => { Data::$k(used.chunks_exact(width).map(|c| <$t>::from_le_bytes(c.try_into().unwrap_or_default())).collect()) } }
+    let data = match d {
+        Dt::Bool => Data::Bool(used.iter().map(|&b| b != 0).collect()),
+        Dt::I8 => le!(i8, I8), Dt::I16 => le!(i16, I16), Dt::I32 => le!(i32, I32), Dt::I64 => le!(i64, I64),
+        Dt::U8 => le!(u8, U8), Dt::U16 => le!(u16, U16), Dt::U32 => le!(u32, U32), Dt::U64 => le!(u64, U64), Dt::F32 => le!(f32, F32), Dt::F64 => le!(f64, F64),
+        Dt::C128 => Data::C128(used.chunks_exact(16).map(|c| (f64::from_le_bytes(c[..8].try_into().unwrap_or_default()), f64::from_le_bytes(c[8..].try_into().unwrap_or_default()))).collect()),
+        Dt::Str(_) => Data::Str(used.chunks_exact(width).map(|c| {
+            let text: String = c.chunks_exact(4).map(|u| char::from_u32(u32::from_le_bytes(u.try_into().unwrap_or_default())).unwrap_or('\u{fffd}')).collect();
+            text.trim_end_matches('\0').into()
+        }).collect()),
+        Dt::Obj => return vm.value_err("itemsize cannot be zero in type"),
+    };
+    Ok(Nd::new(d, vec![n], data).val())
+}
 fn astype(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     let p = bind(vm, "astype", a, kw, &["a", "dtype", "order", "casting", "subok", "copy"], 2)?;
     let x = arr(vm, &p[0])?;
@@ -649,6 +710,7 @@ const REST: &[(&str, &str, F)] = &[
     ("_np", "transpose", transpose), ("_np", "_mtranspose", mtranspose), ("_np", "concatenate", concatenate), ("_np", "where", where_), ("_np", "round", round),
     ("_np", "cumsum", |vm, a, k| cumulative(vm, a, k, false, "cumsum")), ("_np", "cumprod", |vm, a, k| cumulative(vm, a, k, true, "cumprod")),
     ("_np", "quantile", quantile), ("_np", "sort", sort), ("_np", "_msort", msort), ("_np", "argsort", argsort), ("_np", "searchsorted", searchsorted), ("_np", "unique_raw", unique_raw), ("_np", "bincount", bincount),
+    ("_np", "tobytes", tobytes), ("_np", "frombuffer", frombuffer),
     ("_np", "astype", astype), ("_np", "copy", copy), ("_np", "tolist", tolist), ("_np", "item", item), ("_np", "fill", fill_), ("_np", "assign", assign), ("_np", "shares_memory", shares),
     ("_np", "convert", convert), ("_np", "scalar_str", scalar_str), ("_np", "scalar_repr", scalar_repr), ("_np", "array_text", array_text), ("_np", "array_format", array_format),
     ("_np", "dtype", dtype), ("_np", "promote_types", promote_types), ("_np", "can_cast", can_cast_),
@@ -716,7 +778,7 @@ pub fn getattr(vm: &mut Vm, o: &Val, n: Sym) -> R<Option<Val>> {
         "transpose" => "_mtranspose",
         "sort" => "_msort",
         "sum" | "prod" | "mean" | "var" | "std" | "min" | "max" | "argmin" | "argmax" | "any" | "all" | "cumsum" | "cumprod" | "ravel" | "flatten" | "swapaxes" | "squeeze" | "repeat" | "diagonal" | "nonzero" | "round" | "dot"
-        | "argsort" | "searchsorted" | "astype" | "copy" | "tolist" | "item" | "fill" => name.as_str(),
+        | "argsort" | "searchsorted" | "astype" | "copy" | "tolist" | "item" | "fill" | "tobytes" => name.as_str(),
         "clip" | "trace" | "take" | "put" | "conj" | "conjugate" | "argpartition" | "compress" | "choose" | "view" => {
             let f = np_global(vm, &name)?;
             return Ok(Some(bound(o, f)));

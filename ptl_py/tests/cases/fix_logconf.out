@@ -1,0 +1,13 @@
+buffered
+DEBUG svc: one
+INFO svc: two
+INFO svc: three
+ERROR svc: four
+WARNING other: root gets it
+rot.log ['message', 'number', '7']
+rot.log.1 ['message', 'number', '6']
+rot.log.2 ['message', 'number', '5']
+queued 1
+2 EACCES No such file or directory File exists ENOTEMPTY
+['0:0', '1:1', '2:2'] 0 False 3
+broken True

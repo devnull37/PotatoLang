@@ -76,7 +76,7 @@ syms! {
     isprintable, isascii, title, capitalize, swapcase, casefold, center, ljust, rjust, zfill, encode, decode, partition,
     rpartition, expandtabs, translate, maketrans, removeprefix, removesuffix, format_map, fromhex,
     bit_length, bit_count, to_bytes, from_bytes, as_integer_ratio, is_integer, conjugate, real, imag, numerator, denominator,
-    start, stop, step, indices, send, throw, close, gi_frame, gi_running, cr_frame, args, with_traceback, add_note, value, code_ = "code", errno,
+    start, stop, step, indices, send, throw, close, gi_frame, gi_running, cr_frame, gi_suspended, gi_code, cr_running, cr_suspended, cr_code, ag_running, args, with_traceback, add_note, value, code_ = "code", errno,
     strerror, filename, filename2, tobytes, toreadonly, cast, readonly, strides, contiguous, c_contiguous, f_contiguous, suboffsets, name, path, obj, msg, doc, pos, lineno, colno, fget, fset, fdel, getter, setter, deleter, mro,
     key, default, reverse_ = "reverse_", sep, end, file, flush, initial, strict, base, encoding, errors, reason, buffer, maxsplit, keepends, mode,
     newline, chars, old, new, byteorder, signed, length, tabsize, buffering, closefd,

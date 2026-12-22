@@ -1,0 +1,74 @@
+224 b'\x93NUMPY\x01\x00v\x00' {'descr': '<i8', 'fortran_order': False, 'shape': (3, 4), } int64 (3, 4) True
+000000000000000001000000000000000200000000000000 96
+168 b'\x93NUMPY\x01\x00v\x00' {'descr': '<f8', 'fortran_order': False, 'shape': (5,), } float64 (5,) True
+0000000000000000000000000000d03f000000000000e03f 40
+131 b'\x93NUMPY\x01\x00v\x00' {'descr': '|b1', 'fortran_order': False, 'shape': (3,), } bool (3,) True
+010001 3
+152 b'\x93NUMPY\x01\x00v\x00' {'descr': '<U3', 'fortran_order': False, 'shape': (2,), } <U3 (2,) True
+610000006200000000000000630000006400000065000000 24
+160 b'\x93NUMPY\x01\x00v\x00' {'descr': '<c16', 'fortran_order': False, 'shape': (2,), } complex128 (2,) True
+000000000000f03f00000000000000400000000000000080 32
+134 b'\x93NUMPY\x01\x00v\x00' {'descr': '|u1', 'fortran_order': False, 'shape': (2, 3), } uint8 (2, 3) True
+000102030405 6
+136 b'\x93NUMPY\x01\x00v\x00' {'descr': '<f4', 'fortran_order': False, 'shape': (2,), } float32 (2,) True
+0000c03f00002040 8
+128 b'\x93NUMPY\x01\x00v\x00' {'descr': '<f8', 'fortran_order': False, 'shape': (0, 3), } float64 (0, 3) True
+ 0
+136 b'\x93NUMPY\x01\x00v\x00' {'descr': '<i8', 'fortran_order': False, 'shape': (), } int64 () True
+0700000000000000 8
+True 0000000000000000040000000000000008000000000000000100000000000000
+[0 1 2 3 4]
+[1 2 3 4 5 6] [1027 1541]
+[1.5 2.5] [0. 0.] [50462976]
+buffer size must be a multiple of element size
+offset must be non-negative and no greater than buffer length (2)
+buffer is smaller than requested size
+True [4 5 6 7]
+['arr_0', 'second'] 66 [0.   0.25 0.5  0.75 1.  ] True 2
+['x', 'y'] (3, 4) ['ab' 'cde']
+0,1,2,3
+4,5,6,7
+8,9,10,11
+
+0.000000000000000000e+00
+2.500000000000000000e-01
+5.000000000000000000e-01
+7.500000000000000000e-01
+1.000000000000000000e+00
+
+% one two
+% more
+1.50 | -2.2e+00
+3.00 | 4.0e+00
+% end
+
+a,b,c,d
+0.000,1.000,2.000,3.000
+4.000,5.000,6.000,7.000
+8.000,9.000,10.000,11.000
+
+[[ 0.  1.  2.  3.]
+ [ 4.  5.  6.  7.]
+ [ 8.  9. 10. 11.]]
+[0. 4. 8.] [ 2.  6. 10.]
+[[1 2]
+ [3 4]]
+[1. 2. 3.] 5.0 (2, 1)
+[['a' '1']
+ ['bb' '2']]
+[[ 1. 20.]
+ [ 3. 40.]]
+the number of columns changed from 2 to 1 at row 2; use `usecols` to select a subset and avoid this error
+could not convert string 'x' to float64 at row 0, column 2.
+[[ 1. nan  3.]
+ [ 4.  5. nan]
+ [ 7. nan  9.]]
+[[ 1  2]
+ [ 3 -1]]
+[[1. 2.]
+ [3. 4.]]
+[[ 1. -1.]
+ [ 2.  3.]]
+skip
+Some errors were detected !
+    Line #2 (got 1 columns instead of 2)

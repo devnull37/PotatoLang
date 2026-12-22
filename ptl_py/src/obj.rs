@@ -348,7 +348,8 @@ impl Vm<'_> {
         self.getattr(o, n)
     }
     fn inst_getattr(&mut self, o: &Val, i: &Rc<InstObj>, c: &Rc<ClassObj>, fl: ClassFlags, n: Sym) -> R<Val> {
-        let t = self.class_get(c, n);
+        // a class without a text of its own has none: `__doc__` is not inherited
+        let t = if n == s::__doc__ && !c.builtin && !c.dict.borrow().contains_key(&n) { Some(Val::None) } else { self.class_get(c, n) };
         if fl.data_desc { if let Some(v) = &t { if self.is_data_desc(v) { let v = v.clone(); return self.bind_attr(v, o, c) } } }
         if let Some(v) = self.own_attr(i, n) { return Ok(v) }
         if let Some(v) = t { return self.bind_attr(v, o, c) }
@@ -398,7 +399,7 @@ impl Vm<'_> {
     fn class_getattr(&mut self, o: &Val, c: &Rc<ClassObj>, n: Sym) -> R<Val> {
         let meta = c.meta.clone();
         if let Some(m) = &meta { if let Some(v) = self.class_get(m, n) { if self.is_data_desc(&v) { return self.bind_attr(v, o, m) } } }
-        if let Some(v) = self.class_get(c, n) { if !(n == s::__annotations__ && !c.dict.borrow().contains_key(&n)) { return self.bind_class_attr(v, c) } }
+        if let Some(v) = self.class_get(c, n) { if !(matches!(n, s::__annotations__ | s::__doc__) && !c.dict.borrow().contains_key(&n)) { return self.bind_class_attr(v, c) } }
         if let Some(m) = &meta { if let Some(v) = self.class_get(m, n) { return self.bind_attr(v, o, m) } }
         match n {
             s::__hash__ if matches!(c.native, Bt::List | Bt::Dict | Bt::DefaultDict | Bt::Set | Bt::ByteArray | Bt::Deque) || !c.builtin && self.flags(c).unhashable => return Ok(Val::None),
@@ -495,7 +496,9 @@ impl Vm<'_> {
             Val::Dict(d) if d.isdefault && n == s::default_factory => return Ok(d.factory.borrow().clone().unwrap_or(Val::None)),
             Val::Gen(g) => match n {
                 s::__name__ => return Ok(self.name_val(g.code.code().name)), s::__qualname__ => return Ok(Val::str(&g.code.code().qualname)),
-                s::gi_running => return Ok(Val::Bool(g.state.get() == GenState::Running)),
+                s::gi_running | s::cr_running | s::ag_running => return Ok(Val::Bool(g.state.get() == GenState::Running)),
+                s::gi_suspended | s::cr_suspended => return Ok(Val::Bool(g.state.get() == GenState::Suspended)),
+                s::gi_code | s::cr_code => return Ok(Val::other(Other::Code(g.code.clone()))),
                 s::gi_frame | s::cr_frame => return Ok(if g.state.get() == GenState::Done { Val::None } else { Val::other(Other::Code(g.code.clone())) }), _ => {}
             },
             Val::Cell(c) if n == s::cell_contents => { let v = c.v.borrow().clone(); return if v.unbound() { self.value_err("Cell is empty") } else { Ok(v) } }
@@ -541,6 +544,11 @@ impl Vm<'_> {
             },
             Other::Match(m) => match n {
                 s::re_ => Val::Other(m.re.clone()), s::string => if matches!(&m.re.o, Other::Regex(r, _) if r.bytes) { crate::types::re_value(&m.text.s, true) } else { Val::Str(m.text.clone()) }, s::pos => Val::Int(m.pos as i64), s::endpos => Val::Int(m.text.len() as i64),
+                s::regs => {
+                    self.tick(m.caps.len() as u64)?;
+                    let at = |i: usize| Val::Int(if i == usize::MAX { -1 } else { m.text.char_at_byte(i) as i64 });
+                    Val::tuple(m.caps.chunks(2).map(|p| Val::tuple(p.iter().map(|i| at(*i)).collect())).collect())
+                }
                 s::lastindex => if m.last == 0 { Val::None } else { Val::Int(m.last as i64) },
                 s::lastgroup => if let Other::Regex(r, _) = &m.re.o { r.names.iter().find(|x| x.1 == m.last).map_or(Val::None, |x| Val::str(&x.0)) } else { Val::None },
                 _ => return Ok(None),

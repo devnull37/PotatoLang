@@ -201,3 +201,19 @@ def write(fd, data):
         return (sys.stdout, sys.stderr)[fd - 1].buffer.write(data)
     with open(_path_of(fd), 'ab') as f:
         return f.write(data)
+
+
+_MESSAGES = {
+    1: 'Operation not permitted', 2: 'No such file or directory', 3: 'No such process',
+    4: 'Interrupted system call', 5: 'Input/output error', 9: 'Bad file descriptor',
+    11: 'Resource temporarily unavailable', 12: 'Cannot allocate memory', 13: 'Permission denied',
+    16: 'Device or resource busy', 17: 'File exists', 18: 'Invalid cross-device link', 19: 'No such device',
+    20: 'Not a directory', 21: 'Is a directory', 22: 'Invalid argument', 24: 'Too many open files',
+    28: 'No space left on device', 30: 'Read-only file system', 32: 'Broken pipe',
+    36: 'File name too long', 38: 'Function not implemented', 39: 'Directory not empty',
+    104: 'Connection reset by peer', 110: 'Connection timed out', 111: 'Connection refused',
+}
+
+
+def strerror(code, /):
+    return _MESSAGES.get(code, f'Unknown error {code}')

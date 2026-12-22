@@ -1614,8 +1614,9 @@ impl<'a> Gen<'a, '_> {
                 Ek::Name(n) => {
                     let n = *n;
                     match self.var(n)? {
-                        Var::Reg(r) => { self.read(n, false)?; let b = self.expr(v)?; self.at(x.line, x.col); self.iop(*op, r, r, b) }
-                        Var::Global(g) => { let b = self.expr(v)?; self.at(x.line, x.col); self.iop(*op, g, g, b) }
+                        // the old value is read before `v` runs, which may change the name
+                        Var::Reg(r) => { let a = self.read(n, !Self::simple(v))?; let b = self.expr(v)?; self.at(x.line, x.col); self.iop(*op, r, a, b) }
+                        Var::Global(g) => { let a = self.read(n, !Self::simple(v))?; let b = self.expr(v)?; self.at(x.line, x.col); self.iop(*op, g, a, b) }
                         _ => { let a = self.read(n, true)?; let b = self.expr(v)?; let d = self.tmp()?; self.at(x.line, x.col); self.iop(*op, d, a, b); self.store(n, d)? }
                     }
                 }

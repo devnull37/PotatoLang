@@ -1347,7 +1347,7 @@ fn format_float(n: f64, spec: &Spec) -> Result<(String, usize, bool), FormatFaul
     if !matches!(kind, 'f' | 'F' | 'e' | 'E' | 'g' | 'G' | '%') { return Err(FormatFault::InvalidSpec); }
     let precision = spec.precision.unwrap_or(6).min(100_000);
     let (body, suffix) = if n.is_infinite() {
-        (if kind.is_ascii_uppercase() { "INF".to_owned() } else { "inf".to_owned() }, "")
+        (if kind.is_ascii_uppercase() { "INF".to_owned() } else { "inf".to_owned() }, if kind == '%' { "%" } else { "" })
     } else {
         match kind {
             'f' | 'F' => (format!("{:.*}", precision, n.abs()), ""),

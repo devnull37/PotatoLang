@@ -1,0 +1,8 @@
+False (0, 0)
+the tracemalloc module must be tracing memory allocations to take a snapshot
+True True True 1
+True
+Snapshot True
+False (0, 0)
+the number of frames must be in range [1; 65535]
+the number of frames must be in range [1; 65535]
