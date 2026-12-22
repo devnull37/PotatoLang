@@ -1022,7 +1022,8 @@ pub enum Other {
     Deque(RefCell<VecDeque<Val>>, Option<usize>),
     ByteArray(RefCell<Vec<u8>>),
     Memory(MemView),
-    Regex(crate::regex::Regex, Rc<PStr>),
+    /// (boxed: a large variant would make every object of this enum large)
+    Regex(Box<crate::regex::Regex>, Rc<PStr>),
     Match(MatchObj),
     View(Bt, Rc<DictObj>),
     /// Text, position, closed, and the newline mode (0: only `\\n` ends a line, 1: any, 2: translate).
@@ -1033,7 +1034,7 @@ pub enum Other {
     Partial { f: Val, args: Vec<Val>, kw: Vec<(Sym, Val)>, attrs: RefCell<Option<Rc<DictObj>>> },
     Lru { f: Val, max: Option<usize>, typed: bool, map: Rc<DictObj>, hits: Cell<i64>, misses: Cell<i64>, attrs: Rc<DictObj> },
     Hash { alg: String, data: RefCell<Vec<u8>> },
-    Rng(RefCell<crate::mt::Mt>),
+    Rng(Box<RefCell<crate::mt::Mt>>),
     Proxy(Val),
     Alias { origin: Val, args: Vec<Val> },
     Union(Vec<Val>),

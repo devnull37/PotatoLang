@@ -1806,7 +1806,7 @@ pub fn re_compile(vm: &mut Vm, p: &Val, flags: i64) -> R<Rc<OtherObj>> {
     match Regex::new(&t.s, flags as u32 | ascii) {
         Ok(mut r) => {
             if bytes { r.bytes = true; r.flags &= !(ascii & !(flags as u32)) }
-            Ok(OtherObj::new(Other::Regex(r, t)))
+            Ok(OtherObj::new(Other::Regex(Box::new(r), t)))
         }
         // a huge repeat and clashing flags are not pattern errors
         Err(e) if e.pos == usize::MAX && e.msg.contains("repetition number") => vm.err(s::OverflowError, e.msg),

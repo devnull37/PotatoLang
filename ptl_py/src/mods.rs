@@ -1116,7 +1116,7 @@ fn listdir(vm: &mut Vm, a: &[Val]) -> R<Val> {
 
 // ------------------------------------------------------------------------------------ random, time
 
-pub fn new_rng(vm: &mut Vm, a: &[Val]) -> R<Val> { let m = rng_seed(vm, a.first())?; Ok(Val::other(Other::Rng(RefCell::new(m)))) }
+pub fn new_rng(vm: &mut Vm, a: &[Val]) -> R<Val> { let m = rng_seed(vm, a.first())?; Ok(Val::other(Other::Rng(Box::new(RefCell::new(m))))) }
 fn rng_seed(vm: &mut Vm, v: Option<&Val>) -> R<crate::mt::Mt> {
     let n = match v {
         None | Some(Val::None) => BigInt::from_u64(if sandbox::deterministic() { vm.st.seed } else { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) }),
