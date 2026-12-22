@@ -137,7 +137,7 @@ fn object(vm: &mut Vm, o: &mut Out, d: &Rc<DictObj>) -> R<()> {
 }
 /// The value as JSON when it is plain data (no user code runs).
 pub fn plain(vm: &mut Vm, v: &Val) -> R<Option<String>> {
-    let mut o = Out { o: String::new(), ascii: false, nan: false, skip: false, sort: false, indent: None, item: ",".into(), colon: ":".into(), default: None, open: vec![], hooks: 0, paid: 0 };
+    let mut o = Out { o: String::new(), ascii: false, nan: false, skip: false, sort: false, indent: None, item: ", ".into(), colon: ": ".into(), default: None, open: vec![], hooks: 0, paid: 0 };
     let r = emit(vm, &mut o, v);
     match r { Ok(()) => Ok(Some(o.o)), Err(e) if matches!(*e, Er::Exc(_)) => Ok(None), Err(e) => Err(e) }
 }

@@ -23,7 +23,7 @@ pub use resolver::{check_program, check_with_loader, resolve_program, CheckedPro
 pub mod hir;
 pub mod checker;
 mod signatures;
-pub use checker::{check_typed_fast, check_typed_program, check_typed_sandbox, check_typed_unverified, check_typed_with_loader, infer_program, SandboxCheckOpts, TypedProgram};
+pub use checker::{check_typed_fast, check_typed_on_host, check_typed_program, check_typed_sandbox, check_typed_unverified, check_typed_with_loader, infer_program, SandboxCheckOpts, TypedProgram};
 pub mod type_query;
 pub mod type_cli;
 /// F9 symbolic tensor constraints, entry guards and named-axis lowering.

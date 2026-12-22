@@ -180,6 +180,9 @@ pub struct Unit {
     pub finalize: bool,
 }
 
+/// A literal CPython can keep in a constant.
+fn constant(x: &E) -> bool { match &x.k { Ek::Const(_) => true, Ek::Un(_, x) => matches!(x.k, Ek::Const(_)), Ek::Tuple(xs) => xs.iter().all(constant), _ => false } }
+
 impl Op {
     fn sym_mut(&mut self) -> Option<&mut Sym> {
         Some(match self {
@@ -643,7 +646,27 @@ fn compile_inner(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts
 }
 
 fn docstring(b: &[S]) -> Option<std::sync::Arc<str>> {
-    match b.first() { Some(S { k: Sk::Expr(E { k: Ek::Const(K::Str(t)), .. }), .. }) => Some(t.clone()), _ => None }
+    match b.first() { Some(S { k: Sk::Expr(E { k: Ek::Const(K::Str(t)), .. }), .. }) => Some(clean_doc(t).into()), _ => None }
+}
+/// A docstring without the indentation its lines share (tabs count to the next multiple of 8).
+fn clean_doc(t: &str) -> String {
+    let mut text = String::with_capacity(t.len());
+    let mut col = 0;
+    for c in t.chars() {
+        match c {
+            '\t' => { let k = 8 - col % 8; text.extend(std::iter::repeat_n(' ', k)); col += k }
+            '\n' => { text.push(c); col = 0 }
+            _ => { text.push(c); col += 1 }
+        }
+    }
+    let indent = |l: &str| l.len() - l.trim_start_matches(' ').len();
+    let margin = text.split('\n').skip(1).filter(|l| indent(l) < l.len()).map(indent).min().unwrap_or(0);
+    let mut o = String::with_capacity(text.len());
+    for (i, l) in text.split('\n').enumerate() {
+        if i > 0 { o.push('\n') }
+        o.push_str(&l[if i == 0 { indent(l) } else { indent(l).min(margin) }..]);
+    }
+    o
 }
 
 impl<'a> Gen<'a, '_> {
@@ -665,9 +688,14 @@ impl<'a> Gen<'a, '_> {
         let f = self.f.pop().expect("function");
         let mut c = f.code;
         let l = &f.labels;
-        for o in &mut c.ops {
+        for (pc, o) in c.ops.iter_mut().enumerate() {
+            let back = matches!(o, Op::Loop { .. });
             match o {
-                Op::Jmp { t } | Op::Loop { t } | Op::JT { t, .. } | Op::JF { t, .. } | Op::JCmp { t, .. } | Op::ForIter { t, .. } => *t = l[*t as usize],
+                Op::Jmp { t } | Op::Loop { t } | Op::JT { t, .. } | Op::JF { t, .. } | Op::JCmp { t, .. } | Op::ForIter { t, .. } => {
+                    *t = l[*t as usize];
+                    // only `Loop` may go back: it checks the budget
+                    if !back && *t as usize <= pc { return err(0, 0, "a loop without a budget check") }
+                }
                 _ => {}
             }
         }
@@ -791,6 +819,11 @@ impl<'a> Gen<'a, '_> {
 
     /// Evaluate into any operand: a local, constant, global, or a fresh temporary.
     fn expr(&mut self, e: &'a E) -> C<Reg> { self.operand(e, false) }
+    /// The iterable of a loop: CPython walks the constant set of a display itself, not a copy.
+    fn loop_iter(&mut self, e: &'a E) -> C<Reg> {
+        if let Ek::Set(xs) = &e.k { if xs.iter().all(constant) { let d = self.tmp()?; self.at(e.line, e.col); self.seq(xs, d, 2)?; return Ok(d) } }
+        self.expr(e)
+    }
 
     fn operand(&mut self, e: &'a E, later: bool) -> C<Reg> {
         match &e.k {
@@ -901,7 +934,6 @@ impl<'a> Gen<'a, '_> {
                 self.seq(xs, d, 2)?;
                 // CPython builds a display of 3 or more constants as a copy of a constant set,
                 // which gives another order when keys collide
-                fn constant(x: &E) -> bool { match &x.k { Ek::Const(_) => true, Ek::Un(_, x) => matches!(x.k, Ek::Const(_)), Ek::Tuple(xs) => xs.iter().all(constant), _ => false } }
                 if xs.len() > 2 && xs.iter().all(constant) { self.op(Op::SetCopy { d }) }
             }
             Ek::Dict(xs) => self.dict(xs, d)?,
@@ -1179,7 +1211,7 @@ impl<'a> Gen<'a, '_> {
             // a real generator function over the already evaluated first iterable
             let r = self.tmps(2)?;
             let first = self.tmp()?;
-            let it = self.expr(&c.gens[0].iter)?;
+            let it = self.loop_iter(&c.gens[0].iter)?;
             self.at(c.gens[0].iter.line, c.gens[0].iter.col);
             self.op(if c.gens[0].is_async { Op::GetAiter { d: first, a: it } } else { Op::GetIter { d: first, a: it } });
             let is_async = c.gens.iter().any(|g| g.is_async) || (self.fr().is_async && comp_awaits(c));
@@ -1204,7 +1236,7 @@ impl<'a> Gen<'a, '_> {
         let acc = self.tmp()?;
         let it = self.tmp()?;
         // the first iterable is evaluated outside the comprehension's scope
-        let a = self.expr(&c.gens[0].iter)?;
+        let a = self.loop_iter(&c.gens[0].iter)?;
         self.at(c.gens[0].iter.line, c.gens[0].iter.col);
         self.op(if c.gens[0].is_async { Op::GetAiter { d: it, a } } else { Op::GetIter { d: it, a } });
         self.op(match c.kind { CompKind::List => Op::List { d: acc, s: 0, n: 0 }, CompKind::Set => Op::Set { d: acc, s: 0, n: 0 }, _ => Op::Dict { d: acc, s: 0, n: 0 } });
@@ -1250,7 +1282,7 @@ impl<'a> Gen<'a, '_> {
             match acc { Some((_, it)) => it, None => self.fr().regs[&s::dot0] }
         } else {
             let it = self.tmp()?;
-            let a = self.expr(&g.iter)?;
+            let a = self.loop_iter(&g.iter)?;
             self.at(g.iter.line, g.iter.col);
             self.op(if g.is_async { Op::GetAiter { d: it, a } } else { Op::GetIter { d: it, a } });
             it
@@ -1260,8 +1292,11 @@ impl<'a> Gen<'a, '_> {
         self.here(top);
         self.at(g.iter.line, g.iter.col);
         if g.is_async { self.async_next(it, &g.target, end)? } else { self.for_target(&g.target, it, end)? }
-        for x in &g.ifs { self.cond(x, false, top)? }
+        // every way back to the top goes through `Loop`, which checks the budget
+        let next = self.label();
+        for x in &g.ifs { self.cond(x, false, next)? }
         self.gens(c, i + 1, acc)?;
+        self.here(next);
         self.op(Op::Loop { t: top });
         self.here(end);
         self.release(m);
@@ -1663,7 +1698,7 @@ impl<'a> Gen<'a, '_> {
             }
             Sk::For { target, iter, body, orelse, is_async } => {
                 let it = self.tmp()?;
-                let a = self.expr(iter)?;
+                let a = self.loop_iter(iter)?;
                 self.at(iter.line, iter.col);
                 self.op(if *is_async { Op::GetAiter { d: it, a } } else { Op::GetIter { d: it, a } });
                 let (top, els, end) = (self.label(), self.label(), self.label());

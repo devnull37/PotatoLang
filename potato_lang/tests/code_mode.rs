@@ -160,7 +160,7 @@ fn sandbox_budgets_and_capabilities_set_the_exit_code() {
     assert!(s(&at(&r, &["capabilities_denied"])).contains("filesystem:"), "{out}");
     let (code, out, err) = potato(&["sandbox", "-e", "import os\nos.listdir(\"/\")\n"], "");
     assert_eq!((code, out.as_str()), (1, ""));
-    assert!(err.starts_with("<eval>:2:1: R222 capability denied"), "{err}");
+    assert!(err.starts_with("<eval>:2:4: R222 capability denied"), "{err}");
     // Network stays denied unless the host is allowed.
     let (code, out, _) = potato(&["sandbox", "--receipt", "-e", "import requests\nrequests.get(\"https://example.com\")\n"], "");
     assert_eq!((code, error_code(&json(&out)).as_str()), (1, "R222"), "{out}");

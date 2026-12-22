@@ -74,7 +74,6 @@ const OWN: &[Entry3] = &[
     ("builtins", "aiter", |vm, a, k| { vm.arity("aiter", a, 1, 1, k, &[])?; vm.method(&a[0], s::__aiter__, &[]) }),
     ("builtins", "anext", |vm, a, k| { vm.arity("anext", a, 1, 2, k, &[])?; vm.method(&a[0], s::__anext__, &[]) }),
     ("builtins", "breakpoint", |_, _, _| Ok(Val::None)), ("builtins", "help", |vm, _, _| { vm.write_out("Type help() for interactive help, or help(object) for help about object.\n")?; Ok(Val::None) }),
-    ("builtins", "memoryview", |vm, a, k| { vm.arity("memoryview", a, 1, 1, k, &[])?; match vm.bytes_of(&a[0]) { Some(b) => Ok(Val::bytes(b)), None => { let t = vm.type_name(&a[0]); vm.type_err(format!("memoryview: a bytes-like object is required, not '{t}'")) } } }),
 ];
 
 /// Every native function; `Val::NFunc` holds an index into this table.
@@ -103,7 +102,7 @@ pub fn module_funcs(module: &str) -> Vec<(&'static str, Val)> { FUNCS.iter().enu
 
 const CLASS_NAMES: &[Sym] = &[
     s::object, s::type_, s::int, s::bool_, s::float, s::str_, s::bytes, s::bytearray, s::list, s::tuple, s::dict, s::set, s::frozenset, s::complex, s::range, s::slice, s::property, s::staticmethod, s::classmethod, s::super_, s::enumerate, s::zip, s::map,
-    s::filter, s::reversed,
+    s::filter, s::reversed, s::memoryview,
 ];
 /// The builtin a global name falls back to.
 pub fn builtin(n: Sym) -> Val {
@@ -491,6 +490,22 @@ impl Vm<'_> {
                 }
                 Val::Str(self.str(v)?)
             }
+            Bt::MemoryView => {
+                let (a, kw) = self.lead(&name, a, kw, &[s::object])?;
+                self.arity(&name, &a, 1, 1, &kw, &[])?;
+                let v = a[0].base();
+                let view = |base: Val, len: usize| MemView { base, start: 0, len, step: 1, released: Default::default() };
+                let m = match v {
+                    Val::Bytes(b) => view(v.clone(), b.len()),
+                    Val::Other(o) if matches!(o.o, Other::ByteArray(_)) => view(v.clone(), self.len(v)?),
+                    Val::Other(o) if matches!(o.o, Other::Memory(_)) => { let Other::Memory(m) = &o.o else { return self.type_err("memoryview") }; m.clone() }
+                    _ => match self.bytes_of(v) {
+                        Some(b) => { self.room(b.len())?; let n = b.len(); view(Val::bytes(b), n) }
+                        None => { let t = self.type_name(v); return self.type_err(format!("memoryview: a bytes-like object is required, not '{t}'")) }
+                    },
+                };
+                Val::other(Other::Memory(m))
+            }
             Bt::Bytes | Bt::ByteArray => {
                 self.arity(&name, a, 0, 3, kw, &[s::encoding, s::errors, s::source])?;
                 let v = a.first().or_else(|| kw_get(kw, s::source));
@@ -504,6 +519,8 @@ impl Vm<'_> {
                         let r = self.call_native_method(v.base(), s::encode, &args, NO_KW)?;
                         self.bytes_of(&r).unwrap_or_default()
                     }
+                    Some(_) if a.len() > 1 || kw_get(kw, s::encoding).is_some() => return self.type_err("encoding without a string argument"),
+                    Some(_) if kw_get(kw, s::errors).is_some() => return self.type_err("errors without a string argument"),
                     Some(v) => match self.bytes_of(v) {
                         Some(b) => { self.room(b.len())?; b }
                         None => {
@@ -593,14 +610,14 @@ impl Vm<'_> {
                 let Some((f, rest)) = a.split_first() else { return self.type_err("type 'partial' takes at least one argument") };
                 if !callable(self, f) { return self.type_err("the first argument must be callable") }
                 let (mut g, mut args, mut kws) = (f.clone(), rest.to_vec(), kw.to_vec());
-                if let Val::Other(o) = f { if let Other::Partial { f, args: a0, kw: k0 } = &o.o { g = f.clone(); args = a0.iter().cloned().chain(args).collect(); let mut k: Vec<(Sym, Val)> = k0.iter().filter(|x| !kws.iter().any(|y| y.0 == x.0)).cloned().collect(); k.extend(kws); kws = k } }
-                let o = OtherObj::new(Other::Partial { f: g, args, kw: kws });
+                if let Val::Other(o) = f { if let Other::Partial { f, args: a0, kw: k0, .. } = &o.o { g = f.clone(); args = a0.iter().cloned().chain(args).collect(); let mut k: Vec<(Sym, Val)> = k0.iter().filter(|x| !kws.iter().any(|y| y.0 == x.0)).cloned().collect(); k.extend(kws); kws = k } }
+                let o = OtherObj::new(Other::Partial { f: g, args, kw: kws, attrs: RefCell::default() });
                 Val::Other(o)
             }
             Bt::ItemGetter => { if a.is_empty() { return self.type_err("itemgetter expected 1 argument, got 0") } Val::other(Other::ItemGetter(a.to_vec())) }
             Bt::AttrGetter => { let mut v = vec![]; for x in a { let Some(t) = x.as_str() else { return self.type_err("attribute name must be a string") }; v.push(t.s.clone()) } Val::other(Other::AttrGetter(v)) }
             Bt::Rng => return crate::mods::new_rng(self, a),
-            Bt::WeakRef => match a.first() { Some(Val::Inst(i)) => Val::other(Other::WeakRef(Rc::downgrade(i))), Some(v @ (Val::Func(_) | Val::Class(_) | Val::Bound(_) | Val::Other(_) | Val::Gen(_) | Val::Set(_))) => Val::other(Other::Partial { f: crate::builtins::native_func("operator", "_same").unwrap_or(Val::None), args: vec![v.clone()], kw: vec![] }), v => { let t = self.type_name(v.unwrap_or(&Val::None)); return self.type_err(format!("cannot create weak reference to '{t}' object")) } },
+            Bt::WeakRef => match a.first() { Some(Val::Inst(i)) => Val::other(Other::WeakRef(Rc::downgrade(i))), Some(v @ (Val::Func(_) | Val::Class(_) | Val::Bound(_) | Val::Other(_) | Val::Gen(_) | Val::Set(_))) => Val::other(Other::Partial { f: crate::builtins::native_func("operator", "_same").unwrap_or(Val::None), args: vec![v.clone()], kw: vec![], attrs: RefCell::default() }), v => { let t = self.type_name(v.unwrap_or(&Val::None)); return self.type_err(format!("cannot create weak reference to '{t}' object")) } },
             Bt::Handle => { let n = self.want_str(a.first().unwrap_or(&Val::None), "name")?; let n = self.st.names.sym(&n.s); Val::other(Other::TypeVar(n)) }
             Bt::Nd | Bt::Dtype => return crate::nd::construct(self, c.native, a, kw),
             _ => { return self.type_err(format!("cannot create '{name}' instances")) }
@@ -610,8 +627,8 @@ impl Vm<'_> {
     /// Call a native object that is not a function.
     pub fn call_other(&mut self, o: &Rc<OtherObj>, me: &Val, a: &[Val], kw: Kw) -> R<Val> {
         match &o.o {
-            Other::Static(f) => { let f = f.clone(); self.call(&f, a, kw) }
-            Other::Partial { f, args, kw: k0 } => {
+            Other::Static(f) => { let f = f.clone(); self.nested(|vm| vm.call(&f, a, kw)) }
+            Other::Partial { f, args, kw: k0, .. } => {
                 let mut v = args.clone();
                 v.extend_from_slice(a);
                 let mut k: Vec<(Sym, Val)> = k0.iter().filter(|x| !kw.iter().any(|y| y.0 == x.0)).cloned().collect();

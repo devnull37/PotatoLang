@@ -103,8 +103,10 @@ fn yukon_turns_keep_variables_functions_records_tensors_and_files() {
 #[test]
 fn dialects_mix_in_one_workspace() {
     let mut ws = python();
+    // Data crosses between the languages; functions and classes stay in their own.
     ok(&mut ws, "xs = [1, 2, 3]\ndef double(v): return v * 2");
-    assert_eq!(ws.eval_with_dialect("var ys = []\nfor x in xs\n    ys.append(double(x))\nend\nys", Dialect::Yukon).result_json, "[2, 4, 6]");
+    assert_eq!(ws.eval_with_dialect("var ys = []\nfor x in xs\n    ys.append(x * 2)\nend\nys", Dialect::Yukon).result_json, "[2, 4, 6]");
+    assert_eq!(result(&mut ws, "double(ys[0])"), "4");
     assert_eq!(result(&mut ws, "sum(ys) + len(xs)"), "15");
 }
 
@@ -157,11 +159,12 @@ fn a_kept_result_is_not_the_result_of_later_turns() {
 }
 
 #[test]
-fn function_values_are_not_kept_but_the_turn_succeeds() {
+fn function_values_are_kept_in_python() {
     let mut ws = python();
     assert_eq!(result(&mut ws, "key = lambda r: r * 2\nkept = key(4)\nkept"), "8");
     assert_eq!(ws.variables(), vec!["kept"]);
-    fails(&mut ws, "key(1)", "E105");
+    assert_eq!(ws.definitions(), vec!["key"]);
+    assert_eq!(result(&mut ws, "key(1)"), "2");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -277,7 +280,7 @@ fn restore_rewinds_variables_definitions_and_files() {
     ok(&mut ws, "xs = [1]\nwith open(\"a.txt\", \"w\") as f: f.write(\"one\")");
     let cp = ws.snapshot();
     ok(&mut ws, "xs.append(2)\ny = 5\ndef g(): return 9\nwith open(\"a.txt\", \"w\") as f: f.write(\"two\")\nwith open(\"b.txt\", \"w\") as f: f.write(\"new\")");
-    assert_eq!(ws.variables(), vec!["xs", "y", "f"]);
+    assert_eq!(ws.variables(), vec!["xs", "f", "y"]);
     ws.restore(&cp);
     assert_eq!(ws.variables(), vec!["xs", "f"]);
     assert!(ws.definitions().is_empty());
@@ -323,8 +326,7 @@ fn python_class_instances_persist_snapshot_and_fork() {
     let mut ws = python();
     ok(&mut ws, &format!("{COUNTER}c = Counter(10)\nc.inc()\n"));
     assert_eq!(ws.variables(), vec!["c"]);
-    // The class's record and functions are kept; internal helpers stay hidden.
-    assert_eq!(ws.definitions(), vec!["Counter", "Counter__inc", "Counter__value"]);
+    assert_eq!(ws.definitions(), vec!["Counter"]);
     // A later turn calls methods of a kept instance and builds new instances.
     assert_eq!(result(&mut ws, "c.inc(5)\nd = Counter(1)\nd.inc(2)\n[c.value(), d.value(), c.history]"), "[16, 3, [1, 5]]");
     let snap = ws.snapshot();
@@ -337,23 +339,23 @@ fn python_class_instances_persist_snapshot_and_fork() {
     // Neither fork touched the snapshot or the original workspace.
     assert_eq!(result(&mut ws, "[c.value(), d.value(), len(c.history)]"), "[16, 3, 2]");
     assert_eq!(result(&mut snap.fork(), "c.value()"), "16");
-    // `b = a` is a copy across turns too.
+    // Two names for one object stay one object across turns, snapshots and forks.
     ok(&mut ws, "e = c");
     ok(&mut ws, "e.inc(1000)");
-    assert_eq!(result(&mut ws, "[c.value(), e.value()]"), "[16, 1016]");
+    assert_eq!(result(&mut ws, "[c.value(), e.value(), c is e]"), "[1016, 1016, true]");
+    assert_eq!(result(&mut ws.snapshot().fork(), "e.inc(-1000)\n[c.value(), c is e]"), "[16, true]");
     // A failed turn rolls back an object it changed.
     fails(&mut ws, "c.inc(1)\nx = 1 / 0", "R201");
-    assert_eq!(result(&mut ws, "c.value()"), "16");
+    assert_eq!(result(&mut ws, "c.value()"), "1016");
 }
 
 #[test]
 fn redefining_a_python_class_replaces_its_methods() {
     let mut ws = python();
     ok(&mut ws, &format!("{COUNTER}c = Counter(2)\n"));
-    // A new definition with another field and other methods: old instances of the class are
-    // dropped (their type changed), the new class works, and stale methods are gone.
+    // As in Python: the name now means the new class, and old instances keep the old one.
     ok(&mut ws, "class Counter:\n    def __init__(self, label: str):\n        self.label = label\n        self.hits = 0\n    def hit(self):\n        self.hits += 1\nk = Counter(\"spud\")\nk.hit()\nk.hit()\n");
-    assert_eq!(ws.definitions(), vec!["Counter", "Counter__hit"]);
+    assert_eq!(ws.definitions(), vec!["Counter"]);
     assert_eq!(result(&mut ws, "[k.label, k.hits]"), "[\"spud\", 2]");
-    assert!(!ws.variables().contains(&"c".to_string()), "{:?}", ws.variables());
+    assert_eq!(result(&mut ws, "[c.inc(), isinstance(c, Counter), hasattr(k, 'inc')]"), "[3, false, false]");
 }

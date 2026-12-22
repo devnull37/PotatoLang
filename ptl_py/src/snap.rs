@@ -87,11 +87,12 @@ impl Copy_ {
                     Other::Super { cls, me, ty } => Other::Super { cls: self.class(cls), me: self.v(me), ty: self.class(ty) },
                     Other::Deque(_, max) => Other::Deque(RefCell::default(), *max),
                     Other::ByteArray(b) => Other::ByteArray(b.clone()),
+                    Other::Memory(m) => Other::Memory(crate::val::MemView { base: self.v(&m.base), ..m.clone() }),
                     Other::View(t, d) => Other::View(*t, self.dict(d)),
                     Other::StringIO(s) => Other::StringIO(s.clone()),
                     Other::BytesIO(s) => Other::BytesIO(s.clone()),
                     Other::File(f) => { let f = f.borrow(); Other::File(RefCell::new(FileObj { path: f.path.clone(), mode: f.mode.clone(), data: f.data.clone(), encoding: f.encoding.clone(), ..*f })) }
-                    Other::Partial { f, args, kw } => Other::Partial { f: self.v(f), args: self.vs(args), kw: self.kw(kw) },
+                    Other::Partial { f, args, kw, attrs } => Other::Partial { f: self.v(f), args: self.vs(args), kw: self.kw(kw), attrs: RefCell::new(attrs.borrow().as_ref().map(|d| self.dict(d))) },
                     Other::Lru { f, max, typed, map, hits, misses, attrs } => Other::Lru { f: self.v(f), max: *max, typed: *typed, map: self.dict(map), hits: hits.clone(), misses: misses.clone(), attrs: self.dict(attrs) },
                     Other::Hash { alg, data } => Other::Hash { alg: alg.clone(), data: data.clone() },
                     Other::Rng(m) => Other::Rng(m.clone()),
@@ -140,6 +141,8 @@ impl Copy_ {
                     *n.kwdefaults.borrow_mut() = k;
                     let k = o.attrs.borrow().as_ref().map(|d| self.dict(d));
                     if k.is_some() { let _ = n.dict(); *n.attrs.borrow_mut() = k }
+                    let a = self.v(&o.ann.borrow());
+                    *n.ann.borrow_mut() = a;
                 }
                 (Val::Class(o), Val::Class(n)) => { let d: HashMap<Sym, Val, SymHash> = o.dict.borrow().iter().map(|(k, v)| (*k, self.v(v))).collect(); *n.dict.borrow_mut() = d }
                 (Val::Inst(o), Val::Inst(n)) => {
@@ -251,7 +254,9 @@ pub fn copy(st: &State) -> Option<State> {
     n.cwd = st.cwd.clone();
     n.turn = st.turn;
     n.sources = st.sources.clone();
+    n.bound = st.bound.clone();
     n.seed = st.seed;
+    n.urandom = st.urandom;
     n.extra_ids = st.extra_ids.iter().filter_map(|(a, id)| match c.memo.get(a) { Some(v) => address(v).map(|a| (a, *id)), None => Some((*a, *id)) }).collect();
     swap_ids(ids);
     set_owner(owner);

@@ -107,7 +107,7 @@ impl Vm<'_> {
                 if let Load::Val(x) = &i.load { let x = x.clone(); return self.truth(&x) }
                 true
             }
-            Val::Other(o) => match &o.o { Other::Complex(a, b) => *a != 0.0 || *b != 0.0, Other::Deque(d, _) => !d.borrow().is_empty(), Other::ByteArray(b) => !b.borrow().is_empty(), Other::View(_, d) => d.d.borrow().live > 0, Other::Nd(_) => return crate::nd::truth(self, v), Other::Proxy(d) => { let d = d.clone(); return self.truth(&d) } _ => true },
+            Val::Other(o) => match &o.o { Other::Complex(a, b) => *a != 0.0 || *b != 0.0, Other::Deque(d, _) => !d.borrow().is_empty(), Other::ByteArray(b) => !b.borrow().is_empty(), Other::Memory(m) => m.len > 0, Other::View(_, d) => d.d.borrow().live > 0, Other::Nd(_) => return crate::nd::truth(self, v), Other::Proxy(d) => { let d = d.clone(); return self.truth(&d) } _ => true },
             Val::NotImpl => return self.type_err("NotImplemented should not be used in a boolean context"),
             Val::Class(_) => { if let Some(r) = self.call_dunder(v, s::__bool__, &[])? { return self.truth(&r) } if let Some(r) = self.call_dunder(v, s::__len__, &[])? { return self.truth(&r) } true }
             _ => true,
@@ -183,16 +183,18 @@ impl Vm<'_> {
             (Val::Other(x), Val::Other(y)) => match (&x.o, &y.o) {
                 (Other::Deque(p, _), Other::Deque(q, _)) => { let (p, q): (Vec<Val>, Vec<Val>) = (p.borrow().iter().cloned().collect(), q.borrow().iter().cloned().collect()); return self.native_eq(&Val::tuple(p), &Val::tuple(q)) }
                 (Other::ByteArray(p), Other::ByteArray(q)) => *p.borrow() == *q.borrow(),
+                (Other::Memory(_), Other::Memory(_) | Other::ByteArray(_)) | (Other::ByteArray(_), Other::Memory(_)) => self.bytes_of(a) == self.bytes_of(b),
                 (Other::View(..), Other::View(..)) => { let (p, q) = (self.to_set(a)?, self.to_set(b)?); return self.native_eq(&Val::Set(p), &Val::Set(q)) }
                 (Other::Proxy(p), Other::Proxy(q)) => { let (p, q) = (p.clone(), q.clone()); return self.eq(&p, &q) }
                 (Other::Alias { origin: o1, args: a1 }, Other::Alias { origin: o2, args: a2 }) => { let (o1, a1, o2, a2) = (o1.clone(), a1.clone(), o2.clone(), a2.clone()); return Ok(o1.is(&o2) && self.eq(&Val::tuple(a1), &Val::tuple(a2))?) }
                 (Other::Union(p), Other::Union(q)) => p.len() == q.len() && p.iter().all(|x| q.iter().any(|y| x.is(y))),
-                (Other::Regex(p, t), Other::Regex(q, u)) => p.flags == q.flags && t.s == u.s,
+                (Other::Regex(p, t), Other::Regex(q, u)) => p.flags == q.flags && p.bytes == q.bytes && t.s == u.s,
                 (Other::Dtype(p), Other::Dtype(q)) => p == q,
                 _ => Rc::ptr_eq(x, y),
             },
             (Val::Other(x), y) | (y, Val::Other(x)) => match (&x.o, y) {
                 (Other::ByteArray(p), Val::Bytes(q)) => *p.borrow() == **q,
+                (Other::Memory(m), Val::Bytes(q)) => !m.released.get() && m.bytes() == **q,
                 (Other::View(..), Val::Set(q)) => { let q = q.clone(); let p = self.to_set(&Val::Other(x.clone()))?; return self.native_eq(&Val::Set(p), &Val::Set(q)) }
                 (Other::Dtype(_), _) => { let r = crate::nd::dtype_eq(self, a, b)?; return self.truth(&r) }
                 _ => false,
@@ -254,7 +256,7 @@ impl Vm<'_> {
         }
         self.no_order(text, a, b)
     }
-    fn no_order<T>(&mut self, op: &str, a: &Val, b: &Val) -> R<T> { let (x, y) = (self.type_name(a), self.type_name(b)); self.type_err(format!("'{op}' not supported between instances of '{x}' and '{y}'")) }
+    fn no_order<T>(&mut self, op: &str, a: &Val, b: &Val) -> R<T> { let (x, y) = (self.tp_name(a), self.tp_name(b)); self.type_err(format!("'{op}' not supported between instances of '{x}' and '{y}'")) }
     fn seq_cmp(&mut self, op: CmpOp, x: &[Val], y: &[Val]) -> R<Val> {
         for (p, q) in x.iter().zip(y) { self.tick(1)?; if !self.eq(p, q)? { return self.compare(op, p, q) } }
         Ok(Val::Bool(ord_ok(op, x.len().cmp(&y.len()))))
@@ -321,6 +323,7 @@ impl Vm<'_> {
                 Other::Alias { origin, args } => { let t = Val::tuple(std::iter::once(origin.clone()).chain(args.iter().cloned()).collect()); return self.hash(&t) }
                 Other::Union(a) => { let mut h = 0; for x in a.clone() { h ^= self.hash(&x)? } h }
                 Other::Regex(r, p) => p.hash() ^ r.flags as i64,
+                Other::Memory(m) => { if !m.readonly() { return self.value_err("cannot hash writable memoryview object") } let b = Val::bytes(m.bytes()); return self.hash(&b) }
                 _ => o.id as i64,
             },
             Val::Class(c) => { if let Some(r) = self.call_dunder(v, s::__hash__, &[])? { if let Some(n) = r.small() { return Ok(n) } } c.id as i64 }
@@ -480,6 +483,17 @@ impl Vm<'_> {
         }
         self.bad_operands(op, a, b, inplace)
     }
+    fn tp_name(&mut self, v: &Val) -> String {
+        match v {
+            Val::Inst(i) => {
+                let c = i.cls();
+                let module = c.dict.borrow().get(&s::__module__).and_then(|m| m.as_str().map(|t| t.s.clone()));
+                match module.as_deref() { Some(m @ ("datetime" | "decimal")) => format!("{m}.{}", self.class_name(&c)), _ => self.class_name(&c) }
+            }
+            Val::Other(_) | Val::Dict(_) => self.class_of(v).name.borrow().s.clone(),
+            v => self.type_name(v),
+        }
+    }
     fn bad_operands<T>(&mut self, op: BinOp, a: &Val, b: &Val, inplace: bool) -> R<T> {
         let (x, y) = (self.type_name(a), self.type_name(b));
         if op == BinOp::Add {
@@ -488,11 +502,13 @@ impl Vm<'_> {
                 Val::List(_) if !inplace => return self.type_err(format!("can only concatenate list (not \"{y}\") to list")),
                 Val::Tuple(_) => return self.type_err(format!("can only concatenate tuple (not \"{y}\") to tuple")),
                 Val::Bytes(_) => return self.type_err(format!("can't concat {y} to bytes")),
+                Val::Other(o) if matches!(o.o, Other::Deque(..)) => return self.type_err(format!("can only concatenate deque (not \"{y}\") to deque")),
                 _ => {}
             }
         }
         if op == BinOp::Mul { for (p, q) in [(a, &y), (b, &x)] { if matches!(p.base(), Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Bytes(_)) { return self.type_err(format!("can't multiply sequence by non-int of type '{q}'")) } } }
         let t = if op == BinOp::Pow { "** or pow()".to_string() } else { op_text(op).to_string() };
+        let (x, y) = (self.tp_name(a), self.tp_name(b));
         let eq = if inplace { if op == BinOp::Pow { return self.type_err(format!("unsupported operand type(s) for **=: '{x}' and '{y}'")) } "=" } else { "" };
         self.type_err(format!("unsupported operand type(s) for {t}{eq}: '{x}' and '{y}'"))
     }
@@ -739,18 +755,37 @@ impl Vm<'_> {
                 Ok(Rc::new(PStr::new(self.repr(v)?)))
             }
             Val::Other(o) if matches!(o.o, Other::Nd(_)) => Ok(Rc::new(PStr::new(crate::nd::text(self, v, true)?))),
+            Val::Other(o) if matches!(o.o, Other::Proxy(_)) => { let Other::Proxy(d) = &o.o else { return Ok(Rc::new(PStr::new(String::new()))) }; let d = d.clone(); self.nested(|vm| vm.str(&d)) }
             Val::Other(o) if matches!(o.o, Other::Dtype(_)) => Ok(Rc::new(PStr::new(crate::nd::text(self, v, true)?))),
             _ => Ok(Rc::new(PStr::new(self.repr(v)?))),
         }
     }
     /// `str()` of an exception.
-    pub fn exc_text(&mut self, v: &Val) -> R<String> {
+    pub fn exc_text(&mut self, v: &Val) -> R<String> { self.nested(|vm| vm.exc_text_here(v)) }
+    fn exc_text_here(&mut self, v: &Val) -> R<String> {
         let Val::Inst(i) = v else { return Ok(String::new()) };
         let Load::Exc(d) = &i.load else { return Ok(String::new()) };
         let args = d.borrow().args.clone();
         let c = i.cls();
         let is = |t: Sym| c.sym == t || c.mro.iter().any(|m| m.sym == t);
         if is(s::KeyError) && args.len() == 1 { return self.repr(&args[0]) }
+        if is(s::UnicodeError) && (args.len() == 5 || args.len() == 4) {
+            let n = args.len();
+            if let (Val::Int(a), Val::Int(b)) = (&args[n - 3], &args[n - 2]) {
+                let (a, b) = (*a, *b);
+                let why = self.str(&args[n - 1])?.s.clone();
+                let bad = if b != a.saturating_add(1) || a < 0 { None } else {
+                    match &args[n - 4] {
+                        Val::Str(t) => t.s.chars().nth(a as usize).map(|c| { let c = c as u32; if c < 256 { format!("character '\\x{c:02x}'") } else if c < 65536 { format!("character '\\u{c:04x}'") } else { format!("character '\\U{c:08x}'") } }),
+                        v => self.bytes_of(v).and_then(|x| x.get(a as usize).map(|c| format!("byte 0x{c:02x}"))),
+                    }
+                };
+                let at = match bad { Some(x) => format!("{x} in position {a}"), None => format!("{} in position {a}-{}", if is(s::UnicodeDecodeError) { "bytes" } else { "characters" }, b.saturating_sub(1)) };
+                if n == 4 { return Ok(format!("can't translate {at}: {why}")) }
+                let enc = self.str(&args[0])?.s.clone();
+                return Ok(format!("'{enc}' codec can't {} {at}: {why}", if is(s::UnicodeDecodeError) { "decode" } else { "encode" }));
+            }
+        }
         if is(s::OSError) && args.len() >= 2 {
             let (no, t) = (self.str(&args[0])?, self.str(&args[1])?);
             if args.len() > 5 { return self.repr(&Val::tuple(args)) }
@@ -770,7 +805,8 @@ impl Vm<'_> {
         match args.len() { 0 => Ok(String::new()), 1 => Ok(self.str(&args[0])?.s.clone()), _ => self.repr(&Val::tuple(args)) }
     }
 
-    pub fn repr(&mut self, v: &Val) -> R<String> {
+    pub fn repr(&mut self, v: &Val) -> R<String> { if v.nests() { self.nested(|vm| vm.repr_here(v)) } else { self.repr_here(v) } }
+    fn repr_here(&mut self, v: &Val) -> R<String> {
         Ok(match v {
             Val::None => "None".into(), Val::Unbound => "<unbound>".into(), Val::NotImpl => "NotImplemented".into(), Val::Ellipsis => "Ellipsis".into(), Val::Bool(b) => if *b { "True" } else { "False" }.into(),
             Val::Int(n) => n.to_string(), Val::Float(f) => numfmt::float_repr(*f), Val::Str(t) => { self.tick(t.s.len() as u64 / 32)?; repr_str(&t.s) }, Val::Bytes(b) => { self.tick(b.len() as u64 / 32)?; repr_bytes(b) }
@@ -794,7 +830,14 @@ impl Vm<'_> {
                 format!("<class '{}'>", self.full_name(c))
             }
             Val::Module(m) => { let md = &self.st.mods[*m as usize]; if md.native { format!("<module '{}' (built-in)>", md.name) } else { format!("<module '{}' from '{}.py'>", md.name, md.name) } }
-            Val::Iter(i) => { let n = i.name; format!("<{n} object at {:#x}>", self.id_of(v)) }
+            Val::Iter(i) => {
+                let n = i.name;
+                let shown = match i.k.try_borrow().as_deref() { Ok(It::Count(a, b)) => Some((a.clone(), (!matches!(b, Val::Int(1))).then(|| b.clone()))), Ok(It::Repeat(a, k)) => Some((a.clone(), (*k >= 0).then_some(Val::Int(*k)))), _ => None };
+                match shown {
+                    Some((a, b)) => { let mut t = format!("{n}({}", self.repr(&a)?); if let Some(b) = b { t.push_str(", "); t.push_str(&self.repr(&b)?) } t.push(')'); t }
+                    None => format!("<{n} object at {:#x}>", self.id_of(v)),
+                }
+            }
             Val::Gen(g) => format!("<{} object {} at {:#x}>", gen_word(g.kind).replace(' ', "_"), g.code.code().qualname, self.id_of(v)),
             Val::Cell(_) => format!("<cell at {:#x}>", self.id_of(v)),
             Val::Inst(i) => {
@@ -875,7 +918,8 @@ impl Vm<'_> {
         Ok(b)
     }
     /// A type in an annotation or alias: its bare name.
-    pub fn type_text(&mut self, v: &Val) -> R<String> {
+    pub fn type_text(&mut self, v: &Val) -> R<String> { if v.nests() { self.nested(|vm| vm.type_text_here(v)) } else { self.type_text_here(v) } }
+    fn type_text_here(&mut self, v: &Val) -> R<String> {
         Ok(match v { Val::Class(c) if c.native == Bt::None => "None".into(), Val::Class(c) => self.full_name(c), Val::Ellipsis => "...".into(), Val::List(l) => { let xs = l.v.borrow().clone(); let mut o = vec![]; for x in &xs { o.push(self.type_text(x)?) } format!("[{}]", o.join(", ")) } v => self.repr(v)? })
     }
     fn repr_other(&mut self, v: &Val, o: &Rc<OtherObj>) -> R<String> {
@@ -891,16 +935,17 @@ impl Vm<'_> {
                 match max { Some(m) => format!("deque({r}, maxlen={m})"), None => format!("deque({r})") }
             }
             Other::Complex(a, b) => crate::cplx::repr((*a, *b)),
-            Other::ByteArray(b) => format!("bytearray({})", repr_bytes(&b.borrow())),
+            Other::ByteArray(b) => { let t = repr_bytes(&b.borrow()); format!("bytearray({})", if t.starts_with("b\"") { t.replace('\'', "\\'") } else { t }) }
+            Other::Memory(m) => format!("<{}memory at {:#x}>", if m.released.get() { "released " } else { "" }, self.id_of(v)),
             Other::View(k, d) => {
                 let d = d.clone();
                 let (n, xs) = match k { Bt::Keys => ("dict_keys", d.d.borrow().iter().map(|e| e.k.clone()).collect::<Vec<_>>()), Bt::Values => ("dict_values", d.d.borrow().iter().map(|e| e.v.clone()).collect()), _ => ("dict_items", d.d.borrow().iter().map(|e| Val::tuple(vec![e.k.clone(), e.v.clone()])).collect()) };
                 let r = self.repr(&Val::list(xs))?;
                 format!("{n}({r})")
             }
-            Other::Regex(r, p) => { let names = [(2, "re.IGNORECASE"), (4, "re.LOCALE"), (8, "re.MULTILINE"), (16, "re.DOTALL"), (64, "re.VERBOSE"), (256, "re.ASCII")]; let f: Vec<&str> = names.iter().filter(|n| r.flags & n.0 != 0).map(|n| n.1).collect(); let t = repr_str(&p.s); let t: String = t.chars().take(200).collect(); if f.is_empty() { format!("re.compile({t})") } else { format!("re.compile({t}, {})", f.join("|")) } }
-            Other::Match(m) => { let (a, b) = (m.caps[0], m.caps[1]); let t = repr_str(&m.text.s[a..b]); let t: String = t.chars().take(50).collect(); format!("<re.Match object; span=({}, {}), match={t}>", m.text.char_at_byte(a), m.text.char_at_byte(b)) }
-            Other::Partial { f, args, kw } => {
+            Other::Regex(r, p) => { let names = [(2, "re.IGNORECASE"), (4, "re.LOCALE"), (8, "re.MULTILINE"), (16, "re.DOTALL"), (64, "re.VERBOSE"), (256, "re.ASCII")]; let f: Vec<&str> = names.iter().filter(|n| r.flags & n.0 != 0).map(|n| n.1).collect(); let t = if r.bytes { repr_bytes(&p.s.chars().map(|c| c as u8).collect::<Vec<_>>()) } else { repr_str(&p.s) }; let t: String = t.chars().take(200).collect(); if f.is_empty() { format!("re.compile({t})") } else { format!("re.compile({t}, {})", f.join("|")) } }
+            Other::Match(m) => { let (a, b) = (m.caps[0], m.caps[1]); let x = &m.text.s[a..b]; let t = if matches!(&m.re.o, Other::Regex(r, _) if r.bytes) { repr_bytes(&x.chars().map(|c| c as u8).collect::<Vec<_>>()) } else { repr_str(x) }; let t: String = t.chars().take(50).collect(); format!("<re.Match object; span=({}, {}), match={t}>", m.text.char_at_byte(a), m.text.char_at_byte(b)) }
+            Other::Partial { f, args, kw, .. } => {
                 let (f, args, kw) = (f.clone(), args.clone(), kw.clone());
                 let mut p = vec![self.repr(&f)?];
                 for a in &args { p.push(self.repr(a)?) }
@@ -913,7 +958,7 @@ impl Vm<'_> {
             Other::TypeVar(n) => self.nm(*n).to_string(),
             Other::Lru { f, .. } => { let f = f.clone(); let r = self.getattr(&f, s::__qualname__)?; let r = self.str(&r)?; let id = self.id_of(v); format!("<functools._lru_cache_wrapper object {} at {id:#x}>", r.s).replace("object ", "object at ").replace(&format!("at {} at", r.s), "at") }
             Other::Super { cls, me, .. } => { let (c, me) = (cls.clone(), me.clone()); format!("<super: <class '{}'>, <{} object>>", self.class_name(&c), self.type_name(&me)) }
-            Other::Hash { alg, .. } => { let a = alg.clone(); let id = self.id_of(v); format!("<{a} _hashlib.HASH object @ {id:#x}>") }
+            Other::Hash { alg, .. } => { let a = alg.split(':').next().unwrap_or(alg).to_string(); let id = self.id_of(v); format!("<{a} _hashlib.HASH object @ {id:#x}>") }
             Other::File(f) => { let f = f.borrow(); if f.binary { format!("<_io.BufferedReader name={}>", repr_str(&f.path)) } else { format!("<_io.TextIOWrapper name={} mode={} encoding={}>", repr_str(&f.path), repr_str(&f.mode), repr_str(f.encoding.as_ref().map_or("UTF-8", |e| e.0.as_str()))) } }
             Other::Stream(k) => format!("<_io.TextIOWrapper name={} mode={} encoding='utf-8'>", ["'<stdin>'", "'<stdout>'", "'<stderr>'"][(*k as usize).min(2)], if *k == 0 { "'r'" } else { "'w'" }),
             Other::ItemGetter(a) => { let a = a.clone(); let mut p = vec![]; for x in &a { p.push(self.repr(x)?) } format!("operator.itemgetter({})", p.join(", ")) }
@@ -1071,7 +1116,7 @@ impl Vm<'_> {
         self.index(v).map(BigInt::from_i64)
     }
     pub fn bytes_of(&self, v: &Val) -> Option<Vec<u8>> {
-        match v.base() { Val::Bytes(b) => Some(b.to_vec()), Val::Other(o) => if let Other::ByteArray(b) = &o.o { Some(b.borrow().clone()) } else { None }, _ => None }
+        match v.base() { Val::Bytes(b) => Some(b.to_vec()), Val::Other(o) => match &o.o { Other::ByteArray(b) => Some(b.borrow().clone()), Other::Memory(m) if !m.released.get() => Some(m.bytes()), _ => None }, _ => None }
     }
     pub fn want_str(&mut self, v: &Val, what: &str) -> R<Rc<PStr>> {
         match v.as_str() { Some(t) => Ok(t.clone()), None => { let t = self.type_name(v); self.type_err(format!("{what} must be str, not {t}")) } }
@@ -1089,7 +1134,7 @@ impl Vm<'_> {
                 return self.type_err(format!("object of type '{t}' has no len()"));
             }
             Val::Class(_) if self.dunder(v, s::__len__).is_some() => { let r = self.call_dunder(v, s::__len__, &[])?.unwrap_or(Val::None); return self.len_value(&r) }
-            Val::Other(o) => match &o.o { Other::Deque(d, _) => d.borrow().len(), Other::ByteArray(b) => b.borrow().len(), Other::View(_, d) => d.d.borrow().live, Other::Proxy(d) => { let d = d.clone(); return self.len(&d) } Other::Nd(_) => return crate::nd::len(self, v), _ => { let t = self.type_name(v); return self.type_err(format!("object of type '{t}' has no len()")) } },
+            Val::Other(o) => match &o.o { Other::Deque(d, _) => d.borrow().len(), Other::ByteArray(b) => b.borrow().len(), Other::Memory(m) => m.len, Other::View(_, d) => d.d.borrow().live, Other::Proxy(d) => { let d = d.clone(); return self.len(&d) } Other::Nd(_) => return crate::nd::len(self, v), _ => { let t = self.type_name(v); return self.type_err(format!("object of type '{t}' has no len()")) } },
             _ => { let t = self.type_name(v); return self.type_err(format!("object of type '{t}' has no len()")) }
         })
     }
@@ -1110,7 +1155,7 @@ impl Vm<'_> {
         let k = match i.num() {
             Some(Num::I(k)) => k,
             Some(Num::B(_)) => return self.err(s::IndexError, "cannot fit 'int' into an index-sized integer"),
-            _ => match self.call_dunder(i, s::__index__, &[])? { Some(r) => self.index(&r)?, None => { if let Val::Other(o) = i { if matches!(o.o, Other::Nd(_)) { let k = self.index(i)?; return self.seq_index(&Val::Int(k), n, what, verb) } } let t = self.type_name(i); return self.type_err(if what == "string" { format!("string indices must be integers, not '{t}'") } else { format!("{} indices must be integers or slices, not {t}", what) }) } },
+            _ => match self.call_dunder(i, s::__index__, &[])? { Some(r) => self.index(&r)?, None => { if let Val::Other(o) = i { if matches!(o.o, Other::Nd(_)) { let k = self.index(i)?; return self.seq_index(&Val::Int(k), n, what, verb) } } let t = self.type_name(i); return self.type_err(if what == "string" { format!("string indices must be integers, not '{t}'") } else { format!("{} indices must be integers or slices, not {t}", if what == "range object" { "range" } else { what }) }) } },
         };
         let p = if k < 0 { k + n as i64 } else { k };
         if p < 0 || p >= n as i64 { return self.err(s::IndexError, format!("{what} {verb}index out of range")) }
@@ -1181,6 +1226,21 @@ impl Vm<'_> {
                 Other::Deque(d, _) => { if let Val::Slice(_) = i { return self.type_err("sequence index must be integer, not 'slice'") } let n = d.borrow().len(); let k = match self.seq_index(i, n, "deque", "") { Err(e) if self.is_exc(&e, s::TypeError) => { let t = self.type_name(i); return self.type_err(format!("sequence index must be integer, not '{t}'")) } r => r? }; let v = d.borrow()[k].clone(); v }
                 Other::ByteArray(b) => { let n = b.borrow().len(); if let Val::Slice(x) = i { let sp = self.span(x, n)?; let v = take_span(&b.borrow(), sp); return Ok(Val::other(Other::ByteArray(v.into()))) } let k = self.seq_index(i, n, "bytearray", "")?; let v = b.borrow()[k]; Val::Int(v as i64) }
                 Other::Match(_) => return crate::types::match_group(self, x, i),
+                Other::Memory(m) => {
+                    if m.released.get() { return self.value_err("operation forbidden on released memoryview object") }
+                    let m = m.clone();
+                    if let Val::Slice(x) = i {
+                        let (start, step, count) = self.span(x, m.len)?;
+                        let first = if count == 0 { 0 } else { m.at(start as usize) };
+                        return Ok(Val::other(Other::Memory(MemView { start: first, len: count, step: m.step.saturating_mul(step as isize), ..m })));
+                    }
+                    let k = match i.num() {
+                        Some(Num::I(k)) => { let p = if k < 0 { k.saturating_add(m.len as i64) } else { k }; if p < 0 || p >= m.len as i64 { return self.err(s::IndexError, "index out of bounds on dimension 1") } p as usize }
+                        _ => return self.type_err("memoryview: invalid slice key"),
+                    };
+                    let b = match &m.base { Val::Bytes(b) => b.get(m.at(k)).copied(), Val::Other(o) => if let Other::ByteArray(b) = &o.o { b.borrow().get(m.at(k)).copied() } else { None }, _ => None };
+                    match b { Some(b) => Val::Int(b as i64), None => return self.err(s::IndexError, "index out of bounds on dimension 1") }
+                }
                 Other::Proxy(d) => { let d = d.clone(); return self.getitem(&d, i) }
                 Other::Alias { origin, .. } => { let g = origin.clone(); return self.getitem(&g, i) }
                 Other::Nd(_) => return crate::nd::getitem(self, o, i),
@@ -1228,6 +1288,28 @@ impl Vm<'_> {
                     let y = self.index(&v)?;
                     if !(0..256).contains(&y) { return self.value_err("byte must be in range(0, 256)") }
                     b.borrow_mut()[k] = y as u8;
+                    return Ok(());
+                }
+                Other::Memory(m) => {
+                    if m.released.get() { return self.value_err("operation forbidden on released memoryview object") }
+                    if m.readonly() { return self.type_err("cannot modify read-only memory") }
+                    let m = m.clone();
+                    let Val::Other(base) = &m.base else { return self.type_err("cannot modify read-only memory") };
+                    let Other::ByteArray(b) = &base.o else { return self.type_err("cannot modify read-only memory") };
+                    let puts: Vec<(usize, u8)> = if let Val::Slice(sl) = i {
+                        let (start, step, count) = self.span(sl, m.len)?;
+                        let Some(y) = self.bytes_of(&v) else { let t = self.type_name(&v); return self.type_err(format!("a bytes-like object is required, not '{t}'")) };
+                        if y.len() != count { return self.value_err("memoryview assignment: lvalue and rvalue have different structures") }
+                        self.tick(count as u64 / 16)?;
+                        y.into_iter().enumerate().map(|(k, x)| (m.at((start + k as i64 * step) as usize), x)).collect()
+                    } else {
+                        let k = self.seq_index(i, m.len, "index", "")?;
+                        let y = self.index(&v)?;
+                        if !(0..256).contains(&y) { return self.value_err("memoryview: invalid value for format 'B'") }
+                        vec![(m.at(k), y as u8)]
+                    };
+                    let mut b = b.borrow_mut();
+                    for (p, x) in puts { if let Some(slot) = b.get_mut(p) { *slot = x } }
                     return Ok(());
                 }
                 Other::Nd(_) => return crate::nd::setitem(self, o, i, v),
@@ -1314,7 +1396,7 @@ impl Vm<'_> {
             Val::Other(k) => match &k.o {
                 Other::View(Bt::Keys, d) => { let d = Val::Dict(d.clone()); return self.contains(&d, x) }
                 Other::View(Bt::Items, d) => { if let Val::Tuple(t) = x { if t.len() == 2 { let d = d.clone(); return Ok(match self.dict_get(&d, &t[0])? { Some(v) => self.eq(&v, &t[1])?, None => false }) } } return Ok(false) }
-                Other::ByteArray(_) => if let Some(b) = self.bytes_of(o) { return self.bytes_has(&b, x) },
+                Other::ByteArray(_) | Other::Memory(_) => if let Some(b) = self.bytes_of(o) { return self.bytes_has(&b, x) },
                 Other::Proxy(d) => { let d = d.clone(); return self.contains(&d, x) }
                 Other::Nd(_) => return crate::nd::contains(self, o, x),
                 _ => {}
@@ -1339,7 +1421,7 @@ impl Vm<'_> {
             Val::Gen(g) => g.kind == Bt::Generator,
             Val::Inst(i) => { if let Some(m) = self.dunder(v, s::__iter__) { return !m.is_none() } self.dunder(v, s::__getitem__).is_some() || matches!(&i.load, Load::Val(b) if matches!(b, Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Dict(_) | Val::Set(_) | Val::Bytes(_) | Val::Other(_))) }
             Val::Class(_) => self.dunder(v, s::__iter__).is_some() || self.dunder(v, s::__getitem__).is_some(),
-            Val::Other(o) => match &o.o { Other::Deque(..) | Other::ByteArray(_) | Other::View(..) | Other::StringIO(_) | Other::BytesIO(_) | Other::File(_) | Other::Proxy(_) | Other::Stream(0) => true, Other::Nd(_) => crate::nd::iterable(self, v), _ => false },
+            Val::Other(o) => match &o.o { Other::Deque(..) | Other::ByteArray(_) | Other::Memory(_) | Other::View(..) | Other::StringIO(_) | Other::BytesIO(_) | Other::File(_) | Other::Proxy(_) | Other::Stream(0 | 3) => true, Other::Nd(_) => crate::nd::iterable(self, v), _ => false },
             _ => false,
         }
     }
@@ -1366,9 +1448,10 @@ impl Vm<'_> {
             Val::Other(o) => match &o.o {
                 Other::Deque(d, _) => Val::iter(It::Deque(o.clone(), 0, d.borrow().len())),
                 Other::ByteArray(_) => Val::iter(It::ByteArray(o.clone(), 0)),
+                Other::Memory(_) => { let Some(b) = self.bytes_of(v) else { return self.value_err("operation forbidden on released memoryview object") }; return self.iter(&Val::bytes(b)) }
                 Other::View(k, d) => Val::iter(It::Dict(d.clone(), 0, *k, d.d.borrow().live)),
                 Other::Proxy(d) => { let d = d.clone(); return self.iter(&d) }
-                Other::StringIO(_) | Other::BytesIO(_) | Other::File(_) | Other::Stream(0) => Val::iter(It::Lines(o.clone())),
+                Other::StringIO(_) | Other::BytesIO(_) | Other::File(_) | Other::Stream(0 | 3) => Val::iter(It::Lines(o.clone())),
                 Other::Nd(_) => return crate::nd::iter(self, v),
                 _ => { let t = self.type_name(v); return self.type_err(format!("'{t}' object is not iterable")) }
             },
@@ -1385,7 +1468,7 @@ impl Vm<'_> {
             Val::Gen(g) => { let g = g.clone(); self.resume(&g, Ok(Val::None)) }
             Val::Iter(i) => { let r = self.iter_step(i); if let Ok(None) = r { self.st.retval = Val::None; if !matches!(i.k.try_borrow().as_deref(), Ok(It::Tee(..) | It::Call(..))) { if let Ok(mut k) = i.k.try_borrow_mut() { let old = std::mem::replace(&mut *k, It::Done); drop(k); drop(old) } } } r }
             Val::Inst(_) => match self.call_dunder(it, s::__next__, &[])? { Some(v) => Ok(Some(v)), None => { let t = self.type_name(it); self.type_err(format!("'{t}' object is not an iterator")) } },
-            Val::Other(o) if matches!(o.o, Other::File(_) | Other::StringIO(_) | Other::BytesIO(_) | Other::Stream(0)) => { let o = o.clone(); crate::types::next_line(self, &o) }
+            Val::Other(o) if matches!(o.o, Other::File(_) | Other::StringIO(_) | Other::BytesIO(_) | Other::Stream(0 | 3)) => { let o = o.clone(); crate::types::next_line(self, &o) }
             _ => { let t = self.type_name(it); self.type_err(format!("'{t}' object is not an iterator")) }
         }
     }

@@ -87,8 +87,12 @@ pub struct State {
     /// Turns of a session so far, and the text of each.
     pub turn: u32,
     pub sources: Vec<Arc<str>>,
+    /// Every bound unit's table of code objects. They refer to it too: `drop` empties it.
+    pub bound: Vec<crate::val::CodeSet>,
     /// What `random` starts from in deterministic mode.
     pub seed: u64,
+    /// Calls of `os.urandom`, so two blocks differ under a fixed seed.
+    pub urandom: u64,
     /// The program has `__del__` methods or generators with exits: look for garbage that has
     /// code to run. `finalizing`: that code runs now.
     pub fin: bool,
@@ -120,7 +124,7 @@ impl State {
         State {
             names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
             class_ver: 1, chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], result: Val::Unbound,
-            id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, argv: vec!["main.py".into()], cwd: "/".into(), turn: 0, sources: vec![], seed: 42, named_result: true, fin: false, finalizing: false,
+            id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, argv: vec!["main.py".into()], cwd: "/".into(), turn: 0, sources: vec![], bound: vec![], seed: 42, urandom: 0, named_result: true, fin: false, finalizing: false,
         }
     }
 }
@@ -132,6 +136,7 @@ impl Drop for State {
         self.result = Val::None;
         self.retval = Val::None;
         drop(mods);
+        for b in self.bound.drain(..) { let v = b.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)); drop(v) }
         clear_cycles(self.id);
         let owner = set_owner(self.id);
         clear_final(self.id);
@@ -274,14 +279,26 @@ impl<'h> Vm<'h> {
         }
         if let Some(i) = md.map.get(&s::__name__).map(|i| *i as usize) { if md.g[i].unbound() { md.g[i] = Val::str(&md.name) } }
         let main = unit.main;
+        // the docstring, and the script's own path where the program names it
+        let doc = unit.codes[main].doc.as_ref().map(|d| Val::str(d));
+        let i = md.slot(s::__doc__) as usize;
+        if doc.is_some() || md.g[i].unbound() { md.g[i] = doc.unwrap_or(Val::None) }
+        if let (0, Some(i)) = (m, md.map.get(&s::__file__).map(|i| *i as usize)) {
+            if md.g[i].unbound() { md.g[i] = self.st.argv.first().map_or(Val::None, |p| Val::str(p)) }
+        }
         let sib = Rc::new(RefCell::new(vec![None; unit.codes.len()]));
+        self.st.bound.push(sib.clone());
         Self::code_rt(&unit, main, m, &sib)
     }
-    fn code_rt(unit: &Arc<Unit>, idx: usize, module: u32, siblings: &Rc<RefCell<Vec<Option<Rc<CodeRt>>>>>) -> Rc<CodeRt> {
-        if let Some(c) = &siblings.borrow()[idx] { return c.clone() }
+    fn code_rt(unit: &Arc<Unit>, idx: usize, module: u32, siblings: &crate::val::CodeSet) -> Rc<CodeRt> {
+        if let Some(Some(c)) = siblings.borrow().get(idx) { return c.clone() }
         let c = &unit.codes[idx];
         let rt = Rc::new(CodeRt { unit: unit.clone(), idx, module, consts: c.consts.iter().map(const_val).collect(), hints: vec![std::cell::Cell::new(0); c.ops.len()], siblings: siblings.clone() });
-        siblings.borrow_mut()[idx] = Some(rt.clone());
+        let mut all = siblings.borrow_mut();
+        // (empty again when another copy of the session ended)
+        if all.is_empty() { all.resize(unit.codes.len(), None) }
+        all[idx] = Some(rt.clone());
+        drop(all);
         rt
     }
     pub fn sibling(&self, co: &CodeRt, idx: usize) -> Rc<CodeRt> { Self::code_rt(&co.unit, idx, co.module, &co.siblings) }
@@ -319,7 +336,7 @@ impl<'h> Vm<'h> {
                 Val::NMethod(_, n) => { let (me, n) = (b.me.clone(), *n); self.call_native_method(&me, n, args, kw) }
                 g => { let mut v = vec![b.me.clone()]; v.extend_from_slice(args); let g = g.clone(); self.call(&g, &v, kw) }
             },
-            Val::NFunc(i) => { self.tick(4)?; (crate::builtins::FUNCS[*i as usize].2)(self, args, kw) }
+            Val::NFunc(i) => { self.tick(4)?; self.guard(|vm| (crate::builtins::FUNCS[*i as usize].2)(vm, args, kw)) }
             Val::NMethod(bt, n) => {
                 let Some((me, rest)) = args.split_first() else { let t = format!("unbound method {}.{}() needs an argument", crate::obj::bt_name(*bt), self.nm(*n)); return self.type_err(t) };
                 self.call_unbound(*bt, *n, me, rest, kw)
@@ -351,6 +368,15 @@ impl<'h> Vm<'h> {
     }
     #[cold]
     pub fn recursion<T>(&mut self) -> R<T> { self.err(s::RecursionError, "maximum recursion depth exceeded") }
+
+    /// Run native code. A panic in it (an engine bug) raises instead of taking the host down.
+    #[inline]
+    pub fn guard<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self))) {
+            Ok(r) => r,
+            Err(_) => self.err(s::SystemError, "internal error in a built-in function"),
+        }
+    }
 
     /// Start a bound call: run it, or make the generator object.
     fn start(&mut self, func: &Rc<FuncObj>, regs: Vec<Val>) -> R<Val> {
@@ -521,7 +547,7 @@ impl<'h> Vm<'h> {
         match *e {
             Er::Exc(x) => {
                 let who = self.repr(&what)?;
-                let tb = self.traceback(&x, 0)?;
+                let tb = self.traceback(&x)?;
                 self.write_err(&format!("Exception ignored in: {who}\n{tb}"))
             }
             e => Err(Box::new(e)),
@@ -635,7 +661,12 @@ impl<'h> Vm<'h> {
         Ok((p[0].clone(), if p[1].is_none() { Val::Unbound } else { p[1].clone() }))
     }
 
-    fn name_error<T>(&mut self, n: Sym) -> R<T> { let t = format!("name '{}' is not defined", self.nm(n)); self.err(s::NameError, t) }
+    fn name_error<T>(&mut self, n: Sym) -> R<T> {
+        let name = self.nm(n).to_string();
+        let e = self.exc(s::NameError, vec![Val::string(format!("name '{name}' is not defined"))]);
+        if let Val::Inst(i) = &e { self.set_own(i, s::name, Val::string(name)) }
+        Err(Box::new(Er::Exc(e)))
+    }
     #[cold]
     fn unbound_local<T>(&mut self, co: &CodeRt, r: u16, n: Sym) -> R<T> {
         let _ = (co, r);
@@ -1443,7 +1474,7 @@ impl<'h> Vm<'h> {
                 let i = *i;
                 self.st.fuel -= 4;
                 if i < crate::builtins::FRAME_FUNCS { self.st.cur_locals = Some(self.locals(f)); self.st.cur_mod = co.module; self.st.cur_exc.clear(); if let Some(e) = self.handled(f) { self.st.cur_exc.push(e) } }
-                (crate::builtins::FUNCS[i as usize].2)(self, &f.regs[a0..a0 + n], kw)?
+                self.guard(|vm| (crate::builtins::FUNCS[i as usize].2)(vm, &f.regs[a0..a0 + n], kw))?
             }
             Val::Bound(b) if matches!(b.f, Val::Func(_)) => {
                 let b = b.clone();

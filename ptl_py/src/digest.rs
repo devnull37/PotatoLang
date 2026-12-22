@@ -1,6 +1,12 @@
 //! Hash functions and special functions (no user data flows back into the VM from here).
 
 pub fn digest(alg: &str, d: &[u8]) -> Vec<u8> {
+    if let Some(bits) = alg.strip_prefix("sha3_") { return sha3(d, bits.parse().unwrap_or(256) / 8) }
+    if let Some(rest) = alg.strip_prefix("blake2b") {
+        // "blake2b:<digest size>:<key size>"; a key is the first block of `d`
+        let mut n = rest.split(':').skip(1).map(|x| x.parse().unwrap_or(0));
+        return blake2b(d, n.next().unwrap_or(64), n.next().unwrap_or(0));
+    }
     match alg {
         "md5" => md5(d).to_vec(), "sha1" => sha1(d).to_vec(),
         "sha224" => sha256(d, [0xc1059ed8, 0x367cd507, 0x3070dd17, 0xf70e5939, 0xffc00b31, 0x68581511, 0x64f98fa7, 0xbefa4fa4])[..28].to_vec(),
@@ -174,4 +180,67 @@ pub fn lgamma(x: f64) -> f64 {
     r += (a - 0.5) * ((a + G - 0.5).ln() - 1.0);
     if x < 0.0 { r = std::f64::consts::PI.ln() - sin_pi(a).abs().ln() - a.ln() - r }
     r
+}
+
+/// SHA-3 (FIPS 202): a sponge over Keccak-f[1600] with an `out` byte result.
+fn sha3(d: &[u8], out: usize) -> Vec<u8> {
+    let out = out.clamp(1, 64);
+    let rate = 200 - 2 * out;
+    let mut tail = d.to_vec();
+    tail.push(0x06);
+    while tail.len() % rate != 0 { tail.push(0) }
+    if let Some(last) = tail.last_mut() { *last |= 0x80 }
+    let mut st = [0u64; 25];
+    for block in tail.chunks(rate) {
+        for (i, lane) in block.chunks(8).enumerate() { let mut w = [0u8; 8]; w[..lane.len()].copy_from_slice(lane); st[i] ^= u64::from_le_bytes(w) }
+        keccak(&mut st);
+    }
+    st.iter().flat_map(|w| w.to_le_bytes()).take(out).collect()
+}
+fn keccak(st: &mut [u64; 25]) {
+    const ROT: [u32; 25] = [0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14];
+    const RC: [u64; 24] = [0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000, 0x000000000000808b, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009, 0x000000000000008a, 0x0000000000000088, 0x0000000080008009, 0x000000008000000a,
+        0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003, 0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a, 0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008];
+    for rc in RC {
+        let c: [u64; 5] = std::array::from_fn(|x| st[x] ^ st[x + 5] ^ st[x + 10] ^ st[x + 15] ^ st[x + 20]);
+        for x in 0..5 { let d = c[(x + 4) % 5] ^ c[(x + 1) % 5].rotate_left(1); for y in 0..5 { st[x + 5 * y] ^= d } }
+        let mut b = [0u64; 25];
+        for x in 0..5 { for y in 0..5 { b[y + 5 * ((2 * x + 3 * y) % 5)] = st[x + 5 * y].rotate_left(ROT[x + 5 * y]) } }
+        for x in 0..5 { for y in 0..5 { st[x + 5 * y] = b[x + 5 * y] ^ (!b[(x + 1) % 5 + 5 * y] & b[(x + 2) % 5 + 5 * y]) } }
+        st[0] ^= rc;
+    }
+}
+/// BLAKE2b (RFC 7693).
+fn blake2b(d: &[u8], out: usize, key: usize) -> Vec<u8> {
+    const IV: [u64; 8] = [0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1, 0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179];
+    const SIGMA: [[usize; 16]; 10] = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3], [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4], [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8], [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
+        [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9], [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11], [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10], [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5], [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]];
+    let out = out.clamp(1, 64);
+    let mut h = IV;
+    h[0] ^= 0x0101_0000 ^ ((key.min(64) as u64) << 8) ^ out as u64;
+    let blocks = d.len().div_ceil(128).max(1);
+    for i in 0..blocks {
+        let part = &d[(i * 128).min(d.len())..((i + 1) * 128).min(d.len())];
+        let mut block = [0u8; 128];
+        block[..part.len()].copy_from_slice(part);
+        let m: [u64; 16] = std::array::from_fn(|k| u64::from_le_bytes(std::array::from_fn(|j| block[8 * k + j])));
+        let seen = (i * 128 + part.len()) as u64;
+        let mut v: [u64; 16] = std::array::from_fn(|k| if k < 8 { h[k] } else { IV[k - 8] });
+        v[12] ^= seen;
+        if i + 1 == blocks { v[14] = !v[14] }
+        let mut g = |a: usize, b: usize, c: usize, e: usize, x: u64, y: u64| {
+            v[a] = v[a].wrapping_add(v[b]).wrapping_add(x); v[e] = (v[e] ^ v[a]).rotate_right(32);
+            v[c] = v[c].wrapping_add(v[e]); v[b] = (v[b] ^ v[c]).rotate_right(24);
+            v[a] = v[a].wrapping_add(v[b]).wrapping_add(y); v[e] = (v[e] ^ v[a]).rotate_right(16);
+            v[c] = v[c].wrapping_add(v[e]); v[b] = (v[b] ^ v[c]).rotate_right(63);
+        };
+        for r in 0..12 {
+            let s = &SIGMA[r % 10];
+            for (k, q) in [[0, 4, 8, 12], [1, 5, 9, 13], [2, 6, 10, 14], [3, 7, 11, 15], [0, 5, 10, 15], [1, 6, 11, 12], [2, 7, 8, 13], [3, 4, 9, 14]].into_iter().enumerate() {
+                g(q[0], q[1], q[2], q[3], m[s[2 * k]], m[s[2 * k + 1]]);
+            }
+        }
+        for k in 0..8 { h[k] ^= v[k] ^ v[k + 8] }
+    }
+    h.iter().flat_map(|w| w.to_le_bytes()).take(out).collect()
 }

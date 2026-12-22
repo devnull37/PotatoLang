@@ -56,3 +56,24 @@ for enc, text in (("latin-1", "é ñ"), ("cp1252", "€5"), ("utf-8-sig", "né")
     with open("fix_enc.txt", encoding=enc) as f:
         print(f.read() == text + "!")
 os.remove("fix_enc.txt")
+class E(OSError):
+    def __init__(self, url, code, msg):
+        pass
+e = E('u', 'c', 'm')
+print(e.args, e.strerror, e.filename)
+class F(OSError):
+    def __init__(self, path):
+        super().__init__(2, "gone", path)
+f = F('x')
+print(f.args, f.errno, f.strerror, f.filename, f)
+class G(Exception):
+    def __init__(self, a, b):
+        super().__init__(a)
+print(G(1, 2).args, G(1, 2))
+class H(OSError):
+    pass
+print(H(2, "m").args, H(2, "m", "p"), type(H(2, "m")).__name__)
+class I(FileNotFoundError):
+    def __init__(self, msg):
+        super().__init__(msg)
+print(I("boo"), I("boo").args)

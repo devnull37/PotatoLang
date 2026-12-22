@@ -35,9 +35,17 @@ impl TypedProgram {
     }
 }
 pub fn check_typed_program(source: &str, file: &str) -> TypedProgram {
-    check_typed_with_loader(source, file, &mut |p| {
-        std::fs::read_to_string(p).map_err(|e| e.to_string())
-    })
+    check_typed_on_host(source, file, &mut |p| std::fs::read_to_string(p).map_err(|e| e.to_string()))
+}
+/// [`check_typed_with_loader`] for tools on the user's machine (the compiler, the editor): an
+/// import without a sibling file also resolves through `potato.lock`, and `potato.toml` gives
+/// the edition. Never use it for sandboxed programs: it reads the host's disk.
+pub fn check_typed_on_host(
+    source: &str,
+    file: &str,
+    loader: &mut dyn FnMut(&Path) -> Result<String, String>,
+) -> TypedProgram {
+    check_typed_impl(source, file, loader, true)
 }
 /// [`check_typed_with_loader`] without re-checking each machine fix (for front ends that
 /// drop the fixes, like the Python dialect, which checks several rounds per program).
@@ -107,7 +115,10 @@ pub fn check_typed_with_loader(
     file: &str,
     loader: &mut dyn FnMut(&Path) -> Result<String, String>,
 ) -> TypedProgram {
-    let checked = resolver::check_with_loader(source, file, loader);
+    check_typed_impl(source, file, loader, false)
+}
+fn check_typed_impl(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>, host_fs: bool) -> TypedProgram {
+    let checked = resolver::check_with_loader_impl(source, file, loader, true, host_fs);
     let mut diags = checked.diags;
     let has_extern = has_extern_fn(&checked.program);
     let (hir, mut types) = infer_program_owned(checked.program, checked.resolution, source, file, SandboxCheckOpts::default());
@@ -126,7 +137,7 @@ pub fn check_typed_with_loader(
             let Ok(src) = f.apply(file, source) else {
                 return false;
             };
-            let c = resolver::check_with_loader_unverified(&src, file, loader);
+            let c = resolver::check_with_loader_impl(&src, file, loader, false, host_fs);
             let (_, ts) = infer_program_owned(c.program, c.resolution, &src, file, SandboxCheckOpts { skip_warnings: true, ..Default::default() });
             let mut ds = c.diags;
             ds.extend(ts);

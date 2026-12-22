@@ -2,7 +2,7 @@
 from collections import namedtuple
 
 
-def _structure(name, **values):
+def _structure(name, /, **values):
     base = namedtuple(name.split('.')[-1], list(values))
 
     class Structure(base):

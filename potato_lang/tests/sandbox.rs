@@ -218,9 +218,9 @@ fn memory_bombs_stop_cleanly() {
     let r = strict("plot.line([1.0, 2.0], \"x.png\", width=4000, height=4000)\n");
     assert_fault(&r, "R224");
     assert!(r.files.get("x.png").is_none());
-    let r = py("import itertools\nprint(len(itertools.permutations(list(range(15)))))\n");
+    let r = py("import itertools\nprint(len(list(itertools.permutations(range(15)))))\n");
     assert!(code(&r) == "R224" || code(&r) == "R223", "{}", r.to_json());
-    let r = Sandbox::new(SandboxPolicy::strict_python().with_memory(None)).eval("import itertools\nprint(len(itertools.permutations(list(range(15)))))\n");
+    let r = Sandbox::new(SandboxPolicy::strict_python().with_memory(None)).eval("import itertools\nprint(len(list(itertools.permutations(range(15)))))\n");
     assert_fault(&r, "R223");
     let r = py("big = \"x\" * 1000000\nprint(len(\"\".join([big] * 1000)))\n");
     assert_fault(&r, "R224");
@@ -765,33 +765,30 @@ fn deep_recursion_through_callbacks_stops_cleanly_inline() {
 fn deeply_nested_values_print_compare_dump_and_drop_on_small_stacks() {
     let deep = |n: usize, name: &str| format!("{name} = []\nfor i in range({n}):\n    {name} = [{name}]\n");
     let policy = || SandboxPolicy::strict_python().with_fuel(Some(10_000_000)).with_memory(Some(256 << 20)).with_timeout(Some(Duration::from_secs(60)));
-    let cases: Vec<(String, Option<&str>, &str)> = vec![
+    // Each case lists the clean endings it may have: "" is success with that output, a code is a
+    // fault. CPython raises RecursionError (R208) for most of these; more stack means more depth.
+    let cases: Vec<(String, &[&str], &str)> = vec![
         // Dropping a 50,000-deep list (at reassignment and at exit) never recurses.
-        (deep(50_000, "x") + "x = []\n" + &deep(50_000, "x") + "print(len(x))\n", None, "1\n"),
-        // `==` walks any depth; `str`/`print` elide past 256 levels.
-        (deep(10_000, "x") + &deep(10_000, "y") + "print(x == y, x != [y])\ns = str(x)\nprint(s[:4], '...' in s, len(s) < 2000)\n", None, "True True\n[[[[ True True\n"),
-        (deep(10_000, "x") + "print(x)\n", None, ""),
-        // JSON stops with a clean fault.
-        (deep(10_000, "x") + "import json\nprint(json.dumps(x))\n", Some("R219"), ""),
-        (deep(10_000, "x") + "print(x < [x])\n", Some("R208"), ""),
+        (deep(50_000, "x") + "x = []\n" + &deep(50_000, "x") + "print(len(x))\n", &[""], "1\n"),
+        (deep(10_000, "x") + &deep(10_000, "y") + "print(x == y, x != [y])\n", &["", "R208"], "True True\n"),
+        (deep(10_000, "x") + "s = str(x)\nprint(s[:4], len(s))\n", &["", "R208"], "[[[[ 20002\n"),
+        (deep(10_000, "x") + "import json\nprint(len(json.dumps(x)))\n", &["", "R208", "R219"], "20002\n"),
+        (deep(10_000, "x") + "print(x < [x])\n", &["R208", "R223"], ""),
+        // The program can catch it, as in CPython.
+        (deep(10_000, "x") + "class C:\n    def __repr__(self): return repr(C())\ntry:\n    repr(C())\nexcept RecursionError:\n    print('caught')\n", &[""], "caught\n"),
         // A deep value handed to a host tool is refused, not walked.
-        (deep(10_000, "x") + "tool_call(\"echo\", x)\n", Some("R221"), ""),
+        (deep(10_000, "x") + "tool_call(\"echo\", x)\n", &["R217", "R221"], ""),
     ];
     for bytes in STACKS {
-        for (src, fault, stdout) in cases.clone() {
+        for (src, endings, stdout) in cases.clone() {
+            let shown = src.lines().last().unwrap_or("").to_string();
             let r = on_stack(bytes, move || {
                 Sandbox::new(policy()).with_tool("echo", |a, _| Ok(a.first().cloned().unwrap_or(Value::None))).eval(&src)
             });
-            match fault {
-                Some(f) => assert_outcome_fault(&r, f),
-                None => {
-                    assert!(r.ok, "{bytes}: {}", r.json);
-                    if !stdout.is_empty() {
-                        assert_eq!(r.stdout, stdout, "{bytes}");
-                    } else {
-                        assert!(r.stdout.starts_with("[[[[") && r.stdout.contains("..."), "{bytes}: {}", &r.stdout[..40]);
-                    }
-                }
+            assert!(endings.contains(&r.code.as_str()), "{bytes} {shown}: {}", &r.json[..r.json.len().min(600)]);
+            assert_eq!(r.ok, r.code.is_empty(), "{bytes} {shown}");
+            if r.ok {
+                assert_eq!(r.stdout, stdout, "{bytes} {shown}");
             }
         }
     }

@@ -35,7 +35,7 @@ fn check(sources: &Sources) -> Vec<Diag> {
                 .map(|(_, s)| s.clone()).map(Ok)
                 .unwrap_or_else(|| std::fs::read_to_string(p).map_err(|e| e.to_string()))
         };
-        diags.extend(crate::yukon::check_typed_with_loader(source, file, &mut loader).diags);
+        diags.extend(crate::yukon::check_typed_on_host(source, file, &mut loader).diags);
     }
     sort_diags(&mut diags); diags
 }

@@ -8,7 +8,6 @@ template = 'tmp'
 TMP_MAX = 10000
 
 _count = [0]
-_fds = {}
 _LETTERS = 'abcdefghijklmnopqrstuvwxyz0123456789_'
 
 
@@ -65,40 +64,10 @@ def mkdtemp(suffix=None, prefix=None, dir=None):
     return path
 
 
-def _path_of(fd):
-    path = _fds.get(fd)
-    if path is None:
-        raise OSError(9, 'Bad file descriptor')
-    return path
-
-
-def _fdopen(fd, mode='r', buffering=-1, encoding=None, errors=None, newline=None, closefd=True):
-    path = _path_of(fd)
-    del _fds[fd]
-    return open(path, mode, buffering, encoding, errors, newline)
-
-
-def _close(fd):
-    _path_of(fd)
-    del _fds[fd]
-
-
-def _write(fd, data):
-    with open(_path_of(fd), 'ab') as f:
-        f.write(data)
-    return len(data)
-
-
 def mkstemp(suffix=None, prefix=None, dir=None, text=False):
     path = _candidate(suffix, prefix, dir)
     open(path, 'xb').close()
-    fd = 100 + _count[0]
-    _fds[fd] = path
-    # the engine has no file descriptors: os gets the calls that go with mkstemp
-    for name, function in (('fdopen', _fdopen), ('close', _close), ('write', _write)):
-        if not hasattr(os, name):
-            setattr(os, name, function)
-    return fd, path
+    return os._new_fd(path), path
 
 
 class _TemporaryFileWrapper:

@@ -111,7 +111,8 @@ pub fn check_with_loader_unverified(source: &str, file: &str, loader: &mut dyn F
     check_with_loader_impl(source, file, loader, false, false)
 }
 
-fn check_with_loader_impl(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>, verified: bool, host_fs: bool) -> CheckedProgram {
+pub(super) fn check_with_loader_impl(source: &str, file: &str, loader: &mut dyn FnMut(&Path) -> Result<String, String>, verified: bool, host_fs: bool) -> CheckedProgram {
+    // `host_fs`: may read `potato.lock`, `potato.toml` and the package cache (never for sandboxed programs)
     let mut ctx = Project { loader, active: HashSet::new(), cache: HashMap::new(), fast: !verified, skip_warnings: false, canonical: false, host_fs };
     let mut checked = ctx.check(source, file);
     // M5 owns this additive diagnostic pass; inference remains in F8.

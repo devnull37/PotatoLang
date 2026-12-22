@@ -283,7 +283,7 @@ impl Server {
 
     fn analyze(&self, path: &str, text: &str) -> TypedProgram {
         let docs = &self.docs;
-        yukon::check_typed_with_loader(text, path, &mut |p| {
+        yukon::check_typed_on_host(text, path, &mut |p| {
             let key = p.to_string_lossy();
             match docs.get(key.as_ref()) {
                 Some(d) => Ok(d.text.clone()),
@@ -309,10 +309,12 @@ impl Server {
         let doc = &self.docs[path];
         let diags_vec: Vec<Diag> = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if Self::is_python(path) {
-                match self.analyze_python(path, &doc.text) {
-                    Ok((lowering, checked)) => lowering.python_diags(&checked.diags, 0),
-                    Err(diags) => diags,
-                }
+                // The same rules as `potato check`: Python decides what is valid.
+                let docs = &self.docs;
+                crate::py_dialect::check_with_loader(&doc.text, path, crate::py_dialect::Dialect::Python, &mut |p| match docs.get(p.to_string_lossy().as_ref()) {
+                    Some(d) => Ok(d.text.clone()),
+                    None => std::fs::read_to_string(p).map_err(|e| e.to_string()),
+                })
             } else {
                 self.analyze(path, &doc.text).diags
             }

@@ -42,6 +42,8 @@ pub enum Mode {
 
 pub struct Regex {
     pub flags: u32,
+    /// Made from a `bytes` pattern: it matches bytes and gives bytes back.
+    pub bytes: bool,
     pub groups: usize,
     pub names: Vec<(String, usize)>,
     prog: Program,
@@ -1879,7 +1881,7 @@ impl Regex {
         };
         let min_width = width(&tree, &parser.widths).0;
         let prog = Program { insts: c.insts, sets: c.sets, lits: c.lits, reps: c.reps, anchored, min_width, prefix, first, required, lead };
-        Ok(Regex { flags, groups: parser.widths.len() - 1, names: parser.names, prog })
+        Ok(Regex { flags, bytes: false, groups: parser.widths.len() - 1, names: parser.names, prog })
     }
 }
 

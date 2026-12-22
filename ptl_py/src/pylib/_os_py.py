@@ -134,3 +134,46 @@ def walk(top, topdown=True, onerror=None, followlinks=False):
         yield from walk(os.path.join(top, name), topdown, onerror, followlinks)
     if not topdown:
         yield top, dirs, files
+
+
+# the engine has no operating system descriptors: these stand for files of this program
+_fds = {}
+_next_fd = [100]
+
+
+def _new_fd(path, mode='r+'):
+    _next_fd[0] += 1
+    _fds[_next_fd[0]] = path
+    return _next_fd[0]
+
+
+def _path_of(fd):
+    path = _fds.get(fd)
+    if path is None:
+        raise OSError(9, 'Bad file descriptor')
+    return path
+
+
+def fdopen(fd, mode='r', buffering=-1, encoding=None, errors=None, newline=None, closefd=True, opener=None):
+    if fd in (0, 1, 2):
+        import sys
+        stream = (sys.stdin, sys.stdout, sys.stderr)[fd]
+        return stream.buffer if 'b' in mode else stream
+    path = _path_of(fd)
+    del _fds[fd]
+    return open(path, mode, buffering, encoding, errors, newline)
+
+
+def close(fd):
+    if fd in (0, 1, 2):
+        return
+    _path_of(fd)
+    del _fds[fd]
+
+
+def write(fd, data):
+    if fd in (1, 2):
+        import sys
+        return (sys.stdout, sys.stderr)[fd - 1].buffer.write(data)
+    with open(_path_of(fd), 'ab') as f:
+        return f.write(data)

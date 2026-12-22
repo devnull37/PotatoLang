@@ -51,6 +51,8 @@ pub fn compile(source: &str) -> Result<Program, CompileError> { compile_with(sou
 
 /// Every module of the library by import name, internal ones too (for tests and tools).
 pub fn modules() -> Vec<String> { mods::all_modules() }
+/// The modules that a program can import, without the internal ones.
+pub fn library() -> Vec<&'static str> { let mut v: Vec<_> = mods::library().collect(); v.sort_unstable(); v.dedup(); v }
 
 /// The top-level functions of `source` that can be called without arguments.
 pub fn plain_functions(source: &str) -> Result<Vec<String>, CompileError> {
@@ -293,7 +295,7 @@ impl Vm<'_> {
         let hint = hint.or_else(|| self.suggest(&short, i, &text));
         let base = std::iter::once(&cls).chain(&cls.mro).map(|c| self.class_name(c)).find(|n| code_of(n) != "R200").unwrap_or_default();
         let message = if text.is_empty() { name.clone() } else { format!("{name}: {text}") };
-        let traceback = self.traceback(e, 0).unwrap_or_default();
+        let traceback = self.traceback(e).unwrap_or_default();
         o.failure = Some(match code.as_deref().and_then(static_code) {
             Some(c) => Failure { code: c, message: text, hint, exception: short, line, col, traceback },
             None => Failure { code: code_of(&base), message, hint, exception: short, line, col, traceback },
@@ -320,16 +322,19 @@ impl Vm<'_> {
         (best.0 > 0 && best.0 <= 1 + word.len() / 4).then(|| format!("did you mean `{}`?", best.1))
     }
     /// The text CPython prints for an uncaught exception.
-    pub fn traceback(&mut self, e: &Val, depth: usize) -> R<String> {
+    pub fn traceback(&mut self, e: &Val) -> R<String> { self.traceback_of(e, &mut vec![]) }
+    fn traceback_of(&mut self, e: &Val, seen: &mut Vec<u32>) -> R<String> {
         let Val::Inst(i) = e else { return Ok(String::new()) };
+        seen.push(i.id);
+        let new = |c: &Val, seen: &[u32]| matches!(c, Val::Inst(i) if !seen.contains(&i.id) && seen.len() < 60);
         let Load::Exc(d) = &i.load else { return Ok(String::new()) };
         let (cause, ctx, suppress, tb) = { let d = d.borrow(); (d.cause.clone(), d.context.clone(), d.suppress, d.tb.clone()) };
         let mut o = String::new();
-        if depth < 8 {
-            if let Some(c) = cause.filter(|c| !c.is_none()) { o += &self.traceback(&c, depth + 1)?; o += "\nThe above exception was the direct cause of the following exception:\n\n" }
-            else if let Some(c) = ctx.filter(|c| !c.is_none() && !suppress) { o += &self.traceback(&c, depth + 1)?; o += "\nDuring handling of the above exception, another exception occurred:\n\n" }
+        {
+            if let Some(c) = cause.filter(|c| !c.is_none()) { if new(&c, seen) { o += &self.traceback_of(&c, seen)?; o += "\nThe above exception was the direct cause of the following exception:\n\n" } }
+            else if let Some(c) = ctx.filter(|c| !suppress && new(c, seen)) { o += &self.traceback_of(&c, seen)?; o += "\nDuring handling of the above exception, another exception occurred:\n\n" }
         }
-        o += "Traceback (most recent call last):\n";
+        if !tb.is_empty() { o += "Traceback (most recent call last):\n" }
         for (n, line, m) in tb.iter().rev().take(50) {
             let file = self.st.file_of(*m);
             o += &format!("  File \"{file}\", line {line}, in {}\n", n.s);
@@ -337,6 +342,7 @@ impl Vm<'_> {
             if !text.is_empty() { o += &format!("    {text}\n") }
         }
         let (name, text) = (self.full_name(&i.cls()), self.exc_text(e)?);
+        let name = name.strip_prefix("__main__.").unwrap_or(&name);
         o += &if text.is_empty() { format!("{name}\n") } else { format!("{name}: {text}\n") };
         Ok(o)
     }

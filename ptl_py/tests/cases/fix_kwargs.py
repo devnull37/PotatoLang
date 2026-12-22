@@ -59,3 +59,28 @@ show("getter", lambda: property().getter(fget=None))
 show("json.load()", lambda: json.load())
 show("json.dump()", lambda: json.dump(1))
 show("import", lambda: __import__())
+
+# keywords in place of required arguments must raise, on every kind of object
+import functools
+for name, f in (("getattribute", functools.partial(int).__getattribute__), ("delattr", functools.lru_cache(len).__delattr__), ("getitem", list[int].__getitem__),
+                ("classmethod get", classmethod(len).__get__), ("static delattr", staticmethod(len).__delattr__), ("upper", "a".upper), ("append", [].append), ("count", (1,).count)):
+    for kw in ({}, {"a": 1}, {"obj": 1, "x": 2}):
+        try:
+            f(**kw)
+            print(name, kw, "no error")
+        except TypeError:
+            print(name, kw, "TypeError")
+
+# too many arguments are refused; the valid forms still work
+import operator
+from collections import deque
+d, ba, r = deque([1, 2, 3]), bytearray(b"ab"), range(5)
+for bad in (lambda: d.copy(1), lambda: ba.copy(1), lambda: d.pop(0), lambda: d.count(1, 2), lambda: r.count(1, 2), lambda: r.index(1, 2), lambda: [].count(1, 2),
+            lambda: operator.concat(1, 2), lambda: bytes(1, 2), lambda: bytearray(1, "ascii"), lambda: b"%s" % "x"):
+    try:
+        bad()
+        print("accepted")
+    except TypeError:
+        print("TypeError")
+print(d.copy(), d.pop(), ba.copy(), r.count(1), r.index(2), [1, 1].count(1), {1: 2}.copy(), {1}.copy(), [3].copy(), operator.concat([1], [2]), operator.concat("a", "b"), bytes("a", "ascii"), bytearray(3), bytes([65]))
+print([1, 2, 1].index(1, 1), "aaa".count("a", 1), b"aaa".count(b"a", 0, 2), (1, 2).index(2))

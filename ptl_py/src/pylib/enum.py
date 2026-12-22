@@ -1,7 +1,7 @@
 """Enumerations: Enum, IntEnum, StrEnum, Flag, IntFlag, auto, unique."""
 
 __all__ = ['Enum', 'IntEnum', 'StrEnum', 'Flag', 'IntFlag', 'ReprEnum', 'EnumType', 'EnumMeta',
-           'auto', 'unique', 'member', 'nonmember']
+           'auto', 'unique', 'verify', 'EnumCheck', 'UNIQUE', 'CONTINUOUS', 'NAMED_FLAGS', 'member', 'nonmember']
 
 _Function = type(lambda: None)
 _auto_null = object()
@@ -612,6 +612,56 @@ class IntFlag(int, Flag):
     __rand__ = __and__
     __rxor__ = __xor__
     __invert__ = Flag.__invert__
+
+
+class EnumCheck(StrEnum):
+    CONTINUOUS = 'no skipped integer values'
+    NAMED_FLAGS = 'multi-flag aliases may not contain unnamed flags'
+    UNIQUE = 'one name per value'
+
+
+CONTINUOUS, NAMED_FLAGS, UNIQUE = EnumCheck.CONTINUOUS, EnumCheck.NAMED_FLAGS, EnumCheck.UNIQUE
+
+
+def verify(*checks):
+    """Class decorator: check the members of an enumeration."""
+    def check(enumeration):
+        name = enumeration.__name__
+        flag = issubclass(enumeration, Flag)
+        for kind in checks:
+            if kind == UNIQUE:
+                duplicates = [(n, m._name_) for n, m in enumeration._member_map_.items() if n != m._name_]
+                if duplicates:
+                    details = ', '.join(['%s -> %s' % pair for pair in duplicates])
+                    raise ValueError('aliases found in %r: %s' % (enumeration, details))
+            elif kind == CONTINUOUS:
+                values = set(m._value_ for m in enumeration)
+                if len(values) < 2:
+                    continue
+                low, high = min(values), max(values)
+                if flag:
+                    missing = [1 << i for i in range(low.bit_length(), high.bit_length()) if 1 << i not in values]
+                    kind_name = 'flag'
+                else:
+                    missing = [i for i in range(low + 1, high) if i not in values]
+                    kind_name = 'enum'
+                if missing:
+                    raise ValueError('invalid %s %r: missing values %s' % (kind_name, name, ', '.join(map(str, missing))[:256]))
+            elif kind == NAMED_FLAGS:
+                named = 0
+                for m in enumeration:
+                    named |= m._value_
+                bad, unnamed = [], 0
+                for n, m in enumeration._member_map_.items():
+                    rest = m._value_ & ~named
+                    if n != m._name_ and rest:
+                        bad.append(n)
+                        unnamed |= rest
+                if bad:
+                    aliases = 'alias %s is missing' % bad[0] if len(bad) == 1 else 'aliases %s and %s are missing' % (', '.join(bad[:-1]), bad[-1])
+                    raise ValueError('invalid Flag %r: %s values %#x [use enum.show_flag_values(value) for details]' % (name, aliases, unnamed))
+        return enumeration
+    return check
 
 
 def unique(enumeration):

@@ -17,7 +17,7 @@ pub enum Bt {
     Slice, Function, Native, NativeMethod, Method, Module, Generator, Coroutine, AsyncGen, Cell, Exc, Property, StaticMethod,
     ClassMethod, Super, Deque, DefaultDict, Pattern, Match, Keys, Values, Items, StringIO, BytesIO, File, Partial, Lru, Hash, Rng,
     MapProxy, Alias, Union, Code, Traceback, Stream, Iter, Enumerate, Zip, Map, Filter, Reversed, Awaitable, WeakRef, Nd, Dtype,
-    ItemGetter, AttrGetter, CachedProperty, Date, Handle, Complex,
+    ItemGetter, AttrGetter, CachedProperty, Date, Handle, Complex, MemoryView,
 }
 
 #[derive(Clone)]
@@ -161,7 +161,7 @@ pub fn clear_cycles(vm: u32) {
                 let v = x.attrs.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)); drop(v);
                 if let Load::Exc(e) = &x.load { let v = e.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)); drop(v) }
             },
-            Tracked::Class(w) => if let Some(x) = w.upgrade() { let v = x.dict.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)); drop(v); let v = x.subs.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)); drop(v) },
+            Tracked::Class(w) => if let Some(x) = w.upgrade() { let v = x.dict.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)); drop(v); let v = x.cache.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)); drop(v); let v = x.subs.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)); drop(v) },
             Tracked::Func(w) => if let Some(x) = w.upgrade() { let v = x.attrs.try_borrow_mut().map(|mut v| v.take()); drop(v) },
             Tracked::Gen(w) => if let Some(x) = w.upgrade() { let v = x.frame.try_borrow_mut().map(|mut v| v.take()); drop(v) },
             Tracked::Other(w) => if let Some(x) = w.upgrade() { x.o.clear() },
@@ -531,7 +531,8 @@ fn key_eq_slow(a: &Val, b: &Val, depth: u32) -> Option<bool> {
             (Some(x), Some(y)) => num_eq(&x, &y),
             _ => {
                 let plain = |v: &Val| matches!(v, Val::None | Val::NotImpl | Val::Ellipsis | Val::Bool(_) | Val::Int(_) | Val::Float(_) | Val::Str(_) | Val::Bytes(_) | Val::Big(_) | Val::Class(_) | Val::Func(_) | Val::NFunc(_) | Val::Module(_) | Val::Gen(_) | Val::Iter(_));
-                if plain(a) || plain(b) { matches!((a, b), (Val::NFunc(x), Val::NFunc(y)) if x == y) } else { return None }
+                let view = |v: &Val| matches!(v, Val::Other(o) if matches!(o.o, Other::Memory(_)));
+                if (plain(a) || plain(b)) && !view(a) && !view(b) { matches!((a, b), (Val::NFunc(x), Val::NFunc(y)) if x == y) } else { return None }
             }
         },
     })
@@ -556,6 +557,7 @@ pub fn int_float_cmp(i: i64, f: f64) -> Option<std::cmp::Ordering> {
 
 // -------------------------------------------------------------------------------------- functions
 
+pub type CodeSet = Rc<RefCell<Vec<Option<Rc<CodeRt>>>>>;
 /// Code of one unit bound to a module, with its constants as values.
 pub struct CodeRt {
     pub unit: Arc<Unit>,
@@ -565,7 +567,7 @@ pub struct CodeRt {
     /// Attribute position seen last per instruction.
     pub hints: Vec<Cell<u8>>,
     /// Lazily made code objects of the same unit.
-    pub siblings: Rc<RefCell<Vec<Option<Rc<CodeRt>>>>>,
+    pub siblings: CodeSet,
 }
 impl CodeRt {
     #[inline]
@@ -586,13 +588,15 @@ pub struct FuncObj {
     pub kwdefaults: RefCell<Option<Rc<DictObj>>>,
     pub closure: Vec<Rc<CellObj>>,
     pub attrs: RefCell<Option<Rc<DictObj>>>,
+    /// `__annotations__`, once made or assigned (not part of `__dict__`).
+    pub ann: RefCell<Val>,
     /// Overridden `__name__` / `__qualname__` / `__doc__` live in `attrs`.
     pub id: u32,
     slot: Cell<u32>,
 }
 impl FuncObj {
     pub fn new(code: Rc<CodeRt>, defaults: Vec<Val>, kwdefaults: Option<Rc<DictObj>>, closure: Vec<Rc<CellObj>>) -> Rc<FuncObj> {
-        Rc::new(FuncObj { code, defaults: RefCell::new(defaults), kwdefaults: RefCell::new(kwdefaults), closure, attrs: RefCell::new(None), id: next_id(), slot: Cell::new(0) })
+        Rc::new(FuncObj { code, defaults: RefCell::new(defaults), kwdefaults: RefCell::new(kwdefaults), closure, attrs: RefCell::new(None), ann: RefCell::new(Val::Unbound), id: next_id(), slot: Cell::new(0) })
     }
     pub fn dict(self: &Rc<Self>) -> Rc<DictObj> {
         if self.slot.get() == 0 { self.slot.set(track(Tracked::Func(Rc::downgrade(self)))) }
@@ -602,7 +606,7 @@ impl FuncObj {
 impl Drop for FuncObj {
     fn drop(&mut self) {
         untrack(self.slot.get());
-        bury((std::mem::take(self.defaults.get_mut()), std::mem::take(&mut self.closure), self.attrs.get_mut().take()));
+        bury((std::mem::take(self.defaults.get_mut()), std::mem::take(&mut self.closure), self.attrs.get_mut().take(), std::mem::take(self.ann.get_mut())));
     }
 }
 
@@ -846,6 +850,19 @@ pub struct FileObj { pub path: String, pub mode: String, pub binary: bool, pub d
     /// Name and error handler of a text file that is not UTF-8 on disk (`data` is UTF-8).
     pub encoding: Option<Rc<(String, String)>> }
 
+/// `memoryview`: a window on a bytes or bytearray object.
+#[derive(Clone)]
+pub struct MemView { pub base: Val, pub start: usize, pub len: usize, pub step: isize, pub released: std::cell::Cell<bool> }
+impl MemView {
+    /// Position in the base of item `i`.
+    pub fn at(&self, i: usize) -> usize { (self.start as isize + i as isize * self.step) as usize }
+    pub fn readonly(&self) -> bool { !matches!(&self.base, Val::Other(o) if matches!(o.o, Other::ByteArray(_))) }
+    pub fn bytes(&self) -> Vec<u8> {
+        let pick = |b: &[u8]| (0..self.len).filter_map(|i| b.get(self.at(i)).copied()).collect();
+        match &self.base { Val::Bytes(b) => pick(b), Val::Other(o) => if let Other::ByteArray(b) = &o.o { pick(&b.borrow()) } else { vec![] }, _ => vec![] }
+    }
+}
+
 pub enum Other {
     Property { get: Val, set: Val, del: Val, doc: RefCell<Val> },
     Static(Val),
@@ -854,6 +871,7 @@ pub enum Other {
     Complex(f64, f64),
     Deque(RefCell<VecDeque<Val>>, Option<usize>),
     ByteArray(RefCell<Vec<u8>>),
+    Memory(MemView),
     Regex(crate::regex::Regex, Rc<PStr>),
     Match(MatchObj),
     View(Bt, Rc<DictObj>),
@@ -862,7 +880,7 @@ pub enum Other {
     BytesIO(RefCell<(Vec<u8>, usize, bool)>),
     File(RefCell<FileObj>),
     Stream(u8),
-    Partial { f: Val, args: Vec<Val>, kw: Vec<(Sym, Val)> },
+    Partial { f: Val, args: Vec<Val>, kw: Vec<(Sym, Val)>, attrs: RefCell<Option<Rc<DictObj>>> },
     Lru { f: Val, max: Option<usize>, typed: bool, map: Rc<DictObj>, hits: Cell<i64>, misses: Cell<i64>, attrs: Rc<DictObj> },
     Hash { alg: String, data: RefCell<Vec<u8>> },
     Rng(RefCell<crate::mt::Mt>),
@@ -891,6 +909,7 @@ impl Other {
                 let v = map.d.try_borrow_mut().map(|mut d| std::mem::take(&mut *d)); drop(v);
                 let v = attrs.d.try_borrow_mut().map(|mut d| std::mem::take(&mut *d)); drop(v);
             }
+            Other::Partial { attrs, .. } => { let v = attrs.try_borrow_mut().map(|mut d| d.take()); drop(v) }
             Other::Property { doc, .. } => { let v = doc.try_borrow_mut().map(|mut d| std::mem::take(&mut *d)); drop(v) }
             _ => {}
         }
@@ -918,8 +937,8 @@ impl Val {
     pub fn iter(k: It) -> Val {
         let (t, name) = match &k {
             It::Enumerate(..) => (Bt::Enumerate, "enumerate"), It::Zip(..) => (Bt::Zip, "zip"), It::Map(..) => (Bt::Map, "map"), It::Filter(..) => (Bt::Filter, "filter"),
-            It::List(..) => (Bt::Iter, "list_iterator"), It::ListRev(..) => (Bt::Iter, "list_reverseiterator"), It::Tuple(..) => (Bt::Iter, "tuple_iterator"),
-            It::Str(..) => (Bt::Iter, "str_ascii_iterator"), It::Range(..) => (Bt::Iter, "range_iterator"), It::Set(..) => (Bt::Iter, "set_iterator"),
+            It::List(..) => (Bt::Iter, "list_iterator"), It::ListRev(..) => (Bt::Iter, "list_reverseiterator"), It::ByteArray(..) => (Bt::Iter, "bytearray_iterator"), It::Deque(..) => (Bt::Iter, "_deque_iterator"), It::DequeRev(..) => (Bt::Iter, "_deque_reverse_iterator"), It::DictRev(_, _, Bt::Keys) => (Bt::Iter, "dict_reversekeyiterator"), It::DictRev(_, _, Bt::Values) => (Bt::Iter, "dict_reversevalueiterator"), It::DictRev(..) => (Bt::Iter, "dict_reverseitemiterator"), It::Tuple(..) => (Bt::Iter, "tuple_iterator"),
+            It::Str(t, _) => (Bt::Iter, if t.s.is_ascii() { "str_ascii_iterator" } else { "str_iterator" }), It::Range(..) => (Bt::Iter, "range_iterator"), It::Set(..) => (Bt::Iter, "set_iterator"),
             It::Dict(_, _, Bt::Keys, _) => (Bt::Iter, "dict_keyiterator"), It::Dict(_, _, Bt::Values, _) => (Bt::Iter, "dict_valueiterator"), It::Dict(..) => (Bt::Iter, "dict_itemiterator"),
             It::IndexRev(..) => (Bt::Reversed, "reversed"), It::Call(..) => (Bt::Iter, "callable_iterator"), It::Bytes(..) => (Bt::Iter, "bytes_iterator"),
             It::Finditer(..) => (Bt::Iter, "callable_iterator"),

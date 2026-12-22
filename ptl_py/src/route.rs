@@ -34,7 +34,11 @@ impl Kd {
             _ => Top,
         }
     }
-    fn cut(self) -> Kd { if self.depth() > 5 { if self.plain() { ANY } else { Top } } else { self } }
+    fn cut(self) -> Kd { if self.depth() > 8 { if self.plain() { ANY } else { Top } } else { self } }
+    /// The value may nest without end (`x = [x]` in a loop): the typed engine prints only 256 levels.
+    fn endless(&self) -> bool {
+        self.depth() > 5 || match self { Tup(v) => v.iter().any(|k| matches!(k, Imm(m) if m & 4 != 0) || k.endless()), Seq(k) => k.endless(), Map(k) => k.1.endless(), _ => false }
+    }
     fn wrap(self) -> Kd { Seq(Rc::new(self)).cut() }
     fn pair(a: Kd, b: Kd) -> Kd { Tup(Rc::new(vec![a, b])).cut() }
     /// What iteration gives.
@@ -78,6 +82,7 @@ struct A<'a> {
     kinds: HashMap<(Scope, Sym), Kd>,
     math: HashSet<Sym>,
     changed: bool,
+    endless: bool,
     budget: u32,
     scope: Scope,
     /// Module names that functions change, with the deepest change.
@@ -110,10 +115,10 @@ fn path(e: &E) -> Option<(Sym, Level)> {
 pub fn typed_safe(source: &str, body: &[S], names: &Interner, inputs: &[(Sym, E)]) -> bool {
     if source.len() > 60_000 { return false }
     let mut a = A {
-        names, funs: vec![], by_name: HashMap::new(), kinds: HashMap::new(), math: HashSet::new(), changed: false, budget: 400_000, scope: 0, gmut: HashMap::new(), gshared: HashMap::new(),
+        names, funs: vec![], by_name: HashMap::new(), kinds: HashMap::new(), math: HashSet::new(), changed: false, endless: false, budget: 400_000, scope: 0, gmut: HashMap::new(), gshared: HashMap::new(),
         st: Flow::default(), loops: vec![], walking: vec![], comp: vec![], mut_call: false, at: 0, loops_seen: false, lazy: HashSet::new(), chr: false, letters: false,
     };
-    a.program(body, inputs).is_some() && (!a.letters || (source.is_ascii() && !a.chr))
+    a.program(body, inputs).is_some() && !a.endless && (!a.letters || (source.is_ascii() && !a.chr))
 }
 
 fn need(b: bool) -> Ok_ { if b { Some(()) } else { None } }
@@ -246,8 +251,8 @@ impl<'a> A<'a> {
     }
     fn set(&mut self, key: (Scope, Sym), k: Kd) {
         let old = self.kinds.entry(key).or_insert(Bot);
-        let new = old.join(&k);
-        let new = new.cut();
+        let new = old.join(&k).cut();
+        self.endless |= new.endless() || k.endless();
         if new != *old { *old = new; self.changed = true }
     }
     fn bind(&mut self, t: &E, k: Kd) -> Ok_ {
@@ -318,6 +323,7 @@ impl<'a> A<'a> {
                 let k = match v { Some(v) => self.kind(v)?, None => NUM };
                 let i = self.scope - 1;
                 let new = self.funs[i].ret.join(&k);
+                self.endless |= new.endless() || k.endless();
                 if new != self.funs[i].ret { self.funs[i].ret = new; self.changed = true }
             }
             Sk::Import(v) => need(self.scope == 0 && v.iter().all(|(p, a)| p.len() == 1 && a.is_none() && self.n(p[0]) == "math"))?,

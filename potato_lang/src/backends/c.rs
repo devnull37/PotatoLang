@@ -1098,6 +1098,10 @@ pub(super) fn check_for_aot(source:&str,file:&str,dialect:Option<crate::py_diale
         let (lowering,checked)=crate::py_dialect::lower_checked(source,file,0,&mut check)
             .map_err(|ds|ds.into_iter().next().unwrap_or_else(||Diag::new("E001","Python lowering failed")))?;
         if let Some(d)=lowering.python_diags(&checked.diags,0).into_iter().find(|d|d.is_error()) { return Err(d); }
+        // Native code follows the typed rules; say so when they may differ from Python's.
+        if !matches!(ptl_py::compile_unless_typed(source,&[]),Ok(None)) {
+            eprintln!("warning: {file}: this program is not proven to act the same as in Python when compiled (for example, two names for one list are two lists here). Compare its output with `potato run {file}`.");
+        }
         Ok((checked,lowering.text))
     } else {
         let checked=crate::yukon::check_typed_program(source,file);

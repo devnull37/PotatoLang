@@ -4,10 +4,11 @@ use std::time::Duration;
 // the memory limit below is only exact with the metering allocator
 #[global_allocator]
 static METER: ptl_rt::sandbox::TrackingAllocator = ptl_rt::sandbox::TrackingAllocator;
+fn env(name: &str, or: usize) -> usize { std::env::var(name).ok().and_then(|m| m.parse().ok()).unwrap_or(or) }
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let verbose = args.iter().any(|a| a == "-v");
-    let t = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
+    let t = std::thread::Builder::new().stack_size(env("THREAD_KB", 64 << 10) << 10).spawn(move || {
         if args.iter().any(|a| a == "-r") {
             // which files may the typed engine run?
             for path in args.iter().filter(|a| *a != "-r") {
@@ -21,9 +22,9 @@ fn main() {
         for path in args.iter().filter(|a| *a != "-v") {
             let src = std::fs::read_to_string(path).expect("read");
             let mut cfg = SandboxConfig::default();
-            cfg.limits.fuel = Some(20_000_000_000);
+            cfg.limits.fuel = Some(env("PTL_FUEL", 20_000_000_000) as u64);
             cfg.limits.wall_time = Some(Duration::from_secs(60));
-            cfg.limits.memory_bytes = Some(std::env::var("MEM_MB").ok().and_then(|m| m.parse().ok()).unwrap_or(1024usize) << 20);
+            cfg.limits.memory_bytes = Some(env("MEM_MB", 1024) << 20);
             cfg.limits.output_bytes = Some(64 << 20);
             let mut host = SandboxHost::new(&cfg, VirtualFs::new());
             let t0 = std::time::Instant::now();

@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::cell::Cell;
 use std::rc::Rc;
 
-const OBJECT_M: &[Sym] = &[s::__init__, s::__new__, s::__repr__, s::__str__, s::__eq__, s::__ne__, s::__lt__, s::__le__, s::__gt__, s::__ge__, s::__hash__, s::__format__, s::__getattribute__, s::__setattr__, s::__delattr__, s::__dir__, s::__sizeof__, s::__init_subclass__, s::__reduce__, s::__class__];
+const OBJECT_M: &[Sym] = &[s::__init__, s::__new__, s::__repr__, s::__str__, s::__eq__, s::__ne__, s::__lt__, s::__le__, s::__gt__, s::__ge__, s::__hash__, s::__format__, s::__getattribute__, s::__setattr__, s::__delattr__, s::__dir__, s::__sizeof__, s::__init_subclass__, s::__reduce__, s::__class__, s::__getstate__];
 const TYPE_M: &[Sym] = &[s::mro, s::__subclasses__, s::__call__, s::__instancecheck__, s::__subclasscheck__, s::__prepare__, s::__or__, s::__ror__];
 const SEQ_CMP: &[Sym] = &[s::__len__, s::__iter__, s::__getitem__, s::__contains__, s::__add__, s::__mul__, s::__rmul__];
 const NUM_M: &[Sym] = &[s::__add__, s::__sub__, s::__mul__, s::__truediv__, s::__floordiv__, s::__mod__, s::__pow__, s::__radd__, s::__rsub__, s::__rmul__, s::__rtruediv__, s::__rfloordiv__, s::__rmod__, s::__rpow__, s::__neg__, s::__pos__, s::__abs__, s::__int__, s::__float__, s::__bool__, s::__round__, s::__divmod__, s::__rdivmod__, s::__trunc__, s::__floor__, s::__ceil__, s::conjugate, s::as_integer_ratio, s::is_integer];
@@ -42,8 +42,8 @@ pub fn method_names(t: Bt) -> Vec<&'static Sym> {
         Bt::Deque => &[DEQUE_M], Bt::Pattern => &[&[s::search, s::match_, s::fullmatch, s::findall, s::finditer, s::sub, s::subn, s::split]],
         Bt::Match => &[&[s::group, s::groups, s::groupdict, s::start, s::end, s::span, s::expand, s::__getitem__]],
         Bt::Keys | Bt::Items => &[&[s::__len__, s::__iter__, s::__contains__, s::isdisjoint, s::__and__, s::__or__, s::__sub__, s::__xor__, s::__reversed__]], Bt::Values => &[&[s::__len__, s::__iter__, s::__reversed__]],
-        Bt::StringIO | Bt::BytesIO | Bt::File | Bt::Stream => &[FILE_M], Bt::Lru => &[&[s::cache_info, s::cache_clear, s::__call__, s::__get__]], Bt::Partial => &[&[s::__call__]],
-        Bt::Hash => &[&[s::update, s::hexdigest, s::digest, s::copy]], Bt::Rng => &[&[s::random, s::getrandbits, s::seed, s::getstate, s::setstate]],
+        Bt::StringIO | Bt::BytesIO | Bt::File | Bt::Stream => &[FILE_M], Bt::Lru => &[&[s::cache_info, s::cache_clear, s::cache_parameters, s::__call__, s::__get__]], Bt::Partial => &[&[s::__call__]],
+        Bt::MemoryView => &[&[s::tobytes, s::tolist, s::hex, s::release, s::toreadonly, s::cast, s::__enter__, s::__exit__, s::__len__, s::__getitem__, s::__iter__, s::__contains__]], Bt::Hash => &[&[s::update, s::hexdigest, s::digest, s::copy]], Bt::Rng => &[&[s::random, s::getrandbits, s::seed, s::getstate, s::setstate]],
         Bt::MapProxy => &[&[s::get, s::keys, s::values, s::items, s::copy, s::__len__, s::__iter__, s::__getitem__, s::__contains__]], Bt::Alias => &[&[s::__call__, s::__mro_entries__, s::__getitem__, s::__or__]], Bt::Union => &[&[s::__or__]],
         Bt::Nd => crate::nd::METHODS, Bt::Handle => &[&[s::__or__]],
         _ => &[],
@@ -123,7 +123,10 @@ fn method_arity(v: &Val, n: Sym) -> Option<(usize, usize)> {
     Some(match n {
         s::upper | s::lower | s::casefold | s::swapcase | s::title | s::capitalize | s::isdigit | s::isalpha | s::isalnum | s::isspace | s::isupper | s::islower | s::istitle | s::isdecimal | s::isnumeric | s::isidentifier | s::isprintable | s::isascii
         | s::keys | s::items | s::popitem | s::clear | s::reverse | s::sort | s::popleft | s::appendleft if n != s::appendleft => (0, 0),
-        s::values | s::copy if !matches!(v, Val::Other(_)) => (0, 0),
+        s::values if !matches!(v, Val::Other(_)) => (0, 0),
+        s::copy if !matches!(v, Val::Other(o) if matches!(o.o, Other::Nd(..) | Other::Proxy(..))) => (0, 0),
+        s::count if matches!(v, Val::List(_) | Val::Tuple(_) | Val::Range(_)) || matches!(v, Val::Other(o) if matches!(o.o, Other::Deque(..))) => (1, 1),
+        s::index if matches!(v, Val::Range(_)) => (1, 1),
         s::bit_length | s::bit_count | s::conjugate | s::as_integer_ratio | s::is_integer | s::hexdigest | s::tell | s::getvalue | s::random | s::getstate | s::groupdict | s::cache_info | s::cache_clear | s::__len__ | s::__iter__ | s::__next__ | s::__neg__ | s::__pos__ | s::__abs__
         | s::__invert__ | s::__int__ | s::__float__ | s::__bool__ | s::__index__ | s::__trunc__ | s::__floor__ | s::__ceil__ | s::__str__ | s::__repr__ | s::__hash__ | s::__reversed__ => (if n == s::groupdict { return Some((0, 1)) } else { 0 }, 0),
         s::append | s::appendleft | s::extend | s::extendleft | s::remove | s::add | s::discard | s::join | s::removeprefix | s::removesuffix | s::partition | s::rpartition | s::zfill | s::format_map | s::issubset | s::issuperset | s::isdisjoint | s::symmetric_difference
@@ -135,7 +138,7 @@ fn method_arity(v: &Val, n: Sym) -> Option<(usize, usize)> {
         s::get | s::setdefault => (1, 2),
         s::translate | s::replace => (if n == s::replace { 2 } else { 1 }, if n == s::replace { 3 } else { 2 }),
         s::find | s::rfind | s::index | s::rindex | s::count | s::startswith | s::endswith => (1, 3),
-        s::pop if dict => (1, 2), s::pop if matches!(v, Val::List(_)) => (0, 1), s::pop if matches!(v, Val::Set(_)) => (0, 0), s::pop | s::rotate => (0, 1),
+        s::pop if dict => (1, 2), s::pop if matches!(v, Val::List(_)) => (0, 1), s::pop if matches!(v, Val::Set(_)) || matches!(v, Val::Other(o) if matches!(o.o, Other::Deque(..))) => (0, 0), s::pop | s::rotate => (0, 1),
         s::strip | s::lstrip | s::rstrip | s::expandtabs | s::splitlines | s::read | s::readline | s::readlines | s::truncate | s::groups | s::start | s::end | s::span | s::seed => (0, 1), s::encode | s::decode | s::hex => (0, 2),
         s::split | s::rsplit if matches!(v, Val::Str(_) | Val::Bytes(_)) => (0, 2),
         s::search | s::match_ | s::fullmatch | s::findall | s::finditer => (1, 3), s::sub | s::subn => (2, 3), s::seek => (1, 2), s::throw => (1, 3), s::setter | s::getter | s::deleter => (1, 1), s::__get__ => (1, 2), s::__set__ => (2, 2),
@@ -149,7 +152,7 @@ impl Vm<'_> {
     #[cold]
     fn bad_method_args(&mut self, v: &Val, n: Sym, k: usize, lo: usize, hi: usize, kw: Kw) -> R<Val> {
         let (m, t) = (self.nm(n).to_string(), self.type_name(v));
-        if hi == 0 && !kw.is_empty() { return self.type_err(format!("{t}.{m}() takes no keyword arguments")) }
+        if !kw.is_empty() && (hi == 0 || k < lo) { return self.type_err(format!("{t}.{m}() takes no keyword arguments")) }
         self.type_err(match (lo, hi) {
             (0, 0) => format!("{t}.{m}() takes no arguments ({k} given)"),
             (1, 1) => format!("{t}.{m}() takes exactly one argument ({k} given)"),
@@ -214,7 +217,7 @@ impl Vm<'_> {
             let init = self.flags(c).init || self.flags(c).new;
             return self.new_object(c, args, kw, init && matches!(c.native, Bt::Object | Bt::Exc | Bt::List | Bt::Dict | Bt::Set | Bt::DefaultDict));
         }
-        if t == Bt::Type { return self.type_method(me, n, args, kw) }
+        if t == Bt::Type { return self.guard(|vm| vm.type_method(me, n, args, kw)) }
         if t != Bt::Object {
             let have = bt(me.base());
             let ok = have == t || matches!((t, have), (Bt::Int, Bt::Bool) | (Bt::Dict, Bt::DefaultDict) | (Bt::Set, Bt::FrozenSet)) || t == Bt::Exc;
@@ -226,6 +229,9 @@ impl Vm<'_> {
     /// Call builtin method `n`; overrides in Python classes are not looked at (this is what
     /// `super()` and explicit `list.append(x, …)` reach).
     pub fn call_native_method(&mut self, me: &Val, n: Sym, args: &[Val], kw: Kw) -> R<Val> {
+        self.guard(|vm| vm.native_method(me, n, args, kw))
+    }
+    fn native_method(&mut self, me: &Val, n: Sym, args: &[Val], kw: Kw) -> R<Val> {
         self.tick(2)?;
         let v = me.base();
         // class methods reached through an instance
@@ -235,7 +241,9 @@ impl Vm<'_> {
         let (args, kw) = if kw.is_empty() || takes_keywords(v, n) { (args, kw) } else { bound = self.bind_keywords(v, n, args, kw)?; (&bound.0[..], &bound.1[..]) };
         if let Some((lo, hi)) = method_arity(v, n) {
             let k = args.len();
-            if k > hi || k + kw.len() < lo || (!kw.is_empty() && hi == 0 && n != s::sort) { return self.bad_method_args(v, n, k, lo, hi, kw) }
+            // only the pattern and array methods take a required argument by keyword
+            let named = k + kw.len() >= lo && matches!(v, Val::Other(o) if matches!(o.o, Other::Regex(..) | Other::Nd(..)));
+            if k > hi || (k < lo && !named) || (!kw.is_empty() && hi == 0 && n != s::sort) { return self.bad_method_args(v, n, k, lo, hi, kw) }
         }
         let r = match v {
             Val::Str(t) => str_method(self, &t.clone(), n, args, kw)?,
@@ -315,6 +323,17 @@ impl Vm<'_> {
             s::__setattr__ => { self.arity("__setattr__", args, 2, 2, kw, &[])?; let k = self.want_str(&args[0], "attribute name")?; let k = self.st.names.sym(&k.s); self.plain_setattr(me, k, args[1].clone())?; Val::None }
             s::__delattr__ => { let k = self.want_str(&args[0], "attribute name")?; let k = self.st.names.sym(&k.s); self.plain_delattr(me, k)?; Val::None }
             s::__dir__ => Val::list(self.dir(me)?.into_iter().map(Val::string).collect()),
+            // the attributes, or (None, attributes) for slots; None when there are none
+            s::__getstate__ => {
+                self.arity("__getstate__", args, 0, 0, kw, &[])?;
+                let Val::Inst(i) = me else { return Ok(Val::None) };
+                let attrs = crate::mods::own_attrs(self, i);
+                if attrs.is_empty() { return Ok(Val::None) }
+                let mut t = Table::default();
+                for (k, v) in attrs { let k = self.name_str(k); t.push(k.hash(), Val::Str(k), v) }
+                let c = i.cls();
+                if self.flags(&c).slots { Val::tuple(vec![Val::None, Val::dict(t)]) } else { Val::dict(t) }
+            }
             s::__sizeof__ => Val::Int(48),
             s::__class__ => Val::Class(self.class_of(me)),
             s::__len__ => Val::Int(self.len(&base)? as i64),
@@ -431,13 +450,57 @@ fn strip_text(t: &str, set: Option<&str>, left: bool, right: bool) -> String {
     if right { r = r.trim_end_matches(f) }
     r.to_string()
 }
+/// Titlecase letters (category Lt).
+fn is_titlecase(c: char) -> bool { matches!(c, 'ǅ' | 'ǈ' | 'ǋ' | 'ǲ' | '\u{1f88}'..='\u{1f8f}' | '\u{1f98}'..='\u{1f9f}' | '\u{1fa8}'..='\u{1faf}' | '\u{1fbc}' | '\u{1fcc}' | '\u{1ffc}') }
+fn is_cased(c: char) -> bool { c.is_uppercase() || c.is_lowercase() || is_titlecase(c) }
+/// `str.isdigit` of one character: decimals, superscripts and the circled or bracketed digits.
+fn is_digit(c: char) -> bool {
+    c.is_ascii_digit() || (!c.is_ascii() && (numfmt::decimal_digit(c).is_some() || matches!(c, '²' | '³' | '¹' | '⁰' | '⁴'..='⁹' | '₀'..='₉' | '①'..='⑨' | '⑴'..='⑼' | '⒈'..='⒐' | '⓪' | '⓵'..='⓽' | '⓿' | '❶'..='❾' | '➀'..='➈' | '➊'..='➒' | '\u{1369}'..='\u{1371}' | '\u{19da}' | '\u{1f100}'..='\u{1f10a}')))
+}
+/// Numbers, and the ideographs that stand for a number.
+fn is_numeric(c: char) -> bool { c.is_numeric() || "一二三四五六七八九十百千万萬億兆零两兩壹贰貳参參叁肆伍陆陸柒捌玖拾佰仟廿卅卌".contains(c) }
+/// A letter: the circled and squared ones are symbols.
+fn is_letter(c: char) -> bool { c.is_alphabetic() && !matches!(c, '\u{345}' | '\u{24b6}'..='\u{24e9}' | '\u{1f130}'..='\u{1f189}') }
+fn id_start(c: char) -> bool { c == '_' || is_letter(c) || matches!(c, '\u{1885}' | '\u{1886}' | '℘' | '℮' | '\u{309b}' | '\u{309c}') }
+fn id_continue(c: char) -> bool {
+    // letters, digits, combining marks and connectors (not superscripts or fractions)
+    id_start(c) || numfmt::decimal_digit(c).is_some() || c.is_ascii_digit() || matches!(c, '·' | '\u{387}' | '\u{1369}'..='\u{1371}' | '\u{19da}' | '\u{300}'..='\u{36f}' | '\u{483}'..='\u{489}' | '\u{591}'..='\u{5c7}' | '\u{610}'..='\u{61a}' | '\u{64b}'..='\u{65f}' | '\u{900}'..='\u{903}' | '\u{93a}'..='\u{94f}' | '\u{951}'..='\u{957}' | '\u{981}'..='\u{983}' | '\u{9bc}'..='\u{9d7}' | '\u{e31}' | '\u{e34}'..='\u{e3a}' | '\u{e47}'..='\u{e4e}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{203f}' | '\u{2040}' | '\u{2054}' | '\u{20d0}'..='\u{20f0}' | '\u{3099}' | '\u{309a}' | '\u{fe20}'..='\u{fe2f}' | '\u{fe33}' | '\u{fe34}' | '\u{fe4d}'..='\u{fe4f}' | '\u{ff3f}')
+}
 pub fn title_case(t: &str) -> String {
     let mut o = String::with_capacity(t.len());
     let mut prev = false;
-    for c in t.chars() { if c.is_alphabetic() { if prev { o.extend(c.to_lowercase()) } else { upper_first(c, &mut o) } prev = true } else { o.push(c); prev = false } }
+    for c in t.chars() { if prev { o.extend(c.to_lowercase()) } else { upper_first(c, &mut o) } prev = is_cased(c) }
     o
 }
-fn upper_first(c: char, o: &mut String) { if let Some(t) = match c { 'ǆ' | 'Ǆ' | 'ǅ' => Some('ǅ'), 'ǉ' | 'Ǉ' | 'ǈ' => Some('ǈ'), 'ǌ' | 'Ǌ' | 'ǋ' => Some('ǋ'), 'ǳ' | 'Ǳ' | 'ǲ' => Some('ǲ'), _ => None } { o.push(t); return } let u: String = c.to_uppercase().collect(); let mut it = u.chars(); if let Some(f) = it.next() { o.push(f); for x in it { o.extend(x.to_lowercase()) } } }
+/// The titlecase form of `c`.
+fn upper_first(c: char, o: &mut String) {
+    let one = match c {
+        'ǆ' | 'Ǆ' | 'ǅ' => Some('ǅ'), 'ǉ' | 'Ǉ' | 'ǈ' => Some('ǈ'), 'ǌ' | 'Ǌ' | 'ǋ' => Some('ǋ'), 'ǳ' | 'Ǳ' | 'ǲ' => Some('ǲ'),
+        // Greek with an iota below, and Georgian, which has no title form of its own
+        '\u{1f80}'..='\u{1f87}' | '\u{1f90}'..='\u{1f97}' | '\u{1fa0}'..='\u{1fa7}' => char::from_u32(c as u32 + 8),
+        '\u{1fb3}' => Some('\u{1fbc}'), '\u{1fc3}' => Some('\u{1fcc}'), '\u{1ff3}' => Some('\u{1ffc}'),
+        '\u{10d0}'..='\u{10ff}' => Some(c),
+        _ if is_titlecase(c) => Some(c),
+        _ => None,
+    };
+    if let Some(t) = one { o.push(t); return }
+    let u: String = c.to_uppercase().collect();
+    let mut it = u.chars();
+    if let Some(f) = it.next() { o.push(f); for x in it { o.extend(x.to_lowercase()) } }
+}
+fn casefold(t: &str) -> String {
+    let mut o = String::with_capacity(t.len());
+    for c in t.chars() {
+        match c {
+            // dotless i stays; Cherokee folds to the capitals
+            'ı' | '\u{13a0}'..='\u{13f5}' => o.push(c),
+            '\u{13f8}'..='\u{13fd}' | '\u{ab70}'..='\u{abbf}' => o.extend(c.to_uppercase()),
+            c if c.is_ascii() => o.push(c.to_ascii_lowercase()),
+            c => for l in c.to_lowercase() { for u in l.to_uppercase() { o.extend(u.to_lowercase()) } },
+        }
+    }
+    o
+}
 fn pad(vm: &mut Vm, t: &Rc<PStr>, args: &[Val], n: Sym) -> R<Val> {
     let w = vm.index(&args[0])?.max(0) as usize;
     let fill = match args.get(1) { Some(f) => { let f = vm.want_str(f, "The fill character")?; if f.len() != 1 { return vm.type_err("The fill character must be exactly one character long") } f.s.chars().next().unwrap_or(' ') } None => ' ' };
@@ -477,7 +540,7 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
     Ok(Some(match n {
         s::upper => { vm.room(x.len())?; Val::string(x.to_uppercase()) }
         s::lower => { vm.room(x.len())?; Val::string(x.to_lowercase()) }
-        s::casefold => Val::string(x.to_lowercase().replace('ß', "ss")),
+        s::casefold => Val::string(casefold(x)),
         s::strip | s::lstrip | s::rstrip => {
             let set = match args.first() { Some(v) if !v.is_none() => match v.as_str() { Some(t) => Some(t.clone()), None => { let m = name(vm); return vm.type_err(format!("{m} arg must be None or str")) } }, _ => None };
             let r = strip_text(x, set.as_ref().map(|t| t.s.as_str()), n != s::rstrip, n != s::lstrip);
@@ -552,21 +615,21 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
                 _ => return bad(vm, &args[0]),
             }
         }
-        s::isdigit => all(&|c| c.is_ascii_digit() || (!c.is_ascii() && (numfmt::decimal_digit(c).is_some() || matches!(c, '²' | '³' | '¹' | '⁰' | '⁴'..='⁹' | '₀'..='₉')))),
+        s::isdigit => all(&is_digit),
         s::isdecimal => all(&|c| c.is_ascii_digit() || (!c.is_ascii() && numfmt::decimal_digit(c).is_some())),
-        s::isnumeric => all(&char::is_numeric),
-        s::isalpha => all(&|c| c.is_alphabetic() && !(!c.is_ascii() && c.is_numeric())),
-        s::isalnum => all(&char::is_alphanumeric),
+        s::isnumeric => all(&is_numeric),
+        s::isalpha => all(&|c| is_letter(c) && !(!c.is_ascii() && c.is_numeric())),
+        s::isalnum => all(&|c| is_letter(c) || c.is_numeric() || is_numeric(c)),
         s::isspace => all(&is_space),
-        s::isupper => Val::Bool(x.chars().any(char::is_uppercase) && !x.chars().any(char::is_lowercase)),
-        s::islower => Val::Bool(x.chars().any(char::is_lowercase) && !x.chars().any(char::is_uppercase)),
-        s::istitle => { let (mut prev, mut any, mut ok) = (false, false, true); for c in x.chars() { if c.is_uppercase() { if prev { ok = false } prev = true; any = true } else if c.is_lowercase() { if !prev { ok = false } prev = true; any = true } else { prev = false } } Val::Bool(ok && any) }
-        s::isidentifier => { let mut c = x.chars(); Val::Bool(c.next().is_some_and(|f| f == '_' || f.is_alphabetic()) && c.all(|f| f == '_' || f.is_alphanumeric())) }
+        s::isupper => Val::Bool(x.chars().any(char::is_uppercase) && !x.chars().any(|c| c.is_lowercase() || is_titlecase(c))),
+        s::islower => Val::Bool(x.chars().any(char::is_lowercase) && !x.chars().any(|c| c.is_uppercase() || is_titlecase(c))),
+        s::istitle => { let (mut prev, mut any, mut ok) = (false, false, true); for c in x.chars() { if c.is_uppercase() || is_titlecase(c) { if prev { ok = false } prev = true; any = true } else if c.is_lowercase() { if !prev { ok = false } prev = true; any = true } else { prev = false } } Val::Bool(ok && any) }
+        s::isidentifier => { let mut c = x.chars(); Val::Bool(c.next().is_some_and(id_start) && c.all(id_continue)) }
         s::isprintable => Val::Bool(x.chars().all(printable)),
         s::isascii => Val::Bool(x.is_ascii()),
         s::title => Val::string(title_case(x)),
         s::capitalize => { let mut o = String::with_capacity(x.len()); let mut c = x.chars(); if let Some(f) = c.next() { upper_first(f, &mut o) } o.push_str(&c.as_str().to_lowercase()); Val::string(o) }
-        s::swapcase => Val::string(x.chars().flat_map(|c| if c.is_uppercase() { c.to_lowercase().collect::<Vec<_>>() } else { c.to_uppercase().collect() }).collect()),
+        s::swapcase => Val::string(x.chars().flat_map(|c| if c.is_uppercase() { c.to_lowercase().collect::<Vec<_>>() } else if c.is_lowercase() { c.to_uppercase().collect() } else { vec![c] }).collect()),
         s::center | s::ljust | s::rjust => { vm.arity(&name(vm), args, 1, 2, kw, &[])?; return pad(vm, t, args, n).map(Some) }
         s::zfill => {
             let w = vm.index(&args[0])?.max(0) as usize;
@@ -588,7 +651,12 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
                     "replace" => b.push(b'?'),
                     "xmlcharrefreplace" => b.extend(format!("&#{};", c as u32).bytes()),
                     "backslashreplace" => b.extend(if (c as u32) < 256 { format!("\\x{:02x}", c as u32) } else if (c as u32) < 65536 { format!("\\u{:04x}", c as u32) } else { format!("\\U{:08x}", c as u32) }.bytes()),
-                    _ => { let r = repr_char(c); let e = vm.exc(s::UnicodeEncodeError, vec![Val::string(format!("'{}' codec can't encode character {r} in position {i}: ordinal not in range({max})", if max == 128 { "ascii" } else { "latin-1" }))]); return Err(Box::new(Er::Exc(e))) }
+                    _ => {
+                        let end = i + x.chars().skip(i).take_while(|c| *c as u32 >= max).count();
+                        let (name, why) = if max == 128 { ("ascii", "ordinal not in range(128)") } else { ("latin-1", "ordinal not in range(256)") };
+                        let e = vm.exc(s::UnicodeEncodeError, vec![Val::str(name), Val::Str(t.clone()), Val::Int(i as i64), Val::Int(end as i64), Val::str(why)]);
+                        return Err(Box::new(Er::Exc(e)));
+                    }
                 }
             }
             Val::bytes(b)
@@ -861,6 +929,7 @@ fn num_method(vm: &mut Vm, v: &Val, n: Sym, args: &[Val], kw: Kw) -> R<Option<Va
                 let a = BigInt::from_f64(m).unwrap_or_else(|| BigInt::from_i64(0));
                 Val::tuple(vec![Val::big(a), Val::big(BigInt::from_i64(1).shl(e))])
             }
+            Num::I(n) => Val::tuple(vec![Val::Int(n), Val::Int(1)]),
             _ => Val::tuple(vec![v.clone(), Val::Int(1)]),
         },
         s::hex if matches!(x, Num::F(_)) => { let Num::F(f) = x else { return Ok(None) }; Val::string(crate::mods::float_hex(f)) }
@@ -908,17 +977,20 @@ pub fn decode(vm: &mut Vm, b: &[u8], enc: &str, errs: &str) -> R<Val> {
                     _ => {
                         let i = e.valid_up_to();
                         let why = if e.error_len().is_none() { "unexpected end of data" } else if b[i] >= 0xf5 || (0x80..0xc2).contains(&b[i]) { "invalid start byte" } else { "invalid continuation byte" };
-                        let x = vm.exc(s::UnicodeDecodeError, vec![Val::string(format!("'utf-8' codec can't decode byte {:#04x} in position {i}: {why}", b[i]))]);
-                        return Err(Box::new(Er::Exc(x)));
+                        return Err(decode_error(vm, "utf-8", b, i, e.error_len().map_or(b.len(), |n| i + n), why));
                     }
                 },
             }
         }
-        "ascii" | "us-ascii" => { if let Some(i) = b.iter().position(|c| *c >= 128) { if errs == "strict" { let x = vm.exc(s::UnicodeDecodeError, vec![Val::string(format!("'ascii' codec can't decode byte {:#04x} in position {i}: ordinal not in range(128)", b[i]))]); return Err(Box::new(Er::Exc(x))) } } b.iter().filter(|c| **c < 128 || errs == "replace").map(|c| if *c < 128 { *c as char } else { '\u{fffd}' }).collect() }
+        "ascii" | "us-ascii" => { if let Some(i) = b.iter().position(|c| *c >= 128) { if errs == "strict" { return Err(decode_error(vm, "ascii", b, i, i + 1, "ordinal not in range(128)")) } } b.iter().filter(|c| **c < 128 || errs == "replace").map(|c| if *c < 128 { *c as char } else { '\u{fffd}' }).collect() }
         "latin-1" | "latin1" | "iso-8859-1" => b.iter().map(|c| *c as char).collect(),
         "utf-16" | "utf-16-le" | "utf-16-be" => { let big = enc == "utf-16-be" || (enc == "utf-16" && b.starts_with(&[0xfe, 0xff])); let b = if enc == "utf-16" && (b.starts_with(&[0xff, 0xfe]) || b.starts_with(&[0xfe, 0xff])) { &b[2..] } else { b }; let u: Vec<u16> = b.chunks_exact(2).map(|p| if big { u16::from_be_bytes([p[0], p[1]]) } else { u16::from_le_bytes([p[0], p[1]]) }).collect(); String::from_utf16_lossy(&u) }
         _ => return other_codec(vm, "decode", Val::bytes(b.to_vec()), &enc, errs),
     }))
+}
+fn decode_error(vm: &mut Vm, enc: &str, b: &[u8], start: usize, end: usize, why: &str) -> Box<Er> {
+    let x = vm.exc(s::UnicodeDecodeError, vec![Val::str(enc), Val::bytes(b.to_vec()), Val::Int(start as i64), Val::Int(end as i64), Val::str(why)]);
+    Box::new(Er::Exc(x))
 }
 /// A text codec of the `codecs` module.
 pub fn other_codec(vm: &mut Vm, func: &str, v: Val, enc: &str, errs: &str) -> R<Val> {
@@ -1133,7 +1205,14 @@ fn exc_method(vm: &mut Vm, me: &Val, i: &Rc<InstObj>, n: Sym, args: &[Val], kw: 
     let Load::Exc(d) = &i.load else { return Ok(None) };
     let group = || std::iter::once(i.cls()).chain(i.cls().mro.iter().cloned()).any(|c| c.sym == s::BaseExceptionGroup);
     Ok(Some(match n {
-        s::__init__ => { for a in args { i.note(a) } d.borrow_mut().args = args.to_vec(); for (k, v) in kw { vm.set_own(i, *k, v.clone()) } Val::None }
+        s::__init__ => {
+            for a in args { i.note(a) }
+            let c = i.cls();
+            let kept = if std::iter::once(&c).chain(&c.mro).any(|k| k.sym == s::OSError) { vm.os_args(i, args) } else { args.to_vec() };
+            d.borrow_mut().args = kept;
+            for (k, v) in kw { vm.set_own(i, *k, v.clone()) }
+            Val::None
+        }
         s::with_traceback => me.clone(),
         s::add_note => { let Some(t) = args.first().and_then(|v| v.as_str()) else { return vm.type_err("note must be a str") }; let t = Val::Str(t.clone()); match vm.own_attr(i, s::__notes__) { Some(Val::List(l)) => l.v.borrow_mut().push(t), _ => vm.set_own(i, s::__notes__, Val::list(vec![t])) } Val::None }
         s::split | s::subgroup if group() => {
@@ -1196,7 +1275,7 @@ fn deque_method(vm: &mut Vm, o: &Rc<OtherObj>, d: &std::cell::RefCell<VecDeque<V
         s::count => { let mut c = 0; for x in items() { if vm.eq(&x, &args[0])? { c += 1 } } Val::Int(c) }
         s::index => { let t = vm.repr(&args[0])?; return vm.find_in(&items(), args, &format!("{t} is not in deque")).map(Some) }
         s::insert => { if max.is_some_and(|m| d.borrow().len() >= m) { return vm.err(s::IndexError, "deque already at its maximum size") } let len = d.borrow().len() as i64; let i = vm.index(&args[0])?; let i = if i < 0 { (i + len).max(0) } else { i.min(len) }; o.note(&args[1]); d.borrow_mut().insert(i as usize, args[1].clone()); Val::None }
-        s::remove => { for (i, x) in items().iter().enumerate() { if vm.eq(x, &args[0])? { d.borrow_mut().remove(i); return Ok(Some(Val::None)) } } return vm.value_err("deque.remove(x): x not in deque") }
+        s::remove => { for (i, x) in items().iter().enumerate() { if vm.eq(x, &args[0])? { d.borrow_mut().remove(i); return Ok(Some(Val::None)) } } let t = format!("{} is not in deque", vm.repr(&args[0])?); return vm.value_err(t) }
         s::__reversed__ => Val::iter(It::DequeRev(o.clone(), d.borrow().len())),
         _ => return Ok(None),
     }))
@@ -1217,6 +1296,26 @@ fn other_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, args: &[Val], k
                 s::reverse => { b.borrow_mut().reverse(); Val::None }
                 s::copy => Val::other(Other::ByteArray(b.borrow().clone().into())),
                 _ => { let v = b.borrow().clone(); return bytes_method(vm, &v, Some(o), n, args, kw) }
+            }))
+        }
+        Other::Memory(m) => {
+            use crate::val::MemView;
+            if n == s::release { m.released.set(true); return Ok(Some(Val::None)) }
+            if n == s::__exit__ { m.released.set(true); return Ok(Some(Val::None)) }
+            if m.released.get() { return vm.value_err("operation forbidden on released memoryview object") }
+            Ok(Some(match n {
+                s::__enter__ => me.clone(),
+                s::tobytes => Val::bytes(m.bytes()),
+                s::tolist => { let b = m.bytes(); vm.room(b.len() * 16)?; Val::list(b.into_iter().map(|x| Val::Int(x as i64)).collect()) }
+                s::hex => { let b = m.bytes(); return bytes_method(vm, &b, None, n, args, kw) }
+                s::toreadonly => Val::other(Other::Memory(MemView { base: Val::bytes(m.bytes()), start: 0, len: m.len, step: 1, released: Default::default() })),
+                s::cast => {
+                    // only the byte formats
+                    let f = match args.first() { Some(v) => vm.want_str(v, "memoryview: format argument")?.s.clone(), None => return vm.type_err("cast() missing required argument 'format' (pos 1)") };
+                    if !matches!(f.as_str(), "B" | "b" | "c") { return vm.type_err("memoryview: this engine casts only to byte formats") }
+                    Val::other(Other::Memory(m.clone()))
+                }
+                _ => return Ok(None),
             }))
         }
         Other::View(k, d) => Ok(Some(match n {
@@ -1246,7 +1345,12 @@ fn other_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, args: &[Val], k
         Other::Regex(..) => re_method(vm, o, n, args, kw).map(Some),
         Other::Match(m) => match_method(vm, o, m, n, args),
         Other::StringIO(_) | Other::BytesIO(_) | Other::File(_) | Other::Stream(_) => crate::mods::io_method(vm, me, o, n, args, kw),
-        Other::Lru { map, hits, misses, max, .. } => Ok(Some(match n {
+        Other::Lru { map, hits, misses, max, typed, .. } => Ok(Some(match n {
+            s::cache_parameters => {
+                let mut t = Table::default();
+                for (k, v) in [("maxsize", max.map_or(Val::None, |m| Val::Int(m as i64))), ("typed", Val::Bool(*typed))] { t.set_str(k, v) }
+                Val::dict(t)
+            }
             s::cache_clear => { let t = std::mem::take(&mut *map.d.borrow_mut()); drop(t); hits.set(0); misses.set(0); Val::None }
             s::cache_info => {
                 let f = crate::mods::import_name(vm, "functools", "_CacheInfo")?;
@@ -1298,8 +1402,22 @@ pub fn re_compile(vm: &mut Vm, p: &Val, flags: i64) -> R<Rc<OtherObj>> {
     if let Val::Other(o) = p { if let Other::Regex(..) = &o.o { return Ok(o.clone()) } }
     let t = match p.base() { Val::Str(t) => t.clone(), Val::Bytes(b) => Rc::new(PStr::new(b.iter().map(|c| *c as char).collect())), _ => return vm.type_err("first argument must be string or compiled pattern") };
     vm.tick(100 + t.s.len() as u64 * 4)?;
-    match Regex::new(&t.s, flags as u32) {
-        Ok(r) => Ok(OtherObj::new(Other::Regex(r, t))),
+    // the classes of a bytes pattern are ASCII
+    let bytes = matches!(p.base(), Val::Bytes(_));
+    let ascii = if bytes { 256 } else { 0 };
+    match Regex::new(&t.s, flags as u32 | ascii) {
+        Ok(mut r) => {
+            if bytes { r.bytes = true; r.flags &= !(ascii & !(flags as u32)) }
+            Ok(OtherObj::new(Other::Regex(r, t)))
+        }
+        // a huge repeat and clashing flags are not pattern errors
+        Err(e) if e.pos == usize::MAX && e.msg.contains("repetition number") => vm.err(s::OverflowError, e.msg),
+        Err(e) if e.pos == usize::MAX && (e.msg.contains("flag")) => vm.value_err(e.msg),
+        Err(e) if e.pos == usize::MAX => {
+            let c = crate::mods::import_name(vm, "re", "error")?;
+            let x = vm.call(&c, &[Val::string(e.msg)], NO_KW)?;
+            Err(Box::new(Er::Exc(x)))
+        }
         Err(e) => {
             let c = crate::mods::import_name(vm, "re", "error")?;
             let x = vm.call(&c, &[Val::string(format!("{} at position {}", e.msg, t.char_at_byte(e.pos.min(t.s.len()))))], NO_KW)?;
@@ -1313,10 +1431,19 @@ pub fn re_exec(vm: &mut Vm, re: &Rc<OtherObj>, t: &Rc<PStr>, at: usize, end: usi
     vm.tick(8)?;
     r.exec_adv(&t.s, at, end, mode, adv, &mut |n| vm.tick(n))
 }
-fn re_text(vm: &mut Vm, v: &Val) -> R<Rc<PStr>> {
-    match v.base() { Val::Str(t) => Ok(t.clone()), Val::Bytes(b) => Ok(Rc::new(PStr::new(b.iter().map(|c| *c as char).collect()))), _ => { let t = vm.type_name(v); vm.type_err(format!("expected string or bytes-like object, got '{t}'")) } }
+/// The text to search (bytes are read as Latin-1), checked against the kind of the pattern.
+fn re_text(vm: &mut Vm, v: &Val, want_bytes: bool) -> R<Rc<PStr>> {
+    let (t, bytes) = match v.base() {
+        Val::Str(t) => (t.clone(), false),
+        _ => match vm.bytes_of(v) { Some(b) => (Rc::new(PStr::new(b.iter().map(|c| *c as char).collect())), true), None => { let t = vm.type_name(v); return vm.type_err(format!("expected string or bytes-like object, got '{t}'")) } },
+    };
+    if bytes != want_bytes { return vm.type_err(if bytes { "cannot use a string pattern on a bytes-like object" } else { "cannot use a bytes pattern on a string-like object" }) }
+    Ok(t)
 }
-fn cap(t: &PStr, c: &[usize], g: usize) -> Val { match (c.get(g * 2), c.get(g * 2 + 1)) { (Some(a), Some(b)) if *a != usize::MAX && *b != usize::MAX => Val::str(&t.s[*a..*b]), _ => Val::None } }
+/// `t` as the kind of value the pattern gives back.
+pub fn re_value(t: &str, bytes: bool) -> Val { if bytes { Val::bytes(t.chars().map(|c| c as u8).collect()) } else { Val::str(t) } }
+fn is_bytes_re(re: &OtherObj) -> bool { matches!(&re.o, Other::Regex(r, _) if r.bytes) }
+fn cap<'a>(t: &'a PStr, c: &[usize], g: usize) -> Option<&'a str> { match (c.get(g * 2), c.get(g * 2 + 1)) { (Some(a), Some(b)) if *a != usize::MAX && *b != usize::MAX => Some(&t.s[*a..*b]), _ => None } }
 
 /// A replacement template, split into literal text and group references.
 enum Part { Lit(String), Group(usize) }
@@ -1363,9 +1490,9 @@ fn re_method(vm: &mut Vm, o: &Rc<OtherObj>, n: Sym, args: &[Val], kw: Kw) -> R<V
     let _ = pat;
     let ti = if matches!(n, s::sub | s::subn) { 1 } else { 0 };
     let Some(tv) = args.get(ti).or_else(|| kw_get(kw, s::string)) else { let m = vm.nm(n).to_string(); return vm.type_err(format!("{m}() missing required argument 'string' (pos {})", ti + 1)) };
-    let is_bytes = matches!(tv.base(), Val::Bytes(_));
-    let t = re_text(vm, tv)?;
-    let back = |v: Val| if is_bytes { match &v { Val::Str(t) => Val::bytes(t.s.chars().map(|c| c as u8).collect()), _ => v } } else { v };
+    let is_bytes = r.bytes;
+    let t = re_text(vm, tv, is_bytes)?;
+    let text = |x: &str| re_value(x, is_bytes);
     let mut bound = |i: usize, k: Sym, d: usize| -> R<usize> { match args.get(i).or_else(|| kw_get(kw, k)) { Some(v) if ti == 0 && n != s::split => { let x = vm.index(v)?.max(0) as usize; Ok(t.offset(x)) } _ => Ok(d) } };
     let (start, end) = (bound(1, s::pos, 0)?, bound(2, s::endpos, t.s.len())?);
     match n {
@@ -1377,7 +1504,7 @@ fn re_method(vm: &mut Vm, o: &Rc<OtherObj>, n: Sym, args: &[Val], kw: Kw) -> R<V
         s::findall => {
             let (mut out, mut at, mut adv) = (vec![], start, false);
             while let Some((c, _)) = re_exec(vm, o, &t, at, end, Mode::Search, adv)? {
-                let e = |v: Val| back(if v.is_none() { Val::str("") } else { v });
+                let e = |v: Option<&str>| text(v.unwrap_or(""));
                 out.push(match r.groups { 0 => e(cap(&t, &c, 0)), 1 => e(cap(&t, &c, 1)), k => Val::tuple((1..=k).map(|g| e(cap(&t, &c, g))).collect()) });
                 adv = c[0] == c[1];
                 at = c[1];
@@ -1391,14 +1518,14 @@ fn re_method(vm: &mut Vm, o: &Rc<OtherObj>, n: Sym, args: &[Val], kw: Kw) -> R<V
             let mut k = 0;
             while max == 0 || k < max {
                 let Some((c, _)) = re_exec(vm, o, &t, at, end, Mode::Search, adv)? else { break };
-                out.push(back(Val::str(&t.s[from..c[0]])));
-                for g in 1..=r.groups { out.push(back(cap(&t, &c, g))) }
+                out.push(text(&t.s[from..c[0]]));
+                for g in 1..=r.groups { out.push(cap(&t, &c, g).map_or(Val::None, &text)) }
                 adv = c[0] == c[1];
                 at = c[1];
                 from = c[1];
                 k += 1;
             }
-            out.push(back(Val::str(&t.s[from..])));
+            out.push(text(&t.s[from..]));
             Ok(Val::list(out))
         }
         _ => {
@@ -1414,13 +1541,13 @@ fn re_method(vm: &mut Vm, o: &Rc<OtherObj>, n: Sym, args: &[Val], kw: Kw) -> R<V
                 from = c[1];
                 match &parts {
                     Some(p) => expand(p, &t, &c, &mut out),
-                    None => { let m = Val::other(Other::Match(MatchObj { re: o.clone(), text: t.clone(), caps: c, last, pos: 0, end })); let v = vm.call1(repl, &m)?; match re_text(vm, &v) { Ok(x) => out.push_str(&x.s), Err(_) => { let ty = vm.type_name(&v); return vm.type_err(format!("expected str instance, {ty} found")) } } }
+                    None => { let m = Val::other(Other::Match(MatchObj { re: o.clone(), text: t.clone(), caps: c, last, pos: 0, end })); let v = vm.call1(repl, &m)?; match re_text(vm, &v, is_bytes) { Ok(x) => out.push_str(&x.s), Err(_) => { let ty = vm.type_name(&v); return vm.type_err(format!("expected str instance, {ty} found")) } } }
                 }
                 k += 1;
                 if k & 63 == 0 { vm.room(out.len())? }
             }
             out.push_str(&t.s[from..]);
-            let v = back(Val::string(out));
+            let v = if is_bytes { text(&out) } else { Val::string(out) };
             Ok(if n == s::subn { Val::tuple(vec![v, Val::Int(k)]) } else { v })
         }
     }
@@ -1433,20 +1560,21 @@ fn group_no(vm: &mut Vm, m: &MatchObj, g: &Val) -> R<usize> {
     if k < 0 || k as usize > r.groups { return vm.err(s::IndexError, "no such group") }
     Ok(k as usize)
 }
-pub fn match_group(vm: &mut Vm, o: &Rc<OtherObj>, g: &Val) -> R<Val> { let Other::Match(m) = &o.o else { return Ok(Val::None) }; let g = group_no(vm, m, g)?; Ok(cap(&m.text, &m.caps, g)) }
+pub fn match_group(vm: &mut Vm, o: &Rc<OtherObj>, g: &Val) -> R<Val> { let Other::Match(m) = &o.o else { return Ok(Val::None) }; let g = group_no(vm, m, g)?; let b = is_bytes_re(&m.re); Ok(cap(&m.text, &m.caps, g).map_or(Val::None, |x| re_value(x, b))) }
 fn match_method(vm: &mut Vm, o: &Rc<OtherObj>, m: &MatchObj, n: Sym, args: &[Val]) -> R<Option<Val>> {
     let Other::Regex(r, _) = &m.re.o else { return Ok(None) };
     let at = |b: usize| if b == usize::MAX { -1 } else { m.text.char_at_byte(b) as i64 };
+    let text = |g: usize, d: &Val| cap(&m.text, &m.caps, g).map_or_else(|| d.clone(), |x| re_value(x, r.bytes));
     Ok(Some(match n {
-        s::group => match args.len() { 0 => cap(&m.text, &m.caps, 0), 1 => match_group(vm, o, &args[0])?, _ => { let mut v = vec![]; for a in args { v.push(match_group(vm, o, a)?) } Val::tuple(v) } },
-        s::groups => { let d = args.first().cloned().unwrap_or(Val::None); Val::tuple((1..=r.groups).map(|g| { let v = cap(&m.text, &m.caps, g); if v.is_none() { d.clone() } else { v } }).collect()) }
-        s::groupdict => { let d = args.first().cloned().unwrap_or(Val::None); let mut t = Table::default(); for (k, g) in &r.names { let v = cap(&m.text, &m.caps, *g); t.set_str(k, if v.is_none() { d.clone() } else { v }) } Val::dict(t) }
+        s::group => match args.len() { 0 => text(0, &Val::None), 1 => match_group(vm, o, &args[0])?, _ => { let mut v = vec![]; for a in args { v.push(match_group(vm, o, a)?) } Val::tuple(v) } },
+        s::groups => { let d = args.first().cloned().unwrap_or(Val::None); Val::tuple((1..=r.groups).map(|g| text(g, &d)).collect()) }
+        s::groupdict => { let d = args.first().cloned().unwrap_or(Val::None); let mut t = Table::default(); for (k, g) in &r.names { t.set_str(k, text(*g, &d)) } Val::dict(t) }
         s::start | s::end | s::span => {
             let g = match args.first() { Some(g) => group_no(vm, m, g)?, None => 0 };
             let (a, b) = (at(m.caps[g * 2]), at(m.caps[g * 2 + 1]));
             match n { s::start => Val::Int(a), s::end => Val::Int(b), _ => Val::tuple(vec![Val::Int(a), Val::Int(b)]) }
         }
-        s::expand => { let t = vm.want_str(&args[0], "template")?; let p = template(vm, &m.re, &t.s)?; let mut b = String::new(); expand(&p, &m.text, &m.caps, &mut b); Val::string(b) }
+        s::expand => { let t = re_text(vm, &args[0], r.bytes)?; let p = template(vm, &m.re, &t.s)?; let mut b = String::new(); expand(&p, &m.text, &m.caps, &mut b); if r.bytes { re_value(&b, true) } else { Val::string(b) } }
         _ => return Ok(None),
     }))
 }

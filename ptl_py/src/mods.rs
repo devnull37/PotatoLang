@@ -26,10 +26,12 @@ const LAZY: &[(&str, &str, &[&str])] = &[
     ("collections", "_collections_py", &["namedtuple", "Counter", "OrderedDict", "ChainMap", "UserDict", "UserList", "UserString"]),
     ("json", "_json_py", &["JSONEncoder", "JSONDecoder", "JSONDecodeError"]),
     ("re", "_re_py", &["error", "PatternError", "RegexFlag"]),
-    ("os", "_os_py", &["walk", "scandir", "fspath", "PathLike", "makedirs", "getenv", "putenv", "stat", "access", "get_terminal_size", "uname", "error", "removedirs", "DirEntry", "stat_result", "terminal_size"]),
+    ("os", "_os_py", &["walk", "scandir", "fspath", "PathLike", "makedirs", "getenv", "putenv", "stat", "access", "get_terminal_size", "uname", "error", "removedirs", "DirEntry", "stat_result", "terminal_size", "fdopen", "close", "write", "_new_fd"]),
     ("sys", "_sys_py", &["version_info", "float_info", "int_info", "hash_info", "implementation", "flags", "thread_info"]),
+    ("_thread", "threading", &["get_ident", "get_native_id"]),
     ("heapq", "_heapq_py", &["merge", "nlargest", "nsmallest", "_heapify_max"]),
     ("binascii", "_binascii_py", &["Error", "Incomplete"]),
+    ("base64", "_base64_py", &["b85encode", "b85decode", "a85encode", "a85decode"]),
     ("copy", "_copy_py", &["Error", "error", "replace"]),
     ("itertools", "_itertools_py", &["groupby", "batched"]),
     ("io", "_io_py", &["IOBase", "RawIOBase", "BufferedIOBase", "TextIOBase", "TextIOWrapper", "UnsupportedOperation", "SEEK_SET", "SEEK_CUR", "SEEK_END", "DEFAULT_BUFFER_SIZE"]),
@@ -219,7 +221,7 @@ impl Vm<'_> {
                 for (n, v) in [("sep", "/"), ("curdir", "."), ("pardir", ".."), ("pathsep", ":")] { put(self, n, Val::str(v)) }
             }
             "re" => for (n, v) in [("I", 2), ("IGNORECASE", 2), ("L", 4), ("LOCALE", 4), ("M", 8), ("MULTILINE", 8), ("S", 16), ("DOTALL", 16), ("U", 32), ("UNICODE", 32), ("X", 64), ("VERBOSE", 64), ("A", 256), ("ASCII", 256), ("NOFLAG", 0)] { put(self, n, Val::Int(v)) },
-            "hashlib" => { let v = Val::tuple(["md5", "sha1", "sha224", "sha256", "sha384", "sha512"].iter().map(|t| Val::str(t)).collect()); let set = crate::obj::builtin_class(s::set); let v = self.construct(&set, &[v], NO_KW)?; put(self, "algorithms_available", v.clone()); put(self, "algorithms_guaranteed", v) }
+            "hashlib" => { let v = Val::tuple(HASHES.iter().map(|t| Val::str(t)).collect()); let set = crate::obj::builtin_class(s::set); let v = self.construct(&set, &[v], NO_KW)?; put(self, "algorithms_available", v.clone()); put(self, "algorithms_guaranteed", v) }
             "errno" => for (n, v) in [("EPERM", 1), ("ENOENT", 2), ("EINTR", 4), ("EIO", 5), ("EBADF", 9), ("EAGAIN", 11), ("ENOMEM", 12), ("EACCES", 13), ("EEXIST", 17), ("ENOTDIR", 20), ("EISDIR", 21), ("EINVAL", 22), ("EPIPE", 32), ("ECONNREFUSED", 111), ("ETIMEDOUT", 110)] { put(self, n, Val::Int(v)) },
             "keyword" => { let v = Val::list(["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"].iter().map(|t| Val::str(t)).collect()); put(self, "kwlist", v); let v = Val::list(["_", "case", "match", "type"].iter().map(|t| Val::str(t)).collect()); put(self, "softkwlist", v) }
             "__future__" => for n in ["annotations", "division", "print_function", "absolute_import", "unicode_literals", "generators", "nested_scopes", "with_statement", "generator_stop"] { put(self, n, Val::Bool(true)) },
@@ -311,14 +313,14 @@ const MATH1: &[(&str, &str, F)] = m1! {
 fn log(vm: &mut Vm, v: &Val, f: fn(f64) -> f64, two: f64) -> R<f64> {
     if let Some(Num::B(b)) = v.num() {
         // big integers: scale into the float range first
-        if b.is_negative() { return vm.value_err("expected a positive input") }
+        if b.is_negative() { return vm.value_err("math domain error") }
         let e = b.bit_length() - 60;
         let m = b.shr(e).to_f64().unwrap_or(1.0);
         return Ok(f(m) + e as f64 * two);
     }
     let x = vm.to_f64(v)?;
     if x.is_nan() { return Ok(x) }
-    if x <= 0.0 { return vm.value_err(if v.num().is_some_and(|n| matches!(n, Num::I(_))) || x <= 0.0 { "expected a positive input" } else { "math domain error" }) }
+    if x <= 0.0 { return vm.value_err("math domain error") }
     Ok(f(x))
 }
 fn ints(vm: &mut Vm, a: &[Val]) -> R<Vec<BigInt>> { let mut v = vec![]; for x in a { if matches!(x.num(), Some(Num::F(_))) { let t = vm.type_name(x); return vm.type_err(format!("'{t}' object cannot be interpreted as an integer")) } v.push(vm.int_value(x)?) } Ok(v) }
@@ -457,7 +459,20 @@ fn two(vm: &mut Vm, a: &[Val], kw: Kw, name: &str) -> R<(f64, f64)> { vm.arity(n
 
 // --------------------------------------------------------------------------------------- hashing
 
-pub fn digest_size(alg: &str) -> usize { match alg { "md5" => 16, "sha1" => 20, "sha224" => 28, "sha256" => 32, "sha384" => 48, _ => 64 } }
+const HASHES: &[&str] = &["md5", "sha1", "sha224", "sha256", "sha384", "sha512", "sha3_224", "sha3_256", "sha3_384", "sha3_512", "blake2b"];
+pub fn digest_size(alg: &str) -> usize { match alg { "md5" => 16, "sha1" => 20, "sha224" | "sha3_224" => 28, "sha256" | "sha3_256" => 32, "sha384" | "sha3_384" => 48, a => a.split(':').nth(1).and_then(|n| n.parse().ok()).unwrap_or(64) } }
+pub fn block_size(alg: &str) -> usize { match alg { "sha384" | "sha512" => 128, "sha3_224" => 144, "sha3_256" => 136, "sha3_384" => 104, "sha3_512" => 72, a if a.starts_with("blake2b") => 128, _ => 64 } }
+/// `blake2b(data=b'', *, digest_size=64, key=b'')`.
+fn blake2b(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
+    let size = match kw_get(kw, s::digest_size) { Some(v) => vm.index(v)?, None => 64 };
+    if !(1..=64).contains(&size) { return vm.value_err("digest_size for blake2b must be between 1 and 64 bytes, here it is out of range") }
+    let key = match kw_get(kw, s::key) { Some(v) => match vm.bytes_of(v) { Some(k) => k, None => return vm.type_err("a bytes-like object is required") }, None => vec![] };
+    if key.len() > 64 { return vm.value_err("maximum key length is 64 bytes") }
+    let mut data = vec![];
+    if !key.is_empty() { data = key.clone(); data.resize(128, 0) }
+    if let Some(v) = a.first() { match vm.bytes_of(v) { Some(b) => data.extend(b), None => return vm.type_err("Strings must be encoded before hashing") } }
+    Ok(Val::other(Other::Hash { alg: format!("blake2b:{size}:{}", key.len()), data: RefCell::new(data) }))
+}
 pub fn digest(alg: &str, d: &[u8], _len: Option<i64>) -> Vec<u8> { digest::digest(alg, d) }
 fn new_hash(vm: &mut Vm, alg: &str, a: &[Val]) -> R<Val> {
     let b = match a.first() { Some(v) => match vm.bytes_of(v) { Some(b) => b, None => return vm.type_err("Strings must be encoded before hashing") }, None => vec![] };
@@ -486,6 +501,16 @@ fn b64_decode(vm: &mut Vm, b: &[u8]) -> R<Vec<u8>> {
     let bad = |vm: &mut Vm, m: String| { let c = import_name(vm, "binascii", "Error")?; let e = vm.call(&c, &[Val::string(m)], NO_KW)?; Err(Box::new(Er::Exc(e))) };
     match k { 0 => {} 1 => return bad(vm, format!("Invalid base64-encoded string: number of data characters ({chars}) cannot be 1 more than a multiple of 4")), _ if k + pads < 4 => return bad(vm, "Incorrect padding".into()), 2 => o.push((n >> 4) as u8), _ => o.extend([(n >> 10) as u8, (n >> 2) as u8]) }
     Ok(o)
+}
+fn unhexlify(vm: &mut Vm, a: &[Val]) -> R<Val> {
+    let b = raw_or_ascii(vm, a.first())?;
+    vm.tick(b.len() as u64 / 4)?;
+    let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let pairs: Option<Vec<u8>> = b.chunks_exact(2).map(|p| Some(digit(p[0])? << 4 | digit(p[1])?)).collect();
+    let why = if b.len() % 2 == 1 { "Odd-length string" } else if let Some(o) = pairs { return Ok(Val::bytes(o)) } else { "Non-hexadecimal digit found" };
+    let c = import_name(vm, "binascii", "Error")?;
+    let e = vm.call(&c, &[Val::str(why)], NO_KW)?;
+    Err(Box::new(Er::Exc(e)))
 }
 fn raw(vm: &mut Vm, v: Option<&Val>) -> R<Vec<u8>> {
     let v = v.cloned().unwrap_or(Val::None);
@@ -566,7 +591,7 @@ fn copy(vm: &mut Vm, v: &Val) -> R<Val> {
         v => v.clone(),
     })
 }
-fn own_attrs(vm: &mut Vm, i: &Rc<InstObj>) -> Vec<(Sym, Val)> {
+pub fn own_attrs(vm: &mut Vm, i: &Rc<InstObj>) -> Vec<(Sym, Val)> {
     let d = match &*i.attrs.borrow() { Attrs::Vec(v) => return v.clone(), Attrs::Dict(d) => d.clone() };
     let es: Vec<(Val, Val)> = d.d.borrow().iter().map(|e| (e.k.clone(), e.v.clone())).collect();
     es.into_iter().filter_map(|(k, v)| k.as_str().map(|t| (vm.st.names.sym(&t.s), v.clone()))).collect()
@@ -607,7 +632,7 @@ fn deepcopy(vm: &mut Vm, v: &Val, memo: &Val) -> R<Val> {
         Val::Other(o) => match &o.o {
             Other::Deque(d, max) => { let n = OtherObj::new(Other::Deque(Default::default(), *max)); done(vm, Val::Other(n.clone()))?; let xs: Vec<Val> = d.borrow().iter().cloned().collect(); for x in xs { let y = deepcopy(vm, &x, memo)?; crate::types::deque_push(&n, y, false) } Val::Other(n) }
             Other::ByteArray(_) | Other::Hash { .. } | Other::Nd(_) => { let c = copy(vm, v)?; done(vm, c)? }
-            Other::Partial { f, args, kw } => { let args = deepcopy(vm, &Val::tuple(args.clone()), memo)?; let args = vm.collect(&args)?; done(vm, Val::other(Other::Partial { f: f.clone(), args, kw: kw.clone() }))? }
+            Other::Partial { f, args, kw, .. } => { let args = deepcopy(vm, &Val::tuple(args.clone()), memo)?; let args = vm.collect(&args)?; done(vm, Val::other(Other::Partial { f: f.clone(), args, kw: kw.clone(), attrs: RefCell::default() }))? }
             _ => v.clone(),
         },
         Val::Bound(b) => { let me = deepcopy(vm, &b.me, memo)?; done(vm, Val::Bound(Rc::new(BoundObj { f: b.f.clone(), me })))? }
@@ -740,6 +765,19 @@ fn unsupported<T>(vm: &mut Vm, m: &str) -> R<T> { let c = import_name(vm, "io", 
 /// Methods of files, `StringIO`, `BytesIO` and the standard streams.
 pub fn io_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, a: &[Val], kw: Kw) -> R<Option<Val>> {
     let _ = kw;
+    if let Other::Stream(k @ 3..) = &o.o {
+        // the binary layer: the same stream with bytes in and out
+        let (text, k) = (Val::other(Other::Stream(*k % 3)), *k % 3);
+        let Val::Other(t) = &text else { return Ok(None) };
+        return Ok(match n {
+            s::write if k > 0 => { let b = raw(vm, a.first())?; io_method(vm, &text, t, n, &[Val::string(String::from_utf8_lossy(&b).into_owned())], kw)?; Some(Val::Int(b.len() as i64)) }
+            s::read | s::readline | s::__next__ if k == 0 => io_method(vm, &text, t, n, a, kw)?.map(|v| Val::bytes(v.as_str().map_or(vec![], |x| x.s.as_bytes().to_vec()))),
+            s::readlines if k == 0 => { let all = io_method(vm, &text, t, s::read, &[], kw)?.unwrap_or(Val::None); Some(Val::list(all.as_str().map_or(vec![], |x| x.s.as_bytes().split_inclusive(|c| *c == b'\n').map(|l| Val::bytes(l.to_vec())).collect()))) }
+            s::__iter__ => Some(me.clone()),
+            s::__enter__ => Some(me.clone()),
+            _ => io_method(vm, &text, t, n, a, kw)?,
+        });
+    }
     if let Other::Stream(k) = &o.o {
         return Ok(Some(match (n, k) {
             (s::write, 1 | 2) => { let t = vm.want_str(a.first().unwrap_or(&Val::None), "write() argument")?; if *k == 1 { vm.write_out(&t.s)? } else { vm.write_err(&t.s)? } Val::Int(t.len() as i64) }
@@ -880,6 +918,8 @@ fn fs_change(vm: &mut Vm, name: &str, a: &[Val]) -> R<Val> {
     if let Some(files) = files {
         match name {
             "os.remove" if files.contains(&p) => { vm.st.writes += 1; return match vm.host.remove_virtual(&p) { Ok(()) => Ok(Val::None), Err(f) => vm.fault(f, Some(&v[0])) } }
+            "os.rename" if files.contains(&p) && sandbox::normalize_path(&v[1]) == p => return Ok(Val::None),
+            "os.rmdir" if { let q = format!("{p}/"); files.iter().chain(&vm.st.dirs).any(|f| f.starts_with(&q)) } => return Err(vm.os_error(s::OSError, 39, "Directory not empty", &v[0])),
             "os.rename" if files.contains(&p) => { vm.st.writes += 1; let r = vm.host.read_bytes(&p).and_then(|b| vm.host.write_bytes(&v[1], &b)).and_then(|()| vm.host.remove_virtual(&p)); return match r { Ok(()) => Ok(Val::None), Err(f) => vm.fault(f, Some(&v[0])) } }
             "os.makedirs" if sandbox::policy().is_some_and(|x| !x.filesystem) && !p.starts_with('/') && !p.starts_with("..") => { if vm.st.dirs.len() > 10_000 { return vm.err(s::OSError, "too many directories") } let mut q = String::new(); for part in p.split('/') { if !q.is_empty() { q.push('/') } q.push_str(part); if !vm.st.dirs.contains(&q) { vm.st.dirs.push(q.clone()) } } return Ok(Val::None) }
             "os.rmdir" if vm.st.dirs.contains(&p) => { vm.st.dirs.retain(|d| *d != p); return Ok(Val::None) }
@@ -888,7 +928,7 @@ fn fs_change(vm: &mut Vm, name: &str, a: &[Val]) -> R<Val> {
         }
     }
     let args: Vec<Value> = v.iter().map(|t| Value::str(t)).collect();
-    if name == "os.rmdir" { if let Err(f) = sandbox::check_builtin("os.remove", &args) { return vm.fault(f, None) } return match std::fs::remove_dir(&v[0]) { Ok(()) => Ok(Val::None), Err(e) => vm.err(s::OSError, e.to_string()) } }
+    if name == "os.rmdir" { if let Err(f) = sandbox::check_builtin("os.remove", &args) { return vm.fault(f, None) } return match std::fs::remove_dir(&v[0]) { Ok(()) => Ok(Val::None), Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => Err(vm.os_error(s::OSError, 39, "Directory not empty", &v[0])), Err(e) => vm.err(s::OSError, e.to_string()) } }
     legacy(vm, name, &args, &[])
 }
 fn listdir(vm: &mut Vm, a: &[Val]) -> R<Val> {
@@ -1025,7 +1065,7 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("math", "lcm", |vm, a, _| { let mut r = BigInt::from_i64(1); for x in ints(vm, a)? { vm.tick(1 + x.size_bytes() as u64 / 8)?; if x.is_zero() { return Ok(Val::Int(0)) } let g = r.gcd(&x); r = r.divmod_floor(&g).map_or(r, |d| d.0).mul(&x).abs() } Ok(Val::big(r)) }),
     ("math", "isqrt", |vm, a, k| { vm.arity("isqrt", a, 1, 1, k, &[])?; let v = ints(vm, a)?; vm.tick(1 + (v[0].size_bytes() as u64 / 8).pow(2) / 8)?; match v[0].isqrt() { Some(r) => Ok(Val::big(r)), None => vm.value_err("isqrt() argument must be nonnegative") } }),
     ("math", "factorial", |vm, a, k| { vm.arity("factorial", a, 1, 1, k, &[])?; let n = vm.index(&a[0])?; factorial(vm, n) }),
-    ("math", "comb", |vm, a, k| { vm.arity("comb", a, 2, 2, k, &[])?; perm(vm, a, true) }), ("math", "perm", |vm, a, k| { vm.arity("perm", a, 1, 2, k, &[])?; perm(vm, a, false) }),
+    ("math", "comb", |vm, a, k| { vm.arity("comb", a, 2, 2, k, &[])?; perm(vm, a, true) }), ("math", "perm", |vm, a, k| { vm.arity("perm", a, 1, 2, k, &[])?; perm(vm, if a.len() == 2 && a[1].is_none() { &a[..1] } else { a }, false) }),
     ("math", "modf", |vm, a, _| { need(vm, a, 1, "modf")?; { let x = vm.to_f64(&a[0])?; if x.is_infinite() { return Ok(Val::tuple(vec![Val::Float(0f64.copysign(x)), Val::Float(x)])) } let t = x.trunc(); Ok(Val::tuple(vec![Val::Float((x - t).copysign(x)), Val::Float(t)])) } }),
     ("math", "frexp", |vm, a, _| { need(vm, a, 1, "frexp")?; { let x = vm.to_f64(&a[0])?; let (m, e) = frexp(x); Ok(Val::tuple(vec![Val::Float(m), Val::Int(e)])) } }),
     ("math", "ldexp", |vm, a, _| { need(vm, a, 2, "ldexp")?; { let (x, e) = (vm.to_f64(&a[0])?, vm.index(&a[1])?); let r = ldexp(x, e); if r.is_infinite() && x.is_finite() { return vm.err(s::OverflowError, "math range error") } Ok(Val::Float(r)) } }),
@@ -1040,7 +1080,10 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("operator", "eq", |vm, a, k| cmp2(vm, a, k, CmpOp::Eq)), ("operator", "ne", |vm, a, k| cmp2(vm, a, k, CmpOp::Ne)), ("operator", "is_", |vm, a, _| { need(vm, a, 2, "is_")?; Ok(Val::Bool(a[0].is(&a[1]))) }), ("operator", "is_not", |vm, a, _| { need(vm, a, 2, "is_not")?; Ok(Val::Bool(!a[0].is(&a[1]))) }),
     ("operator", "neg", |vm, a, _| { need(vm, a, 1, "neg")?; vm.unary(crate::ast::UnOp::Neg, &a[0]) }), ("operator", "pos", |vm, a, _| { need(vm, a, 1, "pos")?; vm.unary(crate::ast::UnOp::Pos, &a[0]) }), ("operator", "inv", |vm, a, _| { need(vm, a, 1, "inv")?; vm.unary(crate::ast::UnOp::Inv, &a[0]) }), ("operator", "invert", |vm, a, _| { need(vm, a, 1, "invert")?; vm.unary(crate::ast::UnOp::Inv, &a[0]) }),
     ("operator", "not_", |vm, a, _| { need(vm, a, 1, "not_")?; Ok(Val::Bool(!vm.truth(&a[0])?)) }), ("operator", "truth", |vm, a, _| { need(vm, a, 1, "truth")?; Ok(Val::Bool(vm.truth(&a[0])?)) }), ("operator", "abs", crate::builtins::abs), ("operator", "index", |vm, a, _| { need(vm, a, 1, "index")?; match a[0].num() { Some(Num::B(_)) => Ok(a[0].base().clone()), _ => Ok(Val::Int(vm.index(&a[0])?)) } }),
-    ("operator", "concat", |vm, a, k| op2(vm, a, k, BinOp::Add, false)), ("operator", "contains", |vm, a, k| { vm.arity("contains", a, 2, 2, k, &[])?; Ok(Val::Bool(vm.contains(&a[0], &a[1])?)) }),
+    ("operator", "concat", |vm, a, k| {
+        if let Some(x) = a.first() { if !matches!(x.base(), Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Bytes(_)) && vm.bytes_of(x).is_none() && vm.dunder(x, s::__getitem__).is_none() { let t = vm.type_name(x); return vm.type_err(format!("'{t}' object can't be concatenated")) } }
+        op2(vm, a, k, BinOp::Add, false)
+    }), ("operator", "contains", |vm, a, k| { vm.arity("contains", a, 2, 2, k, &[])?; Ok(Val::Bool(vm.contains(&a[0], &a[1])?)) }),
     ("operator", "getitem", |vm, a, k| { vm.arity("getitem", a, 2, 2, k, &[])?; vm.getitem(&a[0], &a[1]) }), ("operator", "setitem", |vm, a, k| { vm.arity("setitem", a, 3, 3, k, &[])?; vm.setitem(&a[0], &a[1], a[2].clone())?; Ok(Val::None) }), ("operator", "delitem", |vm, a, k| { vm.arity("delitem", a, 2, 2, k, &[])?; vm.delitem(&a[0], &a[1])?; Ok(Val::None) }),
     ("operator", "countOf", |vm, a, _| { need(vm, a, 2, "countOf")?; { let mut n = 0; for x in vm.collect(&a[0])? { if vm.eq(&x, &a[1])? { n += 1 } } Ok(Val::Int(n)) } }), ("operator", "indexOf", |vm, a, _| { need(vm, a, 2, "indexOf")?; { for (i, x) in vm.collect(&a[0])?.iter().enumerate() { if vm.eq(x, &a[1])? { return Ok(Val::Int(i as i64)) } } vm.value_err("sequence.index(x): x not in sequence") } }),
     ("operator", "length_hint", |vm, a, _| { need(vm, a, 1, "length_hint")?; { let r = vm.len(&a[0]); Ok(Val::Int(vm.catch(r, s::TypeError)?.unwrap_or(0) as i64)) } }), ("operator", "call", |vm, a, k| { let Some((f, r)) = a.split_first() else { return vm.type_err("call() needs a callable") }; vm.call(f, r, k) }),
@@ -1052,7 +1095,7 @@ pub const FUNCS: &[(&str, &str, F)] = &[
         let m = a.first().or_else(|| kw_get(k, s::maxsize)).cloned();
         let typed = match a.get(1).or_else(|| kw_get(k, s::typed)) { Some(v) => vm.truth(v)?, None => false };
         let max = match &m { None => Some(128), Some(Val::None) => None, Some(v) if v.num().is_some() => Some(vm.index(v)?.max(0) as usize), Some(f) => { if !crate::builtins::callable(vm, f) { return vm.type_err("Expected first argument to be an integer, a callable, or None") } return Ok(crate::builtins::lru(f.clone(), Some(128), false)) } };
-        Ok(Val::other(Other::Partial { f: native_func("functools", "_lru").unwrap_or(Val::None), args: vec![max.map_or(Val::None, |m| Val::Int(m as i64)), Val::Bool(typed)], kw: vec![] }))
+        Ok(Val::other(Other::Partial { f: native_func("functools", "_lru").unwrap_or(Val::None), args: vec![max.map_or(Val::None, |m| Val::Int(m as i64)), Val::Bool(typed)], kw: vec![], attrs: RefCell::default() }))
     }),
     ("functools", "_lru", |vm, a, k| { vm.arity("lru_cache", a, 3, 3, k, &[])?; Ok(crate::builtins::lru(a[2].clone(), a[0].small().map(|m| m as usize), matches!(a[1], Val::Bool(true)))) }),
     ("functools", "cache", |vm, a, k| { vm.arity("cache", a, 1, 1, k, &[])?; Ok(crate::builtins::lru(a[0].clone(), None, false)) }),
@@ -1107,7 +1150,9 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     // hashes and encodings
     ("hashlib", "md5", |vm, a, _| new_hash(vm, "md5", a)), ("hashlib", "sha1", |vm, a, _| new_hash(vm, "sha1", a)), ("hashlib", "sha224", |vm, a, _| new_hash(vm, "sha224", a)), ("hashlib", "sha256", |vm, a, _| new_hash(vm, "sha256", a)),
     ("hashlib", "sha384", |vm, a, _| new_hash(vm, "sha384", a)), ("hashlib", "sha512", |vm, a, _| new_hash(vm, "sha512", a)),
-    ("hashlib", "new", |vm, a, _| { need(vm, a, 1, "new")?; { let n = vm.want_str(&a[0], "name")?.s.to_lowercase().replace('-', ""); if !["md5", "sha1", "sha224", "sha256", "sha384", "sha512"].contains(&n.as_str()) { return vm.value_err(format!("unsupported hash type {n}")) } new_hash(vm, &n, &a[1..]) } }),
+    ("hashlib", "sha3_224", |vm, a, _| new_hash(vm, "sha3_224", a)), ("hashlib", "sha3_256", |vm, a, _| new_hash(vm, "sha3_256", a)), ("hashlib", "sha3_384", |vm, a, _| new_hash(vm, "sha3_384", a)), ("hashlib", "sha3_512", |vm, a, _| new_hash(vm, "sha3_512", a)),
+    ("hashlib", "blake2b", blake2b),
+    ("hashlib", "new", |vm, a, _| { need(vm, a, 1, "new")?; { let n = vm.want_str(&a[0], "name")?.s.to_lowercase().replace('-', ""); if n.starts_with("sha3_") || n == "blake2b" { let n = vm.want_str(&a[0], "name")?.s.to_lowercase(); if HASHES.contains(&n.as_str()) { return new_hash(vm, &n, &a[1..]) } } else if !HASHES.contains(&n.as_str()) { return vm.value_err(format!("unsupported hash type {n}")) } new_hash(vm, &n, &a[1..]) } }),
     ("base64", "b64encode", |vm, a, _| { let b = raw(vm, a.first())?; vm.room(b.len() * 4 / 3)?; let mut o = b64_encode(&b); if let Some(x) = a.get(1).and_then(|v| vm.bytes_of(v)) { for c in &mut o { if *c == b'+' { *c = x[0] } else if *c == b'/' { *c = x[1] } } } Ok(Val::bytes(o)) }), ("base64", "standard_b64encode", |vm, a, _| { let b = raw(vm, a.first())?; Ok(Val::bytes(b64_encode(&b))) }),
     ("base64", "urlsafe_b64encode", |vm, a, _| { let b = raw(vm, a.first())?; Ok(Val::bytes(b64_encode(&b).into_iter().map(|c| match c { b'+' => b'-', b'/' => b'_', c => c }).collect())) }), ("base64", "encodebytes", |vm, a, _| { let b = raw(vm, a.first())?; let mut o = vec![]; for c in b.chunks(57) { o.extend(b64_encode(c)); o.push(b'\n') } Ok(Val::bytes(o)) }),
     ("base64", "b64decode", |vm, a, k| { let b = raw_or_ascii(vm, a.first())?; let strict = match kw_get(k, s::validate) { Some(v) => vm.truth(v)?, None => false }; if strict && b.iter().any(|c| !B64.contains(c) && *c != b'=') { let c = import_name(vm, "binascii", "Error")?; let e = vm.call(&c, &[Val::str("Only base64 data is allowed")], NO_KW)?; return Err(Box::new(Er::Exc(e))) } b64_decode(vm, &b).map(Val::bytes) }), ("base64", "standard_b64decode", |vm, a, _| { let b = raw_or_ascii(vm, a.first())?; b64_decode(vm, &b).map(Val::bytes) }),
@@ -1117,7 +1162,7 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("base64", "b32encode", |vm, a, _| { let b = raw(vm, a.first())?; let al = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; let mut o = vec![]; for c in b.chunks(5) { let mut n = 0u64; for i in 0..5 { n = n << 8 | *c.get(i).unwrap_or(&0) as u64 } let k = (c.len() * 8).div_ceil(5); for i in 0..8 { o.push(if i < k { al[(n >> (35 - 5 * i) & 31) as usize] } else { b'=' }) } } Ok(Val::bytes(o)) }),
     ("base64", "b32decode", |vm, a, _| { let b = raw_or_ascii(vm, a.first())?; let (mut o, mut n, mut k) = (vec![], 0u64, 0); for c in b.iter().filter(|c| **c != b'=') { let v = match c { b'A'..=b'Z' => c - b'A', b'2'..=b'7' => c - b'2' + 26, _ => { let c = import_name(vm, "binascii", "Error")?; let e = vm.call(&c, &[Val::str("Non-base32 digit found")], NO_KW)?; return Err(Box::new(Er::Exc(e))) } }; n = n << 5 | v as u64; k += 5; if k >= 8 { k -= 8; o.push((n >> k) as u8); n &= (1 << k) - 1 } } Ok(Val::bytes(o)) }),
     ("binascii", "hexlify", |vm, a, _| { let b = raw(vm, a.first())?; Ok(Val::bytes(b.iter().flat_map(|c| format!("{c:02x}").into_bytes()).collect())) }), ("binascii", "b2a_hex", |vm, a, _| { let b = raw(vm, a.first())?; Ok(Val::bytes(b.iter().flat_map(|c| format!("{c:02x}").into_bytes()).collect())) }),
-    ("binascii", "unhexlify", |vm, a, _| { let b = raw_or_ascii(vm, a.first())?; let t = String::from_utf8_lossy(&b).into_owned(); let c = Val::Class(crate::obj::builtin_class(s::bytes)); vm.method(&c, s::fromhex, &[Val::string(t)]) }), ("binascii", "a2b_hex", |vm, a, _| { let b = raw_or_ascii(vm, a.first())?; let t = String::from_utf8_lossy(&b).into_owned(); let c = Val::Class(crate::obj::builtin_class(s::bytes)); vm.method(&c, s::fromhex, &[Val::string(t)]) }),
+    ("binascii", "unhexlify", |vm, a, _| unhexlify(vm, a)), ("binascii", "a2b_hex", |vm, a, _| unhexlify(vm, a)),
     ("binascii", "crc32", |vm, a, _| { let b = raw(vm, a.first())?; vm.tick(b.len() as u64 / 4)?; let st = count_arg(vm, a.get(1), 0)?; Ok(Val::Int(digest::crc32(st as u32, &b) as i64)) }), ("binascii", "b2a_base64", |vm, a, _| { let b = raw(vm, a.first())?; let mut o = b64_encode(&b); o.push(b'\n'); Ok(Val::bytes(o)) }), ("binascii", "a2b_base64", |vm, a, _| { let b = raw_or_ascii(vm, a.first())?; b64_decode(vm, &b).map(Val::bytes) }),
     // time
     ("time", "time", |vm, _, _| Ok(Val::Float(clock(vm, true)?))), ("time", "time_ns", |vm, _, _| Ok(Val::Int((clock(vm, true)? * 1e9) as i64))), ("time", "perf_counter", |vm, _, _| Ok(Val::Float(clock(vm, false)?))), ("time", "perf_counter_ns", |vm, _, _| Ok(Val::Int((clock(vm, false)? * 1e9) as i64))),
@@ -1127,14 +1172,14 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("re", "compile", |vm, a, k| { let (a, k) = vm.lead("compile", a, k, &[s::pattern, s::flags])?; let (a, k) = (&a[..], &k[..]); vm.arity("compile", a, 1, 2, k, &[s::flags])?; let f = count_arg(vm, a.get(1).or_else(|| kw_get(k, s::flags)), 0)?; if f != 0 && matches!(&a[0], Val::Other(_)) { return vm.value_err("cannot process flags argument with a compiled pattern") } Ok(Val::Other(vm.cached_regex(&a[0], f)?)) }),
     ("re", "search", |vm, a, k| re_call(vm, a, k, s::search)), ("re", "match", |vm, a, k| re_call(vm, a, k, s::match_)), ("re", "fullmatch", |vm, a, k| re_call(vm, a, k, s::fullmatch)), ("re", "findall", |vm, a, k| re_call(vm, a, k, s::findall)), ("re", "finditer", |vm, a, k| re_call(vm, a, k, s::finditer)),
     ("re", "sub", |vm, a, k| re_call(vm, a, k, s::sub)), ("re", "subn", |vm, a, k| re_call(vm, a, k, s::subn)), ("re", "split", |vm, a, k| re_call(vm, a, k, s::split)), ("re", "purge", |vm, _, _| { vm.st.regexes.clear(); Ok(Val::None) }),
-    ("re", "escape", |vm, a, k| { vm.arity("escape", a, 1, 1, k, &[])?; let t = vm.want_str(&a[0], "pattern")?; let mut o = String::with_capacity(t.s.len() + 8); for c in t.s.chars() { if "()[]{}?*+-|^$\\.&~# \t\n\r\x0b\x0c".contains(c) { o.push('\\') } o.push(c) } Ok(Val::string(o)) }),
+    ("re", "escape", |vm, a, k| { vm.arity("escape", a, 1, 1, k, &[])?; let (t, bytes) = match a[0].as_str() { Some(t) => (t.s.clone(), false), None => match vm.bytes_of(&a[0]) { Some(b) => (b.iter().map(|c| *c as char).collect(), true), None => return vm.type_err("expected str or bytes-like object") } }; vm.room(t.len() * 2)?; let mut o = String::with_capacity(t.len() + 8); for c in t.chars() { if "()[]{}?*+-|^$\\.&~# \t\n\r\x0b\x0c".contains(c) { o.push('\\') } o.push(c) } Ok(crate::types::re_value(&o, bytes)) }),
     // sys and os
     ("sys", "exit", |vm, a, _| { let e = vm.exc(s::SystemExit, a.to_vec()); Err(Box::new(Er::Exc(e))) }), ("sys", "getrecursionlimit", |vm, _, _| Ok(Val::Int(vm.st.limit as i64))),
     ("sys", "setrecursionlimit", |vm, a, _| { need(vm, a, 1, "setrecursionlimit")?; { let n = vm.index(&a[0])?; if n < 1 { return vm.value_err("recursion limit must be greater or equal than 1") } vm.st.limit = n.min(1_000_000) as usize; Ok(Val::None) } }), ("sys", "getsizeof", |vm, a, _| { need(vm, a, 1, "getsizeof")?; Ok(Val::Int(getsizeof(vm, &a[0])?)) }),
     ("sys", "intern", |vm, a, _| { need(vm, a, 1, "intern")?; Ok(a[0].clone()) }), ("sys", "getdefaultencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getfilesystemencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getrefcount", |_, _, _| Ok(Val::Int(2))), ("sys", "set_int_max_str_digits", |_, _, _| Ok(Val::None)), ("sys", "get_int_max_str_digits", |_, _, _| Ok(Val::Int(4300))),
     ("sys", "settrace", |_, _, _| Ok(Val::None)), ("sys", "gettrace", |_, _, _| Ok(Val::None)), ("sys", "is_finalizing", |_, _, _| Ok(Val::Bool(false))), ("sys", "getswitchinterval", |_, _, _| Ok(Val::Float(0.005))),
     ("os", "getcwd", |vm, _, _| if sandbox::policy().is_some_and(|p| !p.filesystem) { Ok(Val::str(&vm.st.cwd.clone())) } else { legacy(vm, "os.getcwd", &[], &[]) }), ("os", "listdir", |vm, a, _| listdir(vm, a)), ("os", "getpid", |_, _, _| Ok(Val::Int(1))), ("os", "cpu_count", |_, _, _| Ok(Val::Int(1))),
-    ("os", "urandom", |vm, a, _| { need(vm, a, 1, "urandom")?; { let n = vm.index(&a[0])?.max(0) as usize; vm.room(n)?; let mut m = rng_seed(vm, None)?; Ok(Val::bytes((0..n).map(|_| m.next_u32() as u8).collect())) } }),
+    ("os", "urandom", |vm, a, _| { need(vm, a, 1, "urandom")?; { let n = vm.index(&a[0])?.max(0) as usize; vm.room(n)?; vm.st.urandom = vm.st.urandom.wrapping_add(1); let mut m = if sandbox::deterministic() { crate::mt::Mt::seed_int(&BigInt::from_u64(vm.st.seed ^ vm.st.urandom.wrapping_mul(0x9e37_79b9_7f4a_7c15))) } else { rng_seed(vm, None)? }; Ok(Val::bytes((0..n).map(|_| m.next_u32() as u8).collect())) } }),
     ("os", "remove", |vm, a, _| { need(vm, a, 1, "remove")?; fs_change(vm, "os.remove", &a[..1]) }), ("os", "unlink", |vm, a, _| { need(vm, a, 1, "unlink")?; fs_change(vm, "os.remove", &a[..1]) }), ("os", "rename", |vm, a, _| { need(vm, a, 2, "rename")?; fs_change(vm, "os.rename", &a[..2]) }), ("os", "replace", |vm, a, _| { need(vm, a, 2, "replace")?; fs_change(vm, "os.rename", &a[..2]) }), ("os", "_mkdir", |vm, a, _| { need(vm, a, 1, "_mkdir")?; fs_change(vm, "os.makedirs", &a[..1]) }), ("os", "rmdir", |vm, a, _| { need(vm, a, 1, "rmdir")?; fs_change(vm, "os.rmdir", &a[..1]) }),
     ("os", "mkdir", |vm, a, _| { need(vm, a, 1, "mkdir")?; { let p = path_of(vm, &a[0])?; let (f, d, _) = stat(vm, "os.path.exists", &p)?; if f || d { return Err(vm.os_error(s::FileExistsError, 17, "File exists", &p)) } fs_change(vm, "os.makedirs", &a[..1]) } }),
     ("os", "system", |vm, a, _| { need(vm, a, 1, "system")?; { let c = vm.want_str(&a[0], "command")?; if let Err(f) = sandbox::require(Capability::Subprocess, &format!("os.system {}", c.s)) { return vm.fault(f, None) } vm.err(s::NotImplementedError, "os.system is not available; use subprocess.run") } }), ("os", "popen", |vm, a, _| { need(vm, a, 1, "popen")?; { let c = vm.want_str(&a[0], "command")?; if let Err(f) = sandbox::require(Capability::Subprocess, &format!("os.popen {}", c.s)) { return vm.fault(f, None) } vm.err(s::NotImplementedError, "os.popen is not available; use subprocess.run") } }),
