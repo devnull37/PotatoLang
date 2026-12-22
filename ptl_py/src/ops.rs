@@ -117,7 +117,6 @@ impl Vm<'_> {
                 true
             }
             Val::Other(o) => match &o.o { Other::Complex(a, b) => *a != 0.0 || *b != 0.0, Other::Deque(d, _) => !d.borrow().is_empty(), Other::ByteArray(b) => !b.borrow().is_empty(), Other::Memory(m) => m.len > 0, Other::View(_, d) => d.d.borrow().live > 0, Other::Nd(_) => return crate::nd::truth(self, v), Other::Proxy(d) => { let d = d.clone(); return self.truth(&d) } _ => true },
-            Val::NotImpl => return self.type_err("NotImplemented should not be used in a boolean context"),
             Val::Class(_) => { if let Some(r) = self.call_dunder(v, s::__bool__, &[])? { return self.truth(&r) } if let Some(r) = self.call_dunder(v, s::__len__, &[])? { return self.truth(&r) } true }
             _ => true,
         })
@@ -1286,7 +1285,7 @@ impl Vm<'_> {
             match r { Ok(t) => out.push_str(&t), Err(m) => return self.err(crate::obj::class_sym(numfmt::error_kind(&m)).unwrap_or(s::ValueError), m) }
         }
         let left = match &tuple { Some(t) => at < t.len(), None => at == 0 && !mapping };
-        if left && !used_map { return self.type_err("not all arguments converted during string formatting") }
+        if left && !used_map { return self.type_err(if bytes { "not all arguments converted during bytes formatting" } else { "not all arguments converted during string formatting" }) }
         Ok(out)
     }
 

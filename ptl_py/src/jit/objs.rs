@@ -111,7 +111,7 @@ impl Gen<'_, '_, '_> {
     pub fn fuel_out(&mut self) { let f = self.b.use_var(self.fuel); let f = if self.rest > 0 { self.b.ins().iadd_imm_s(f, self.rest) } else { f }; self.store(f, self.ctx, off::FUEL) }
     pub fn fuel_in(&mut self) { let f = self.load(types::I64, self.ctx, off::FUEL); let f = if self.rest > 0 { self.b.ins().iadd_imm_s(f, -self.rest) } else { f }; self.b.def_var(self.fuel, f) }
     /// Call the engine with borrowed values; its answer is the status.
-    fn send(&mut self, what: u64, a: &[V]) -> G<Value> {
+    pub fn send(&mut self, what: u64, a: &[V]) -> G<Value> {
         let f = match self.nativef { Some(f) => f, None => { let id = self.c.eng.imports.native; let f = self.c.eng.import(id, self.b.func).ok_or(Bail("import"))?; self.nativef = Some(f); f } };
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, a.len().max(1) as u32 * 16, 3));
         for (i, v) in a.iter().enumerate() {
@@ -192,23 +192,22 @@ impl Gen<'_, '_, '_> {
         self.twin(op, cold, end, before, Some((d, got)), code)
     }
     /// Do `op` in the interpreter when `odd`, else go on.
-    pub fn or_slow(&mut self, op: Op, odd: Value, code: bool) -> G<()> {
+    pub fn or_slow(&mut self, op: Op, odd: Value, code: bool, paid: bool) -> G<()> {
         let before = self.st.clone();
         let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
         self.b.ins().brif(odd, cold, &[], yes, &[]);
         self.go(yes);
+        if paid { self.fuel_in() }
         self.twin(op, cold, end, before, None, code)
     }
-    /// Put `v` at address `p` of an object, and release what was there. `reg`: address of the
+    /// Put `v` at address `p` of object `of`, and release what was there. `reg`: address of the
     /// word that says that the object is known to the cycle registry.
-    pub fn replace(&mut self, op: Op, p: Value, v: V, reg: Value) -> G<()> {
+    pub fn replace(&mut self, op: Op, p: Value, of: V, v: V, reg: Value) -> G<()> {
         let before = self.st.clone();
         let (cold, end) = (self.cold(), self.b.create_block());
         if nests(v.t) {
             let r = self.b.ins().load(types::I32, mf(), reg, 0);
-            let next = self.b.create_block();
-            self.b.ins().brif(r, next, &[], cold, &[]);
-            self.go(next);
+            self.noted(r, of, v);
         }
         let (t, w) = (self.k(v.t as i64), self.word(v));
         let old = self.load(types::I64, p, 0);
@@ -235,6 +234,26 @@ impl Gen<'_, '_, '_> {
         self.store(t, p, 0);
         self.store(w, p, 8);
         self.twin(op, cold, end, before, None, false)
+    }
+
+    /// `d = type(x)`; `false`: not here.
+    pub fn type_of(&mut self, d: Reg, sr: Reg, x: V) -> G<bool> {
+        let Some(k) = self.shape(x) else { return Ok(false) };
+        let Some(class) = self.vm.st.shapes.get(k).map(|s| s.class.clone()).filter(|c| c.root.get() != 0) else { return Ok(false) };
+        let v = self.c.ext_val(&Val::Class(class.clone()));
+        let v = self.load(types::I64, self.ext, v as i32 * 8);
+        self.used(sr, 2);
+        self.def(d, tag::CLASS, v, Known::User(class.root.get()));
+        Ok(true)
+    }
+    /// `r` is 0: the cycle registry does not know object `of` yet, which gets `v` now.
+    fn noted(&mut self, r: Value, of: V, v: V) {
+        let (odd, next) = (self.cold(), self.b.create_block());
+        self.b.ins().brif(r, next, &[], odd, &[]);
+        self.go(odd);
+        self.leaf(leaf::NOTE, 0, &[of, v]);
+        self.b.ins().jump(next, &[]);
+        self.go(next);
     }
 
     // ------------------------------------------------------------------------------- attributes
@@ -299,6 +318,13 @@ impl Gen<'_, '_, '_> {
         let Some(class) = self.vm.st.shapes.get(k).map(|s| s.class.clone()) else { return self.slow(op, None) };
         let f = self.c.fact(self.vm, &class, n);
         if f.getattribute { return self.slow(op, None) }
+        if n == s::__class__ && f.val.is_none() && self.vm.st.shapes.find(k, n).is_none() && class.root.get() != 0 {
+            self.trust();
+            let v = self.c.ext_val(&Val::Class(class.clone()));
+            let v = self.load(types::I64, self.ext, v as i32 * 8);
+            self.def(d, tag::CLASS, v, Known::User(class.root.get()));
+            return Ok(());
+        }
         if let Some(i) = self.vm.st.shapes.find(k, n) {
             if f.desc { return self.slow(op, None) }
             self.trust();
@@ -379,7 +405,7 @@ impl Gen<'_, '_, '_> {
             let p = self.attrs(x.v);
             let p = self.b.ins().iadd_imm_u(p, (i as i32 * self.at.attr_size + self.at.attr_val) as i64);
             let reg = self.attr_reg(x.v);
-            return self.replace(op, p, v, reg);
+            return self.replace(op, p, x, v, reg);
         }
         // a new attribute that an instance of this shape got before
         let Some(k2) = self.vm.st.shapes.known_step(k, n) else { return self.slow(op, None) };
@@ -389,9 +415,7 @@ impl Gen<'_, '_, '_> {
         let (cold, end) = (self.cold(), self.b.create_block());
         if nests(v.t) {
             let r = self.b.ins().load(types::I32, mf(), x.v, self.at.rc + self.at.inst_reg);
-            let next = self.b.create_block();
-            self.b.ins().brif(r, next, &[], cold, &[]);
-            self.go(next);
+            self.noted(r, x, v);
         }
         let o = self.at.rc + self.at.attrs;
         let cap = self.load(types::I64, x.v, o + self.at.vec_cap);
@@ -1215,9 +1239,11 @@ impl Gen<'_, '_, '_> {
         }
     }
     pub fn set_object(&mut self, op: Op, x: V, k: V, v: V) -> G<()> {
-        if x.t == tag::DICT && matches!(k.t, tag::STR | tag::INT | tag::BOOL | tag::NONE | tag::POLY) && v.t <= tag::POLY && v.t != tag::UNB {
+        if x.t == tag::DICT && matches!(k.t, tag::STR | tag::INT | tag::BOOL | tag::NONE | tag::TUPLE | tag::POLY) && v.t <= tag::POLY && v.t != tag::UNB {
+            let deep = matches!(k.t, tag::TUPLE | tag::POLY);
+            if deep { self.fuel_out() }
             let r = self.leaf(leaf::DICT_SET, 0, &[x, k, v]);
-            return self.or_slow(op, r, true);
+            return self.or_slow(op, r, true, deep);
         }
         if x.t == tag::LIST && k.t == tag::SLICE && matches!(v.t, tag::LIST | tag::TUPLE | tag::STR | tag::RANGE) { return self.native(op, None, nat::SET_SPAN, &[x, k, v], true, (0, 0)) }
         self.slow(op, None)
@@ -1437,10 +1463,11 @@ impl Gen<'_, '_, '_> {
         let plain = |t: u8| matches!(t, tag::NONE | tag::BOOL | tag::INT | tag::FLOAT | tag::STR | tag::BIG | tag::BYTES | tag::LIST | tag::TUPLE | tag::OTHER);
         let inplace = matches!(op, Op::IAdd { .. } | Op::IBin { .. });
         // `list += x` and `text += x` work in place
+        if let (Op::IAdd { d, a, .. }, tag::STR, tag::STR) = (op, x.t, y.t) { if x.loc != usize::MAX { return self.grow(op, d, a, y) } }
         let any = |t: u8| plain(t) || t == tag::POLY;
         if !any(x.t) || !any(y.t) || inplace && x.t == tag::POLY || inplace && matches!(x.t, tag::LIST | tag::STR | tag::OTHER) { return self.slow(op, None) }
         let Some(i) = BINOPS.iter().position(|b| *b == o) else { return self.slow(op, None) };
-        self.native(op, Some(d), nat::BIN | i as u64, &[x, y], false, (0, 0))
+        self.native(op, Some(d), nat::BIN | i as u64 | (inplace as u64) << 8, &[x, y], false, (0, 0))
     }
     /// A cell of a closure.
     pub fn load_cell(&mut self, op: Op, d: Reg, c: Reg, want: u8) -> G<()> {
@@ -1460,7 +1487,7 @@ impl Gen<'_, '_, '_> {
         if x.t != tag::CELL || v.t >= tag::POLY || v.t == tag::UNB { return self.slow(op, None) }
         let p = self.b.ins().iadd_imm_u(x.v, (self.at.rc + self.at.cell) as i64);
         let reg = self.b.ins().iadd_imm_u(x.v, (self.at.rc + self.at.cell_reg) as i64);
-        self.replace(op, p, v, reg)
+        self.replace(op, p, x, v, reg)
     }
     pub fn format(&mut self, op: Op, d: Reg, a: Reg, spec: Reg, conv: u8, hint: u8) -> G<()> {
         let (x, y) = (self.read(a, hint)?, self.read(spec, tag::STR)?);

@@ -1430,6 +1430,9 @@ pub const FUNCS: &[(&str, &str, F)] = &[
         }
         Ok(Val::None)
     }),
+    // (`OrderedDict` calls these)
+    ("collections", "_move_to_end", |vm, a, _| { let Val::Dict(d) = a[0].base() else { return vm.type_err("a dict is needed") }; crate::types::dict_method(vm, &a[0], &d.clone(), s::move_to_end, &a[1..], NO_KW).map(Option::unwrap_or_default) }),
+    ("collections", "_popitem", |vm, a, _| { let Val::Dict(d) = a[0].base() else { return vm.type_err("a dict is needed") }; crate::types::dict_method(vm, &a[0], &d.clone(), s::popitem, &a[1..], NO_KW).map(Option::unwrap_or_default) }),
     // itertools
     ("itertools", "count", |vm, a, k| { vm.arity("count", a, 0, 2, k, &[s::start, s::step])?; let g = |i: usize, n: Sym, d: i64| a.get(i).or_else(|| kw_get(k, n)).cloned().unwrap_or(Val::Int(d)); let (x, y) = (g(0, s::start, 0), g(1, s::step, 1)); if (x.num().is_none() && !matches!(x, Val::Inst(_))) || (y.num().is_none() && !matches!(y, Val::Inst(_))) { return vm.type_err("a number is required") } Ok(Val::iter(It::Count(x, y))) }),
     ("itertools", "cycle", |vm, a, k| { vm.arity("cycle", a, 1, 1, k, &[])?; let it = iter_arg(vm, a, 0)?; Ok(Val::iter(It::Cycle(it, vec![], 0))) }),

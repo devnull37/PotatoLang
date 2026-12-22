@@ -21,6 +21,16 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
   3.13.5 on recorded case programs, and with random programs.
   A traceback of an exception group shows the tree of its members.
 
+- **Machine code for the full Python engine.** Hot loops, functions and generators of the full engine
+  are now compiled with Cranelift while the program runs: calls, methods, attributes, `super()`,
+  properties, `with`, containers and numbers. The code is made for the types a program really uses
+  and goes back to the interpreter when they change. Output, errors, tracebacks and fuel are the same
+  with and without it. The compiler works on background threads, so short programs start as fast as
+  before. `--no-jit` (`jit: false` in a policy) turns it off, and builds without the `jit` feature do
+  not contain it. The new crate `ptl_pyjit` holds the `unsafe` code this needs; `ptl_py` itself still
+  has none. Many built-in functions and text methods are faster too, `dict.popitem()` takes constant
+  time, and `__context__` of exceptions that pass through built-in functions is now correct.
+
 - **One result value for every host.** The receipt, `run_value`, the C ABI, Python, Node.js and
   workspaces give the same value for the same program. NumPy arrays arrive as nested lists and
   NumPy scalars as numbers; a result with `inf` or `NaN` is text, so a receipt is always valid

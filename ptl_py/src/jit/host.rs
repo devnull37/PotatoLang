@@ -104,6 +104,12 @@ pub mod nat {
     pub const BOUND: u64 = 19 << 56;
     /// The dict of a `**kwargs` parameter: names and values.
     pub const KWARGS: u64 = 20 << 56;
+    /// The whole instruction (low half: its place; above: its unit), on its operands. It may run
+    /// Python code. Answers like `Bridge::one`. `HELD`: the operands need references of their own.
+    pub const OP: u64 = 21 << 56;
+    pub const HELD: u64 = 1 << 55;
+    /// `tmp += a[0]` for texts.
+    pub const GROW: u64 = 22 << 56;
 }
 pub const BINOPS: [BinOp; 13] = [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::FloorDiv, BinOp::Mod, BinOp::Pow, BinOp::Shl, BinOp::Shr, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::MatMul];
 
@@ -188,7 +194,7 @@ impl Bridge<'_, '_> {
         let fuel = ctx.fuel;
         let r = self.try_leaf::<I>(ctx, w, a, b, c);
         // the interpreter does it from the start then, and charges for it
-        if match I { leaf::DICT_AT => r == 0, leaf::DICT_HAS | leaf::SET_HAS => r == 2, _ => false } { ctx.fuel = fuel }
+        if match I { leaf::DICT_AT => r == 0, leaf::DICT_HAS | leaf::SET_HAS => r == 2, leaf::DICT_SET | leaf::SET_ADD => r == 1, _ => false } { ctx.fuel = fuel }
         r
     }
     #[inline]
@@ -215,7 +221,7 @@ impl Bridge<'_, '_> {
                 let Val::Dict(d) = a else { return 1 };
                 if d.names.get() { return 1 }
                 if let Val::Str(k) = b { if k.s.len() >= 256 { return 1 } }
-                let Some(h) = key(b) else { return 1 };
+                let h = match key(b) { Some(h) => h, None => { vm.st.fuel = ctx.fuel; let h = deep_key(vm, b); ctx.fuel = vm.st.fuel; let Some(h) = h else { return 1 }; h } };
                 let Ok(mut t) = d.d.try_borrow_mut() else { return 1 };
                 match t.find(h, b, &[]) {
                     Look::Found(i) => { let x = &mut t.e[i].v; if last(x) { return 1 } d.note(c); *x = c.clone(); 0 }
@@ -230,7 +236,8 @@ impl Bridge<'_, '_> {
                 match t.find(h, b, &[]) { Look::Found(_) => 1, Look::Missing => 0, _ => 2 }
             }
             leaf::SET_ADD | leaf::SET_DEL => {
-                let (Val::Set(x), Some(h)) = (a, key(b)) else { return 1 };
+                let Val::Set(x) = a else { return 1 };
+                let h = match key(b) { Some(h) => h, None if I == leaf::SET_ADD => { vm.st.fuel = ctx.fuel; let h = deep_key(vm, b); ctx.fuel = vm.st.fuel; let Some(h) = h else { return 1 }; h } None => return 1 };
                 if x.frozen { return 1 }
                 let Ok(mut t) = x.t.try_borrow_mut() else { return 1 };
                 match t.find(h, b, &[]) {
@@ -283,6 +290,7 @@ impl Bridge<'_, '_> {
                 let (Val::Class(c), n) = (a, w as Sym) else { return 0 };
                 if matches!(n, s::__annotations__ | s::__doc__) || c.meta.as_ref().is_some_and(|m| vm.class_get(m, n).is_some()) { return 0 }
                 match vm.class_get(c, n) {
+                    None if n == s::__name__ => { let t = c.name.borrow().clone(); let t = if t.s.contains('.') { Val::string(vm.class_name(c)) } else { Val::Str(t) }; ctx.give(0, t); 1 }
                     Some(v) if !matches!(&v, Val::Other(_)) && !matches!(&v, Val::Inst(i) if vm.class_get(&i.cls(), s::__get__).is_some()) => { ctx.give(0, v); 1 }
                     _ => 0,
                 }
@@ -403,7 +411,8 @@ impl Bridge<'_, '_> {
             }
             nat::METHOD => {
                 let n = low as Sym;
-                if !quiet(a, n) { return 1 }
+                // (a name the type does not have: that costs nothing but the look)
+                if !crate::types::has_method(crate::obj::bt(&a[0]), n) || !quiet(a, n) { return 1 }
                 vm.call_native_method(&a[0], n, &a[1..], NO_KW)
             }
             // (an exception: the compiler looked at what its class does)
@@ -416,6 +425,14 @@ impl Bridge<'_, '_> {
                 all.extend_from_slice(&a[1..]);
                 if !method_ok(b.me.tag(), m.name()) || !quiet(&all, m.name()) { return 1 }
                 vm.call_native_method(&all[0], m.name(), &all[1..], NO_KW)
+            }
+            nat::GROW => {
+                let x: Val = ctx.take();
+                let (v, r) = vm.grow_text(x, &a[0]);
+                ctx.fuel = vm.st.fuel;
+                let c = match r { Ok(()) => 0, Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 } };
+                ctx.give(0, v);
+                return c;
             }
             nat::LIST => Ok(Val::list(a.to_vec())),
             nat::TUPLE => Ok(Val::tuple(a.to_vec())),
@@ -460,7 +477,7 @@ impl Bridge<'_, '_> {
                 let sp = crate::ops::slice_span(n, p, q, step);
                 match (&a[0], new) { (Val::List(l), Some(v)) => vm.paste(l, n, sp, v).map(|()| Val::None), _ => vm.cut(&a[0], sp) }
             }
-            nat::BIN => { if !a.iter().all(|x| flat(x, 0) || matches!(x, Val::List(_) | Val::Tuple(_) | Val::Set(_)) && low != 5) && !(matches!(a[0], Val::Str(_)) && flat(&a[1], 2)) { return 1 } let o = BINOPS[(low & 255) as usize]; if low >> 8 != 0 { return 1 } vm.binop(o, &a[0], &a[1], false) }
+            nat::BIN => { if !a.iter().all(|x| flat(x, 0) || matches!(x, Val::List(_) | Val::Tuple(_) | Val::Set(_)) && low & 255 != 5) && !(matches!(a[0], Val::Str(_)) && flat(&a[1], 2)) { return 1 } vm.binop(BINOPS[(low & 255) as usize], &a[0], &a[1], low >> 8 != 0) }
             nat::FORMAT => { if !flat(&a[0], 2) { return 1 } let r = vm.format_conv(&a[0], &a[1], low as u8); r }
             nat::CONCAT => { let len: usize = a.iter().map(|v| v.as_str().map_or(0, |t| t.s.len())).sum(); if a.iter().all(|v| v.as_str().is_some()) { vm.st.fuel -= len as i64 / 64 } let mut t = String::with_capacity(len); for v in a { let Some(x) = v.as_str() else { return 1 }; t.push_str(&x.s) } Ok(Val::string(t)) }
             nat::HAS => { if !matches!(a[0], Val::Str(_) | Val::Range(_) | Val::Bytes(_)) || !flat(&a[1], 0) { return 1 } vm.contains(&a[0], &a[1]).map(Val::bool) }

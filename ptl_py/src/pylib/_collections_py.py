@@ -1,6 +1,6 @@
 """Container classes written in Python."""
 from operator import itemgetter as _itemgetter
-from collections import _count_elements
+from collections import _count_elements, _move_to_end, _popitem
 
 _KEYWORDS = frozenset(['False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue', 'def', 'del', 'elif', 'else', 'except', 'finally', 'for', 'from', 'global', 'if', 'import', 'in', 'is', 'lambda', 'nonlocal', 'not', 'or', 'pass', 'raise', 'return', 'try', 'while', 'with', 'yield'])
 
@@ -289,22 +289,12 @@ class Counter(dict):
 
 class OrderedDict(dict):
     def move_to_end(self, key, last=True):
-        value = dict.pop(self, key)
-        if last:
-            dict.__setitem__(self, key, value)
-        else:
-            items = list(dict.items(self))
-            dict.clear(self)
-            dict.__setitem__(self, key, value)
-            dict.update(self, items)
+        _move_to_end(self, key, last)
 
     def popitem(self, last=True):
         if not self:
             raise KeyError('dictionary is empty')
-        if last:
-            return dict.popitem(self)
-        key = next(iter(self))
-        return key, dict.pop(self, key)
+        return _popitem(self, last)
 
     def __eq__(self, other):
         if isinstance(other, OrderedDict):

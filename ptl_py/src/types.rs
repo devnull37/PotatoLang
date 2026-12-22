@@ -1218,7 +1218,7 @@ fn list_method(vm: &mut Vm, l: &Rc<ListObj>, n: Sym, args: &[Val], kw: Kw) -> R<
 
 // ------------------------------------------------------------------------------- dicts and sets
 
-fn dict_method(vm: &mut Vm, me: &Val, d: &Rc<DictObj>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
+pub fn dict_method(vm: &mut Vm, me: &Val, d: &Rc<DictObj>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
     Ok(Some(match n {
         s::get => { vm.arity("get", args, 1, 2, kw, &[])?; vm.dict_get(d, &args[0])?.or_else(|| args.get(1).cloned()).unwrap_or(Val::None) }
         s::keys | s::values | s::items => { vm.arity(["keys", "values", "items"][(n - s::keys) as usize % 3], args, 0, 0, kw, &[])?; Val::other(Other::View(match n { s::keys => Bt::Keys, s::values => Bt::Values, _ => Bt::Items }, d.clone())) }
@@ -1227,7 +1227,7 @@ fn dict_method(vm: &mut Vm, me: &Val, d: &Rc<DictObj>, n: Sym, args: &[Val], kw:
             // `last=False` is OrderedDict's
             let last = match opt(args, kw, 0, s::last) { Some(v) => vm.truth(v)?, None => true };
             let mut t = d.d.borrow_mut();
-            let i = if last { t.e.iter().rposition(|e| !e.k.unbound()) } else { t.next(0) };
+            let i = if last { t.end.checked_sub(1) } else { t.next(0) };
             match i { Some(i) => { let (k, v) = t.remove(i); Val::tuple(vec![k, v]) } None => { drop(t); let e = vm.exc(s::KeyError, vec![Val::str("popitem(): dictionary is empty")]); return Err(Box::new(Er::Exc(e))) } }
         }
         s::setdefault => { vm.arity("setdefault", args, 1, 2, kw, &[])?; let v = args.get(1).cloned().unwrap_or(Val::None); vm.dict_default(d, &args[0], v)? }

@@ -1,0 +1,13 @@
+1500 [1, 'end', 2, 3, '-', 1, 'end', 2, 3, '-', 1, 'end', 2, 3] ['end', 2, 3, '-', 1, 'end', 2, 3, '-']
+14100
+280813
+1800
+([1, 2.0, 'x', None, (1,)], 1000)
+[None, None, (0, 1), (0, 2), (0, 3), None]
+960
+1200 1200
+([1, 'too many values to unpack (expected 2)', 1, 'too many values to unpack (expected 2)'], 400) ([1, 'cannot unpack non-iterable int object', 1, 'cannot unpack non-iterable int object'], 400) ([1, 'not enough values to unpack (expected 2, got 1)', 1, 'not enough values to unpack (expected 2, got 1)'], 400)
+10800
+(['slice step cannot be zero', 'attempt to assign sequence of size 1 to extended slice of size 2', 'slice indices must be integers or None or have an __index__ method', [1, 1, 9, 2, 3, 4, 5, 6, 4, 5, 6], [2, 3, 3], [2, 3, 4, 5, 6], 'héllo', b'a', 6, 'slice step cannot be zero', 'attempt to assign sequence of size 1 to extended slice of size 2', 'slice indices must be integers or None or have an __index__ method', [1, 1, 9, 2, 3, 4, 5, 6, 4, 5, 6], [2, 3, 3]], [0, 5, 0], [2], [1, 9, 2, 3, 4, 5, 6, 4, 5, 6])
+(['slice step cannot be zero', 'attempt to assign sequence of size 1 to extended slice of size 2', 'slice indices must be integers or None or have an __index__ method', [[1], [1], 9, 2, 3, 4, 5, 6, 4, 5, 6], [2, 3, 3], [2, 3, 4, 5, 6], 'hello', (1,), 6, 'slice step cannot be zero', 'attempt to assign sequence of size 1 to extended slice of size 2', 'slice indices must be integers or None or have an __index__ method', [[1], [1], 9, 2, 3, 4, 5, 6, 4, 5, 6], [2, 3, 3]], [0, 5, 0], [2], [[1], 9, 2, 3, 4, 5, 6, 4, 5, 6])
+(slice(1, 299, None), (slice(None, 299, 2), 299))

@@ -433,6 +433,8 @@ pub struct Table {
     pub live: usize,
     /// No live entry is before this one.
     pub first: usize,
+    /// No live entry is at or after this one.
+    pub end: usize,
     /// Some key is an instance (its `__eq__` may match other types).
     pub odd: bool,
 }
@@ -494,6 +496,7 @@ impl Table {
         let i = self.e.len();
         if matches!(k, Val::Inst(_)) { self.odd = true }
         self.e.push(Entry { h, k, v });
+        self.end = i + 1;
         self.live += 1;
         if self.index.is_empty() {
             if i >= SMALL { self.rebuild() }
@@ -518,6 +521,7 @@ impl Table {
         if self.live == self.e.len() { return }
         self.e.retain(|e| !matches!(e.k, Val::Unbound));
         self.first = 0;
+        self.end = self.e.len();
         self.rebuild();
     }
     pub fn remove(&mut self, i: usize) -> (Val, Val) {
@@ -527,6 +531,8 @@ impl Table {
         self.live -= 1;
         if i + 1 == self.e.len() && self.index.is_empty() { self.e.pop(); }
         if self.live == 0 { self.e.clear(); self.index.clear(); self.first = 0 }
+        self.end = self.end.min(self.e.len());
+        while self.end > 0 && matches!(self.e[self.end - 1].k, Val::Unbound) { self.end -= 1 }
         while self.first < self.e.len() && matches!(self.e[self.first].k, Val::Unbound) { self.first += 1 }
         (k, v)
     }
@@ -815,6 +821,8 @@ pub struct ClassObj {
     pub del: Cell<bool>,
     /// Shape of a new instance (0: none yet).
     pub root: Cell<u32>,
+    /// The most attributes that an instance had so far.
+    pub most: Cell<u32>,
 }
 #[derive(Clone, Copy, Default)]
 pub struct SymHash;
@@ -869,7 +877,7 @@ pub struct InstObj { pub class: RefCell<Rc<ClassObj>>, pub attrs: RefCell<Attrs>
     pub shape: Cell<u32> }
 impl InstObj {
     pub const SLOT: i32 = std::mem::offset_of!(InstObj, slot) as i32;
-    pub fn new(class: Rc<ClassObj>, load: Load) -> Rc<InstObj> { Self::with(class, Attrs::Vec(Vec::new()), load) }
+    pub fn new(class: Rc<ClassObj>, load: Load) -> Rc<InstObj> { let n = class.most.get() as usize; Self::with(class, Attrs::Vec(Vec::with_capacity(n)), load) }
     pub fn with(class: Rc<ClassObj>, attrs: Attrs, load: Load) -> Rc<InstObj> {
         let shape = Cell::new(if matches!(&attrs, Attrs::Vec(v) if v.is_empty()) { class.root.get() } else { 0 });
         Rc::new(InstObj { class: RefCell::new(class), attrs: RefCell::new(attrs), load, id: next_id(), slot: Cell::new(0), fin: Cell::new(false), shape })

@@ -333,6 +333,7 @@ potato_lang/          the Rust crate: parser, checker, VM, JIT glue, CLI, bakers
 ptl_rt/ ptl_vm/       runtime values and the register VM
 ptl_jit/              the Cranelift JIT and code cache
 ptl_py/               the full Python 3.13 engine and its standard library (no unsafe code)
+ptl_pyjit/            machine code for that engine: a small unsafe layer over Cranelift
 ptl_tensor/           tensor kernels and autodiff
 bench/                sandbox, perf, speed, native and agents suites
 examples/             example programs with .out golden output

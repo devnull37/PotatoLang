@@ -139,6 +139,11 @@ pub struct Outcome {
     pub tool_calls: u64,
 }
 
+thread_local! { static JIT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) } }
+/// Whether what this thread runs from now on may become machine code (the default, where the crate
+/// has the `jit` feature). Results and fuel are the same either way. Returns the old setting.
+pub fn allow_jit(on: bool) -> bool { JIT.replace(on) }
+
 /// Run `p` once with fresh state. Call inside an active sandbox to have budgets.
 /// `seed` starts `random` in deterministic mode.
 pub fn run(p: &Program, host: &mut dyn Host, argv: &[String], seed: u64) -> Outcome {
@@ -179,6 +184,8 @@ impl Session {
         st.fatal_at = None;
         st.err_text.clear();
         st.tool_calls = 0;
+        #[cfg(feature = "jit")]
+        { st.jit_off = st.jit_dead || !JIT.get() }
         // put the thread's registry back even when an engine bug unwinds through here
         struct Back { owner: u32, ids: u32 }
         impl Drop for Back { fn drop(&mut self) { set_owner(self.owner); swap_ids(self.ids); } }

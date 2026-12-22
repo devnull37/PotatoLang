@@ -35,7 +35,7 @@ impl Shapes {
         let root = class.root.get();
         let len = keys.len() as u32;
         let id = self.add(class, keys);
-        if let Some(r) = self.list.get_mut((root as usize).wrapping_sub(1)) { r.most = r.most.max(len) }
+        if let Some(r) = self.list.get_mut((root as usize).wrapping_sub(1)) { r.most = r.most.max(len); r.class.most.set(r.most) }
         self.next.insert(k, id);
         id
     }

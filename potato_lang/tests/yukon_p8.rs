@@ -5,11 +5,11 @@ fn scratch(name: &str) -> PathBuf {
     let root=std::env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
     let path=root.join(format!("p8-{name}-{}",std::process::id())); std::fs::create_dir_all(&path).unwrap(); path
 }
+mod support;
 fn parity(source: &str, name: &str) {
     let dir=scratch(name);let input=dir.join("source.ptl");let binary=dir.join("program");std::fs::write(&input,source).unwrap();
     let potato=env!("CARGO_BIN_EXE_potato");
-    let libdir=std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-    let runtime=std::fs::read_dir(libdir).unwrap().flatten().map(|e|e.path()).filter(|p|p.file_name().is_some_and(|n|n.to_string_lossy().starts_with("libpotatolang-")&&n.to_string_lossy().ends_with(".a"))).max_by_key(|p|std::fs::metadata(p).unwrap().modified().unwrap()).unwrap();
+    let runtime=support::runtime_archive();
     let baked=Command::new("nice").env("PTL_AOT_RUNTIME",runtime).args(["-n","10",potato,"bake"]).arg(&input).args(["--to","exe","--json","--format","detailed","-o"]).arg(&binary).output().unwrap();
     assert!(baked.status.success() || baked.status.code()==Some(1),"{}",String::from_utf8_lossy(&baked.stderr));
     let vm=Command::new("nice").args(["-n","10",potato,"run"]).arg(&input).args(["--tier","vm","--json","--format","detailed"]).output().unwrap();

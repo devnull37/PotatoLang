@@ -1,0 +1,25 @@
+AttributeError: 'int' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'str' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'float' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'NoneType' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'bool' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'bytes' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'tuple' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'list' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'dict' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'set' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'range' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'builtin_function_or_method' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'NotImplementedType' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'object' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'complex' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'slice' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'list_iterator' object has no attribute 'x' and no __dict__ for setting new attributes
+AttributeError: 'int' object has no attribute 'copy' AttributeError: 'int' object has no attribute 'append'
+AttributeError: 'str' object has no attribute 'copy' AttributeError: 'str' object has no attribute 'append'
+AttributeError: 'NoneType' object has no attribute 'copy' AttributeError: 'NoneType' object has no attribute 'append'
+AttributeError: 'bytes' object has no attribute 'copy' AttributeError: 'bytes' object has no attribute 'append'
+AttributeError: 'tuple' object has no attribute 'copy' AttributeError: 'tuple' object has no attribute 'append'
+[1] 0
+{1: 2} AttributeError: 'dict' object has no attribute 'append'
+AttributeError: 'range' object has no attribute 'copy' AttributeError: 'range' object has no attribute 'append'

@@ -13,7 +13,7 @@ mod objs;
 use crate::comp::{Op, CONST, GLOBAL};
 use crate::sym::Sym;
 use crate::val::*;
-use crate::vm::{Er, Flow, State, Vm, R};
+use crate::vm::{Er, Flow, State, Sure, Vm, R};
 use gen::{Bail, Gen, Plan, Rs, DEAD, T};
 use ptl_pyjit::{off, types, Ctx, Engine, FuncId, FunctionBuilder, FunctionBuilderContext, Host as Back, InstBuilder, Rec};
 use std::cell::{Cell, RefCell};
@@ -259,8 +259,8 @@ pub struct Compiler {
     /// Goes up when all code is thrown away.
     epoch: u64,
     pub pool: host::Pool,
-    /// How the engine enters a compiled function.
-    entries: HashMap<u32, u64>,
+    /// How the engine enters each compiled function; 0: it cannot.
+    entries: Vec<u64>,
     stack: Vec<Val>,
     sp: usize,
     dump: Vec<u64>,
@@ -277,6 +277,8 @@ pub struct Compiler {
     pending: Option<Pending>,
     /// (trace) What the interpreter did for machine code.
     slows: HashMap<(u32, u32), u32>,
+    sures: HashMap<(u32, u32), u32>,
+    sizes: HashMap<String, (usize, usize)>,
     /// How many modules there were at the last look, and whether one of them asks who its caller is.
     callers: (usize, bool),
     /// The class and the type of each `super()` that is no object: see `T::Super`.
@@ -293,7 +295,7 @@ impl Compiler {
         let at = At::find()?;
         let mut stack = Vec::with_capacity(STACK);
         stack.resize_with(STACK, || Val::Unbound);
-        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), callers: (0, false), supers: vec![], aboves: vec![], why: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], young: vec![], pending: None, failed: false })
+        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), sures: HashMap::new(), sizes: HashMap::new(), callers: (0, false), supers: vec![], aboves: vec![], why: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: vec![], stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], young: vec![], pending: None, failed: false })
     }
     fn extern_word(&mut self, key: (u8, usize, u32), word: u64) -> u32 {
         if let Some(i) = self.named.get(&key) { return *i }
@@ -431,7 +433,7 @@ impl Compiler {
         let young = std::mem::take(&mut self.young);
         if r.is_err() { self.reset(); return r }
         for u in young { if let Some(u) = Rc::get_mut(&mut self.units[u as usize]) { if let Some(id) = u.id { u.at = self.eng.address(id) } } }
-        if let Some(e) = entry { let at = self.eng.address(e); self.entries.insert(unit, at); }
+        if let Some(e) = entry { let at = self.eng.address(e); let i = unit as usize; if self.entries.len() <= i { self.entries.resize(i + 1, 0) } self.entries[i] = at; }
         Ok(())
     }
     /// What was generated goes: nothing may call it.
@@ -554,9 +556,14 @@ impl Compiler {
 impl Drop for Compiler {
     fn drop(&mut self) {
         if !trace() { return }
-        let mut v: Vec<_> = self.slows.iter().collect();
+        let mut v: Vec<_> = self.sizes.iter().collect();
+        v.sort_by_key(|x| std::cmp::Reverse(x.1.1));
+        for (k, (n, i)) in v.into_iter().take(14) { eprintln!("[size] {i} insts for {n} {k}: {} each", i / n) }
+        for (what, of) in [("slow", &self.slows), ("sure", &self.sures)] {
+        let mut v: Vec<_> = of.iter().collect();
         v.sort_by_key(|x| std::cmp::Reverse(*x.1));
-        for ((u, pc), n) in v.into_iter().take(12) { let c = self.units[*u as usize].code.clone(); let c = c.code(); eprintln!("[slow] {n} times {} {pc} {:?} line {} [{}]", c.qualname, c.ops[*pc as usize], c.lines[*pc as usize].0, self.why.get(&(*u, *pc)).map_or("", |s| s)) }
+        for ((u, pc), n) in v.into_iter().take(12) { let c = self.units[*u as usize].code.clone(); let c = c.code(); eprintln!("[{what}] {n} times {} {pc} {:?} line {} [{}]", c.qualname, c.ops[*pc as usize], c.lines[*pc as usize].0, self.why.get(&(*u, *pc)).map_or("", |s| s)) }
+        }
     }
 }
 pub fn trace() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *T.get_or_init(|| std::env::var_os("PTL_PYJIT_TRACE").is_some()) }
@@ -619,6 +626,7 @@ impl Back for Bridge<'_, '_> {
                     self.pc = usize::MAX;
                     self.vm.mark(&mut e, &co, pc.saturating_sub(1), f);
                     self.err = Some(e);
+                    self.clear(base, co.code().nregs as usize);
                     0
                 }
                 (e, _, _) => { self.err = e; 2 }
@@ -627,7 +635,13 @@ impl Back for Bridge<'_, '_> {
             let me: Val = ctx.take();
             if let Some((cls, ty)) = self.vm.st.jit.as_ref().map(|c| c.supers[(arg >> 40) as usize].clone()) { let v = Val::other(Other::Super { cls, me, ty }); if let Some(s) = Self::slot(self.vm, &mut self.f, self.base, base, arg & 0xffff_ffff, (what & !W) as usize) { *s = v } }
             0
-        } else if what & W != 0 { self.make(what & !W, arg >> 32, base, arg & 0xffff_ffff, ctx.tmp); 0 } else { if arg != 0 { self.send_home(what >> 32, arg as usize - 1, base, ctx.dump) } self.one(what as u32 as usize, (what >> 32) as usize, base) };
+        } else if what & W != 0 { self.make(what & !W, arg >> 32, base, arg & 0xffff_ffff, ctx.tmp); 0 } else {
+            if arg != 0 { self.send_home(what >> 32, arg as usize - 1, base, ctx.dump) }
+            let held = self.handling();
+            let r = self.one(what as u32 as usize, (what >> 32) as usize, base);
+            self.vm.st.outer.truncate(held);
+            r
+        };
         self.leave(ctx, saved);
         r
     }
@@ -636,13 +650,61 @@ impl Back for Bridge<'_, '_> {
     fn native(&mut self, ctx: &mut Ctx, what: u64, args: &[Val]) -> u64 {
         // (these run Python code)
         if let (host::nat::GEN, Some(Val::Gen(g))) = (what & 255 << 56, args.first()) { if let Some(r) = self.gen_here(ctx, g) { return r } }
-        if matches!(what & 255 << 56, host::nat::REST | host::nat::GEN) { let s = self.enter(ctx); let r = self.do_native(ctx, what, args); self.leave(ctx, s); return r }
+        if what & 255 << 56 == host::nat::OP { return self.sure(ctx, what, args) }
+        if matches!(what & 255 << 56, host::nat::REST | host::nat::GEN) {
+            let (s, held) = (self.enter(ctx), self.handling());
+            let r = self.do_native(ctx, what, args);
+            self.vm.st.outer.truncate(held);
+            self.leave(ctx, s);
+            return r;
+        }
         self.do_native(ctx, what, args)
     }
     #[inline]
     fn free(&mut self, v: Val) { self.vm.free_value(v) }
 }
 impl Bridge<'_, '_> {
+    /// Tell the engine which exception the frames around this code handle, before it runs Python
+    /// code. The length `outer` had.
+    fn handling(&mut self) -> usize {
+        let n = self.vm.st.outer.len();
+        let e = self.f.as_deref().and_then(|f| f.excs.last()).or_else(|| self.up.and_then(|f| f.excs.last())).cloned();
+        if let Some(e) = e { let at = self.vm.st.frames.len(); self.vm.st.outer.push((at, e)) }
+        n
+    }
+    /// One instruction without a frame, on its operands. The answer is that of `one`.
+    fn sure(&mut self, ctx: &mut Ctx, what: u64, args: &[Val]) -> u64 {
+        let (unit, pc) = ((what >> 32) as usize & 0x7f_ffff, what as u32 as usize);
+        let Some(co) = self.vm.st.jit.as_ref().and_then(|c| c.units.get(unit)).map(|u| u.code.clone()) else { return 3 };
+        if trace() { if let Some(c) = self.vm.st.jit.as_mut() { *c.sures.entry((unit as u32, pc as u32)).or_default() += 1 } }
+        let saved = self.enter(ctx);
+        let held = self.handling();
+        let r = if self.vm.st.nest > 5000 || ptl_rt::stack::low(900 << 10) { Ok(Sure::Frame) } else if what & host::nat::HELD != 0 {
+            let own = args.to_vec();
+            self.vm.nested(|vm| vm.sure(&co, co.ops()[pc], &own))
+        } else { self.vm.nested(|vm| vm.sure(&co, co.ops()[pc], args)) };
+        self.vm.st.outer.truncate(held);
+        let r = match r {
+            Ok(Sure::Val(v)) => { ctx.give(0, v); 0 }
+            Ok(Sure::Two(x, y)) => { ctx.give(0, x); ctx.give(1, y); 0 }
+            Ok(Sure::Next) => 0,
+            Ok(Sure::Jump) => 1,
+            // (it was not charged for yet)
+            Ok(Sure::Frame) => { self.vm.st.fuel += 1; self.pc = pc; 3 }
+            Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 }
+        };
+        self.leave(ctx, saved);
+        r
+    }
+    /// A compiled function ends: its registers let go of what they hold.
+    fn clear(&mut self, base: u64, n: usize) {
+        for i in 0..n {
+            let Some(c) = self.vm.st.jit.as_mut() else { return };
+            let at = (base - c.stack.as_ptr() as u64) as usize / 16 + i;
+            let v = c.stack.get_mut(at).map(std::mem::take).unwrap_or_default();
+            if v.tag() >= tag::STR && host::last(&v) { self.vm.free_value(v) }
+        }
+    }
     /// Machine code wants the next value of a generator that has machine code too: that goes on in
     /// the same context. 0: the value is in `tmp`.
     fn gen_here(&mut self, ctx: &mut Ctx, g: &Rc<GenObj>) -> Option<u64> {
@@ -732,11 +794,10 @@ impl Bridge<'_, '_> {
         matches!(v, Some(Val::NFunc(i)) if *i < crate::builtins::FRAME_FUNCS as u64)
     }
     /// An instruction entered function `nf`, which has no machine code: the interpreter runs it to
-    /// its end, and machine code goes on. Where that would show (who the caller is, which exceptions
-    /// are handled) or the stack is short, machine code leaves instead.
+    /// its end, and machine code goes on. Where that would show (who the caller is) or the stack is
+    /// short, machine code leaves instead.
     fn inside(&mut self, mut nf: Box<Frame>, unit: usize, base: u64) -> u64 {
-        let handles = |f: &Frame| !f.excs.is_empty();
-        let shows = nf.gen.is_some() || !matches!(nf.ret, Ret::Reg(_) | Ret::Init(..)) || self.f.as_deref().is_some_and(|f| handles(f)) || self.up.is_some_and(handles);
+        let shows = nf.gen.is_some() || !matches!(nf.ret, Ret::Reg(_) | Ret::Init(..));
         if shows || self.vm.names_callers() || self.vm.st.nest > 5000 || ptl_rt::stack::low(900 << 10) { self.push = Some(nf); return 3 }
         let ret = std::mem::replace(&mut nf.ret, Ret::Entry);
         let callee = self.vm.st.jit.as_ref().and_then(|c| match c.units[unit].code.ops().get(self.pc.wrapping_sub(1)) { Some(Op::CallEx { f: r, .. } | Op::Call { s: r, .. } | Op::CallKw { s: r, .. }) => Some(*r), _ => None }).and_then(|r| {
@@ -848,12 +909,12 @@ impl<'h> Vm<'h> {
         if c.facts.iter().any(|(k, n, f)| !f.same(&Fact::of(self, k, *n))) || !c.aboves.iter().all(above) {
             c.reset();
             if trace() { eprintln!("[jit] a class changed: all code goes") }
-            if c.epoch > 8 { self.st.jit_off = true }
+            if c.epoch > 8 { self.st.jit_off = true; self.st.jit_dead = true }
         }
         self.st.jit = Some(c);
     }
     fn jit_ready(&mut self) -> bool {
-        if self.st.jit.is_none() { self.st.jit = ptl_rt::sandbox::outside(Compiler::new).map(Box::new); if self.st.jit.is_none() { self.st.jit_off = true } }
+        if self.st.jit.is_none() { self.st.jit = ptl_rt::sandbox::outside(Compiler::new).map(Box::new); if self.st.jit.is_none() { self.st.jit_off = true; self.st.jit_dead = true } }
         self.st.jit.is_some()
     }
     fn look(&mut self, co: &CodeRt) {
@@ -934,7 +995,7 @@ impl<'h> Vm<'h> {
         if let Some((u, _, at)) = self.st.jit.as_mut().and_then(|c| c.left.take()) { u.lost.set(u.lost.get() + (at - fuel).clamp(0, 20_000)) }
     }
     /// The program has a module that asks for the line of its caller.
-    fn names_callers(&mut self) -> bool {
+    pub fn names_callers(&mut self) -> bool {
         let n = self.st.mods.len();
         let Some(c) = self.st.jit.as_mut() else { return true };
         if c.callers.0 != n { c.callers = (n, ["logging", "warnings"].iter().any(|m| self.st.modmap.contains_key(*m))) }
@@ -1099,7 +1160,7 @@ impl<'h> Vm<'h> {
         if h <= HOT || !co.code().simple || co.code().npos as usize != n || n > 15 || self.st.fuel < 0 { return None }
         let all = me.into_iter().chain(args);
         let u = self.func_unit(co, all.clone())?;
-        let (unit, at) = { let c = self.st.jit.as_ref()?; (c.units[u as usize].clone(), c.entries.get(&u).copied().unwrap_or(0)) };
+        let (unit, at) = { let c = self.st.jit.as_ref()?; (c.units[u as usize].clone(), c.entries.get(u as usize).copied().unwrap_or(0)) };
         if at == 0 || unit.tags.len() != n || self.st.depth >= self.st.limit { return None }
         self.hot_run(Some(func), &unit, at, all)
     }
@@ -1114,7 +1175,7 @@ impl<'h> Vm<'h> {
         let func = func.filter(|f| Rc::ptr_eq(&f.code, &co));
         if h <= HOT || c.nfree > 0 && func.is_none() || nf.pc != 0 || nf.ns.is_some() || nf.gen.is_some() || nf.throw.is_some() || co.idx == co.unit.main || n > 15 || self.st.fuel < 0 { return Err(nf) }
         let Some(u) = self.func_unit(&co, nf.regs[..n].iter()) else { return Err(nf) };
-        let Some((unit, at)) = self.st.jit.as_ref().map(|c| (c.units[u as usize].clone(), c.entries.get(&u).copied().unwrap_or(0))) else { return Err(nf) };
+        let Some((unit, at)) = self.st.jit.as_ref().map(|c| (c.units[u as usize].clone(), c.entries.get(u as usize).copied().unwrap_or(0))) else { return Err(nf) };
         if at == 0 || unit.tags.len() != n || self.st.depth >= self.st.limit { return Err(nf) }
         match self.hot_run(func, &unit, at, nf.regs[..n].iter()) { Some(r) => { self.recycle(nf); Ok(r) } None => Err(nf) }
     }
@@ -1241,7 +1302,7 @@ impl<'h> Vm<'h> {
     pub fn hot_call(&mut self, f: &mut Box<Frame>, d: u16, a: usize, n: usize, func: &Rc<FuncObj>) -> R<Hot> {
         let co = func.code.clone();
         let Some(u) = self.func_unit(&co, f.regs[a..a + n].iter()) else { return Ok(Hot::On) };
-        let (unit, at) = { let Some(c) = &self.st.jit else { return Ok(Hot::On) }; (c.units[u as usize].clone(), c.entries.get(&u).copied().unwrap_or(0)) };
+        let (unit, at) = { let Some(c) = &self.st.jit else { return Ok(Hot::On) }; (c.units[u as usize].clone(), c.entries.get(u as usize).copied().unwrap_or(0)) };
         if at == 0 || unit.tags.len() != n || self.st.depth >= self.st.limit { return Ok(Hot::On) }
         let mut words = [0u64; 16];
         if n > 15 { return Ok(Hot::On) }
@@ -1299,6 +1360,11 @@ impl<'h> Vm<'h> {
                 let (k, x) = (shapes.of(i), c.sites.entry((co as *const CodeRt as usize, pc as u32)).or_default());
                 if !x.right.contains(&k) && x.right.len() < 5 { x.right.push(k) }
                 match &x.class { None => x.class = Some(cls.clone()), Some(o) if Rc::ptr_eq(o, cls) => {} _ => x.other = true }
+            } } }
+            // `type(x)`: the shape of `x`
+            if let (Op::Call { s, n: 1, .. }, Val::Class(k)) = (op, v) { if k.builtin && k.sym == crate::sym::s::type_ { if let Val::Inst(i) = reg(s + 1) {
+                let (k, x) = (shapes.of(i), c.sites.entry((co as *const CodeRt as usize, pc as u32)).or_default());
+                if k == 0 || !x.shapes.is_empty() && x.shapes[0] != k { x.many = true } else if x.shapes.is_empty() { x.shapes.push(k) }
             } } }
             if matches!(v, Val::Inst(_)) && !call || matches!(v, Val::Func(_) | Val::Class(_)) && call || matches!(v, Val::Class(_)) && matches!(op, Op::CallMethod { .. }) {
                 let x = c.sites.entry((co as *const CodeRt as usize, pc as u32)).or_default();

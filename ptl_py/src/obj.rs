@@ -67,7 +67,7 @@ fn make_builtin(n: Sym, name: &str, native: Bt, base: Option<Rc<ClassObj>>) -> R
     if n == s::ExceptionGroup { let e = builtin_class(s::Exception); mro.insert(1.min(mro.len()), e.clone()); bases.push(e) }
     Rc::new(ClassObj {
         name: RefCell::new(Rc::new(PStr::new(name.to_string()))), sym: n, native, builtin: true, bases, mro, dict: Default::default(), order: Default::default(), meta: None,
-        flags: Cell::default(), subs: Default::default(), cache: Default::default(), cache_ver: Cell::new(0), id: 0x100 + n, slot: Cell::new(0), del: Cell::new(false), root: Cell::new(0),
+        flags: Cell::default(), subs: Default::default(), cache: Default::default(), cache_ver: Cell::new(0), id: 0x100 + n, slot: Cell::new(0), del: Cell::new(false), root: Cell::new(0), most: Cell::new(0),
     })
 }
 /// The class object of a builtin type or exception (one per thread, never changed by programs).
@@ -661,6 +661,7 @@ impl Vm<'_> {
                 Other::Static(f) | Other::ClassM(f) => { let f = f.clone(); self.nested(|vm| vm.setattr(&f, n, v)) }
                 Other::Nd(_) => crate::nd::setattr(self, o, n, v),
                 Other::Stream(_) => Ok(()),
+                Other::Complex(..) => { let t = format!("'complex' object has no attribute '{}' and no __dict__ for setting new attributes", self.nm(n)); self.err(s::AttributeError, t) }
                 _ => self.no_attr(o, n),
             },
             Val::Dict(d) if d.isdefault && n == s::default_factory => { *d.factory.borrow_mut() = if v.is_none() { None } else { Some(v) }; Ok(()) }
@@ -669,7 +670,7 @@ impl Vm<'_> {
             _ => {
                 if crate::types::has_method(bt(o), n) { let t = format!("'{}' object attribute '{}' is read-only", self.type_name(o), self.nm(n)); return self.err(s::AttributeError, t) }
                 let t = format!("'{}' object has no attribute '{}'", self.type_name(o), self.nm(n));
-                let t = if matches!(o, Val::Int(_) | Val::Str(_) | Val::Float(_) | Val::List(_) | Val::Dict(_) | Val::Tuple(_) | Val::Set(_)) { format!("{t} and no __dict__ for setting new attributes") } else { t };
+                let t = if matches!(o, Val::Str(_) | Val::Bytes(_) | Val::Range(_) | Val::Slice(_) | Val::Gen(_) | Val::Iter(_) | Val::NFunc(_) | Val::NMethod(_)) || o.plain() || matches!(o, Val::List(_) | Val::Dict(_) | Val::Tuple(_) | Val::Set(_)) { format!("{t} and no __dict__ for setting new attributes") } else { t };
                 self.err(s::AttributeError, t)
             }
         }
@@ -724,7 +725,9 @@ impl Vm<'_> {
                 _ => {}
             }
         }
-        if fl.slots && self.own_attr(i, n).is_none() && !self.slot_ok(&c, n)? {
+        // (`object()` itself has no room for attributes)
+        let bare = c.builtin && c.native == Bt::Object && matches!(i.load, Load::None);
+        if bare || fl.slots && self.own_attr(i, n).is_none() && !self.slot_ok(&c, n)? {
             let known = self.class_get(&c, n).is_some();
             let t = if known { format!("'{}' object attribute '{}' is read-only", self.class_name(&c), self.nm(n)) } else { format!("'{}' object has no attribute '{}' and no __dict__ for setting new attributes", self.class_name(&c), self.nm(n)) };
             return self.err(s::AttributeError, t);
@@ -1080,7 +1083,7 @@ impl Vm<'_> {
         if let std::collections::hash_map::Entry::Vacant(e) = dict.entry(s::__doc__) { e.insert(Val::None); order.push(s::__doc__) }
         let c = Rc::new(ClassObj {
             name: RefCell::new(name), sym: 0, native, builtin: false, bases: bs, mro, dict: RefCell::new(dict), order: RefCell::new(order), meta: meta.clone(), flags: Cell::default(), subs: Default::default(),
-            cache: Default::default(), cache_ver: Cell::new(0), id: next_id(), slot: Cell::new(0), del: Cell::new(false), root: Cell::new(0),
+            cache: Default::default(), cache_ver: Cell::new(0), id: next_id(), slot: Cell::new(0), del: Cell::new(false), root: Cell::new(0), most: Cell::new(0),
         });
         c.track();
         for b in &c.bases { if !b.builtin { b.subs.borrow_mut().push(Rc::downgrade(&c)) } }

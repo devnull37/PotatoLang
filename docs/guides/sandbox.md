@@ -138,7 +138,7 @@ Useful flags (`potato sandbox --help` lists all of them):
 | `--allow-host DOMAIN` | Allow `requests.*` to one domain (exact, or `*.example.com`) |
 | `--input NAME=JSON` | Bind a typed input before the program runs |
 | `--receipt`, `--json` | Print the receipt instead of the program output |
-| `--no-jit`, `--no-deterministic`, `--seed N` | Run on the VM only, use the real clock, set the RNG seed |
+| `--no-jit`, `--no-deterministic`, `--seed N` | Make no machine code (both engines), use the real clock, set the RNG seed |
 
 Exit codes: 0 ok, 1 error or capability denied, 2 bad usage, 4 budget exceeded.
 
@@ -353,7 +353,11 @@ Both packages have zero dependencies.
 platform; sessions (and callers with less than 1 MiB of stack left) use a worker thread with an
 8 MiB stack. Nothing recurses without a bound on the native stack: the parsers stop deep source with
 `E100`, Python code gets a `RecursionError` before the stack runs low, and very deep values are
-freed without recursion. The full Python engine is Rust without `unsafe` code. The checker and the
+freed without recursion. The full Python engine is Rust without `unsafe` code. Its
+machine code compiler for hot loops and functions is not: `ptl_pyjit` is a small crate with `unsafe`
+code over Cranelift, and generated code reads and writes the engine's own memory. Fuel, memory, time
+and capability checks are the same there. `--no-jit` (`with_jit(false)` in Rust) runs Python without
+any machine code, for hosts that prefer a smaller trusted base; results and fuel do not change. The checker and the
 runtime both enforce the policy:
 
 - Effects a program declares (FFI `extern` functions, `os.environ`) are refused before it runs.

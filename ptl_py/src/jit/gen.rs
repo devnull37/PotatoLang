@@ -138,6 +138,8 @@ pub struct Gen<'a, 'c, 'h> {
     dropf: ptl_pyjit::ir::FuncRef,
     pub leafs: [Option<ptl_pyjit::ir::FuncRef>; ptl_pyjit::LEAFS],
     pub nativef: Option<ptl_pyjit::ir::FuncRef>,
+    /// Where a function ends with an exception.
+    thrown: Option<Block>,
 }
 
 pub fn mf() -> MemFlagsData { MemFlagsData::trusted() }
@@ -162,7 +164,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let total = n + p.gl.len();
         let v = b.ins().load(types::I64, mf(), ctx, off::FUEL);
         b.def_var(fuel, v);
-        Ok(Gen { b, c, vm, at, fresh: false, leafs: [None; ptl_pyjit::LEAFS], nativef: None, todo: BTreeSet::new(), done: BTreeSet::new(), st: vec![DEAD; total], vi: vec![None; total], vf: vec![None; total], va: vec![None; total], ctx, base, gp, ext, fuel, blocks: BTreeMap::new(), exits: vec![], pending: vec![], places: HashMap::new(), no: None, changed: false, pc: 0, rest: 0, skip: false, n, host, dropf, p })
+        Ok(Gen { b, c, vm, at, fresh: false, leafs: [None; ptl_pyjit::LEAFS], nativef: None, thrown: None, todo: BTreeSet::new(), done: BTreeSet::new(), st: vec![DEAD; total], vi: vec![None; total], vf: vec![None; total], va: vec![None; total], ctx, base, gp, ext, fuel, blocks: BTreeMap::new(), exits: vec![], pending: vec![], places: HashMap::new(), no: None, changed: false, pc: 0, rest: 0, skip: false, n, host, dropf, p })
     }
 
     // ---------------------------------------------------------------------------------- small parts
@@ -323,6 +325,12 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     }
     fn flush_exits(&mut self) {
         if let Some(no) = self.no { self.go(no); let e = self.k(tag::REFUSED as i64); self.b.ins().return_(&[e]); }
+        if let Some(b) = self.thrown {
+            self.go(b);
+            self.store(self.base, self.ctx, off::SP);
+            let (t, z) = (self.k(tag::THREW as i64), self.k(0));
+            self.b.ins().return_(&[t, z]);
+        }
         if self.pending.is_empty() { return }
         let tail = self.cold();
         for _ in 0..3 { self.b.append_block_param(tail, types::I64); }
@@ -485,6 +493,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     /// Let the interpreter do this one instruction. `jump`: where it may go besides on.
     pub fn slow(&mut self, op: Op, jump: Option<usize>) -> G<()> {
         if !flow::single(&op) && (self.p.func || !flow::framed(&op)) { return self.leave(Why::Cold) }
+        if self.surely(op, jump)? { return Ok(()) }
         let (mut reads, mut writes, mut takes) = (vec![], vec![], vec![]);
         let _ = flow::operands(&op, &mut |r, u| if !(CONST..GLOBAL).contains(&r) { match u { Use::Read => reads.push(r), Use::Write => writes.push(r), Use::Take => { reads.push(r); takes.push(r) } } });
         // what the instruction reads, what something borrows, and globals: the engine puts them home.
@@ -539,6 +548,102 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         self.go(cont);
         Ok(())
     }
+    /// Let the engine do this one instruction on its operands: no frame is needed. `false`: not here.
+    fn surely(&mut self, op: Op, jump: Option<usize>) -> G<bool> {
+        // (operands, those that are used up, results)
+        let (regs, temps, outs): (Vec<Reg>, (Reg, usize), Vec<Reg>) = match op {
+            Op::Call { d, s, n } | Op::CallMethod { d, s, n, .. } | Op::CallKw { d, s, n, .. } => ((s..=s + n as Reg).collect(), (s, n as usize + 1), vec![d]),
+            Op::CallEx { d, f, a, k } => (vec![f, a, k], (k, 1), vec![d]),
+            Op::GetAttr { d, a, .. } | Op::Un { d, a, .. } | Op::Not { d, a } | Op::GetIter { d, a } | Op::ForIter { d, it: a, .. } => (vec![a], (0, 0), vec![d]),
+            Op::SetAttr { a, v, .. } => (vec![a, v], (0, 0), vec![]),
+            Op::DelAttr { a, .. } | Op::JT { a, .. } | Op::JF { a, .. } => (vec![a], (0, 0), vec![]),
+            Op::GetItem { d, a, i: b } | Op::Add { d, a, b } | Op::Sub { d, a, b } | Op::Mul { d, a, b } | Op::Bin { d, a, b, .. } | Op::Cmp { d, a, b, .. } | Op::IAdd { d, a, b } | Op::IBin { d, a, b, .. } | Op::Format { d, a, spec: b, .. } => (vec![a, b], (0, 0), vec![d]),
+            Op::SetItem { a, i, v } | Op::DictPut { d: a, k: i, v } => (vec![a, i, v], (0, 0), vec![]),
+            Op::DelItem { a, i } | Op::JCmp { a, b: i, .. } | Op::SetAdd { l: a, a: i } | Op::ListExtend { l: a, a: i } | Op::DictMerge { d: a, a: i, .. } => (vec![a, i], (0, 0), vec![]),
+            Op::ForPair { a, b, it, .. } => (vec![it], (0, 0), vec![a, b]),
+            Op::Unpack { s, n: 2, a } => (vec![a], (0, 0), vec![s, s + 1]),
+            _ => return Ok(false),
+        };
+        if regs.len() > 40 { return Ok(false) }
+        let mut a = vec![];
+        for r in regs {
+            let v = if r < CONST {
+                let l = self.loc(r);
+                match self.st[l].t {
+                    T::Any => V { t: tag::POLY, v: self.base, known: Known::No, loc: l, lit: None },
+                    T::Range | T::Count | T::Walk(_) => { self.send_home(l)?; V { t: tag::POLY, v: self.base, known: Known::No, loc: l, lit: None } }
+                    T::Tag(t) if t != tag::UNB => self.read(r, t)?,
+                    _ => return Ok(false),
+                }
+            } else { self.read(r, tag::POLY)? };
+            if v.t == tag::UNB || v.t == tag::VIRT { return Ok(false) }
+            a.push(v);
+        }
+        let held = if a.iter().any(|v| v.loc >= self.n && v.loc != usize::MAX) { nat::HELD } else { 0 };
+        self.publish()?;
+        let r = self.send(nat::OP | held | (self.p.unit as u64) << 32 | self.pc as u64, &a)?;
+        self.fuel_in();
+        self.reload_globals();
+        self.forget_globals();
+        let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
+        let (cont, more) = (self.b.create_block(), self.cold());
+        self.b.ins().brif(r, more, &[], cont, &[]);
+        self.go(more);
+        if let Some(t) = jump {
+            let (taken, odd) = (self.b.create_block(), self.b.create_block());
+            let c = self.b.ins().icmp_imm_u(IntCC::Equal, r, 1);
+            self.b.ins().brif(c, taken, &[], odd, &[]);
+            self.go(odd);
+            self.failed(r, x, None)?;
+            self.go(taken);
+            self.goto(t)?;
+        } else { self.failed(r, x, None)? }
+        self.go(cont);
+        // (first the results: what is let go below may run code that uses the same place)
+        let got: Vec<(Value, Value)> = (0..outs.len()).map(|i| (self.load(types::I64, self.ctx, off::TMP + 16 * i as i32), self.load(types::I64, self.ctx, off::TMP + 16 * i as i32 + 8))).collect();
+        if self.vm.st.fin { for i in 0..temps.1 { let l = self.loc(temps.0 + i as Reg); if self.st[l].heapy { let z = self.k(0); self.st[l].dirty = false; self.put_home(l, z, z, true); self.st[l].heapy = false } } }
+        self.used(temps.0, temps.1);
+        let want = if outs.len() == 1 { self.p.fb[self.pc][1] } else { tag::POLY };
+        for (d, (t, v)) in outs.iter().zip(got) { self.def_any(*d, t, v, true, if want == tag::UNB { tag::POLY } else { want }) }
+        Ok(true)
+    }
+    /// `x += y` for two texts: `d` gives its reference away, so that the text can grow in place.
+    pub fn grow(&mut self, op: Op, d: Reg, a: Reg, y: V) -> G<()> {
+        let (ld, la) = (self.loc(d), self.loc(a));
+        if matches!(self.st[ld].t, T::Range | T::Count | T::Walk(_) | T::Super(_) | T::Dead | T::Tag(tag::UNB)) || y.loc == ld && ld != la || ld != la && a >= CONST { return self.slow(op, None) }
+        self.publish()?;
+        for l in [ld, la] { if self.st[l].dirty { self.send_home(l)? } }
+        let (h, o) = self.home(ld);
+        let (t, w) = (self.load(types::I64, h, o), self.load(types::I64, h, o + 8));
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, t, tag::STR as i64);
+        self.need(ok);
+        let z = self.k(0);
+        if la != ld {
+            let v = self.get(la, tag::STR);
+            let same = self.b.ins().icmp(IntCC::Equal, v, w);
+            self.need(same);
+            self.dec(t, w);
+            self.put_home(la, z, z, false);
+            self.st[la] = Rs { heapy: false, ..DEAD };
+        }
+        self.put_home(ld, z, z, false);
+        self.store(t, self.ctx, off::TMP);
+        self.store(w, self.ctx, off::TMP + 8);
+        let r = self.send(nat::GROW, &[y])?;
+        self.fuel_in();
+        let (t, v) = (self.load(types::I64, self.ctx, off::TMP), self.load(types::I64, self.ctx, off::TMP + 8));
+        self.put_home(ld, t, v, false);
+        self.st[ld] = Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: tag::STR, known: Known::No };
+        let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
+        let (bad, fine) = (self.cold(), self.b.create_block());
+        self.b.ins().brif(r, bad, &[], fine, &[]);
+        self.go(bad);
+        self.failed(r, x, None)?;
+        self.go(fine);
+        self.put(ld, tag::STR, v);
+        self.st[ld].t = T::Tag(tag::STR);
+        Ok(())
+    }
     /// The engine answered `r`, not 0: go to the `except` part of this unit when that is an error
     /// it catches; else leave at `x`. `fuel`: the count before the rest of the block is paid for.
     pub fn failed(&mut self, r: Value, x: Block, fuel: Option<Value>) -> G<()> {
@@ -581,14 +686,12 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let rest = std::mem::take(&mut self.rest);
         self.fuel_out();
         self.rest = rest;
+        // (the engine empties the registers of this activation too)
+        for l in self.n..self.st.len() { if self.st[l].dirty { self.send_home(l)? } }
         let r = self.call_host(W_THROW, self.p.unit as u64 | (self.pc as u64 + 1) << 32);
         self.b.def_var(self.fuel, was);
-        let ok = self.b.create_block();
-        self.b.ins().brif(r, x, &[], ok, &[]);
-        self.go(ok);
-        self.empty()?;
-        let (t, z) = (self.k(tag::THREW as i64), self.k(0));
-        self.b.ins().return_(&[t, z]);
+        let end = match self.thrown { Some(b) => b, None => { let b = self.cold(); self.thrown = Some(b); b } };
+        self.b.ins().brif(r, x, &[], end, &[]);
         self.st = keep;
         Ok(())
     }
@@ -753,7 +856,9 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 self.pc = i;
                 self.rest = (end - i - 1) as i64;
                 let op = self.p.code.ops()[i];
+                let size = self.b.func.dfg.num_insts();
                 if self.p.bad[i] && !matches!(op, Op::Loop { .. } | Op::Jmp { .. } | Op::Ret { .. } | Op::ForIter { .. } | Op::ForPair { .. }) { self.slow(op, flow::target(&op).map(|t| t as usize))? } else { self.op(op)? }
+                if super::trace() { let n = self.b.func.dfg.num_insts() - size; let e = self.c.sizes.entry(format!("{op:?}").split(' ').next().unwrap_or("").to_string()).or_default(); e.0 += 1; e.1 += n }
                 if self.pc == usize::MAX || flow::ends(&op) { open = false; break }
                 // what nobody reads again needs no home
                 let i = i + self.skip as usize;
@@ -803,6 +908,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     /// `yield a`.
     fn give(&mut self, a: Reg) -> G<()> {
         let mut x = self.read(a, self.p.fb[self.pc][2])?;
+        if x.t == tag::UNB && a >= GLOBAL { return self.leave(Why::Cold) }
         if x.t == tag::VIRT { self.send_home(x.loc)?; x = self.read(a, tag::POLY)? }
         let pc = self.pc;
         let (t, v) = if x.t == tag::POLY {
@@ -944,6 +1050,8 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         match op {
             Op::Mov { d, a } => {
                 let x = self.read(a, ha)?;
+                // (a name that is not bound yet: the interpreter looks it up)
+                if x.t == tag::UNB && a >= GLOBAL { return self.leave(Why::Cold) }
                 if x.t == tag::VIRT {
                     let (l, m) = (x.loc, self.loc(d));
                     if self.st[l].t != T::Range { return self.slow(op, None) }
@@ -1106,9 +1214,11 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             }
             Op::SetAdd { l, a } => {
                 let (x, v) = (self.read(l, tag::SET)?, self.read(a, ha)?);
-                if x.t != tag::SET || !matches!(v.t, tag::STR | tag::INT | tag::BOOL | tag::NONE) { return self.slow(op, None) }
+                if x.t != tag::SET || !matches!(v.t, tag::STR | tag::INT | tag::BOOL | tag::NONE | tag::TUPLE) { return self.slow(op, None) }
+                let deep = v.t == tag::TUPLE;
+                if deep { self.fuel_out() }
                 let r = self.leaf(leaf::SET_ADD, 0, &[x, v]);
-                return self.or_slow(op, r, true);
+                return self.or_slow(op, r, true, deep);
             }
             Op::DictPut { d, k, v } => {
                 let (x, k, v) = (self.read(d, tag::DICT)?, self.read(k, ha)?, self.read(v, hb)?);
@@ -1310,7 +1420,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let k = self.index(k, n);
         let e = self.b.ins().iadd(p, k);
         let reg = self.b.ins().iadd_imm_u(x.v, (self.at.rc + self.at.list_reg) as i64);
-        self.replace(op, e, v, reg)
+        self.replace(op, e, x, v, reg)
     }
     /// `l.append(v)` for the instruction `op`; `false`: not here.
     pub fn append(&mut self, op: Op, l: V, v: V) -> G<bool> {
@@ -1415,6 +1525,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         })
     }
     fn compare(&mut self, op: CmpOp, a: Reg, b: Reg, fb: [u8; 4]) -> G<Option<Value>> {
+        let by_word = |t: u8| matches!(t, tag::NONE | tag::BOOL | tag::INT | tag::NFUNC | tag::MODULE | tag::INST | tag::LIST | tag::DICT | tag::SET | tag::CLASS | tag::FUNC);
         let (x, y) = (self.read(a, fb[2])?, self.read(b, fb[3])?);
         let num = |t: u8| matches!(t, tag::INT | tag::BOOL);
         let is = matches!(op, CmpOp::Is | CmpOp::IsNot);
@@ -1422,11 +1533,15 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         if matches!(op, CmpOp::In | CmpOp::NotIn) { let r = self.contains(x, y); return Ok(r.map(|r| if op == CmpOp::In { r } else { self.b.ins().bxor_imm_u(r, 1) })) }
         if x.t == tag::POLY || y.t == tag::POLY {
             if is {
-                let v = match (x.t, y.t) { (tag::POLY, tag::NONE) => x, (tag::NONE, tag::POLY) => y, _ => return Ok(None) };
+                // one of unknown type and one that is compared by its word
+                let (v, k) = if x.t == tag::POLY { (x, y) } else { (y, x) };
+                if !by_word(k.t) { return Ok(None) }
                 let (h, o) = self.home(v.loc);
                 let t = self.load(types::I64, h, o);
                 self.need(t);
-                return Ok(Some(self.b.ins().icmp_imm_u(if op == CmpOp::Is { IntCC::Equal } else { IntCC::NotEqual }, t, tag::NONE as i64)));
+                let mut c = self.b.ins().icmp_imm_u(IntCC::Equal, t, k.t as i64);
+                if k.t != tag::NONE { let w = self.load(types::I64, h, o + 8); let e = self.b.ins().icmp(IntCC::Equal, w, k.v); c = self.b.ins().band(c, e) }
+                return Ok(Some(if op == CmpOp::Is { c } else { self.b.ins().bxor_imm_u(c, 1) }));
             }
             return self.order(op, x, y);
         }
@@ -1445,9 +1560,9 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let eq = matches!(op, CmpOp::Eq | CmpOp::Ne);
         if x.t == tag::INST && !is { return self.inst_compare(op, x, y) }
         if is {
-            // the same object: numbers, and what the engine compares by value, stay with it
-            if x.t != y.t { return Ok(if heap(x.t) && heap(y.t) { Some(self.b.ins().iconst(types::I8, (op == CmpOp::IsNot) as i64)) } else { None }) }
-            if !matches!(x.t, tag::INST | tag::LIST | tag::DICT | tag::SET | tag::CLASS | tag::FUNC) { return Ok(None) }
+            // the same object: what the engine compares by value stays with it
+            if x.t != y.t { return Ok(Some(self.b.ins().iconst(types::I8, (op == CmpOp::IsNot) as i64))) }
+            if !by_word(x.t) { return Ok(None) }
             return Ok(Some(self.b.ins().icmp(if op == CmpOp::Is { IntCC::Equal } else { IntCC::NotEqual }, x.v, y.v)));
         }
         if x.t == tag::STR && y.t == tag::STR {
@@ -1628,6 +1743,18 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 let Some(a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
                 return self.native(op, Some(d), nat::CLASS | c as u64, &a, false, (sr, n + 1));
             }
+            Known::Class(s::type_) if n == 1 => {
+                let x = self.read(sr + 1, tag::POLY)?;
+                let c = match x.t { tag::INT => s::int, tag::FLOAT => s::float, tag::BOOL => s::bool_, tag::STR => s::str_, tag::LIST => s::list, tag::TUPLE => s::tuple, _ => 0 };
+                if c != 0 {
+                    let v = self.c.ext_val(&Val::Class(crate::obj::builtin_class(c)));
+                    let v = self.load(types::I64, self.ext, v as i32 * 8);
+                    self.used(sr, 2);
+                    self.def(d, tag::CLASS, v, Known::Class(c));
+                    return Ok(());
+                }
+                if x.t == tag::INST && self.type_of(d, sr, x)? { return Ok(()) }
+            }
             Known::Class(s::super_) if n == 2 => return self.super_(op, d, sr),
             Known::Class(c) if n <= 3 && !matches!(c, s::BaseExceptionGroup | s::ExceptionGroup) && crate::obj::builtin_class(c).is_exc() => {
                 let Some(mut a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
@@ -1640,6 +1767,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     }
     fn ret(&mut self, a: Reg) -> G<()> {
         let mut x = self.read(a, self.p.fb[self.pc][2])?;
+        if x.t == tag::UNB && a >= GLOBAL { return self.leave(Why::Cold) }
         if x.t == tag::VIRT { self.send_home(x.loc)?; x = self.read(a, tag::POLY)? }
         let (t, v) = if x.t == tag::POLY {
             let (h, o) = self.home(x.loc);

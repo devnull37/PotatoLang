@@ -22,8 +22,9 @@ path = "src/main.rs"
 
 [features]
 default = ["jit"]
-# P4 typed-HIR lowering; the VM-only/wasm build stays dependency-free of Cranelift.
-jit = ["dep:ptl_jit"]
+# Machine code: typed-HIR lowering for the static dialects, and hot loops and functions of the full
+# Python engine. The VM-only/wasm build stays dependency-free of Cranelift.
+jit = ["dep:ptl_jit", "ptl_py/jit"]
 # Count executed instruction pairs in the VM and print the top ones to stderr at the end of a
 # run (to find superinstruction candidates). Slow; for development only.
 vm-profile = []
@@ -33,7 +34,7 @@ ptl_jit = { path = "../ptl_jit", optional = true }
 ptl_vm = { path = "../ptl_vm" }
 ptl_rt = { path = "../ptl_rt" }
 ptl_tensor = { path = "../ptl_tensor" }
-ptl_py = { path = "../ptl_py" }
+ptl_py = { path = "../ptl_py", default-features = false }
 
 [profile.release]
 opt-level = 3

@@ -80,6 +80,9 @@ pub struct State {
     pub cur_locals: Option<Rc<DictObj>>,
     pub cur_mod: u32,
     pub cur_exc: Vec<Val>,
+    /// Exceptions that a frame handles while native code runs for it, each with the number of frames
+    /// below: such a frame is not among `frames`.
+    pub outer: Vec<(usize, Val)>,
     pub result: Val,
     pub id: u32,
     pub ids: u32,
@@ -118,8 +121,11 @@ pub struct State {
     /// Machine code of this VM, once something is hot.
     #[cfg(feature = "jit")]
     pub jit: Option<Box<crate::jit::Compiler>>,
+    /// No machine code: the host said so, or (`jit_dead`) it cannot work in this state any more.
     #[cfg(feature = "jit")]
     pub jit_off: bool,
+    #[cfg(feature = "jit")]
+    pub jit_dead: bool,
     /// Instructions left to run in the mode that notes types (0: not in that mode).
     pub looking: u32,
 }
@@ -152,12 +158,14 @@ impl State {
         let id = VMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         State {
             prof: None, names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), sys_modules: None, frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
-            class_ver: 1, facts: 1, shapes: Default::default(), chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], result: Val::Unbound,
+            class_ver: 1, facts: 1, shapes: Default::default(), chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], outer: vec![], result: Val::Unbound,
             calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false, looking: 0,
             #[cfg(feature = "jit")]
             jit: None,
             #[cfg(feature = "jit")]
             jit_off: false,
+            #[cfg(feature = "jit")]
+            jit_dead: false,
         }
     }
 }
@@ -166,6 +174,7 @@ impl Drop for State {
         let mods = std::mem::take(&mut self.mods);
         self.frames.clear();
         self.cur_exc.clear();
+        self.outer.clear();
         self.result = Val::None;
         self.retval = Val::None;
         drop(mods);
@@ -471,10 +480,11 @@ impl<'h> Vm<'h> {
     /// Run native code. A panic in it (an engine bug) raises instead of taking the host down.
     #[inline]
     pub fn guard<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let outer = self.st.outer.len();
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self))) {
             Ok(Ok(r)) => { self.settle()?; Ok(r) }
             Ok(e) => e,
-            Err(_) => self.err(s::SystemError, "internal error in a built-in function"),
+            Err(_) => { self.st.outer.truncate(outer); self.err(s::SystemError, "internal error in a built-in function") }
         }
     }
 
@@ -746,7 +756,17 @@ impl<'h> Vm<'h> {
     }
     /// The exception being handled now, looking outwards.
     fn handled(&self, f: &Frame) -> Option<Val> {
-        f.excs.last().or_else(|| self.st.frames.iter().rev().find_map(|f| f.excs.last())).cloned()
+        let (n, e) = self.st.outer.last().map_or((0, None), |x| (x.0, Some(&x.1)));
+        f.excs.last().or_else(|| self.st.frames.iter().skip(n).rev().find_map(|f| f.excs.last())).or(e).cloned()
+    }
+    /// Run `f` for a frame that handles `e` meanwhile, if anything.
+    pub fn handling<T>(&mut self, e: Option<Val>, f: impl FnOnce(&mut Self) -> T) -> T {
+        let Some(e) = e else { return f(self) };
+        let n = self.st.outer.len();
+        self.st.outer.push((self.st.frames.len(), e));
+        let r = f(self);
+        self.st.outer.truncate(n);
+        r
     }
     pub fn set_context(&self, e: &Val, f: &Frame) {
         let Some(c) = self.handled(f) else { return };
@@ -1419,20 +1439,7 @@ impl<'h> Vm<'h> {
                 Op::SetUpdate { l, a } => { let v = get!(a).clone(); if let Val::Set(o) = f.regs[l as usize].clone() { f.pc = pc; tri!(self.set_update(&o, &v)) } }
                 Op::DictMerge { d, a, call } => {
                     let v = get!(a).clone();
-                    if let Val::Dict(o) = f.regs[d as usize].clone() {
-                        f.pc = pc;
-                        if call {
-                            let Some(t) = tri!(self.mapping_items(&v)) else { let t = self.type_name(&v); bail!(self.error(s::TypeError, &format!("argument after ** must be a mapping, not {t}"))) };
-                            for (k, v) in t {
-                                let Some(ks) = k.as_str().cloned() else { bail!(self.error(s::TypeError, "keywords must be strings")) };
-                                if o.d.borrow().get_str(&ks.s).is_some() { bail!(self.error(s::TypeError, &format!("got multiple values for keyword argument '{}'", ks.s))) }
-                                tri!(self.dict_set(&o, k, v));
-                            }
-                        } else if !tri!(self.dict_copy(&o, &v)) {
-                            let Some(t) = tri!(self.mapping_items(&v)) else { let t = self.type_name(&v); bail!(self.error(s::TypeError, &format!("'{t}' object is not a mapping"))) };
-                            for (k, v) in t { tri!(self.dict_set(&o, k, v)) }
-                        }
-                    }
+                    if let Val::Dict(o) = f.regs[d as usize].clone() { f.pc = pc; tri!(self.merge_into(&o, &v, call)) }
                 }
                 Op::ListToTuple { d, a } => { let v = if let Val::List(l) = &f.regs[a as usize] { std::mem::take(&mut *l.v.borrow_mut()) } else { vec![] }; set!(d, Val::tuple(v)) }
 
@@ -1496,7 +1503,8 @@ impl<'h> Vm<'h> {
                         continue;
                     }
                     let o = std::mem::take(&mut f.regs[si]);
-                    let v = tri!(self.call_method(&o, name, &f.regs[si + 1..si + 1 + n as usize], NO_KW));
+                    let a = &f.regs[si + 1..si + 1 + n as usize];
+                    let v = tri!(if f.excs.is_empty() { self.call_method(&o, name, a, NO_KW) } else { self.handling(f.excs.last().cloned(), |vm| vm.call_method(&o, name, a, NO_KW)) });
                     drop(o);
                     set!(d, v);
                 }
@@ -1516,7 +1524,7 @@ impl<'h> Vm<'h> {
                             if !(c.is_gen || c.is_async) { enter!(Flow::Push(nf)) }
                             Self::make_gen(nf)
                         }
-                        c => tri!(self.call(c, &args, &kws)),
+                        c => tri!(self.handling(f.excs.last().cloned(), |vm| vm.call(c, &args, &kws))),
                     };
                     set!(d, v);
                 }
@@ -1868,6 +1876,10 @@ impl<'h> Vm<'h> {
     #[inline]
     #[allow(clippy::too_many_arguments)]
     fn op_call(&mut self, f: &mut Frame, co: &Rc<CodeRt>, d: u16, sr: u16, n: usize, off: usize, kw: Kw) -> R<Option<Flow>> {
+        match f.excs.last() { None => self.op_call_in(f, co, d, sr, n, off, kw), e => { let e = e.cloned(); self.handling(e, |vm| vm.op_call_in(f, co, d, sr, n, off, kw)) } }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn op_call_in(&mut self, f: &mut Frame, co: &Rc<CodeRt>, d: u16, sr: u16, n: usize, off: usize, kw: Kw) -> R<Option<Flow>> {
         let si = sr as usize;
         let a0 = si + off;
         let v = match &f.regs[si] {
@@ -1917,6 +1929,260 @@ impl<'h> Vm<'h> {
         } else { let mut nf = self.bind(func, None, &f.regs[a..a + n], kw)?; nf.ret = Ret::Reg(d); nf };
         if c.is_gen || c.is_async { let g = Self::make_gen(nf); self.put(f, d, g); return Ok(None) }
         Ok(Some(Flow::Push(nf)))
+    }
+}
+
+/// What became of an instruction that machine code asked for.
+#[cfg(feature = "jit")]
+pub enum Sure { /// Its result.
+    Val(Val), Two(Val, Val), /// No result: go on.
+    Next, /// Go to its target.
+    Jump, /// It needs the frame: the interpreter does it.
+    Frame }
+#[cfg(feature = "jit")]
+impl Vm<'_> {
+    /// Do what `op` does, with its operands in `a` (they stay), as `step` does it.
+    pub fn sure(&mut self, co: &Rc<CodeRt>, op: Op, a: &[Val]) -> R<Sure> {
+        let v = match op {
+            Op::Call { .. } | Op::CallMethod { .. } | Op::CallKw { .. } | Op::CallEx { .. } => return self.sure_call(co, op, a),
+            Op::GetAttr { n, .. } => self.getattr(&a[0], n)?,
+            Op::SetAttr { n, .. } => { self.sure_set(&a[0], n, &a[1])?; return Ok(Sure::Next) }
+            Op::DelAttr { n, .. } => { self.delattr(&a[0], n)?; return Ok(Sure::Next) }
+            Op::GetItem { .. } => {
+                let v = match (&a[0], &a[1]) {
+                    (Val::List(l), Val::Int(i)) => { let l = l.v.borrow(); let k = if *i < 0 { *i + l.len() as i64 } else { *i }; l.get(k as usize).cloned() }
+                    (Val::Tuple(l), Val::Int(i)) => { let k = if *i < 0 { *i + l.len() as i64 } else { *i }; l.get(k as usize).cloned() }
+                    (Val::Dict(t), Val::Str(k)) => { let t = t.d.borrow(); t.find_str(k.hash(), &k.s).map(|i| t.e[i].v.clone()) }
+                    _ => None,
+                };
+                match v { Some(v) => v, None => self.getitem(&a[0], &a[1])? }
+            }
+            Op::SetItem { .. } => {
+                if let (Val::List(l), Val::Int(i)) = (&a[0], &a[1]) {
+                    l.note(&a[2]);
+                    let mut b = l.v.borrow_mut();
+                    let k = if *i < 0 { *i + b.len() as i64 } else { *i };
+                    if let Some(x) = b.get_mut(k as usize) { let old = std::mem::replace(x, a[2].clone()); drop(b); drop(old); return Ok(Sure::Next) }
+                }
+                self.setitem(&a[0], &a[1], a[2].clone())?;
+                return Ok(Sure::Next);
+            }
+            Op::DelItem { .. } => { self.delitem(&a[0], &a[1])?; return Ok(Sure::Next) }
+            Op::Add { .. } => self.sure_sum(BinOp::Add, &a[0], &a[1], false)?,
+            Op::Sub { .. } => self.sure_sum(BinOp::Sub, &a[0], &a[1], false)?,
+            Op::Mul { .. } => self.sure_sum(BinOp::Mul, &a[0], &a[1], false)?,
+            // (a long text grows in place there)
+            Op::IAdd { .. } if matches!((&a[0], &a[1]), (Val::Str(x), Val::Str(_)) if x.s.len() > 1000) => return Ok(Sure::Frame),
+            Op::IAdd { .. } => self.sure_sum(BinOp::Add, &a[0], &a[1], true)?,
+            Op::Bin { op, .. } => self.sure_sum(op, &a[0], &a[1], false)?,
+            Op::IBin { op, .. } => self.sure_sum(op, &a[0], &a[1], true)?,
+            Op::Un { op, .. } => match (op, &a[0]) {
+                (UnOp::Neg, Val::Int(n)) if *n != i64::MIN => Val::Int(-n),
+                (UnOp::Neg, Val::Float(x)) => Val::float(-x.get()),
+                (op, v) => self.unary(op, v)?,
+            },
+            Op::Cmp { op, .. } => match (&a[0], &a[1]) {
+                (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => Val::bool(int_cmp(op, *x, *y)),
+                (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => Val::bool(float_cmp(op, x.get(), y.get())),
+                (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => Val::bool(x.s == y.s),
+                (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne => Val::bool(x.s != y.s),
+                (x, y) => self.compare(op, x, y)?,
+            },
+            Op::JCmp { op, want, .. } => {
+                let r = match (&a[0], &a[1]) {
+                    (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => int_cmp(op, *x, *y),
+                    (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => float_cmp(op, x.get(), y.get()),
+                    (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => x.s == y.s,
+                    (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne => x.s != y.s,
+                    (x, y) => { let v = self.compare(op, x, y)?; self.truth(&v)? }
+                };
+                return Ok(if r == want { Sure::Jump } else { Sure::Next });
+            }
+            Op::JT { .. } | Op::JF { .. } => { let r = self.truth(&a[0])?; return Ok(if r == matches!(op, Op::JT { .. }) { Sure::Jump } else { Sure::Next }) }
+            Op::Not { .. } => Val::bool(!self.truth(&a[0])?),
+            Op::SetAdd { .. } => { if let Val::Set(o) = &a[0] { self.set_add(o, a[1].clone())?; } return Ok(Sure::Next) }
+            Op::DictPut { .. } => { if let Val::Dict(o) = &a[0] { self.dict_set(o, a[1].clone(), a[2].clone())? } return Ok(Sure::Next) }
+            Op::DictMerge { call, .. } => { if let Val::Dict(o) = &a[0] { self.merge_into(o, &a[1], call)? } return Ok(Sure::Next) }
+            Op::ListExtend { .. } => {
+                let xs = match self.collect(&a[1]) {
+                    Ok(xs) => xs,
+                    Err(e) if self.is_exc(&e, s::TypeError) && !self.is_iterable(&a[1]) => { let t = self.type_name(&a[1]); return Err(self.error(s::TypeError, &format!("Value after * must be an iterable, not {t}"))) }
+                    Err(e) => return Err(e),
+                };
+                if let Val::List(l) = &a[0] { l.v.borrow_mut().extend(xs) }
+                return Ok(Sure::Next);
+            }
+            Op::GetIter { .. } => match &a[0] {
+                Val::List(l) => Val::iter(It::List(l.clone(), 0)),
+                Val::Range(r) => Val::iter(It::Range(r.start, r.step, r.len())),
+                v => self.iter(v)?,
+            },
+            Op::Format { conv, .. } => match (&a[0], &a[1], conv) {
+                (Val::Str(x), Val::Str(p), 0) if p.s.is_empty() => Val::Str(x.clone()),
+                (Val::Int(n), Val::Str(p), 0) if p.s.is_empty() => { let mut b = String::with_capacity(20); push_int(&mut b, *n); Val::string(b) }
+                (v, p, _) => self.format_conv(v, p, conv)?,
+            },
+            Op::ForIter { .. } => match self.next(&a[0])? { Some(v) => v, None => return Ok(Sure::Jump) },
+            Op::ForPair { .. } => {
+                let p = match &a[0] { Val::Iter(i) => self.pair(i), _ => Pair::Slow };
+                match p {
+                    Pair::Two(x, y) => return Ok(Sure::Two(x, y)),
+                    Pair::End => return Ok(Sure::Jump),
+                    Pair::Slow => { let Some(v) = self.next(&a[0])? else { return Ok(Sure::Jump) }; return self.sure_two(&v) }
+                }
+            }
+            Op::Unpack { n: 2, .. } => return self.sure_two(&a[0]),
+            _ => return Ok(Sure::Frame),
+        };
+        Ok(Sure::Val(v))
+    }
+    /// `{**v}` into `o`; `call`: the keywords of a call.
+    fn merge_into(&mut self, o: &Rc<DictObj>, v: &Val, call: bool) -> R<()> {
+        if !call && self.dict_copy(o, v)? { return Ok(()) }
+        if let Val::Dict(t) = v { if t.d.borrow().iter().next().is_none() { return Ok(()) } }
+        let Some(t) = self.mapping_items(v)? else {
+            let t = self.type_name(v);
+            return Err(self.error(s::TypeError, &if call { format!("argument after ** must be a mapping, not {t}") } else { format!("'{t}' object is not a mapping") }));
+        };
+        for (k, v) in t {
+            if call {
+                let Some(ks) = k.as_str() else { return Err(self.error(s::TypeError, "keywords must be strings")) };
+                if o.d.borrow().get_str(&ks.s).is_some() { return Err(self.error(s::TypeError, &format!("got multiple values for keyword argument '{}'", ks.s))) }
+            }
+            self.dict_set(o, k, v)?;
+        }
+        Ok(())
+    }
+    fn sure_two(&mut self, v: &Val) -> R<Sure> {
+        let two = match v {
+            Val::Tuple(t) if t.len() == 2 => Some((t[0].clone(), t[1].clone())),
+            Val::List(l) => match &l.v.borrow()[..] { [x, y] => Some((x.clone(), y.clone())), _ => None },
+            _ => None,
+        };
+        let (x, y) = match two { Some(p) => p, None => { let mut xs = self.unpack(v, 2)?.into_iter(); (xs.next().unwrap_or_default(), xs.next().unwrap_or_default()) } };
+        Ok(Sure::Two(x, y))
+    }
+    fn sure_set(&mut self, o: &Val, n: Sym, v: &Val) -> R<()> {
+        if let Val::Inst(i) = o {
+            let c = i.cls();
+            let fl = c.flags.get();
+            if c.cache_ver.get() == self.st.class_ver && fl.desc >> (n & 63) & 1 == 0 && !fl.setattr {
+                let mut old = None;
+                if let Attrs::Vec(xs) = &mut *i.attrs.borrow_mut() { if let Some(x) = xs.iter_mut().find(|x| x.0 == n) { i.note(v); old = Some(std::mem::replace(&mut x.1, v.clone())) } }
+                if old.is_some() { return Ok(()) }
+            }
+        }
+        self.setattr(o, n, v.clone())
+    }
+    /// An operator on two values, as `step` does it.
+    fn sure_sum(&mut self, op: BinOp, x: &Val, y: &Val, inplace: bool) -> R<Val> {
+        Ok(match (op, x, y) {
+            (BinOp::Add, Val::Int(a), Val::Int(b)) if a.checked_add(*b).is_some() => Val::Int(a + b),
+            (BinOp::Sub, Val::Int(a), Val::Int(b)) if a.checked_sub(*b).is_some() => Val::Int(a - b),
+            (BinOp::Mul, Val::Int(a), Val::Int(b)) if a.checked_mul(*b).is_some() => Val::Int(a * b),
+            (BinOp::Add | BinOp::Sub | BinOp::Mul, Val::Float(_) | Val::Int(_), Val::Float(_)) | (BinOp::Add | BinOp::Sub | BinOp::Mul, Val::Float(_), Val::Int(_)) => {
+                let f = |v: &Val| match v { Val::Float(x) => x.get(), Val::Int(n) => *n as f64, _ => 0.0 };
+                let (a, b) = (f(x), f(y));
+                Val::float(match op { BinOp::Add => a + b, BinOp::Sub => a - b, _ => a * b })
+            }
+            (BinOp::Div, Val::Float(x), Val::Float(y)) if y.get() != 0.0 => Val::float(x.get() / y.get()),
+            (BinOp::Div, Val::Int(x), Val::Int(y)) if *y != 0 && x.unsigned_abs() < 1 << 53 && y.unsigned_abs() < 1 << 53 => Val::float(*x as f64 / *y as f64),
+            (BinOp::FloorDiv, Val::Int(x), Val::Int(y)) if *y > 0 => Val::Int(x.div_euclid(*y)),
+            (BinOp::Mod, Val::Int(x), Val::Int(y)) if *y > 0 => Val::Int(x.rem_euclid(*y)),
+            (BinOp::And, Val::Int(x), Val::Int(y)) => Val::Int(x & y),
+            (BinOp::Or, Val::Int(x), Val::Int(y)) => Val::Int(x | y),
+            (BinOp::Xor, Val::Int(x), Val::Int(y)) => Val::Int(x ^ y),
+            (BinOp::Shr, Val::Int(x), Val::Int(y)) if *y >= 0 => Val::Int(x >> (*y).min(63)),
+            _ => self.binop(op, x, y, inplace)?,
+        })
+    }
+    fn sure_call(&mut self, co: &Rc<CodeRt>, op: Op, a: &[Val]) -> R<Sure> {
+        if self.st.fuel < 0 { self.refill()? }
+        match op {
+            Op::Call { .. } => self.call_here(&a[0], None, &a[1..], NO_KW),
+            Op::CallKw { kw, .. } => {
+                let names = &co.code().kwnames[kw as usize];
+                let np = a.len() - 1 - names.len();
+                for (i, k) in names.iter().enumerate() { if names[..i].contains(k) { return Err(self.error(s::SyntaxError, "keyword argument repeated")) } }
+                let kws: Vec<(Sym, Val)> = names.iter().copied().zip(a[1 + np..].iter().cloned()).collect();
+                self.call_here(&a[0], None, &a[1..1 + np], &kws)
+            }
+            Op::CallMethod { name, .. } => {
+                let mut look = false;
+                match &a[0] {
+                    Val::Inst(i) => {
+                        let c = i.cls();
+                        let own = match &*i.attrs.borrow() { Attrs::Vec(v) => v.iter().any(|x| x.0 == name), Attrs::Dict(_) => true };
+                        if !own { if let Some(m) = self.class_get(&c, name).filter(|m| matches!(m, Val::Func(_)) && !c.flags.get().getattribute) { return self.call_here(&m, Some(&a[0]), &a[1..], NO_KW) } }
+                        look = c.flags.get().getattribute;
+                    }
+                    Val::Other(o) => if let Other::Super { cls, me, ty } = &o.o {
+                        if !matches!(me, Val::Class(_)) { if let Some(x @ Val::Func(_)) = self.super_get(ty, cls, name) { return self.call_here(&x, Some(me), &a[1..], NO_KW) } }
+                    },
+                    Val::Module(_) | Val::Class(_) => look = true,
+                    _ => {}
+                }
+                if look { let c = self.getattr(&a[0], name)?; return self.call_here(&c, None, &a[1..], NO_KW) }
+                if self.names_callers() { return Ok(Sure::Frame) }
+                Ok(Sure::Val(self.call_method(&a[0], name, &a[1..], NO_KW)?))
+            }
+            _ => {
+                if matches!(&a[0], Val::NFunc(i) if *i < crate::builtins::FRAME_FUNCS as u64) || self.names_callers() { return Ok(Sure::Frame) }
+                let args = if let Val::List(l) = &a[1] { std::mem::take(&mut *l.v.borrow_mut()) } else { vec![] };
+                let mut kws = vec![];
+                if let Val::Dict(t) = &a[2] { for e in t.d.borrow().iter() { if let Some(n) = e.k.as_str() { kws.push((self.st.names.sym(&n.s), e.v.clone())) } } }
+                let v = self.call(&a[0], &args, &kws)?;
+                drop(args);
+                if self.st.fin && has_final() { self.finalize()? }
+                Ok(Sure::Val(v))
+            }
+        }
+    }
+    /// Call `f` (on `me`) as `op_call` does it, but run Python code to its end.
+    fn call_here(&mut self, f: &Val, me: Option<&Val>, args: &[Val], kw: Kw) -> R<Sure> {
+        if let Val::NFunc(i) = f {
+            if *i < crate::builtins::FRAME_FUNCS as u64 { return Ok(Sure::Frame) }
+            self.st.fuel -= 4;
+            return Ok(Sure::Val(self.guard(|vm| (crate::builtins::FUNCS[*i as usize].2)(vm, args, kw))?));
+        }
+        // (a module that asks for the line of its caller)
+        if self.names_callers() { return Ok(Sure::Frame) }
+        let v = match f {
+            Val::Func(func) => self.call_func(func, me, args, kw)?,
+            Val::Bound(b) if matches!(b.f, Val::Func(_)) => { let Val::Func(func) = &b.f else { return Ok(Sure::Frame) }; self.call_func(func, Some(&b.me), args, kw)? }
+            Val::Class(c) if !c.builtin && c.native == Bt::Object => {
+                self.refresh(c);
+                let fl = c.flags.get();
+                let init = if !fl.new && fl.init && !fl.abstract_ && !self.meta_call(c) { self.class_get(c, s::__init__) } else { None };
+                if let Some(Val::Func(init)) = init {
+                    let inst = Val::Inst(InstObj::new(c.clone(), Load::None));
+                    let r = self.call_func(&init, Some(&inst), args, kw)?;
+                    if !r.is_none() { let t = self.type_name(&r); return Err(self.error(s::TypeError, &format!("__init__() should return None, not '{t}'"))) }
+                    inst
+                } else { self.instantiate(c, args, kw)? }
+            }
+            _ => self.call(f, args, kw)?,
+        };
+        if self.st.fin && has_final() { self.finalize()? }
+        Ok(Sure::Val(v))
+    }
+    fn call_func(&mut self, func: &Rc<FuncObj>, me: Option<&Val>, args: &[Val], kw: Kw) -> R<Val> {
+        if kw.is_empty() { if let Some(r) = self.hot_native(func, me, args) { return r } }
+        let f = self.bind(func, me, args, kw)?;
+        self.start(f, Some(func))
+    }
+    /// `x += y` for a text that nobody else holds grows it in place. The sum, and what happened.
+    pub fn grow_text(&mut self, mut x: Val, y: &Val) -> (Val, R<()>) {
+        if let (Val::Str(a), Val::Str(b)) = (&mut x, y) {
+            if !Rc::ptr_eq(a, b) { if let Some(a) = Rc::get_mut(a) {
+                let grow = a.s.len() + b.s.len() > a.s.capacity();
+                let n = a.s.len();
+                a.append(b);
+                if grow && n > 1 << 16 { if let Err(e) = sandbox::reserve(0).map_err(Box::<Er>::from).and_then(|()| self.tick(n as u64 / 64)) { return (x, Err(e)) } }
+                return (x, Ok(()));
+            } }
+        }
+        match self.binop(BinOp::Add, &x, y, true) { Ok(v) => (v, Ok(())), Err(e) => (x, Err(e)) }
     }
 }
 
