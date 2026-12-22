@@ -878,6 +878,11 @@ impl Gen<'_, '_, '_> {
                 let got = match self.st[l].t { T::Tag(t) => t, _ => tag::POLY };
                 self.twin(op, cold, end, before, Some((d, got)), true)
             }
+            tag::STR if n == 0 && matches!(name, s::isspace | s::isdigit | s::isdecimal | s::isnumeric | s::isalpha | s::isalnum | s::isupper | s::islower) || n == 1 && matches!(name, s::startswith | s::endswith) && self.is_text(sr + 1) => {
+                let mut a = vec![x];
+                if n == 1 { a.push(self.read(sr + 1, tag::STR)?) }
+                self.answer(op, d, leaf::TEXT, name as u64, &a, 2 + n as i64, (sr, n + 1))
+            }
             t if super::host::method_ok(t, name) => {
                 let Some(mut a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
                 a.insert(0, x);
@@ -885,6 +890,21 @@ impl Gen<'_, '_, '_> {
             }
             _ => self.slow(op, None),
         }
+    }
+    /// Whether register `r` holds (or held, so far) a text.
+    fn is_text(&self, r: Reg) -> bool { let r = self.st[self.loc(r)]; match r.t { T::Tag(t) => t == tag::STR, T::Any => r.pred == tag::STR, _ => false } }
+    /// `d` is the answer of small helper `i`, 0 or 1; for any other answer the interpreter does `op`.
+    fn answer(&mut self, op: Op, d: Reg, i: usize, w: u64, a: &[V], fuel: i64, temps: (Reg, usize)) -> G<()> {
+        let r = self.leaf(i, w, a);
+        let before = self.st.clone();
+        let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
+        let ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, r, 2);
+        self.b.ins().brif(ok, yes, &[], cold, &[]);
+        self.go(yes);
+        self.spend(fuel);
+        self.used(temps.0, temps.1);
+        self.def(d, tag::BOOL, r, Known::No);
+        self.twin(op, cold, end, before, Some((d, tag::BOOL)), true)
     }
     /// A method that already has its object, known by its number in the compiler's list.
     pub fn call_bound(&mut self, op: Op, d: Reg, sr: Reg, n: usize, k: u32) -> G<()> {
@@ -921,6 +941,21 @@ impl Gen<'_, '_, '_> {
         if let ("math", [x]) = (module, &a[..]) {
             if x.t == tag::FLOAT || x.t == tag::INT {
                 if let Some(v) = self.math(name, *x)? { self.spend(4); self.used(sr, 2); self.def(d, v.0, v.1, Known::No); return Ok(()) }
+            }
+        }
+        if let ("builtins", "ord" | "chr", [x]) = (module, name, &a[..]) {
+            if x.t == if name == "ord" { tag::STR } else { tag::INT } {
+                let (i, t) = if name == "ord" { (leaf::ORD, tag::INT) } else { (leaf::CHR, tag::STR) };
+                let r = self.leaf(i, 0, &[*x]);
+                let before = self.st.clone();
+                let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
+                let no = if t == tag::INT { self.b.ins().icmp_imm_s(IntCC::Equal, r, -1) } else { self.b.ins().icmp_imm_u(IntCC::Equal, r, 0) };
+                self.b.ins().brif(no, cold, &[], yes, &[]);
+                self.go(yes);
+                self.spend(4);
+                self.used(sr, 2);
+                self.def(d, t, r, Known::No);
+                return self.twin(op, cold, end, before, Some((d, t)), true);
             }
         }
         if a.is_empty() && matches!(name, "min" | "max" | "sum" | "sorted" | "any" | "all" | "len" | "callable" | "isinstance") || name == "isinstance" && n != 2 { return self.slow(op, None) }

@@ -53,6 +53,7 @@ pub fn slice_span(n: usize, a: Option<i64>, b: Option<i64>, step: i64) -> (i64, 
 }
 pub fn take_span<T: Clone>(v: &[T], (start, step, count): (i64, i64, usize)) -> Vec<T> {
     if step == 1 { return v[start as usize..start as usize + count].to_vec() }
+    if step == -1 && count > 0 { return v[start as usize + 1 - count..=start as usize].iter().rev().cloned().collect() }
     (0..count).map(|i| v[(start + i as i64 * step) as usize].clone()).collect()
 }
 
@@ -284,6 +285,19 @@ impl Vm<'_> {
         for (p, q) in x.iter().zip(y) { self.tick(1)?; if !self.eq(p, q)? { return self.compare(op, p, q) } }
         Ok(Val::bool(ord_ok(op, x.len().cmp(&y.len()))))
     }
+    /// The same as `compare` for tuples, without a step into the general code for numbers and texts.
+    fn tuple_lt(&mut self, x: &TupObj, y: &TupObj) -> R<bool> {
+        for (p, q) in x.iter().zip(y.iter()) {
+            self.tick(1)?;
+            match (p, q) {
+                (Val::Int(a), Val::Int(b)) => if a != b { return Ok(a < b) },
+                (Val::Str(a), Val::Str(b)) => if !Rc::ptr_eq(a, b) && a.s != b.s { return Ok(a.s < b.s) },
+                (Val::Float(a), Val::Float(b)) if !a.get().is_nan() && !b.get().is_nan() => if a.get() != b.get() { return Ok(a.get() < b.get()) },
+                _ => if !self.nested(|vm| vm.eq(p, q))? { return self.nested(|vm| { let r = vm.compare(CmpOp::Lt, p, q)?; vm.truth(&r) }) },
+            }
+        }
+        Ok(x.len() < y.len())
+    }
     /// `a < b` as a bool (sorting, heaps, min/max).
     #[inline]
     pub fn lt(&mut self, a: &Val, b: &Val) -> R<bool> {
@@ -291,6 +305,7 @@ impl Vm<'_> {
             (Val::Int(x), Val::Int(y)) => Ok(x < y),
             (Val::Float(x), Val::Float(y)) => Ok(x.get() < y.get()),
             (Val::Str(x), Val::Str(y)) => Ok(x.s < y.s),
+            (Val::Tuple(x), Val::Tuple(y)) => self.tuple_lt(x, y),
             _ => { let r = self.compare(CmpOp::Lt, a, b)?; if let Val::Bool(b) = r { Ok(b.get()) } else { self.truth(&r) } }
         }
     }
@@ -1287,6 +1302,16 @@ impl Vm<'_> {
             }
             _ => Val::None,
         })
+    }
+    /// `paste` of as many items as before, from a list that ends after this: the two change places.
+    /// `None`: not that case.
+    pub fn paste_last(&mut self, l: &Rc<ListObj>, n: usize, (start, step, count): (i64, i64, usize), from: &Rc<ListObj>) -> Option<R<()>> {
+        if step != 1 || Rc::strong_count(from) != 1 || Rc::weak_count(from) != 0 { return None }
+        let (mut to, mut xs) = (l.v.try_borrow_mut().ok()?, from.v.try_borrow_mut().ok()?);
+        if xs.len() != count || xs.iter().any(|x| x.nests()) || to[start as usize..start as usize + count].iter().any(|x| x.nests()) { return None }
+        if let Err(e) = self.room(count * 16).and_then(|()| self.tick(n as u64 / 64)) { return Some(Err(e)) }
+        to[start as usize..start as usize + count].swap_with_slice(&mut xs);
+        Some(Ok(()))
     }
     /// The part `sp` of a list of `n` items becomes `xs`.
     pub fn paste(&mut self, l: &Rc<ListObj>, n: usize, (start, step, count): (i64, i64, usize), mut xs: Vec<Val>) -> R<()> {

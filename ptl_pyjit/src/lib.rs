@@ -129,10 +129,10 @@ unsafe extern "C" fn native_call<H: Host>(ctx: *mut Ctx, what: u64, args: *const
     h.native(x, what, unsafe { std::slice::from_raw_parts(args, n as usize) })
 }
 /// Number of small helpers.
-pub const LEAFS: usize = 24;
+pub const LEAFS: usize = 32;
 fn leafs<H: Host>() -> [*const u8; LEAFS] {
     macro_rules! all { ($($i:literal)*) => { [$(leaf_call::<H, $i> as *const u8),*] } }
-    all!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23)
+    all!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31)
 }
 
 /// The functions generated code can call.

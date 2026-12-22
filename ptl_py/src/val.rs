@@ -545,15 +545,15 @@ impl SetTable {
             let probes = if i + PROBES <= mask { PROBES } else { 0 };
             for j in i..=i + probes {
                 let (eh, ek) = &self.t[j];
-                match ek {
-                    Val::Unbound => return Look::Missing,
-                    Val::Ellipsis if *eh == i64::MIN => {}
-                    _ => if *eh == h {
-                        match key_eq(ek, k) {
-                            Some(true) => return Look::Found(j),
-                            Some(false) => {}
-                            None => if !skip.contains(&j) { return Look::Ask(j) },
-                        }
+                if *eh != h { if matches!(ek, Val::Unbound) { return Look::Missing } continue }
+                match (ek, k) {
+                    (Val::Int(a), Val::Int(b)) => if a == b { return Look::Found(j) },
+                    (Val::Unbound, _) => return Look::Missing,
+                    (Val::Ellipsis, _) if h == i64::MIN => {}
+                    _ => match key_eq(ek, k) {
+                        Some(true) => return Look::Found(j),
+                        Some(false) => {}
+                        None => if !skip.contains(&j) { return Look::Ask(j) },
                     }
                 }
             }

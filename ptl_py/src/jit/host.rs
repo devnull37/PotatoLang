@@ -57,6 +57,13 @@ pub mod leaf {
     /// Exceptions being handled in this frame. Word 0 (exception): one more; 1: one less;
     /// 2 (exception, class): does it match? 0, 1, or 2: ask.
     pub const EXC: usize = 23;
+    /// (short ASCII str[, str]), word: the name of an `is…` method, `startswith` or `endswith` ->
+    /// 0, 1, or 2: ask.
+    pub const TEXT: usize = 24;
+    /// (str) -> the number of its only character, or -1: ask.
+    pub const ORD: usize = 25;
+    /// (int) -> the ASCII character as a string that lives as long as the engine, or 0.
+    pub const CHR: usize = 26;
 }
 /// Kinds of native calls: the high byte of the word.
 pub mod nat {
@@ -313,6 +320,29 @@ impl Bridge<'_, '_> {
                 1 => { if let Some(f) = &mut self.f { f.excs.pop(); } 0 }
                 _ => { vm.st.fuel = ctx.fuel; let Ok(r) = vm.exc_match(a, b) else { return 2 }; ctx.fuel = vm.st.fuel; r as u64 }
             },
+            leaf::TEXT => {
+                let Val::Str(t) = a else { return 2 };
+                let x = t.s.as_bytes();
+                if let Val::Str(p) = b { return if w == s::startswith as u64 { x.starts_with(p.s.as_bytes()) } else { x.ends_with(p.s.as_bytes()) } as u64 }
+                if x.len() >= 32 || !t.ascii() { return 2 }
+                let all = |f: fn(&u8) -> bool| !x.is_empty() && x.iter().all(f);
+                let cased = |yes: fn(&u8) -> bool, no: fn(&u8) -> bool| x.iter().any(yes) && !x.iter().any(no);
+                (match w as Sym {
+                    s::isspace => all(|c| matches!(c, 9..=13 | 28..=32)),
+                    s::isdigit | s::isdecimal | s::isnumeric => all(u8::is_ascii_digit),
+                    s::isalpha => all(u8::is_ascii_alphabetic),
+                    s::isalnum => all(u8::is_ascii_alphanumeric),
+                    s::isupper => cased(u8::is_ascii_uppercase, u8::is_ascii_lowercase),
+                    s::islower => cased(u8::is_ascii_lowercase, u8::is_ascii_uppercase),
+                    _ => return 2,
+                }) as u64
+            }
+            leaf::ORD => { let Val::Str(t) = a else { return u64::MAX }; let mut c = t.s.chars(); match (c.next(), c.next()) { (Some(c), None) => c as u64, _ => u64::MAX } }
+            leaf::CHR => {
+                let Val::Int(c @ 0..=127) = a else { return 0 };
+                if vm.st.chars.is_empty() { let _ = vm.chr('a'); }
+                vm.st.chars.get(*c as usize).map_or(0, |v| ptl_pyjit::words(v)[1])
+            }
             leaf::PUSH => {
                 let Val::List(l) = a else { return 0 };
                 if w == 1 { l.note(b) }
@@ -394,6 +424,10 @@ impl Bridge<'_, '_> {
                 let part = |v: &Val| match v { Val::Int(n) => Some(*n), _ => None };
                 let (p, q, step) = (part(&a[1]), part(&a[2]), part(&a[3]).unwrap_or(1));
                 if step == 0 { return 1 }
+                if let (Val::List(l), Some(Val::List(v))) = (&a[0], a.get(4)) {
+                    let n = l.v.borrow().len();
+                    if let Some(r) = vm.paste_last(l, n, crate::ops::slice_span(n, p, q, step), v) { ctx.fuel = vm.st.fuel; return self.outcome(ctx, r.map(|()| Val::None)) }
+                }
                 let (n, new) = match (&a[0], a.get(4)) {
                     (Val::List(l), Some(Val::List(v))) => (l.v.borrow().len(), Some(v.v.borrow().clone())),
                     (Val::List(l), Some(Val::Tuple(v))) => (l.v.borrow().len(), Some(v.to_vec())),
