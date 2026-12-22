@@ -34,6 +34,8 @@ const _: () = { let mut i = 0; while i < BTS.len() { assert!(BTS[i] as usize == 
 
 /// A Python value. Every payload is one 64-bit word: the compiler then moves a value in two
 /// registers, which makes the whole engine faster. `Flag`, `Real` and `Meth` exist for that.
+/// (`repr`: compiled code reads the tag, see `jit::tag`.)
+#[repr(u64)]
 pub enum Val {
     Unbound,
     None,
@@ -86,6 +88,7 @@ impl Real {
     pub fn new(x: f64) -> Real { Real(x.to_bits()) }
     #[inline(always)]
     pub fn get(self) -> f64 { f64::from_bits(self.0) }
+    pub fn from_bits(x: u64) -> Real { Real(x) }
 }
 /// A method of a built-in type: the type and the name.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -97,6 +100,7 @@ impl Meth {
     pub fn of(self) -> Bt { BTS[(self.0 >> 32) as usize] }
     #[inline]
     pub fn name(self) -> Sym { self.0 as Sym }
+    pub fn from_bits(x: u64) -> Meth { Meth(x) }
 }
 
 /// A size as `usize`; one that does not fit (32-bit hosts) is larger than any limit.
@@ -135,6 +139,17 @@ impl Val {
     pub fn put(&mut self, v: Val) {
         let old = std::mem::replace(self, v);
         if old.plain() { std::mem::forget(old) } else { drop(old) }
+    }
+}
+impl Val {
+    /// The number of the variant.
+    #[inline]
+    pub fn tag(&self) -> u8 {
+        match self {
+            Val::Unbound => 0, Val::None => 1, Val::NotImpl => 2, Val::Ellipsis => 3, Val::Bool(_) => 4, Val::Int(_) => 5, Val::Float(_) => 6, Val::NFunc(_) => 7, Val::NMethod(_) => 8, Val::Module(_) => 9,
+            Val::Str(_) => 10, Val::Big(_) => 11, Val::Bytes(_) => 12, Val::List(_) => 13, Val::Tuple(_) => 14, Val::Dict(_) => 15, Val::Set(_) => 16, Val::Range(_) => 17, Val::Slice(_) => 18, Val::Func(_) => 19,
+            Val::Bound(_) => 20, Val::Class(_) => 21, Val::Inst(_) => 22, Val::Iter(_) => 23, Val::Gen(_) => 24, Val::Cell(_) => 25, Val::Other(_) => 26,
+        }
     }
 }
 impl Default for Val {
@@ -671,6 +686,10 @@ pub struct CodeRt {
     pub hints: Vec<Cell<u8>>,
     /// Lazily made code objects of the same unit.
     pub siblings: CodeSet,
+    /// Work done in loops and calls of this code, about in instructions.
+    pub heat: Cell<i32>,
+    /// What the compiler knows about it, once it is hot.
+    pub prof: crate::jit::ProfCell,
 }
 impl CodeRt {
     #[inline]
@@ -909,6 +928,7 @@ impl Drop for GenObj {
     }
 }
 
+#[repr(u64)]
 pub enum It {
     Done,
     List(Rc<ListObj>, usize),
@@ -958,6 +978,7 @@ pub enum It {
 }
 pub struct TeeObj { pub it: Val, pub buf: RefCell<VecDeque<Val>>, pub base: Cell<usize> }
 pub struct IterObj { pub k: RefCell<It>, pub t: Bt, pub name: &'static str }
+impl It { pub const LIST: u64 = 1; pub const RANGE: u64 = 7; }
 impl Drop for IterObj { fn drop(&mut self) { bury(std::mem::replace(self.k.get_mut(), It::Done)) } }
 
 // ---------------------------------------------------------------------------------------- the rest

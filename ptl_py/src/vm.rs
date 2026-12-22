@@ -112,6 +112,13 @@ pub struct State {
     pub finalizing: bool,
     /// A global `result` counts as the result of this run.
     pub named_result: bool,
+    /// Machine code of this VM, once something is hot.
+    #[cfg(feature = "jit")]
+    pub jit: Option<Box<crate::jit::Compiler>>,
+    #[cfg(feature = "jit")]
+    pub jit_off: bool,
+    /// Instructions left to run in the mode that notes types (0: not in that mode).
+    pub looking: u32,
 }
 pub struct Vm<'h> { pub st: State, pub host: &'h mut dyn Host }
 impl std::ops::Deref for Vm<'_> { type Target = State; #[inline] fn deref(&self) -> &State { &self.st } }
@@ -143,7 +150,11 @@ impl State {
         State {
             prof: None, names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), sys_modules: None, frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
             class_ver: 1, chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], result: Val::Unbound,
-            calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false,
+            calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false, looking: 0,
+            #[cfg(feature = "jit")]
+            jit: None,
+            #[cfg(feature = "jit")]
+            jit_off: false,
         }
     }
 }
@@ -164,12 +175,18 @@ impl Drop for State {
     }
 }
 
-enum Flow {
+/// Modes of `step`.
+const RUN: u8 = 0;
+const NOTE: u8 = 1;
+#[cfg_attr(not(feature = "jit"), allow(dead_code))]
+const ONE: u8 = 2;
+
+pub enum Flow {
     /// A new frame starts; the current one waits.
     Push(Box<Frame>),
     Return(Val),
     Yield(Val),
-    /// Run the same instruction again: a global it needs has a value now.
+    /// Go on from the frame as it is: a global has a value now, or the mode changed.
     Again,
 }
 
@@ -350,7 +367,7 @@ impl<'h> Vm<'h> {
     fn code_rt(unit: &Arc<Unit>, idx: usize, module: u32, siblings: &crate::val::CodeSet) -> Rc<CodeRt> {
         if let Some(Some(c)) = siblings.borrow().get(idx) { return c.clone() }
         let c = &unit.codes[idx];
-        let rt = Rc::new(CodeRt { unit: unit.clone(), idx, module, consts: c.consts.iter().map(const_val).collect(), hints: vec![std::cell::Cell::new(0); c.ops.len()], siblings: siblings.clone() });
+        let rt = Rc::new(CodeRt { unit: unit.clone(), idx, module, consts: c.consts.iter().map(const_val).collect(), hints: vec![std::cell::Cell::new(0); c.ops.len()], siblings: siblings.clone(), heat: std::cell::Cell::new(crate::jit::warm()), prof: Default::default() });
         let mut all = siblings.borrow_mut();
         // (empty again when another copy of the session ended)
         if all.is_empty() { all.resize(unit.codes.len(), None) }
@@ -381,7 +398,7 @@ impl<'h> Vm<'h> {
     }
     /// Release what a finished frame holds, and keep the frame for another call.
     #[inline]
-    fn recycle(&mut self, mut f: Box<Frame>) {
+    pub fn recycle(&mut self, mut f: Box<Frame>) {
         let n = f.code.code().nregs as usize;
         for r in f.regs.iter_mut().take(n) { r.put(Val::Unbound) }
         if self.st.pool.len() >= 64 || f.regs.len() > 256 { return }
@@ -804,7 +821,7 @@ impl<'h> Vm<'h> {
         let mut f = first;
         if self.st.prof.is_some() { self.profile_call(&f.code) }
         loop {
-            let r = if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { Err(Box::new(Er::Exc(e))) } else { self.step(&mut f) };
+            let r = if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { Err(Box::new(Er::Exc(e))) } else if self.st.looking > 0 { self.step::<NOTE>(&mut f) } else { self.step::<RUN>(&mut f) };
             match r {
                 Ok(Flow::Push(new)) => {
                     if self.st.depth >= self.st.limit {
@@ -883,7 +900,7 @@ impl<'h> Vm<'h> {
         if let Some(up) = self.st.frames.pop() { let old = std::mem::replace(f, up); self.recycle(old) }
     }
     #[inline]
-    fn put(&mut self, f: &mut Frame, d: u16, v: Val) {
+    pub fn put(&mut self, f: &mut Frame, d: u16, v: Val) {
         if d < CONST { f.regs[d as usize].put(v) } else { self.st.mods[f.code.module as usize].g[(d - GLOBAL) as usize] = v }
     }
 
@@ -936,7 +953,8 @@ impl<'h> Vm<'h> {
 
     /// Execute instructions until control goes back to native code or something unusual happens
     /// (`run` handles that). Plain calls, returns and generator loops change `f` right here.
-    fn step(&mut self, f: &mut Box<Frame>) -> R<Flow> {
+    /// `M`: `RUN`, `NOTE` (note types for the compiler) or `ONE` (a single instruction).
+    fn step<const M: u8>(&mut self, f: &mut Box<Frame>) -> R<Flow> {
         'frame: loop {
         let co = &f.code.clone();
         let code: &Code = co.code();
@@ -963,7 +981,7 @@ impl<'h> Vm<'h> {
             }};
         }
         macro_rules! set {
-            ($d:expr, $v:expr) => {{ let d = $d; let v = $v; if d < CONST { f.regs[d as usize].put(v) } else { self.st.mods[module].g[(d - GLOBAL) as usize] = v } }};
+            ($d:expr, $v:expr) => {{ let d = $d; let v = $v; if M == NOTE { co.note_result(pc - 1, &v) } if d < CONST { f.regs[d as usize].put(v) } else { self.st.mods[module].g[(d - GLOBAL) as usize] = v } }};
         }
         macro_rules! arith {
             ($d:expr, $a:expr, $b:expr, $chk:ident, $op:tt, $bop:expr, $inp:expr) => {{
@@ -981,7 +999,7 @@ impl<'h> Vm<'h> {
         macro_rules! enter {
             ($fl:expr) => {
                 match $fl {
-                    Flow::Push(nf) if self.st.depth < self.st.limit && self.st.prof.is_none() => {
+                    Flow::Push(nf) if M != ONE && self.st.depth < self.st.limit && self.st.prof.is_none() => {
                         self.st.depth += 1;
                         let old = std::mem::replace(f, nf);
                         self.st.frames.push(old);
@@ -991,7 +1009,18 @@ impl<'h> Vm<'h> {
                 }
             };
         }
+        #[cfg(feature = "jit")]
+        let mut done = false;
         loop {
+            #[cfg(feature = "jit")]
+            {
+                if M == ONE { if done { f.pc = pc; return Ok(Flow::Again) } done = true }
+                if M == NOTE {
+                    if self.st.looking <= 1 { self.st.looking = 0; f.pc = pc; return Ok(Flow::Again) }
+                    self.st.looking -= 1;
+                    self.note_op(f, co, pc);
+                }
+            }
             let op = ops[pc];
             pc += 1;
             self.st.fuel -= 1;
@@ -1112,7 +1141,24 @@ impl<'h> Vm<'h> {
                     set!(d, v);
                 }
                 Op::Jmp { t } => pc = t as usize,
-                Op::Loop { t } => { pc = t as usize; if self.st.fuel < 0 { tri!(self.refill()) } }
+                Op::Loop { t } => {
+                    let span = pc as i32 - t as i32;
+                    pc = t as usize;
+                    if self.st.fuel < 0 { tri!(self.refill()) }
+                    if cfg!(feature = "jit") && M != ONE {
+                        let h = co.heat.get().saturating_add(span);
+                        co.heat.set(h);
+                        #[cfg(feature = "jit")]
+                        if h > crate::jit::HOT {
+                            f.pc = pc;
+                            match self.hot_loop(f, pc)? {
+                                crate::jit::Hot::On => if (M == NOTE) != (self.st.looking > 0) { return Ok(Flow::Again) },
+                                crate::jit::Hot::Moved => { if (M == NOTE) != (self.st.looking > 0) { return Ok(Flow::Again) } continue 'frame }
+                                crate::jit::Hot::Flow(fl) => enter!(fl),
+                            }
+                        }
+                    }
+                }
                 Op::JT { a, t } => {
                     let v = match get!(a) { Val::Bool(b) => b.get(), Val::Int(n) => *n != 0, Val::None => false, v => { let v = v.clone(); f.pc = pc; tri!(self.truth(&v)) } };
                     if v { pc = t as usize }
@@ -1263,7 +1309,22 @@ impl<'h> Vm<'h> {
                 Op::Call { d, s, n } => {
                     f.pc = pc;
                     if self.st.fuel < 0 { tri!(self.refill()) }
+                    #[cfg(feature = "jit")]
+                    if M != ONE { if let Val::Func(func) = &f.regs[s as usize] {
+                        let h = func.code.heat.get().saturating_add(12);
+                        func.code.heat.set(h);
+                        if h > crate::jit::HOT && func.code.code().simple && func.code.code().npos == n {
+                            let func = func.clone();
+                            match self.hot_call(f, d, s as usize + 1, n as usize, &func)? {
+                                // (the same call again, in the other mode)
+                                crate::jit::Hot::On => if (M == NOTE) != (self.st.looking > 0) { self.st.fuel += 1; f.pc = pc - 1; return Ok(Flow::Again) },
+                                crate::jit::Hot::Moved => { if (M == NOTE) != (self.st.looking > 0) { return Ok(Flow::Again) } continue 'frame }
+                                crate::jit::Hot::Flow(fl) => enter!(fl),
+                            }
+                        }
+                    } }
                     if let Some(fl) = tri!(self.op_call(f, co, d, s, n as usize, 1, NO_KW)) { enter!(fl) }
+                    if M == NOTE { co.note_result(pc - 1, get!(d)) }
                 }
                 Op::CallKw { d, s, n, kw } => {
                     f.pc = pc;
@@ -1334,7 +1395,7 @@ impl<'h> Vm<'h> {
                     f.pc = pc;
                     if self.st.prof.is_none() {
                         match f.ret {
-                            Ret::Reg(d) => { self.st.depth -= 1; self.pop_frame(f); self.put(f, d, v) }
+                            Ret::Reg(d) => { self.st.depth -= 1; self.pop_frame(f); if M == NOTE { f.code.note_result(f.pc.wrapping_sub(1), &v) } self.put(f, d, v) }
                             Ret::For(_, t) => {
                                 self.st.depth -= 1;
                                 if let Some(g) = &f.gen { g.state.set(GenState::Done) }
@@ -1632,6 +1693,18 @@ impl<'h> Vm<'h> {
                 Op::LoadLocals { d } => { let v = self.locals(f); set!(d, Val::Dict(v)) }
             }
         }
+        }
+    }
+
+    /// One instruction of `f`, for machine code.
+    #[cfg(feature = "jit")]
+    pub fn single(&mut self, f: &mut Box<Frame>) -> R<Flow> {
+        let at = f.pc;
+        loop {
+            let r = self.step::<ONE>(f)?;
+            // (again: it bound a global first)
+            if matches!(r, Flow::Again) && f.pc == at { continue }
+            return Ok(r);
         }
     }
 

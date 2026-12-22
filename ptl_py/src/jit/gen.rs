@@ -1,0 +1,1173 @@
+//! From typed bytecode to Cranelift IR: one loop or one function at a time.
+//!
+//! Every register has a home (its slot in the frame, or in the native stack of a compiled call)
+//! and a state that says where its value is now. Scalars live in machine registers and go home
+//! only when somebody else may look. Counted values are borrowed as long as nothing can release
+//! them. When a check fails, the code leaves through an exit that names the instruction to do
+//! again and carries the values that are not at home: the interpreter goes on from there.
+use super::flow::{self, Live, Use};
+use super::{tag, At, Compiler, Exit, Item, Known, Why, W_MAT, W_REFILL};
+use crate::ast::{BinOp, CmpOp, UnOp};
+use crate::comp::{Op, Reg, CONST, GLOBAL};
+use crate::sym::s;
+use crate::val::*;
+use ptl_pyjit::condcodes::{FloatCC, IntCC};
+use ptl_pyjit::ir::{Block, MemFlagsData, Type, Value};
+use ptl_pyjit::{off, types, FunctionBuilder, InstBuilder, Variable, MATH1};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// What is known about a register.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum T {
+    /// Nobody reads it again.
+    Dead,
+    /// At home, type unknown.
+    Any,
+    Tag(u8),
+    /// `range(a, b, c)`, not made yet.
+    Range,
+    /// A range iterator that is not an object now: next value, items left, step.
+    Count,
+    /// An iterator over a list that only this register holds: address of its state, list, position.
+    Walk,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Rs {
+    pub t: T,
+    /// The value may not be at home.
+    pub dirty: bool,
+    /// Home may hold a counted value (perhaps an old one).
+    pub heapy: bool,
+    /// A borrowed value that outlives this activation.
+    pub pinned: bool,
+    /// The likely tag of an `Any`.
+    pub pred: u8,
+    pub known: Known,
+}
+pub type State = Vec<Rs>;
+pub const DEAD: Rs = Rs { t: T::Dead, dirty: false, heapy: false, pinned: false, pred: tag::POLY, known: Known::No };
+
+/// Give up on this unit.
+pub struct Bail(pub &'static str);
+type G<X> = Result<X, Bail>;
+
+/// An operand in machine registers.
+#[derive(Clone, Copy)]
+struct V { t: u8, v: Value, known: Known, /// Its register, if it is one.
+    loc: usize, lit: Option<i64> }
+
+/// What stays the same while one unit is generated again and again until its types settle.
+pub struct Plan {
+    pub code: Rc<CodeRt>,
+    pub live: Live,
+    pub func: bool,
+    /// The instructions of the unit: `lo..hi`.
+    pub lo: usize,
+    pub hi: usize,
+    /// Global slots it uses.
+    pub gl: Vec<u16>,
+    /// Current tag of each of them, and what it is.
+    pub gnow: Vec<(u8, Known)>,
+    /// Payload of the builtin behind each of them.
+    pub gword: Vec<u64>,
+    /// (seen, result, first operand, second operand) of each instruction.
+    pub fb: Vec<[u8; 4]>,
+    pub bad: Vec<bool>,
+    pub start: State,
+    pub assume: BTreeMap<usize, State>,
+    pub unit: u32,
+    pub leaders: Vec<bool>,
+}
+struct Pending { blk: Block, id: u32, items: Vec<(usize, Rs, [Option<Value>; 4])>, refund: i64, fuel: Option<Value> }
+
+pub struct Gen<'a, 'c> {
+    b: FunctionBuilder<'a>,
+    c: &'c mut Compiler,
+    p: &'c mut Plan,
+    at: At,
+    st: State,
+    vi: Vec<Option<Variable>>,
+    vf: Vec<Option<Variable>>,
+    va: Vec<Option<[Variable; 3]>>,
+    ctx: Value,
+    base: Value,
+    gp: Variable,
+    ext: Value,
+    fuel: Variable,
+    blocks: BTreeMap<usize, Block>,
+    pub exits: Vec<Exit>,
+    pending: Vec<Pending>,
+    /// Where the entry goes when the types are others.
+    no: Option<Block>,
+    changed: bool,
+    pc: usize,
+    /// Instructions of this block after the current one.
+    rest: i64,
+    n: usize,
+    host: ptl_pyjit::ir::FuncRef,
+    dropf: ptl_pyjit::ir::FuncRef,
+}
+
+fn mf() -> MemFlagsData { MemFlagsData::trusted() }
+fn heap(t: u8) -> bool { t >= tag::STR }
+/// Counted values that can hold no reference to others.
+fn leaf(t: u8) -> bool { matches!(t, tag::STR | tag::BIG | tag::BYTES | tag::RANGE) }
+
+impl<'a, 'c> Gen<'a, 'c> {
+    pub fn new(mut b: FunctionBuilder<'a>, c: &'c mut Compiler, p: &'c mut Plan) -> G<Self> {
+        let at = c.at;
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let ctx = b.block_params(entry)[0];
+        let (im, bad) = (c.eng.imports, Bail("import"));
+        let host = c.eng.import(im.host, b.func).ok_or(bad)?;
+        let dropf = c.eng.import(im.drop, b.func).ok_or(Bail("import"))?;
+        let base = if p.func { b.ins().load(types::I64, mf(), ctx, off::SP) } else { b.block_params(entry)[1] };
+        let ext = b.ins().load(types::I64, mf(), ctx, off::EXT);
+        let (gp, fuel) = (b.declare_var(types::I64), b.declare_var(types::I64));
+        let n = p.code.code().nregs as usize;
+        let total = n + p.gl.len();
+        let v = b.ins().load(types::I64, mf(), ctx, off::FUEL);
+        b.def_var(fuel, v);
+        Ok(Gen { b, c, at, st: vec![DEAD; total], vi: vec![None; total], vf: vec![None; total], va: vec![None; total], ctx, base, gp, ext, fuel, blocks: BTreeMap::new(), exits: vec![], pending: vec![], no: None, changed: false, pc: 0, rest: 0, n, host, dropf, p })
+    }
+
+    // ---------------------------------------------------------------------------------- small parts
+
+    fn k(&mut self, n: i64) -> Value { self.b.ins().iconst(types::I64, n) }
+    fn load(&mut self, t: Type, p: Value, o: i32) -> Value { self.b.ins().load(t, mf(), p, o) }
+    fn store(&mut self, v: Value, p: Value, o: i32) { self.b.ins().store(mf(), v, p, o); }
+    fn cold(&mut self) -> Block { let x = self.b.create_block(); self.b.set_cold_block(x); x }
+    fn go(&mut self, x: Block) { self.b.switch_to_block(x) }
+    /// The register (or global) number behind an operand that is not a constant.
+    fn loc(&self, r: Reg) -> usize { if r < CONST { r as usize } else { self.n + self.p.gl.iter().position(|g| *g == r - GLOBAL).unwrap_or(0) } }
+    fn home(&mut self, l: usize) -> (Value, i32) { if l < self.n { (self.base, l as i32 * 16) } else { (self.b.use_var(self.gp), self.p.gl[l - self.n] as i32 * 16) } }
+    fn reload_globals(&mut self) {
+        if self.p.gl.is_empty() { return }
+        let t = self.load(types::I64, self.ctx, off::GLOBALS);
+        let g = self.load(types::I64, t, self.p.code.module as i32 * 8);
+        self.b.def_var(self.gp, g);
+    }
+    fn iv(&mut self, l: usize) -> Variable { *self.vi[l].get_or_insert_with(|| self.b.declare_var(types::I64)) }
+    fn fv(&mut self, l: usize) -> Variable { *self.vf[l].get_or_insert_with(|| self.b.declare_var(types::F64)) }
+    fn av(&mut self, l: usize) -> [Variable; 3] { *self.va[l].get_or_insert_with(|| [self.b.declare_var(types::I64), self.b.declare_var(types::I64), self.b.declare_var(types::I64)]) }
+    fn get(&mut self, l: usize, t: u8) -> Value { if t == tag::FLOAT { let v = self.fv(l); self.b.use_var(v) } else { let v = self.iv(l); self.b.use_var(v) } }
+    fn put(&mut self, l: usize, t: u8, v: Value) { if t == tag::FLOAT { let x = self.fv(l); self.b.def_var(x, v) } else { let x = self.iv(l); self.b.def_var(x, v) } }
+    fn aux(&mut self, l: usize) -> [Value; 3] { self.av(l).map(|v| self.b.use_var(v)) }
+    fn set_aux(&mut self, l: usize, v: [Value; 3]) { for (x, v) in self.av(l).into_iter().zip(v) { self.b.def_var(x, v) } }
+
+    fn inc(&mut self, p: Value) { let n = self.load(types::I64, p, 0); let n = self.b.ins().iadd_imm_u(n, 1); self.store(n, p, 0) }
+    /// Release a value whose tag is only known at run time.
+    fn dec(&mut self, t: Value, p: Value) {
+        let (a, z, m, end) = (self.b.create_block(), self.cold(), self.b.create_block(), self.b.create_block());
+        let c = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, t, tag::STR as i64);
+        self.b.ins().brif(c, a, &[], end, &[]);
+        self.go(a);
+        let n = self.load(types::I64, p, 0);
+        let n = self.b.ins().iadd_imm_s(n, -1);
+        self.b.ins().brif(n, m, &[], z, &[]);
+        self.go(z);
+        self.store(t, self.ctx, off::TMP);
+        self.store(p, self.ctx, off::TMP + 8);
+        self.b.ins().call(self.dropf, &[self.ctx]);
+        self.b.ins().jump(end, &[]);
+        self.go(m);
+        self.store(n, p, 0);
+        self.b.ins().jump(end, &[]);
+        self.go(end);
+    }
+    /// Move a value (its reference included) home, and release what was there.
+    fn put_home(&mut self, l: usize, t: Value, v: Value, heapy: bool) {
+        let (h, o) = self.home(l);
+        let old = heapy.then(|| (self.load(types::I64, h, o), self.load(types::I64, h, o + 8)));
+        self.store(t, h, o);
+        self.store(v, h, o + 8);
+        if let Some((t, p)) = old { self.dec(t, p) }
+    }
+    fn bits(&mut self, t: u8, v: Value) -> Value { if t == tag::FLOAT { self.b.ins().bitcast(types::I64, MemFlagsData::new(), v) } else { v } }
+    fn borrowed(&self, l: usize) -> bool { let r = &self.st[l]; r.dirty && !r.pinned && matches!(r.t, T::Tag(t) if heap(t)) }
+
+    /// After this no register borrows: things may be released.
+    fn own_all(&mut self) {
+        let ls: Vec<usize> = (0..self.st.len()).filter(|l| self.borrowed(*l)).collect();
+        for l in &ls { let T::Tag(t) = self.st[*l].t else { continue }; let v = self.get(*l, t); self.inc(v) }
+        for l in ls {
+            let T::Tag(t) = self.st[l].t else { continue };
+            let (v, tv) = (self.get(l, t), self.k(t as i64));
+            self.put_home(l, tv, v, self.st[l].heapy);
+            self.st[l].dirty = false;
+            self.st[l].heapy = true;
+        }
+    }
+    /// Bring one register home.
+    fn send_home(&mut self, l: usize) -> G<()> {
+        let r = self.st[l];
+        match r.t {
+            T::Range | T::Count => {
+                self.own_all();
+                let v = self.aux(l);
+                for (i, v) in v.into_iter().enumerate() { self.store(v, self.ctx, off::TMP + 8 * i as i32) }
+                self.call_host(W_MAT | (l as u64) << 1 | (r.t == T::Count) as u64, self.p.unit as u64);
+                self.st[l] = Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: if r.t == T::Count { tag::ITER } else { tag::RANGE }, known: Known::No };
+            }
+            T::Walk => if r.dirty { let (a, x) = (self.get(l, 0), self.aux(l)); self.store(x[1], a, 16); self.st[l].dirty = false },
+            T::Tag(t) if r.dirty => {
+                if heap(t) {
+                    if r.pinned { let v = self.get(l, t); self.inc(v); if r.heapy { self.st[l].dirty = false; self.own_all(); self.st[l].dirty = true } let k = self.k(t as i64); self.put_home(l, k, v, r.heapy); self.st[l].dirty = false; self.st[l].pinned = false; self.st[l].heapy = true } else { self.own_all() }
+                    return Ok(());
+                }
+                if r.heapy { self.own_all() }
+                let v = if t <= tag::NONE { self.k(0) } else { let v = self.get(l, t); self.bits(t, v) };
+                let k = self.k(t as i64);
+                self.put_home(l, k, v, r.heapy);
+                self.st[l].dirty = false;
+                self.st[l].heapy = false;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    // --------------------------------------------------------------------------------------- exits
+
+    /// A block that leaves the unit before instruction `pc` (or after, with `refund` of the rest).
+    fn exit(&mut self, pc: usize, why: Why, refund: i64, fuel: Option<Value>) -> Block {
+        let blk = self.cold();
+        let mut items = vec![];
+        for l in 0..self.st.len() {
+            let r = self.st[l];
+            let v = match r.t {
+                T::Tag(t) if r.dirty => [Some(if t <= tag::NONE { self.k(0) } else { self.get(l, t) }), None, None, None],
+                T::Range | T::Count => { let a = self.aux(l); [None, Some(a[0]), Some(a[1]), Some(a[2])] }
+                T::Walk if r.dirty => { let a = self.aux(l); [Some(self.get(l, 0)), Some(a[0]), Some(a[1]), None] }
+                _ => continue,
+            };
+            items.push((l, r, v));
+        }
+        let id = self.exits.len() as u32;
+        self.exits.push(Exit { pc: pc as u32, why, items: vec![], count: Default::default() });
+        self.pending.push(Pending { blk, id, items, refund, fuel });
+        blk
+    }
+    /// Leave before this instruction unless `ok`.
+    fn need(&mut self, ok: Value) {
+        let x = self.exit(self.pc, Why::Guard, self.rest + 1, None);
+        let c = self.b.create_block();
+        self.b.ins().brif(ok, c, &[], x, &[]);
+        self.go(c);
+    }
+    fn refuse(&mut self, bad: Value) {
+        let x = self.exit(self.pc, Why::Guard, self.rest + 1, None);
+        let c = self.b.create_block();
+        self.b.ins().brif(bad, x, &[], c, &[]);
+        self.go(c);
+    }
+    fn flush_exits(&mut self) {
+        if let Some(no) = self.no { self.go(no); let e = self.k(tag::REFUSED as i64); self.b.ins().return_(&[e]); }
+        for p in std::mem::take(&mut self.pending) {
+            self.go(p.blk);
+            let f = match p.fuel { Some(f) => f, None => self.b.use_var(self.fuel) };
+            let f = self.b.ins().iadd_imm_s(f, p.refund);
+            self.store(f, self.ctx, off::FUEL);
+            // references first: what a home releases may be what another register borrows
+            for (_, r, v) in &p.items { if let (T::Tag(t), Some(v)) = (r.t, v[0]) { if heap(t) { self.inc(v) } } }
+            let dump = self.load(types::I64, self.ctx, off::DUMP);
+            let mut n = 0;
+            let mut list = vec![];
+            for (l, r, v) in &p.items {
+                match r.t {
+                    T::Tag(t) if heap(t) => if let Some(v) = v[0] { let k = self.k(t as i64); self.put_home(*l, k, v, r.heapy) },
+                    T::Tag(t) => {
+                        if t > tag::NONE { if let Some(v) = v[0] { let v = self.bits(t, v); self.store(v, dump, n * 8); n += 1 } }
+                        list.push((*l as u16, Item::Tag(t)));
+                    }
+                    T::Walk => if let (Some(a), Some(x)) = (v[0], v[2]) { self.store(x, a, 16) },
+                    _ => {
+                        for v in v[1..].iter().flatten() { self.store(*v, dump, n * 8); n += 1 }
+                        list.push((*l as u16, if r.t == T::Count { Item::Count } else { Item::Range }));
+                    }
+                }
+            }
+            self.exits[p.id as usize].items = list;
+            let rec = self.load(types::I64, self.ctx, off::REC);
+            let u = self.b.ins().iconst(types::I32, self.p.unit as i64);
+            self.store(u, rec, off::REC_UNIT);
+            let e = self.b.ins().iconst(types::I32, p.id as i64);
+            self.store(e, rec, off::REC_EXIT);
+            self.store(self.base, rec, off::REC_BASE);
+            self.store(dump, rec, off::REC_DUMP);
+            let rec = self.b.ins().iadd_imm_u(rec, off::REC_SIZE);
+            self.store(rec, self.ctx, off::REC);
+            let dump = self.b.ins().iadd_imm_u(dump, n as i64 * 8);
+            self.store(dump, self.ctx, off::DUMP);
+            let e = self.k(tag::EXIT as i64);
+            if self.p.func { let z = self.k(0); self.b.ins().return_(&[e, z]); } else { self.b.ins().return_(&[e]); }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------- operands
+
+    fn fix(&mut self, l: usize, t: u8) -> V {
+        let (h, o) = self.home(l);
+        let x = self.load(types::I64, h, o);
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, x, t as i64);
+        self.need(ok);
+        let v = self.load(if t == tag::FLOAT { types::F64 } else { types::I64 }, h, o + 8);
+        self.put(l, t, v);
+        let mut known = Known::No;
+        if l >= self.n {
+            let (now, k) = self.p.gnow[l - self.n];
+            if now == t { known = k }
+            match (known, t) {
+                (Known::Code(k), tag::FUNC) => self.is_code(v, k),
+                (Known::Native(i), tag::NFUNC) => { let ok = self.b.ins().icmp_imm_u(IntCC::Equal, v, i as i64); self.need(ok) }
+                (_, tag::UNB) => {}
+                _ => known = Known::No,
+            }
+        }
+        let r = &mut self.st[l];
+        *r = Rs { t: T::Tag(t), dirty: false, heapy: heap(t), pinned: false, pred: t, known };
+        V { t, v, known, loc: l, lit: None }
+    }
+    /// Check that function `p` runs code `k` of this unit's program.
+    fn is_code(&mut self, p: Value, k: u32) {
+        let at = self.c.ext_code(&self.p.code, k);
+        let have = self.load(types::I64, p, self.at.rc + self.at.func_code);
+        let want = self.load(types::I64, self.ext, at as i32 * 8);
+        let ok = self.b.ins().icmp(IntCC::Equal, have, want);
+        self.need(ok);
+    }
+    fn builtin(&mut self, l: usize, known: Known) -> V {
+        let i = l - self.n;
+        let v = match known { Known::Native(n) => self.k(n as i64), _ => { let at = self.c.ext_builtin(self.p.code.module, self.p.gl[i], self.p.gword[i]); self.load(types::I64, self.ext, at as i32 * 8) } };
+        V { t: known.tag(), v, known, loc: l, lit: None }
+    }
+    /// Operand `x`; `hint`: the tag seen here before.
+    fn read(&mut self, x: Reg, hint: u8) -> G<V> {
+        if (CONST..GLOBAL).contains(&x) {
+            let k = (x - CONST) as usize;
+            let c = self.p.code.consts[k].clone();
+            let t = c.tag();
+            let v = match &c {
+                Val::Int(n) => { let v = self.k(*n); return Ok(V { t, v, known: Known::No, loc: usize::MAX, lit: Some(*n) }) }
+                Val::Bool(b) => self.k(b.get() as i64),
+                Val::Float(f) => self.b.ins().f64const(f.get()),
+                _ if heap(t) => { let at = self.c.ext_const(&self.p.code, k as u32); self.load(types::I64, self.ext, at as i32 * 8) }
+                _ => self.k(0),
+            };
+            return Ok(V { t, v, known: Known::No, loc: usize::MAX, lit: None });
+        }
+        let l = self.loc(x);
+        let r = self.st[l];
+        Ok(match r.t {
+            T::Tag(t) => {
+                let v = if t <= tag::NONE { self.k(0) } else { self.get(l, t) };
+                // a global without a value is the builtin of that name
+                if t == tag::UNB && l >= self.n && r.known != Known::No { return Ok(self.builtin(l, r.known)) }
+                V { t, v, known: r.known, loc: l, lit: None }
+            }
+            T::Any => {
+                let mut t = if r.pred < tag::POLY { r.pred } else { hint };
+                if l >= self.n && t >= tag::POLY { t = self.p.gnow[l - self.n].0 }
+                if t >= tag::POLY { return Ok(V { t: tag::POLY, v: self.base, known: Known::No, loc: l, lit: None }) }
+                let v = self.fix(l, t);
+                if t == tag::UNB && l >= self.n && v.known != Known::No { return Ok(self.builtin(l, v.known)) }
+                v
+            }
+            T::Range | T::Count | T::Walk => V { t: tag::VIRT, v: self.base, known: Known::No, loc: l, lit: None },
+            T::Dead => return Err(Bail("dead operand")),
+        })
+    }
+    /// Give `d` a value: a scalar, or a counted value that something else keeps alive.
+    fn def(&mut self, d: Reg, t: u8, v: Value, known: Known) {
+        let l = self.loc(d);
+        if t > tag::NONE { self.put(l, t, v) }
+        let h = self.st[l].heapy;
+        self.st[l] = Rs { t: T::Tag(t), dirty: true, heapy: h, pinned: false, pred: t, known };
+    }
+    /// Give `d` a value of any kind; `owned`: its reference comes with it.
+    fn def_any(&mut self, d: Reg, t: Value, v: Value, owned: bool, pred: u8) {
+        let l = self.loc(d);
+        if !owned {
+            let (a, end) = (self.b.create_block(), self.b.create_block());
+            let c = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, t, tag::STR as i64);
+            self.b.ins().brif(c, a, &[], end, &[]);
+            self.go(a);
+            self.inc(v);
+            self.b.ins().jump(end, &[]);
+            self.go(end);
+        }
+        let heapy = self.st[l].heapy;
+        if heapy { self.st[l].dirty = false; self.st[l].t = T::Dead; self.own_all() }
+        self.put_home(l, t, v, heapy);
+        self.st[l] = Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred, known: Known::No };
+    }
+    fn float(&mut self, x: V) -> Value { if x.t == tag::FLOAT { x.v } else { self.b.ins().fcvt_from_sint(types::F64, x.v) } }
+
+    // --------------------------------------------------------------------------------------- calls
+
+    fn call_host(&mut self, what: u64, arg: u64) -> Value {
+        let (w, a) = (self.k(what as i64), self.k(arg as i64));
+        let c = self.b.ins().call(self.host, &[self.ctx, w, self.base, a]);
+        self.b.inst_results(c)[0]
+    }
+    fn forget_globals(&mut self) {
+        for l in self.n..self.st.len() {
+            let r = self.st[l];
+            let pred = match r.t { T::Tag(t) => t, _ => r.pred };
+            self.st[l] = Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred, known: Known::No };
+        }
+    }
+    /// Everything another function could look at goes home.
+    fn publish(&mut self) -> G<()> {
+        self.own_all();
+        for l in self.n..self.st.len() { if self.st[l].dirty { self.send_home(l)? } }
+        Ok(())
+    }
+    /// Let the interpreter do this one instruction. `jump`: where it may go besides on.
+    fn slow(&mut self, op: Op, jump: Option<usize>) -> G<()> {
+        if !flow::single(&op) { return self.leave(Why::Cold) }
+        let (mut reads, mut writes, mut takes) = (vec![], vec![], vec![]);
+        let _ = flow::operands(&op, &mut |r, u| if !(CONST..GLOBAL).contains(&r) { match u { Use::Read => reads.push(r), Use::Write => writes.push(r), Use::Take => { reads.push(r); takes.push(r) } } });
+        for r in &reads { let l = self.loc(*r); if self.st[l].t != T::Dead { self.send_home(l)? } }
+        self.publish()?;
+        for r in &reads { let l = self.loc(*r); if self.st[l].dirty || matches!(self.st[l].t, T::Range | T::Count) { self.send_home(l)? } }
+        let f = self.b.use_var(self.fuel);
+        let f = self.b.ins().iadd_imm_u(f, 1);
+        self.store(f, self.ctx, off::FUEL);
+        let r = self.call_host(self.pc as u64 | (self.p.unit as u64) << 32, 0);
+        let f = self.load(types::I64, self.ctx, off::FUEL);
+        self.b.def_var(self.fuel, f);
+        self.reload_globals();
+        self.forget_globals();
+        for t in takes { let l = self.loc(t); self.st[l] = Rs { heapy: true, ..DEAD } }
+        let res = self.p.fb[self.pc][1];
+        for d in &writes { let l = self.loc(*d); self.st[l] = Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: if writes.len() == 1 { res } else { tag::POLY }, known: Known::No } }
+        // 0: go on, 1: jump, 2: an error, 3: go on elsewhere
+        let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
+        let (cont, more) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(r, more, &[], cont, &[]);
+        self.go(more);
+        if let Some(t) = jump {
+            let taken = self.b.create_block();
+            let c = self.b.ins().icmp_imm_u(IntCC::Equal, r, 1);
+            self.b.ins().brif(c, taken, &[], x, &[]);
+            self.go(taken);
+            self.goto(t)?;
+        } else { self.b.ins().jump(x, &[]); }
+        self.go(cont);
+        Ok(())
+    }
+    /// Leave before this instruction, always.
+    fn leave(&mut self, why: Why) -> G<()> {
+        let x = self.exit(self.pc, why, self.rest + 1, None);
+        self.b.ins().jump(x, &[]);
+        let b = self.b.create_block();
+        self.go(b);
+        self.pc = usize::MAX;
+        Ok(())
+    }
+    /// Go to instruction `t`, with the state that place expects.
+    fn goto(&mut self, t: usize) -> G<()> {
+        let inside = t >= self.p.lo && t < self.p.hi;
+        if !inside || self.p.fb[t][0] == 0 {
+            let x = self.exit(t, if inside { Why::Cold } else { Why::Done }, 0, None);
+            self.b.ins().jump(x, &[]);
+            return Ok(());
+        }
+        let keep = self.st.clone();
+        for l in 0..self.n { if !self.p.live.at(t, l) { self.st[l] = Rs { heapy: self.st[l].heapy, ..DEAD } } }
+        let want = match self.p.assume.get(&t) {
+            None => { let s = self.st.clone(); self.p.assume.insert(t, s.clone()); self.changed = true; s }
+            Some(w) => {
+                let w: State = w.iter().zip(&self.st).map(|(a, b)| join(*a, *b)).collect();
+                if self.p.assume[&t] != w { self.p.assume.insert(t, w.clone()); self.changed = true }
+                w
+            }
+        };
+        for l in 0..self.st.len() {
+            if want[l].t == T::Any && self.st[l].t != T::Any {
+                if self.st[l].t == T::Walk { return Err(Bail("iterator meets another value")) }
+                self.send_home(l)?;
+            }
+        }
+        let b = self.block(t);
+        self.b.ins().jump(b, &[]);
+        self.st = keep;
+        Ok(())
+    }
+    fn block(&mut self, pc: usize) -> Block { if let Some(b) = self.blocks.get(&pc) { return *b } let b = self.b.create_block(); self.blocks.insert(pc, b); b }
+    /// Jump to `t` when `c`, else go on.
+    fn branch(&mut self, c: Value, t: usize) -> G<()> {
+        let (yes, no) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(c, yes, &[], no, &[]);
+        self.go(yes);
+        self.goto(t)?;
+        self.go(no);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------------- the unit
+
+    /// Generate the unit once. `false`: some assumption about types changed; generate it again.
+    pub fn unit(mut self) -> G<Option<Vec<Exit>>> {
+        self.reload_globals();
+        self.enter()?;
+        let first = self.p.lo;
+        self.goto(first)?;
+        let mut pc = first;
+        while pc < self.p.hi {
+            if !self.p.leaders[pc] { pc += 1; continue }
+            let Some(s) = self.p.assume.get(&pc).cloned() else { pc += 1; continue };
+            let mut end = pc + 1;
+            while end < self.p.hi && !self.p.leaders[end] { end += 1 }
+            self.st = s;
+            let b = self.block(pc);
+            self.go(b);
+            let f = self.b.use_var(self.fuel);
+            let f = self.b.ins().iadd_imm_s(f, -((end - pc) as i64));
+            self.b.def_var(self.fuel, f);
+            let mut open = true;
+            for i in pc..end {
+                self.pc = i;
+                self.rest = (end - i - 1) as i64;
+                let op = self.p.code.ops()[i];
+                if self.p.bad[i] && !matches!(op, Op::Loop { .. } | Op::Jmp { .. } | Op::Ret { .. } | Op::ForIter { .. }) { self.slow(op, flow::target(&op).map(|t| t as usize))? } else { self.op(op)? }
+                if self.pc == usize::MAX || flow::ends(&op) { open = false; break }
+                // what nobody reads again needs no home
+                if self.rest > 0 { for l in 0..self.n { let r = self.st[l]; if r.t != T::Dead && !matches!(r.t, T::Any) && !self.p.live.at(i + 1, l) { self.st[l] = Rs { heapy: r.heapy, ..DEAD } } } }
+            }
+            if open { self.goto(end)? }
+            pc = end;
+        }
+        if self.changed || self.b.func.dfg.num_insts() > 60_000 {
+            if !self.changed { return Err(Bail("too large")) }
+            return Ok(None);
+        }
+        // a block nobody filled: only reachable in an earlier round
+        for (pc, b) in std::mem::take(&mut self.blocks) { if !self.p.leaders[pc] { self.go(b); self.b.ins().trap(ptl_pyjit::ir::TrapCode::unwrap_user(1)); } }
+        self.flush_exits();
+        self.b.seal_all_blocks();
+        self.c.eng.seal(self.b);
+        Ok(Some(self.exits))
+    }
+    /// Take over the values the unit starts with.
+    fn enter(&mut self) -> G<()> {
+        let start = self.p.start.clone();
+        if self.p.func {
+            let entry = self.b.current_block().ok_or(Bail("entry"))?;
+            let ps: Vec<Value> = self.b.block_params(entry)[1..].to_vec();
+            let sp = self.b.ins().iadd_imm_u(self.base, self.n as i64 * 16);
+            self.store(sp, self.ctx, off::SP);
+            self.st = start;
+            for (l, v) in ps.into_iter().enumerate() { if let T::Tag(t) = self.st[l].t { if t > tag::NONE { self.put(l, t, v) } } }
+            return Ok(());
+        }
+        let no = self.cold();
+        for (l, r) in start.iter().enumerate() {
+            let want = match r.t { T::Tag(t) => t, T::Count | T::Walk => tag::ITER, _ => continue };
+            let (h, o) = self.home(l);
+            let x = self.load(types::I64, h, o);
+            let mut ok = self.b.ins().icmp_imm_u(IntCC::Equal, x, want as i64);
+            let next = self.b.create_block();
+            self.b.ins().brif(ok, next, &[], no, &[]);
+            self.go(next);
+            if want <= tag::NONE { continue }
+            let v = self.load(if want == tag::FLOAT { types::F64 } else { types::I64 }, h, o + 8);
+            match r.t {
+                T::Count | T::Walk => {
+                    let a = self.b.ins().iadd_imm_u(v, (self.at.rc + self.at.iter) as i64);
+                    // nobody else may hold the iterator, for its state moves into registers
+                    let n = self.load(types::I64, v, 0);
+                    let one = self.b.ins().icmp_imm_u(IntCC::Equal, n, 1);
+                    let kind = self.load(types::I64, a, 0);
+                    let k = self.b.ins().icmp_imm_u(IntCC::Equal, kind, if r.t == T::Count { It::RANGE } else { It::LIST } as i64);
+                    ok = self.b.ins().band(one, k);
+                    let next = self.b.create_block();
+                    self.b.ins().brif(ok, next, &[], no, &[]);
+                    self.go(next);
+                    let (x, y) = (self.load(types::I64, a, 8), self.load(types::I64, a, 16));
+                    if r.t == T::Count { let z = self.load(types::I64, a, 24); self.set_aux(l, [x, z, y]) } else { self.put(l, 0, a); self.set_aux(l, [x, y, y]) }
+                }
+                T::Tag(t) => {
+                    self.put(l, t, v);
+                    if let (Known::Code(k), true) = (r.known, t == tag::FUNC) {
+                        let at = self.c.ext_code(&self.p.code, k);
+                        let have = self.load(types::I64, v, self.at.rc + self.at.func_code);
+                        let want = self.load(types::I64, self.ext, at as i32 * 8);
+                        let ok = self.b.ins().icmp(IntCC::Equal, have, want);
+                        let next = self.b.create_block();
+                        self.b.ins().brif(ok, next, &[], no, &[]);
+                        self.go(next);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.no = Some(no);
+        self.st = start;
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------------- instructions
+
+    fn op(&mut self, op: Op) -> G<()> {
+        let fb = self.p.fb[self.pc];
+        let (hr, ha, hb) = (fb[1], fb[2], fb[3]);
+        match op {
+            Op::Mov { d, a } => {
+                let x = self.read(a, ha)?;
+                if x.t == tag::VIRT {
+                    let (l, m) = (x.loc, self.loc(d));
+                    if self.st[l].t != T::Range { return self.slow(op, None) }
+                    let v = self.aux(l);
+                    self.set_aux(m, v);
+                    self.st[m] = Rs { heapy: self.st[m].heapy, ..self.st[l] };
+                } else if x.t == tag::POLY {
+                    let (h, o) = self.home(x.loc);
+                    let (t, v) = (self.load(types::I64, h, o), self.load(types::I64, h, o + 8));
+                    self.def_any(d, t, v, false, tag::POLY);
+                } else { self.def(d, x.t, x.v, x.known) }
+            }
+            Op::LoadK { d, k } => { let x = self.read(CONST + k as Reg, 0)?; if k >= (GLOBAL - CONST) as u32 { return self.slow(op, None) } self.def(d, x.t, x.v, Known::No) }
+            Op::Check { r, .. } => {
+                let l = self.loc(r);
+                match self.st[l].t {
+                    T::Tag(tag::UNB) => return self.leave(Why::Cold),
+                    T::Any => {
+                        let p = self.st[l].pred;
+                        if p < tag::POLY && p != tag::UNB { self.read(r, p)?; return Ok(()) }
+                        let (h, o) = self.home(l);
+                        let t = self.load(types::I64, h, o);
+                        self.need(t);
+                    }
+                    _ => {}
+                }
+            }
+            Op::Unset { r } => { if (CONST..GLOBAL).contains(&r) { return Ok(()) } let z = self.k(0); self.def(r, tag::UNB, z, Known::No); if r >= GLOBAL { let l = self.loc(r); self.st[l].known = self.p.gnow[l - self.n].1 } }
+            Op::Add { d, a, b } | Op::IAdd { d, a, b } => return self.arith(op, BinOp::Add, d, a, b, fb),
+            Op::Sub { d, a, b } => return self.arith(op, BinOp::Sub, d, a, b, fb),
+            Op::Mul { d, a, b } => return self.arith(op, BinOp::Mul, d, a, b, fb),
+            Op::Bin { op: o, d, a, b } | Op::IBin { op: o, d, a, b } => return self.arith(op, o, d, a, b, fb),
+            Op::Cmp { op: o, d, a, b } => match self.compare(o, a, b, fb)? { Some(c) => { let c = self.b.ins().uextend(types::I64, c); self.def(d, tag::BOOL, c, Known::No) } None => return self.slow(op, None) },
+            Op::JCmp { op: o, want, a, b, t } => match self.compare(o, a, b, fb)? {
+                Some(c) => { let c = if want { c } else { self.b.ins().bxor_imm_u(c, 1) }; return self.branch(c, t as usize) }
+                None => return self.slow(op, Some(t as usize)),
+            },
+            Op::Not { d, a } => { let x = self.read(a, ha)?; match self.truth(x) { Some(c) => { let c = self.b.ins().bxor_imm_u(c, 1); let c = self.b.ins().uextend(types::I64, c); self.def(d, tag::BOOL, c, Known::No) } None => return self.slow(op, None) } }
+            Op::JT { a, t } => { let x = self.read(a, ha)?; match self.truth(x) { Some(c) => return self.branch(c, t as usize), None => return self.slow(op, Some(t as usize)) } }
+            Op::JF { a, t } => { let x = self.read(a, ha)?; match self.truth(x) { Some(c) => { let c = self.b.ins().bxor_imm_u(c, 1); return self.branch(c, t as usize) } None => return self.slow(op, Some(t as usize)) } }
+            Op::Un { op: o, d, a } => {
+                let x = self.read(a, ha)?;
+                match (o, x.t) {
+                    (UnOp::Neg, tag::INT) => { let bad = self.b.ins().icmp_imm_s(IntCC::Equal, x.v, i64::MIN); self.refuse(bad); let v = self.b.ins().ineg(x.v); self.def(d, tag::INT, v, Known::No) }
+                    (UnOp::Neg, tag::FLOAT) => { let v = self.b.ins().fneg(x.v); self.def(d, tag::FLOAT, v, Known::No) }
+                    (UnOp::Inv, tag::INT) => { let v = self.b.ins().bnot(x.v); self.def(d, tag::INT, v, Known::No) }
+                    (UnOp::Pos, tag::INT | tag::FLOAT) => self.def(d, x.t, x.v, Known::No),
+                    _ => return self.slow(op, None),
+                }
+            }
+            Op::Jmp { t } => return self.goto(t as usize),
+            Op::Loop { t } => {
+                let f = self.b.use_var(self.fuel);
+                let low = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, f, 0);
+                let (more, cont) = (self.cold(), self.b.create_block());
+                self.b.ins().brif(low, more, &[], cont, &[]);
+                self.go(more);
+                self.store(f, self.ctx, off::FUEL);
+                let r = self.call_host(W_REFILL, 0);
+                let f = self.load(types::I64, self.ctx, off::FUEL);
+                let x = self.exit(t as usize, Why::Other, 0, Some(f));
+                let ok = self.b.create_block();
+                self.b.ins().brif(r, x, &[], ok, &[]);
+                self.go(ok);
+                self.b.def_var(self.fuel, f);
+                self.b.ins().jump(cont, &[]);
+                self.go(cont);
+                return self.goto(t as usize);
+            }
+            Op::GetItem { d, a, i } => return self.get_item(op, d, a, i, fb),
+            Op::SetItem { a, i, v } => return self.set_item(op, a, i, v, fb),
+            Op::ListAppend { l, a } => { let (l, v) = (self.read(l, tag::LIST)?, self.read(a, ha)?); if !self.append(op, l, v)? { return self.slow(op, None) } }
+            Op::GetIter { d, a } => {
+                let x = self.read(a, ha)?;
+                if x.t == tag::VIRT && self.st[x.loc].t == T::Range {
+                    let [a, b, s] = self.aux(x.loc);
+                    let n = self.range_len(a, b, s);
+                    let m = self.loc(d);
+                    self.set_aux(m, [a, n, s]);
+                    self.st[m] = Rs { t: T::Count, dirty: true, heapy: self.st[m].heapy, pinned: false, pred: tag::ITER, known: Known::No };
+                    return Ok(());
+                }
+                self.slow(op, None)?;
+                if x.t == tag::LIST {
+                    // the new iterator belongs to this register alone
+                    let l = self.loc(d);
+                    let (h, o) = self.home(l);
+                    let v = self.load(types::I64, h, o + 8);
+                    let a = self.b.ins().iadd_imm_u(v, (self.at.rc + self.at.iter) as i64);
+                    let (x, y) = (self.load(types::I64, a, 8), self.k(0));
+                    self.put(l, 0, a);
+                    self.set_aux(l, [x, y, y]);
+                    self.st[l] = Rs { t: T::Walk, dirty: false, heapy: true, pinned: false, pred: tag::ITER, known: Known::No };
+                }
+            }
+            Op::ForIter { d, it, t } => {
+                let l = self.loc(it);
+                match self.st[l].t {
+                    T::Count => {
+                        let [cur, left, step] = self.aux(l);
+                        let more = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, left, 0);
+                        let (yes, no) = (self.b.create_block(), self.b.create_block());
+                        self.b.ins().brif(more, yes, &[], no, &[]);
+                        self.go(no);
+                        self.goto(t as usize)?;
+                        self.go(yes);
+                        let (n, m) = (self.b.ins().iadd(cur, step), self.b.ins().iadd_imm_s(left, -1));
+                        self.set_aux(l, [n, m, step]);
+                        self.def(d, tag::INT, cur, Known::No);
+                    }
+                    T::Walk if hr < tag::POLY => {
+                        let [list, pos, _] = self.aux(l);
+                        let (p, n) = self.vec(list, self.at.list);
+                        let more = self.b.ins().icmp(IntCC::UnsignedLessThan, pos, n);
+                        let (yes, no) = (self.b.create_block(), self.b.create_block());
+                        self.b.ins().brif(more, yes, &[], no, &[]);
+                        self.go(no);
+                        let keep = self.st.clone();
+                        self.slow(op, Some(t as usize))?;
+                        // it cannot go on: the list ended
+                        let x = self.exit(self.pc + 1, Why::Guard, self.rest, None);
+                        self.b.ins().jump(x, &[]);
+                        self.st = keep;
+                        self.go(yes);
+                        let o = self.b.ins().ishl_imm_u(pos, 4);
+                        let e = self.b.ins().iadd(p, o);
+                        self.element(d, e, hr);
+                        let q = self.b.ins().iadd_imm_u(pos, 1);
+                        self.set_aux(l, [list, q, q]);
+                        self.st[l].dirty = true;
+                    }
+                    T::Walk => { self.slow(op, Some(t as usize))?; self.st[l].t = T::Any; self.st[l].pred = tag::ITER }
+                    _ => return self.slow(op, Some(t as usize)),
+                }
+            }
+            Op::Call { d, s, n } => return self.call(op, d, s, n as usize),
+            Op::CallMethod { d, s, n: 1, name: s::append } => {
+                let x = self.read(s, ha)?;
+                if x.t != tag::LIST { return self.slow(op, None) }
+                let v = self.read(s + 1, hb)?;
+                if !self.append(op, x, v)? { return self.slow(op, None) }
+                self.used(s, 2);
+                let z = self.k(0);
+                self.def(d, tag::NONE, z, Known::No);
+            }
+            Op::Ret { a } => {
+                if !self.p.func { return self.leave(Why::Done) }
+                return self.ret(a);
+            }
+            _ => return self.slow(op, flow::target(&op).map(|t| t as usize)),
+        }
+        Ok(())
+    }
+    fn spend(&mut self, n: i64) { let f = self.b.use_var(self.fuel); let f = self.b.ins().iadd_imm_s(f, -n); self.b.def_var(self.fuel, f) }
+    /// Registers a call used up.
+    fn used(&mut self, s: Reg, n: usize) { for i in 0..n { let l = self.loc(s + i as Reg); self.st[l] = Rs { heapy: self.st[l].heapy, ..DEAD } } }
+    /// Pointer to the items and length of a `Vec` at `o` in a counted object.
+    fn vec(&mut self, p: Value, o: i32) -> (Value, Value) { let o = o + self.at.rc; (self.load(types::I64, p, o + self.at.vec_ptr), self.load(types::I64, p, o + self.at.vec_len)) }
+    /// `d` = the value at address `e` inside a container.
+    fn element(&mut self, d: Reg, e: Value, t: u8) {
+        let have = self.load(types::I64, e, 0);
+        if t >= tag::POLY { let v = self.load(types::I64, e, 8); return self.def_any(d, have, v, false, tag::POLY) }
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, have, t as i64);
+        self.need(ok);
+        let v = if t <= tag::NONE { self.k(0) } else { self.load(if t == tag::FLOAT { types::F64 } else { types::I64 }, e, 8) };
+        self.def(d, t, v, Known::No)
+    }
+    fn index(&mut self, i: V, n: Value) -> Value {
+        let k = match i.lit {
+            Some(x) if x >= 0 => i.v,
+            Some(_) => self.b.ins().iadd(i.v, n),
+            None => { let m = self.b.ins().sshr_imm_u(i.v, 63); let m = self.b.ins().band(m, n); self.b.ins().iadd(i.v, m) }
+        };
+        let ok = self.b.ins().icmp(IntCC::UnsignedLessThan, k, n);
+        self.need(ok);
+        self.b.ins().ishl_imm_u(k, 4)
+    }
+    fn get_item(&mut self, op: Op, d: Reg, a: Reg, i: Reg, fb: [u8; 4]) -> G<()> {
+        let (x, k) = (self.read(a, fb[2])?, self.read(i, fb[3])?);
+        let o = match x.t { tag::LIST => self.at.list, tag::TUPLE => self.at.tuple, _ => return self.slow(op, None) };
+        if k.t != tag::INT { return self.slow(op, None) }
+        let (p, n) = self.vec(x.v, o);
+        let k = self.index(k, n);
+        let e = self.b.ins().iadd(p, k);
+        self.element(d, e, fb[1]);
+        Ok(())
+    }
+    fn unlocked(&mut self, l: Value) { let f = self.load(types::I64, l, self.at.rc + self.at.list_flag); self.refuse(f) }
+    fn set_item(&mut self, op: Op, a: Reg, i: Reg, v: Reg, fb: [u8; 4]) -> G<()> {
+        let (x, k, v) = (self.read(a, fb[2])?, self.read(i, fb[3])?, self.read(v, fb[1])?);
+        if x.t != tag::LIST || k.t != tag::INT || v.t >= tag::STR || v.t == tag::UNB { return self.slow(op, None) }
+        self.unlocked(x.v);
+        let (p, n) = self.vec(x.v, self.at.list);
+        let k = self.index(k, n);
+        let e = self.b.ins().iadd(p, k);
+        // an old value that is counted: let the interpreter release it
+        let old = self.load(types::I64, e, 0);
+        let bad = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, old, tag::STR as i64);
+        self.refuse(bad);
+        let t = self.k(v.t as i64);
+        self.store(t, e, 0);
+        self.store(v.v, e, 8);
+        Ok(())
+    }
+    /// `l.append(v)` for the instruction `op`; `false`: not here.
+    fn append(&mut self, op: Op, l: V, v: V) -> G<bool> {
+        if l.t != tag::LIST || v.t == tag::UNB || v.t >= tag::POLY || (heap(v.t) && !leaf(v.t)) { return Ok(false) }
+        self.unlocked(l.v);
+        let (p, n) = self.vec(l.v, self.at.list);
+        let o = self.at.list + self.at.rc;
+        let cap = self.load(types::I64, l.v, o + self.at.vec_cap);
+        let (fast, grow, end) = (self.b.create_block(), self.cold(), self.b.create_block());
+        let room = self.b.ins().icmp(IntCC::UnsignedLessThan, n, cap);
+        self.b.ins().brif(room, fast, &[], grow, &[]);
+        // no room: the interpreter appends. Values are at home then too, so the state of the
+        // fast path still holds.
+        self.go(grow);
+        let keep = self.st.clone();
+        self.slow(op, None)?;
+        self.b.ins().jump(end, &[]);
+        let after = std::mem::replace(&mut self.st, keep);
+        for (a, b) in self.st.iter_mut().zip(after) { a.heapy |= b.heapy }
+        self.go(fast);
+        let e = self.b.ins().ishl_imm_u(n, 4);
+        let e = self.b.ins().iadd(p, e);
+        if heap(v.t) { self.inc(v.v) }
+        let t = self.k(v.t as i64);
+        self.store(t, e, 0);
+        self.store(v.v, e, 8);
+        let m = self.b.ins().iadd_imm_u(n, 1);
+        self.store(m, l.v, o + self.at.vec_len);
+        if matches!(op, Op::CallMethod { .. }) { self.spend(2) }
+        self.b.ins().jump(end, &[]);
+        self.go(end);
+        Ok(true)
+    }
+    fn range_len(&mut self, a: Value, b: Value, s: Value) -> Value {
+        // `s` is never 0 here; a length beyond 63 bits leaves
+        let up = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, s, 0);
+        let (hi, lo) = (self.b.ins().select(up, b, a), self.b.ins().select(up, a, b));
+        let neg = self.b.ins().ineg(s);
+        let s = self.b.ins().select(up, s, neg);
+        let (d, o) = self.b.ins().ssub_overflow(hi, lo);
+        self.refuse(o);
+        let some = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, d, 0);
+        let (div, end) = (self.b.create_block(), self.b.create_block());
+        self.b.append_block_param(end, types::I64);
+        let z = self.k(0);
+        let one = self.b.ins().icmp_imm_u(IntCC::Equal, s, 1);
+        let quick = self.b.ins().select(some, d, z);
+        let none = self.b.ins().bxor_imm_u(some, 1);
+        let easy = self.b.ins().bor(one, none);
+        self.b.ins().brif(easy, end, &[quick.into()], div, &[]);
+        self.go(div);
+        let e = self.b.ins().iadd_imm_s(d, -1);
+        let q = self.b.ins().udiv(e, s);
+        let q = self.b.ins().iadd_imm_u(q, 1);
+        self.b.ins().jump(end, &[q.into()]);
+        self.go(end);
+        self.b.block_params(end)[0]
+    }
+    fn truth(&mut self, x: V) -> Option<Value> {
+        Some(match x.t {
+            tag::BOOL | tag::INT => self.b.ins().icmp_imm_u(IntCC::NotEqual, x.v, 0),
+            tag::NONE => self.b.ins().iconst(types::I8, 0),
+            tag::FLOAT => { let z = self.b.ins().f64const(0.0); self.b.ins().fcmp(FloatCC::NotEqual, x.v, z) }
+            tag::LIST | tag::TUPLE | tag::STR => { let o = match x.t { tag::LIST => self.at.list, tag::TUPLE => self.at.tuple, _ => self.at.text }; let (_, n) = self.vec(x.v, o); self.b.ins().icmp_imm_u(IntCC::NotEqual, n, 0) }
+            _ => return None,
+        })
+    }
+    fn compare(&mut self, op: CmpOp, a: Reg, b: Reg, fb: [u8; 4]) -> G<Option<Value>> {
+        let (x, y) = (self.read(a, fb[2])?, self.read(b, fb[3])?);
+        let num = |t: u8| matches!(t, tag::INT | tag::BOOL);
+        let is = matches!(op, CmpOp::Is | CmpOp::IsNot);
+        if matches!(op, CmpOp::In | CmpOp::NotIn) || x.t >= tag::POLY || y.t >= tag::POLY { return Ok(None) }
+        if is && (x.t == tag::NONE || y.t == tag::NONE) { return Ok(Some(self.b.ins().iconst(types::I8, ((x.t == y.t) == (op == CmpOp::Is)) as i64))) }
+        if num(x.t) && num(y.t) && (!is || x.t == y.t) {
+            let cc = match op { CmpOp::Lt => IntCC::SignedLessThan, CmpOp::Le => IntCC::SignedLessThanOrEqual, CmpOp::Gt => IntCC::SignedGreaterThan, CmpOp::Ge => IntCC::SignedGreaterThanOrEqual, CmpOp::Eq | CmpOp::Is => IntCC::Equal, _ => IntCC::NotEqual };
+            return Ok(Some(self.b.ins().icmp(cc, x.v, y.v)));
+        }
+        if !is && (num(x.t) || x.t == tag::FLOAT) && (num(y.t) || y.t == tag::FLOAT) {
+            // exact as long as the integer has at most 53 bits
+            for i in [x, y] { if i.t == tag::INT && i.lit.is_none_or(|n| n.unsigned_abs() > 1 << 53) { let s = self.b.ins().iadd_imm_s(i.v, 1 << 53); let bad = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, s, 1 << 54); self.refuse(bad) } }
+            let (p, q) = (self.float(x), self.float(y));
+            let cc = match op { CmpOp::Lt => FloatCC::LessThan, CmpOp::Le => FloatCC::LessThanOrEqual, CmpOp::Gt => FloatCC::GreaterThan, CmpOp::Ge => FloatCC::GreaterThanOrEqual, CmpOp::Eq => FloatCC::Equal, _ => FloatCC::NotEqual };
+            return Ok(Some(self.b.ins().fcmp(cc, p, q)));
+        }
+        Ok(None)
+    }
+    fn arith(&mut self, op: Op, o: BinOp, d: Reg, a: Reg, b: Reg, fb: [u8; 4]) -> G<()> {
+        let (x, y) = (self.read(a, fb[2])?, self.read(b, fb[3])?);
+        let int = |t: u8| matches!(t, tag::INT | tag::BOOL);
+        let both = int(x.t) && int(y.t);
+        let bits = x.t == tag::INT && y.t == tag::INT;
+        let (t, v) = match o {
+            BinOp::Add | BinOp::Sub | BinOp::Mul if both => {
+                let (v, bad) = match o { BinOp::Add => self.b.ins().sadd_overflow(x.v, y.v), BinOp::Sub => self.b.ins().ssub_overflow(x.v, y.v), _ => self.b.ins().smul_overflow(x.v, y.v) };
+                self.refuse(bad);
+                (tag::INT, v)
+            }
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div if (int(x.t) || x.t == tag::FLOAT) && (int(y.t) || y.t == tag::FLOAT) => {
+                if both { for i in [x, y] { if i.lit.is_none_or(|n| n.unsigned_abs() >= 1 << 53) { let s = self.b.ins().iadd_imm_s(i.v, (1 << 53) - 1); let bad = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, s, (1 << 54) - 2); self.refuse(bad) } } }
+                let (p, q) = (self.float(x), self.float(y));
+                if o == BinOp::Div && y.lit.is_none_or(|n| n == 0) { let z = self.b.ins().f64const(0.0); let bad = self.b.ins().fcmp(FloatCC::Equal, q, z); self.refuse(bad) }
+                (tag::FLOAT, match o { BinOp::Add => self.b.ins().fadd(p, q), BinOp::Sub => self.b.ins().fsub(p, q), BinOp::Mul => self.b.ins().fmul(p, q), _ => self.b.ins().fdiv(p, q) })
+            }
+            BinOp::FloorDiv | BinOp::Mod if bits => {
+                let r = match y.lit {
+                    Some(n) if n > 0 && n & (n - 1) == 0 => if o == BinOp::Mod { self.b.ins().band_imm_s(x.v, n - 1) } else { self.b.ins().sshr_imm_u(x.v, n.trailing_zeros() as i64) },
+                    l => {
+                        if l.is_none_or(|n| n <= 0) { let ok = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, y.v, 0); self.need(ok) }
+                        let q = self.divide(x.v, y.v, l);
+                        let m = self.b.ins().imul(q, y.v);
+                        let r = self.b.ins().isub(x.v, m);
+                        let neg = self.b.ins().sshr_imm_u(r, 63);
+                        if o == BinOp::Mod { let f = self.b.ins().band(neg, y.v); self.b.ins().iadd(r, f) } else { self.b.ins().iadd(q, neg) }
+                    }
+                };
+                (tag::INT, r)
+            }
+            BinOp::And | BinOp::Or | BinOp::Xor if bits => (tag::INT, match o { BinOp::And => self.b.ins().band(x.v, y.v), BinOp::Or => self.b.ins().bor(x.v, y.v), _ => self.b.ins().bxor(x.v, y.v) }),
+            BinOp::Shr if bits => {
+                if y.lit.is_none_or(|n| n < 0) { let ok = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, y.v, 0); self.need(ok) }
+                let m = self.k(63);
+                let n = self.b.ins().umin(y.v, m);
+                (tag::INT, self.b.ins().sshr(x.v, n))
+            }
+            BinOp::Shl if bits => {
+                let ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, y.v, 63);
+                self.need(ok);
+                let r = self.b.ins().ishl(x.v, y.v);
+                let back = self.b.ins().sshr(r, y.v);
+                let ok = self.b.ins().icmp(IntCC::Equal, back, x.v);
+                self.need(ok);
+                (tag::INT, r)
+            }
+            BinOp::Pow if bits && y.lit == Some(2) => { let (v, bad) = self.b.ins().smul_overflow(x.v, x.v); self.refuse(bad); (tag::INT, v) }
+            _ => return self.slow(op, None),
+        };
+        self.def(d, t, v, Known::No);
+        Ok(())
+    }
+    /// Truncating division by a divisor above 0.
+    fn divide(&mut self, x: Value, y: Value, lit: Option<i64>) -> Value {
+        if lit.is_some() { return self.b.ins().sdiv(x, y) }
+        // most numbers are small, and a 32-bit division is much faster
+        let (small, large, end) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.append_block_param(end, types::I64);
+        let both = self.b.ins().bor(x, y);
+        let top = self.b.ins().ushr_imm_u(both, 32);
+        self.b.ins().brif(top, large, &[], small, &[]);
+        self.go(small);
+        let (p, q) = (self.b.ins().ireduce(types::I32, x), self.b.ins().ireduce(types::I32, y));
+        let r = self.b.ins().udiv(p, q);
+        let r = self.b.ins().uextend(types::I64, r);
+        self.b.ins().jump(end, &[r.into()]);
+        self.go(large);
+        let r = self.b.ins().sdiv(x, y);
+        self.b.ins().jump(end, &[r.into()]);
+        self.go(end);
+        self.b.block_params(end)[0]
+    }
+
+    fn call(&mut self, op: Op, d: Reg, sr: Reg, n: usize) -> G<()> {
+        let f = self.read(sr, self.p.fb[self.pc][2])?;
+        let arg = |g: &mut Self, i: usize| { let l = g.loc(sr + 1 + i as Reg); let h = match g.st[l].t { T::Any => g.st[l].pred, _ => tag::POLY }; g.read(sr + 1 + i as Reg, h) };
+        match f.known {
+            Known::Class(s::range) if (1..=3).contains(&n) => {
+                let mut a = vec![];
+                for i in 0..n { let v = arg(self, i)?; if v.t != tag::INT { return self.slow(op, None) } a.push(v) }
+                let (x, y, z) = match a[..] { [b] => { let (z, o) = (self.k(0), self.k(1)); (z, b.v, o) } [a, b] => { let o = self.k(1); (a.v, b.v, o) } [a, b, c] => { if c.lit.is_none_or(|n| n == 0) { self.need(c.v) } (a.v, b.v, c.v) } _ => return self.slow(op, None) };
+                self.used(sr, n + 1);
+                let l = self.loc(d);
+                self.set_aux(l, [x, y, z]);
+                self.st[l] = Rs { t: T::Range, dirty: true, heapy: self.st[l].heapy, pinned: false, pred: tag::RANGE, known: Known::No };
+                return Ok(());
+            }
+            Known::Class(s::float | s::int) if n == 1 => {
+                let v = arg(self, 0)?;
+                let to = if f.known == Known::Class(s::float) { tag::FLOAT } else { tag::INT };
+                let r = match (to, v.t) {
+                    (tag::FLOAT, tag::FLOAT) | (tag::INT, tag::INT) => v.v,
+                    (tag::FLOAT, tag::INT) => self.b.ins().fcvt_from_sint(types::F64, v.v),
+                    (tag::INT, tag::BOOL) => v.v,
+                    (tag::INT, tag::FLOAT) => {
+                        let a = self.b.ins().fabs(v.v);
+                        let m = self.b.ins().f64const(9.2e18);
+                        let ok = self.b.ins().fcmp(FloatCC::LessThan, a, m);
+                        self.need(ok);
+                        self.b.ins().fcvt_to_sint_sat(types::I64, v.v)
+                    }
+                    _ => return self.slow(op, None),
+                };
+                self.used(sr, 2);
+                self.def(d, to, r, Known::No);
+                return Ok(());
+            }
+            Known::Native(i) => {
+                let name = crate::builtins::FUNCS[i as usize].1;
+                if crate::builtins::FUNCS[i as usize].0 != "builtins" { return self.slow(op, None) }
+                match (name, n) {
+                    ("len", 1) => {
+                        let v = arg(self, 0)?;
+                        let o = match v.t { tag::LIST => self.at.list, tag::TUPLE => self.at.tuple, _ => return self.slow(op, None) };
+                        let (_, k) = self.vec(v.v, o);
+                        self.spend(4);
+                        self.used(sr, 2);
+                        self.def(d, tag::INT, k, Known::No);
+                        return Ok(());
+                    }
+                    ("abs", 1) => {
+                        let v = arg(self, 0)?;
+                        let r = match v.t {
+                            tag::FLOAT => self.b.ins().fabs(v.v),
+                            tag::INT => { let bad = self.b.ins().icmp_imm_s(IntCC::Equal, v.v, i64::MIN); self.refuse(bad); self.b.ins().iabs(v.v) }
+                            _ => return self.slow(op, None),
+                        };
+                        self.spend(4);
+                        self.used(sr, 2);
+                        self.def(d, v.t, r, Known::No);
+                        return Ok(());
+                    }
+                    ("min" | "max", 2) => {
+                        let (x, y) = (arg(self, 0)?, arg(self, 1)?);
+                        if x.t != y.t || !matches!(x.t, tag::INT | tag::FLOAT) { return self.slow(op, None) }
+                        // the second wins only when it is strictly better
+                        let (p, q) = if name == "min" { (y.v, x.v) } else { (x.v, y.v) };
+                        let c = if x.t == tag::INT { self.b.ins().icmp(IntCC::SignedLessThan, p, q) } else { self.b.ins().fcmp(FloatCC::LessThan, p, q) };
+                        let r = self.b.ins().select(c, y.v, x.v);
+                        self.spend(self.at.extreme);
+                        self.used(sr, 3);
+                        self.def(d, x.t, r, Known::No);
+                        return Ok(());
+                    }
+                    _ => return self.slow(op, None),
+                }
+            }
+            Known::Code(k) => {
+                let mut a = vec![];
+                for i in 0..n { let v = arg(self, i)?; if v.t >= tag::POLY || v.t == tag::UNB { return self.slow(op, None) } a.push(v) }
+                let tags: Vec<u8> = a.iter().map(|v| v.t).collect();
+                let Some((id, regs)) = self.c.callee(&self.p.code, k, &tags) else { return self.slow(op, None) };
+                return self.call_native(d, sr, &a, id, regs);
+            }
+            _ => {}
+        }
+        self.slow(op, None)
+    }
+    fn call_native(&mut self, d: Reg, sr: Reg, a: &[V], id: ptl_pyjit::FuncId, regs: u16) -> G<()> {
+        // the arguments must outlive the call: what is borrowed gets an owner, the callee is none of them
+        // (the function itself is needed only when the checks below fail)
+        let l = self.loc(sr);
+        let lazy = self.borrowed(l) && !(self.n..self.st.len()).any(|g| self.st[g].dirty);
+        if lazy { self.st[l].pinned = true }
+        self.publish()?;
+        let depth = self.load(types::I64, self.ctx, off::DEPTH);
+        let limit = self.load(types::I64, self.ctx, off::LIMIT);
+        let ok = self.b.ins().icmp(IntCC::SignedLessThan, depth, limit);
+        self.need(ok);
+        let sp = self.load(types::I64, self.ctx, off::SP);
+        let top = self.b.ins().iadd_imm_u(sp, regs as i64 * 16);
+        let end = self.load(types::I64, self.ctx, off::SP_END);
+        let ok = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, top, end);
+        self.need(ok);
+        let dp = self.b.ins().iadd_imm_u(depth, 1);
+        self.store(dp, self.ctx, off::DEPTH);
+        let f = self.b.use_var(self.fuel);
+        self.store(f, self.ctx, off::FUEL);
+        let fr = self.c.eng.import(id, self.b.func).ok_or(Bail("import"))?;
+        let args: Vec<Value> = std::iter::once(self.ctx).chain(a.iter().map(|v| v.v)).collect();
+        let c = self.b.ins().call(fr, &args);
+        let (t, v) = (self.b.inst_results(c)[0], self.b.inst_results(c)[1]);
+        let f = self.load(types::I64, self.ctx, off::FUEL);
+        self.b.def_var(self.fuel, f);
+        self.used(sr, a.len() + 1);
+        self.forget_globals();
+        // the callee left: this frame waits for its result
+        let dl = self.loc(d);
+        let mine = self.st[dl];
+        self.st[dl] = Rs { heapy: mine.heapy, ..DEAD };
+        let x = self.exit(self.pc + 1, Why::Wait, self.rest, Some(f));
+        let cont = self.b.create_block();
+        let gone = self.b.ins().icmp_imm_u(IntCC::Equal, t, tag::EXIT as i64);
+        self.b.ins().brif(gone, x, &[], cont, &[]);
+        self.go(cont);
+        self.store(depth, self.ctx, off::DEPTH);
+        self.reload_globals();
+        for (i, v) in a.iter().enumerate() {
+            // the temporary that owned an argument
+            let l = self.loc(sr + 1 + i as Reg);
+            if heap(v.t) && self.st[l].heapy { let z = self.k(0); self.put_home(l, z, z, true); self.st[l].heapy = false }
+        }
+        let want = self.p.fb[self.pc][1];
+        if want >= tag::STR || want == tag::UNB { self.def_any(d, t, v, true, if want == tag::UNB { tag::POLY } else { want }); return Ok(()) }
+        let (yes, no) = (self.b.create_block(), self.cold());
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, t, want as i64);
+        self.b.ins().brif(ok, yes, &[], no, &[]);
+        self.go(no);
+        let keep = self.st.clone();
+        self.def_any(d, t, v, true, tag::POLY);
+        let x = self.exit(self.pc + 1, Why::Guard, self.rest, None);
+        self.b.ins().jump(x, &[]);
+        self.st = keep;
+        self.go(yes);
+        let v = if want == tag::FLOAT { self.b.ins().bitcast(types::F64, MemFlagsData::new(), v) } else { v };
+        self.def(d, want, v, Known::No);
+        Ok(())
+    }
+    fn ret(&mut self, a: Reg) -> G<()> {
+        let mut x = self.read(a, self.p.fb[self.pc][2])?;
+        if x.t == tag::VIRT { self.send_home(x.loc)?; x = self.read(a, tag::POLY)? }
+        let (t, v) = if x.t == tag::POLY {
+            let (h, o) = self.home(x.loc);
+            let (t, v) = (self.load(types::I64, h, o), self.load(types::I64, h, o + 8));
+            if x.loc < self.n { let z = self.k(0); self.store(z, h, o) } else {
+                let (a, end) = (self.b.create_block(), self.b.create_block());
+                let c = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, t, tag::STR as i64);
+                self.b.ins().brif(c, a, &[], end, &[]);
+                self.go(a);
+                self.inc(v);
+                self.b.ins().jump(end, &[]);
+                self.go(end);
+            }
+            (t, v)
+        } else {
+            if heap(x.t) { self.inc(x.v) }
+            let v = self.bits(x.t, x.v);
+            (self.k(x.t as i64), v)
+        };
+        // borrowed values just end; globals go home; the homes let go
+        for l in 0..self.n { let h = self.st[l].heapy; self.st[l] = Rs { heapy: h, ..DEAD } }
+        self.publish()?;
+        for l in 0..self.n { if self.st[l].heapy { let z = self.k(0); self.put_home(l, z, z, true) } }
+        self.store(self.base, self.ctx, off::SP);
+        let f = self.b.use_var(self.fuel);
+        self.store(f, self.ctx, off::FUEL);
+        self.b.ins().return_(&[t, v]);
+        Ok(())
+    }
+}
+
+/// What both of two states allow.
+fn join(a: Rs, b: Rs) -> Rs {
+    let heapy = a.heapy || b.heapy;
+    if a.t == T::Dead || b.t == T::Dead { return Rs { heapy, ..DEAD } }
+    if a.t == b.t {
+        return Rs { t: a.t, dirty: a.dirty || b.dirty, heapy, pinned: a.pinned && b.pinned, pred: if a.pred == b.pred { a.pred } else { tag::POLY }, known: if a.known == b.known { a.known } else { Known::No } };
+    }
+    let p = |r: &Rs| match r.t { T::Tag(t) => t, _ => r.pred };
+    Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: if p(&a) == p(&b) { p(&a) } else { tag::POLY }, known: Known::No }
+}
+const _: usize = MATH1.len();

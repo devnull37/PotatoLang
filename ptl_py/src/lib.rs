@@ -13,6 +13,11 @@ mod conv;
 mod digest;
 mod iters;
 mod json;
+#[cfg(feature = "jit")]
+mod jit;
+#[cfg(not(feature = "jit"))]
+#[path = "nojit.rs"]
+mod jit;
 pub mod lex;
 mod mods;
 pub mod mt;
