@@ -179,8 +179,8 @@ def _engine_frames(exc, limit):
 
 
 def extract_tb(tb, limit=None):
-    if _traceback is not None and tb is not None and sys.exc_info()[1] is not None:
-        return _engine_frames(sys.exc_info()[1], limit)
+    if _traceback is not None and tb is not None:
+        return _engine_frames(tb, limit)
     return StackSummary.extract(walk_tb(tb), limit=limit)
 
 
