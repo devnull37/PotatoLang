@@ -67,6 +67,8 @@ pub fn operands(op: &Op, f: &mut dyn FnMut(Reg, Use)) -> Option<()> {
         Op::SumEnd { d, s } => { f(s, Read); f(s + 1, Read); f(d, Write) }
         Op::Best { s, a, .. } => { f(s, Read); f(a, Read); f(s, Write) }
         Op::BestEnd { d, s, b, .. } => { f(s, Read); f(b, Read); f(d, Write) }
+        Op::WithEnter { d, m } => { f(m, Read); f(d, Write) }
+        Op::WithExit { d, m, e } => { f(m, Read); f(e, Read); f(d, Write) }
         Op::SetCopy { d } => f(d, Read),
         Op::SetResult { a } => f(a, Read),
         _ => return None,

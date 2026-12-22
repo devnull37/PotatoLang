@@ -898,7 +898,8 @@ impl<'h> Vm<'h> {
         let op = f.code.ops()[f.pc - 1];
         let (a, b) = match op {
             Op::Add { a, b, .. } | Op::Sub { a, b, .. } | Op::Mul { a, b, .. } | Op::IAdd { a, b, .. } | Op::Bin { a, b, .. } | Op::IBin { a, b, .. } | Op::Cmp { a, b, .. } | Op::JCmp { a, b, .. } => (a, b),
-            Op::GetAttr { d, .. } | Op::GetItem { d, .. } => { if self.st.looking != 0 { f.code.note_result(f.pc - 1, &v) } self.put(f, d, v); return Ok(()) }
+            Op::WithExit { d, .. } => { self.put(f, d, Val::bool(false)); return Ok(()) }
+            Op::GetAttr { d, .. } | Op::GetItem { d, .. } | Op::WithEnter { d, .. } => { if self.st.looking != 0 { f.code.note_result(f.pc - 1, &v) } self.put(f, d, v); return Ok(()) }
             _ => return Ok(()),
         };
         let mut free = f.code.code().nregs - crate::comp::SCRATCH;

@@ -16,11 +16,13 @@ use std::rc::Rc;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Post { Plain, /// `__init__`: None, which nobody gets.
     Init, /// The method of an operator with these operands: it may answer NotImplemented (then `nat::REST`).
-    Rest(u64, V, V) }
+    Rest(u64, V, V), /// Nobody gets the result.
+    Drop }
 /// A compiled function and what a call of it needs.
 #[derive(Clone, Copy)]
 pub struct Callee { pub id: ptl_pyjit::FuncId, pub regs: u16, /// The function object, when it has cells.
-    pub func: Option<Value> }
+    pub func: Option<Value>, /// The registers for `*args` and `**kwargs` hold something.
+    pub extra: bool }
 
 impl Gen<'_, '_, '_> {
     // ------------------------------------------------------------------------------- slow twins
@@ -277,6 +279,18 @@ impl Gen<'_, '_, '_> {
     pub fn get_attr(&mut self, op: Op, d: Reg, a: Reg, n: Sym, fb: [u8; 4]) -> G<()> {
         let x = self.read(a, fb[2])?;
         if x.t == tag::MODULE { return self.module_attr(op, d, x, n) }
+        if x.t == tag::CLASS {
+            let r = self.leaf(leaf::CLASS_GET, n as u64, &[x]);
+            let before = self.st.clone();
+            let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
+            self.b.ins().brif(r, yes, &[], cold, &[]);
+            self.go(yes);
+            let (t, v) = (self.load(types::I64, self.ctx, off::TMP), self.load(types::I64, self.ctx, off::TMP + 8));
+            self.result(d, t, v, fb[1]);
+            let l = self.loc(d);
+            let got = match self.st[l].t { T::Tag(t) => t, _ => tag::POLY };
+            return self.twin(op, cold, end, before, Some((d, got)), true);
+        }
         if x.t != tag::INST { return self.slow(op, None) }
         let Some(k) = self.shape(x) else { return self.slow(op, None) };
         let Some(class) = self.vm.st.shapes.get(k).map(|s| s.class.clone()) else { return self.slow(op, None) };
@@ -297,9 +311,10 @@ impl Gen<'_, '_, '_> {
             Some(Val::Other(o)) => {
                 let Other::Property { get: Val::Func(g), .. } = &o.o else { return self.slow(op, None) };
                 // (register `a` keeps the instance alive; a global could get another value meanwhile)
-                if !g.closure.is_empty() { return self.slow(op, None) }
-                let Some(c) = self.c.callee_of(&g.code, &[(tag::INST, k)]) else { return self.slow(op, None) };
+                if g.closure.is_empty() && g.code.code().nfree > 0 { return self.slow(op, None) }
+                let Some(mut c) = self.c.callee_of(&g.code, &[(tag::INST, k)]) else { return self.slow(op, None) };
                 self.trust();
+                if g.code.code().nfree > 0 { let gv = self.c.ext_val(&Val::Func(g.clone())); c.func = Some(self.load(types::I64, self.ext, gv as i32 * 8)) }
                 let (_, temps) = self.hold(&[x]);
                 self.call_native(d, temps, &[V { known: Known::Shape(k), ..x }], c, Post::Plain)
             }
@@ -349,6 +364,12 @@ impl Gen<'_, '_, '_> {
         let Some(k) = self.shape(x) else { return self.slow(op, None) };
         let Some((class, len)) = self.vm.st.shapes.get(k).map(|s| (s.class.clone(), s.keys.len())) else { return self.slow(op, None) };
         let f = self.c.fact(self.vm, &class, n);
+        if let (false, true, Some(Val::Other(o))) = (f.setattr, f.desc, &f.val) { if let Other::Property { set: Val::Func(g), .. } = &o.o {
+            let x = V { known: Known::Shape(k), ..x };
+            // (where the result of a setter goes that leaves its machine code)
+            let d = self.n - SCRATCH as usize + 2 - (x.loc < self.n || v.loc < self.n || v.loc == usize::MAX) as usize;
+            if d < self.n - 1 && self.operator(d as Reg, g, &[x, v], Post::Drop)? { return Ok(()) }
+        } }
         if f.desc || f.setattr { return self.slow(op, None) }
         if let Some(i) = self.vm.st.shapes.find(k, n) {
             self.trust();
@@ -399,13 +420,20 @@ impl Gen<'_, '_, '_> {
     fn arrange(&mut self, code: &Rc<CodeRt>, func: Option<(&Rc<FuncObj>, Value)>, mut pos: Vec<V>, kws: &[(Sym, V)]) -> G<Option<Vec<V>>> {
         let c = code.code();
         let (np, nk) = (c.npos as usize, c.nkwonly as usize);
-        if c.vararg || c.kwarg || c.is_gen || c.is_async || pos.len() > np { return Ok(None) }
-        if pos.len() == np && nk == 0 && kws.is_empty() { return Ok(Some(pos)) }
+        let odd = c.vararg || c.kwarg;
+        if c.is_gen || c.is_async || pos.len() > np && !c.vararg { return Ok(None) }
+        if pos.len() == np && nk == 0 && kws.is_empty() && !odd { return Ok(Some(pos)) }
+        let more = if pos.len() > np { pos.split_off(np) } else { vec![] };
+        let mut named = vec![];
         let given = pos.len();
         let mut all: Vec<Option<V>> = pos.drain(..).map(Some).collect();
         all.resize(np + nk, None);
         for (n, v) in kws {
-            let Some(i) = c.params[c.npos_only as usize..np + nk].iter().position(|p| p == n) else { return Ok(None) };
+            let Some(i) = c.params[c.npos_only as usize..np + nk].iter().position(|p| p == n) else {
+                if !c.kwarg || named.iter().any(|x: &(Sym, V)| x.0 == *n) { return Ok(None) }
+                named.push((*n, *v));
+                continue;
+            };
             let i = i + c.npos_only as usize;
             if i < given || all[i].is_some() { return Ok(None) }
             all[i] = Some(*v);
@@ -440,7 +468,38 @@ impl Gen<'_, '_, '_> {
                 all[i] = Some(V { t, v, known: Known::No, loc: usize::MAX, lit: None });
             }
         }
-        Ok(all.into_iter().collect())
+        let Some(mut all) = all.into_iter().collect::<Option<Vec<V>>>() else { return Ok(None) };
+        let first = self.n - SCRATCH as usize;
+        if c.vararg {
+            let v = if more.is_empty() {
+                let at = self.c.empty();
+                V { t: tag::TUPLE, v: self.load(types::I64, self.ext, at as i32 * 8), known: Known::No, loc: usize::MAX, lit: None }
+            } else { self.gather(nat::TUPLE, &more, first, tag::TUPLE)? };
+            all.push(v);
+        }
+        if c.kwarg {
+            let mut a = vec![];
+            for (n, v) in named {
+                let n = Val::Str(self.vm.name_str(n));
+                let at = self.c.ext_val(&n);
+                a.push(V { t: tag::STR, v: self.load(types::I64, self.ext, at as i32 * 8), known: Known::No, loc: usize::MAX, lit: None });
+                a.push(v);
+            }
+            let v = self.gather(nat::KWARGS, &a, first + 1, tag::DICT)?;
+            all.push(v);
+        }
+        Ok(Some(all))
+    }
+    /// A new container of values, in register `l` of ours.
+    fn gather(&mut self, what: u64, a: &[V], l: usize, t: u8) -> G<V> {
+        let r = self.send(what, a)?;
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, r, 0);
+        self.need(ok);
+        let (h, v) = (self.k(t as i64), self.load(types::I64, self.ctx, off::TMP + 8));
+        self.def_any(l as Reg, h, v, true, t);
+        self.put(l, t, v);
+        self.st[l] = Rs { t: T::Tag(t), dirty: false, heapy: true, pinned: false, pred: t, known: Known::No };
+        Ok(V { t, v, known: Known::No, loc: l, lit: None })
     }
     fn arg(&mut self, r: Reg) -> G<V> {
         let l = self.loc(r);
@@ -449,7 +508,9 @@ impl Gen<'_, '_, '_> {
     }
     pub fn args(&mut self, first: Reg, n: usize) -> G<Option<Vec<V>>> {
         let mut a = vec![];
-        for i in 0..n { let v = self.arg(first + i as Reg)?; if v.t >= tag::POLY || v.t == tag::UNB { return Ok(None) } a.push(v) }
+        for i in 0..n { let v = self.arg(first + i as Reg)?; if v.t == tag::VIRT || v.t == tag::UNB { return Ok(None) } a.push(v) }
+        // (one of unknown type is at home; it must have a value)
+        for v in &a { if v.t == tag::POLY { let (h, o) = self.home(v.loc); let t = self.load(types::I64, h, o); self.need(t) } }
         Ok(Some(a))
     }
     /// The same for native code, which looks at the types itself.
@@ -464,6 +525,7 @@ impl Gen<'_, '_, '_> {
         let tags: Vec<(u8, u32)> = a.iter().map(|v| (v.t, if let Known::Shape(k) = v.known { k } else { 0 })).collect();
         let Some(mut c) = self.c.callee_of(code, &tags) else { return Ok(false) };
         if code.code().nfree > 0 { let Some(f) = f else { return Ok(false) }; c.func = Some(f.1) }
+        c.extra = code.code().vararg || code.code().kwarg;
         self.call_native(d, temps, &a, c, post)?;
         Ok(true)
     }
@@ -511,7 +573,7 @@ impl Gen<'_, '_, '_> {
         let init = match &f.val { Some(Val::Func(g)) => Some(g.clone()), None if n == 0 => None, _ => return self.slow(op, None) };
         let mut plan = None;
         if let Some(g) = &init {
-            if !g.closure.is_empty() && g.code.code().nfree > 0 { return self.slow(op, None) }
+            if g.closure.is_empty() && g.code.code().nfree > 0 { return self.slow(op, None) }
             let gv = self.c.ext_val(&Val::Func(g.clone()));
             let gv = self.load(types::I64, self.ext, gv as i32 * 8);
             let (pos, named) = a.split_at(n - kws.len());
@@ -521,7 +583,9 @@ impl Gen<'_, '_, '_> {
             self.trust();
             let Some(args) = self.arrange(&g.code, Some((g, gv)), pos, &named)? else { return self.slow(op, None) };
             let tags: Vec<(u8, u32)> = args.iter().map(|v| (v.t, if let Known::Shape(k) = v.known { k } else { 0 })).collect();
-            let Some(c) = self.c.callee_of(&g.code, &tags) else { return self.slow(op, None) };
+            let Some(mut c) = self.c.callee_of(&g.code, &tags) else { return self.slow(op, None) };
+            c.extra = g.code.code().vararg || g.code.code().kwarg;
+            if g.code.code().nfree > 0 { c.func = Some(gv) }
             // the instance must not be made twice: what can leave comes first
             self.publish()?;
             self.room(c.regs);
@@ -575,11 +639,17 @@ impl Gen<'_, '_, '_> {
         self.store(dp, self.ctx, off::DEPTH);
         self.fuel_out();
         let fr = self.c.eng.import(c.id, self.b.func).ok_or(Bail("import"))?;
-        let args: Vec<Value> = std::iter::once(self.ctx).chain(c.func).chain(a.iter().map(|v| v.v)).collect();
+        let mut args: Vec<Value> = std::iter::once(self.ctx).chain(c.func).collect();
+        for v in a {
+            if v.t != tag::POLY { args.push(v.v); continue }
+            let (h, o) = self.home(v.loc);
+            args.extend([self.load(types::I64, h, o), self.load(types::I64, h, o + 8)]);
+        }
         let call = self.b.ins().call(fr, &args);
         let (t, v) = (self.b.inst_results(call)[0], self.b.inst_results(call)[1]);
         self.fuel_in();
         self.used(temps.0, temps.1);
+        if c.extra { self.used(self.n as Reg - SCRATCH, 2) }
         self.forget_globals();
         // the callee left: this frame waits for its result
         let dl = self.loc(d);
@@ -604,7 +674,7 @@ impl Gen<'_, '_, '_> {
         self.go(cont);
         self.store(depth, self.ctx, off::DEPTH);
         let (t, v) = if let Post::Rest(w, x, y) = post { self.rest(t, v, w, x, y)? } else { (t, v) };
-        let test = d as usize == self.n - 1;
+        let test = d as usize == self.n - 1 && post != Post::Drop;
         let (t, v) = if test { self.as_bool(t, v) } else { (t, v) };
         self.reload_globals();
         let scratch = temps.0 as usize >= self.n - SCRATCH as usize && temps.0 < CONST;
@@ -613,6 +683,8 @@ impl Gen<'_, '_, '_> {
             let l = self.loc(temps.0 + i as Reg);
             if self.st[l].heapy { let z = self.k(0); self.put_home(l, z, z, true); self.st[l].heapy = false }
         }
+        if c.extra { for l in self.n - SCRATCH as usize..self.n - 1 { if self.st[l].heapy { let z = self.k(0); self.put_home(l, z, z, true); self.st[l].heapy = false } } }
+        if post == Post::Drop { self.dec(t, v); return Ok(()) }
         if init {
             let ok = self.b.ins().icmp_imm_u(IntCC::Equal, t, tag::NONE as i64);
             let (yes, no) = (self.b.create_block(), self.cold());
@@ -640,7 +712,7 @@ impl Gen<'_, '_, '_> {
             if v.loc < self.n || v.loc == usize::MAX { return *v }
             let l = first + n;
             n += 1;
-            self.def(l as Reg, v.t, v.v, v.known);
+            if v.t == tag::POLY { let (h, o) = self.home(v.loc); let (t, w) = (self.load(types::I64, h, o), self.load(types::I64, h, o + 8)); self.def_any(l as Reg, t, w, false, tag::POLY) } else { self.def(l as Reg, v.t, v.v, v.known) }
             V { loc: l, ..*v }
         }).collect();
         (a, (first as Reg, n))
@@ -701,6 +773,8 @@ impl Gen<'_, '_, '_> {
     /// Call method `g` of instance `x`, for an operator. `false`: not here.
     fn operator(&mut self, d: Reg, g: &Rc<FuncObj>, a: &[V], post: Post) -> G<bool> {
         if g.code.code().nfree > 0 && g.closure.is_empty() { return Ok(false) }
+        // (the registers that `hold` uses are those for `*args`)
+        if (g.code.code().vararg || g.code.code().kwarg) && (a.iter().any(|v| v.loc >= self.n && v.loc != usize::MAX) || matches!(self.p.code.ops()[self.pc], Op::SetAttr { .. })) { return Ok(false) }
         self.trust();
         let gv = self.c.ext_val(&Val::Func(g.clone()));
         let gv = self.load(types::I64, self.ext, gv as i32 * 8);
@@ -778,6 +852,7 @@ impl Gen<'_, '_, '_> {
                 if f.getattribute { return self.slow(op, None) }
                 let g = match &f.val {
                     Some(Val::Func(g)) => g.clone(),
+                    Some(Val::Other(o)) if matches!(&o.o, Other::Static(Val::Func(_))) => return self.class_call(op, d, sr, n, &f.val, None),
                     Some(Val::NMethod(m)) if matches!(m.name(), s::random | s::getrandbits) => {
                         let Some(mut a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
                         a.insert(0, x);
@@ -792,6 +867,41 @@ impl Gen<'_, '_, '_> {
                 let gv = self.c.ext_val(&Val::Func(g.clone()));
                 let gv = self.load(types::I64, self.ext, gv as i32 * 8);
                 if self.python(d, &g.code, Some((&g, gv)), a, &[], (sr, n + 1), Post::Plain)? { return Ok(()) }
+                self.slow(op, None)
+            }
+            tag::CLASS => {
+                let k = match x.known { Known::User(k) => k, Known::No => match self.p.sites.get(&(self.pc as u32)).and_then(|s| s.class) { Some(k) => { self.is_class(x.v, k); k } None => return self.slow(op, None) }, _ => return self.slow(op, None) };
+                let Some(class) = self.vm.st.shapes.get(k).map(|s| s.class.clone()) else { return self.slow(op, None) };
+                if class.meta.is_some() || class.native != Bt::Object { return self.slow(op, None) }
+                let f = self.c.fact(self.vm, &class, name);
+                self.class_call(op, d, sr, n, &f.val, Some(x))
+            }
+            tag::VIRT => {
+                let l = self.loc(sr);
+                let T::Super(i) = self.st[l].t else { return self.slow(op, None) };
+                let Known::Shape(k) = self.st[l].known else { return self.slow(op, None) };
+                let (cls, ty) = self.c.supers[i as usize].clone();
+                let Some(Val::Func(g)) = self.c.above(self.vm, &ty, &cls, name) else {
+                    // (`object.__init__` does nothing)
+                    if name != s::__init__ || n != 0 || !self.c.plain_init(self.vm, &ty, &cls) { return self.slow(op, None) }
+                    self.trust();
+                    self.spend(2);
+                    self.used(sr, 1);
+                    let z = self.k(0);
+                    self.def(d, tag::NONE, z, Known::No);
+                    return Ok(());
+                };
+                let Some(mut a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+                self.trust();
+                // the instance takes the place of the object
+                let v = self.get(l, tag::INST);
+                a.insert(0, V { t: tag::INST, v, known: Known::Shape(k), loc: l, lit: None });
+                let before = self.st[l];
+                self.st[l] = Rs { t: T::Tag(tag::INST), dirty: true, heapy: before.heapy, pinned: false, pred: tag::INST, known: Known::Shape(k) };
+                let gv = self.c.ext_val(&Val::Func(g.clone()));
+                let gv = self.load(types::I64, self.ext, gv as i32 * 8);
+                if self.python(d, &g.code, Some((&g, gv)), a, &[], (sr, n + 1), Post::Plain)? { return Ok(()) }
+                self.st[l] = before;
                 self.slow(op, None)
             }
             tag::MODULE => {
@@ -891,6 +1001,63 @@ impl Gen<'_, '_, '_> {
             }
             _ => self.slow(op, None),
         }
+    }
+    /// Call what a class has under a name; `cls`: the class that a class method gets.
+    fn class_call(&mut self, op: Op, d: Reg, sr: Reg, n: usize, f: &Option<Val>, cls: Option<V>) -> G<()> {
+        let (g, me) = match f {
+            Some(Val::Func(g)) => (g.clone(), None),
+            Some(Val::Other(o)) => match &o.o { Other::Static(Val::Func(g)) => (g.clone(), None), Other::ClassM(Val::Func(g)) if cls.is_some() => (g.clone(), cls), _ => return self.slow(op, None) },
+            _ => return self.slow(op, None),
+        };
+        let Some(mut a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+        if let Some(c) = me { a.insert(0, V { known: Known::No, ..c }) }
+        self.trust();
+        let gv = self.c.ext_val(&Val::Func(g.clone()));
+        let gv = self.load(types::I64, self.ext, gv as i32 * 8);
+        if self.python(d, &g.code, Some((&g, gv)), a, &[], (sr, n + 1), Post::Plain)? { return Ok(()) }
+        self.slow(op, None)
+    }
+    /// `super(cls, me)`: no object as long as nobody looks at it.
+    pub fn super_(&mut self, op: Op, d: Reg, sr: Reg) -> G<()> {
+        let site = self.p.sites.get(&(self.pc as u32)).cloned().unwrap_or_default();
+        let (c, me) = (self.read(sr + 1, tag::CLASS)?, self.read(sr + 2, tag::INST)?);
+        let Some(root) = site.class else { return self.slow(op, None) };
+        if c.t != tag::CLASS || me.t != tag::INST { return self.slow(op, None) }
+        let Some(k) = self.shape_right(me) else { return self.slow(op, None) };
+        let (Some(ty), Some(cls)) = (self.class_of(k), self.vm.st.shapes.get(root).map(|s| s.class.clone())) else { return self.slow(op, None) };
+        if !ty.is_sub(&cls) || self.st[me.loc.min(self.st.len() - 1)].t != T::Tag(tag::INST) { return self.slow(op, None) }
+        self.is_class(c.v, root);
+        // (a register of its own that holds the last reference will not do)
+        let l = self.loc(sr + 2);
+        if !self.st[l].dirty || self.loc(d) >= self.n { return self.slow(op, None) }
+        let i = self.c.super_of(&cls, &ty);
+        self.used(sr, 3);
+        let l = self.loc(d);
+        self.put(l, tag::INST, me.v);
+        let heapy = self.st[l].heapy;
+        self.st[l] = Rs { t: T::Super(i), dirty: false, heapy, pinned: false, pred: tag::OTHER, known: Known::Shape(k) };
+        Ok(())
+    }
+    /// `with m as d:` starts: `__enter__` of an instance.
+    pub fn with_enter(&mut self, op: Op, d: Reg, m: Reg) -> G<()> {
+        let x = self.read(m, tag::INST)?;
+        if x.t != tag::INST || x.loc >= self.n { return self.slow(op, None) }
+        let Some(k) = self.shape(x) else { return self.slow(op, None) };
+        let (Some(Some(Val::Func(g))), Some(Some(_))) = (self.method_of(k, s::__enter__), self.method_of(k, s::__exit__)) else { return self.slow(op, None) };
+        if self.operator(d, &g, &[V { known: Known::Shape(k), ..x }], Post::Plain)? { return Ok(()) }
+        self.slow(op, None)
+    }
+    /// The block of a `with` ended without an exception.
+    pub fn with_exit(&mut self, op: Op, d: Reg, m: Reg, e: Reg) -> G<()> {
+        if !(CONST..crate::comp::GLOBAL).contains(&e) { return self.slow(op, None) }
+        let (x, e) = (self.read(m, tag::INST)?, self.read(e, tag::NONE)?);
+        if x.t != tag::INST || x.loc >= self.n || e.t != tag::NONE { return self.slow(op, None) }
+        let Some(k) = self.shape(x) else { return self.slow(op, None) };
+        let Some(Some(Val::Func(g))) = self.method_of(k, s::__exit__) else { return self.slow(op, None) };
+        if !self.operator(d, &g, &[V { known: Known::Shape(k), ..x }, e, e, e], Post::Drop)? { return self.slow(op, None) }
+        let z = self.k(0);
+        self.def(d, tag::BOOL, z, Known::No);
+        Ok(())
     }
     /// `d` is the next number of the generator `x`.
     fn random(&mut self, op: Op, d: Reg, x: V, temps: (Reg, usize)) -> G<()> {

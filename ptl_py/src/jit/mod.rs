@@ -173,8 +173,9 @@ pub enum Why {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Item { Tag(u8), Range, Count, /// Position of an iterator over a list, whose object is at home.
-    Walk }
-impl Item { fn words(self) -> usize { match self { Item::Tag(t) => (t > tag::NONE) as usize, Item::Range | Item::Count => 3, Item::Walk => 1 } } }
+    Walk, /// `super()` with that number in the compiler's list.
+    Super(u32) }
+impl Item { fn words(self) -> usize { match self { Item::Tag(t) => (t > tag::NONE) as usize, Item::Range | Item::Count => 3, Item::Walk | Item::Super(_) => 1 } } }
 pub struct Exit { pub pc: u32, pub why: Why, pub items: Vec<(u16, Item)>, pub count: Cell<u32>, /// The callee that left is an `__init__`.
     pub init: bool }
 
@@ -251,6 +252,8 @@ pub struct Compiler {
     samples: HashMap<u32, Rc<FuncObj>>,
     sites: HashMap<(usize, u32), Seen>,
     facts: Vec<(Rc<ClassObj>, Sym, Fact)>,
+    /// What `super()` finds: type of the instance, the class it starts after, name.
+    aboves: Vec<(Rc<ClassObj>, Rc<ClassObj>, Sym, Option<Val>)>,
     /// Version of the classes the facts were checked for.
     facts_at: u64,
     /// Goes up when all code is thrown away.
@@ -276,6 +279,8 @@ pub struct Compiler {
     slows: HashMap<(u32, u32), u32>,
     /// How many modules there were at the last look, and whether one of them asks who its caller is.
     callers: (usize, bool),
+    /// The class and the type of each `super()` that is no object: see `T::Super`.
+    supers: Vec<(Rc<ClassObj>, Rc<ClassObj>)>,
     why: HashMap<(u32, u32), String>,
 }
 /// One unit (and what it calls) that is compiled while the program goes on. `entry`: how the
@@ -288,7 +293,7 @@ impl Compiler {
         let at = At::find()?;
         let mut stack = Vec::with_capacity(STACK);
         stack.resize_with(STACK, || Val::Unbound);
-        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), callers: (0, false), why: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], young: vec![], pending: None, failed: false })
+        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), callers: (0, false), supers: vec![], aboves: vec![], why: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], young: vec![], pending: None, failed: false })
     }
     fn extern_word(&mut self, key: (u8, usize, u32), word: u64) -> u32 {
         if let Some(i) = self.named.get(&key) { return *i }
@@ -313,6 +318,11 @@ impl Compiler {
         if !self.named.contains_key(&(4, w as usize, 0)) { self.vals.push(v.clone()) }
         self.extern_word((4, w as usize, 0), w)
     }
+    /// Where the empty tuple is.
+    pub fn empty(&mut self) -> u32 {
+        let v = self.vals.iter().find(|v| matches!(v, Val::Tuple(t) if t.v.is_empty())).cloned().unwrap_or_else(|| Val::tuple(vec![]));
+        self.ext_val(&v)
+    }
     pub fn bound_of(&mut self, v: &Val) -> u32 {
         let w = ptl_pyjit::words(v);
         if let Some(i) = self.bound.iter().position(|x| ptl_pyjit::words(x) == w) { return i as u32 }
@@ -331,12 +341,31 @@ impl Compiler {
         self.facts.push((c.clone(), n, f.clone()));
         f
     }
+    /// What `super(cls, x).n` finds for an `x` of class `ty`; it is watched from now on.
+    pub fn above(&mut self, vm: &Vm, ty: &Rc<ClassObj>, cls: &Rc<ClassObj>, n: Sym) -> Option<Val> {
+        if let Some(x) = self.aboves.iter().find(|x| x.2 == n && Rc::ptr_eq(&x.0, ty) && Rc::ptr_eq(&x.1, cls)) { return x.3.clone() }
+        // (the class itself is watched too, so that a change is seen)
+        for k in ty.mro.iter().filter(|k| !k.builtin) { self.fact(vm, k, n); }
+        let v = vm.super_get(ty, cls, n);
+        self.aboves.push((ty.clone(), cls.clone(), n, v.clone()));
+        v
+    }
+    /// Whether nothing but `object` is left for `super(cls, x).__init__`.
+    pub fn plain_init(&mut self, vm: &Vm, ty: &Rc<ClassObj>, cls: &Rc<ClassObj>) -> bool {
+        self.above(vm, ty, cls, crate::sym::s::__init__).is_none() && ty.native == Bt::Object
+    }
+    pub fn super_of(&mut self, cls: &Rc<ClassObj>, ty: &Rc<ClassObj>) -> u32 {
+        if let Some(i) = self.supers.iter().position(|x| Rc::ptr_eq(&x.0, cls) && Rc::ptr_eq(&x.1, ty)) { return i as u32 }
+        self.supers.push((cls.clone(), ty.clone()));
+        self.supers.len() as u32 - 1
+    }
     pub fn func_of(&self, k: u32) -> Option<Rc<FuncObj>> { self.samples.get(&k).cloned() }
     pub fn use_module(&mut self, m: u32) { if !self.used.contains(&m) { self.used.push(m) } }
     /// Throw all code away. What runs now sees `epoch` and leaves.
     fn reset(&mut self) {
         self.epoch += 1;
         self.facts.clear();
+        self.aboves.clear();
         self.funcs.clear();
         self.entries.clear();
         for k in &self.keep { k.gen_unit.set(0) }
@@ -345,17 +374,17 @@ impl Compiler {
     /// The compiled function for `co` and arguments of these types.
     pub fn callee_of(&mut self, co: &Rc<CodeRt>, tags: &[(u8, u32)]) -> Option<objs::Callee> {
         let code = co.code();
-        if !fits(co) || (code.npos + code.nkwonly) as usize != tags.len() || code.nregs as usize * 16 > STACK { return None }
+        if !fits(co) || (code.npos + code.nkwonly + code.vararg as u16 + code.kwarg as u16) as usize != tags.len() || code.nregs as usize * 16 > STACK { return None }
         if !co.prof.borrow().as_ref().is_some_and(|p| p.fb[0][0] != 0) { return None }
         let u = self.func(co, tags)?;
         let u = &self.units[u as usize];
         if u.stub { return None }
-        Some(objs::Callee { id: u.id?, regs: code.nregs, func: None })
+        Some(objs::Callee { id: u.id?, regs: code.nregs, func: None, extra: false })
     }
     /// Parameters of the machine code of a function.
     fn params(co: &CodeRt, tags: &[(u8, u32)]) -> Vec<types::Type> {
         let me = (co.code().nfree > 0).then_some(types::I64);
-        std::iter::once(types::I64).chain(me).chain(tags.iter().map(|t| if t.0 == tag::FLOAT { types::F64 } else { types::I64 })).collect()
+        std::iter::once(types::I64).chain(me).chain(tags.iter().flat_map(|t| match t.0 { tag::FLOAT => vec![types::F64], tag::POLY => vec![types::I64; 2], _ => vec![types::I64] })).collect()
     }
     /// The unit of a function, declared now and compiled soon.
     fn func(&mut self, co: &Rc<CodeRt>, tags: &[(u8, u32)]) -> Option<u32> {
@@ -376,7 +405,7 @@ impl Compiler {
         while let Some((u, tags)) = self.todo.pop() {
             let co = self.units[u as usize].code.clone();
             let id = self.units[u as usize].id.ok_or("no id")?;
-            let mut start: Vec<Rs> = tags.iter().map(|&(t, k)| Rs { t: T::Tag(t), dirty: true, heapy: false, pinned: t >= tag::STR, pred: t, known: if k != 0 { Known::Shape(k) } else { Known::No } }).collect();
+            let mut start: Vec<Rs> = tags.iter().map(|&(t, k)| if t == tag::POLY { Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: t, known: Known::No } } else { Rs { t: T::Tag(t), dirty: true, heapy: false, pinned: t >= tag::STR, pred: t, known: if k != 0 { Known::Shape(k) } else { Known::No } } }).collect();
             // a local that may be read before it has a value is empty
             let live = flow::Live::new(co.code());
             for r in start.len()..co.code().nregs as usize { start.push(if live.at(0, r) { Rs { t: T::Tag(tag::UNB), dirty: true, pred: tag::UNB, ..DEAD } } else { DEAD }) }
@@ -469,7 +498,7 @@ impl Compiler {
         let free = (id.is_some() && c.nfree > 0).then_some((c.free_base, c.nfree));
         let sig = match id { Some(_) => { let tags = self.units[unit as usize].tags.clone(); self.eng.signature(&Self::params(co, &tags), &[types::I64; 2]) } None => self.eng.entry_signature().ok_or("closed")? };
         let yields = if id.is_none() && lo == 0 && c.is_gen && hi == n { c.ops.iter().enumerate().filter(|(i, o)| matches!(o, Op::Yield { .. }) && fb[*i][0] != 0).map(|(i, _)| { leaders[i + 1] = true; let live = flow::Live::new(c); (i, start.iter().enumerate().map(|(r, s)| if r >= c.nregs as usize || live.at(i + 1, r) { *s } else { Rs { heapy: true, ..DEAD } }).collect(), true) }).collect() } else { vec![] };
-        let mut plan = Plan { yields, afresh: false, code: co.clone(), live: flow::Live::new(c), func: id.is_some(), lo, hi, gl, gnow: now, gword: words, fb, bad, start, assume: Default::default(), unit, leaders, sites, free };
+        let mut plan = Plan { yields, afresh: false, code: co.clone(), live: flow::Live::new(c), func: id.is_some(), lo, hi, gl, gnow: now, gword: words, fb, bad, start, assume: Default::default(), params: if id.is_some() { self.units[unit as usize].tags.len() } else { 0 }, unit, leaders, sites, free };
         let t0 = std::time::Instant::now();
         for turn in 0..24 {
             if std::mem::take(&mut plan.afresh) { plan.assume.clear() }
@@ -551,7 +580,7 @@ fn compilable(co: &CodeRt) -> bool {
 }
 
 /// Functions that can be compiled as a whole.
-fn fits(co: &CodeRt) -> bool { let c = co.code(); compilable(co) && !(c.vararg || c.kwarg || c.is_gen || c.is_async) }
+fn fits(co: &CodeRt) -> bool { let c = co.code(); compilable(co) && !(c.is_gen || c.is_async) }
 
 /// What machine code can ask while it runs in a frame.
 struct Bridge<'a, 'h> { vals: Vec<(u16, Away)>, epoch: u64, vm: &'a mut Vm<'h>, f: Option<&'a mut Box<Frame>>, base: u64, err: Option<Box<Er>>, push: Option<Box<Frame>>, pc: usize, up: Option<&'a Frame> }
@@ -594,6 +623,10 @@ impl Back for Bridge<'_, '_> {
                 }
                 (e, _, _) => { self.err = e; 2 }
             }
+        } else if what & W != 0 && arg >> 32 & 255 == 3 {
+            let me: Val = ctx.take();
+            if let Some((cls, ty)) = self.vm.st.jit.as_ref().map(|c| c.supers[(arg >> 40) as usize].clone()) { let v = Val::other(Other::Super { cls, me, ty }); if let Some(s) = Self::slot(self.vm, &mut self.f, self.base, base, arg & 0xffff_ffff, (what & !W) as usize) { *s = v } }
+            0
         } else if what & W != 0 { self.make(what & !W, arg >> 32, base, arg & 0xffff_ffff, ctx.tmp); 0 } else { if arg != 0 { self.send_home(what >> 32, arg as usize - 1, base, ctx.dump) } self.one(what as u32 as usize, (what >> 32) as usize, base) };
         self.leave(ctx, saved);
         r
@@ -678,7 +711,7 @@ impl Bridge<'_, '_> {
         let at = (dump - c.dump.as_ptr() as u64) as usize / 8;
         // references first: what a home releases may be what another value borrows
         let mut vals = std::mem::take(&mut self.vals);
-        values(&u.exits[exit].items, &c.dump[at..], &mut vals);
+        values(&u.exits[exit].items, &c.dump[at..], &c.supers, &mut vals);
         for (l, v) in vals.drain(..) { if let Some(s) = Self::slot(self.vm, &mut self.f, self.base, base, unit, l as usize) { place(s, v) } }
         self.vals = vals;
     }
@@ -760,7 +793,7 @@ impl Bridge<'_, '_> {
 /// A value on its way home.
 enum Away { Val(Val), Walk(usize) }
 /// The values of `items`, from the words in `dump`.
-fn values(items: &[(u16, Item)], dump: &[u64], out: &mut Vec<(u16, Away)>) {
+fn values(items: &[(u16, Item)], dump: &[u64], supers: &[(Rc<ClassObj>, Rc<ClassObj>)], out: &mut Vec<(u16, Away)>) {
     let mut at = 0;
     let mut word = || { at += 1; dump[at - 1] };
     for (l, k) in items {
@@ -771,6 +804,7 @@ fn values(items: &[(u16, Item)], dump: &[u64], out: &mut Vec<(u16, Away)>) {
             },
             Item::Range => { let (a, b, s) = (word() as i64, word() as i64, word() as i64); Val::Range(Rc::new(RangeObj { start: a, stop: b, step: s })) }
             Item::Count => { let (a, n, s) = (word() as i64, word() as i64, word() as i64); Val::iter(It::Range(a, s, n)) }
+            Item::Super(i) => { let (cls, ty) = supers[*i as usize].clone(); Val::other(Other::Super { cls, me: ptl_pyjit::copy_of(tag::INST, word()), ty }) }
             Item::Walk => { out.push((*l, Away::Walk(word() as usize))); continue }
         };
         out.push((*l, Away::Val(v)));
@@ -802,7 +836,8 @@ impl<'h> Vm<'h> {
     fn check_facts(&mut self) {
         let Some(mut c) = self.st.jit.take() else { return };
         c.facts_at = self.st.facts;
-        if c.facts.iter().any(|(k, n, f)| !f.same(&Fact::of(self, k, *n))) {
+        let above = |x: &(Rc<ClassObj>, Rc<ClassObj>, Sym, Option<Val>)| { let v = self.super_get(&x.0, &x.1, x.2); match (&v, &x.3) { (None, None) => true, (Some(a), Some(b)) => ptl_pyjit::words(a) == ptl_pyjit::words(b), _ => false } };
+        if c.facts.iter().any(|(k, n, f)| !f.same(&Fact::of(self, k, *n))) || !c.aboves.iter().all(above) {
             c.reset();
             if trace() { eprintln!("[jit] a class changed: all code goes") }
             if c.epoch > 8 { self.st.jit_off = true }
@@ -1015,7 +1050,7 @@ impl<'h> Vm<'h> {
             // (the record says where its words end)
             let items = &c.units[r.unit as usize].exits[r.exit as usize].items;
             let end = (r.dump - c.dump.as_ptr() as u64) as usize / 8;
-            values(items, &c.dump[end - items.iter().map(|x| x.1.words()).sum::<usize>()..end], &mut out);
+            values(items, &c.dump[end - items.iter().map(|x| x.1.words()).sum::<usize>()..end], &c.supers, &mut out);
             out
         }).collect();
         for i in (0..n).rev() {
@@ -1170,7 +1205,7 @@ impl<'h> Vm<'h> {
         if b.is_none() { drop(b); if !compilable(co) { return } let left = self.st.looking; self.look(co); self.st.looking = left; b = co.prof.borrow_mut() }
         let Some(p) = &mut *b else { return };
         let op = co.ops()[pc];
-        if let (Op::GetAttr { a: s, .. } | Op::SetAttr { a: s, .. } | Op::CallMethod { s, .. } | Op::Call { s, .. } | Op::CallKw { s, .. } | Op::Add { a: s, .. } | Op::Sub { a: s, .. } | Op::Mul { a: s, .. } | Op::IAdd { a: s, .. } | Op::Bin { a: s, .. } | Op::IBin { a: s, .. } | Op::Cmp { a: s, .. } | Op::JCmp { a: s, .. } | Op::GetItem { a: s, .. } | Op::SetItem { a: s, .. } | Op::JT { a: s, .. } | Op::JF { a: s, .. } | Op::Not { a: s, .. }, State { jit: Some(c), shapes, mods, .. }) = (op, &mut self.st) {
+        if let (Op::WithEnter { m: s, .. } | Op::WithExit { m: s, .. } | Op::GetAttr { a: s, .. } | Op::SetAttr { a: s, .. } | Op::CallMethod { s, .. } | Op::Call { s, .. } | Op::CallKw { s, .. } | Op::Add { a: s, .. } | Op::Sub { a: s, .. } | Op::Mul { a: s, .. } | Op::IAdd { a: s, .. } | Op::Bin { a: s, .. } | Op::IBin { a: s, .. } | Op::Cmp { a: s, .. } | Op::JCmp { a: s, .. } | Op::GetItem { a: s, .. } | Op::SetItem { a: s, .. } | Op::JT { a: s, .. } | Op::JF { a: s, .. } | Op::Not { a: s, .. }, State { jit: Some(c), shapes, mods, .. }) = (op, &mut self.st) {
             let reg = |s: u16| if s < CONST { &f.regs[s as usize] } else if s < GLOBAL { &Val::None } else { &mods[co.module as usize].g[(s - GLOBAL) as usize] };
             let v = reg(s);
             if let Op::Add { b, .. } | Op::Sub { b, .. } | Op::Mul { b, .. } | Op::IAdd { b, .. } | Op::Bin { b, .. } | Op::IBin { b, .. } | Op::Cmp { b, .. } | Op::JCmp { b, .. } = op { if let Val::Inst(i) = reg(b) {
@@ -1178,11 +1213,18 @@ impl<'h> Vm<'h> {
                 if !x.right.contains(&k) && x.right.len() < 5 { x.right.push(k) }
             } }
             let call = matches!(op, Op::Call { .. } | Op::CallKw { .. });
-            if matches!(v, Val::Inst(_)) && !call || matches!(v, Val::Func(_) | Val::Class(_)) && call {
+            // `super()`: the class it starts after, and the instance
+            if let (Op::Call { s, n: 2, .. }, Val::Class(k)) = (op, v) { if k.builtin && k.sym == crate::sym::s::super_ { if let (Val::Class(cls), Val::Inst(i)) = (reg(s + 1), reg(s + 2)) {
+                let (k, x) = (shapes.of(i), c.sites.entry((co as *const CodeRt as usize, pc as u32)).or_default());
+                if !x.right.contains(&k) && x.right.len() < 5 { x.right.push(k) }
+                match &x.class { None => x.class = Some(cls.clone()), Some(o) if Rc::ptr_eq(o, cls) => {} _ => x.other = true }
+            } } }
+            if matches!(v, Val::Inst(_)) && !call || matches!(v, Val::Func(_) | Val::Class(_)) && call || matches!(v, Val::Class(_)) && matches!(op, Op::CallMethod { .. }) {
                 let x = c.sites.entry((co as *const CodeRt as usize, pc as u32)).or_default();
                 match v {
                     Val::Inst(i) => { let k = shapes.of(i); if k == 0 { x.many = true } else if !x.shapes.contains(&k) { if x.shapes.len() < 4 { x.shapes.push(k) } else { x.many = true } } }
                     Val::Func(f) => match &x.func { None => x.func = Some(f.clone()), Some(o) if Rc::ptr_eq(&o.code, &f.code) => {} _ => x.other = true },
+                    Val::Class(k) if k.builtin && k.sym == crate::sym::s::super_ => {}
                     Val::Class(k) if !k.builtin => match &x.class { None => x.class = Some(k.clone()), Some(o) if Rc::ptr_eq(o, k) => {} _ => x.other = true },
                     _ => x.other = true,
                 }

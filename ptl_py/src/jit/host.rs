@@ -66,6 +66,8 @@ pub mod leaf {
     pub const CHR: usize = 26;
     /// (random number generator) -> the bits of the next number, or -1: ask.
     pub const RANDOM: usize = 27;
+    /// (class) -> 1 and the value of its attribute `w`, or 0.
+    pub const CLASS_GET: usize = 28;
 }
 /// Kinds of native calls: the high byte of the word.
 pub mod nat {
@@ -100,6 +102,8 @@ pub mod nat {
     pub const GEN: u64 = 18 << 56;
     /// A bound native method: itself, then the arguments.
     pub const BOUND: u64 = 19 << 56;
+    /// The dict of a `**kwargs` parameter: names and values.
+    pub const KWARGS: u64 = 20 << 56;
 }
 pub const BINOPS: [BinOp; 13] = [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::FloorDiv, BinOp::Mod, BinOp::Pow, BinOp::Shl, BinOp::Shr, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::MatMul];
 
@@ -275,6 +279,14 @@ impl Bridge<'_, '_> {
                 let c = i.class.borrow();
                 match vm.class_get(&c, n) { Some(v) if !matches!(v, Val::Func(_) | Val::NMethod(_) | Val::Other(_) | Val::Inst(_)) => { ctx.give(0, v); 1 } _ => 0 }
             }
+            leaf::CLASS_GET => {
+                let (Val::Class(c), n) = (a, w as Sym) else { return 0 };
+                if matches!(n, s::__annotations__ | s::__doc__) || c.meta.as_ref().is_some_and(|m| vm.class_get(m, n).is_some()) { return 0 }
+                match vm.class_get(c, n) {
+                    Some(v) if !matches!(&v, Val::Other(_)) && !matches!(&v, Val::Inst(i) if vm.class_get(&i.cls(), s::__get__).is_some()) => { ctx.give(0, v); 1 }
+                    _ => 0,
+                }
+            }
             leaf::SAME => match key_eq(a, b) { Some(r) => (r && !matches!(a, Val::Float(x) if x.get().is_nan())) as u64, None => 2 },
             leaf::POP => {
                 let Val::List(l) = a else { return 0 };
@@ -407,6 +419,11 @@ impl Bridge<'_, '_> {
             }
             nat::LIST => Ok(Val::list(a.to_vec())),
             nat::TUPLE => Ok(Val::tuple(a.to_vec())),
+            nat::KWARGS => {
+                let mut t = Table::default();
+                for p in a.chunks(2) { if let Val::Str(n) = &p[0] { t.push(n.hash(), p[0].clone(), p[1].clone()) } }
+                Ok(Val::dict(t))
+            }
             nat::DICT => {
                 if a.chunks(2).any(|p| key(&p[0]).is_none()) { return 1 }
                 let d = DictObj::new(Table::default());
