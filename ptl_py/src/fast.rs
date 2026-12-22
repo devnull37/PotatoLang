@@ -49,21 +49,25 @@ pub fn count_byte(h: &[u8], b: u8) -> usize {
 }
 
 /// A rough rank of how often a byte occurs in text: the rarer bytes of a needle make the best filter.
-const fn rank(b: u8) -> u8 {
+const fn rank_of(b: u8) -> u8 {
     match b {
         b' ' => 255, b'e' => 250, b't' => 245, b'a' => 240, b'o' => 235, b'i' => 230, b'n' => 225, b's' => 220, b'r' => 215, b'h' => 210,
         b'l' => 205, b'd' => 200, b'c' => 195, b'u' => 190, b'm' => 185, b'f' | b'p' | b'g' | b'w' | b'y' | b'b' => 175, b'v' | b'k' => 150,
         b'\n' => 170, b'.' | b',' => 165, b'0'..=b'9' => 160, b'x' | b'j' | b'q' | b'z' => 100, b'A'..=b'Z' => 110, 0x80..=0xff => 70, _ => 90,
     }
 }
+const RANK: [u8; 256] = { let mut t = [0u8; 256]; let mut i = 0; while i < 256 { t[i] = rank_of(i as u8); i += 1 } t };
 
-/// The two positions of the (at least two byte) needle that filter best.
+/// The two positions of the (at least two byte) needle that filter best in a text of `n_hay`
+/// bytes: choosing costs more than it saves on a short one.
 #[inline]
-fn filter_pair(n: &[u8]) -> (usize, usize) {
+fn filter_pair(n: &[u8], n_hay: usize) -> (usize, usize) {
     let m = n.len();
+    if n_hay < 512 { return (0, m - 1) }
+    let rank = |i: usize| RANK[n[i] as usize];
     let (mut a, mut b) = (0, m - 1);
-    for i in 0..m { if rank(n[i]) < rank(n[a]) { a = i } }
-    for i in 0..m { if i != a && (b == a || rank(n[i]) < rank(n[b])) { b = i } }
+    for i in 0..m { if rank(i) < rank(a) { a = i } }
+    for i in 0..m { if i != a && (b == a || rank(i) < rank(b)) { b = i } }
     if a == b { b = if a == 0 { m - 1 } else { 0 } }
     (a, b)
 }
@@ -84,7 +88,7 @@ pub fn find_from(h: &[u8], n: &[u8], from: usize) -> Option<usize> {
     if m > hay.len() { return None }
     if m > 64 { return two_way(hay, n).map(|p| p + from) }
     // filter on the two rarest distinct positions, then compare
-    let (a, b) = filter_pair(n);
+    let (a, b) = filter_pair(n, hay.len());
     let (xa, xb) = (n[a], n[b]);
     let last = hay.len() - m; // last start position
     let mut work = 0usize;
@@ -168,7 +172,7 @@ pub fn for_each_match(h: &[u8], n: &[u8], mut f: impl FnMut(usize) -> bool) {
         while let Some(p) = two_way(&h[at..], n) { if !f(at + p) { return } at += p + m }
         return;
     }
-    let (a, b) = filter_pair(n);
+    let (a, b) = filter_pair(n, h.len());
     let (xa, xb) = (n[a], n[b]);
     let last = h.len() - m; // last start position
     let (mut next, mut work) = (0usize, 0usize); // the next start a match may have
@@ -282,7 +286,7 @@ mod tests {
         let mut rnd = |k: u64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) % k };
         for round in 0..20000 {
             let alpha = [2, 3, 4, 26][round % 4];
-            let hl = rnd(200) as usize + if round % 7 == 0 { 300 } else { 0 };
+            let hl = rnd(200) as usize + if round % 7 == 0 { 300 } else { 0 } + if round % 11 == 0 { 600 } else { 0 };
             let nl = rnd(if round % 5 == 0 { 100 } else { 6 }) as usize;
             let h: Vec<u8> = (0..hl).map(|_| b'a' + rnd(alpha) as u8).collect();
             let n: Vec<u8> = (0..nl).map(|_| b'a' + rnd(alpha) as u8).collect();
