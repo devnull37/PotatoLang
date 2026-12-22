@@ -46,6 +46,10 @@ pub mod leaf {
     pub const NOTE: usize = 17;
     /// (instance) -> its shape.
     pub const SHAPE: usize = 18;
+    /// (deque[, value]), word: 0 append, 1 appendleft, 2 pop, 3 popleft -> 1: done; 0: ask.
+    pub const DEQUE: usize = 19;
+    /// (container) -> 0, 1, or 2: ask.
+    pub const TRUTH: usize = 20;
 }
 /// Kinds of native calls: the high byte of the word.
 pub mod nat {
@@ -72,6 +76,10 @@ pub mod nat {
     /// An operator after the method of the left operand answered NotImplemented. Low byte: its
     /// number; bit 8: in place; bit 9: that was the in-place method; bit 16: a comparison.
     pub const REST: u64 = 15 << 56;
+    /// `slice(a, b, c)`.
+    pub const SLICE: u64 = 16 << 56;
+    /// `a[b:c:d] = e`: list, slice, value.
+    pub const SET_SPAN: u64 = 17 << 56;
 }
 pub const BINOPS: [BinOp; 13] = [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::FloorDiv, BinOp::Mod, BinOp::Pow, BinOp::Shl, BinOp::Shr, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::MatMul];
 
@@ -111,6 +119,7 @@ pub fn method_ok(t: u8, n: Sym) -> bool {
         tag::LIST => matches!(n, s::copy | s::extend),
         tag::SET => matches!(n, s::copy | s::union | s::intersection | s::difference | s::issubset | s::issuperset | s::isdisjoint),
         tag::INT | tag::FLOAT | tag::BYTES | tag::BIG | tag::BOOL => true,
+        tag::OTHER => matches!(n, s::random | s::getrandbits | s::group | s::groups | s::groupdict | s::start | s::end | s::span | s::match_ | s::search | s::fullmatch | s::findall | s::sub | s::split | s::write | s::getvalue),
         _ => false,
     }
 }
@@ -226,6 +235,25 @@ impl Bridge<'_, '_> {
                     _ => 2,
                 }
             }
+            leaf::DEQUE => {
+                let Val::Other(o) = a else { return 0 };
+                let Other::Deque(q, max) = &o.o else { return 0 };
+                if w < 2 {
+                    if max.is_some() { return 0 }
+                    o.note(b);
+                    let Ok(mut q) = q.try_borrow_mut() else { return 0 };
+                    if w == 0 { q.push_back(b.clone()) } else { q.push_front(b.clone()) }
+                    return 1;
+                }
+                let v = q.try_borrow_mut().ok().and_then(|mut q| if w == 2 { q.pop_back() } else { q.pop_front() });
+                match v { Some(v) => { ctx.give(0, v); 1 } None => 0 }
+            }
+            leaf::TRUTH => match a {
+                Val::Dict(d) => d.d.try_borrow().map_or(2, |d| (d.live != 0) as u64),
+                Val::Set(x) => x.t.try_borrow().map_or(2, |t| (t.used != 0) as u64),
+                Val::Other(o) => match &o.o { Other::Deque(q, _) => q.try_borrow().map_or(2, |q| !q.is_empty() as u64), Other::Match(_) => 1, _ => 2 },
+                _ => 2,
+            },
             leaf::SHAPE => if let Val::Inst(i) = a { vm.st.shapes.of(i) as u64 } else { 0 },
             leaf::NOTE => { match a { Val::Inst(i) => i.note(b), Val::List(l) => l.note(b), Val::Cell(x) => x.note(b), _ => return 1 } 0 }
             _ => 0,
@@ -239,7 +267,7 @@ impl Bridge<'_, '_> {
             nat::FUNC => {
                 let f = &crate::builtins::FUNCS[low as usize];
                 let fine = match f.1 {
-                    "len" | "callable" => matches!(a[0], Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Dict(_) | Val::Set(_) | Val::Range(_) | Val::Bytes(_)),
+                    "len" | "callable" => matches!(a[0], Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Dict(_) | Val::Set(_) | Val::Range(_) | Val::Bytes(_)) || matches!(&a[0], Val::Other(o) if matches!(o.o, Other::Deque(..))),
                     "print" => vm.stdout_now().is_none() && a.iter().all(|x| flat(x, 2)),
                     "isinstance" => plain_class(&a[1], &a[0]),
                     "min" | "max" | "sum" | "sorted" | "any" | "all" if a.len() == 1 => flat(&a[0], 2) || is_list_of_plain(&a[0]),
@@ -252,7 +280,7 @@ impl Bridge<'_, '_> {
             }
             nat::METHOD => {
                 let n = low as Sym;
-                let fine = match &a[0] { Val::Dict(_) => a[1..].iter().enumerate().all(|(i, x)| i > 0 || flat(x, 2)), Val::List(_) => a[1..].iter().all(|x| matches!(x, Val::List(_) | Val::Tuple(_) | Val::Range(_) | Val::Str(_))), Val::Set(_) => a[1..].iter().all(|x| matches!(x, Val::Set(_))), _ => a.iter().all(|x| flat(x, 2)) };
+                let fine = match &a[0] { Val::Dict(_) => a[1..].iter().enumerate().all(|(i, x)| i > 0 || flat(x, 2)), Val::List(_) => a[1..].iter().all(|x| matches!(x, Val::List(_) | Val::Tuple(_) | Val::Range(_) | Val::Str(_))), Val::Set(_) => a[1..].iter().all(|x| matches!(x, Val::Set(_))), Val::Other(o) => matches!(o.o, Other::Rng(_) | Other::Regex(..) | Other::Match(_) | Other::StringIO(_)) && a[1..].iter().all(|x| flat(x, 2)), _ => a.iter().all(|x| flat(x, 2)) };
                 if !fine { return 1 }
                 vm.call_native_method(&a[0], n, &a[1..], NO_KW)
             }
@@ -284,6 +312,12 @@ impl Bridge<'_, '_> {
             nat::CONCAT => { let len: usize = a.iter().map(|v| v.as_str().map_or(0, |t| t.s.len())).sum(); if a.iter().all(|v| v.as_str().is_some()) { vm.st.fuel -= len as i64 / 64 } let mut t = String::with_capacity(len); for v in a { let Some(x) = v.as_str() else { return 1 }; t.push_str(&x.s) } Ok(Val::string(t)) }
             nat::HAS => { if !matches!(a[0], Val::Str(_) | Val::Range(_) | Val::Bytes(_)) || !flat(&a[1], 0) { return 1 } vm.contains(&a[0], &a[1]).map(Val::bool) }
             nat::CLASS => { if !a.iter().all(|x| flat(x, 2) || matches!(x, Val::Dict(_) | Val::Set(_) | Val::List(_) | Val::Tuple(_)) && low != s::str_ as u64 && low != s::set as u64 && low != s::frozenset as u64 && low != s::dict as u64 && low != s::bool_ as u64) { return 1 } let c = crate::obj::builtin_class(low as Sym); vm.call(&Val::Class(c), a, NO_KW) }
+            nat::SLICE => Ok(Val::Slice(Rc::new(SliceObj { a: a[0].clone(), b: a[1].clone(), c: a[2].clone() }))),
+            nat::SET_SPAN => {
+                let part = |v: &Val| matches!(v, Val::Int(_) | Val::None);
+                if !matches!(&a[1], Val::Slice(x) if part(&x.a) && part(&x.b) && part(&x.c)) || !matches!(a[2], Val::List(_) | Val::Tuple(_) | Val::Str(_) | Val::Range(_)) { return 1 }
+                vm.setitem(&a[0], &a[1], a[2].clone()).map(|()| Val::None)
+            }
             nat::REST if low >> 16 & 1 != 0 => vm.compare_rest(CMPS[(low & 255) as usize], &a[0], &a[1]),
             nat::REST => vm.inst_binop_from(BINOPS[(low & 255) as usize], &a[0], &a[1], low >> 8 & 1 != 0, if low >> 9 & 1 != 0 { 1 } else { 2 }),
             _ => return 1,

@@ -40,6 +40,7 @@ pub mod tag {
     pub const RANGE: u8 = 17;
     pub const SLICE: u8 = 18;
     pub const FUNC: u8 = 19;
+    pub const BOUND: u8 = 20;
     pub const CLASS: u8 = 21;
     pub const INST: u8 = 22;
     pub const ITER: u8 = 23;
@@ -75,9 +76,11 @@ pub enum Known {
     /// An instance with this shape.
     Shape(u32),
     Module(u64),
+    /// A method with its object, in the compiler's list.
+    Bound(u32),
 }
 impl Known {
-    pub fn tag(self) -> u8 { match self { Known::No => tag::POLY, Known::Code(_) => tag::FUNC, Known::Native(_) => tag::NFUNC, Known::Class(_) | Known::User(_) => tag::CLASS, Known::Shape(_) => tag::INST, Known::Module(_) => tag::MODULE } }
+    pub fn tag(self) -> u8 { match self { Known::No => tag::POLY, Known::Code(_) => tag::FUNC, Known::Native(_) => tag::NFUNC, Known::Class(_) | Known::User(_) => tag::CLASS, Known::Shape(_) => tag::INST, Known::Module(_) => tag::MODULE, Known::Bound(_) => tag::BOUND } }
 }
 /// What compiled code relies on about one name of a class.
 #[derive(Clone, Default)]
@@ -217,6 +220,8 @@ pub struct Compiler {
     named: HashMap<(u8, usize, u32), u32>,
     pub keep: Vec<Rc<CodeRt>>,
     vals: Vec<Val>,
+    /// Methods with their objects that globals name.
+    pub bound: Vec<Val>,
     funcs: HashMap<(usize, Key), u32>,
     /// A function object for each code that a global names.
     samples: HashMap<u32, Rc<FuncObj>>,
@@ -249,7 +254,7 @@ impl Compiler {
         let at = At::find()?;
         let mut stack = Vec::with_capacity(STACK);
         stack.resize_with(STACK, || Val::Unbound);
-        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), keep: vec![], vals: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], failed: false })
+        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], failed: false })
     }
     fn extern_word(&mut self, key: (u8, usize, u32), word: u64) -> u32 {
         if let Some(i) = self.named.get(&key) { return *i }
@@ -273,6 +278,12 @@ impl Compiler {
         let w = ptl_pyjit::words(v)[1];
         if !self.named.contains_key(&(4, w as usize, 0)) { self.vals.push(v.clone()) }
         self.extern_word((4, w as usize, 0), w)
+    }
+    pub fn bound_of(&mut self, v: &Val) -> u32 {
+        let w = ptl_pyjit::words(v);
+        if let Some(i) = self.bound.iter().position(|x| ptl_pyjit::words(x) == w) { return i as u32 }
+        self.bound.push(v.clone());
+        self.bound.len() as u32 - 1
     }
     fn hold(&mut self, c: &Rc<CodeRt>) -> u32 {
         if let Some(i) = self.keep.iter().position(|x| Rc::ptr_eq(x, c)) { return i as u32 }
@@ -367,6 +378,7 @@ impl Compiler {
             Val::Func(f) => { let k = self.hold(&f.code); self.samples.insert(k, f.clone()); Known::Code(k) }
             Val::NFunc(i) => Known::Native(*i),
             Val::Module(i) => Known::Module(*i),
+            Val::Bound(_) => Known::Bound(self.bound_of(v)),
             Val::Class(c) if *builtin && c.builtin => Known::Class(c.sym),
             Val::Class(c) if !c.builtin => match vm.st.shapes.root(c) { 0 => Known::No, k => Known::User(k) },
             _ => Known::No,

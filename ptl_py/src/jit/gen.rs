@@ -341,6 +341,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 (Known::User(k), tag::CLASS) => self.is_class(v, k),
                 (Known::Module(i), tag::MODULE) => { let ok = self.b.ins().icmp_imm_u(IntCC::Equal, v, i as i64); self.need(ok) }
                 (Known::Native(i), tag::NFUNC) => { let ok = self.b.ins().icmp_imm_u(IntCC::Equal, v, i as i64); self.need(ok) }
+                (Known::Bound(k), tag::BOUND) => { let w = self.bound_ptr(k); let ok = self.b.ins().icmp(IntCC::Equal, v, w); self.need(ok) }
                 (_, tag::UNB) => {}
                 _ => known = Known::No,
             }
@@ -363,6 +364,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let ok = self.b.ins().icmp(IntCC::Equal, p, want);
         self.need(ok);
     }
+    pub fn bound_ptr(&mut self, k: u32) -> Value { let v = self.c.bound[k as usize].clone(); let at = self.c.ext_val(&v); self.load(types::I64, self.ext, at as i32 * 8) }
     pub fn class_ptr(&mut self, k: u32) -> Value { let at = self.c.ext_class(self.vm, k); self.load(types::I64, self.ext, at as i32 * 8) }
     fn builtin(&mut self, l: usize, known: Known) -> V {
         let i = l - self.n;
@@ -667,7 +669,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                         self.b.ins().brif(ok, next, &[], no, &[]);
                         self.go(next);
                     }
-                    let want = match (r.known, t) { (Known::User(k), tag::CLASS) => Some(self.class_ptr(k)), (Known::Module(i), tag::MODULE) | (Known::Native(i), tag::NFUNC) => Some(self.k(i as i64)), _ => None };
+                    let want = match (r.known, t) { (Known::User(k), tag::CLASS) => Some(self.class_ptr(k)), (Known::Bound(k), tag::BOUND) => Some(self.bound_ptr(k)), (Known::Module(i), tag::MODULE) | (Known::Native(i), tag::NFUNC) => Some(self.k(i as i64)), _ => None };
                     if let Some(w) = want {
                         let ok = self.b.ins().icmp(IntCC::Equal, v, w);
                         let next = self.b.create_block();
@@ -825,6 +827,10 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 self.go(cont);
                 return self.goto(t as usize);
             }
+            Op::MkSlice { d, s } => {
+                let Some(a) = self.args(s, 3)? else { return self.slow(op, None) };
+                return self.native(op, Some(d), nat::SLICE, &a, false, (s, 3));
+            }
             Op::GetItem { d, a, i } => return self.get_item(op, d, a, i, fb),
             Op::SetItem { a, i, v } => return self.set_item(op, a, i, v, fb),
             Op::GetAttr { d, a, n } => return self.get_attr(op, d, a, n, fb),
@@ -839,6 +845,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             Op::Format { d, a, spec, conv } => return self.format(op, d, a, spec, conv, ha),
             Op::Concat { d, s, n } => return self.concat(op, d, s, n as usize),
             Op::ForPair { a, b, it, t } => {
+                if self.st[self.loc(it)].t == T::Walk { return self.walk_pairs(op, a, b, it, t as usize) }
                 let x = self.read(it, tag::ITER)?;
                 if x.t != tag::ITER { return self.slow(op, Some(t as usize)) }
                 let outs = self.p.sites.get(&(self.pc as u32)).map(|s| s.outs.clone()).unwrap_or_default();
@@ -896,7 +903,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                         self.set_aux(l, [n, m, step]);
                         self.def(d, tag::INT, cur, Known::No);
                     }
-                    T::Walk if hr < tag::POLY => {
+                    T::Walk => {
                         let [list, pos, _] = self.aux(l);
                         let (p, n) = self.vec(list, self.at.list);
                         let more = self.b.ins().icmp(IntCC::UnsignedLessThan, pos, n);
@@ -917,7 +924,6 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                         self.set_aux(l, [list, q, q]);
                         self.st[l].dirty = true;
                     }
-                    T::Walk => { self.slow(op, Some(t as usize))?; self.st[l].t = T::Any; self.st[l].pred = tag::ITER }
                     _ => {
                         let x = self.read(it, tag::ITER)?;
                         if x.t != tag::ITER { return self.slow(op, Some(t as usize)) }
@@ -1050,6 +1056,12 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             tag::FUNC | tag::NFUNC | tag::CLASS => self.b.ins().iconst(types::I8, 1),
             tag::LIST | tag::TUPLE | tag::STR => { let o = match x.t { tag::LIST => self.at.list, tag::TUPLE => self.at.tuple, _ => self.at.text }; let (_, n) = self.vec(x.v, o); self.b.ins().icmp_imm_u(IntCC::NotEqual, n, 0) }
             tag::INST => return self.inst_truth(x),
+            tag::DICT | tag::SET | tag::OTHER => {
+                let r = self.leaf(leaf::TRUTH, 0, &[x]);
+                let ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, r, 2);
+                self.need(ok);
+                self.b.ins().icmp_imm_u(IntCC::NotEqual, r, 0)
+            }
             _ => return None,
         })
     }
@@ -1193,7 +1205,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                         self.need(ok);
                         self.b.ins().fcvt_to_sint_sat(types::I64, v.v)
                     }
-                    _ => { let Some(a) = self.args(sr + 1, 1)? else { return self.slow(op, None) }; let Known::Class(c) = f.known else { return self.slow(op, None) }; return self.native(op, d, nat::CLASS | c as u64, &a, false, (sr, 2)) }
+                    _ => { let Some(a) = self.args(sr + 1, 1)? else { return self.slow(op, None) }; let Known::Class(c) = f.known else { return self.slow(op, None) }; return self.native(op, Some(d), nat::CLASS | c as u64, &a, false, (sr, 2)) }
                 };
                 self.used(sr, 2);
                 self.def(d, to, r, Known::No);
@@ -1240,7 +1252,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             }
             Known::Class(c) if matches!(c, s::str_ | s::int | s::float | s::list | s::tuple | s::set | s::dict | s::bool_ | s::frozenset) && n <= 1 => {
                 let Some(a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
-                return self.native(op, d, nat::CLASS | c as u64, &a, false, (sr, n + 1));
+                return self.native(op, Some(d), nat::CLASS | c as u64, &a, false, (sr, n + 1));
             }
             _ => {}
         }

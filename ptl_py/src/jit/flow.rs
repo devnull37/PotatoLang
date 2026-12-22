@@ -95,10 +95,11 @@ impl Live {
                 let op = &c.ops[pc];
                 cur.iter_mut().for_each(|w| *w = 0);
                 if !ends(op) { l.or(&mut cur, pc + 1) }
-                if let Some(t) = target(op) { l.or(&mut cur, t as usize) }
                 // an exception can start in the middle of an instruction: what it writes stays live there
                 let known = operands(op, &mut |r, u| if r < CONST && u != Use::Read { cur[r as usize / 64] &= !(1 << (r % 64)) }).is_some();
                 if known { let _ = operands(op, &mut |r, u| if r < CONST && u != Use::Write { cur[r as usize / 64] |= 1 << (r % 64) }); } else { cur.iter_mut().for_each(|w| *w = !0) }
+                // (a loop that ends writes nothing: the old values live on there)
+                if let Some(t) = target(op) { l.or(&mut cur, t as usize) }
                 for h in &c.handlers { if (h.start as usize) <= pc && pc < h.end as usize { l.or(&mut cur, h.target as usize) } }
                 let at = &mut l.bits[pc * words..(pc + 1) * words];
                 if at != &cur[..] { at.copy_from_slice(&cur); changed = true }

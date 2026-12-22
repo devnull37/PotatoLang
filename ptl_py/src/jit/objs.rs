@@ -64,6 +64,7 @@ impl Gen<'_, '_, '_> {
         let ok = match k {
             Known::Code(k) => { let at = self.c.ext_code(k); let have = self.load(types::I64, v, self.at.rc + self.at.func_code); let want = self.load(types::I64, self.ext, at as i32 * 8); self.b.ins().icmp(IntCC::Equal, have, want) }
             Known::User(k) => { let w = self.class_ptr(k); self.b.ins().icmp(IntCC::Equal, v, w) }
+            Known::Bound(k) => { let w = self.bound_ptr(k); self.b.ins().icmp(IntCC::Equal, v, w) }
             Known::Native(n) | Known::Module(n) => self.b.ins().icmp_imm_u(IntCC::Equal, v, n as i64),
             _ => return,
         };
@@ -105,7 +106,7 @@ impl Gen<'_, '_, '_> {
     }
     /// A native call on borrowed values. The result goes to `d`; `false`: not here.
     /// `own`: something may be released (or Python code run) meanwhile.
-    pub fn native(&mut self, op: Op, d: Reg, what: u64, a: &[V], own: bool, temps: (Reg, usize)) -> G<()> {
+    pub fn native(&mut self, op: Op, d: Option<Reg>, what: u64, a: &[V], own: bool, temps: (Reg, usize)) -> G<()> {
         if own { self.own_all() }
         let r = self.send(what, a)?;
         // declined: the interpreter does it. An error: leave with it.
@@ -121,6 +122,7 @@ impl Gen<'_, '_, '_> {
         self.fuel_in();
         self.used(temps.0, temps.1);
         let want = self.p.fb[self.pc][1];
+        let Some(d) = d else { return self.twin(op, cold, end, before, None, true) };
         let (t, v) = (self.load(types::I64, self.ctx, off::TMP), self.load(types::I64, self.ctx, off::TMP + 8));
         self.result(d, t, v, want);
         let l = self.loc(d);
@@ -456,6 +458,7 @@ impl Gen<'_, '_, '_> {
             if self.python(d, &code, fv, pos.to_vec(), &named, (sr, n + 1), Post::Plain)? { return Ok(()) }
             return self.slow(op, None);
         }
+        if let (tag::BOUND, Known::Bound(k), true) = (f.t, f.known, kws.is_empty()) { return self.call_bound(op, d, sr, n, k) }
         if f.t == tag::CLASS {
             let k = match f.known { Known::User(k) => k, Known::No => match site.class { Some(k) => { self.is_class(f.v, k); k } None => return self.slow(op, None) }, _ => return self.slow(op, None) };
             return self.instance(op, d, sr, n, kws, k);
@@ -735,7 +738,23 @@ impl Gen<'_, '_, '_> {
                 self.slow(op, None)
             }
             tag::MODULE => {
-                let Some(Val::NFunc(i)) = self.module_value(x, name) else { return self.slow(op, None) };
+                let i = match self.module_value(x, name) {
+                    Some(Val::NFunc(i)) => i,
+                    Some(v @ Val::Bound(_)) => {
+                        let Known::Module(m) = x.known else { return self.slow(op, None) };
+                        let slot = self.vm.st.mods[m as usize].slot(name);
+                        self.c.use_module(m as u32);
+                        let g = self.load(types::I64, self.ctx, off::GLOBALS);
+                        let g = self.load(types::I64, g, m as i32 * 8);
+                        let have = self.load(types::I64, g, slot as i32 * 16 + 8);
+                        let k = self.c.bound_of(&v);
+                        let want = self.bound_ptr(k);
+                        let ok = self.b.ins().icmp(IntCC::Equal, have, want);
+                        self.need(ok);
+                        return self.call_bound(op, d, sr, n, k);
+                    }
+                    _ => return self.slow(op, None),
+                };
                 if self.module_item(x, name)?.is_none() { return self.slow(op, None) }
                 self.call_builtin(op, d, sr, n, i)
             }
@@ -775,10 +794,64 @@ impl Gen<'_, '_, '_> {
                 self.def(d, tag::NONE, z, Known::No);
                 self.twin(op, cold, end, before, Some((d, tag::NONE)), false)
             }
+            tag::OTHER if matches!((name, n), (s::append | s::appendleft, 1)) => {
+                let v = self.read(sr + 1, fb[3])?;
+                if v.t >= tag::POLY || v.t == tag::UNB { return self.slow(op, None) }
+                let before = self.st.clone();
+                let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
+                let r = self.leaf(leaf::DEQUE, (name == s::appendleft) as u64, &[x, v]);
+                self.b.ins().brif(r, yes, &[], cold, &[]);
+                self.go(yes);
+                self.spend(2);
+                self.used(sr, 2);
+                let z = self.k(0);
+                self.def(d, tag::NONE, z, Known::No);
+                self.twin(op, cold, end, before, Some((d, tag::NONE)), true)
+            }
+            tag::OTHER if matches!((name, n), (s::pop | s::popleft, 0)) => {
+                let before = self.st.clone();
+                let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
+                let r = self.leaf(leaf::DEQUE, 2 + (name == s::popleft) as u64, &[x]);
+                self.b.ins().brif(r, yes, &[], cold, &[]);
+                self.go(yes);
+                self.spend(2);
+                self.used(sr, 1);
+                let (t, v) = (self.load(types::I64, self.ctx, off::TMP), self.load(types::I64, self.ctx, off::TMP + 8));
+                self.result(d, t, v, fb[1]);
+                let l = self.loc(d);
+                let got = match self.st[l].t { T::Tag(t) => t, _ => tag::POLY };
+                self.twin(op, cold, end, before, Some((d, got)), true)
+            }
             t if super::host::method_ok(t, name) => {
                 let Some(mut a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
                 a.insert(0, x);
-                self.native(op, d, nat::METHOD | name as u64, &a, t == tag::LIST, (sr, n + 1))
+                self.native(op, Some(d), nat::METHOD | name as u64, &a, t == tag::LIST || t == tag::OTHER, (sr, n + 1))
+            }
+            _ => self.slow(op, None),
+        }
+    }
+    /// A method that already has its object, known by its number in the compiler's list.
+    pub fn call_bound(&mut self, op: Op, d: Reg, sr: Reg, n: usize, k: u32) -> G<()> {
+        let Val::Bound(b) = self.c.bound[k as usize].clone() else { return self.slow(op, None) };
+        let Some(mut a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+        if !heap(b.me.tag()) { return self.slow(op, None) }
+        let at = self.c.ext_val(&b.me);
+        let me = V { t: b.me.tag(), v: self.load(types::I64, self.ext, at as i32 * 8), known: Known::No, loc: usize::MAX, lit: None };
+        match (&b.f, &b.me) {
+            (Val::Func(g), Val::Inst(i)) => {
+                let k = self.vm.st.shapes.of(i);
+                if k == 0 { return self.slow(op, None) }
+                self.is_shape(me, k);
+                a.insert(0, V { known: Known::Shape(k), ..me });
+                self.trust();
+                let gv = self.c.ext_val(&b.f);
+                let gv = self.load(types::I64, self.ext, gv as i32 * 8);
+                if self.python(d, &g.code, Some((g, gv)), a, &[], (sr, n + 1), Post::Plain)? { return Ok(()) }
+                self.slow(op, None)
+            }
+            (Val::NMethod(m), _) if super::host::method_ok(me.t, m.name()) => {
+                a.insert(0, me);
+                self.native(op, Some(d), nat::METHOD | m.name() as u64, &a, true, (sr, n + 1))
             }
             _ => self.slow(op, None),
         }
@@ -795,7 +868,7 @@ impl Gen<'_, '_, '_> {
         }
         if a.is_empty() && matches!(name, "min" | "max" | "sum" | "sorted" | "any" | "all" | "len" | "callable" | "isinstance") || name == "isinstance" && n != 2 { return self.slow(op, None) }
         let own = !matches!(name, "abs" | "round" | "divmod" | "pow" | "len" | "chr" | "ord" | "bin" | "oct" | "hex" | "isinstance") && module != "math";
-        self.native(op, d, nat::FUNC | i, &a, own, (sr, n + 1))
+        self.native(op, Some(d), nat::FUNC | i, &a, own, (sr, n + 1))
     }
     /// A function of `math` on one number, when its result is plain.
     fn math(&mut self, name: &str, x: V) -> G<Option<(u8, Value)>> {
@@ -850,7 +923,7 @@ impl Gen<'_, '_, '_> {
                 self.def(d, tag::STR, c, Known::No);
                 self.twin(op, cold, end, before, Some((d, tag::STR)), false)
             }
-            (tag::LIST | tag::STR | tag::TUPLE | tag::BYTES | tag::RANGE, tag::INT | tag::SLICE | tag::BOOL) => self.native(op, d, nat::ITEM, &[x, k], false, (0, 0)),
+            (tag::LIST | tag::STR | tag::TUPLE | tag::BYTES | tag::RANGE, tag::INT | tag::SLICE | tag::BOOL) => self.native(op, Some(d), nat::ITEM, &[x, k], false, (0, 0)),
             _ => self.slow(op, None),
         }
     }
@@ -859,7 +932,68 @@ impl Gen<'_, '_, '_> {
             let r = self.leaf(leaf::DICT_SET, 0, &[x, k, v]);
             return self.or_slow(op, r, true);
         }
+        if x.t == tag::LIST && k.t == tag::SLICE && matches!(v.t, tag::LIST | tag::TUPLE | tag::STR | tag::RANGE) { return self.native(op, None, nat::SET_SPAN, &[x, k, v], true, (0, 0)) }
         self.slow(op, None)
+    }
+    /// `for a, b in` a list that only the loop walks.
+    pub fn walk_pairs(&mut self, op: Op, a: Reg, b: Reg, it: Reg, t: usize) -> G<()> {
+        let l = self.loc(it);
+        let outs = self.p.sites.get(&(self.pc as u32)).map(|s| s.outs.clone()).unwrap_or_default();
+        let w = |i: usize| match outs.get(i).copied() { Some(t) if t != tag::UNB => t, _ => tag::POLY };
+        let wants = [w(0), w(1)];
+        let [list, pos, _] = self.aux(l);
+        let (p, n) = self.vec(list, self.at.list);
+        let more = self.b.ins().icmp(IntCC::UnsignedLessThan, pos, n);
+        let (yes, no) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(more, yes, &[], no, &[]);
+        self.go(no);
+        let keep = self.st.clone();
+        self.slow(op, Some(t))?;
+        // it cannot go on: the list ended
+        let x = self.exit(self.pc + 1, Why::Guard, self.rest, None);
+        self.b.ins().jump(x, &[]);
+        self.st = keep;
+        self.go(yes);
+        let o = self.b.ins().ishl_imm_u(pos, 4);
+        let e = self.b.ins().iadd(p, o);
+        let k = self.load(types::I64, e, 0);
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, k, tag::TUPLE as i64);
+        self.need(ok);
+        let v = self.load(types::I64, e, 8);
+        let (p, n) = self.vec(v, self.at.tuple);
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, n, 2);
+        self.need(ok);
+        // the types first: when one differs, no register has changed yet
+        let mut vals = vec![];
+        for (i, want) in wants.into_iter().enumerate() {
+            let e = i as i32 * 16;
+            let t = self.load(types::I64, p, e);
+            if want < tag::POLY { let ok = self.b.ins().icmp_imm_u(IntCC::Equal, t, want as i64); self.need(ok) }
+            let v = if want <= tag::NONE { self.k(0) } else { self.load(if want == tag::FLOAT { types::F64 } else { types::I64 }, p, e + 8) };
+            vals.push((t, v));
+        }
+        let q = self.b.ins().iadd_imm_u(pos, 1);
+        self.set_aux(l, [list, q, q]);
+        self.st[l].dirty = true;
+        // (what comes with a reference goes home before a register that may let the pair go)
+        for i in [0, 1] {
+            let (t, v) = vals[i];
+            if wants[i] < tag::POLY { if heap(wants[i]) { self.inc(v) } continue }
+            let (c, end) = (self.b.create_block(), self.b.create_block());
+            let h = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, t, tag::STR as i64);
+            self.b.ins().brif(h, c, &[], end, &[]);
+            self.go(c);
+            self.inc(v);
+            self.b.ins().jump(end, &[]);
+            self.go(end);
+        }
+        for (i, d) in [a, b].into_iter().enumerate() {
+            let (want, (t, v)) = (wants[i], vals[i]);
+            if want < tag::STR { self.def(d, want, v, Known::No); continue }
+            self.def_any(d, t, v, true, want);
+            if want < tag::POLY { let l = self.loc(d); self.put(l, want, v); self.st[l] = Rs { t: T::Tag(want), dirty: false, heapy: true, pinned: false, pred: want, known: Known::No } }
+        }
+        Ok(())
     }
     /// `a in b`: the answer, or `None`: not here. The interpreter answers what the helper cannot.
     pub fn contains(&mut self, a: V, b: V) -> Option<Value> {
@@ -946,7 +1080,7 @@ impl Gen<'_, '_, '_> {
         let kind = match op { Op::List { .. } => nat::LIST, Op::Tuple { .. } => nat::TUPLE, Op::Dict { .. } => nat::DICT, Op::Set { .. } => nat::SET, _ => return self.slow(op, None) };
         if n > 64 { return self.slow(op, None) }
         let Some(a) = self.args(sr, n)? else { return self.slow(op, None) };
-        self.native(op, d, kind, &a, false, (sr, n))
+        self.native(op, Some(d), kind, &a, false, (sr, n))
     }
     pub fn binary(&mut self, op: Op, o: BinOp, d: Reg, x: V, y: V) -> G<()> {
         if x.t == tag::INST { return self.inst_binary(op, o, d, x, y) }
@@ -955,7 +1089,7 @@ impl Gen<'_, '_, '_> {
         // `list += x` and `text += x` work in place
         if !plain(x.t) || !plain(y.t) || inplace && matches!(x.t, tag::LIST | tag::STR | tag::OTHER) { return self.slow(op, None) }
         let Some(i) = BINOPS.iter().position(|b| *b == o) else { return self.slow(op, None) };
-        self.native(op, d, nat::BIN | i as u64, &[x, y], false, (0, 0))
+        self.native(op, Some(d), nat::BIN | i as u64, &[x, y], false, (0, 0))
     }
     /// A cell of a closure.
     pub fn load_cell(&mut self, op: Op, d: Reg, c: Reg, want: u8) -> G<()> {
@@ -980,12 +1114,12 @@ impl Gen<'_, '_, '_> {
     pub fn format(&mut self, op: Op, d: Reg, a: Reg, spec: Reg, conv: u8, hint: u8) -> G<()> {
         let (x, y) = (self.read(a, hint)?, self.read(spec, tag::STR)?);
         if y.t != tag::STR || !matches!(x.t, tag::NONE | tag::BOOL | tag::INT | tag::FLOAT | tag::STR | tag::BIG | tag::TUPLE | tag::LIST) { return self.slow(op, None) }
-        self.native(op, d, nat::FORMAT | conv as u64, &[x, y], false, (0, 0))
+        self.native(op, Some(d), nat::FORMAT | conv as u64, &[x, y], false, (0, 0))
     }
     pub fn concat(&mut self, op: Op, d: Reg, sr: Reg, n: usize) -> G<()> {
         let Some(a) = self.args(sr, n)? else { return self.slow(op, None) };
         if a.iter().any(|v| v.t != tag::STR) || n > 64 { return self.slow(op, None) }
-        self.native(op, d, nat::CONCAT, &a, false, (0, 0))
+        self.native(op, Some(d), nat::CONCAT, &a, false, (0, 0))
     }
     /// Equality and order of texts and other plain values.
     pub fn compare_texts(&mut self, eq: bool, x: V, y: V) -> Value {
@@ -1010,7 +1144,7 @@ impl Gen<'_, '_, '_> {
     }
     pub fn iterator(&mut self, op: Op, d: Reg, x: V) -> G<bool> {
         if !matches!(x.t, tag::TUPLE | tag::STR | tag::DICT | tag::SET | tag::RANGE | tag::BYTES | tag::ITER | tag::OTHER | tag::LIST) { return Ok(false) }
-        self.native(op, d, nat::ITER, &[x], false, (0, 0))?;
+        self.native(op, Some(d), nat::ITER, &[x], false, (0, 0))?;
         Ok(true)
     }
 }

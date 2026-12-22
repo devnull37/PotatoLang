@@ -1606,7 +1606,7 @@ impl Vm<'_> {
     }
     /// `pair` would give a pair, without a change before it is sure of that.
     pub fn pair_ready(&self, i: &Rc<IterObj>) -> bool {
-        i.k.try_borrow().is_ok_and(|k| match &*k { It::Dict(..) => true, It::Enumerate(x, _) => Self::is_quick(x), It::Zip(x, false) => x.len() == 2 && x.iter().all(Self::is_quick), _ => false })
+        i.k.try_borrow().is_ok_and(|k| match &*k { It::Dict(..) | It::List(..) | It::Tuple(..) => true, It::Enumerate(x, _) => Self::is_quick(x), It::Zip(x, false) => x.len() == 2 && x.iter().all(Self::is_quick), _ => false })
     }
     /// The next pair of `items()`, `enumerate` or a `zip` of two, without its tuple.
     pub fn pair(&mut self, i: &Rc<IterObj>) -> Pair {
@@ -1617,6 +1617,8 @@ impl Vm<'_> {
                 if t.live != *n { return Pair::Slow }
                 match t.next(*p) { Some(j) => { *p = j + 1; let e = &t.e[j]; Pair::Two(e.k.clone(), e.v.clone()) } None => Pair::Slow }
             }
+            It::List(l, p) => match l.v.borrow().get(*p) { Some(Val::Tuple(t)) if t.len() == 2 => { *p += 1; Pair::Two(t[0].clone(), t[1].clone()) } _ => Pair::Slow },
+            It::Tuple(l, p) => match l.get(*p) { Some(Val::Tuple(t)) if t.len() == 2 => { *p += 1; Pair::Two(t[0].clone(), t[1].clone()) } _ => Pair::Slow },
             It::Enumerate(it, n) => match self.quick(it) {
                 Some(Some(v)) => { let at = *n; *n = n.wrapping_add(1); self.st.fuel -= 1; Pair::Two(Val::Int(at), v) }
                 _ => Pair::Slow,
