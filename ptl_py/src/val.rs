@@ -588,7 +588,7 @@ impl SetTable {
     }
     /// Add a key known to be missing.
     pub fn push(&mut self, h: i64, k: Val) {
-        if self.t.is_empty() { self.t.resize(8, (0, Val::Unbound)) }
+        if self.t.is_empty() { self.t.resize_with(8, || (0, Val::Unbound)) }
         self.place(h, k);
         self.fill += 1;
         self.used += 1;
@@ -597,7 +597,7 @@ impl SetTable {
     pub fn resize(&mut self, min: usize) {
         let mut n = 8;
         while n <= min { n <<= 1 }
-        let old = std::mem::replace(&mut self.t, vec![(0, Val::Unbound); n]);
+        let old = std::mem::replace(&mut self.t, std::iter::repeat_with(|| (0, Val::Unbound)).take(n).collect());
         self.fill = self.used;
         for (h, k) in old { if !is_hole(h, &k) { self.place(h, k) } }
     }
@@ -607,7 +607,7 @@ impl SetTable {
     pub fn copy_of(o: &SetTable) -> SetTable {
         let mut r = SetTable::default();
         r.presize(o.used);
-        if r.t.is_empty() { r.t.resize(8, (0, Val::Unbound)) }
+        if r.t.is_empty() { r.t.resize_with(8, || (0, Val::Unbound)) }
         if o.t.len() == r.t.len() && o.fill == o.used { return SetTable { finger: 0, ..o.clone() } }
         for (h, k) in o.iter() { r.place(*h, k.clone()); r.fill += 1; r.used += 1 }
         r

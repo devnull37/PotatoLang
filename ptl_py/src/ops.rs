@@ -424,6 +424,7 @@ impl Vm<'_> {
         Ok(p.map(|i| d.d.borrow_mut().remove(i).1))
     }
     pub fn set_find(&mut self, o: &Rc<SetObj>, h: i64, k: &Val) -> R<Option<usize>> {
+        self.long_key(k)?;
         let mut skip: Vec<usize> = vec![];
         loop {
             let r = o.t.borrow().find(h, k, &skip);
@@ -458,21 +459,36 @@ impl Vm<'_> {
                 self.tick(n as u64)?;
                 if o.t.borrow().used == 0 && o.t.borrow().t.len() <= 8 { let c = SetTable::copy_of(&x.t.borrow()); if c.t.iter().any(|e| e.1.nests()) { o.note(&Val::tuple(vec![])) } *o.t.borrow_mut() = c; return Ok(()) }
                 if !o.t.borrow().t.is_empty() { o.t.borrow_mut().presize(n) }
-                let ks: Vec<(i64, Val)> = x.t.borrow().iter().cloned().collect();
-                for (h, k) in ks { if self.set_find(o, h, &k)?.is_none() { o.note(&k); o.t.borrow_mut().push(h, k) } }
+                let left = {
+                    let (from, mut to) = (x.t.borrow(), o.t.borrow_mut());
+                    let mut items = from.iter();
+                    let mut left = vec![];
+                    for (h, k) in items.by_ref() {
+                        self.long_key(k)?;
+                        match to.find(*h, k, &[]) { Look::Found(_) => {} Look::Missing => { o.note(k); to.push(*h, k.clone()) } Look::Ask(_) => { left.push((*h, k.clone())); break } }
+                    }
+                    left.extend(items.cloned());
+                    left
+                };
+                // from the first key that needs `__eq__`, on a copy: the sets may change
+                for (h, k) in left { if self.set_find(o, h, &k)?.is_none() { o.note(&k); o.t.borrow_mut().push(h, k) } }
             }
             Val::Dict(d) => { let ks: Vec<Val> = d.d.borrow().iter().map(|e| e.k.clone()).collect(); if !o.t.borrow().t.is_empty() { o.t.borrow_mut().presize_dict(ks.len()) } self.tick(ks.len() as u64)?; for k in ks { self.set_add(o, k)?; } }
             Val::List(l) if !matches!(v, Val::Inst(_)) => {
                 let mut i = 0;
                 loop {
-                    let Some(k) = l.v.borrow().get(i).cloned() else { break };
-                    i += 1;
-                    self.tick(1)?;
-                    if matches!(k, Val::Int(_) | Val::Str(_)) {
-                        let h = self.hash(&k)?;
-                        let mut t = o.t.borrow_mut();
-                        match t.find(h, &k, &[]) { Look::Found(_) => continue, Look::Missing => { t.push(h, k); continue } Look::Ask(_) => {} }
-                    }
+                    // ints and strs need no user code: a run of them goes in one borrow
+                    let k = {
+                        let (xs, mut t) = (l.v.borrow(), o.t.borrow_mut());
+                        loop {
+                            let Some(k) = xs.get(i) else { break None };
+                            i += 1;
+                            self.tick(1)?;
+                            let h = match k { Val::Int(n) => int_hash(*n), Val::Str(x) => { self.long_key(k)?; x.hash() } _ => break Some(k.clone()) };
+                            match t.find(h, k, &[]) { Look::Found(_) => {} Look::Missing => t.push(h, k.clone()), Look::Ask(_) => break Some(k.clone()) }
+                        }
+                    };
+                    let Some(k) = k else { break };
                     self.set_add(o, k)?;
                 }
             }
@@ -486,6 +502,32 @@ impl Vm<'_> {
         self.set_update(&o, v)?;
         Ok(o)
     }
+    /// Comparing a long str key with its equal costs its length.
+    #[inline]
+    fn long_key(&mut self, k: &Val) -> R<()> {
+        match k { Val::Str(t) if t.s.len() >= 256 => self.tick(t.s.len() as u64 / 256), _ => Ok(()) }
+    }
+    /// Put into `out` (empty) the keys of `from` that are in `other`, or those
+    /// that are not.
+    fn set_filter(&mut self, out: &Rc<SetObj>, from: &Rc<SetObj>, other: &Rc<SetObj>, keep: bool) -> R<()> {
+        let left = {
+            let (src, look, mut to) = (from.t.borrow(), other.t.borrow(), out.t.borrow_mut());
+            let mut items = src.iter();
+            let mut left = vec![];
+            for (h, k) in items.by_ref() {
+                self.long_key(k)?;
+                match look.find(*h, k, &[]) {
+                    Look::Ask(_) => { left.push((*h, k.clone())); break }
+                    r => if matches!(r, Look::Found(_)) == keep { out.note(k); to.push(*h, k.clone()) }
+                }
+            }
+            left.extend(items.cloned());
+            left
+        };
+        // from the first key that needs `__eq__`, on a copy: the sets may change
+        for (h, k) in left { if self.set_find(other, h, &k)?.is_some() == keep { out.note(&k); out.t.borrow_mut().push(h, k) } }
+        Ok(())
+    }
     /// `& | - ^` on sets. The result has the type of `a`.
     pub fn set_op(&mut self, op: BinOp, a: &Rc<SetObj>, b: &Rc<SetObj>, frozen: bool) -> R<Val> {
         let out = SetObj::new(SetTable::default(), frozen);
@@ -494,10 +536,9 @@ impl Vm<'_> {
             BinOp::Or => { self.set_update(&out, &Val::Set(a.clone()))?; self.set_update(&out, &Val::Set(b.clone()))? }
             BinOp::And => {
                 let (big, small) = if b.t.borrow().used > a.t.borrow().used { (b, a) } else { (a, b) };
-                let ks: Vec<(i64, Val)> = small.t.borrow().iter().cloned().collect();
-                for (h, k) in ks { if self.set_find(big, h, &k)?.is_some() { out.note(&k); out.t.borrow_mut().push(h, k) } }
+                self.set_filter(&out, small, big, true)?
             }
-            BinOp::Sub => { let ks: Vec<(i64, Val)> = a.t.borrow().iter().cloned().collect(); for (h, k) in ks { if self.set_find(b, h, &k)?.is_none() { out.note(&k); out.t.borrow_mut().push(h, k) } } }
+            BinOp::Sub => self.set_filter(&out, a, b, false)?,
             _ => {
                 // symmetric difference: a copy of `b` toggled with the items of `a`
                 self.set_update(&out, &Val::Set(b.clone()))?;
@@ -539,7 +580,7 @@ impl Vm<'_> {
         self.room(n * 40)?;
         let items: Vec<(i64, Val, Val)> = x.d.borrow().iter().map(|e| (e.h, e.k.clone(), e.v.clone())).collect();
         for (h, k, v) in items {
-            if let Val::Str(t) = &k { self.tick(t.s.len() as u64 / 256)? }
+            self.long_key(&k)?;
             let at = d.d.borrow().find(h, &k, &[]);
             match at {
                 Look::Found(i) => { d.note(&v); let old = std::mem::replace(&mut d.d.borrow_mut().e[i].v, v); drop(old) }
