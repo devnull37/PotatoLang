@@ -64,6 +64,8 @@ pub mod leaf {
     pub const ORD: usize = 25;
     /// (int) -> the ASCII character as a string that lives as long as the engine, or 0.
     pub const CHR: usize = 26;
+    /// (random number generator) -> the bits of the next number, or -1: ask.
+    pub const RANDOM: usize = 27;
 }
 /// Kinds of native calls: the high byte of the word.
 pub mod nat {
@@ -338,6 +340,7 @@ impl Bridge<'_, '_> {
                 }) as u64
             }
             leaf::ORD => { let Val::Str(t) = a else { return u64::MAX }; let mut c = t.s.chars(); match (c.next(), c.next()) { (Some(c), None) => c as u64, _ => u64::MAX } }
+            leaf::RANDOM => match a.base() { Val::Other(o) => match &o.o { Other::Rng(r) => r.try_borrow_mut().map_or(u64::MAX, |mut r| r.random().to_bits()), _ => u64::MAX }, _ => u64::MAX },
             leaf::CHR => {
                 let Val::Int(c @ 0..=127) = a else { return 0 };
                 if vm.st.chars.is_empty() { let _ = vm.chr('a'); }

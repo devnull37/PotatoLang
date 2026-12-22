@@ -40,7 +40,8 @@ pub fn num_cmp(a: &Num, b: &Num) -> Option<Ordering> {
     }
 }
 const P: u64 = (1 << 61) - 1;
-pub fn int_hash(n: i64) -> i64 { let h = (n.unsigned_abs() % P) as i64; let h = if n < 0 { -h } else { h }; if h == -1 { -2 } else { h } }
+#[inline]
+pub fn int_hash(n: i64) -> i64 { if (0..P as i64).contains(&n) { return n } let h = (n.unsigned_abs() % P) as i64; let h = if n < 0 { -h } else { h }; if h == -1 { -2 } else { h } }
 pub fn to_big(n: &Num) -> BigInt { match n { Num::I(i) => BigInt::from_i64(*i), Num::B(b) => (*b).clone(), Num::F(f) => BigInt::from_f64(*f).unwrap_or_else(|| BigInt::from_i64(0)) } }
 
 /// Slice bounds over `n` items: (start, step, count).

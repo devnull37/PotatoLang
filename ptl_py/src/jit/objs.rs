@@ -772,6 +772,7 @@ impl Gen<'_, '_, '_> {
             tag::INST => {
                 let Some(k) = self.shape(x) else { return self.slow(op, None) };
                 let Some(class) = self.vm.st.shapes.get(k).map(|s| s.class.clone()) else { return self.slow(op, None) };
+                if name == s::random && n == 0 && matches!(self.c.fact(self.vm, &class, name).val, Some(Val::NMethod(_))) && self.vm.st.shapes.find(k, name).is_none() { self.trust(); return self.random(op, d, x, (sr, 1)) }
                 if self.vm.st.shapes.find(k, name).is_some() { return self.slow(op, None) }
                 let f = self.c.fact(self.vm, &class, name);
                 if f.getattribute { return self.slow(op, None) }
@@ -891,6 +892,20 @@ impl Gen<'_, '_, '_> {
             _ => self.slow(op, None),
         }
     }
+    /// `d` is the next number of the generator `x`.
+    fn random(&mut self, op: Op, d: Reg, x: V, temps: (Reg, usize)) -> G<()> {
+        let r = self.leaf(leaf::RANDOM, 0, &[x]);
+        let before = self.st.clone();
+        let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
+        let no = self.b.ins().icmp_imm_s(IntCC::Equal, r, -1);
+        self.b.ins().brif(no, cold, &[], yes, &[]);
+        self.go(yes);
+        self.spend(2);
+        self.used(temps.0, temps.1);
+        let r = self.b.ins().bitcast(types::F64, MemFlagsData::new(), r);
+        self.def(d, tag::FLOAT, r, Known::No);
+        self.twin(op, cold, end, before, Some((d, tag::FLOAT)), true)
+    }
     /// Whether register `r` holds (or held, so far) a text.
     fn is_text(&self, r: Reg) -> bool { let r = self.st[self.loc(r)]; match r.t { T::Tag(t) => t == tag::STR, T::Any => r.pred == tag::STR, _ => false } }
     /// `d` is the answer of small helper `i`, 0 or 1; for any other answer the interpreter does `op`.
@@ -926,6 +941,7 @@ impl Gen<'_, '_, '_> {
                 if self.python(d, &g.code, Some((g, gv)), a, &[], (sr, n + 1), Post::Plain)? { return Ok(()) }
                 self.slow(op, None)
             }
+            (Val::NMethod(m), Val::Inst(_)) if m.name() == s::random && n == 0 => self.random(op, d, me, (sr, 1)),
             (Val::NMethod(m), _) if super::host::method_ok(me.t, m.name()) => {
                 a.insert(0, me);
                 self.native(op, Some(d), nat::METHOD | m.name() as u64, &a, true, (sr, n + 1))
@@ -979,6 +995,14 @@ impl Gen<'_, '_, '_> {
                 let ok = self.b.ins().fcmp(FloatCC::LessThan, a, m);
                 self.need(ok);
                 return Ok(Some((tag::INT, self.b.ins().fcvt_to_sint_sat(types::I64, r))));
+            }
+            "sin" | "cos" | "tan" | "exp" | "log" => {
+                if name == "log" { let z = self.b.ins().f64const(0.0); let ok = self.b.ins().fcmp(FloatCC::GreaterThan, v, z); self.need(ok) }
+                let i = match name { "sin" => 0, "cos" => 1, "tan" => 2, "exp" => 3, _ => 4 };
+                let id = self.c.eng.imports.math1[i];
+                let f = self.c.eng.import(id, self.b.func).ok_or(Bail("import"))?;
+                let c = self.b.ins().call(f, &[v]);
+                self.b.inst_results(c)[0]
             }
             _ => return Ok(None),
         };
