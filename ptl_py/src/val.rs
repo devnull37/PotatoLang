@@ -322,6 +322,8 @@ impl PStr {
         }
         before + self.s[from..b].chars().count()
     }
+    /// Whether `offset` walks no more than a short way, with no index left to make.
+    pub fn indexed(&self) -> bool { self.s.len() <= 4 * MARK || self.marks.get().is_some() }
     /// The index of a long text (`None`: walk it).
     fn marks(&self) -> Option<&[u32]> {
         if self.s.len() <= 4 * MARK || self.s.len() >= UNKNOWN as usize { return None }
@@ -331,7 +333,13 @@ impl PStr {
         let (a, b) = (self.chars.get(), t.chars.get());
         self.chars.set(if a != UNKNOWN && b != UNKNOWN { a.saturating_add(b) } else { UNKNOWN });
         self.hash.set(0);
-        self.marks.take();
+        // an index stays right for the old text: only the new part is added to it
+        let marks = self.marks.take().filter(|_| self.s.len() + t.s.len() < UNKNOWN as usize);
+        if let Some(mut m) = marks {
+            let (at, before) = (self.s.len(), if a != UNKNOWN { a as usize } else { self.s.chars().count() });
+            for (k, (p, _)) in t.s.char_indices().enumerate() { if (before + k) % MARK == 0 { m.push((at + p) as u32) } }
+            let _ = self.marks.set(m);
+        }
         self.s.push_str(&t.s);
     }
 }

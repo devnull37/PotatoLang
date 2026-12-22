@@ -1298,16 +1298,21 @@ impl Vm<'_> {
                     let b = t.s.as_bytes();
                     return Ok(Val::string((0..sp.2).map(|k| b[(sp.0 + k as i64 * sp.1) as usize] as char).collect()));
                 }
+                if sp.1 == 1 {
+                    // the index of a long text is made once; then only the slice costs
+                    self.tick(sp.2 as u64 / 16 + if t.indexed() { 1 } else { t.s.len() as u64 / 64 })?;
+                    let (a, b) = (t.offset(sp.0 as usize), t.offset(sp.0 as usize + sp.2));
+                    return Ok(Val::str(&t.s[a..b]));
+                }
                 self.tick(t.s.len() as u64 / 16)?;
-                if sp.1 == 1 { return Ok(Val::string(t.s.chars().skip(sp.0 as usize).take(sp.2).collect())) }
                 let c: Vec<char> = t.s.chars().collect();
                 Val::string(take_span(&c, sp).into_iter().collect())
             }
             (Val::Str(t), _) => {
                 let k = self.seq_index(i, t.len(), "string", "")?;
                 if t.ascii() { let c = t.s.as_bytes()[k] as char; return Ok(self.chr(c)) }
-                self.tick(k as u64 / 16)?;
-                let c = t.s.chars().nth(k).unwrap_or(' ');
+                self.tick(if t.indexed() { 1 } else { t.s.len() as u64 / 64 })?;
+                let c = t.s[t.offset(k)..].chars().next().unwrap_or(' ');
                 self.chr(c)
             }
             (Val::Range(r), Val::Slice(x)) => { let sp = self.span(x, r.len() as usize)?; let step = r.step.saturating_mul(sp.1); let start = r.at(sp.0.max(0)); let start = if sp.0 < 0 { r.start.saturating_sub(r.step) } else { start }; Val::Range(Rc::new(RangeObj { start, stop: (start as i128 + sp.2 as i128 * step as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64, step })) }

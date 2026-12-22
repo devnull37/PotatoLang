@@ -3,34 +3,34 @@
 
 const W: usize = 32;
 
-/// Whether a block of 64 bytes holds `b` (the compiler turns this into vector compares).
+/// Block size of the byte searches.
+const B: usize = 128;
+/// Whether a block holds `b` (a plain loop over bytes: the compiler turns it into vector compares).
 #[inline]
-fn block_has(c: &[u8; 64], b: u8) -> bool {
-    let mut acc = [0u8; 16];
-    for part in c.as_chunks::<16>().0 {
-        for j in 0..16 { acc[j] |= (part[j] == b) as u8 }
-    }
-    u128::from_ne_bytes(acc) != 0
+fn block_has(c: &[u8; B], b: u8) -> bool {
+    let mut any = 0u8;
+    for &x in c { any |= (x == b) as u8 }
+    any != 0
 }
 
 /// Position of the first `b` in `h`.
 #[inline]
 pub fn find_byte(h: &[u8], b: u8) -> Option<usize> {
     if h.len() < 2 * W { return h.iter().position(|&x| x == b) }
-    let (blocks, rest) = h.as_chunks::<64>();
+    let (blocks, rest) = h.as_chunks::<B>();
     for (i, c) in blocks.iter().enumerate() {
-        if block_has(c, b) { return c.iter().position(|&x| x == b).map(|p| p + i * 64) }
+        if block_has(c, b) { return c.iter().position(|&x| x == b).map(|p| p + i * B) }
     }
-    rest.iter().position(|&x| x == b).map(|p| p + blocks.len() * 64)
+    rest.iter().position(|&x| x == b).map(|p| p + blocks.len() * B)
 }
 
 /// Position of the last `b` in `h`.
 #[inline]
 pub fn rfind_byte(h: &[u8], b: u8) -> Option<usize> {
     if h.len() < 2 * W { return h.iter().rposition(|&x| x == b) }
-    let (rest, blocks) = h.as_rchunks::<64>();
+    let (rest, blocks) = h.as_rchunks::<B>();
     for (i, c) in blocks.iter().enumerate().rev() {
-        if block_has(c, b) { return c.iter().rposition(|&x| x == b).map(|p| p + rest.len() + i * 64) }
+        if block_has(c, b) { return c.iter().rposition(|&x| x == b).map(|p| p + rest.len() + i * B) }
     }
     rest.iter().rposition(|&x| x == b)
 }
@@ -153,12 +153,14 @@ pub fn for_each_match(h: &[u8], n: &[u8], mut f: impl FnMut(usize) -> bool) {
     if m == 0 || m > h.len() { return }
     if m == 1 {
         let b = n[0];
-        let (blocks, rest) = h.as_chunks::<64>();
+        let (blocks, rest) = h.as_chunks::<W>();
         for (i, c) in blocks.iter().enumerate() {
-            if !block_has(c, b) { continue }
-            for (j, &x) in c.iter().enumerate() { if x == b && !f(i * 64 + j) { return } }
+            let mut any = 0u8;
+            for &x in c { any |= (x == b) as u8 }
+            if any == 0 { continue }
+            for (j, &x) in c.iter().enumerate() { if x == b && !f(i * W + j) { return } }
         }
-        for (j, &x) in rest.iter().enumerate() { if x == b && !f(blocks.len() * 64 + j) { return } }
+        for (j, &x) in rest.iter().enumerate() { if x == b && !f(blocks.len() * W + j) { return } }
         return;
     }
     if m > 64 {

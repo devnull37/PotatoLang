@@ -467,7 +467,7 @@ fn extreme(vm: &mut Vm, a: &[Val], kw: Kw, max: bool) -> R<Val> {
         let k = match &key { Some(f) => vm.call1(f, &v)?, None => Val::Unbound };
         let better = match &best {
             None => true,
-            Some((bv, bk)) => { let (x, y) = if key.is_some() { (&k, bk) } else { (&v, bv) }; if max { vm.gt(x, y)? } else { vm.lt(x, y)? } }
+            Some((bv, bk)) => { let (x, y) = if key.is_some() { (&k, bk) } else { (&v, bv) }; if let (Val::Str(a), Val::Str(b)) = (x, y) { vm.tick(a.s.len().min(b.s.len()) as u64 / 256)? } if max { vm.gt(x, y)? } else { vm.lt(x, y)? } }
         };
         if better { best = Some((v, k)) }
     }
