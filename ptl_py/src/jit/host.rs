@@ -136,7 +136,7 @@ pub fn func_ok(module: &str, name: &str) -> bool {
 
 impl Bridge<'_, '_> {
     /// Give the outcome of a native call to machine code. 0: done, 2: an error.
-    fn outcome(&mut self, ctx: &mut Ctx, r: Result<Val, Box<Er>>) -> u64 {
+    pub fn outcome(&mut self, ctx: &mut Ctx, r: Result<Val, Box<Er>>) -> u64 {
         match r { Ok(v) => { ctx.give(0, v); 0 } Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 } }
     }
     #[inline]

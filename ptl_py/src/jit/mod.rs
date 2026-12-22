@@ -565,6 +565,7 @@ impl Back for Bridge<'_, '_> {
     fn leaf<const I: usize>(&mut self, ctx: &mut Ctx, w: u64, a: &Val, b: &Val, c: &Val) -> u64 { self.do_leaf::<I>(ctx, w, a, b, c) }
     fn native(&mut self, ctx: &mut Ctx, what: u64, args: &[Val]) -> u64 {
         // (these run Python code)
+        if let (host::nat::GEN, Some(Val::Gen(g))) = (what & 255 << 56, args.first()) { if let Some(r) = self.gen_here(ctx, g) { return r } }
         if matches!(what & 255 << 56, host::nat::REST | host::nat::GEN) { let s = self.enter(ctx); let r = self.do_native(ctx, what, args); self.leave(ctx, s); return r }
         self.do_native(ctx, what, args)
     }
@@ -572,6 +573,41 @@ impl Back for Bridge<'_, '_> {
     fn free(&mut self, v: Val) { self.vm.free_value(v) }
 }
 impl Bridge<'_, '_> {
+    /// Machine code wants the next value of a generator that has machine code too: that goes on in
+    /// the same context. 0: the value is in `tmp`.
+    fn gen_here(&mut self, ctx: &mut Ctx, g: &Rc<GenObj>) -> Option<u64> {
+        let n = g.code.gen_unit.get();
+        if n == 0 || g.state.get() != GenState::Suspended || g.sub.get() || ctx.stale != 0 || ctx.depth >= ctx.limit || ptl_rt::stack::low(300 << 10) { return None }
+        let st = &self.vm.st;
+        let c = st.jit.as_ref()?;
+        if c.epoch != self.epoch || c.facts_at != st.facts || st.prof.is_some() { return None }
+        let at = c.units.get(n as usize - 1)?.at;
+        let mut f = g.frame.borrow_mut().take()?;
+        g.state.set(GenState::Running);
+        ctx.depth += 1;
+        ctx.tmp[0] = f.pc as u64;
+        let (base, fuel, sp) = (f.regs.as_mut_ptr() as u64, ctx.fuel, ctx.sp);
+        let mut b = Bridge { vals: vec![], epoch: self.epoch, vm: self.vm, f: Some(&mut f), base, err: None, push: None, pc: usize::MAX };
+        let r = Engine::run(at, ctx, &mut b, base);
+        let out = (b.err, b.push, b.pc);
+        ctx.depth -= 1;
+        if r == tag::YIELDED as u64 || r == tag::REFUSED as u64 {
+            let y = r == tag::YIELDED as u64;
+            if y { f.pc = ctx.tmp[2] as usize }
+            *g.frame.borrow_mut() = Some(f);
+            g.state.set(GenState::Suspended);
+            return y.then_some(0);
+        }
+        ctx.sp = sp;
+        let unit = self.vm.st.jit.as_ref()?.units[n as usize - 1].clone();
+        let s = self.enter(ctx);
+        let r = self.vm.gen_left(g, f, &unit, ctx, (fuel - ctx.fuel).max(0) as u64, out);
+        if let Some(c) = &mut self.vm.st.jit { ctx.rec = c.recs.as_mut_ptr() as u64; ctx.dump = c.dump.as_mut_ptr() as u64 }
+        ctx.fuel = self.vm.st.fuel;
+        let r = match r { Ok(Some(v)) => { ctx.give(0, v); 0 } Ok(None) => 3, Err(e) => self.outcome(ctx, Err(e)) };
+        self.leave(ctx, s);
+        Some(r)
+    }
     /// The engine may run Python code now, and machine code inside it.
     fn enter(&mut self, ctx: &mut Ctx) -> (usize, usize) {
         self.vm.st.fuel = ctx.fuel;
@@ -796,9 +832,9 @@ impl<'h> Vm<'h> {
     fn context(&mut self) -> Option<Ctx> {
         self.since();
         if ptl_rt::stack::low(700 << 10) { return None }
-        self.st.jit.as_mut()?.mods.resize(self.st.mods.len(), 0);
-        self.jit_globals();
         let c = self.st.jit.as_mut()?;
+        if c.mods.len() != self.st.mods.len() { c.mods.resize(self.st.mods.len(), 0) }
+        for m in &c.used { let p = self.st.mods[*m as usize].g.as_mut_ptr() as u64; c.mods[*m as usize] = p }
         // (an entry inside another one: its records start afresh, the older ones were not read yet)
         if c.sp > STACK / 2 { return None }
         let mut x = Ctx::new();
@@ -858,7 +894,6 @@ impl<'h> Vm<'h> {
             let v: Val = ctx.take();
             *g.frame.borrow_mut() = Some(f);
             g.state.set(GenState::Suspended);
-            unit.runs.set(unit.runs.get().saturating_add(1));
             return Some(Ok(Some(v)));
         }
         if r == tag::REFUSED as u64 {
@@ -868,19 +903,22 @@ impl<'h> Vm<'h> {
             if unit.refused.get() > 20 { self.drop_unit(&unit, GENR, "entry types") }
             return None;
         }
-        // it left early: the interpreter goes on from there
         let spent = (self.st.fuel - ctx.fuel).max(0) as u64;
+        Some(self.gen_left(g, f, &unit, &ctx, spent, (err, push, pc)))
+    }
+    /// The machine code of a generator left early: the interpreter goes on from there.
+    fn gen_left(&mut self, g: &Rc<GenObj>, mut f: Box<Frame>, unit: &Rc<Unit>, ctx: &Ctx, spent: u64, (err, push, pc): (Option<Box<Er>>, Option<Box<Frame>>, usize)) -> R<Option<Val>> {
         f.gen = Some(g.clone());
         f.ret = Ret::Entry;
         let floor = self.st.frames.len();
-        self.came_back(&mut f, &ctx, false, pc);
-        self.judge(&unit, GENR, spent);
+        self.came_back(&mut f, ctx, false, pc);
+        self.judge(unit, GENR, spent);
         let first = match (err, push) { (Some(e), _) => Some(Err(e)), (_, Some(nf)) => Some(Ok(Flow::Push(nf))), _ => None };
         self.st.yielded = false;
-        Some(match self.nested(|vm| vm.run_from(f, floor, first)) {
+        match self.nested(|vm| vm.run_from(f, floor, first)) {
             Ok(v) => if std::mem::take(&mut self.st.yielded) { Ok(Some(v)) } else { self.st.retval = v; Ok(None) },
             Err(e) => { g.state.set(GenState::Done); Err(e) }
-        })
+        }
     }
     /// Put the sequence in the place of each iterator that nobody else holds; the positions go to
     /// the dump area. How many it did.
