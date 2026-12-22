@@ -233,7 +233,10 @@ const WAIT: i32 = 400;
 /// Native frames below one entry.
 const DEEP: i64 = 500;
 const STACK: usize = 1 << 14;
-const DUMP: usize = 1 << 14;
+const DUMP: usize = STACK + ptl_pyjit::SPARE;
+/// Places on `stack` that an activation takes beside its registers: what leaves with it may need
+/// more words than it has registers (a range takes three).
+pub const PAD: usize = 8;
 
 /// Everything compiled in one VM.
 pub struct Compiler {
@@ -381,7 +384,7 @@ impl Compiler {
         let u = self.func(co, tags)?;
         let u = &self.units[u as usize];
         if u.stub { return None }
-        Some(objs::Callee { id: u.id?, regs: code.nregs, func: None, extra: false })
+        Some(objs::Callee { id: u.id?, regs: code.nregs + PAD as u16, func: None, extra: false })
     }
     /// Parameters of the machine code of a function.
     fn params(co: &CodeRt, tags: &[(u8, u32)]) -> Vec<types::Type> {
@@ -709,7 +712,7 @@ impl Bridge<'_, '_> {
     /// the same context. 0: the value is in `tmp`.
     fn gen_here(&mut self, ctx: &mut Ctx, g: &Rc<GenObj>) -> Option<u64> {
         let n = g.code.gen_unit.get();
-        if n == 0 || g.state.get() != GenState::Suspended || g.sub.get() || ctx.stale != 0 || ctx.depth >= ctx.limit || ptl_rt::stack::low(300 << 10) { return None }
+        if n == 0 || g.state.get() != GenState::Suspended || g.sub.get() || ctx.stale != 0 || ctx.depth >= ctx.limit || ptl_rt::stack::low((300 << 10) + ptl_pyjit::FRAME) { return None }
         let st = &self.vm.st;
         let c = st.jit.as_ref()?;
         if c.epoch != self.epoch || c.facts_at != st.facts || st.prof.is_some() { return None }
@@ -906,14 +909,18 @@ impl<'h> Vm<'h> {
         let Some(mut c) = self.st.jit.take() else { return };
         c.facts_at = self.st.facts;
         let above = |x: &(Rc<ClassObj>, Rc<ClassObj>, Sym, Option<Val>)| { let v = self.super_get(&x.0, &x.1, x.2); match (&v, &x.3) { (None, None) => true, (Some(a), Some(b)) => ptl_pyjit::words(a) == ptl_pyjit::words(b), _ => false } };
-        if c.facts.iter().any(|(k, n, f)| !f.same(&Fact::of(self, k, *n))) || !c.aboves.iter().all(above) {
+        // a finalizer that appeared late (`exec`, `setattr`): when things go is part of what the
+        // program does now, and machine code keeps some of them a little longer
+        let late = self.st.fin;
+        if late || c.facts.iter().any(|(k, n, f)| !f.same(&Fact::of(self, k, *n))) || !c.aboves.iter().all(above) {
             c.reset();
             if trace() { eprintln!("[jit] a class changed: all code goes") }
-            if c.epoch > 8 { self.st.jit_off = true; self.st.jit_dead = true }
+            if late || c.epoch > 8 { self.st.jit_off = true; self.st.jit_dead = true }
         }
         self.st.jit = Some(c);
     }
     fn jit_ready(&mut self) -> bool {
+        if self.st.fin { self.st.jit_off = true; self.st.jit_dead = true; return false }
         if self.st.jit.is_none() { self.st.jit = ptl_rt::sandbox::outside(Compiler::new).map(Box::new); if self.st.jit.is_none() { self.st.jit_off = true; self.st.jit_dead = true } }
         self.st.jit.is_some()
     }
@@ -1004,6 +1011,7 @@ impl<'h> Vm<'h> {
     fn context(&mut self) -> Option<Ctx> {
         self.since();
         if ptl_rt::stack::low(700 << 10) { return None }
+        let floor = ptl_rt::stack::bottom()?;
         let c = self.st.jit.as_mut()?;
         if c.mods.len() != self.st.mods.len() { c.mods.resize(self.st.mods.len(), 0) }
         for m in &c.used { let p = self.st.mods[*m as usize].g.as_mut_ptr() as u64; c.mods[*m as usize] = p }
@@ -1016,6 +1024,8 @@ impl<'h> Vm<'h> {
         x.depth = self.st.depth as i64;
         x.limit = (self.st.limit as i64).min(x.depth + DEEP);
         x.dump = c.dump.as_mut_ptr() as u64;
+        // (room for the callee, and for what it calls)
+        x.low = (floor + ptl_pyjit::FRAME + (300 << 10)) as u64;
         x.rec = c.recs.as_mut_ptr() as u64;
         x.ext = c.ext.as_ptr() as u64;
         x.globals = c.mods.as_mut_ptr() as u64;

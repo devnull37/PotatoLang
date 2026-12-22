@@ -115,6 +115,8 @@ pub struct State {
     /// The program has `__del__` methods or generators with exits: look for garbage that has
     /// code to run. `finalizing`: that code runs now.
     pub fin: bool,
+    /// A class of the program has its own way to compare or hash: then these may run Python code.
+    pub asks: bool,
     pub finalizing: bool,
     /// A global `result` counts as the result of this run.
     pub named_result: bool,
@@ -165,7 +167,7 @@ impl State {
             #[cfg(feature = "jit")]
             jit_off: false,
             #[cfg(feature = "jit")]
-            jit_dead: false,
+            jit_dead: false, asks: false,
         }
     }
 }
@@ -354,7 +356,7 @@ impl<'h> Vm<'h> {
 
     /// Bind the code of `unit` to module `m`.
     pub fn bind_unit(&mut self, unit: Arc<Unit>, m: u32) -> Rc<CodeRt> {
-        if m == 0 && unit.finalize { self.st.fin = true }
+        if m == 0 && unit.finalize { self.arm_fin() }
         let md = &mut self.st.mods[m as usize];
         // globals of a unit are the module's slots, in order
         for (i, n) in unit.globals.iter().enumerate() {

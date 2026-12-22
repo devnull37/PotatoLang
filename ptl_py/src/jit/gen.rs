@@ -137,7 +137,9 @@ pub struct Gen<'a, 'c, 'h> {
     host: ptl_pyjit::ir::FuncRef,
     dropf: ptl_pyjit::ir::FuncRef,
     pub leafs: [Option<ptl_pyjit::ir::FuncRef>; ptl_pyjit::LEAFS],
-    pub nativef: Option<ptl_pyjit::ir::FuncRef>,
+    pub nativef: Option<ptl_pyjit::ir::FuncRef>, /// Where the arguments of native calls go, and its size.
+    pub argv: Option<(ptl_pyjit::ir::StackSlot, u32)>, /// An exit has more to save than there is room for.
+    crowded: bool,
     /// Where a function ends with an exception.
     thrown: Option<Block>,
 }
@@ -164,7 +166,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let total = n + p.gl.len();
         let v = b.ins().load(types::I64, mf(), ctx, off::FUEL);
         b.def_var(fuel, v);
-        Ok(Gen { b, c, vm, at, fresh: false, leafs: [None; ptl_pyjit::LEAFS], nativef: None, thrown: None, todo: BTreeSet::new(), done: BTreeSet::new(), st: vec![DEAD; total], vi: vec![None; total], vf: vec![None; total], va: vec![None; total], ctx, base, gp, ext, fuel, blocks: BTreeMap::new(), exits: vec![], pending: vec![], places: HashMap::new(), no: None, changed: false, pc: 0, rest: 0, skip: false, n, host, dropf, p })
+        Ok(Gen { b, c, vm, at, fresh: false, leafs: [None; ptl_pyjit::LEAFS], nativef: None, argv: None, crowded: false, thrown: None, todo: BTreeSet::new(), done: BTreeSet::new(), st: vec![DEAD; total], vi: vec![None; total], vf: vec![None; total], va: vec![None; total], ctx, base, gp, ext, fuel, blocks: BTreeMap::new(), exits: vec![], pending: vec![], places: HashMap::new(), no: None, changed: false, pc: 0, rest: 0, skip: false, n, host, dropf, p })
     }
 
     // ---------------------------------------------------------------------------------- small parts
@@ -292,7 +294,10 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     /// The number of the exit at block `x`.
     pub fn pending_id(&self, x: Block) -> usize { self.pending.iter().rev().find(|p| p.blk == x).map_or(0, |p| p.id as usize) }
     fn note_exit(&mut self, pc: usize, why: Why, away: &Away) -> u32 {
-        let items = away.iter().map(|(l, t)| (*l, match t { T::Tag(t) => Item::Tag(*t), T::Range => Item::Range, T::Count => Item::Count, T::Super(i) => Item::Super(*i), _ => Item::Walk })).collect();
+        let items: Vec<(u16, Item)> = away.iter().map(|(l, t)| (*l, match t { T::Tag(t) => Item::Tag(*t), T::Range => Item::Range, T::Count => Item::Count, T::Super(i) => Item::Super(*i), _ => Item::Walk })).collect();
+        // (the dump area has only this much for it)
+        let most = if self.p.func { self.n + super::PAD } else { ptl_pyjit::SPARE };
+        if items.iter().map(|x| x.1.words()).sum::<usize>() > most { self.crowded = true }
         self.exits.push(Exit { pc: pc as u32, why, items, count: Default::default(), init: false });
         self.exits.len() as u32 - 1
     }
@@ -601,7 +606,6 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         self.go(cont);
         // (first the results: what is let go below may run code that uses the same place)
         let got: Vec<(Value, Value)> = (0..outs.len()).map(|i| (self.load(types::I64, self.ctx, off::TMP + 16 * i as i32), self.load(types::I64, self.ctx, off::TMP + 16 * i as i32 + 8))).collect();
-        if self.vm.st.fin { for i in 0..temps.1 { let l = self.loc(temps.0 + i as Reg); if self.st[l].heapy { let z = self.k(0); self.st[l].dirty = false; self.put_home(l, z, z, true); self.st[l].heapy = false } } }
         self.used(temps.0, temps.1);
         let want = if outs.len() == 1 { self.p.fb[self.pc][1] } else { tag::POLY };
         for (d, (t, v)) in outs.iter().zip(got) { self.def_any(*d, t, v, true, if want == tag::UNB { tag::POLY } else { want }) }
@@ -869,6 +873,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         }
         if self.changed { return Ok(None) }
         self.flush_exits();
+        if self.crowded { return Err(Bail("too much to save")) }
         self.b.seal_all_blocks();
         self.c.eng.seal(self.b);
         Ok(Some(self.exits))
@@ -957,7 +962,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             let entry = self.b.current_block().ok_or(Bail("entry"))?;
             let mut ps: Vec<Value> = self.b.block_params(entry)[1..].to_vec();
             let me = self.p.free.map(|_| ps.remove(0));
-            let sp = self.b.ins().iadd_imm_u(self.base, self.n as i64 * 16);
+            let sp = self.b.ins().iadd_imm_u(self.base, (self.n + super::PAD) as i64 * 16);
             self.store(sp, self.ctx, off::SP);
             self.st = start;
             let mut ps = ps.into_iter();

@@ -166,16 +166,16 @@ pub fn func_ok(module: &str, name: &str) -> bool {
 /// A builtin container, or an iterator: making an iterator over it runs no Python code.
 fn tame(v: &Val) -> bool { matches!(v, Val::List(_) | Val::Tuple(_) | Val::Dict(_) | Val::Set(_) | Val::Iter(_) | Val::Gen(_)) || matches!(v, Val::Other(o) if matches!(o.o, Other::Deque(..) | Other::View(..))) || flat(v, 0) }
 /// Whether method `n` of `a[0]` runs no Python code for these arguments.
-fn quiet(a: &[Val], n: Sym) -> bool {
+fn quiet(asks: bool, a: &[Val], n: Sym) -> bool {
     let texts = |v: &Val| match v { Val::List(l) => l.v.try_borrow().is_ok_and(|l| l.iter().all(|x| matches!(x, Val::Str(_)))), Val::Tuple(t) => t.iter().all(|x| matches!(x, Val::Str(_))), Val::Str(_) => true, _ => false };
     match &a[0] {
-        Val::Dict(_) => a[1..].iter().enumerate().all(|(i, x)| i > 0 || flat(x, 2)),
+        Val::Dict(d) => a[1..].iter().enumerate().all(|(i, x)| i > 0 || flat(x, 2)) && (!asks || d.d.try_borrow().is_ok_and(|d| !d.odd)),
         Val::List(_) if n == s::insert => a.len() == 3 && matches!(a[1], Val::Int(_)),
         Val::List(_) if n == s::pop => a[1..].iter().all(|x| matches!(x, Val::Int(_))),
         Val::List(l) if n == s::sort => a.len() == 1 && l.v.try_borrow().is_ok_and(|l| l.iter().all(|x| flat(x, 2))),
         Val::List(l) if matches!(n, s::index | s::count) => a[1..].iter().all(|x| flat(x, 2)) && l.v.try_borrow().is_ok_and(|l| l.iter().all(|x| flat(x, 2))),
         Val::List(_) => a[1..].iter().all(|x| matches!(x, Val::List(_) | Val::Tuple(_) | Val::Range(_) | Val::Str(_))),
-        Val::Set(_) => a[1..].iter().all(|x| matches!(x, Val::Set(_))),
+        Val::Set(_) => a.iter().all(|x| plain_set(asks, x)),
         Val::Other(o) => matches!(o.o, Other::Rng(_) | Other::Regex(..) | Other::Match(_) | Other::StringIO(_)) && a[1..].iter().all(|x| flat(x, 2)),
         // (an instance of a class with a native base: only the random number generator)
         Val::Inst(_) => matches!(n, s::random | s::getrandbits) && matches!(a[0].base(), Val::Other(o) if matches!(o.o, Other::Rng(_))) && a[1..].iter().all(|x| flat(x, 0)),
@@ -401,7 +401,7 @@ impl Bridge<'_, '_> {
                     "print" => vm.stdout_now().is_none() && a.iter().all(|x| flat(x, 2)),
                     "isinstance" => plain_class(&a[1], &a[0]),
                     "min" | "max" | "sum" | "sorted" | "any" | "all" if a.len() == 1 => flat(&a[0], 2) || is_list_of_plain(&a[0]),
-                    _ if f.0.ends_with("heapq") || f.0.ends_with("bisect") => a.iter().enumerate().all(|(i, x)| if i == 0 && !matches!(x, Val::List(l) if l.v.try_borrow().is_ok_and(|l| l.first().is_none_or(|x| flat(x, 2)))) { flat(x, 2) } else { i == 0 || flat(x, 2) }) && a.first().is_some_and(|l| heap_ok(l)),
+                    _ if f.0.ends_with("heapq") || f.0.ends_with("bisect") => a.first().is_some_and(|l| matches!(l, Val::List(_)) && heap_ok(vm.st.asks, l)) && a[1..].iter().enumerate().all(|(i, x)| flat(x, 2) || i == 0 && !vm.st.asks),
                     _ if f.0 == "itertools" => a.iter().all(|x| tame(x) && !matches!(x, Val::Gen(_)) && (!matches!(x, Val::Iter(_)) || crate::ops::calm(x, 0))),
                     _ => a.iter().all(|x| flat(x, 2)),
                 };
@@ -412,7 +412,7 @@ impl Bridge<'_, '_> {
             nat::METHOD => {
                 let n = low as Sym;
                 // (a name the type does not have: that costs nothing but the look)
-                if !crate::types::has_method(crate::obj::bt(&a[0]), n) || !quiet(a, n) { return 1 }
+                if !crate::types::has_method(crate::obj::bt(&a[0]), n) || !quiet(vm.st.asks, a, n) { return 1 }
                 vm.call_native_method(&a[0], n, &a[1..], NO_KW)
             }
             // (an exception: the compiler looked at what its class does)
@@ -423,7 +423,7 @@ impl Bridge<'_, '_> {
                 let mut all = Vec::with_capacity(a.len());
                 all.push(b.me.clone());
                 all.extend_from_slice(&a[1..]);
-                if !method_ok(b.me.tag(), m.name()) || !quiet(&all, m.name()) { return 1 }
+                if !method_ok(b.me.tag(), m.name()) || !quiet(vm.st.asks, &all, m.name()) { return 1 }
                 vm.call_native_method(&all[0], m.name(), &all[1..], NO_KW)
             }
             nat::GROW => {
@@ -477,12 +477,12 @@ impl Bridge<'_, '_> {
                 let sp = crate::ops::slice_span(n, p, q, step);
                 match (&a[0], new) { (Val::List(l), Some(v)) => vm.paste(l, n, sp, v).map(|()| Val::None), _ => vm.cut(&a[0], sp) }
             }
-            nat::BIN => { if !a.iter().all(|x| flat(x, 0) || matches!(x, Val::List(_) | Val::Tuple(_) | Val::Set(_)) && low & 255 != 5) && !(matches!(a[0], Val::Str(_)) && flat(&a[1], 2)) { return 1 } vm.binop(BINOPS[(low & 255) as usize], &a[0], &a[1], low >> 8 != 0) }
+            nat::BIN => { if !a.iter().all(|x| flat(x, 0) || (matches!(x, Val::List(_) | Val::Tuple(_)) || plain_set(vm.st.asks, x)) && low & 255 != 5) && !(matches!(a[0], Val::Str(_)) && flat(&a[1], 2)) { return 1 } vm.binop(BINOPS[(low & 255) as usize], &a[0], &a[1], low >> 8 != 0) }
             nat::FORMAT => { if !flat(&a[0], 2) { return 1 } let r = vm.format_conv(&a[0], &a[1], low as u8); r }
             nat::CONCAT => { let len: usize = a.iter().map(|v| v.as_str().map_or(0, |t| t.s.len())).sum(); if a.iter().all(|v| v.as_str().is_some()) { vm.st.fuel -= len as i64 / 64 } let mut t = String::with_capacity(len); for v in a { let Some(x) = v.as_str() else { return 1 }; t.push_str(&x.s) } Ok(Val::string(t)) }
             nat::HAS => { if !matches!(a[0], Val::Str(_) | Val::Range(_) | Val::Bytes(_)) || !flat(&a[1], 0) { return 1 } vm.contains(&a[0], &a[1]).map(Val::bool) }
             nat::CLASS if matches!(low as Sym, s::reversed | s::enumerate | s::zip) => { if !a.iter().all(tame) { return 1 } let c = crate::obj::builtin_class(low as Sym); vm.call(&Val::Class(c), a, NO_KW) }
-            nat::CLASS => { if !a.iter().all(|x| flat(x, 2) || matches!(x, Val::Dict(_) | Val::Set(_) | Val::List(_) | Val::Tuple(_)) && low != s::str_ as u64 && low != s::set as u64 && low != s::frozenset as u64 && low != s::dict as u64 && low != s::bool_ as u64) { return 1 } let c = crate::obj::builtin_class(low as Sym); vm.call(&Val::Class(c), a, NO_KW) }
+            nat::CLASS => { if !a.iter().all(|x| flat(x, 2) || matches!(x, Val::Dict(_) | Val::Set(_) | Val::List(_) | Val::Tuple(_)) && matches!(low as Sym, s::list | s::tuple)) { return 1 } let c = crate::obj::builtin_class(low as Sym); vm.call(&Val::Class(c), a, NO_KW) }
             nat::GEN => {
                 let r = vm.next(&a[0]);
                 ctx.fuel = vm.st.fuel;
@@ -502,8 +502,11 @@ impl Bridge<'_, '_> {
         self.outcome(ctx, r)
     }
 }
-/// Items that compare without Python code: enough to look at the ends, the rest is checked as it is used.
-fn heap_ok(v: &Val) -> bool { matches!(v, Val::List(l) if l.v.try_borrow().is_ok_and(|l| { let n = l.len(); n <= 2 || flat(&l[n / 2], 2) && flat(&l[n - 1], 2) })) }
+/// Items that compare without Python code: no class of the program says how, or there are few and
+/// each of them is plain. (The caller goes on with the instruction as a whole otherwise.)
+fn heap_ok(asks: bool, v: &Val) -> bool { !asks || flat(v, 3) }
+/// A set whose items compare without Python code.
+fn plain_set(asks: bool, v: &Val) -> bool { matches!(v, Val::Set(x) if !asks || x.t.try_borrow().is_ok_and(|t| !t.odd)) }
 /// `isinstance(x, c)` asks no `__instancecheck__`.
 fn plain_class(c: &Val, x: &Val) -> bool {
     let _ = x;

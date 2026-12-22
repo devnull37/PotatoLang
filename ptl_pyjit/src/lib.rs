@@ -38,9 +38,11 @@ pub struct Ctx {
     /// Python call depth, and the depth at which a call must go back to the interpreter.
     pub depth: i64,
     pub limit: i64,
-    /// Where the next words of a leaving activation go, and the end of that area.
+    /// Where the next words of a leaving activation go. The area has a word for each register of
+    /// `stack` and [`SPARE`] more; the compiler refuses code that could need more than its share.
     pub dump: u64,
-    pub dump_end: u64,
+    /// The native stack pointer below which a call must go back to the interpreter.
+    pub low: u64,
     /// Next free record of `recs`.
     pub rec: u64,
     /// Words the engine resolves for each run (constants, code objects).
@@ -53,6 +55,11 @@ pub struct Ctx {
     pub tmp: [u64; 4],
     host: *mut (),
 }
+
+/// Most native stack that one generated function may take.
+pub const FRAME: usize = 64 << 10;
+/// Words of the dump area for an activation whose registers are not on `stack`.
+pub const SPARE: usize = 4096;
 
 /// One activation that left machine code, innermost first.
 #[repr(C)]
@@ -76,6 +83,7 @@ pub mod off {
     pub const DEPTH: i32 = offset_of!(Ctx, depth) as i32;
     pub const LIMIT: i32 = offset_of!(Ctx, limit) as i32;
     pub const DUMP: i32 = offset_of!(Ctx, dump) as i32;
+    pub const LOW: i32 = offset_of!(Ctx, low) as i32;
     pub const REC: i32 = offset_of!(Ctx, rec) as i32;
     pub const EXT: i32 = offset_of!(Ctx, ext) as i32;
     pub const GLOBALS: i32 = offset_of!(Ctx, globals) as i32;
@@ -158,7 +166,7 @@ impl Engine {
     /// `None` when this machine or process cannot run generated code.
     pub fn new<H: Host>() -> Option<Engine> {
         let mut f = settings::builder();
-        for (k, v) in [("opt_level", if std::env::var_os("PJ_O2").is_some() { "speed" } else { "none" }), ("regalloc_algorithm", if std::env::var_os("PJ_SP").is_some() { "single_pass" } else { "backtracking" }), ("enable_verifier", if cfg!(debug_assertions) { "true" } else { "false" }), ("use_colocated_libcalls", "false"), ("is_pic", "false"), ("unwind_info", "false"), ("enable_multi_ret_implicit_sret", "true")] { f.set(k, v).ok()? }
+        for (k, v) in [("opt_level", "none"), ("regalloc_algorithm", "backtracking"), ("enable_verifier", if cfg!(debug_assertions) { "true" } else { "false" }), ("use_colocated_libcalls", "false"), ("enable_probestack", "true"), ("probestack_strategy", "inline"), ("is_pic", "false"), ("unwind_info", "false"), ("enable_multi_ret_implicit_sret", "true")] { f.set(k, v).ok()? }
         let isa = cranelift_native::builder().ok()?.finish(settings::Flags::new(f)).ok()?;
         if isa.pointer_bits() != 64 { return None }
         let mut b = JITBuilder::with_isa(isa.clone(), default_libcall_names());
@@ -248,6 +256,8 @@ fn compile(isa: &OwnedTargetIsa, id: FuncId, f: Function) -> Result<Part, String
     let mut cx = Context::for_function(f);
     cx.compile(&**isa, &mut Default::default()).map_err(|e| format!("{:?}", e.inner))?;
     let r = cx.compiled_code().ok_or("no code")?;
+    // (what `Ctx::low` keeps free for one activation)
+    if r.buffer.frame_layout().is_none_or(|l| l.frame_to_fp_offset as usize > FRAME) { return Err("too much stack".into()) }
     let align = (r.buffer.alignment as u64).max(isa.function_alignment().minimum as u64).max(isa.symbol_alignment());
     let code = r.code_buffer().to_vec();
     let relocs = r.buffer.relocs().iter().map(|x| ModuleReloc::from_mach_reloc(x, &cx.func, id)).collect();
@@ -257,7 +267,7 @@ impl Drop for Engine {
     fn drop(&mut self) { if let Some(m) = self.m.take() { unsafe { m.free_memory() } } }
 }
 impl Ctx {
-    pub fn new() -> Ctx { Ctx { fuel: 0, sp: 0, sp_end: 0, depth: 0, limit: 0, dump: 0, dump_end: 0, rec: 0, ext: 0, globals: 0, stale: 0, tmp: [0; 4], host: std::ptr::null_mut() } }
+    pub fn new() -> Ctx { Ctx { fuel: 0, sp: 0, sp_end: 0, depth: 0, limit: 0, dump: 0, low: 0, rec: 0, ext: 0, globals: 0, stale: 0, tmp: [0; 4], host: std::ptr::null_mut() } }
 }
 impl Ctx {
     /// The value generated code left in `tmp` (tag, payload), with its reference.

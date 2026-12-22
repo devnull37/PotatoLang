@@ -494,7 +494,7 @@ impl Table {
     pub fn push(&mut self, h: i64, k: Val, v: Val) {
         if self.e.len() == self.e.capacity() && self.live < self.e.len() * 3 / 4 { self.compact() }
         let i = self.e.len();
-        if matches!(k, Val::Inst(_)) { self.odd = true }
+        if k.asks(0) { self.odd = true }
         self.e.push(Entry { h, k, v });
         self.end = i + 1;
         self.live += 1;
@@ -570,7 +570,8 @@ impl Drop for DictObj {
 
 /// CPython's set table (same probing, so small sets iterate in the same order).
 #[derive(Default, Clone)]
-pub struct SetTable { pub t: Vec<(i64, Val)>, fill: usize, pub used: usize, finger: usize }
+pub struct SetTable { pub t: Vec<(i64, Val)>, /// Some key may need user code to compare.
+    pub odd: bool, fill: usize, pub used: usize, finger: usize }
 const PROBES: usize = 9;
 impl SetTable {
     fn mask(&self) -> usize { self.t.len().max(8) - 1 }
@@ -613,6 +614,7 @@ impl SetTable {
     /// Add a key known to be missing.
     pub fn push(&mut self, h: i64, k: Val) {
         if self.t.is_empty() { self.t.resize_with(8, || (0, Val::Unbound)) }
+        if k.asks(0) { self.odd = true }
         self.place(h, k);
         self.fill += 1;
         self.used += 1;
@@ -629,7 +631,7 @@ impl SetTable {
     pub fn presize(&mut self, n: usize) { if (self.fill + n) * 5 >= self.mask() * 3 { self.resize((self.used + n) * 2) } }
     pub fn presize_dict(&mut self, n: usize) { self.presize(n) }
     pub fn copy_of(o: &SetTable) -> SetTable {
-        let mut r = SetTable::default();
+        let mut r = SetTable { odd: o.odd, ..SetTable::default() };
         r.presize(o.used);
         if r.t.is_empty() { r.t.resize_with(8, || (0, Val::Unbound)) }
         if o.t.len() == r.t.len() && o.fill == o.used { return SetTable { finger: 0, ..o.clone() } }
@@ -662,6 +664,17 @@ impl SetObj {
 }
 impl Drop for SetObj { fn drop(&mut self) { untrack(self.slot.get()); let t = std::mem::take(self.t.get_mut()); if t.t.iter().any(|e| e.1.nests()) { bury(t.t) } } }
 
+impl Val {
+    /// Whether a comparison with this key may need user code.
+    #[inline]
+    pub fn asks(&self, deep: u32) -> bool {
+        match self {
+            Val::Str(_) | Val::Int(_) | Val::None | Val::NotImpl | Val::Ellipsis | Val::Bool(_) | Val::Float(_) | Val::Bytes(_) | Val::Big(_) | Val::Range(_) | Val::Func(_) | Val::NFunc(_) => false,
+            Val::Tuple(t) => deep > 3 || t.iter().any(|x| x.asks(deep + 1)),
+            _ => true,
+        }
+    }
+}
 /// Equality of two keys when it needs no user code (`None`: the VM must decide).
 #[inline]
 pub fn key_eq(a: &Val, b: &Val) -> Option<bool> {

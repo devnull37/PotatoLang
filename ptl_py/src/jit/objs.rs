@@ -113,7 +113,12 @@ impl Gen<'_, '_, '_> {
     /// Call the engine with borrowed values; its answer is the status.
     pub fn send(&mut self, what: u64, a: &[V]) -> G<Value> {
         let f = match self.nativef { Some(f) => f, None => { let id = self.c.eng.imports.native; let f = self.c.eng.import(id, self.b.func).ok_or(Bail("import"))?; self.nativef = Some(f); f } };
-        let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, a.len().max(1) as u32 * 16, 3));
+        // (one place for all calls of the function: it is in use only while one of them runs)
+        let size = a.len().max(1) as u32 * 16;
+        let slot = match self.argv {
+            Some((s, have)) => { if have < size { self.b.func.sized_stack_slots[s].size = size; self.argv = Some((s, size)) } s }
+            None => { let s = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, size, 3)); self.argv = Some((s, size)); s }
+        };
         for (i, v) in a.iter().enumerate() {
             let (t, w) = self.open(*v);
             self.b.ins().stack_store(types::I64, t, slot, i as i32 * 16);
@@ -647,6 +652,28 @@ impl Gen<'_, '_, '_> {
         let end = self.load(types::I64, self.ctx, off::SP_END);
         let ok = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, top, end);
         self.need(ok);
+        let here = self.b.ins().get_stack_pointer(types::I64);
+        let low = self.load(types::I64, self.ctx, off::LOW);
+        let ok = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, here, low);
+        let (x, c) = (self.exit(self.pc, Why::Other, self.rest + 1, None), self.b.create_block());
+        self.b.ins().brif(ok, c, &[], x, &[]);
+        self.go(c);
+        // a recursion has no loop that asks for more fuel (and looks at the clock and the memory)
+        let f = self.b.use_var(self.fuel);
+        let dry = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, f, 0);
+        let (more, cont) = (self.cold(), self.b.create_block());
+        self.b.ins().brif(dry, more, &[], cont, &[]);
+        self.go(more);
+        self.fuel_out();
+        let r = self.call_host(super::W_REFILL, 0);
+        let f = self.load(types::I64, self.ctx, off::FUEL);
+        let x = self.exit(self.pc, Why::Other, 1, Some(f));
+        let ok = self.b.create_block();
+        self.b.ins().brif(r, x, &[], ok, &[]);
+        self.go(ok);
+        self.fuel_in();
+        self.b.ins().jump(cont, &[]);
+        self.go(cont);
         depth
     }
     /// Call compiled code. `temps`: registers the call uses up (the callee, then arguments).

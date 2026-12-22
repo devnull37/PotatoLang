@@ -25,7 +25,7 @@ fn main() {
             let src = std::fs::read_to_string(path).expect("read");
             let mut cfg = SandboxConfig::default();
             cfg.limits.fuel = Some(env("PTL_FUEL", 20_000_000_000) as u64);
-            cfg.limits.wall_time = Some(Duration::from_secs(60));
+            cfg.limits.wall_time = Some(Duration::from_secs(env("WALL_S", 60) as u64));
             cfg.limits.memory_bytes = Some(env("MEM_MB", 1024) << 20);
             cfg.limits.output_bytes = Some(64 << 20);
             let mut host = SandboxHost::new(&cfg, VirtualFs::new());

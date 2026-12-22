@@ -138,7 +138,11 @@ pub fn bt(v: &Val) -> Bt {
     }
 }
 
+/// Methods that comparisons and hashes of the engine call.
+const COMPARES: [Sym; 7] = [s::__eq__, s::__ne__, s::__lt__, s::__le__, s::__gt__, s::__ge__, s::__hash__];
 impl Vm<'_> {
+    /// Something has a finalizer from now on. (Machine code made before does not know that.)
+    pub fn arm_fin(&mut self) { if !std::mem::replace(&mut self.st.fin, true) { self.st.facts += 1 } }
     pub fn class_of(&self, v: &Val) -> Rc<ClassObj> {
         match v { Val::Inst(i) => i.cls(), Val::Class(c) => c.meta.clone().unwrap_or_else(|| bt_class(Bt::Type)), Val::Iter(i) if i.t == Bt::Iter => iter_class(i.name), v => bt_class(bt(v)) }
     }
@@ -686,7 +690,8 @@ impl Vm<'_> {
         if !(new && old.as_ref().is_some_and(data)) { self.st.facts += 1 }
         if old.is_none() { c.order.borrow_mut().push(n) }
         drop(old);
-        if n == s::__del__ { c.arm_del(); self.st.fin = true }
+        if n == s::__del__ { c.arm_del(); self.arm_fin() }
+        if COMPARES.contains(&n) { self.st.asks = true }
         self.st.class_ver += 1;
         Ok(())
     }
@@ -1087,7 +1092,8 @@ impl Vm<'_> {
         });
         c.track();
         for b in &c.bases { if !b.builtin { b.subs.borrow_mut().push(Rc::downgrade(&c)) } }
-        if std::iter::once(&c).chain(&c.mro).any(|k| !k.builtin && k.dict.borrow().contains_key(&s::__del__)) { c.del.set(true); self.st.fin = true }
+        if std::iter::once(&c).chain(&c.mro).any(|k| !k.builtin && k.dict.borrow().contains_key(&s::__del__)) { c.del.set(true); self.arm_fin() }
+        if COMPARES.iter().any(|n| c.dict.borrow().contains_key(n)) { self.st.asks = true }
         let cv = Val::Class(c.clone());
         if let Some(x) = cell { x.set(cv.clone()) }
         for (k, v) in names {
