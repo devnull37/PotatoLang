@@ -890,6 +890,8 @@ pub enum Ret {
     Reg(u16),
     /// `__init__` of an instance made by a call: the instance is the result.
     Init(u16, Val),
+    /// The method of an operator (machine code called it): the caller's instruction gets the answer.
+    Op,
     /// A generator that a `for` loop drives: item register and exit.
     For(u16, u32),
 }

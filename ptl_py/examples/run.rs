@@ -31,10 +31,12 @@ fn main() {
             let guard = sandbox::enter(cfg);
             let p = match ptl_py::compile(&src) { Ok(p) => p, Err(e) => { drop(guard); println!("{}: {} (line {}, col {})", e.kind, e.message, e.line, e.col); continue } };
             let o = ptl_py::run(&p, &mut host, &[], 42);
+            let used = guard.state().usage();
             drop(guard);
             print!("{}", host.stdout);
             if let Some(f) = &o.failure { eprint!("{}", if f.traceback.is_empty() { format!("{} {}\n", f.code, f.message) } else { f.traceback.clone() }) }
             eprint!("{}", o.stderr);
+            if std::env::var_os("SHOW_FUEL").is_some() { eprintln!("[fuel {}]", used.fuel_used) }
             if verbose { eprintln!("[exit {} result {} in {:?}]", o.exit, o.result_json, t0.elapsed()) }
         }
     }).expect("spawn");

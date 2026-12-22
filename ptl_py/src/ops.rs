@@ -12,7 +12,7 @@ use std::rc::Rc;
 pub fn op_text(op: BinOp) -> &'static str {
     match op { BinOp::Add => "+", BinOp::Sub => "-", BinOp::Mul => "*", BinOp::Div => "/", BinOp::FloorDiv => "//", BinOp::Mod => "%", BinOp::Pow => "**", BinOp::MatMul => "@", BinOp::And => "&", BinOp::Or => "|", BinOp::Xor => "^", BinOp::Shl => "<<", BinOp::Shr => ">>" }
 }
-fn dunders(op: BinOp) -> (Sym, Sym, Sym) {
+pub fn dunders(op: BinOp) -> (Sym, Sym, Sym) {
     match op {
         BinOp::Add => (s::__add__, s::__radd__, s::__iadd__), BinOp::Sub => (s::__sub__, s::__rsub__, s::__isub__), BinOp::Mul => (s::__mul__, s::__rmul__, s::__imul__),
         BinOp::Div => (s::__truediv__, s::__rtruediv__, s::__itruediv__), BinOp::FloorDiv => (s::__floordiv__, s::__rfloordiv__, s::__ifloordiv__), BinOp::Mod => (s::__mod__, s::__rmod__, s::__imod__),
@@ -25,7 +25,7 @@ pub fn dunder_op(n: Sym) -> Option<(BinOp, bool)> {
     const OPS: [BinOp; 13] = [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::FloorDiv, BinOp::Mod, BinOp::Pow, BinOp::MatMul, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::Shl, BinOp::Shr];
     OPS.iter().find_map(|o| { let d = dunders(*o); if d.0 == n || d.2 == n { Some((*o, false)) } else if d.1 == n { Some((*o, true)) } else { None } })
 }
-fn cmp_dunder(op: CmpOp) -> (Sym, Sym, &'static str) {
+pub fn cmp_dunder(op: CmpOp) -> (Sym, Sym, &'static str) {
     match op { CmpOp::Lt => (s::__lt__, s::__gt__, "<"), CmpOp::Le => (s::__le__, s::__ge__, "<="), CmpOp::Gt => (s::__gt__, s::__lt__, ">"), CmpOp::Ge => (s::__ge__, s::__le__, ">="), CmpOp::Eq => (s::__eq__, s::__eq__, "=="), _ => (s::__ne__, s::__ne__, "!=") }
 }
 pub fn ord_ok(op: CmpOp, o: Ordering) -> bool {
@@ -129,13 +129,15 @@ impl Vm<'_> {
         self.truth(&r)
     }
     /// `a == b` as a value (arrays and user classes return what they like).
-    pub fn rich_eq(&mut self, a: &Val, b: &Val) -> R<Val> {
+    pub fn rich_eq(&mut self, a: &Val, b: &Val) -> R<Val> { self.rich_eq_from(a, b, false) }
+    /// `second`: `a.__eq__` was asked and answered NotImplemented.
+    fn rich_eq_from(&mut self, a: &Val, b: &Val, second: bool) -> R<Val> {
         if matches!(a, Val::Inst(_) | Val::Other(_)) || matches!(b, Val::Inst(_) | Val::Other(_)) {
             if let Some(v) = crate::nd::compare_hook(self, CmpOp::Eq, a, b)? { return Ok(v) }
         }
         if let (Val::Inst(_) | Val::Class(_), _) | (_, Val::Inst(_) | Val::Class(_)) = (a, b) {
-            let (first, second) = if self.reflected_first(a, b, s::__eq__) { (b, a) } else { (a, b) };
-            for (x, y) in [(first, second), (second, first)] {
+            let (first, other) = if self.reflected_first(a, b, s::__eq__) { (b, a) } else { (a, b) };
+            for (x, y) in [(first, other), (other, first)].into_iter().skip(second as usize) {
                 if let Some(r) = self.call_dunder(x, s::__eq__, std::slice::from_ref(y))? { if !matches!(r, Val::NotImpl) { return Ok(r) } }
             }
             let (x, y) = (a.base(), b.base());
@@ -218,6 +220,14 @@ impl Vm<'_> {
         Ok(true)
     }
 
+    /// `a op b` after the method of `a` answered NotImplemented.
+    pub fn compare_rest(&mut self, op: CmpOp, a: &Val, b: &Val) -> R<Val> {
+        if op == CmpOp::Eq { return self.rich_eq_from(a, b, true) }
+        if op == CmpOp::Ne { let r = self.rich_eq(a, b)?; return Ok(Val::bool(!self.truth(&r)?)) }
+        let (_, rd, text) = cmp_dunder(op);
+        if let Some(r) = self.call_dunder(b, rd, std::slice::from_ref(a))? { if !matches!(r, Val::NotImpl) { return Ok(r) } }
+        self.no_order(text, a, b)
+    }
     pub fn compare(&mut self, op: CmpOp, a: &Val, b: &Val) -> R<Val> {
         if matches!(op, CmpOp::Ne | CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge) && (matches!(a, Val::Inst(_) | Val::Other(_)) || matches!(b, Val::Inst(_) | Val::Other(_))) {
             if let Some(v) = crate::nd::compare_hook(self, op, a, b)? { return Ok(v) }
@@ -571,14 +581,16 @@ impl Vm<'_> {
         let eq = if inplace { if op == BinOp::Pow { return self.type_err(format!("unsupported operand type(s) for **=: '{x}' and '{y}'")) } "=" } else { "" };
         self.type_err(format!("unsupported operand type(s) for {t}{eq}: '{x}' and '{y}'"))
     }
-    fn inst_binop(&mut self, op: BinOp, a: &Val, b: &Val, inplace: bool) -> R<Val> {
+    fn inst_binop(&mut self, op: BinOp, a: &Val, b: &Val, inplace: bool) -> R<Val> { self.inst_binop_from(op, a, b, inplace, 0) }
+    /// The same after the first methods answered NotImplemented: 1: `a.__iadd__`, 2: `a.__add__` too.
+    pub fn inst_binop_from(&mut self, op: BinOp, a: &Val, b: &Val, inplace: bool, from: u8) -> R<Val> {
         let (d, r, i) = dunders(op);
-        if inplace { if let Some(v) = self.call_dunder(a, i, std::slice::from_ref(b))? { if !matches!(v, Val::NotImpl) { return Ok(v) } } }
+        if inplace && from == 0 { if let Some(v) = self.call_dunder(a, i, std::slice::from_ref(b))? { if !matches!(v, Val::NotImpl) { return Ok(v) } } }
         let same = match (a, b) { (Val::Inst(x), Val::Inst(y)) => Rc::ptr_eq(&x.cls(), &y.cls()), _ => false };
         // a subclass on the right goes first
-        let first = !same && (self.reflected_first(a, b, r) || matches!((a, b), (x, Val::Inst(y)) if !matches!(x, Val::Inst(_)) && matches!(&y.load, Load::Val(v) if bt(v) == bt(x)))) && self.dunder(b, r).is_some();
+        let first = from < 2 && !same && (self.reflected_first(a, b, r) || matches!((a, b), (x, Val::Inst(y)) if !matches!(x, Val::Inst(_)) && matches!(&y.load, Load::Val(v) if bt(v) == bt(x)))) && self.dunder(b, r).is_some();
         if first { if let Some(v) = self.call_dunder(b, r, std::slice::from_ref(a))? { if !matches!(v, Val::NotImpl) { return Ok(v) } } }
-        if let Some(v) = self.call_dunder(a, d, std::slice::from_ref(b))? { if !matches!(v, Val::NotImpl) { return Ok(v) } }
+        if from < 2 { if let Some(v) = self.call_dunder(a, d, std::slice::from_ref(b))? { if !matches!(v, Val::NotImpl) { return Ok(v) } } }
         if !first && !same { if let Some(v) = self.call_dunder(b, r, std::slice::from_ref(a))? { if !matches!(v, Val::NotImpl) { return Ok(v) } } }
         let (x, mut y) = (a.base().clone(), b.base().clone());
         if op == BinOp::Mul && matches!(x, Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Bytes(_)) && matches!(y, Val::Inst(_)) && self.dunder(b, s::__index__).is_some() { y = Val::Int(self.index(b)?) }

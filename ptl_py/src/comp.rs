@@ -8,6 +8,8 @@ use crate::sym::{s, Interner, Sym};
 use crate::val::{FastMap as HashMap, FastSet as HashSet};
 
 pub const CONST: u16 = 0x8000;
+/// Registers at the end of each frame that no instruction names.
+pub const SCRATCH: u16 = 3;
 pub const GLOBAL: u16 = 0xC000;
 pub type Reg = u16;
 
@@ -714,7 +716,8 @@ impl<'a> Gen<'a, '_> {
         for h in &mut c.handlers { h.target = l[h.target as usize] }
         c.handlers.retain(|h| h.start < h.end);
         c.doc = doc;
-        c.nregs = c.nregs.max(f.next);
+        // (the last ones are for machine code: it keeps operands there that a call could lose)
+        c.nregs = c.nregs.max(f.next) + SCRATCH;
         self.codes.push(c);
         if self.codes.len() > 60_000 { return err(0, 0, "too many functions") }
         Ok(self.codes.len() - 1)

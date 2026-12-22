@@ -55,7 +55,7 @@ pub struct Bail(pub &'static str);
 pub type G<X> = Result<X, Bail>;
 
 /// An operand in machine registers.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct V { pub t: u8, pub v: Value, pub known: Known, /// Its register, if it is one.
     pub loc: usize, pub lit: Option<i64> }
 
@@ -581,7 +581,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         while let Some((pc, ver)) = self.todo.pop_first() {
             self.done.insert((pc, ver));
             let mut end = pc + 1;
-            while end < self.p.hi && !self.p.leaders[end] { end += 1 }
+            while end < self.p.hi && !self.p.leaders[end] && !flow::ends(&self.p.code.ops()[end - 1]) { end += 1 }
             self.st = self.p.assume[&pc][ver].clone();
             self.fresh = false;
             let b = self.block((pc, ver));
@@ -724,7 +724,11 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             Op::Sub { d, a, b } => return self.arith(op, BinOp::Sub, d, a, b, fb),
             Op::Mul { d, a, b } => return self.arith(op, BinOp::Mul, d, a, b, fb),
             Op::Bin { op: o, d, a, b } | Op::IBin { op: o, d, a, b } => return self.arith(op, o, d, a, b, fb),
-            Op::Cmp { op: o, d, a, b } => match self.compare(o, a, b, fb)? { Some(c) => { let c = self.b.ins().uextend(types::I64, c); self.def(d, tag::BOOL, c, Known::No) } None => return self.slow(op, None) },
+            Op::Cmp { op: o, d, a, b } => {
+                let (x, y) = (self.read(a, ha)?, self.read(b, hb)?);
+                if x.t == tag::INST && self.inst_order(o, d, x, y)? { return Ok(()) }
+                match self.compare(o, a, b, fb)? { Some(c) => { let c = self.b.ins().uextend(types::I64, c); self.def(d, tag::BOOL, c, Known::No) } None => return self.slow(op, None) }
+            }
             Op::JCmp { op: o, want, a, b, t } => match self.compare(o, a, b, fb)? {
                 Some(c) => { let c = if want { c } else { self.b.ins().bxor_imm_u(c, 1) }; return self.branch(c, t as usize) }
                 None => return self.slow(op, Some(t as usize)),
@@ -985,6 +989,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             tag::FLOAT => { let z = self.b.ins().f64const(0.0); self.b.ins().fcmp(FloatCC::NotEqual, x.v, z) }
             tag::FUNC | tag::NFUNC | tag::CLASS => self.b.ins().iconst(types::I8, 1),
             tag::LIST | tag::TUPLE | tag::STR => { let o = match x.t { tag::LIST => self.at.list, tag::TUPLE => self.at.tuple, _ => self.at.text }; let (_, n) = self.vec(x.v, o); self.b.ins().icmp_imm_u(IntCC::NotEqual, n, 0) }
+            tag::INST => return self.inst_truth(x),
             _ => return None,
         })
     }
@@ -1007,6 +1012,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             return Ok(Some(self.b.ins().fcmp(cc, p, q)));
         }
         let eq = matches!(op, CmpOp::Eq | CmpOp::Ne);
+        if x.t == tag::INST && !is { return self.inst_compare(op, x, y) }
         if is {
             // the same object: numbers, and what the engine compares by value, stay with it
             if x.t != y.t { return Ok(if heap(x.t) && heap(y.t) { Some(self.b.ins().iconst(types::I8, (op == CmpOp::IsNot) as i64)) } else { None }) }

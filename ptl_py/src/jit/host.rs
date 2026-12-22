@@ -1,7 +1,7 @@
 //! What machine code asks the engine for while it runs: small helpers on borrowed values, and
 //! native functions that never run Python code nor look at frames.
 use super::{tag, Bridge, W};
-use crate::ast::BinOp;
+use crate::ast::{BinOp, CmpOp};
 use crate::sym::{s, Sym};
 use crate::val::*;
 use crate::vm::{Er, Vm};
@@ -44,6 +44,8 @@ pub mod leaf {
     pub const SEQ_HAS: usize = 16;
     /// (instance or container, value): it takes part in cycles from now on.
     pub const NOTE: usize = 17;
+    /// (instance) -> its shape.
+    pub const SHAPE: usize = 18;
 }
 /// Kinds of native calls: the high byte of the word.
 pub mod nat {
@@ -67,8 +69,13 @@ pub mod nat {
     pub const HAS: u64 = 13 << 56;
     /// Construct a builtin class; low bits: its name.
     pub const CLASS: u64 = 14 << 56;
+    /// An operator after the method of the left operand answered NotImplemented. Low byte: its
+    /// number; bit 8: in place; bit 9: that was the in-place method; bit 16: a comparison.
+    pub const REST: u64 = 15 << 56;
 }
 pub const BINOPS: [BinOp; 13] = [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::FloorDiv, BinOp::Mod, BinOp::Pow, BinOp::Shl, BinOp::Shr, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::MatMul];
+
+pub const CMPS: [CmpOp; 5] = [CmpOp::Eq, CmpOp::Lt, CmpOp::Le, CmpOp::Gt, CmpOp::Ge];
 
 /// A key whose hash and equality need no Python code, no fuel and no recursion.
 #[inline]
@@ -210,6 +217,7 @@ impl Bridge<'_, '_> {
                     _ => 2,
                 }
             }
+            leaf::SHAPE => if let Val::Inst(i) = a { vm.st.shapes.of(i) as u64 } else { 0 },
             leaf::NOTE => { match a { Val::Inst(i) => i.note(b), Val::List(l) => l.note(b), Val::Cell(x) => x.note(b), _ => return 1 } 0 }
             _ => 0,
         }
@@ -267,6 +275,8 @@ impl Bridge<'_, '_> {
             nat::CONCAT => { let mut t = String::with_capacity(a.iter().map(|v| v.as_str().map_or(0, |t| t.s.len())).sum()); for v in a { let Some(x) = v.as_str() else { return 1 }; t.push_str(&x.s) } Ok(Val::string(t)) }
             nat::HAS => { if !matches!(a[0], Val::Str(_) | Val::Range(_) | Val::Bytes(_)) || !flat(&a[1], 0) { return 1 } vm.contains(&a[0], &a[1]).map(Val::bool) }
             nat::CLASS => { if !a.iter().all(|x| flat(x, 2) || matches!(x, Val::Dict(_) | Val::Set(_) | Val::List(_) | Val::Tuple(_)) && low != s::str_ as u64 && low != s::set as u64 && low != s::frozenset as u64 && low != s::dict as u64 && low != s::bool_ as u64) { return 1 } let c = crate::obj::builtin_class(low as Sym); vm.call(&Val::Class(c), a, NO_KW) }
+            nat::REST if low >> 16 & 1 != 0 => vm.compare_rest(CMPS[(low & 255) as usize], &a[0], &a[1]),
+            nat::REST => vm.inst_binop_from(BINOPS[(low & 255) as usize], &a[0], &a[1], low >> 8 & 1 != 0, if low >> 9 & 1 != 0 { 1 } else { 2 }),
             _ => return 1,
         };
         ctx.fuel = vm.st.fuel;

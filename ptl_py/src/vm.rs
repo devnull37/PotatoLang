@@ -854,6 +854,7 @@ impl<'h> Vm<'h> {
                             self.put(&mut f, d, inst);
                         }
                         Ret::For(_, t) => { self.pop_frame(&mut f); f.pc = t as usize }
+                        Ret::Op => { self.pop_frame(&mut f); if let Err(e) = self.op_answer(&mut f, v) { self.unwind(&mut f, e, floor)?; continue } }
                     }
                     // the locals of the frame that left may have been the last references
                     if self.st.fin && has_final() { if let Err(e) = self.finalize() { self.unwind(&mut f, e, floor)?; } }
@@ -882,6 +883,41 @@ impl<'h> Vm<'h> {
                 Err(e) => { self.unwind(&mut f, e, floor)?; }
             }
         }
+    }
+    /// The method of the operator before `f.pc` answered `v`, in a frame that machine code began.
+    /// (Globals the operator reads are in the scratch registers: see `jit::objs::hold`.)
+    #[cold]
+    fn op_answer(&mut self, f: &mut Frame, v: Val) -> R<()> {
+        let op = f.code.ops()[f.pc - 1];
+        let (a, b) = match op {
+            Op::Add { a, b, .. } | Op::Sub { a, b, .. } | Op::Mul { a, b, .. } | Op::IAdd { a, b, .. } | Op::Bin { a, b, .. } | Op::IBin { a, b, .. } | Op::Cmp { a, b, .. } | Op::JCmp { a, b, .. } => (a, b),
+            Op::GetAttr { d, .. } | Op::GetItem { d, .. } => { if self.st.looking != 0 { f.code.note_result(f.pc - 1, &v) } self.put(f, d, v); return Ok(()) }
+            _ => return Ok(()),
+        };
+        let mut free = f.code.code().nregs - crate::comp::SCRATCH;
+        let mut operand = |r: u16| if r >= CONST && r < GLOBAL { f.code.consts[(r - CONST) as usize].clone() } else { let r = if r < CONST { r } else { free += 1; free - 1 }; f.regs[r as usize].clone() };
+        let (x, y) = (operand(a), operand(b));
+        let (rest, v) = (matches!(v, Val::NotImpl), v);
+        let v = match op {
+            Op::Cmp { op, .. } | Op::JCmp { op, .. } => {
+                // (without `__ne__` it was `__eq__` that answered)
+                let not = op == CmpOp::Ne && self.dunder(&x, s::__ne__).is_none();
+                let v = if rest { self.compare_rest(if not { CmpOp::Eq } else { op }, &x, &y)? } else { v };
+                if not { Val::bool(!self.truth(&v)?) } else { v }
+            }
+            _ if !rest => v,
+            _ => {
+                let (o, inplace) = match op { Op::Sub { .. } => (BinOp::Sub, false), Op::Mul { .. } => (BinOp::Mul, false), Op::Bin { op, .. } => (op, false), Op::IBin { op, .. } => (op, true), Op::IAdd { .. } => (BinOp::Add, true), _ => (BinOp::Add, false) };
+                let own = inplace && self.dunder(&x, crate::ops::dunders(o).2).is_some();
+                self.inst_binop_from(o, &x, &y, inplace, if own { 1 } else { 2 })?
+            }
+        };
+        match op {
+            Op::JCmp { want, t, .. } => if self.truth(&v)? == want { f.pc = t as usize },
+            Op::Add { d, .. } | Op::Sub { d, .. } | Op::Mul { d, .. } | Op::IAdd { d, .. } | Op::Bin { d, .. } | Op::IBin { d, .. } | Op::Cmp { d, .. } => { if self.st.looking != 0 { f.code.note_result(f.pc - 1, &v) } self.put(f, d, v) }
+            _ => {}
+        }
+        Ok(())
     }
     #[cold]
     fn profile_call(&mut self, co: &CodeRt) {

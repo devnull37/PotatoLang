@@ -58,6 +58,8 @@ pub const W_REFILL: u64 = W | 1 << 62;
 pub const W_MAT: u64 = W;
 /// `__init__` returned the value in `tmp`, which is not None.
 pub const W_BADINIT: u64 = W | 1 << 61;
+/// The truth of the value in `tmp`: 0, 1, or 2: an error.
+pub const W_TRUTH: u64 = W | 1 << 60;
 
 /// A value the compiler knows, not only its type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,10 +98,11 @@ impl Fact {
 }
 /// What was seen at one instruction.
 #[derive(Default)]
-struct Seen { shapes: Vec<u32>, many: bool, func: Option<Rc<FuncObj>>, class: Option<Rc<ClassObj>>, other: bool, outs: Vec<u8> }
+struct Seen { shapes: Vec<u32>, many: bool, right: Vec<u32>, func: Option<Rc<FuncObj>>, class: Option<Rc<ClassObj>>, other: bool, outs: Vec<u8> }
 /// The same, as the generator uses it.
 #[derive(Clone, Default)]
-pub struct Site { pub shapes: Vec<u32>, pub many: bool, pub code: Option<u32>, pub class: Option<u32>, pub func: Option<Rc<FuncObj>>, pub outs: Vec<u8> }
+pub struct Site { pub shapes: Vec<u32>, pub many: bool, /// Shapes of the second operand.
+    pub right: Vec<u32>, pub code: Option<u32>, pub class: Option<u32>, pub func: Option<Rc<FuncObj>>, pub outs: Vec<u8> }
 
 /// Where things are inside the objects machine code reads, in bytes.
 #[derive(Clone, Copy)]
@@ -169,9 +172,12 @@ struct Unit { code: Rc<CodeRt>, gl: Vec<u16>, /// Types of the arguments, and sh
 #[derive(Clone, Copy)]
 enum Stage { /// Turns (or calls) seen since it got hot or was thrown away.
     Look(u32), Code(u32), Off }
+/// Turns after which a unit is compiled, when nothing new was seen in the second half of them.
+const TURNS: u32 = 6;
 const FUNC: u32 = u32::MAX;
 pub struct Prof { fb: Vec<[u8; 4]>, bad: Vec<bool>, stage: Vec<(u32, Stage)>, tries: Vec<(u32, u8)>, /// Loops: first instruction, and the one after the last.
-    loops: Vec<(u32, u32)> }
+    loops: Vec<(u32, u32)>, /// Something new was seen since the last turn, and the turn of each unit where that was.
+    news: bool, last: Vec<(u32, u32)> }
 pub type ProfCell = RefCell<Option<Box<Prof>>>;
 impl Prof {
     fn stage(&self, at: u32) -> Option<Stage> { self.stage.iter().find(|x| x.0 == at).map(|x| x.1) }
@@ -183,7 +189,9 @@ impl Prof {
         let n = match self.stage(at) { Some(Stage::Look(n)) => n + 1, _ => 1 };
         self.set(at, Stage::Look(n));
         let tries = self.tries.iter().find(|x| x.0 == at).map_or(0, |x| x.1);
-        if n < (if warm() > 0 { 2 } else { 6 }) << (2 * tries.min(4)) { return false }
+        let last = match self.last.iter().position(|x| x.0 == at) { Some(i) => i, None => { self.last.push((at, 0)); self.last.len() - 1 } };
+        if std::mem::take(&mut self.news) { for l in &mut self.last { l.1 = match self.stage.iter().find(|x| x.0 == l.0) { Some((_, Stage::Look(n))) => *n, _ => 0 } } }
+        if warm() > 0 { if n < 2 << (2 * tries.min(4)) { return false } } else if n < TURNS << (2 * tries.min(4)) || n < 300 && n < 2 * self.last[last].1 { return false }
         // a loop inside another one that turns, or in a function that is called: the larger unit is
         // better, unless this one goes on for very long
         if at == FUNC || n > 3000 { return true }
@@ -371,7 +379,7 @@ impl Compiler {
         for pc in lo..hi {
             let Some(x) = self.sites.get(&(me, pc as u32)) else { continue };
             let (func, class) = (x.func.clone().filter(|_| !x.other), x.class.clone().filter(|_| !x.other));
-            let site = Site { shapes: x.shapes.clone(), many: x.many, outs: x.outs.iter().map(|t| if *t == 0 || *t == 255 { tag::POLY } else { *t - 1 }).collect(), code: None, class: class.map(|c| vm.st.shapes.root(&c)).filter(|k| *k != 0), func };
+            let site = Site { shapes: x.shapes.clone(), many: x.many, right: x.right.clone(), outs: x.outs.iter().map(|t| if *t == 0 || *t == 255 { tag::POLY } else { *t - 1 }).collect(), code: None, class: class.map(|c| vm.st.shapes.root(&c)).filter(|k| *k != 0), func };
             sites.insert(pc as u32, site);
         }
         for x in sites.values_mut() { if let Some(f) = &x.func { x.code = Some(self.hold(&f.code)) } }
@@ -456,17 +464,39 @@ struct Bridge<'a, 'h> { vals: Vec<(u16, Away)>, epoch: u64, vm: &'a mut Vm<'h>, 
 impl Back for Bridge<'_, '_> {
     type Val = Val;
     fn call(&mut self, ctx: &mut Ctx, what: u64, base: u64, arg: u64) -> u64 {
-        self.vm.st.fuel = ctx.fuel;
-        let depth = std::mem::replace(&mut self.vm.st.depth, ctx.depth as usize as _);
-        // machine code that starts inside this call has the rest of the stack
-        let sp = self.vm.st.jit.as_mut().map_or(0, |c| { let at = (ctx.sp - c.stack.as_ptr() as u64) as usize / 16; std::mem::replace(&mut c.sp, at) });
-        let r = if what == W_REFILL { match self.vm.refill() { Ok(()) => 0, Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 } } } else if what == W_BADINIT {
+        let saved = self.enter(ctx);
+        let r = if what == W_REFILL { match self.vm.refill() { Ok(()) => 0, Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 } } } else if what == W_TRUTH {
+            let v: Val = ctx.take();
+            match self.vm.truth(&v) { Ok(b) => b as u64, Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 } }
+        } else if what == W_BADINIT {
             let v: Val = ctx.take();
             let t = self.vm.type_name(&v);
             self.err = Some(self.vm.error(crate::sym::s::TypeError, &format!("__init__() should return None, not '{t}'")));
             self.pc = usize::MAX;
             2
         } else if what & W != 0 { self.make((what & !W) >> 1, what & 1 != 0, base, arg, ctx.tmp); 0 } else { if arg != 0 { self.send_home(what >> 32, arg as usize - 1, base, ctx.dump) } self.one(what as u32 as usize, (what >> 32) as usize, base) };
+        self.leave(ctx, saved);
+        r
+    }
+    #[inline]
+    fn leaf<const I: usize>(&mut self, ctx: &mut Ctx, w: u64, a: &Val, b: &Val, c: &Val) -> u64 { self.do_leaf::<I>(ctx, w, a, b, c) }
+    fn native(&mut self, ctx: &mut Ctx, what: u64, args: &[Val]) -> u64 {
+        // (these run Python code)
+        if what & 255 << 56 == host::nat::REST { let s = self.enter(ctx); let r = self.do_native(ctx, what, args); self.leave(ctx, s); return r }
+        self.do_native(ctx, what, args)
+    }
+    #[inline]
+    fn free(&mut self, v: Val) { self.vm.free_value(v) }
+}
+impl Bridge<'_, '_> {
+    /// The engine may run Python code now, and machine code inside it.
+    fn enter(&mut self, ctx: &mut Ctx) -> (usize, usize) {
+        self.vm.st.fuel = ctx.fuel;
+        let depth = std::mem::replace(&mut self.vm.st.depth, ctx.depth as usize);
+        // machine code that starts inside this call has the rest of the stack
+        (depth, self.vm.st.jit.as_mut().map_or(0, |c| { let at = (ctx.sp - c.stack.as_ptr() as u64) as usize / 16; std::mem::replace(&mut c.sp, at) }))
+    }
+    fn leave(&mut self, ctx: &mut Ctx, (depth, sp): (usize, usize)) {
         if let Some(c) = &mut self.vm.st.jit { c.sp = sp }
         self.vm.st.depth = depth;
         ctx.fuel = self.vm.st.fuel;
@@ -474,15 +504,7 @@ impl Back for Bridge<'_, '_> {
         self.vm.jit_facts();
         // (new modules may have moved the table)
         if let Some(c) = &mut self.vm.st.jit { ctx.globals = c.mods.as_mut_ptr() as u64; ctx.stale = (c.epoch != self.epoch) as u64 }
-        r
     }
-    #[inline]
-    fn leaf<const I: usize>(&mut self, ctx: &mut Ctx, w: u64, a: &Val, b: &Val, c: &Val) -> u64 { self.do_leaf::<I>(ctx, w, a, b, c) }
-    fn native(&mut self, ctx: &mut Ctx, what: u64, args: &[Val]) -> u64 { self.do_native(ctx, what, args) }
-    #[inline]
-    fn free(&mut self, v: Val) { self.vm.free_value(v) }
-}
-impl Bridge<'_, '_> {
     fn slot<'x>(vm: &'x mut Vm, f: &'x mut Option<&mut Box<Frame>>, own: u64, base: u64, unit: u64, l: usize) -> Option<&'x mut Val> {
         let c = vm.st.jit.as_mut()?;
         let u = c.units.get(unit as usize)?.clone();
@@ -610,7 +632,7 @@ impl<'h> Vm<'h> {
         self.st.jit.is_some()
     }
     fn look(&mut self, co: &CodeRt) {
-        if co.prof.borrow().is_none() { let n = co.ops().len(); let mut loops: Vec<(u32, u32)> = vec![]; for (i, o) in co.ops().iter().enumerate() { if let Op::Loop { t } = o { match loops.iter_mut().find(|l| l.0 == *t) { Some(l) => l.1 = i as u32 + 1, None => loops.push((*t, i as u32 + 1)) } } } *co.prof.borrow_mut() = Some(ptl_rt::sandbox::outside(|| Box::new(Prof { fb: vec![[0; 4]; n], bad: vec![false; n], stage: vec![], tries: vec![], loops }))) }
+        if co.prof.borrow().is_none() { let n = co.ops().len(); let mut loops: Vec<(u32, u32)> = vec![]; for (i, o) in co.ops().iter().enumerate() { if let Op::Loop { t } = o { match loops.iter_mut().find(|l| l.0 == *t) { Some(l) => l.1 = i as u32 + 1, None => loops.push((*t, i as u32 + 1)) } } } *co.prof.borrow_mut() = Some(ptl_rt::sandbox::outside(|| Box::new(Prof { fb: vec![[0; 4]; n], bad: vec![false; n], stage: vec![], tries: vec![], loops, news: false, last: vec![] }))) }
         self.st.looking = 30_000;
     }
     /// A backward jump to `t` in hot code.
@@ -727,8 +749,8 @@ impl<'h> Vm<'h> {
             let nregs = code.nregs as usize;
             if func || i + 1 < n {
                 // a frame of its own; the instruction before the caller's position says where the result goes
-                let (d, s) = match f.code.ops().get(f.pc.wrapping_sub(1)) { Some(Op::Call { d, s, .. } | Op::CallMethod { d, s, .. } | Op::CallKw { d, s, .. }) => (*d, *s), Some(Op::GetAttr { d, .. }) => (*d, 0), _ => (0, 0) };
-                let mut nf = self.fresh(&u.code, if init { Ret::Init(d, std::mem::take(&mut f.regs[s as usize])) } else { Ret::Reg(d) });
+                let (d, s) = match f.code.ops().get(f.pc.wrapping_sub(1)) { Some(Op::Call { d, s, .. } | Op::CallMethod { d, s, .. } | Op::CallKw { d, s, .. }) => (Some(*d), *s), _ => (None, 0) };
+                let mut nf = self.fresh(&u.code, match d { Some(d) if init => Ret::Init(d, std::mem::take(&mut f.regs[s as usize])), Some(d) => Ret::Reg(d), None => Ret::Op });
                 let lo = (r.base - c.stack.as_ptr() as u64) as usize / 16;
                 for (a, b) in nf.regs[..nregs].iter_mut().zip(&mut c.stack[lo..lo + nregs]) { std::mem::swap(a, b) }
                 let old = std::mem::replace(f, nf);
@@ -856,8 +878,13 @@ impl<'h> Vm<'h> {
         if b.is_none() { drop(b); if !compilable(co) { return } let left = self.st.looking; self.look(co); self.st.looking = left; b = co.prof.borrow_mut() }
         let Some(p) = &mut *b else { return };
         let op = co.ops()[pc];
-        if let (Op::GetAttr { a: s, .. } | Op::SetAttr { a: s, .. } | Op::CallMethod { s, .. } | Op::Call { s, .. } | Op::CallKw { s, .. }, State { jit: Some(c), shapes, mods, .. }) = (op, &mut self.st) {
-            let v = if s < CONST { &f.regs[s as usize] } else if s < GLOBAL { &Val::None } else { &mods[co.module as usize].g[(s - GLOBAL) as usize] };
+        if let (Op::GetAttr { a: s, .. } | Op::SetAttr { a: s, .. } | Op::CallMethod { s, .. } | Op::Call { s, .. } | Op::CallKw { s, .. } | Op::Add { a: s, .. } | Op::Sub { a: s, .. } | Op::Mul { a: s, .. } | Op::IAdd { a: s, .. } | Op::Bin { a: s, .. } | Op::IBin { a: s, .. } | Op::Cmp { a: s, .. } | Op::JCmp { a: s, .. } | Op::GetItem { a: s, .. } | Op::SetItem { a: s, .. } | Op::JT { a: s, .. } | Op::JF { a: s, .. } | Op::Not { a: s, .. }, State { jit: Some(c), shapes, mods, .. }) = (op, &mut self.st) {
+            let reg = |s: u16| if s < CONST { &f.regs[s as usize] } else if s < GLOBAL { &Val::None } else { &mods[co.module as usize].g[(s - GLOBAL) as usize] };
+            let v = reg(s);
+            if let Op::Add { b, .. } | Op::Sub { b, .. } | Op::Mul { b, .. } | Op::IAdd { b, .. } | Op::Bin { b, .. } | Op::IBin { b, .. } | Op::Cmp { b, .. } | Op::JCmp { b, .. } = op { if let Val::Inst(i) = reg(b) {
+                let (k, x) = (shapes.of(i), c.sites.entry((co as *const CodeRt as usize, pc as u32)).or_default());
+                if !x.right.contains(&k) && x.right.len() < 5 { x.right.push(k) }
+            } }
             let call = matches!(op, Op::Call { .. } | Op::CallKw { .. });
             if matches!(v, Val::Inst(_)) && !call || matches!(v, Val::Func(_) | Val::Class(_)) && call {
                 let x = c.sites.entry((co as *const CodeRt as usize, pc as u32)).or_default();
@@ -873,8 +900,8 @@ impl<'h> Vm<'h> {
         let st = &self.st;
         let g = |r: u16| -> u8 { if r < CONST { f.regs[r as usize].tag() } else if r < GLOBAL { co.consts[(r - CONST) as usize].tag() } else { st.mods[co.module as usize].g[(r - GLOBAL) as usize].tag() } };
         let x = &mut p.fb[pc];
-        x[0] = 1;
-        let mut see = |i: usize, t: u8| merge(&mut x[i], t);
+        let mut news = std::mem::replace(&mut x[0], 1) == 0;
+        let mut see = |i: usize, t: u8| news |= merge(&mut x[i], t);
         match op {
             Op::Add { a, b, .. } | Op::Sub { a, b, .. } | Op::Mul { a, b, .. } | Op::IAdd { a, b, .. } | Op::Bin { a, b, .. } | Op::IBin { a, b, .. } | Op::Cmp { a, b, .. } | Op::JCmp { a, b, .. } => { see(2, g(a)); see(3, g(b)) }
             Op::GetItem { a, i, .. } => { see(2, g(a)); see(3, g(i)) }
@@ -886,17 +913,19 @@ impl<'h> Vm<'h> {
             Op::CallMethod { s, n, .. } => { see(2, g(s)); if n > 0 { see(3, g(s + 1)) } }
             _ => {}
         }
+        p.news |= news;
     }
     /// Note the types an instruction gave to several registers.
     pub fn note_outs(&mut self, co: &CodeRt, pc: usize, vs: &[u8]) {
         let Some(c) = &mut self.st.jit else { return };
         let x = c.sites.entry((co as *const CodeRt as usize, pc as u32)).or_default();
         x.outs.resize(vs.len(), 0);
-        for (a, t) in x.outs.iter_mut().zip(vs) { merge(a, *t) }
+        for (a, t) in x.outs.iter_mut().zip(vs) { merge(a, *t); }
     }
 }
-fn merge(x: &mut u8, t: u8) { if *x == 0 { *x = t + 1 } else if *x != t + 1 { *x = 255 } }
+/// Whether that was new.
+fn merge(x: &mut u8, t: u8) -> bool { let old = *x; if old == 0 { *x = t + 1 } else if old != t + 1 { *x = 255 } *x != old }
 impl CodeRt {
     /// Note the type of what instruction `pc` made.
-    pub fn note_result(&self, pc: usize, v: &Val) { if let Some(p) = &mut *self.prof.borrow_mut() { merge(&mut p.fb[pc][1], v.tag()) } }
+    pub fn note_result(&self, pc: usize, v: &Val) { if let Some(p) = &mut *self.prof.borrow_mut() { p.news |= merge(&mut p.fb[pc][1], v.tag()) } }
 }
