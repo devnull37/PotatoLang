@@ -6,6 +6,7 @@
 //! destructor, so they are safe to touch from inside the allocator). Outside a meter the cost
 //! is one relaxed atomic load per allocation.
 
+use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -15,6 +16,131 @@ struct Cells {
     peak: Cell<isize>,
     limit: Cell<isize>,
     over: Cell<bool>,
+    /// Free small blocks of this thread, one list per size class (see [`small`]).
+    free: [Cell<*mut u8>; CLASSES],
+    /// Bytes in `free`.
+    kept: Cell<usize>,
+}
+
+/// Small blocks: class `c` holds requests of up to `16 c + 8` bytes, the sizes a block of the
+/// system allocator has room for.
+const CLASSES: usize = 33;
+/// Most bytes a thread keeps in its free lists: during a run, and after it.
+const KEEP: usize = 1 << 20;
+const KEEP_IDLE: usize = 32 << 10;
+
+/// The size class of a layout, when it is small.
+#[inline]
+pub(crate) fn class(l: Layout) -> Option<usize> {
+    (l.size() <= 16 * CLASSES - 8 && l.align() <= 8).then(|| ((l.size() + 7) >> 4).max(1))
+}
+#[inline]
+fn block(class: usize) -> Layout {
+    // SAFETY: a small size and a power of two.
+    unsafe { Layout::from_size_align_unchecked(16 * class + 8, 8) }
+}
+
+/// A small block. During a run it comes from the free list of its class when there is one.
+///
+/// # Safety
+/// `class` comes from [`class`], and `size` is not 0.
+#[inline]
+pub(crate) unsafe fn small_alloc<A: GlobalAlloc>(a: &A, class: usize, size: usize) -> *mut u8 {
+    if HOOKS_ACTIVE.load(Ordering::Relaxed) != 0 {
+        let p = METER.try_with(|m| {
+            if !m.active.get() {
+                return std::ptr::null_mut();
+            }
+            m.add(size as isize);
+            let p = m.free[class].get();
+            if !p.is_null() {
+                // SAFETY: a block in the list holds the address of the next one.
+                m.free[class].set(unsafe { p.cast::<*mut u8>().read() });
+                m.kept.set(m.kept.get() - block(class).size());
+            }
+            p
+        });
+        if let Ok(p) = p {
+            if !p.is_null() {
+                return p;
+            }
+        }
+    }
+    unsafe { a.alloc(block(class)) }
+}
+
+/// Free a block of [`small_alloc`] that was asked for with `size`.
+///
+/// # Safety
+/// `p` is such a block with this `class`, and nothing uses it any more.
+#[inline]
+pub(crate) unsafe fn small_free<A: GlobalAlloc>(a: &A, p: *mut u8, class: usize, size: usize) {
+    if HOOKS_ACTIVE.load(Ordering::Relaxed) != 0 {
+        let kept = METER.try_with(|m| {
+            if !m.active.get() {
+                return false;
+            }
+            m.add(-(size as isize));
+            let kept = m.kept.get() + block(class).size();
+            if kept > KEEP {
+                return false;
+            }
+            m.kept.set(kept);
+            // SAFETY: the block is free, at least 24 bytes long and aligned to 8.
+            unsafe { p.cast::<*mut u8>().write(m.free[class].get()) };
+            m.free[class].set(p);
+            true
+        });
+        if kept == Ok(true) {
+            return;
+        }
+    }
+    unsafe { a.dealloc(p, block(class)) }
+}
+
+/// Give the free small blocks of this thread back to the global allocator's own allocator.
+fn release() {
+    let _ = METER.try_with(|m| {
+        // `active` is off here, so these frees do not come back to the lists
+        for class in 1..CLASSES {
+            let mut p = m.free[class].replace(std::ptr::null_mut());
+            while !p.is_null() {
+                // SAFETY: each block of the list came from the global allocator with a layout of
+                // this class, holds the address of the next one, and is not in use.
+                unsafe {
+                    let next = p.cast::<*mut u8>().read();
+                    std::alloc::dealloc(p, block(class));
+                    p = next;
+                }
+            }
+        }
+        m.kept.set(0);
+    });
+}
+
+/// Empties the free lists when the thread ends.
+struct AtExit;
+impl Drop for AtExit {
+    fn drop(&mut self) {
+        release();
+    }
+}
+thread_local! {
+    static AT_EXIT: AtExit = const { AtExit };
+}
+
+impl Cells {
+    #[inline]
+    fn add(&self, delta: isize) {
+        let live = self.live.get().wrapping_add(delta);
+        self.live.set(live);
+        if live > self.peak.get() {
+            self.peak.set(live);
+            if live > self.limit.get() {
+                self.over.set(true);
+            }
+        }
+    }
 }
 
 thread_local! {
@@ -25,6 +151,8 @@ thread_local! {
             peak: Cell::new(0),
             limit: Cell::new(isize::MAX),
             over: Cell::new(false),
+            free: [const { Cell::new(std::ptr::null_mut()) }; CLASSES],
+            kept: Cell::new(0),
         }
     };
 }
@@ -85,6 +213,7 @@ pub struct Reading {
 /// Start metering this thread from zero against `limit` live bytes.
 pub fn start(limit: usize) -> Saved {
     let limit = limit.min(isize::MAX as usize) as isize;
+    let _ = AT_EXIT.try_with(|_| ());
     let saved = METER.with(|m| {
         let saved = Saved {
             active: m.active.get(),
@@ -109,14 +238,18 @@ pub fn start(limit: usize) -> Saved {
 /// Stop metering this thread and restore what was there before `start`.
 pub fn stop(saved: Saved) -> Reading {
     let reading = read();
-    METER.with(|m| {
+    let kept = METER.with(|m| {
         m.active.set(saved.active);
         m.live.set(saved.live);
         m.peak.set(saved.peak);
         m.limit.set(saved.limit);
         m.over.set(saved.over);
+        m.kept.get()
     });
     HOOKS_ACTIVE.fetch_sub(1, Ordering::Relaxed);
+    if kept > KEEP_IDLE && !saved.active {
+        release();
+    }
     reading
 }
 
@@ -194,13 +327,6 @@ fn track_slow(delta: isize) {
         if !INSTALLED.load(Ordering::Relaxed) {
             INSTALLED.store(true, Ordering::Relaxed);
         }
-        let live = m.live.get().wrapping_add(delta);
-        m.live.set(live);
-        if live > m.peak.get() {
-            m.peak.set(live);
-            if live > m.limit.get() {
-                m.over.set(true);
-            }
-        }
+        m.add(delta);
     });
 }

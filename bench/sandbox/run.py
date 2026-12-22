@@ -118,8 +118,10 @@ def timed(fn, runs, warmup, scale):
         xs.append((time.perf_counter() - t) * scale)
     return xs
 sb = Sandbox.strict_python()
+unseen = iter(range(10**9))
 def ev():
-    r = sb.eval("1 + 2 * 3")
+    # a new source text each time: an equal one would reuse the kept program
+    r = sb.eval(f"1 + 2 * 3  # {next(unseen)}")
     assert r.ok and r.result == 7, r.raw_json
 eval_us = timed(ev, eval_runs, 10, 1e6)
 prog = sb.compile("1 + 2 * 3")
@@ -437,7 +439,9 @@ def report(res):
     w(f"the workloads in section C are raised (fuel {res['potato']['workload_policy']['fuel']}, timeout {res['potato']['workload_policy']['timeout_ms']} ms).")
     w("")
     w("A. Cold start and eval latency")
-    w(f"  in-process Sandbox::strict_python().eval(\"1 + 2 * 3\")   median {lat['median_us']:.1f} us  p90 {lat['p90_us']:.1f} us  ({lat['runs']} runs, {lat['warmup']} warm-up)")
+    w(f"  in-process Sandbox::strict_python().eval(\"1 + 2 * 3\")   median {lat['new_median_us']:.1f} us  p90 {lat['new_p90_us']:.1f} us  ({lat['runs']} runs, {lat['warmup']} warm-up)")
+    w("    (each run has a new source text, so it is parsed, checked and compiled)")
+    w(f"  the same source text again (its program is kept)          median {lat['median_us']:.1f} us  p90 {lat['p90_us']:.1f} us")
     if "compiled_median_us" in lat:
         w(f"  same, compiled once: eval_compiled(&program)              median {lat['compiled_median_us']:.2f} us  p90 {lat['compiled_p90_us']:.2f} us")
     if "runner_value_batch_median_us" in lat:
@@ -451,7 +455,7 @@ def report(res):
     w(f"    raw python3 ms: {', '.join(f'{x:.2f}' for x in cli['cpython_ms'])}")
     w("")
     w(f"B. Throughput: {con['scripts']} copies of workloads/concurrent.py")
-    w(f"  PotatoLang, {con['threads']} threads in one process, one sandbox per script   {con['wall_ms']:.1f} ms  ({con['scripts_per_sec']:.0f} scripts/s, {con['ok']}/{con['scripts']} ok)")
+    w(f"  PotatoLang, {con['threads']} threads in one process, each script a new source   {con['wall_ms']:.1f} ms  ({con['scripts_per_sec']:.0f} scripts/s, {con['ok']}/{con['scripts']} ok)")
     if "compiled_wall_ms" in con:
         w(f"  PotatoLang, {con['threads']} threads, one shared CompiledProgram       {con['compiled_wall_ms']:.2f} ms  ({con['scripts'] / (con['compiled_wall_ms'] / 1000):.0f} scripts/s, {con['compiled_ok']}/{con['scripts']} ok)")
     w(f"  PotatoLang, 1 thread (reference)                                {con['one_thread_wall_ms']:.1f} ms  (scaling {con['one_thread_wall_ms'] / con['wall_ms']:.2f}x on 2 threads)")
@@ -461,7 +465,8 @@ def report(res):
     w(f"  speedup vs CPython processes: {res['speedups']['throughput_vs_cpython_processes']:.1f}x")
     w("")
     w("C. In-sandbox workloads (Python syntax, zero pip installs)")
-    w("  PotatoLang eval_ms = whole Sandbox::eval (parse, type-check, compile, run, receipt).")
+    w("  PotatoLang eval_ms = whole Sandbox::eval (parse, type-check, compile, run, receipt)")
+    w("  of a source text that the sandbox has not seen.")
     w("  eval_compiled = the same program compiled once, then run (fresh VM, heap and budgets).")
     w("  CPython ms = compile + exec in a warm interpreter (process startup excluded).")
     w("  csv_json, kernel and tensor run on the typed engine; classes and text need the full engine.")

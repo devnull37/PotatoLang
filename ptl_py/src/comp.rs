@@ -77,6 +77,8 @@ pub enum Op {
     GetAiter { d: Reg, a: Reg },
     GetAnext { d: Reg, a: Reg },
     ForIter { d: Reg, it: Reg, t: u32 },
+    /// `for a, b in it`: no tuple is made when the iterator is a native one
+    ForPair { a: Reg, b: Reg, it: Reg, t: u32 },
     Unpack { s: Reg, n: u16, a: Reg },
     UnpackEx { s: Reg, before: u16, after: u16, a: Reg },
     /// Registers `s..s+3`: defaults tuple, keyword defaults dict, closure tuple (or unset).
@@ -118,7 +120,7 @@ pub enum Op {
     /// Lay the set in `d` out again, as a copy of itself.
     SetCopy { d: Reg },
     /// End of a statement in a unit that finalizes: clear the registers from `from` on.
-    Final { from: Reg },
+    Final { from: Reg, to: Reg },
 }
 
 /// One protected range: an exception at `start..end` jumps to `target` with the exception in
@@ -573,6 +575,8 @@ struct Fun<'a> {
     regs: HashMap<Sym, Reg>,
     comps: Vec<(u32, HashMap<Sym, Reg>)>,
     next: Reg,
+    /// One past the last temporary of the statement so far.
+    high: Reg,
     labels: Vec<u32>,
     blocks: Vec<Block<'a>>,
     bound: HashSet<Reg>,
@@ -689,7 +693,7 @@ impl<'a> Gen<'a, '_> {
         let sc = &self.sc.m[&scope];
         let walrus = sc.has_walrus;
         let code = Code { name, qualname: qual.clone(), is_async, line: 0, ..Default::default() };
-        self.f.push(Fun { scope, code, regs: HashMap::default(), comps: vec![], next: 0, labels: vec![], blocks: vec![], bound: HashSet::default(), walrus, kmap: Default::default(), pos: (0, 0), is_async, qual });
+        self.f.push(Fun { scope, code, regs: HashMap::default(), comps: vec![], next: 0, high: 0, labels: vec![], blocks: vec![], bound: HashSet::default(), walrus, kmap: Default::default(), pos: (0, 0), is_async, qual });
     }
     /// Finish the function: resolve labels and store it. Returns its index.
     fn leave(&mut self, doc: Option<std::sync::Arc<str>>) -> C<usize> {
@@ -699,7 +703,7 @@ impl<'a> Gen<'a, '_> {
         for (pc, o) in c.ops.iter_mut().enumerate() {
             let back = matches!(o, Op::Loop { .. });
             match o {
-                Op::Jmp { t } | Op::Loop { t } | Op::JT { t, .. } | Op::JF { t, .. } | Op::JCmp { t, .. } | Op::ForIter { t, .. } => {
+                Op::Jmp { t } | Op::Loop { t } | Op::JT { t, .. } | Op::JF { t, .. } | Op::JCmp { t, .. } | Op::ForIter { t, .. } | Op::ForPair { t, .. } => {
                     *t = l[*t as usize];
                     // only `Loop` may go back: it checks the budget
                     if !back && *t as usize <= pc { return err(0, 0, "a loop without a budget check") }
@@ -724,6 +728,7 @@ impl<'a> Gen<'a, '_> {
         if e >= CONST as usize - 1 { return self.fail("too many values in one function") }
         f.next = e as u16;
         f.code.nregs = f.code.nregs.max(f.next);
+        f.high = f.high.max(f.next);
         Ok(r)
     }
     fn mark(&self) -> Reg { self.fr().next }
@@ -808,7 +813,7 @@ impl<'a> Gen<'a, '_> {
         match self.var(n)? {
             Var::Reg(r) => { if r != a { self.op(Op::Mov { d: r, a }) } self.fun().bound.insert(r); }
             Var::Cell(c) => self.op(Op::StoreDeref { c, a }),
-            Var::Global(g) => self.op(Op::Mov { d: g, a }),
+            Var::Global(g) => if g != a { self.op(Op::Mov { d: g, a }) },
             Var::Name => self.op(Op::StoreName { a, n }),
         }
         Ok(())
@@ -1305,6 +1310,22 @@ impl<'a> Gen<'a, '_> {
             }
         }
         let m = self.mark();
+        if let Ek::Tuple(xs) | Ek::List(xs) = &t.k {
+            if let [x, y] = &xs[..] {
+                if !matches!(x.k, Ek::Star(_)) && !matches!(y.k, Ek::Star(_)) {
+                    let s = self.tmps(2)?;
+                    // (`for o.x, o in …` stores `o.x` first)
+                    let a = self.direct(x)?.unwrap_or(s);
+                    let b = if matches!(x.k, Ek::Name(_)) { self.direct(y)? } else { None }.unwrap_or(s + 1);
+                    self.op(Op::ForPair { a, b, it, t: end });
+                    // a direct target is stored already; `store` then only notes the name as bound
+                    self.assign(x, a)?;
+                    self.assign(y, b)?;
+                    self.release(m);
+                    return Ok(());
+                }
+            }
+        }
         let d = self.tmp()?;
         self.op(Op::ForIter { d, it, t: end });
         self.assign(t, d)?;
@@ -1589,6 +1610,7 @@ impl<'a> Gen<'a, '_> {
 
     fn stmt(&mut self, x: &'a S) -> C<()> {
         let m = self.mark();
+        let outer = std::mem::replace(&mut self.fun().high, m);
         self.at(x.line, x.col);
         match &x.k {
             Sk::Expr(e) => {
@@ -1810,7 +1832,9 @@ impl<'a> Gen<'a, '_> {
             }
         }
         self.release(m);
-        if self.clear { self.op(Op::Final { from: m }) }
+        let to = self.fr().high;
+        if self.clear { self.op(Op::Final { from: m, to }) }
+        self.fun().high = to.max(outer);
         Ok(())
     }
 

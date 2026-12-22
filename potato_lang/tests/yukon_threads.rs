@@ -145,6 +145,14 @@ fn threaded_command(name: &str, source: &str, tier: &str, threads: &str) -> std:
 fn stat(line: &str, field: &str) -> usize {
     line.split(&format!("{field}: ")).nth(1).unwrap().split(',').next().unwrap().trim().parse().unwrap()
 }
+/// The totals of each worker thread. A pool thread prints its running totals after every job,
+/// so only its last line counts.
+#[cfg(feature = "jit")]
+fn workers(stderr: &str) -> Vec<&str> {
+    let last: std::collections::BTreeMap<&str, &str> = stderr.lines().filter(|s| s.starts_with("THREAD JIT "))
+        .map(|s| (s.split(" Stats ").next().unwrap(), s)).collect();
+    last.into_values().collect()
+}
 
 #[cfg(feature = "jit")]
 #[test]
@@ -173,7 +181,7 @@ fn jit_threads_compile_each_tier_once_and_osr_in_the_body() {
         let out = threaded_cli("osr", source, "jit", threads);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let workers = stderr.lines().filter(|s| s.starts_with("THREAD JIT ")).collect::<Vec<_>>();
+        let workers = workers(&stderr);
         assert!(!workers.is_empty(), "{stderr}");
         assert_eq!(workers.iter().map(|s| stat(s, "cold_compiles")).sum::<usize>(), 1, "{stderr}");
         assert_eq!(workers.iter().map(|s| stat(s, "speed_compiles")).sum::<usize>(), 1, "{stderr}");
@@ -265,7 +273,7 @@ fn jit_threads_load_cached_speed_without_compiling_or_osr() {
     assert!(warm.status.success(), "{}", String::from_utf8_lossy(&warm.stderr));
     assert_eq!(cold.stdout, warm.stdout);
     let stderr = String::from_utf8_lossy(&warm.stderr);
-    let workers = stderr.lines().filter(|s| s.starts_with("THREAD JIT ")).collect::<Vec<_>>();
+    let workers = workers(&stderr);
     assert!(!workers.is_empty(), "{stderr}");
     assert_eq!(workers.iter().map(|s| stat(s, "native_calls")).sum::<usize>(), 8, "{stderr}");
     for line in workers {

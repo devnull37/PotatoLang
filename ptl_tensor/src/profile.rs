@@ -1,6 +1,7 @@
 //! P10 opt-in cooperative wall-clock sampling and allocation attribution.
 //! Safe points are VM instructions and instrumented native statements/back-edges.
 //! Long kernels are timed independently. No signal handler walks Rust/RC state.
+use crate::budget::{class, small_alloc, small_free};
 use std::{sync::atomic::{AtomicUsize, Ordering}, alloc::{GlobalAlloc, Layout, System}, cell::{Cell, RefCell}, collections::HashMap, time::{Duration, Instant}};
 
 #[derive(Clone, Debug)]
@@ -152,9 +153,23 @@ fn track_alloc_event_slow(alloc_bytes: usize, delta: isize) {
     crate::budget::track(delta);
 }
 
+/// Report an allocation to a running profile.
+#[inline]
+fn profiled(bytes: usize) {
+    if crate::budget::any_hook_active() && ACTIVE.load(Ordering::Relaxed) != 0 {
+        allocated_slow(bytes);
+    }
+}
+
+// Small blocks go through the free lists of `crate::budget` (which also meter them); the layout
+// the inner allocator sees for them is always that of their size class.
 unsafe impl<A: GlobalAlloc> GlobalAlloc for TrackingAlloc<A> {
     #[inline]
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        if let Some(c) = class(l) {
+            profiled(l.size());
+            return unsafe { small_alloc(&self.0, c, l.size()) };
+        }
         let p = unsafe { self.0.alloc(l) };
         if !p.is_null() {
             track_alloc_event(l.size(), l.size() as isize);
@@ -163,6 +178,13 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TrackingAlloc<A> {
     }
     #[inline]
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        if class(l).is_some() {
+            let p = unsafe { self.alloc(l) };
+            if !p.is_null() {
+                unsafe { p.write_bytes(0, l.size()) };
+            }
+            return p;
+        }
         let p = unsafe { self.0.alloc_zeroed(l) };
         if !p.is_null() {
             track_alloc_event(l.size(), l.size() as isize);
@@ -171,16 +193,37 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for TrackingAlloc<A> {
     }
     #[inline]
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        if let Some(c) = class(l) {
+            return unsafe { small_free(&self.0, p, c, l.size()) };
+        }
         unsafe { self.0.dealloc(p, l) };
         crate::budget::track(-(l.size() as isize));
     }
     #[inline]
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        let q = unsafe { self.0.realloc(p, l, n) };
-        if !q.is_null() {
-            track_alloc_event(n, n as isize - l.size() as isize);
+        let new = unsafe { Layout::from_size_align_unchecked(n, l.align()) };
+        match (class(l), class(new)) {
+            (None, None) => {
+                let q = unsafe { self.0.realloc(p, l, n) };
+                if !q.is_null() {
+                    track_alloc_event(n, n as isize - l.size() as isize);
+                }
+                q
+            }
+            // the block has room for the new size
+            (Some(a), Some(b)) if a == b => {
+                track_alloc_event(n, n as isize - l.size() as isize);
+                p
+            }
+            _ => unsafe {
+                let q = self.alloc(new);
+                if !q.is_null() {
+                    std::ptr::copy_nonoverlapping(p, q, l.size().min(n));
+                    self.dealloc(p, l);
+                }
+                q
+            },
         }
-        q
     }
 }
 

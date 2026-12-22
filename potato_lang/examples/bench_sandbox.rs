@@ -86,8 +86,27 @@ fn read(path: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // a. in-process eval latency
 
+/// The same program as text the sandbox has not seen: a thread keeps its last compiled programs,
+/// so an equal source would skip parse, check and compile.
+fn unseen(source: &str) -> String {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    format!("{source}  # {}", N.fetch_add(1, Ordering::Relaxed))
+}
+
 fn latency() -> String {
     let mut sb = Sandbox::strict_python();
+    let mut new_us = Vec::with_capacity(LATENCY_RUNS);
+    for i in 0..LATENCY_WARMUP + LATENCY_RUNS {
+        let src = unseen("1 + 2 * 3");
+        let t = Instant::now();
+        let r = sb.eval(&src);
+        let us = t.elapsed().as_secs_f64() * 1e6;
+        assert!(r.ok && r.result_json == "7", "{}", r.to_json());
+        if i >= LATENCY_WARMUP {
+            new_us.push(us);
+        }
+    }
     for _ in 0..LATENCY_WARMUP {
         assert_eq!(sb.eval("1 + 2 * 3").result_json, "7");
     }
@@ -136,9 +155,11 @@ fn latency() -> String {
         let _ = std::hint::black_box(runner.run_value(&program));
     });
     format!(
-        "{{\"source\":\"1 + 2 * 3\",\"runs\":{},\"warmup\":{},\"median_us\":{:.1},\"p90_us\":{:.1},\"min_us\":{:.1},\"compiled_median_us\":{:.2},\"compiled_p90_us\":{:.2},\"compiled_min_us\":{:.2},\"batches\":{},\"batch\":{},\"compiled_batch_median_us\":{:.3},\"runner_run_batch_median_us\":{:.3},\"runner_value_batch_median_us\":{:.3}}}",
+        "{{\"source\":\"1 + 2 * 3\",\"runs\":{},\"warmup\":{},\"new_median_us\":{:.1},\"new_p90_us\":{:.1},\"median_us\":{:.1},\"p90_us\":{:.1},\"min_us\":{:.1},\"compiled_median_us\":{:.2},\"compiled_p90_us\":{:.2},\"compiled_min_us\":{:.2},\"batches\":{},\"batch\":{},\"compiled_batch_median_us\":{:.3},\"runner_run_batch_median_us\":{:.3},\"runner_value_batch_median_us\":{:.3}}}",
         LATENCY_RUNS,
         LATENCY_WARMUP,
+        median(&new_us),
+        percentile(&new_us, 0.9),
         median(&us),
         percentile(&us, 0.9),
         us.iter().cloned().fold(f64::INFINITY, f64::min),
@@ -169,10 +190,11 @@ fn run_batch(source: &str, threads: usize, compiled: bool) -> (f64, usize, Strin
                 let mut sb = Sandbox::strict_python();
                 let mut ok = 0;
                 let mut out = String::new();
-                for _ in 0..per {
+                let sources: Vec<String> = (0..per).map(|_| unseen(src.trim_end())).collect();
+                for src in &sources {
                     let r = match &program {
                         Some(p) => sb.eval_compiled(p),
-                        None => sb.eval(&src),
+                        None => sb.eval(src),
                     };
                     if r.ok {
                         ok += 1;
@@ -230,8 +252,9 @@ fn workload(name: &str, source: &str, data: &str) -> String {
     let mut exec = Vec::new();
     let mut last = first;
     for _ in 0..WORKLOAD_RUNS {
+        let src = unseen(source.trim_end());
         let t = Instant::now();
-        let r = sb.eval(source);
+        let r = sb.eval(&src);
         wall.push(ms(t.elapsed()));
         exec.push(r.elapsed_ms);
         assert!(r.ok && r.stdout == last.stdout, "{name}: {}", r.to_json());

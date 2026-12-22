@@ -168,7 +168,7 @@ impl Runner for VmRunner {
         }
         #[cfg(feature = "jit")]
         if std::env::var_os("PTL_JIT_STATS").is_some() {
-            if let Some(stats) = &w.stats { eprintln!("THREAD JIT {:?}", stats.borrow()); }
+            if let Some(stats) = &w.stats { eprintln!("THREAD JIT {:?} {:?}", std::thread::current().id(), stats.borrow()); }
         }
         if reuse {
             WARM.with(|c| *c.borrow_mut() = Some(w));

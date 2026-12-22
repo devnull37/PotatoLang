@@ -19,6 +19,26 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
   `potato check --dialect py`, `check_code` and the editor take their syntax rules from the full
   engine, so correct Python no longer gives false errors. The engine is compared with CPython
   3.13.5 on recorded case programs, and with random programs.
+  A traceback of an exception group shows the tree of its members.
+
+- **One result value for every host.** The receipt, `run_value`, the C ABI, Python, Node.js and
+  workspaces give the same value for the same program. NumPy arrays arrive as nested lists and
+  NumPy scalars as numbers; a result with `inf` or `NaN` is text, so a receipt is always valid
+  JSON. Integers beyond 2^53 are exact: a `bigint` in Node.js, `int` in Python. In the Python
+  package a `SandboxError` can be raised again and pickled, receipts have `stderr`, and a host tool
+  that calls its own sandbox gets `A606`.
+
+- **Stronger sessions.** Views of NumPy arrays keep their shared data in snapshots and forks, a
+  failed turn changes nothing in either engine, finalizers run once and in the turn that drops the
+  object, and a generator stays usable after a depth error.
+
+- **A faster full engine.** Calls, attribute access, loops over pairs (`zip`, `enumerate`,
+  `items()`), copies of dicts and small allocations cost much less than in the first version of the
+  engine, and `typing`, `contextlib`, `statistics` and `decimal` import about three times faster.
+
+- **Honest latency numbers.** A thread keeps its last compiled programs, so the same source text
+  runs again without a parse. The sandbox benchmark now gives each `eval` a new source text and
+  reports the repeated one in its own row.
 
 - **Python classes, more of the standard library, a sandbox playground.** The Python dialect
   lowers classes with `__init__`, methods, `@staticmethod` and class attributes to a record plus

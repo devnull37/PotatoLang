@@ -171,21 +171,29 @@ thread_local! {
     /// Garbage that still has code to run (`__del__`, a suspended `finally`), with its VM.
     static FINAL: RefCell<VecDeque<(u32, Val)>> = const { RefCell::new(VecDeque::new()) };
 }
-fn queue_final(v: Val) { let _ = FINAL.try_with(|q| if let Ok(mut q) = q.try_borrow_mut() { q.push_back((OWNER.with(Cell::get), v)) }); }
+thread_local! {
+    /// `FINAL` is not empty.
+    static WAITING: Cell<bool> = const { Cell::new(false) };
+}
+fn note_final() { let _ = FINAL.try_with(|q| WAITING.with(|w| w.set(q.try_borrow().is_ok_and(|q| !q.is_empty())))); }
+fn queue_final(v: Val) { WAITING.with(|w| w.set(true)); let _ = FINAL.try_with(|q| if let Ok(mut q) = q.try_borrow_mut() { q.push_back((OWNER.with(Cell::get), v)) }); }
 /// The next object of the running VM to finalize.
 pub fn next_final() -> Option<Val> {
     let me = OWNER.with(Cell::get);
-    FINAL.with(|q| { let mut q = q.borrow_mut(); if q.is_empty() { return None } let i = q.iter().position(|x| x.0 == me)?; q.remove(i).map(|x| x.1) })
+    let v = FINAL.with(|q| { let mut q = q.borrow_mut(); let i = q.iter().position(|x| x.0 == me)?; q.remove(i).map(|x| x.1) });
+    note_final();
+    v
 }
 #[inline]
-pub fn has_final() -> bool { FINAL.with(|q| !q.borrow().is_empty()) }
+pub fn has_final() -> bool { WAITING.with(Cell::get) }
 /// Forget everything that waits for a finalizer.
-pub fn forget_finals() { while let Some(x) = FINAL.with(|q| q.borrow_mut().pop_front()) { drop(x) } }
+pub fn forget_finals() { while let Some(x) = FINAL.with(|q| q.borrow_mut().pop_front()) { drop(x) } note_final() }
 /// Forget what `vm` had queued.
 pub fn clear_final(vm: u32) {
     let all = FINAL.try_with(|q| std::mem::take(&mut *q.borrow_mut())).unwrap_or_default();
     let (gone, keep): (VecDeque<(u32, Val)>, VecDeque<(u32, Val)>) = all.into_iter().partition(|x| x.0 == vm);
     let _ = FINAL.try_with(|q| q.borrow_mut().extend(keep));
+    note_final();
     drop(gone);
 }
 
@@ -212,7 +220,9 @@ pub fn next_id() -> u32 { NEXT_ID.with(|c| { let n = c.get(); c.set(n.wrapping_a
 pub struct Local { reg: Registry, owner: u32, next: u32, queue: VecDeque<(u32, Val)> }
 pub fn swap_local(l: Option<Local>) -> Local {
     let l = l.unwrap_or(Local { reg: Registry::default(), owner: 0, next: 1, queue: VecDeque::new() });
-    Local { reg: REG.with(|r| std::mem::replace(&mut *r.borrow_mut(), l.reg)), owner: OWNER.with(|o| o.replace(l.owner)), next: NEXT_ID.with(|o| o.replace(l.next)), queue: FINAL.with(|q| std::mem::replace(&mut *q.borrow_mut(), l.queue)) }
+    let old = Local { reg: REG.with(|r| std::mem::replace(&mut *r.borrow_mut(), l.reg)), owner: OWNER.with(|o| o.replace(l.owner)), next: NEXT_ID.with(|o| o.replace(l.next)), queue: FINAL.with(|q| std::mem::replace(&mut *q.borrow_mut(), l.queue)) };
+    note_final();
+    old
 }
 fn track(t: Tracked) -> u32 {
     REG.try_with(|r| {
@@ -362,6 +372,9 @@ impl Drop for CellObj { fn drop(&mut self) { untrack(self.slot.get()); let v = s
 #[derive(Clone)]
 pub struct Entry { pub h: i64, pub k: Val, pub v: Val }
 
+/// One step of a loop over pairs.
+pub enum Pair { Two(Val, Val), End, Slow }
+
 /// Insertion-ordered hash table. Deleted entries leave `Unbound` keys.
 #[derive(Default, Clone)]
 pub struct Table {
@@ -449,6 +462,8 @@ impl Table {
         self.index.resize(n, EMPTY);
         for i in 0..self.e.len() { if !matches!(self.e[i].k, Val::Unbound) { let h = self.e[i].h; self.link(h, i) } }
     }
+    /// A copy without the holes of deleted entries.
+    pub fn compacted(&self) -> Table { let mut t = self.clone(); t.compact(); t }
     fn compact(&mut self) {
         if self.live == self.e.len() { return }
         self.e.retain(|e| !matches!(e.k, Val::Unbound));
@@ -481,10 +496,11 @@ impl Table {
     pub fn del_str(&mut self, k: &str) -> Option<Val> { self.find_str(str_hash(k.as_bytes()), k).map(|i| self.remove(i).1) }
 }
 
-pub struct DictObj { pub d: RefCell<Table>, pub factory: RefCell<Option<Val>>, pub isdefault: bool, slot: Cell<u32> }
+pub struct DictObj { pub d: RefCell<Table>, pub factory: RefCell<Option<Val>>, pub isdefault: bool, /// The `globals()` of a module: a change is a change of its names.
+    pub names: Cell<bool>, slot: Cell<u32> }
 impl DictObj {
-    pub fn new(t: Table) -> Rc<DictObj> { Rc::new(DictObj { d: RefCell::new(t), factory: RefCell::new(None), isdefault: false, slot: Cell::new(0) }) }
-    pub fn with_factory(t: Table, f: Option<Val>) -> Rc<DictObj> { Rc::new(DictObj { d: RefCell::new(t), factory: RefCell::new(f), isdefault: true, slot: Cell::new(0) }) }
+    pub fn new(t: Table) -> Rc<DictObj> { Rc::new(DictObj { d: RefCell::new(t), factory: RefCell::new(None), isdefault: false, names: Cell::new(false), slot: Cell::new(0) }) }
+    pub fn with_factory(t: Table, f: Option<Val>) -> Rc<DictObj> { Rc::new(DictObj { d: RefCell::new(t), factory: RefCell::new(f), isdefault: true, names: Cell::new(false), slot: Cell::new(0) }) }
     #[inline]
     pub fn note(self: &Rc<Self>, v: &Val) { if v.nests() && self.slot.get() == 0 { self.slot.set(track(Tracked::Dict(Rc::downgrade(self)))) } }
 }

@@ -1,0 +1,50 @@
+basic [('x', 1), ('y', 2), ('z', 3), (5, 'a'), (6, 'ñ'), (7, '😀'), 'p', 'qq', 1, 3, '5', 7, 0, 1, 4]
+last_values (('none', 'none'), 1, 3)
+shorter_second ([(1, 10)], [3, 4], [])
+shorter_first ([(1, 10)], [], [20, 30])
+same_iterator ([1, 23, 45], [])
+strict [1, 'zip() argument 2 is shorter than argument 1', 1, 'zip() argument 2 is longer than argument 1']
+finished_stays_finished ([], [], 'end')
+second_list_ends ([], [])
+grows ([1, 2, 3, 4, 5, 6, 7], 21)
+dict_changes RuntimeError dictionary changed size during iteration
+dict_values_change {1: 3, 3: 5}
+zip_dict_changes RuntimeError dictionary changed size during iteration
+too_many ValueError too many values to unpack (expected 2)
+too_few ValueError not enough values to unpack (expected 2, got 1)
+not_iterable TypeError cannot unpack non-iterable int object
+not_iterable_enumerate TypeError cannot unpack non-iterable int object
+kept_on_failure (1, 2)
+same_name 2
+order_of_targets (1, 2, ['first', 'b', 'second'], 1)
+cells [(1, 1), (1, 1)]
+nested [(0, 'a', 1), (1, 'b', 2)]
+comps ({1: 'a', 2: 'b'}, {(2, 1)}, 20)
+h 2
+[-1, -2]
+own items
+self_zip (True, 1)
+{1: '1', 2: '2', 4: '4', 5: '5', 7: '7', 8: '8', 10: '10', 11: '11', 13: '13', 14: '14', 16: '16', 17: '17', 19: '19'} 13 False True 1 False
+0 [(1, 2), (2, '2'), (4, '4')]
+b False
+KeyError 'zz' dict
+0 15
+1 OrderedDict
+{'a': 1} {'a': 1, 'b': 2}
+h copy
+3
+4
+5
+name 'made' is not defined
+True {'me': {'me': {...}}}
+{'a': 1} {'a': 1}
+[1, 2, 3] 4 {'b'}
+unhashable type: 'list'
+[True, True, False, False, True, True, True, True, True, True, False]
+[True, True, False] [True, False, False, False]
+default default 1 1 5 0
+ValueError no
+True
+False
+True False True False b'abc' bytearray(b'xy') b'xy'
+{'only': 'got only'} {'only': 'got only'} {'only': 'got only'} {'a': 1}

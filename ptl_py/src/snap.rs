@@ -256,6 +256,7 @@ pub fn copy(st: &State) -> Option<State> {
     let mut c = Copy_::default();
     n.mods = st.mods.iter().map(|m| Module { name: m.name.clone(), names: m.names.clone(), map: m.map.clone(), g: c.vs(&m.g), b: c.vs(&m.b), native: m.native, dict: m.dict.as_ref().map(|d| c.dict(d)) }).collect();
     c.fill();
+    for d in n.mods.iter().filter_map(|m| m.dict.as_ref()) { d.names.set(true) }
     n.files = st.files.iter().map(|f| c.other(f)).collect();
     c.fill();
     n.name_vals = st.name_vals.clone();

@@ -298,6 +298,19 @@ impl Vm<'_> {
         Err(Box::new(Er::Exc(e)))
     }
 
+    /// `getattr` where a missing attribute is an answer: a plain instance makes no exception.
+    pub fn getattr_opt(&mut self, o: &Val, n: Sym) -> R<Option<Val>> {
+        if let Val::Inst(i) = o {
+            let c = i.cls();
+            let fl = self.flags(&c);
+            let own = matches!(n, s::__class__ | s::__dict__ | s::__module__ | s::__doc__);
+            if matches!(i.load, Load::None) && !fl.getattr && !fl.getattribute && !own && self.class_get(&c, n).is_none() && !crate::types::has_method(Bt::Object, n) {
+                return Ok(self.own_attr(i, n));
+            }
+        }
+        let r = self.getattr(o, n);
+        self.catch(r, s::AttributeError)
+    }
     pub fn getattr(&mut self, o: &Val, n: Sym) -> R<Val> {
         match o {
             Val::Inst(i) => {

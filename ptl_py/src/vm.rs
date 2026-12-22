@@ -772,6 +772,7 @@ impl<'h> Vm<'h> {
     pub fn globals_dict(&mut self, m: u32) -> Rc<DictObj> {
         self.st.globals_taken = true;
         let d = self.st.mods[m as usize].dict.get_or_insert_with(|| DictObj::new(Table::default())).clone();
+        d.names.set(true);
         let list: Vec<(Sym, Val)> = { let md = &self.st.mods[m as usize]; md.names.iter().copied().zip(md.g.iter().cloned()).collect() };
         let name = Val::string(self.st.mods[m as usize].name.clone());
         d.d.borrow_mut().set_str("__name__", name);
@@ -984,9 +985,9 @@ impl<'h> Vm<'h> {
             pc += 1;
             self.st.fuel -= 1;
             match op {
-                Op::Final { from } => {
+                Op::Final { from, to } => {
                     // temporaries of the statement hold no reference past it
-                    for r in f.regs.iter_mut().skip(from as usize) { if r.nests() { *r = Val::Unbound } }
+                    for r in &mut f.regs[from as usize..to as usize] { if r.nests() { *r = Val::Unbound } }
                     if has_final() { f.pc = pc; tri!(self.finalize()) }
                 }
                 Op::Mov { d, a } => { let v = get!(a).clone(); set!(d, v) }
@@ -1068,6 +1069,8 @@ impl<'h> Vm<'h> {
                     let v = match (get!(a), get!(b)) {
                         (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => Val::Bool(Flag::new(int_cmp(op, *x, *y))),
                         (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => Val::bool(float_cmp(op, x.get(), y.get())),
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => Val::bool(x.s == y.s),
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne => Val::bool(x.s != y.s),
                         (x, y) => { let (x, y) = (x.clone(), y.clone()); f.pc = pc; tri!(self.compare(op, &x, &y)) }
                     };
                     set!(d, v);
@@ -1077,6 +1080,7 @@ impl<'h> Vm<'h> {
                         (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => int_cmp(op, *x, *y),
                         (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => float_cmp(op, x.get(), y.get()),
                         (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => x.s == y.s,
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne => x.s != y.s,
                         (Val::None, y) if op == CmpOp::Is => y.is_none(),
                         (x, Val::None) if op == CmpOp::Is => x.is_none(),
                         (x, Val::None) if op == CmpOp::IsNot => !x.is_none(),
@@ -1237,7 +1241,7 @@ impl<'h> Vm<'h> {
                                 if o.d.borrow().get_str(&ks.s).is_some() { bail!(self.error(s::TypeError, &format!("got multiple values for keyword argument '{}'", ks.s))) }
                                 tri!(self.dict_set(&o, k, v));
                             }
-                        } else {
+                        } else if !tri!(self.dict_copy(&o, &v)) {
                             let Some(t) = tri!(self.mapping_items(&v)) else { let t = self.type_name(&v); bail!(self.error(s::TypeError, &format!("'{t}' object is not a mapping"))) };
                             for (k, v) in t { tri!(self.dict_set(&o, k, v)) }
                         }
@@ -1427,6 +1431,26 @@ impl<'h> Vm<'h> {
                     };
                     let v = match v { Some(v) => v, None => { let i = f.regs[it as usize].clone(); f.pc = pc; match tri!(self.next(&i)) { Some(v) => v, None => { pc = t as usize; continue } } } };
                     set!(d, v);
+                }
+                Op::ForPair { a, b, it, t } => {
+                    let p = match &f.regs[it as usize] { Val::Iter(i) => self.pair(i), _ => Pair::Slow };
+                    match p {
+                        Pair::Two(x, y) => { set!(a, x); set!(b, y) }
+                        Pair::End => { pc = t as usize; continue }
+                        Pair::Slow => {
+                            let i = f.regs[it as usize].clone();
+                            f.pc = pc;
+                            let Some(v) = tri!(self.next(&i)) else { pc = t as usize; continue };
+                            let two = match &v {
+                                Val::Tuple(t) if t.len() == 2 => Some((t[0].clone(), t[1].clone())),
+                                Val::List(l) => match &l.v.borrow()[..] { [x, y] => Some((x.clone(), y.clone())), _ => None },
+                                _ => None,
+                            };
+                            let (x, y) = match two { Some(p) => p, None => { let mut xs = tri!(self.unpack(&v, 2)).into_iter(); (xs.next().unwrap_or_default(), xs.next().unwrap_or_default()) } };
+                            set!(a, x);
+                            set!(b, y);
+                        }
+                    }
                 }
                 Op::Unpack { s, n, a } => {
                     let (s, n) = (s as usize, n as usize);

@@ -376,7 +376,7 @@ impl Vm<'_> {
     #[inline]
     pub fn dict_set(&mut self, d: &Rc<DictObj>, k: Val, v: Val) -> R<()> {
         d.note(&v);
-        if self.st.globals_taken { self.write_globals(d, &k, &v) }
+        if d.names.get() { self.write_globals(d, &k, &v) }
         let odd = d.d.borrow().odd;
         if let (Val::Str(t), false) = (&k, odd) {
             self.st.fuel -= t.s.len() as i64 / 256;
@@ -400,7 +400,7 @@ impl Vm<'_> {
     pub fn dict_del(&mut self, d: &Rc<DictObj>, k: &Val) -> R<Option<Val>> {
         let h = self.hash(k)?;
         let p = self.dict_pos(d, h, k)?;
-        if self.st.globals_taken && p.is_some() { self.write_globals(d, k, &Val::Unbound) }
+        if d.names.get() && p.is_some() { self.write_globals(d, k, &Val::Unbound) }
         Ok(p.map(|i| d.d.borrow_mut().remove(i).1))
     }
     pub fn set_find(&mut self, o: &Rc<SetObj>, h: i64, k: &Val) -> R<Option<usize>> {
@@ -442,6 +442,20 @@ impl Vm<'_> {
                 for (h, k) in ks { if self.set_find(o, h, &k)?.is_none() { o.note(&k); o.t.borrow_mut().push(h, k) } }
             }
             Val::Dict(d) => { let ks: Vec<Val> = d.d.borrow().iter().map(|e| e.k.clone()).collect(); if !o.t.borrow().t.is_empty() { o.t.borrow_mut().presize_dict(ks.len()) } self.tick(ks.len() as u64)?; for k in ks { self.set_add(o, k)?; } }
+            Val::List(l) if !matches!(v, Val::Inst(_)) => {
+                let mut i = 0;
+                loop {
+                    let Some(k) = l.v.borrow().get(i).cloned() else { break };
+                    i += 1;
+                    self.tick(1)?;
+                    if matches!(k, Val::Int(_) | Val::Str(_)) {
+                        let h = self.hash(&k)?;
+                        let mut t = o.t.borrow_mut();
+                        match t.find(h, &k, &[]) { Look::Found(_) => continue, Look::Missing => { t.push(h, k); continue } Look::Ask(_) => {} }
+                    }
+                    self.set_add(o, k)?;
+                }
+            }
             _ => { let it = self.iter(v)?; while let Some(k) = self.next(&it)? { self.tick(1)?; self.set_add(o, k)?; } }
         }
         Ok(())
@@ -476,15 +490,28 @@ impl Vm<'_> {
     /// Key/value pairs of a mapping (`None` when it is not one).
     pub fn mapping_items(&mut self, v: &Val) -> R<Option<Vec<(Val, Val)>>> {
         if let Val::Other(o) = v { if let Other::Proxy(d) = &o.o { let d = d.clone(); return self.mapping_items(&d) } }
-        if let Val::Dict(d) = v.base() { if !matches!(v, Val::Inst(_)) || self.dunder(v, s::keys).is_none() { let n = d.d.borrow().live; self.tick(n as u64)?; return Ok(Some(d.d.borrow().iter().map(|e| (e.k.clone(), e.v.clone())).collect())) } }
+        if let Val::Dict(d) = v.base() { if !matches!(v, Val::Inst(_)) || self.dunder(v, s::__iter__).is_none() { let n = d.d.borrow().live; self.tick(n as u64)?; return Ok(Some(d.d.borrow().iter().map(|e| (e.k.clone(), e.v.clone())).collect())) } }
         if !self.has_method(v, s::keys) { return Ok(None) }
         let ks = self.method(v, s::keys, &[])?;
         let mut out = vec![];
         for k in self.collect(&ks)? { let x = self.getitem(v, &k)?; out.push((k, x)) }
         Ok(Some(out))
     }
+    /// Fill an empty dict from a plain one in one step. False: not that case.
+    pub fn dict_copy(&mut self, d: &Rc<DictObj>, v: &Val) -> R<bool> {
+        let Val::Dict(x) = v else { return Ok(false) };
+        if Rc::ptr_eq(x, d) || d.names.get() || !d.d.borrow().e.is_empty() { return Ok(false) }
+        let n = x.d.borrow().live;
+        self.tick(n as u64)?;
+        self.room(n * 40)?;
+        let t = x.d.borrow().compacted();
+        if let Some(e) = t.e.iter().find(|e| e.v.nests() || e.k.nests()) { d.note(if e.v.nests() { &e.v } else { &e.k }) }
+        *d.d.borrow_mut() = t;
+        Ok(true)
+    }
     /// `d.update(v)` for a mapping or pairs.
     pub fn dict_update(&mut self, d: &Rc<DictObj>, v: &Val) -> R<()> {
+        if self.dict_copy(d, v)? { return Ok(()) }
         if let Some(items) = self.mapping_items(v)? { for (k, x) in items { self.dict_set(d, k, x)? } return Ok(()) }
         let it = self.iter(v)?;
         let mut i = 0;
@@ -578,6 +605,7 @@ impl Vm<'_> {
             (BinOp::Add, Val::List(x), y) if inplace => { let xs = self.collect(y)?; self.grow(x, xs)?; a.clone() }
             (BinOp::Add, Val::List(x), Val::List(y)) => { let n = x.v.borrow().len() + y.v.borrow().len(); self.room(n * 16)?; let mut v = Vec::with_capacity(n); v.extend(x.v.borrow().iter().cloned()); v.extend(y.v.borrow().iter().cloned()); Val::list(v) }
             (BinOp::Add, Val::Tuple(x), Val::Tuple(y)) => { self.room((x.len() + y.len()) * 16)?; Val::tuple(x.iter().chain(y.iter()).cloned().collect()) }
+            (BinOp::Add, Val::Bytes(x), Val::Bytes(y)) => { self.room(x.len() + y.len())?; Val::bytes([&x[..], &y[..]].concat()) }
             (BinOp::Add, Val::Bytes(_), _) | (BinOp::Add, Val::Other(_), _) if self.bytes_of(a).is_some() && self.bytes_of(b).is_some() => {
                 let (Some(mut x), Some(y)) = (self.bytes_of(a), self.bytes_of(b)) else { return Ok(None) };
                 self.room(x.len() + y.len())?;
@@ -1542,6 +1570,55 @@ impl Vm<'_> {
             _ => { let t = self.type_name(it); self.type_err(format!("'{t}' object is not an iterator")) }
         }
     }
+    /// The next item of a native iterator that needs no user code (`None`: use `next`).
+    /// At the end it leaves the iterator for `next` to finish.
+    fn quick(&mut self, v: &Val) -> Option<Option<Val>> {
+        let Val::Iter(i) = v else { return None };
+        let mut k = i.k.try_borrow_mut().ok()?;
+        Some(match &mut *k {
+            It::List(l, p) => { let v = l.v.borrow().get(*p).cloned(); *p += v.is_some() as usize; v }
+            It::Tuple(t, p) => { let v = t.get(*p).cloned(); *p += v.is_some() as usize; v }
+            It::Range(c, st, left) => if *left <= 0 { None } else { let v = *c; *left -= 1; *c = c.wrapping_add(*st); Some(Val::Int(v)) },
+            It::Str(t, p) => { let c = t.s[*p..].chars().next(); if let Some(c) = c { *p += c.len_utf8() } drop(k); c.map(|c| self.chr(c)) }
+            It::Dict(d, p, kind, n) => {
+                let t = d.d.borrow();
+                if t.live != *n { return None }
+                t.next(*p).map(|j| { *p = j + 1; let e = &t.e[j]; match kind { Bt::Keys => e.k.clone(), Bt::Values => e.v.clone(), _ => Val::tuple(vec![e.k.clone(), e.v.clone()]) } })
+            }
+            _ => return None,
+        })
+    }
+    fn is_quick(v: &Val) -> bool {
+        let Val::Iter(i) = v else { return false };
+        i.k.try_borrow().is_ok_and(|k| match &*k { It::List(..) | It::Tuple(..) | It::Range(..) | It::Str(..) => true, It::Dict(d, _, _, n) => d.d.borrow().live == *n, _ => false })
+    }
+    /// The next pair of `items()`, `enumerate` or a `zip` of two, without its tuple.
+    pub fn pair(&mut self, i: &Rc<IterObj>) -> Pair {
+        let Ok(mut k) = i.k.try_borrow_mut() else { return Pair::Slow };
+        match &mut *k {
+            It::Dict(d, p, Bt::Items, n) => {
+                let t = d.d.borrow();
+                if t.live != *n { return Pair::Slow }
+                match t.next(*p) { Some(j) => { *p = j + 1; let e = &t.e[j]; Pair::Two(e.k.clone(), e.v.clone()) } None => Pair::Slow }
+            }
+            It::Enumerate(it, n) => match self.quick(it) {
+                Some(Some(v)) => { let at = *n; *n = n.wrapping_add(1); self.st.fuel -= 1; Pair::Two(Val::Int(at), v) }
+                _ => Pair::Slow,
+            },
+            It::Zip(its, false) if its.len() == 2 && Self::is_quick(&its[0]) && Self::is_quick(&its[1]) => {
+                let Some(Some(a)) = self.quick(&its[0]) else { return Pair::Slow };
+                self.st.fuel -= 1;
+                if let Some(Some(b)) = self.quick(&its[1]) { return Pair::Two(a, b) }
+                // the second one is at its end: the first item is lost, as in CPython
+                let old = std::mem::replace(&mut *k, It::Done);
+                drop(k);
+                if let It::Zip(its, _) = &old { if let Val::Iter(j) = &its[1] { if let Ok(mut x) = j.k.try_borrow_mut() { let was = std::mem::replace(&mut *x, It::Done); drop(x); drop(was) } } }
+                self.st.retval = Val::None;
+                Pair::End
+            }
+            _ => Pair::Slow,
+        }
+    }
     fn iter_step(&mut self, i: &Rc<IterObj>) -> R<Option<Val>> {
         // native sources first: no user code runs while the state is borrowed
         enum Go { V(Option<Val>), Changed(&'static str), Slow }
@@ -1572,6 +1649,7 @@ impl Vm<'_> {
                 It::Deque(o, p, n) => if let Other::Deque(d, _) = &o.o { let d = d.borrow(); if d.len() != *n { Go::Changed("deque mutated during iteration") } else { let v = d.get(*p).cloned(); *p += 1; Go::V(v) } } else { Go::V(None) },
                 It::DequeRev(o, p) => if let Other::Deque(d, _) = &o.o { if *p == 0 { Go::V(None) } else { *p -= 1; Go::V(d.borrow().get(*p).cloned()) } } else { Go::V(None) },
                 It::Vals(v) => Go::V(v.next()),
+                It::Enumerate(..) | It::Zip(..) => { drop(k); match self.pair(i) { Pair::Two(a, b) => return Ok(Some(Val::tuple(vec![a, b]))), Pair::End => Go::V(None), Pair::Slow => Go::Slow } }
                 It::Repeat(v, n) => if *n == 0 { Go::V(None) } else { if *n > 0 { *n -= 1 } Go::V(Some(v.clone())) },
                 It::Tee(t, p) => { let j = *p - t.base.get(); if let Some(v) = t.buf.borrow().get(j).cloned() { *p += 1; Go::V(Some(v)) } else { Go::Slow } }
                 _ => Go::Slow,

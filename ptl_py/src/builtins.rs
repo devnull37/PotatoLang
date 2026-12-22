@@ -48,10 +48,9 @@ const OWN: &[Entry3] = &[
     ("builtins", "getattr", |vm, a, k| {
         vm.arity("getattr", a, 2, 3, k, &[])?;
         let n = attr_name(vm, &a[1])?;
-        let r = vm.getattr(&a[0], n);
-        match a.get(2) { Some(d) => Ok(vm.catch(r, s::AttributeError)?.unwrap_or_else(|| d.clone())), None => r }
+        match a.get(2) { Some(d) => Ok(vm.getattr_opt(&a[0], n)?.unwrap_or_else(|| d.clone())), None => vm.getattr(&a[0], n) }
     }),
-    ("builtins", "hasattr", |vm, a, k| { vm.arity("hasattr", a, 2, 2, k, &[])?; let n = attr_name(vm, &a[1])?; let r = vm.getattr(&a[0], n); Ok(Val::bool(vm.catch(r, s::AttributeError)?.is_some())) }),
+    ("builtins", "hasattr", |vm, a, k| { vm.arity("hasattr", a, 2, 2, k, &[])?; let n = attr_name(vm, &a[1])?; Ok(Val::bool(vm.getattr_opt(&a[0], n)?.is_some())) }),
     ("builtins", "setattr", |vm, a, k| { vm.arity("setattr", a, 3, 3, k, &[])?; let n = attr_name(vm, &a[1])?; vm.setattr(&a[0], n, a[2].clone())?; Ok(Val::None) }),
     ("builtins", "delattr", |vm, a, k| { vm.arity("delattr", a, 2, 2, k, &[])?; let n = attr_name(vm, &a[1])?; vm.delattr(&a[0], n)?; Ok(Val::None) }),
     ("builtins", "format", |vm, a, k| { vm.arity("format", a, 1, 2, k, &[])?; let sp = a.get(1).cloned().unwrap_or(Val::str("")); vm.want_str(&sp, "format() argument 2")?; vm.format_conv(&a[0], &sp, 0) }),
@@ -804,6 +803,7 @@ impl Vm<'_> {
             None => { let m = self.new_module("__main__"); let list: Vec<(Sym, Val)> = { let h = &self.st.mods[home as usize]; h.names.iter().copied().zip(h.g.iter().cloned()).collect() }; for (n, v) in list { if !v.unbound() { self.st.mods[m as usize].set(n, v) } } m }
         };
         self.st.globals_taken = true;
+        if let Some(d) = &self.st.mods[m as usize].dict { d.names.set(true) }
         for d in [g, l].into_iter().flatten() {
             let es: Vec<(Val, Val)> = d.d.borrow().iter().map(|e| (e.k.clone(), e.v.clone())).collect();
             self.tick(es.len() as u64)?;
