@@ -276,17 +276,18 @@ fn object_in(vm: &mut Vm, i: &mut In) -> R<Val> {
         loop {
             if i.b.get(i.p) != Some(&b'"') { let p = i.p; return fail(vm, i, "Expecting property name enclosed in double quotes", p) }
             i.p += 1;
-            let k = string(vm, i)?;
+            // most keys have no escapes and come again in the next object
+            let n = i.b[i.p..].iter().position(|c| matches!(c, b'"' | b'\\' | 0..=31)).unwrap_or(0);
+            let (h, k) = if i.b.get(i.p + n) == Some(&b'"') { vm.tick(n as u64 / 32)?; let k = vm.data_key(&i.t.s[i.p..i.p + n]); i.p += n + 1; k } else { let k = string(vm, i)?; vm.data_key(&k) };
             ws(i);
             if i.b.get(i.p) != Some(&b':') { let p = i.p; return fail(vm, i, "Expecting ':' delimiter", p) }
             i.p += 1;
             ws(i);
             let v = value(vm, i)?;
-            if i.pairs.is_some() { pairs.push(Val::tuple(vec![Val::string(k), v])) } else {
-                let h = str_hash(k.as_bytes());
+            if i.pairs.is_some() { pairs.push(Val::tuple(vec![k, v])) } else {
                 d.note(&v);
                 let mut t = d.d.borrow_mut();
-                match t.find_str(h, &k) { Some(p) => t.e[p].v = v, None => t.push(h, Val::string(k), v) }
+                match t.find(h, &k, &[]) { Look::Found(p) => t.e[p].v = v, _ => t.push(h, k, v) }
             }
             ws(i);
             match i.b.get(i.p) {

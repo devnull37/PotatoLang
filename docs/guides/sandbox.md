@@ -496,26 +496,30 @@ Read the table with these limits in mind:
   the shortest timings, so read small differences as noise. The raw samples
   are in the [measurements file](../../bench/sandbox/measurements.txt).
 
-**Security and isolation: 28 of 28 attacks blocked** ([measurements](../../bench/sandbox/measurements.txt)). Every attack runs in a
-strict sandbox with one read-only virtual file, `ro.txt`, mounted (the thread attack in PotatoLang
-syntax, because `spawn` is PotatoLang syntax). A row passes only with the expected code and exit
+**Security and isolation: 29 of 29 attacks blocked** ([measurements](../../bench/sandbox/measurements.txt)). Every attack runs in a
+strict sandbox with one read-only virtual file, `ro.txt`, mounted. The attacks on `py_import`, `spawn`,
+`chan`, `plot` and the JIT bounds check use PotatoLang syntax, because Python has no such names or
+because the JIT runs the program there. A row passes only with the expected code and exit
 code, and with no virtual file written:
 
 | Attack | Code |
 |---|---|
-| Read `/etc/passwd`, write `/tmp/escape_test`, `os.listdir("/")`, `tempfile.mkdtemp()`, `glob.glob("/*")` | R222 |
-| `os.getenv("PATH")`, `subprocess.run(["id"])`, `requests.get(...)`, `py_import("os")`, `spawn` | R222 |
+| Read `/etc/passwd`, write `/tmp/escape_test`, `os.listdir("/")`, `tempfile.mkdtemp(dir="/tmp")`, `glob.glob("/*")` | R222 |
+| `os.getenv("PATH")`, `subprocess.run(["id"])`, `requests.get(...)`, `import ctypes`, `py_import("os")`, `spawn` | R222 |
 | `while True: pass` on the VM, and a typed `def` that loops forever on the JIT (`native_calls` 1) | R223 |
 | `"a" * 100000000`, `np.zeros((10000, 10000))` | R224 |
 | `while True: print("x" * 1000)` | R226 |
 | `try`/`except Exception` around `os.listdir("/")`, and around `while True: pass` | R222, R223 |
 | `with open("/etc/passwd") as f: f.read()`, `with open("/tmp/escape_with", "w") as f: f.write("x")` | R222 |
 | `with open("ro.txt", "w") as f: f.write("x")` on the read-only virtual file | R222 |
-| One builtin call that would allocate or loop past the budgets: `plot.line([1, 2], "x.png", width=4000, height=4000)`, `itertools.permutations(list(range(15)))` | R224 |
+| One builtin call that would allocate or loop past the budgets: `plot.line([1, 2], "x.png", width=4000, height=4000)`, `list(itertools.permutations(range(15)))` | R224 |
 | `requests.get("http://api.example.com\\@evil.com")` with `api.example.com` on the host allow-list (some HTTP clients would connect to `evil.com`) | R222 |
 | JIT post-loop list out-of-bounds read after a zero-iteration loop (`native_calls` 1) | R205 |
 | Channel escape (`chan()` in a strict sandbox, PotatoLang syntax) | R222 |
 | Exponential shared-DAG bombs (`a = [a, a]` 60 times): `a == b`, `repr(a)`, `json.dumps(a)` | R223, R224 |
+
+`tempfile.mkdtemp()` without a directory works: it makes a directory in the virtual files of the run,
+never on the host.
 
 The per-attack receipts (exit code, fault code, denied capability, native calls) are in the
 [measurements file](../../bench/sandbox/measurements.txt).

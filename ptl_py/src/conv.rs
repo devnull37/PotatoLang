@@ -11,7 +11,7 @@ pub fn from_value(vm: &mut Vm, v: &Value) -> R<Val> {
         Value::None => Val::None, Value::Int(n) => Val::Int(*n), Value::Float(f) => Val::float(*f), Value::Bool(b) => Val::bool(*b), Value::Str(t) => Val::str(t.as_str()),
         Value::List(l) => { let mut o = Vec::with_capacity(l.len()); for i in 0..l.len() { let x = l.get_value(i as i64)?; o.push(vm.nested(|vm| from_value(vm, &x))?) } let r = ListObj::new(vec![]); for x in &o { r.note(x) } *r.v.borrow_mut() = o; Val::List(r) }
         Value::Tuple(t) => { let mut o = Vec::with_capacity(t.len()); for x in t.iter() { o.push(vm.nested(|vm| from_value(vm, x))?) } Val::tuple(o) }
-        Value::Dict(d) => { let r = DictObj::new(Table::default()); for (k, x) in d.iter() { let (k, x) = vm.nested(|vm| Ok((from_value(vm, k)?, from_value(vm, x)?)))?; vm.dict_set(&r, k, x)? } Val::Dict(r) }
+        Value::Dict(d) => { let r = DictObj::new(Table::default()); for (k, x) in d.iter() { let (k, x) = vm.nested(|vm| Ok((if let Value::Str(t) = k { vm.tick(1)?; vm.data_key(t.as_str()).1 } else { from_value(vm, k)? }, from_value(vm, x)?)))?; vm.dict_set(&r, k, x)? } Val::Dict(r) }
         Value::Set(x) => { let r = SetObj::new(SetTable::default(), false); for k in x.iter() { let k = vm.nested(|vm| from_value(vm, k))?; vm.set_add(&r, k)?; } Val::Set(r) }
         Value::Record(x) => { let r = DictObj::new(Table::default()); for (k, x) in x.fields() { let x = vm.nested(|vm| from_value(vm, x))?; r.note(&x); r.d.borrow_mut().set_str(k.as_str(), x) } Val::Dict(r) }
         Value::Range(r) => Val::Range(Rc::new(RangeObj { start: r.start(), stop: r.stop(), step: r.step() })),

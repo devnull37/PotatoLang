@@ -89,6 +89,8 @@ pub struct State {
     pub tool_calls: u64,
     pub writes: u64,
     pub globals_taken: bool,
+    /// Dict keys made last from data (JSON, CSV rows), by hash: rows share their keys.
+    pub keys: Vec<Val>,
     pub argv: Vec<String>,
     pub cwd: String,
     /// Turns of a session so far, and the text of each.
@@ -141,7 +143,7 @@ impl State {
         State {
             prof: None, names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), sys_modules: None, frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
             class_ver: 1, chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], result: Val::Unbound,
-            calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false,
+            calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false,
         }
     }
 }
@@ -250,6 +252,15 @@ impl<'h> Vm<'h> {
     }
     pub fn name_val(&mut self, n: Sym) -> Val { Val::Str(self.name_str(n)) }
     /// A one-character string (shared for ASCII).
+    /// The text `t` as a dict key, shared with an equal key made shortly before.
+    pub fn data_key(&mut self, t: &str) -> (i64, Val) {
+        let h = str_hash(t.as_bytes());
+        if t.len() > 64 { return (h, Val::str(t)) }
+        if self.st.keys.is_empty() { self.st.keys = vec![Val::None; 64] }
+        let slot = &mut self.st.keys[h as usize & 63];
+        if !matches!(slot, Val::Str(x) if x.s == t) { *slot = Val::str(t) }
+        (h, slot.clone())
+    }
     pub fn chr(&mut self, c: char) -> Val {
         if (c as u32) < 128 {
             if self.st.chars.is_empty() { self.st.chars = (0..128u8).map(|b| Val::string((b as char).to_string())).collect() }

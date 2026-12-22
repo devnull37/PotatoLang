@@ -469,7 +469,7 @@ def report(res):
     w("  of a source text that the sandbox has not seen.")
     w("  eval_compiled = the same program compiled once, then run (fresh VM, heap and budgets).")
     w("  CPython ms = compile + exec in a warm interpreter (process startup excluded).")
-    w("  csv_json, kernel and tensor run on the typed engine; classes and text need the full engine.")
+    w("  kernel (and concurrent.py of B) runs on the typed engine; the others need the full engine.")
     for wl in res["workloads"]:
         p, c = wl["potato"], wl["cpython"]
         w(f"  {wl['name']}")

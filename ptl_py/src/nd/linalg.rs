@@ -87,6 +87,13 @@ fn mm_f64(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
     if n == 1 && m == 1 { return vec![ddot(a, b)] }
     if m == 1 { return gemv(a, b, n) }
     if n == 1 { return gevm(a, b, m) }
+    if packed(n, k, m) { let mut out = vec![0.0; n * m]; ptl_tensor::gemm::gemm_slices(n, m, k, a, b, &mut out); return out }
+    mm_plain(a, b, n, k, m)
+}
+/// The SIMD kernel sums each element in the same order with the same fused steps, so it gives
+/// the same bits; tiny products and processors without FMA use the plain loop.
+fn packed(n: usize, k: usize, m: usize) -> bool { n * k * m >= 64 && ptl_tensor::has_avx2_fma() }
+fn mm_plain(a: &[f64], b: &[f64], n: usize, k: usize, m: usize) -> Vec<f64> {
     let mut out = vec![0.0; n * m];
     for (i, row) in out.chunks_mut(m).enumerate() {
         for (x, y) in row.iter_mut().zip(&b[..m]) { *x = a[i * k] * y }
@@ -108,6 +115,10 @@ fn product(vm: &mut Vm, dt: Dt, a: &Data, b: &Data, count: usize, n: usize, k: u
         (Data::F64(x), Data::F64(y)) => Data::F64((0..count).flat_map(|c| mm_f64(&x[c * n * k..(c + 1) * n * k], &y[c * k * m..(c + 1) * k * m], n, k, m)).collect()),
         (Data::F32(x), Data::F32(y)) => {
             let mut o = vec![0.0f32; total];
+            if n > 1 && m > 1 && packed(n, k, m) {
+                for c in 0..count { ptl_tensor::gemm::gemm_slices(n, m, k, &x[c * n * k..(c + 1) * n * k], &y[c * k * m..(c + 1) * k * m], &mut o[c * n * m..(c + 1) * n * m]) }
+                return Ok(Data::F32(o));
+            }
             for c in 0..count { for i in 0..n { for j in 0..m {
                 let mut s = 0.0f32;
                 for l in 0..k { s = x[c * n * k + i * k + l].mul_add(y[c * k * m + l * m + j], s) }
@@ -1043,4 +1054,20 @@ pub fn fft(vm: &mut Vm, rows: &[C], n: usize, inverse: bool) -> R<Vec<C>> {
         } else { fft_rec(src, 1, dst, &factors, &tw, n) }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_simd_product_has_the_bits_of_the_plain_loop() {
+        let mut seed = 7u64;
+        let mut next = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((seed >> 33) as f64 / 2f64.powi(30) - 1.0) * 2f64.powi((seed >> 20) as i32 % 9 - 4) };
+        for (n, k, m) in [(2, 16, 2), (3, 7, 5), (4, 4, 4), (5, 1, 13), (8, 8, 8), (9, 33, 10), (17, 64, 3), (31, 100, 29), (64, 64, 64), (6, 256, 70), (100, 40, 101)] {
+            let a: Vec<f64> = (0..n * k).map(|_| next()).collect();
+            let b: Vec<f64> = (0..k * m).map(|_| next()).collect();
+            let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&mm_f64(&a, &b, n, k, m)), bits(&mm_plain(&a, &b, n, k, m)), "{n}x{k}x{m}");
+        }
+    }
 }

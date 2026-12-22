@@ -32,13 +32,18 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
   failed turn changes nothing in either engine, finalizers run once and in the turn that drops the
   object, and a generator stays usable after a depth error.
 
-- **A faster full engine.** Calls, attribute access, loops over pairs (`zip`, `enumerate`,
+- **A faster full engine.** Matrix products use the SIMD kernels of the tensor library (same
+  bits), rows from JSON and CSV share their keys, and calls, attribute access, loops over pairs (`zip`, `enumerate`,
   `items()`), copies of dicts and small allocations cost much less than in the first version of the
   engine, and `typing`, `contextlib`, `statistics` and `decimal` import about three times faster.
 
 - **Honest latency numbers.** A thread keeps its last compiled programs, so the same source text
   runs again without a parse. The sandbox benchmark now gives each `eval` a new source text and
   reports the repeated one in its own row.
+  Programs that need the full engine are slower than on the typed engine of the versions before:
+  the measurements have rows for classes and text, where warm CPython is faster.
+  The security matrix tests real Python behaviour: `mkdtemp()` works in the virtual files, so
+  the row asks for a directory on the host; `py_import` and `plot` rows use PotatoLang syntax.
 
 - **Python classes, more of the standard library, a sandbox playground.** The Python dialect
   lowers classes with `__init__`, methods, `@staticmethod` and class attributes to a record plus
