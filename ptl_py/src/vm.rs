@@ -52,8 +52,12 @@ pub struct State {
     pub modmap: HashMap<String, u32>,
     /// `sys.modules`, filled up on each access.
     pub sys_modules: Option<Rc<crate::val::DictObj>>,
-    pub frames: Vec<Frame>,
-    pub pool: Vec<Vec<Val>>,
+    // boxed: a call swaps two pointers
+    #[allow(clippy::vec_box)]
+    pub frames: Vec<Box<Frame>>,
+    /// Frames to use again: every register is `Unbound`.
+    #[allow(clippy::vec_box)]
+    pub pool: Vec<Box<Frame>>,
     pub depth: usize,
     pub limit: usize,
     pub nest: usize,
@@ -327,7 +331,7 @@ impl<'h> Vm<'h> {
             if md.g[i].unbound() { md.g[i] = self.st.argv.first().map_or(Val::None, |p| Val::str(p)) }
         }
         let builtins = m == 0 && md.map.get(&s::__builtins__).is_some_and(|i| md.g[*i as usize].unbound());
-        if builtins { if let Ok(b) = self.load("builtins") { self.st.mods[0].set(s::__builtins__, Val::Module(b)) } }
+        if builtins { if let Ok(b) = self.load("builtins") { self.st.mods[0].set(s::__builtins__, Val::Module(b as u64)) } }
         let sib = Rc::new(RefCell::new(vec![None; unit.codes.len()]));
         self.st.bound.push(sib.clone());
         Self::code_rt(&unit, main, m, &sib)
@@ -347,18 +351,35 @@ impl<'h> Vm<'h> {
 
     /// Run a unit's main code in its module.
     pub fn exec_unit(&mut self, code: Rc<CodeRt>, ns: Option<Rc<DictObj>>) -> R<Val> {
-        let regs = self.regs(code.code().nregs as usize);
-        self.run(Frame { code, regs, pc: 0, excs: vec![], ret: Ret::Entry, gen: None, ns, sent: Val::Unbound, throw: None })
+        let mut f = self.fresh(&code, Ret::Entry);
+        f.ns = ns;
+        self.run(f)
     }
-    fn regs(&mut self, n: usize) -> Vec<Val> {
-        let mut r = self.st.pool.pop().unwrap_or_default();
-        r.resize(n, Val::Unbound);
-        r
-    }
+    /// An empty frame for `code`.
     #[inline]
-    fn recycle(&mut self, mut r: Vec<Val>) {
-        r.clear();
-        if self.st.pool.len() < 64 && r.capacity() < 512 { self.st.pool.push(r) }
+    pub fn fresh(&mut self, code: &Rc<CodeRt>, ret: Ret) -> Box<Frame> {
+        let n = code.code().nregs as usize;
+        if let Some(mut f) = self.st.pool.pop() {
+            if f.regs.len() < n { f.regs.resize(n, Val::Unbound) }
+            if !Rc::ptr_eq(&f.code, code) { f.code = code.clone() }
+            f.pc = 0;
+            f.ret = ret;
+            return f;
+        }
+        Box::new(Frame { code: code.clone(), regs: vec![Val::Unbound; n], pc: 0, excs: Vec::new(), ret, gen: None, ns: None, sent: Val::Unbound, throw: None })
+    }
+    /// Release what a finished frame holds, and keep the frame for another call.
+    #[inline]
+    fn recycle(&mut self, mut f: Box<Frame>) {
+        let n = f.code.code().nregs as usize;
+        for r in f.regs.iter_mut().take(n) { r.put(Val::Unbound) }
+        if self.st.pool.len() >= 64 || f.regs.len() > 256 { return }
+        if !f.excs.is_empty() { f.excs.clear() }
+        f.gen = None;
+        f.ns = None;
+        f.sent = Val::Unbound;
+        f.throw = None;
+        self.st.pool.push(f);
     }
 
     // ------------------------------------------------------------------------------------- calls
@@ -367,21 +388,22 @@ impl<'h> Vm<'h> {
     pub fn call(&mut self, f: &Val, args: &[Val], kw: Kw) -> R<Val> {
         match f {
             Val::Func(func) => {
-                let regs = self.bind(func, None, args, kw)?;
-                self.start(func, regs)
+                let f = self.bind(func, None, args, kw)?;
+                self.start(f)
             }
             Val::Bound(b) => match &b.f {
                 Val::Func(func) => {
-                    let regs = self.bind(func, Some(&b.me), args, kw)?;
-                    self.start(func, regs)
+                    let f = self.bind(func, Some(&b.me), args, kw)?;
+                    self.start(f)
                 }
-                Val::NMethod(_, n) => { let (me, n) = (b.me.clone(), *n); self.call_native_method(&me, n, args, kw) }
+                Val::NMethod(m) => { let (me, n) = (b.me.clone(), m.name()); self.call_native_method(&me, n, args, kw) }
                 g => { self.room((args.len() + 1) * 16)?; let mut v = vec![b.me.clone()]; v.extend_from_slice(args); let g = g.clone(); self.nested(|vm| vm.call(&g, &v, kw)) }
             },
             Val::NFunc(i) => { self.tick(4)?; self.guard(|vm| (crate::builtins::FUNCS[*i as usize].2)(vm, args, kw)) }
-            Val::NMethod(bt, n) => {
-                let Some((me, rest)) = args.split_first() else { let t = format!("unbound method {}.{}() needs an argument", crate::obj::bt_name(*bt), self.nm(*n)); return self.type_err(t) };
-                self.call_unbound(*bt, *n, me, rest, kw)
+            Val::NMethod(m) => {
+                let (bt, n) = (m.of(), m.name());
+                let Some((me, rest)) = args.split_first() else { let t = format!("unbound method {}.{}() needs an argument", crate::obj::bt_name(bt), self.nm(n)); return self.type_err(t) };
+                self.call_unbound(bt, n, me, rest, kw)
             }
             Val::Class(c) => self.instantiate(c, args, kw),
             Val::Other(o) => self.call_other(o, f, args, kw),
@@ -422,31 +444,33 @@ impl<'h> Vm<'h> {
     }
 
     /// Start a bound call: run it, or make the generator object.
-    fn start(&mut self, func: &Rc<FuncObj>, regs: Vec<Val>) -> R<Val> {
-        let f = self.frame(func, regs, Ret::Entry);
+    fn start(&mut self, f: Box<Frame>) -> R<Val> {
         let c = f.code.code();
         if c.is_gen || c.is_async { return Ok(Self::make_gen(f)) }
         self.run(f)
     }
-    fn make_gen(f: Frame) -> Val {
+    fn make_gen(f: Box<Frame>) -> Val {
         let c = f.code.code();
         let kind = match (c.is_gen, c.is_async) { (true, true) => Bt::AsyncGen, (true, false) => Bt::Generator, _ => Bt::Coroutine };
         Val::Gen(GenObj::new(f, kind))
     }
+    /// The frame of a call of `func`, still without its arguments.
     #[inline]
-    fn frame(&mut self, func: &Rc<FuncObj>, mut regs: Vec<Val>, ret: Ret) -> Frame {
+    fn frame(&mut self, func: &FuncObj, ret: Ret) -> Box<Frame> {
+        let mut f = self.fresh(&func.code, ret);
         let c = func.code.code();
-        if c.nfree > 0 { for (i, x) in func.closure.iter().enumerate() { regs[c.free_base as usize + i] = Val::Cell(x.clone()) } }
-        Frame { code: func.code.clone(), regs, pc: 0, excs: Vec::new(), ret, gen: None, ns: None, sent: Val::Unbound, throw: None }
+        if c.nfree > 0 { for (i, x) in func.closure.iter().enumerate() { f.regs[c.free_base as usize + i] = Val::Cell(x.clone()) } }
+        f
     }
 
-    /// Lay out the arguments of a call in fresh registers.
-    fn bind(&mut self, func: &Rc<FuncObj>, me: Option<&Val>, args: &[Val], kw: Kw) -> R<Vec<Val>> {
+    /// Lay out the arguments of a call in a new frame.
+    fn bind(&mut self, func: &Rc<FuncObj>, me: Option<&Val>, args: &[Val], kw: Kw) -> R<Box<Frame>> {
         let co = func.code.clone();
         let c = co.code();
         let np = c.npos as usize;
         let given = args.len() + me.is_some() as usize;
-        let mut regs = self.regs(c.nregs as usize);
+        let mut nf = self.frame(func, Ret::Entry);
+        let regs = &mut nf.regs;
         let mut it = me.into_iter().chain(args);
         for r in regs.iter_mut().take(np.min(given)) { if let Some(v) = it.next() { *r = v.clone() } }
         let nk = c.nkwonly as usize;
@@ -498,7 +522,7 @@ impl<'h> Vm<'h> {
                 return self.type_err(t);
             }
         }
-        Ok(regs)
+        Ok(nf)
     }
     #[cold]
     fn too_many<T>(&mut self, func: &Rc<FuncObj>, given: usize, kw: Kw) -> R<T> {
@@ -545,7 +569,7 @@ impl<'h> Vm<'h> {
         }
         g.state.set(GenState::Running);
         self.st.yielded = false;
-        let r = self.nested(|vm| vm.run(*f));
+        let r = self.nested(|vm| vm.run(f));
         match r {
             Ok(v) => if std::mem::take(&mut self.st.yielded) { Ok(Some(v)) } else { self.st.retval = v; Ok(None) },
             Err(e) => { g.state.set(GenState::Done); Err(e) }
@@ -616,7 +640,7 @@ impl<'h> Vm<'h> {
                 // (generator, value) is asend, (generator, exception, closing) is athrow and aclose
                 let (send, closing) = match inner {
                     Val::Tuple(t) if t.len() == 3 => {
-                        let closing = matches!(t[2], Val::Bool(true));
+                        let closing = matches!(t[2], Val::Bool(Flag::T));
                         if closing && !begun && matches!(g.state.get(), GenState::New | GenState::Done) { self.gen_close(g)?; self.st.retval = Val::None; return Ok(None) }
                         (if begun { Ok(sent) } else { Err(t[1].clone()) }, closing)
                     }
@@ -758,15 +782,14 @@ impl<'h> Vm<'h> {
     // ------------------------------------------------------------------------------ dispatch loop
 
     /// Run a frame (and every frame it calls) until it returns or yields to native code.
-    pub fn run(&mut self, first: Frame) -> R<Val> {
+    pub fn run(&mut self, first: Box<Frame>) -> R<Val> {
         let floor = self.st.frames.len();
         if self.st.depth >= self.st.limit { return self.recursion() }
         self.st.depth += 1;
         let mut f = first;
         if self.st.prof.is_some() { self.profile_call(&f.code) }
         loop {
-            let co = f.code.clone();
-            let r = if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { Err(Box::new(Er::Exc(e))) } else { self.step(&mut f, &co) };
+            let r = if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { Err(Box::new(Er::Exc(e))) } else { self.step(&mut f) };
             match r {
                 Ok(Flow::Push(new)) => {
                     if self.st.depth >= self.st.limit {
@@ -774,18 +797,16 @@ impl<'h> Vm<'h> {
                         if self.unwind(&mut f, e, floor)? { continue }
                     }
                     self.st.depth += 1;
-                    let old = std::mem::replace(&mut f, *new);
+                    let old = std::mem::replace(&mut f, new);
                     self.st.frames.push(old);
                     if self.st.prof.is_some() { self.profile_call(&f.code) }
                 }
                 Ok(Flow::Return(v)) => {
                     if self.st.prof.is_some() { self.profile_return() }
                     self.st.depth -= 1;
-                    let regs = std::mem::take(&mut f.regs);
-                    self.recycle(regs);
                     if let Some(g) = &f.gen { g.state.set(GenState::Done) }
                     match std::mem::replace(&mut f.ret, Ret::Entry) {
-                        Ret::Entry => return Ok(v),
+                        Ret::Entry => { self.recycle(f); return Ok(v) }
                         Ret::Reg(d) => { self.pop_frame(&mut f); self.put(&mut f, d, v) }
                         Ret::Init(d, inst) => {
                             self.pop_frame(&mut f);
@@ -812,11 +833,11 @@ impl<'h> Vm<'h> {
                         Ret::For(d, _) => {
                             let Some(up) = self.st.frames.pop() else { return Ok(v) };
                             let old = std::mem::replace(&mut f, up);
-                            *g.frame.borrow_mut() = Some(Box::new(old));
+                            *g.frame.borrow_mut() = Some(old);
                             self.put(&mut f, d, v);
                         }
                         _ => {
-                            *g.frame.borrow_mut() = Some(Box::new(f));
+                            *g.frame.borrow_mut() = Some(f);
                             self.st.yielded = true;
                             return Ok(v);
                         }
@@ -841,18 +862,21 @@ impl<'h> Vm<'h> {
         let (depth, fuel) = (self.st.depth, self.st.fuel);
         if let Some(p) = &mut self.st.prof { p.exit(depth, fuel) }
     }
+    /// Leave `f`: its caller goes on.
     #[inline]
-    fn pop_frame(&mut self, f: &mut Frame) { if let Some(up) = self.st.frames.pop() { *f = up } }
+    fn pop_frame(&mut self, f: &mut Box<Frame>) {
+        if let Some(up) = self.st.frames.pop() { let old = std::mem::replace(f, up); self.recycle(old) }
+    }
     #[inline]
     fn put(&mut self, f: &mut Frame, d: u16, v: Val) {
-        if d < CONST { f.regs[d as usize] = v } else { self.st.mods[f.code.module as usize].g[(d - GLOBAL) as usize] = v }
+        if d < CONST { f.regs[d as usize].put(v) } else { self.st.mods[f.code.module as usize].g[(d - GLOBAL) as usize] = v }
     }
 
     /// Find a handler for `e`, leaving frames until one has it (then `Ok`). Frames at `floor`
     /// and below belong to the native caller: `Err` gives the exception to it.
     #[cold]
     #[inline(never)]
-    fn unwind(&mut self, f: &mut Frame, mut e: Box<Er>, floor: usize) -> R<bool> {
+    fn unwind(&mut self, f: &mut Box<Frame>, mut e: Box<Er>, floor: usize) -> R<bool> {
         loop {
             let co = f.code.clone();
             let c = co.code();
@@ -890,15 +914,16 @@ impl<'h> Vm<'h> {
                 }
             }
             let entry = matches!(f.ret, Ret::Entry);
-            let regs = std::mem::take(&mut f.regs);
-            self.recycle(regs);
             if entry || self.st.frames.len() <= floor { return Err(e) }
             self.pop_frame(f);
         }
     }
 
-    /// Execute instructions of `f` until it calls, returns, yields or fails.
-    fn step(&mut self, f: &mut Frame, co: &Rc<CodeRt>) -> R<Flow> {
+    /// Execute instructions until control goes back to native code or something unusual happens
+    /// (`run` handles that). Plain calls, returns and generator loops change `f` right here.
+    fn step(&mut self, f: &mut Box<Frame>) -> R<Flow> {
+        'frame: loop {
+        let co = &f.code.clone();
         let code: &Code = co.code();
         let ops: &[Op] = &code.ops;
         let consts: &[Val] = &co.consts;
@@ -923,19 +948,33 @@ impl<'h> Vm<'h> {
             }};
         }
         macro_rules! set {
-            ($d:expr, $v:expr) => {{ let d = $d; let v = $v; if d < CONST { f.regs[d as usize] = v } else { self.st.mods[module].g[(d - GLOBAL) as usize] = v } }};
+            ($d:expr, $v:expr) => {{ let d = $d; let v = $v; if d < CONST { f.regs[d as usize].put(v) } else { self.st.mods[module].g[(d - GLOBAL) as usize] = v } }};
         }
         macro_rules! arith {
             ($d:expr, $a:expr, $b:expr, $chk:ident, $op:tt, $bop:expr, $inp:expr) => {{
                 let v = match (get!($a), get!($b)) {
                     (Val::Int(x), Val::Int(y)) => match x.$chk(*y) { Some(z) => Val::Int(z), None => { let (x, y) = (Val::Int(*x), Val::Int(*y)); tri!(self.binop($bop, &x, &y, $inp)) } },
-                    (Val::Float(x), Val::Float(y)) => Val::Float(x $op y),
-                    (Val::Float(x), Val::Int(y)) => Val::Float(x $op *y as f64),
-                    (Val::Int(x), Val::Float(y)) => Val::Float(*x as f64 $op y),
+                    (Val::Float(x), Val::Float(y)) => Val::float(x.get() $op y.get()),
+                    (Val::Float(x), Val::Int(y)) => Val::float(x.get() $op *y as f64),
+                    (Val::Int(x), Val::Float(y)) => Val::float(*x as f64 $op y.get()),
                     (x, y) => { let (x, y) = (x.clone(), y.clone()); f.pc = pc; tri!(self.binop($bop, &x, &y, $inp)) }
                 };
                 set!($d, v);
             }};
+        }
+        // go on in a new frame
+        macro_rules! enter {
+            ($fl:expr) => {
+                match $fl {
+                    Flow::Push(nf) if self.st.depth < self.st.limit && self.st.prof.is_none() => {
+                        self.st.depth += 1;
+                        let old = std::mem::replace(f, nf);
+                        self.st.frames.push(old);
+                        continue 'frame;
+                    }
+                    fl => return Ok(fl),
+                }
+            };
         }
         loop {
             let op = ops[pc];
@@ -1008,10 +1047,10 @@ impl<'h> Vm<'h> {
                     let v = match (op, get!(a), get!(b)) {
                         (BinOp::Sub, Val::Int(x), Val::Int(y)) if x.checked_sub(*y).is_some() => Val::Int(x - y),
                         (BinOp::Mul, Val::Int(x), Val::Int(y)) if x.checked_mul(*y).is_some() => Val::Int(x * y),
-                        (BinOp::Mul, Val::Float(x), Val::Float(y)) => Val::Float(x * y),
-                        (BinOp::Sub, Val::Float(x), Val::Float(y)) => Val::Float(x - y),
-                        (BinOp::Div, Val::Float(x), Val::Float(y)) if *y != 0.0 => Val::Float(x / y),
-                        (BinOp::Div, Val::Int(x), Val::Int(y)) if *y != 0 && x.unsigned_abs() < 1 << 53 && y.unsigned_abs() < 1 << 53 => Val::Float(*x as f64 / *y as f64),
+                        (BinOp::Mul, Val::Float(x), Val::Float(y)) => Val::Float(Real::new(x.get() * y.get())),
+                        (BinOp::Sub, Val::Float(x), Val::Float(y)) => Val::Float(Real::new(x.get() - y.get())),
+                        (BinOp::Div, Val::Float(x), Val::Float(y)) if y.get() != 0.0 => Val::Float(Real::new(x.get() / y.get())),
+                        (BinOp::Div, Val::Int(x), Val::Int(y)) if *y != 0 && x.unsigned_abs() < 1 << 53 && y.unsigned_abs() < 1 << 53 => Val::Float(Real::new(*x as f64 / *y as f64)),
                         (BinOp::FloorDiv, Val::Int(x), Val::Int(y)) if *y > 0 => Val::Int(x.div_euclid(*y)),
                         (BinOp::Mod, Val::Int(x), Val::Int(y)) if *y > 0 => Val::Int(x.rem_euclid(*y)),
                         (BinOp::And, Val::Int(x), Val::Int(y)) => Val::Int(x & y),
@@ -1024,7 +1063,8 @@ impl<'h> Vm<'h> {
                 }
                 Op::Cmp { op, d, a, b } => {
                     let v = match (get!(a), get!(b)) {
-                        (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => Val::Bool(int_cmp(op, *x, *y)),
+                        (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => Val::Bool(Flag::new(int_cmp(op, *x, *y))),
+                        (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => Val::bool(float_cmp(op, x.get(), y.get())),
                         (x, y) => { let (x, y) = (x.clone(), y.clone()); f.pc = pc; tri!(self.compare(op, &x, &y)) }
                     };
                     set!(d, v);
@@ -1032,7 +1072,7 @@ impl<'h> Vm<'h> {
                 Op::JCmp { op, want, a, b, t } => {
                     let r = match (get!(a), get!(b)) {
                         (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => int_cmp(op, *x, *y),
-                        (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => float_cmp(op, *x, *y),
+                        (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => float_cmp(op, x.get(), y.get()),
                         (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => x.s == y.s,
                         (Val::None, y) if op == CmpOp::Is => y.is_none(),
                         (x, Val::None) if op == CmpOp::Is => x.is_none(),
@@ -1042,13 +1082,13 @@ impl<'h> Vm<'h> {
                     if r == want { pc = t as usize }
                 }
                 Op::Not { d, a } => {
-                    let v = match get!(a) { Val::Bool(b) => !b, v => { let v = v.clone(); f.pc = pc; !tri!(self.truth(&v)) } };
-                    set!(d, Val::Bool(v));
+                    let v = match get!(a) { Val::Bool(b) => !b.get(), Val::Int(n) => *n == 0, Val::None => true, v => { let v = v.clone(); f.pc = pc; !tri!(self.truth(&v)) } };
+                    set!(d, Val::Bool(Flag::new(v)));
                 }
                 Op::Un { op, d, a } => {
                     let v = match (op, get!(a)) {
                         (UnOp::Neg, Val::Int(n)) if *n != i64::MIN => Val::Int(-n),
-                        (UnOp::Neg, Val::Float(x)) => Val::Float(-x),
+                        (UnOp::Neg, Val::Float(x)) => Val::float(-x.get()),
                         (op, v) => { let v = v.clone(); f.pc = pc; tri!(self.unary(op, &v)) }
                     };
                     set!(d, v);
@@ -1056,11 +1096,11 @@ impl<'h> Vm<'h> {
                 Op::Jmp { t } => pc = t as usize,
                 Op::Loop { t } => { pc = t as usize; if self.st.fuel < 0 { tri!(self.refill()) } }
                 Op::JT { a, t } => {
-                    let v = match get!(a) { Val::Bool(b) => *b, v => { let v = v.clone(); f.pc = pc; tri!(self.truth(&v)) } };
+                    let v = match get!(a) { Val::Bool(b) => b.get(), Val::Int(n) => *n != 0, Val::None => false, v => { let v = v.clone(); f.pc = pc; tri!(self.truth(&v)) } };
                     if v { pc = t as usize }
                 }
                 Op::JF { a, t } => {
-                    let v = match get!(a) { Val::Bool(b) => *b, v => { let v = v.clone(); f.pc = pc; tri!(self.truth(&v)) } };
+                    let v = match get!(a) { Val::Bool(b) => b.get(), Val::Int(n) => *n != 0, Val::None => false, v => { let v = v.clone(); f.pc = pc; tri!(self.truth(&v)) } };
                     if !v { pc = t as usize }
                 }
                 Op::GetAttr { d, a, n } => {
@@ -1071,7 +1111,7 @@ impl<'h> Vm<'h> {
                         if let Attrs::Vec(v) = &*at {
                             let h = co.hints[pc - 1].get() as usize;
                             match v.get(h) {
-                                Some((k, x)) if *k == n => { let c = i.class.borrow(); if c.cache_ver.get() == self.st.class_ver && !c.flags.get().data_desc { Some(x.clone()) } else { None } }
+                                Some((k, x)) if *k == n => { let c = i.class.borrow(); if c.cache_ver.get() == self.st.class_ver && c.flags.get().desc >> (n & 63) & 1 == 0 { Some(x.clone()) } else { None } }
                                 _ => { if let Some(p) = v.iter().position(|x| x.0 == n) { if p < 256 { co.hints[pc - 1].set(p as u8) } } None }
                             }
                         } else { None }
@@ -1079,6 +1119,22 @@ impl<'h> Vm<'h> {
                     if let Some(x) = hit { set!(d, x); continue }
                     let o = o.clone();
                     f.pc = pc;
+                    // a property with a Python getter: its frame runs here, without a native call
+                    if let Val::Inst(i) = &o {
+                        let c = i.cls();
+                        let fl = self.flags(&c);
+                        if fl.desc >> (n & 63) & 1 == 1 && !fl.getattribute && !fl.getattr {
+                            if let Some(Val::Other(p)) = self.class_get(&c, n) { if let Other::Property { get: Val::Func(g), .. } = &p.o {
+                                let gc = g.code.code();
+                                if !(gc.is_gen || gc.is_async) {
+                                    if self.st.fuel < 0 { tri!(self.refill()) }
+                                    let mut nf = tri!(self.bind(g, Some(&o), &[], NO_KW));
+                                    nf.ret = Ret::Reg(d);
+                                    enter!(Flow::Push(nf));
+                                }
+                            } }
+                        }
+                    }
                     let v = tri!(self.getattr(&o, n));
                     set!(d, v);
                 }
@@ -1094,7 +1150,7 @@ impl<'h> Vm<'h> {
                             };
                             let c = i.class.borrow();
                             let fl = c.flags.get();
-                            if let (Some(p), true) = (at, c.cache_ver.get() == self.st.class_ver && !fl.data_desc && !fl.setattr) {
+                            if let (Some(p), true) = (at, c.cache_ver.get() == self.st.class_ver && fl.desc >> (n & 63) & 1 == 0 && !fl.setattr) {
                                 if let Some(x) = v.take() { i.note(&x); old = Some(std::mem::replace(&mut xs[p].1, x)) }
                             }
                         }
@@ -1189,7 +1245,7 @@ impl<'h> Vm<'h> {
                 Op::Call { d, s, n } => {
                     f.pc = pc;
                     if self.st.fuel < 0 { tri!(self.refill()) }
-                    if let Some(fl) = tri!(self.op_call(f, co, d, s, n as usize, 1, NO_KW)) { return Ok(fl) }
+                    if let Some(fl) = tri!(self.op_call(f, co, d, s, n as usize, 1, NO_KW)) { enter!(fl) }
                 }
                 Op::CallKw { d, s, n, kw } => {
                     f.pc = pc;
@@ -1199,7 +1255,7 @@ impl<'h> Vm<'h> {
                     let base = s as usize + 1 + np;
                     let kws: Vec<(Sym, Val)> = names.iter().enumerate().map(|(i, k)| (*k, std::mem::take(&mut f.regs[base + i]))).collect();
                     for (i, k) in names.iter().enumerate() { if names[..i].contains(k) { bail!(self.error(s::SyntaxError, "keyword argument repeated")) } }
-                    if let Some(fl) = tri!(self.op_call(f, co, d, s, np, 1, &kws)) { return Ok(fl) }
+                    if let Some(fl) = tri!(self.op_call(f, co, d, s, np, 1, &kws)) { enter!(fl) }
                 }
                 Op::CallMethod { d, s, n, name } => {
                     f.pc = pc;
@@ -1211,7 +1267,7 @@ impl<'h> Vm<'h> {
                         Val::Inst(i) => {
                             let c = i.cls();
                             let own = match &*i.attrs.borrow() { Attrs::Vec(v) => v.iter().any(|x| x.0 == name), Attrs::Dict(_) => true };
-                            if !own { me = self.class_get(&c, name).filter(|m| matches!(m, Val::Func(_))) }
+                            if !own { me = self.class_get(&c, name).filter(|m| matches!(m, Val::Func(_)) && !c.flags.get().getattribute) }
                         }
                         Val::Other(o) => if let Other::Super { cls, me: m, ty } = &o.o {
                             if !matches!(m, Val::Class(_)) { if let Some(x @ Val::Func(_)) = self.super_get(ty, cls, name) { me = Some(x); let m = m.clone(); f.regs[si] = m } }
@@ -1219,14 +1275,15 @@ impl<'h> Vm<'h> {
                         _ => {}
                     }
                     if let Some(Val::Func(func)) = me {
-                        if let Some(fl) = tri!(self.push_func(f, d, si, n as usize + 1, &func, NO_KW)) { return Ok(fl) }
+                        if let Some(fl) = tri!(self.push_func(f, d, si, n as usize + 1, &func, NO_KW)) { enter!(fl) }
                         continue;
                     }
-                    if let Val::Module(_) | Val::Class(_) = &f.regs[si] {
+                    let look = match &f.regs[si] { Val::Module(_) | Val::Class(_) => true, Val::Inst(i) => i.class.borrow().flags.get().getattribute, _ => false };
+                    if look {
                         let o = f.regs[si].clone();
                         let c = tri!(self.getattr(&o, name));
                         f.regs[si] = c;
-                        if let Some(fl) = tri!(self.op_call(f, co, d, s, n as usize, 1, NO_KW)) { return Ok(fl) }
+                        if let Some(fl) = tri!(self.op_call(f, co, d, s, n as usize, 1, NO_KW)) { enter!(fl) }
                         continue;
                     }
                     let o = std::mem::take(&mut f.regs[si]);
@@ -1241,25 +1298,55 @@ impl<'h> Vm<'h> {
                     let mut kws = vec![];
                     if let Val::Dict(t) = std::mem::take(&mut f.regs[k as usize]) { for e in t.d.borrow().iter() { if let Some(n) = e.k.as_str() { kws.push((self.st.names.sym(&n.s), e.v.clone())) } } }
                     let callee = f.regs[fr as usize].clone();
-                    if let Val::NFunc(i) = &callee { if *i < crate::builtins::FRAME_FUNCS { self.st.cur_locals = Some(self.locals(f)); self.st.cur_mod = co.module } }
+                    if let Val::NFunc(i) = &callee { if *i < crate::builtins::FRAME_FUNCS as u64 { self.st.cur_locals = Some(self.locals(f)); self.st.cur_mod = co.module } }
                     let v = match &callee {
                         Val::Func(func) => {
-                            let regs = tri!(self.bind(func, None, &args, &kws));
-                            let nf = self.frame(func, regs, Ret::Reg(d));
+                            let mut nf = tri!(self.bind(func, None, &args, &kws));
+                            nf.ret = Ret::Reg(d);
                             let c = nf.code.code();
-                            if !(c.is_gen || c.is_async) { return Ok(Flow::Push(Box::new(nf))) }
+                            if !(c.is_gen || c.is_async) { enter!(Flow::Push(nf)) }
                             Self::make_gen(nf)
                         }
                         c => tri!(self.call(c, &args, &kws)),
                     };
                     set!(d, v);
                 }
-                Op::Ret { a } => { let v = if a < CONST { std::mem::take(&mut f.regs[a as usize]) } else { get!(a).clone() }; f.pc = pc; return Ok(Flow::Return(v)) }
+                Op::Ret { a } => {
+                    let v = if a < CONST { std::mem::take(&mut f.regs[a as usize]) } else { get!(a).clone() }; 
+                    f.pc = pc;
+                    if self.st.prof.is_none() {
+                        match f.ret {
+                            Ret::Reg(d) => { self.st.depth -= 1; self.pop_frame(f); self.put(f, d, v) }
+                            Ret::For(_, t) => {
+                                self.st.depth -= 1;
+                                if let Some(g) = &f.gen { g.state.set(GenState::Done) }
+                                self.pop_frame(f);
+                                f.pc = t as usize;
+                            }
+                            _ => return Ok(Flow::Return(v)),
+                        }
+                        // the locals of the frame that left may have been the last references
+                        if self.st.fin && has_final() { self.finalize()? }
+                        continue 'frame;
+                    }
+                    return Ok(Flow::Return(v));
+                }
                 Op::Yield { a, .. } => {
                     let v = get!(a).clone();
                     f.pc = pc;
                     if self.st.fuel < 0 { tri!(self.refill()) }
                     if let Some(g) = &f.gen { g.sub.set(false); if g.kind == Bt::AsyncGen { self.st.agen_item = true } }
+                    if let (Ret::For(d, _), true) = (&f.ret, self.st.prof.is_none()) {
+                        let d = *d;
+                        if let (Some(g), Some(up)) = (f.gen.take(), self.st.frames.pop()) {
+                            self.st.depth -= 1;
+                            g.state.set(GenState::Suspended);
+                            let old = std::mem::replace(f, up);
+                            *g.frame.borrow_mut() = Some(old);
+                            self.put(f, d, v);
+                            continue 'frame;
+                        }
+                    }
                     return Ok(Flow::Yield(v));
                 }
                 Op::YieldFrom { d, a } => {
@@ -1328,7 +1415,7 @@ impl<'h> Vm<'h> {
                                 nf.ret = Ret::For(d, t);
                                 f.pc = pc;
                                 if self.st.fuel < 0 { tri!(self.refill()) }
-                                return Ok(Flow::Push(nf));
+                                enter!(Flow::Push(nf));
                             }
                             None
                         }
@@ -1402,7 +1489,7 @@ impl<'h> Vm<'h> {
                 }
                 Op::Reraise { a } => { f.pc = pc; let e = f.regs[a as usize].clone(); return Err(Box::new(Er::Exc(e))) }
                 Op::AssertFail { a } => { let v = get!(a).clone(); f.pc = pc; let args = if v.unbound() { vec![] } else { vec![v] }; let e = self.exc(s::AssertionError, args); return Err(Box::new(Er::Exc(e))) }
-                Op::ExcMatch { d, e, t } => { let (e, t) = (get!(e).clone(), get!(t).clone()); f.pc = pc; let r = tri!(self.exc_match(&e, &t)); set!(d, Val::Bool(r)) }
+                Op::ExcMatch { d, e, t } => { let (e, t) = (get!(e).clone(), get!(t).clone()); f.pc = pc; let r = tri!(self.exc_match(&e, &t)); set!(d, Val::Bool(Flag::new(r))) }
                 Op::ExcStar { d, e, t } => {
                     let (x, t) = (f.regs[e as usize].clone(), get!(t).clone());
                     f.pc = pc;
@@ -1435,7 +1522,7 @@ impl<'h> Vm<'h> {
                     self.st.cur_exc.pop();
                     let r = tri!(r);
                     let r = if e.is_none() { false } else { tri!(self.truth(&r)) };
-                    set!(d, Val::Bool(r));
+                    set!(d, Val::Bool(Flag::new(r)));
                 }
                 Op::ExcInfo { s, e } => { let e = get!(e).clone(); let v = self.exc_info(&e); for (i, x) in v.into_iter().enumerate() { f.regs[s as usize + i] = x } }
                 Op::Format { d, a, spec, conv } => {
@@ -1465,7 +1552,7 @@ impl<'h> Vm<'h> {
                     let o = f.regs[m as usize].clone();
                     f.pc = pc;
                     if let Val::Module(i) = o {
-                        tri!(self.force_lazy(i));
+                        tri!(self.force_lazy(i as u32));
                         let all = self.st.mods[i as usize].get(s::__all__).cloned();
                         let list: Vec<(Sym, Val)> = match all {
                             Some(a) => { let xs = tri!(self.collect(&a)); let mut v = vec![]; for x in xs { if let Some(t) = x.as_str() { let n = self.sym(&t.s); let x = tri!(self.getattr(&o, n)); v.push((n, x)) } } v }
@@ -1479,7 +1566,7 @@ impl<'h> Vm<'h> {
                     f.pc = pc;
                     let ok = match v.base() { Val::List(_) | Val::Tuple(_) | Val::Range(_) => true, Val::Other(o) => matches!(o.o, Other::Deque(..)), _ => false };
                     let ok = ok && { let n = tri!(self.len(&v)); if exact { n == min as usize } else { n >= min as usize } };
-                    set!(d, Val::Bool(ok));
+                    set!(d, Val::Bool(Flag::new(ok)));
                 }
                 Op::MatchItem { d, a, i } => { let v = get!(a).clone(); f.pc = pc; let v = tri!(self.getitem(&v, &Val::Int(i as i64))); set!(d, v) }
                 Op::MatchStar { d, a, before, after } => {
@@ -1489,7 +1576,7 @@ impl<'h> Vm<'h> {
                     let v = xs[before as usize..xs.len() - after as usize].to_vec();
                     set!(d, Val::list(v));
                 }
-                Op::MatchMapping { d, a } => { let ok = matches!(get!(a).base(), Val::Dict(_)); set!(d, Val::Bool(ok)) }
+                Op::MatchMapping { d, a } => { let ok = matches!(get!(a).base(), Val::Dict(_)); set!(d, Val::Bool(Flag::new(ok))) }
                 Op::MatchKey { d, a, k } => { let (o, k) = (get!(a).clone(), get!(k).clone()); f.pc = pc; let v = if let Val::Dict(t) = o.base() { tri!(self.dict_get(t, &k)) } else { None }; set!(d, v.unwrap_or_default()) }
                 Op::MatchRest { d, a, s, n } => {
                     let o = get!(a).clone();
@@ -1500,11 +1587,12 @@ impl<'h> Vm<'h> {
                 }
                 Op::MatchClass { d, a, c, n } => { let (o, c) = (get!(a).clone(), get!(c).clone()); f.pc = pc; let v = tri!(self.match_class(&o, &c, n as usize)); set!(d, v) }
                 Op::MatchAttr { d, a, n } => { let o = get!(a).clone(); f.pc = pc; let r = self.getattr(&o, n); let v = tri!(self.catch(r, s::AttributeError)); set!(d, v.unwrap_or_default()) }
-                Op::IsUnset { d, a } => { let v = f.regs[a as usize].unbound(); set!(d, Val::Bool(v)) }
+                Op::IsUnset { d, a } => { let v = f.regs[a as usize].unbound(); set!(d, Val::Bool(Flag::new(v))) }
                 Op::TypeVar { d, n } => set!(d, Val::other(Other::TypeVar(n))),
                 Op::SetResult { a } => { let v = get!(a).clone(); self.st.result = v }
                 Op::LoadLocals { d } => { let v = self.locals(f); set!(d, Val::Dict(v)) }
             }
+        }
         }
     }
 
@@ -1537,7 +1625,7 @@ impl<'h> Vm<'h> {
             Val::NFunc(i) => {
                 let i = *i;
                 self.st.fuel -= 4;
-                if i < crate::builtins::FRAME_FUNCS { self.st.cur_locals = Some(self.locals(f)); self.st.cur_mod = co.module; self.st.cur_exc.clear(); if let Some(e) = self.handled(f) { self.st.cur_exc.push(e) } }
+                if i < crate::builtins::FRAME_FUNCS as u64 { self.st.cur_locals = Some(self.locals(f)); self.st.cur_mod = co.module; self.st.cur_exc.clear(); if let Some(e) = self.handled(f) { self.st.cur_exc.push(e) } }
                 self.guard(|vm| (crate::builtins::FUNCS[i as usize].2)(vm, &f.regs[a0..a0 + n], kw))?
             }
             Val::Bound(b) if matches!(b.f, Val::Func(_)) => {
@@ -1572,16 +1660,13 @@ impl<'h> Vm<'h> {
     fn push_func(&mut self, f: &mut Frame, d: u16, a: usize, n: usize, func: &Rc<FuncObj>, kw: Kw) -> R<Option<Flow>> {
         let c = func.code.code();
         let np = c.npos as usize;
-        let regs = if c.simple && kw.is_empty() && n == np {
-            let mut r = self.st.pool.pop().unwrap_or_default();
-            r.reserve(c.nregs as usize);
-            for x in &mut f.regs[a..a + n] { r.push(std::mem::take(x)) }
-            r.resize(c.nregs as usize, Val::Unbound);
-            r
-        } else { self.bind(func, None, &f.regs[a..a + n], kw)? };
-        let nf = self.frame(func, regs, Ret::Reg(d));
+        let nf = if c.simple && kw.is_empty() && n == np {
+            let mut nf = self.frame(func, Ret::Reg(d));
+            nf.regs[..n].swap_with_slice(&mut f.regs[a..a + n]);
+            nf
+        } else { let mut nf = self.bind(func, None, &f.regs[a..a + n], kw)?; nf.ret = Ret::Reg(d); nf };
         if c.is_gen || c.is_async { let g = Self::make_gen(nf); self.put(f, d, g); return Ok(None) }
-        Ok(Some(Flow::Push(Box::new(nf))))
+        Ok(Some(Flow::Push(nf)))
     }
 }
 

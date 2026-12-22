@@ -70,9 +70,9 @@ fn reduction(vm: &mut Vm, a: &[Val], kw: Kw, op: Red, name: &str) -> R<Val> {
     let get = |n: &str| names.iter().position(|x| *x == n).and_then(|i| p[i].clone());
     let x = arr(vm, &p[0])?;
     let (w, initial) = (get("where"), get("initial").filter(|v| !v.is_none()));
-    if w.as_ref().is_some_and(|w| !matches!(w, Val::Bool(true))) || initial.is_some() {
+    if w.as_ref().is_some_and(|w| !matches!(w, Val::Bool(Flag::T))) || initial.is_some() {
         let f = np_global(vm, "_reduce_where")?;
-        let args = [Val::str(name), x.val(), req(&p[1]), w.unwrap_or(Val::Bool(true)), initial.unwrap_or(Val::None), get("keepdims").unwrap_or(Val::Bool(false))];
+        let args = [Val::str(name), x.val(), req(&p[1]), w.unwrap_or(Val::Bool(Flag::T)), initial.unwrap_or(Val::None), get("keepdims").unwrap_or(Val::Bool(Flag::F))];
         return vm.call(&f, &args, NO_KW);
     }
     let axis = get("axis");
@@ -115,7 +115,7 @@ fn ufunc_call(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
         ufunc::unary(vm, *op, &x)?
     } else { return vm.value_err(format!("unknown ufunc {name}")) };
     let r = match dtype { Some(d) if d != r.dt => cast(vm, &r, d)?, _ => r };
-    let mask = if mask.is_none() || matches!(mask, Val::Bool(true)) { None } else { Some(from_val(vm, mask, Some(Dt::Bool))?) };
+    let mask = if mask.is_none() || matches!(mask, Val::Bool(Flag::T)) { None } else { Some(from_val(vm, mask, Some(Dt::Bool))?) };
     if out.is_none() {
         let Some(m) = mask else { return r.ret(vm) };
         // numpy leaves the unselected cells undefined; zeros are what a fresh buffer holds
@@ -531,7 +531,7 @@ fn assign(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
     index::assign_all(vm, &t, &y)?;
     Ok(Val::None)
 }
-fn shares(_: &mut Vm, a: &[Val], _: Kw) -> R<Val> { Ok(Val::Bool(matches!(a, [x, y] if matches!((as_nd(x), as_nd(y)), (Some(x), Some(y)) if x.shared(y))))) }
+fn shares(_: &mut Vm, a: &[Val], _: Kw) -> R<Val> { Ok(Val::bool(matches!(a, [x, y] if matches!((as_nd(x), as_nd(y)), (Some(x), Some(y)) if x.shared(y))))) }
 /// A numpy scalar (or array, for sequences) of the dtype with code `a[1]`.
 fn convert(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
     let [x, code] = a else { return vm.type_err("convert() takes 2 arguments") };
@@ -543,7 +543,7 @@ fn convert(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
     }
     if matches!(dt, Dt::Str(_)) { let t = vm.str(x)?; return mk_scalar(vm, dt, Val::Str(t)) }
     let x = match np_scalar(vm, x) { Some((_, v)) => v, None => match as_nd(x) { Some(n) => n.py_at(n.offset), None => x.clone() } };
-    if dt == Dt::Bool { let b = vm.truth(&x)?; return mk_scalar(vm, dt, Val::Bool(b)) }
+    if dt == Dt::Bool { let b = vm.truth(&x)?; return mk_scalar(vm, dt, Val::bool(b)) }
     let d = fill(vm, dt, std::slice::from_ref(&x))?;
     mk_scalar(vm, dt, data_val(&d, 0))
 }
@@ -585,7 +585,7 @@ fn can_cast_(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
     let [x, y] = a else { return vm.type_err("can_cast() takes 2 arguments") };
     let x = to_dtype(vm, x)?;
     let y = to_dtype(vm, y)?;
-    Ok(Val::Bool(ufunc::can_cast(x, y)))
+    Ok(Val::bool(ufunc::can_cast(x, y)))
 }
 fn matmul(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
     let [x, y] = a else { return vm.type_err("matmul() takes 2 arguments") };

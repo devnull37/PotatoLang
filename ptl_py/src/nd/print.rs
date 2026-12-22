@@ -309,8 +309,8 @@ fn single_repr(x: f32) -> String {
 /// `str(x)` for a numpy scalar of dtype `dt` holding `v`.
 pub fn scalar_str(vm: &mut Vm, dt: Dt, v: &Val) -> R<String> {
     Ok(match (dt, v) {
-        (Dt::F32, Val::Float(f)) => single_repr(*f as f32),
-        (Dt::F64, Val::Float(f)) => numfmt::float_repr(*f),
+        (Dt::F32, Val::Float(f)) => single_repr(f.get() as f32),
+        (Dt::F64, Val::Float(f)) => numfmt::float_repr(f.get()),
         _ => vm.str(v)?.s.to_string(),
     })
 }

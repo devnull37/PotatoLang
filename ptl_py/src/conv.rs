@@ -8,7 +8,7 @@ use std::rc::Rc;
 pub fn from_value(vm: &mut Vm, v: &Value) -> R<Val> {
     vm.tick(1)?;
     Ok(match v {
-        Value::None => Val::None, Value::Int(n) => Val::Int(*n), Value::Float(f) => Val::Float(*f), Value::Bool(b) => Val::Bool(*b), Value::Str(t) => Val::str(t.as_str()),
+        Value::None => Val::None, Value::Int(n) => Val::Int(*n), Value::Float(f) => Val::float(*f), Value::Bool(b) => Val::bool(*b), Value::Str(t) => Val::str(t.as_str()),
         Value::List(l) => { let mut o = Vec::with_capacity(l.len()); for i in 0..l.len() { let x = l.get_value(i as i64)?; o.push(vm.nested(|vm| from_value(vm, &x))?) } let r = ListObj::new(vec![]); for x in &o { r.note(x) } *r.v.borrow_mut() = o; Val::List(r) }
         Value::Tuple(t) => { let mut o = Vec::with_capacity(t.len()); for x in t.iter() { o.push(vm.nested(|vm| from_value(vm, x))?) } Val::tuple(o) }
         Value::Dict(d) => { let r = DictObj::new(Table::default()); for (k, x) in d.iter() { let (k, x) = vm.nested(|vm| Ok((from_value(vm, k)?, from_value(vm, x)?)))?; vm.dict_set(&r, k, x)? } Val::Dict(r) }
@@ -25,8 +25,8 @@ pub fn to_value(vm: &mut Vm, v: &Val) -> R<Value> {
     if vm.st.busy.len() > 200 { return vm.value_err("value is nested too deeply for the host") }
     let guard = |vm: &mut Vm, p: usize| -> R<()> { if vm.st.busy.contains(&p) { return vm.value_err("Circular reference detected") } vm.st.busy.push(p); Ok(()) };
     Ok(match v.base() {
-        Val::None | Val::Unbound => Value::None, Val::Bool(b) => Value::Bool(*b), Val::Int(n) => Value::Int(*n), Val::Str(t) => Value::str(&t.s),
-        Val::Float(f) if !f.is_nan() => Value::Float(*f),
+        Val::None | Val::Unbound => Value::None, Val::Bool(b) => Value::Bool(b.get()), Val::Int(n) => Value::Int(*n), Val::Str(t) => Value::str(&t.s),
+        Val::Float(f) if !f.get().is_nan() => Value::Float(f.get()),
         Val::List(l) => { let xs = l.v.borrow().clone(); guard(vm, Rc::as_ptr(l) as usize)?; let r = seq(vm, &xs); vm.st.busy.pop(); Value::List(ptl_rt::list::List::from_vec(r?)) }
         Val::Tuple(t) => { guard(vm, Rc::as_ptr(t) as usize)?; let r = seq(vm, t); vm.st.busy.pop(); Value::Tuple(ptl_rt::list::Tuple::new(r?)) }
         Val::Set(x) => { let xs: Vec<Val> = x.t.borrow().iter().map(|e| e.1.clone()).collect(); let r = seq(vm, &xs)?; Value::Set(ptl_rt::set::Set::from_values(r)?) }

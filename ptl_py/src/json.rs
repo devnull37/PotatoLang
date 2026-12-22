@@ -71,10 +71,10 @@ fn emit(vm: &mut Vm, o: &mut Out, v: &Val) -> R<()> {
     if o.o.len() > o.paid + (1 << 14) { let n = o.o.len() - o.paid; o.paid = o.o.len(); vm.room(n)? }
     let rejected = matches!(v, Val::Inst(_)) && crate::nd::json_rejects(vm, v);
     match if rejected { v } else { v.base() } {
-        Val::None => o.o.push_str("null"), Val::Bool(b) => o.o.push_str(if *b { "true" } else { "false" }),
+        Val::None => o.o.push_str("null"), Val::Bool(b) => o.o.push_str(if b.get() { "true" } else { "false" }),
         Val::Int(n) => push_int(&mut o.o, *n),
         Val::Big(b) => { let t = vm.repr(&Val::Big(b.clone()))?; o.o.push_str(&t) }
-        Val::Float(f) => { let t = float(vm, *f, o.nan)?; o.o.push_str(&t) }
+        Val::Float(f) => { let t = float(vm, f.get(), o.nan)?; o.o.push_str(&t) }
         Val::Str(t) => { vm.tick(t.s.len() as u64 / 16)?; escape(&mut o.o, &t.s, o.ascii) }
         Val::List(l) => { let l = l.clone(); enter(vm, o, Rc::as_ptr(&l) as usize)?; let r = array(vm, o, &mut |i| l.v.borrow().get(i).cloned()); o.open.pop(); return r }
         Val::Tuple(t) => { let t = t.clone(); enter(vm, o, Rc::as_ptr(&t) as usize)?; let r = array(vm, o, &mut |i| t.v.get(i).cloned()); o.open.pop(); return r }
@@ -124,7 +124,7 @@ fn object(vm: &mut Vm, o: &mut Out, d: &Rc<DictObj>) -> R<()> {
     for (k, x) in &es {
         let text = match k.base() {
             Val::Str(_) => None,
-            Val::Float(f) => Some(float(vm, *f, o.nan)?), Val::Bool(b) => Some(if *b { "true" } else { "false" }.into()), Val::None => Some("null".into()),
+            Val::Float(f) => Some(float(vm, f.get(), o.nan)?), Val::Bool(b) => Some(if b.get() { "true" } else { "false" }.into()), Val::None => Some("null".into()),
             b @ (Val::Int(_) | Val::Big(_)) => { let b = b.clone(); Some(vm.repr(&b)?) }
             _ => { if o.skip { continue } let t = vm.type_name(k); return vm.type_err(format!("keys must be str, int, float, bool or None, not {t}")) }
         };
@@ -202,7 +202,7 @@ fn value(vm: &mut Vm, i: &mut In) -> R<Val> {
         }
         Some(b'-' | b'0'..=b'9') => number(vm, i),
         _ => {
-            for (w, v) in [("null", Val::None), ("true", Val::Bool(true)), ("false", Val::Bool(false)), ("NaN", Val::Float(f64::NAN)), ("Infinity", Val::Float(f64::INFINITY))] {
+            for (w, v) in [("null", Val::None), ("true", Val::Bool(Flag::T)), ("false", Val::Bool(Flag::F)), ("NaN", Val::float(f64::NAN)), ("Infinity", Val::float(f64::INFINITY))] {
                 if i.b[at..].starts_with(w.as_bytes()) { i.p += w.len(); return if let (Val::Float(_), Some(f)) = (&v, i.constant) { vm.call1(f, &Val::str(w)) } else { Ok(v) } }
             }
             fail(vm, i, "Expecting value", at)
@@ -215,7 +215,7 @@ fn number(vm: &mut Vm, i: &mut In) -> R<Val> {
     let d = |p: usize| i.b.get(p).is_some_and(u8::is_ascii_digit);
     if i.b[p] == b'-' {
         p += 1;
-        if i.b[p..].starts_with(b"Infinity") { i.p = p + 8; return match i.constant { Some(f) => vm.call1(f, &Val::str("-Infinity")), None => Ok(Val::Float(f64::NEG_INFINITY)) } }
+        if i.b[p..].starts_with(b"Infinity") { i.p = p + 8; return match i.constant { Some(f) => vm.call1(f, &Val::str("-Infinity")), None => Ok(Val::float(f64::NEG_INFINITY)) } }
     }
     if !d(p) { return fail(vm, i, "Expecting value", at) }
     if i.b[p] == b'0' { p += 1 } else { while d(p) { p += 1 } }
@@ -231,7 +231,7 @@ fn number(vm: &mut Vm, i: &mut In) -> R<Val> {
         return vm.construct(&c, &[Val::str(t)], NO_KW);
     }
     if let Some(f) = i.float { return vm.call1(f, &Val::str(t)) }
-    Ok(Val::Float(t.parse().unwrap_or(f64::NAN)))
+    Ok(Val::float(t.parse().unwrap_or(f64::NAN)))
 }
 /// The rest of a string whose opening quote was read.
 fn string(vm: &mut Vm, i: &mut In) -> R<String> {

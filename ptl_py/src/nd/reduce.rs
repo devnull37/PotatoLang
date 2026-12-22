@@ -129,9 +129,9 @@ fn obj_lanes(vm: &mut Vm, op: Red, l: &Lanes, ddof: f64) -> R<Vec<Val>> {
                     if op != Red::Mean {
                         let mut s = Val::Int(0);
                         for x in lane { let d = vm.binop(BinOp::Sub, x, &mean, false)?; let q = vm.binop(BinOp::Mul, &d, &d, false)?; s = vm.binop(BinOp::Add, &s, &q, false)? }
-                        let n = Val::Float(lane.len() as f64 - ddof);
+                        let n = Val::float(lane.len() as f64 - ddof);
                         acc = vm.binop(BinOp::Div, &s, &n, false)?;
-                        if op == Red::Std { acc = Val::Float(vm.to_f64(&acc)?.sqrt()) }
+                        if op == Red::Std { acc = Val::float(vm.to_f64(&acc)?.sqrt()) }
                     }
                 }
             }
@@ -175,7 +175,7 @@ fn in_pieces(vm: &mut Vm, op: Red, a: &Nd, axes: Option<&[usize]>, d: usize, kee
     let Some(mut r) = acc else { return vm.value_err("nothing to reduce") };
     if op == Red::Mean {
         let n: usize = (0..a.ndim()).filter(|&i| reduced(i)).map(|i| a.shape[i]).product();
-        r = ufunc::binary(vm, ufunc::Bin::Div, ufunc::Opnd::Arr(r), ufunc::Opnd::Weak(Kind::F, Val::Float(n as f64)))?;
+        r = ufunc::binary(vm, ufunc::Bin::Div, ufunc::Opnd::Arr(r), ufunc::Opnd::Weak(Kind::F, Val::float(n as f64)))?;
     }
     if keepdims { return Ok(r) }
     let shape: Vec<usize> = (0..a.ndim()).filter(|&i| !reduced(i)).map(|i| a.shape[i]).collect();

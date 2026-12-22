@@ -1,5 +1,7 @@
 """Comma separated values."""
 
+import _csv
+
 __all__ = ['QUOTE_MINIMAL', 'QUOTE_ALL', 'QUOTE_NONNUMERIC', 'QUOTE_NONE', 'QUOTE_STRINGS',
            'QUOTE_NOTNULL', 'Error', 'Dialect', 'excel', 'excel_tab', 'unix_dialect', 'reader',
            'writer', 'register_dialect', 'unregister_dialect', 'get_dialect', 'list_dialects',
@@ -178,14 +180,9 @@ class _Reader:
         escape = options.escapechar
         if (self._fast and (quote is None or quote not in line)
                 and (escape is None or escape not in line)):
-            if line[-2:] == '\r\n':
-                body = line[:-2]
-            elif line[-1:] == '\n' or line[-1:] == '\r':
-                body = line[:-1]
-            else:
-                body = line
-            if '\n' not in body and '\r' not in body:
-                return body.split(options.delimiter) if body else []
+            row = _csv.split(line, options.delimiter)
+            if row is not None:
+                return row
         return self._parse(line)
 
     def _parse(self, line):
@@ -326,6 +323,9 @@ class _Writer:
             if c not in breaks:
                 breaks.append(c)
         self._breaks = tuple(breaks)
+        # Rows of plain values are made in one step.
+        self._fast = (options.quoting == QUOTE_MINIMAL and options.escapechar is None
+                      and options.doublequote and not options.skipinitialspace)
 
     def _escape(self, text, chars):
         escape = self.dialect.escapechar
@@ -339,6 +339,11 @@ class _Writer:
         return ''.join(out)
 
     def writerow(self, row):
+        if self._fast:
+            options = self.dialect
+            text = _csv.join(row, options.delimiter, options.quotechar, options.lineterminator)
+            if text is not None:
+                return self._write(text)
         try:
             values = iter(row)
         except TypeError:

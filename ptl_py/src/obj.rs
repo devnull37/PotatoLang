@@ -186,8 +186,9 @@ impl Vm<'_> {
         f.eq = has(s::__eq__).is_some();
         f.slots = std::iter::once(c).chain(&c.mro).all(|k| k.builtin || k.dict.borrow().contains_key(&s::__slots__));
         for k in std::iter::once(c).chain(&c.mro) {
-            for v in k.dict.borrow().values() { if self.is_data_desc(v) { f.data_desc = true } }
+            for (n, v) in k.dict.borrow().iter() { if self.is_data_desc(v) { f.desc |= 1 << (n & 63) } }
         }
+        if f.getattribute { f.desc = !0 }
         if let Some(a) = has(s::__abstractmethods__) { f.abstract_ = match a.base() { Val::Set(x) => x.t.borrow().used > 0, Val::Tuple(t) => !t.is_empty(), Val::List(t) => !t.v.borrow().is_empty(), _ => false } }
         c.flags.set(f);
     }
@@ -318,13 +319,13 @@ impl Vm<'_> {
                 if let Some(v) = self.st.mods[*m as usize].get(n) { return Ok(v.clone()) }
                 match n {
                     s::__name__ => return Ok(Val::string(self.st.mods[*m as usize].name.clone())),
-                    s::__dict__ => { self.force_lazy(*m)?; return Ok(Val::Dict(self.globals_dict(*m))) }
+                    s::__dict__ => { self.force_lazy(*m as u32)?; return Ok(Val::Dict(self.globals_dict(*m as u32))) }
                     s::__doc__ => return Ok(Val::None),
                     s::__class__ => return Ok(Val::Class(bt_class(Bt::Module))),
                     s::__file__ => return Ok(Val::string(format!("{}.py", self.st.mods[*m as usize].name))),
                     _ => {}
                 }
-                if let Some(v) = crate::mods::lazy_attr(self, *m, n)? { return Ok(v) }
+                if let Some(v) = crate::mods::lazy_attr(self, *m as u32, n)? { return Ok(v) }
                 // a module's own `__getattr__(name)`
                 let hook = if self.st.mods[*m as usize].native { None } else { self.st.mods[*m as usize].get(s::__getattr__).cloned() };
                 if let Some(h) = hook { let k = Val::Str(self.name_str(n)); return self.nested(|vm| vm.call(&h, &[k], NO_KW)) }
@@ -350,7 +351,7 @@ impl Vm<'_> {
     fn inst_getattr(&mut self, o: &Val, i: &Rc<InstObj>, c: &Rc<ClassObj>, fl: ClassFlags, n: Sym) -> R<Val> {
         // a class without a text of its own has none: `__doc__` is not inherited
         let t = if n == s::__doc__ && !c.builtin && !c.dict.borrow().contains_key(&n) { Some(Val::None) } else { self.class_get(c, n) };
-        if fl.data_desc { if let Some(v) = &t { if self.is_data_desc(v) { let v = v.clone(); return self.bind_attr(v, o, c) } } }
+        if fl.desc != 0 { if let Some(v) = &t { if self.is_data_desc(v) { let v = v.clone(); return self.bind_attr(v, o, c) } } }
         if let Some(v) = self.own_attr(i, n) { return Ok(v) }
         if let Some(v) = t { return self.bind_attr(v, o, c) }
         if let Load::Exc(_) = &i.load { if let Some(v) = self.exc_getattr(o, i, n)? { return Ok(v) } }
@@ -362,10 +363,10 @@ impl Vm<'_> {
             _ => {}
         }
         if let Load::Val(v) = &i.load {
-            if crate::types::has_method(bt(v), n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(bt(v), n), me: o.clone() }))) }
+            if crate::types::has_method(bt(v), n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(bt(v), n)), me: o.clone() }))) }
             if let Val::Int(_) | Val::Float(_) | Val::Big(_) | Val::Other(_) | Val::Dict(_) = v { let v = v.clone(); let r = self.native_getattr(&v, n); if let Some(v) = self.catch(r, s::AttributeError)? { return Ok(v) } }
         }
-        if crate::types::has_method(if matches!(i.load, Load::Exc(_)) { Bt::Exc } else { Bt::Object }, n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Bt::Object, n), me: o.clone() }))) }
+        if crate::types::has_method(if matches!(i.load, Load::Exc(_)) { Bt::Exc } else { Bt::Object }, n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(Bt::Object, n)), me: o.clone() }))) }
         self.no_attr(o, n)
     }
     fn exc_getattr(&mut self, o: &Val, i: &Rc<InstObj>, n: Sym) -> R<Option<Val>> {
@@ -377,7 +378,7 @@ impl Vm<'_> {
             s::args => Val::tuple(d.borrow().args.clone()),
             s::__cause__ => d.borrow().cause.clone().unwrap_or(Val::None),
             s::__context__ => d.borrow().context.clone().unwrap_or(Val::None),
-            s::__suppress_context__ => Val::Bool(d.borrow().suppress),
+            s::__suppress_context__ => Val::bool(d.borrow().suppress),
             s::__traceback__ => if d.borrow().tb.is_empty() { Val::None } else { Val::other(Other::Traceback(o.clone())) },
             s::value if is(s::StopIteration) => arg(0),
             s::code_ if is(s::SystemExit) => { let a = d.borrow().args.clone(); if a.len() > 1 { Val::tuple(a) } else { arg(0) } }
@@ -416,17 +417,17 @@ impl Vm<'_> {
                 let mut t = Table::default();
                 let order = c.order.borrow().clone();
                 for k in order { if let Some(v) = c.dict.borrow().get(&k).cloned() { let k = self.name_str(k); t.push(k.hash(), Val::Str(k), v) } }
-                if c.builtin { for k in crate::types::method_names(c.native) { let ks = self.name_str(*k); t.push(ks.hash(), Val::Str(ks), Val::NMethod(c.native, *k)) } }
+                if c.builtin { for k in crate::types::method_names(c.native) { let ks = self.name_str(*k); t.push(ks.hash(), Val::Str(ks), Val::NMethod(Meth::new(c.native, *k))) } }
                 return Ok(Val::other(Other::Proxy(Val::dict(t))));
             }
             s::__flags__ => return Ok(Val::Int(0)),
             _ => {}
         }
-        if crate::types::has_class_method(c.native, n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Bt::Type, n), me: o.clone() }))) }
-        if n == s::__new__ { return Ok(Val::NMethod(c.native, n)) }
-        if crate::types::has_method(c.native, n) { return Ok(Val::NMethod(c.native, n)) }
-        if crate::types::has_method(Bt::Type, n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Bt::Type, n), me: o.clone() }))) }
-        if crate::types::has_method(Bt::Object, n) { return Ok(Val::NMethod(Bt::Object, n)) }
+        if crate::types::has_class_method(c.native, n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(Bt::Type, n)), me: o.clone() }))) }
+        if n == s::__new__ { return Ok(Val::NMethod(Meth::new(c.native, n))) }
+        if crate::types::has_method(c.native, n) { return Ok(Val::NMethod(Meth::new(c.native, n))) }
+        if crate::types::has_method(Bt::Type, n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(Bt::Type, n)), me: o.clone() }))) }
+        if crate::types::has_method(Bt::Object, n) { return Ok(Val::NMethod(Meth::new(Bt::Object, n))) }
         self.no_attr(o, n)
     }
 
@@ -464,7 +465,7 @@ impl Vm<'_> {
             }
             s::__type_params__ => Val::tuple(vec![]),
             s::__class__ => Val::Class(bt_class(Bt::Function)),
-            s::__get__ | s::__call__ => Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Bt::Function, n), me: o.clone() })),
+            s::__get__ | s::__call__ => Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(Bt::Function, n)), me: o.clone() })),
             _ => return self.no_attr(o, n),
         })
     }
@@ -476,7 +477,7 @@ impl Vm<'_> {
             Val::Bound(b) => {
                 match n { s::__self__ => return Ok(b.me.clone()), s::__func__ => return Ok(b.f.clone()), s::__call__ => return Ok(o.clone()), _ => {} }
                 let f = b.f.clone();
-                if let Val::NMethod(_, m) = &f { match n { s::__name__ | s::__qualname__ => return Ok(self.name_val(*m)), s::__doc__ | s::__module__ => return Ok(Val::None), _ => {} } }
+                if let Val::NMethod(m) = &f { match n { s::__name__ | s::__qualname__ => return Ok(self.name_val(m.name())), s::__doc__ | s::__module__ => return Ok(Val::None), _ => {} } }
                 return self.nested(|vm| vm.getattr(&f, n));
             }
             Val::NFunc(i) => {
@@ -484,20 +485,20 @@ impl Vm<'_> {
                 match n { s::__name__ | s::__qualname__ => return Ok(Val::str(name)), s::__module__ => return Ok(Val::str(m)), s::__doc__ => return Ok(Val::None), s::__self__ => return Ok(Val::None), _ => {} }
                 if let Some(v) = crate::mods::func_attr(self, name, n) { return Ok(v) }
             }
-            Val::NMethod(t, m) => match n {
-                s::__name__ => return Ok(self.name_val(*m)), s::__qualname__ => { let t = format!("{}.{}", bt_name(*t), self.nm(*m)); return Ok(Val::string(t)) }
-                s::__doc__ => return Ok(Val::None), s::__objclass__ => return Ok(Val::Class(bt_class(*t))), _ => {}
+            Val::NMethod(m) => match n {
+                s::__name__ => return Ok(self.name_val(m.name())), s::__qualname__ => { let t = format!("{}.{}", bt_name(m.of()), self.nm(m.name())); return Ok(Val::string(t)) }
+                s::__doc__ => return Ok(Val::None), s::__objclass__ => return Ok(Val::Class(bt_class(m.of()))), _ => {}
             },
             Val::Other(x) => { if let Some(v) = self.other_getattr(o, x, n)? { return Ok(v) } }
-            Val::Int(_) | Val::Bool(_) | Val::Big(_) => match n { s::real | s::numerator => return Ok(match o { Val::Bool(b) => Val::Int(*b as i64), v => v.clone() }), s::imag => return Ok(Val::Int(0)), s::denominator => return Ok(Val::Int(1)), _ => {} },
-            Val::Float(_) => match n { s::real => return Ok(o.clone()), s::imag => return Ok(Val::Float(0.0)), _ => {} },
+            Val::Int(_) | Val::Bool(_) | Val::Big(_) => match n { s::real | s::numerator => return Ok(match o { Val::Bool(b) => Val::Int(b.get() as i64), v => v.clone() }), s::imag => return Ok(Val::Int(0)), s::denominator => return Ok(Val::Int(1)), _ => {} },
+            Val::Float(_) => match n { s::real => return Ok(o.clone()), s::imag => return Ok(Val::float(0.0)), _ => {} },
             Val::Range(r) => match n { s::start => return Ok(Val::Int(r.start)), s::stop => return Ok(Val::Int(r.stop)), s::step => return Ok(Val::Int(r.step)), _ => {} },
             Val::Slice(r) => match n { s::start => return Ok(r.a.clone()), s::stop => return Ok(r.b.clone()), s::step => return Ok(r.c.clone()), _ => {} },
             Val::Dict(d) if d.isdefault && n == s::default_factory => return Ok(d.factory.borrow().clone().unwrap_or(Val::None)),
             Val::Gen(g) => match n {
                 s::__name__ => return Ok(self.name_val(g.code.code().name)), s::__qualname__ => return Ok(Val::str(&g.code.code().qualname)),
-                s::gi_running | s::cr_running | s::ag_running => return Ok(Val::Bool(g.state.get() == GenState::Running)),
-                s::gi_suspended | s::cr_suspended => return Ok(Val::Bool(g.state.get() == GenState::Suspended)),
+                s::gi_running | s::cr_running | s::ag_running => return Ok(Val::bool(g.state.get() == GenState::Running)),
+                s::gi_suspended | s::cr_suspended => return Ok(Val::bool(g.state.get() == GenState::Suspended)),
                 s::gi_code | s::cr_code => return Ok(Val::other(Other::Code(g.code.clone()))),
                 s::gi_frame | s::cr_frame => return Ok(if g.state.get() == GenState::Done { Val::None } else { Val::other(Other::Code(g.code.clone())) }), _ => {}
             },
@@ -506,32 +507,32 @@ impl Vm<'_> {
         }
         match n { s::__class__ => return Ok(Val::Class(self.class_of(o))), s::__doc__ => return Ok(Val::None), _ => {} }
         let t = bt(o);
-        if crate::types::has_method(t, n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(t, n), me: o.clone() }))) }
-        if crate::types::has_method(Bt::Object, n) && n != s::__dict__ { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Bt::Object, n), me: o.clone() }))) }
+        if crate::types::has_method(t, n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(t, n)), me: o.clone() }))) }
+        if crate::types::has_method(Bt::Object, n) && n != s::__dict__ { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(Bt::Object, n)), me: o.clone() }))) }
         self.no_attr(o, n)
     }
 
     fn other_getattr(&mut self, o: &Val, x: &Rc<OtherObj>, n: Sym) -> R<Option<Val>> {
         Ok(Some(match &x.o {
-            Other::Complex(a, b) => match n { s::real => Val::Float(*a), s::imag => Val::Float(*b), _ => return Ok(None) },
+            Other::Complex(a, b) => match n { s::real => Val::float(*a), s::imag => Val::float(*b), _ => return Ok(None) },
             Other::Super { cls, me, ty } => {
                 if let Some(v) = self.super_get(ty, cls, n) {
                     if let Val::Class(c) = me { if !matches!(&v, Val::Other(o) if matches!(o.o, Other::ClassM(_))) && !(c.meta.as_ref().is_some_and(|m| Rc::ptr_eq(m, ty)) || Rc::ptr_eq(ty, &bt_class(Bt::Type))) { return self.bind_class_attr(v, ty).map(Some) } }
                     return self.bind_attr(v, me, ty).map(Some);
                 }
                 if n == s::__class__ { return Ok(Some(Val::Class(bt_class(Bt::Super)))) }
-                if n == s::__init_subclass__ || n == s::__new__ { return Ok(Some(if n == s::__new__ { Val::NMethod(ty.native, n) } else { Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Bt::Type, n), me: me.clone() })) })) }
+                if n == s::__init_subclass__ || n == s::__new__ { return Ok(Some(if n == s::__new__ { Val::NMethod(Meth::new(ty.native, n)) } else { Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(Bt::Type, n)), me: me.clone() })) })) }
                 let native = match me { Val::Inst(_) => ty.native, Val::Class(_) => Bt::Type, m => bt(m) };
                 if let Val::Inst(i) = me { if matches!(i.load, Load::Exc(_)) { if let Some(v) = self.exc_getattr(me, &i.clone(), n)? { return Ok(Some(v)) } } }
-                if crate::types::has_method(native, n) { return Ok(Some(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(native, n), me: me.clone() })))) }
-                if crate::types::has_method(Bt::Object, n) { return Ok(Some(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Bt::Object, n), me: me.clone() })))) }
+                if crate::types::has_method(native, n) { return Ok(Some(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(native, n)), me: me.clone() })))) }
+                if crate::types::has_method(Bt::Object, n) { return Ok(Some(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(Bt::Object, n)), me: me.clone() })))) }
                 let t = format!("'super' object has no attribute '{}'", self.nm(n));
                 return self.err(s::AttributeError, t);
             }
             Other::Property { get, set, del, doc } => match n {
                 s::fget => get.clone(), s::fset => set.clone(), s::fdel => del.clone(),
                 s::__doc__ => { let d = doc.borrow().clone(); if d.is_none() && !get.is_none() { let g = get.clone(); return self.nested(|vm| vm.getattr(&g, n)).map(Some) } d }
-                s::__isabstractmethod__ => { let g = get.clone(); let r = self.nested(|vm| vm.getattr(&g, n)); self.catch(r, s::AttributeError)?.unwrap_or(Val::Bool(false)) }
+                s::__isabstractmethod__ => { let g = get.clone(); let r = self.nested(|vm| vm.getattr(&g, n)); self.catch(r, s::AttributeError)?.unwrap_or(Val::Bool(Flag::F)) }
                 s::__name__ => { let g = get.clone(); return self.nested(|vm| vm.getattr(&g, n)).map(Some) }
                 _ => return Ok(None),
             },
@@ -575,18 +576,18 @@ impl Vm<'_> {
             },
             Other::Union(v) if n == s::__args__ => Val::tuple(v.clone()),
             Other::Hash { alg, .. } => match n { s::name => Val::str(alg.split(':').next().unwrap_or(alg)), s::digest_size => Val::Int(crate::mods::digest_size(alg) as i64), s::block_size => Val::Int(crate::mods::block_size(alg) as i64), _ => return Ok(None) },
-            Other::File(f) => match n { s::name => Val::str(&f.borrow().path), s::closed => Val::Bool(f.borrow().closed), s::mode => Val::str(&f.borrow().mode), s::encoding => Val::str(f.borrow().encoding.as_ref().map_or("UTF-8", |e| e.0.as_str())), _ => return Ok(None) },
+            Other::File(f) => match n { s::name => Val::str(&f.borrow().path), s::closed => Val::bool(f.borrow().closed), s::mode => Val::str(&f.borrow().mode), s::encoding => Val::str(f.borrow().encoding.as_ref().map_or("UTF-8", |e| e.0.as_str())), _ => return Ok(None) },
             Other::Memory(m) => match n {
-                s::nbytes => Val::Int(m.len as i64), s::itemsize => Val::Int(1), s::ndim => Val::Int(1), s::format => Val::str("B"), s::readonly => Val::Bool(m.readonly()),
+                s::nbytes => Val::Int(m.len as i64), s::itemsize => Val::Int(1), s::ndim => Val::Int(1), s::format => Val::str("B"), s::readonly => Val::bool(m.readonly()),
                 s::shape => Val::tuple(vec![Val::Int(m.len as i64)]), s::strides => Val::tuple(vec![Val::Int(m.step as i64)]), s::suboffsets => Val::tuple(vec![]),
-                s::contiguous | s::c_contiguous | s::f_contiguous => Val::Bool(m.step == 1 || m.len < 2),
+                s::contiguous | s::c_contiguous | s::f_contiguous => Val::bool(m.step == 1 || m.len < 2),
                 s::obj => m.base.clone(),
                 _ => return Ok(None),
             },
-            Other::StringIO(b) if n == s::closed => Val::Bool(b.borrow().2),
-            Other::BytesIO(b) if n == s::closed => Val::Bool(b.borrow().2),
+            Other::StringIO(b) if n == s::closed => Val::bool(b.borrow().2),
+            Other::BytesIO(b) if n == s::closed => Val::bool(b.borrow().2),
             Other::Stream(k) if n == s::buffer && *k < 3 => Val::other(Other::Stream(*k + 3)),
-            Other::Stream(k) => match n { s::name => Val::str(["<stdin>", "<stdout>", "<stderr>"][(*k % 3) as usize]), s::encoding => Val::str("utf-8"), s::closed => Val::Bool(false), s::errors => Val::str("strict"), _ => return Ok(None) },
+            Other::Stream(k) => match n { s::name => Val::str(["<stdin>", "<stdout>", "<stderr>"][(*k % 3) as usize]), s::encoding => Val::str("utf-8"), s::closed => Val::Bool(Flag::F), s::errors => Val::str("strict"), _ => return Ok(None) },
             Other::Code(c) => { let c = c.clone(); return Ok(crate::builtins::code_attr(self, &c, n)) }
             Other::Traceback(e) => { let e = e.clone(); return Ok(crate::builtins::tb_attr(self, &e, n)) }
             Other::TypeVar(t) => match n { s::__name__ => { let t = *t; self.name_val(t) } s::__constraints__ => Val::tuple(vec![]), s::__bound__ => Val::None, _ => return Ok(None) },
@@ -665,7 +666,7 @@ impl Vm<'_> {
         let Val::Inst(i) = o else { return self.setattr(o, n, v) };
         let c = i.cls();
         let fl = self.flags(&c);
-        if fl.data_desc {
+        if fl.desc != 0 {
             if let Some(d) = self.class_get(&c, n) {
                 match &d {
                     Val::Other(x) => if let Other::Property { set, .. } = &x.o {
@@ -789,7 +790,8 @@ impl Vm<'_> {
         match o {
             Val::Inst(i) => {
                 let c = i.cls();
-                if self.own_attr(i, n).is_none() {
+                let hooked = self.flags(&c).getattribute && !self.nm(n).starts_with("__");
+                if !hooked && self.own_attr(i, n).is_none() {
                     match self.class_get(&c, n) {
                         Some(m @ Val::Func(_)) => { let mut v = Vec::with_capacity(args.len() + 1); v.push(o.clone()); v.extend_from_slice(args); return self.nested(|vm| vm.call(&m, &v, kw)) }
                         None if !self.flags(&c).getattr && !self.flags(&c).getattribute => {
@@ -969,9 +971,10 @@ impl Vm<'_> {
         ns.d.borrow_mut().set_str("__qualname__", Val::str(&code.code().qualname));
         if let Some(d) = &code.code().doc { ns.d.borrow_mut().set_str("__doc__", Val::str(d)) }
         let c = code.code();
-        let mut regs = vec![Val::Unbound; c.nregs as usize];
-        for (i, x) in f.closure.iter().enumerate() { regs[c.free_base as usize + i] = Val::Cell(x.clone()) }
-        let cell = self.nested(|vm| vm.run(Frame { code: code.clone(), regs, pc: 0, excs: vec![], ret: Ret::Entry, gen: None, ns: Some(ns.clone()), sent: Val::Unbound, throw: None }))?;
+        let mut nf = self.fresh(&code, Ret::Entry);
+        for (i, x) in f.closure.iter().enumerate() { nf.regs[c.free_base as usize + i] = Val::Cell(x.clone()) }
+        nf.ns = Some(ns.clone());
+        let cell = self.nested(|vm| vm.run(nf))?;
         if replaced { ns.d.borrow_mut().set_str("__orig_bases__", Val::tuple(orig)) }
         if let Val::Cell(_) = &cell { ns.d.borrow_mut().set_str("__classcell__", cell.clone()) }
         let args = [name, bases, Val::Dict(ns)];
@@ -1120,7 +1123,7 @@ impl Vm<'_> {
             out.extend(crate::types::method_names(Bt::Object).iter().map(|n| vm.nm(**n).to_string()));
         };
         match o {
-            Val::Module(m) => { self.force_lazy(*m)?; let md = &self.st.mods[*m as usize]; out.extend(md.names.iter().zip(&md.g).filter(|x| !x.1.unbound()).map(|x| self.nm(*x.0).to_string())) }
+            Val::Module(m) => { self.force_lazy(*m as u32)?; let md = &self.st.mods[*m as usize]; out.extend(md.names.iter().zip(&md.g).filter(|x| !x.1.unbound()).map(|x| self.nm(*x.0).to_string())) }
             Val::Class(c) => add(self, c, &mut out),
             Val::Inst(i) => {
                 let c = i.cls();
@@ -1145,8 +1148,8 @@ impl Vm<'_> {
         let a = match v {
             Val::Inst(i) => return 0x7f00_0000_0000 + i.id as i64 * 16, Val::Func(f) => return 0x7f00_0000_0000 + f.id as i64 * 16, Val::Gen(f) => return 0x7f00_0000_0000 + f.id as i64 * 16,
             Val::Class(f) => return 0x5500_0000_0000 + f.id as i64 * 16, Val::Other(f) => return 0x7f00_0000_0000 + f.id as i64 * 16,
-            Val::Int(n) => return 0x1000_0000 + n.wrapping_mul(32), Val::None => return 0x9000, Val::Bool(b) => return 0x9100 + *b as i64 * 32, Val::Ellipsis => return 0x9200, Val::NotImpl => return 0x9300, Val::Unbound => return 0,
-            Val::Float(x) => return (x.to_bits() >> 8) as i64, Val::NFunc(i) => return 0xa000 + *i as i64 * 16, Val::NMethod(a, b) => return 0x20_0000 + (*a as i64 * 65536 + *b as i64) * 16, Val::Module(m) => return 0x30_0000 + *m as i64 * 16,
+            Val::Int(n) => return 0x1000_0000 + n.wrapping_mul(32), Val::None => return 0x9000, Val::Bool(b) => return 0x9100 + b.get() as i64 * 32, Val::Ellipsis => return 0x9200, Val::NotImpl => return 0x9300, Val::Unbound => return 0,
+            Val::Float(x) => return (x.get().to_bits() >> 8) as i64, Val::NFunc(i) => return 0xa000 + *i as i64 * 16, Val::NMethod(m) => return 0x20_0000 + (m.of() as i64 * 65536 + m.name() as i64) * 16, Val::Module(m) => return 0x30_0000 + *m as i64 * 16,
             Val::Str(x) => Rc::as_ptr(x) as usize, Val::Big(x) => Rc::as_ptr(x) as usize, Val::Bytes(x) => Rc::as_ptr(x) as usize, Val::List(x) => Rc::as_ptr(x) as usize, Val::Tuple(x) => Rc::as_ptr(x) as usize,
             Val::Dict(x) => Rc::as_ptr(x) as usize, Val::Set(x) => Rc::as_ptr(x) as usize, Val::Range(x) => Rc::as_ptr(x) as usize, Val::Slice(x) => Rc::as_ptr(x) as usize, Val::Bound(x) => Rc::as_ptr(x) as usize,
             Val::Iter(x) => Rc::as_ptr(x) as usize, Val::Cell(x) => Rc::as_ptr(x) as usize,

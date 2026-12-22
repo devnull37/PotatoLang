@@ -355,9 +355,9 @@ pub fn esize(dt: Dt) -> usize {
 /// The plain Python value of an element.
 pub fn data_val(d: &Data, i: usize) -> Val {
     let r = match d {
-        Data::Bool(v) => v.get(i).map(|x| Val::Bool(*x)), Data::I8(v) => v.get(i).map(|x| Val::Int(*x as i64)), Data::I16(v) => v.get(i).map(|x| Val::Int(*x as i64)), Data::I32(v) => v.get(i).map(|x| Val::Int(*x as i64)),
+        Data::Bool(v) => v.get(i).map(|x| Val::bool(*x)), Data::I8(v) => v.get(i).map(|x| Val::Int(*x as i64)), Data::I16(v) => v.get(i).map(|x| Val::Int(*x as i64)), Data::I32(v) => v.get(i).map(|x| Val::Int(*x as i64)),
         Data::I64(v) => v.get(i).map(|x| Val::Int(*x)), Data::U8(v) => v.get(i).map(|x| Val::Int(*x as i64)), Data::U16(v) => v.get(i).map(|x| Val::Int(*x as i64)), Data::U32(v) => v.get(i).map(|x| Val::Int(*x as i64)),
-        Data::U64(v) => v.get(i).map(|x| Val::i128(*x as i128)), Data::F32(v) => v.get(i).map(|x| Val::Float(*x as f64)), Data::F64(v) => v.get(i).map(|x| Val::Float(*x)),
+        Data::U64(v) => v.get(i).map(|x| Val::i128(*x as i128)), Data::F32(v) => v.get(i).map(|x| Val::float(*x as f64)), Data::F64(v) => v.get(i).map(|x| Val::float(*x)),
         Data::C128(v) => v.get(i).map(|x| crate::cplx::new(x.0, x.1)), Data::Str(v) => v.get(i).map(|x| Val::str(x)), Data::Obj(v) => v.get(i).cloned(),
     };
     r.unwrap_or(Val::None)
@@ -369,7 +369,7 @@ pub fn data_val(d: &Data, i: usize) -> Val {
 pub fn np_global(vm: &mut Vm, name: &str) -> R<Val> {
     let m = vm.load("numpy")?;
     let n = vm.sym(name);
-    match vm.st.mods[m as usize].get(n) { Some(v) => Ok(v.clone()), None => { let m = Val::Module(m); vm.getattr(&m, n) } }
+    match vm.st.mods[m as usize].get(n) { Some(v) => Ok(v.clone()), None => { let m = Val::Module(m as u64); vm.getattr(&m, n) } }
 }
 /// Raise an exception class defined in `numpy` (or a submodule).
 pub fn raise_np<T>(vm: &mut Vm, class: &str, msg: &str) -> R<T> {
@@ -521,9 +521,9 @@ fn fast_list(vm: &mut Vm, v: &Val, dt: Option<Dt>) -> R<Option<Nd>> {
         vm.tick(n as u64 / 4)?;
         vm.room(n * 8)?;
         match (dt, &xs[0]) {
-            (None | Some(Dt::F64), Val::Float(_)) => { let mut o = Vec::with_capacity(n); for x in xs.iter() { match x { Val::Float(f) => o.push(*f), Val::Int(i) => o.push(*i as f64), _ => return Ok(None) } } Data::F64(o) }
+            (None | Some(Dt::F64), Val::Float(_)) => { let mut o = Vec::with_capacity(n); for x in xs.iter() { match x { Val::Float(f) => o.push(f.get()), Val::Int(i) => o.push(*i as f64), _ => return Ok(None) } } Data::F64(o) }
             (None, Val::Int(_)) | (Some(Dt::I64), Val::Int(_)) => { let mut o = Vec::with_capacity(n); for x in xs.iter() { match x { Val::Int(i) => o.push(*i), _ => return Ok(None) } } Data::I64(o) }
-            (Some(Dt::F64), Val::Int(_)) => { let mut o = Vec::with_capacity(n); for x in xs.iter() { match x { Val::Float(f) => o.push(*f), Val::Int(i) => o.push(*i as f64), _ => return Ok(None) } } Data::F64(o) }
+            (Some(Dt::F64), Val::Int(_)) => { let mut o = Vec::with_capacity(n); for x in xs.iter() { match x { Val::Float(f) => o.push(f.get()), Val::Int(i) => o.push(*i as f64), _ => return Ok(None) } } Data::F64(o) }
             _ => return Ok(None),
         }
     };
@@ -585,7 +585,7 @@ pub fn fill(vm: &mut Vm, dt: Dt, xs: &[Val]) -> R<Data> {
     })
 }
 fn to_float(vm: &mut Vm, x: &Val) -> R<f64> {
-    if let Val::Float(f) = x { return Ok(*f) }
+    if let Val::Float(f) = x { return Ok(f.get()) }
     if x.is_none() { return Ok(f64::NAN) }
     if let Some(t) = x.as_str() { return match numfmt::parse_float(&t.s) { Some(f) => Ok(f), None => { let t = crate::ops::repr_str(&t.s); vm.value_err(format!("could not convert string to float: {t}")) } } }
     if crate::cplx::is(x.base()).is_some() { return vm.type_err("float() argument must be a string or a real number, not 'complex'") }
@@ -652,12 +652,12 @@ pub const METHODS: &[&[Sym]] = &[];
 /// Comparison operators with an array on either side.
 pub fn compare(vm: &mut Vm, op: CmpOp, a: &Val, b: &Val) -> R<Val> {
     let k = ufunc::Bin::of_cmp(op);
-    match ufunc::binary_vals(vm, k, a, b)? { Some(v) => Ok(v), None => Ok(Val::Bool(matches!(op, CmpOp::Ne))) }
+    match ufunc::binary_vals(vm, k, a, b)? { Some(v) => Ok(v), None => Ok(Val::bool(matches!(op, CmpOp::Ne))) }
 }
 /// A float64 or int64 scalar, or a Python number: (value, is it a float, integer value).
 fn quick_side(np: Option<&(Dt, Val)>, v: &Val) -> Option<(f64, Option<()>, i64)> {
     let v = match np { Some((Dt::F64 | Dt::I64, x)) => x, Some(_) => return None, None => v };
-    match v { Val::Float(f) => Some((*f, Some(()), 0)), Val::Int(i) => Some((*i as f64, None, *i)), _ => None }
+    match v { Val::Float(f) => Some((f.get(), Some(()), 0)), Val::Int(i) => Some((*i as f64, None, *i)), _ => None }
 }
 /// `==`, `!=`, `<` ... where numpy scalars or dtypes are involved. `None`: not ours.
 pub fn compare_hook(vm: &mut Vm, op: CmpOp, a: &Val, b: &Val) -> R<Option<Val>> {
@@ -666,7 +666,7 @@ pub fn compare_hook(vm: &mut Vm, op: CmpOp, a: &Val, b: &Val) -> R<Option<Val>> 
         let (d, o) = if dtype(a) { (a, b) } else { (b, a) };
         let r = dtype_eq(vm, d, o)?;
         let r = vm.truth(&r)?;
-        return Ok(Some(Val::Bool(r == (op == CmpOp::Eq))));
+        return Ok(Some(Val::bool(r == (op == CmpOp::Eq))));
     }
     let (x, y) = (np_scalar(vm, a), np_scalar(vm, b));
     if x.is_none() && y.is_none() { return Ok(None) }
@@ -676,7 +676,7 @@ pub fn compare_hook(vm: &mut Vm, op: CmpOp, a: &Val, b: &Val) -> R<Option<Val>> 
             CmpOp::Eq => order.is_some_and(|o| o.is_eq()), CmpOp::Ne => !order.is_some_and(|o| o.is_eq()), CmpOp::Lt => order.is_some_and(|o| o.is_lt()), CmpOp::Le => order.is_some_and(|o| o.is_le()),
             CmpOp::Gt => order.is_some_and(|o| o.is_gt()), _ => order.is_some_and(|o| o.is_ge()),
         };
-        return mk_scalar(vm, Dt::Bool, Val::Bool(r)).map(Some);
+        return mk_scalar(vm, Dt::Bool, Val::bool(r)).map(Some);
     }
     ufunc::binary_vals(vm, ufunc::Bin::of_cmp(op), a, b)
 }
@@ -710,8 +710,8 @@ pub fn binop_inst(vm: &mut Vm, op: BinOp, a: &Val, b: &Val, inplace: bool) -> R<
     if let (Some(p), Some(q)) = (quick_side(x.as_ref(), a), quick_side(y.as_ref(), b)) {
         let float = p.1.is_some() || q.1.is_some();
         let r = match op {
-            BinOp::Add if float => Some((Dt::F64, Val::Float(p.0 + q.0))), BinOp::Sub if float => Some((Dt::F64, Val::Float(p.0 - q.0))), BinOp::Mul if float => Some((Dt::F64, Val::Float(p.0 * q.0))),
-            BinOp::Div => Some((Dt::F64, Val::Float(p.0 / q.0))),
+            BinOp::Add if float => Some((Dt::F64, Val::float(p.0 + q.0))), BinOp::Sub if float => Some((Dt::F64, Val::float(p.0 - q.0))), BinOp::Mul if float => Some((Dt::F64, Val::float(p.0 * q.0))),
+            BinOp::Div => Some((Dt::F64, Val::float(p.0 / q.0))),
             BinOp::Add => Some((Dt::I64, Val::Int(p.2.wrapping_add(q.2)))), BinOp::Sub => Some((Dt::I64, Val::Int(p.2.wrapping_sub(q.2)))), BinOp::Mul => Some((Dt::I64, Val::Int(p.2.wrapping_mul(q.2)))),
             _ => None,
         };
@@ -780,15 +780,15 @@ pub fn setitem(vm: &mut Vm, o: &Val, i: &Val, v: Val) -> R<()> {
     index::setitem(vm, &a, i, &v)
 }
 pub fn dtype_eq(vm: &mut Vm, a: &Val, b: &Val) -> R<Val> {
-    let (d, o) = match (a, b) { (Val::Other(x), o) if matches!(x.o, Other::Dtype(_)) => (x, o), (o, Val::Other(x)) if matches!(x.o, Other::Dtype(_)) => (x, o), _ => return Ok(Val::Bool(false)) };
-    let Other::Dtype(d) = d.o else { return Ok(Val::Bool(false)) };
+    let (d, o) = match (a, b) { (Val::Other(x), o) if matches!(x.o, Other::Dtype(_)) => (x, o), (o, Val::Other(x)) if matches!(x.o, Other::Dtype(_)) => (x, o), _ => return Ok(Val::Bool(Flag::F)) };
+    let Other::Dtype(d) = d.o else { return Ok(Val::Bool(Flag::F)) };
     let other = match o {
         Val::Other(y) => if let Other::Dtype(e) = y.o { Some(e) } else { None },
         Val::Str(t) => Dt::parse(&t.s),
         Val::Class(c) => if c.builtin { match c.sym { s::float => Some(Dt::F64), s::int => Some(Dt::I64), s::bool_ => Some(Dt::Bool), s::complex => Some(Dt::C128), s::str_ => Some(Dt::Str(0)), s::object => Some(Dt::Obj), _ => None } } else { class_dtype(vm, c) },
         _ => None,
     };
-    Ok(Val::Bool(other == Some(d) || matches!((d, other), (Dt::Str(_), Some(Dt::Str(0))))))
+    Ok(Val::bool(other == Some(d) || matches!((d, other), (Dt::Str(_), Some(Dt::Str(0))))))
 }
 pub fn construct(vm: &mut Vm, t: Bt, a: &[Val], kw: Kw) -> R<Val> {
     if t == Bt::Dtype {

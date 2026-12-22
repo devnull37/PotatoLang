@@ -554,31 +554,6 @@ def _from_function(func):
     return Signature(params, return_annotation=notes.get('return', _empty))
 
 
-class _Factory:
-    def __repr__(self):
-        return '<factory>'
-
-
-def _from_fields(cls):
-    """The `__init__` a dataclass generates takes any arguments: its fields say which."""
-    from dataclasses import MISSING
-    plain, keyword = [], []
-    for name, f in cls.__dataclass_fields__.items():
-        if repr(f._field_type) == '_FIELD_CLASSVAR' or not f.init:
-            continue
-        default = f.default
-        if f.default_factory is not MISSING:
-            default = _Factory()
-        elif default is MISSING:
-            default = _empty
-        note = f.type
-        if _kind(note) == 'InitVar':
-            note = note.type
-        kw = f.kw_only is True
-        (keyword if kw else plain).append(Parameter(name, 3 if kw else 1, default=default, annotation=note))
-    return Signature(plain + keyword, return_annotation=None)
-
-
 def _skip_first(sig):
     params = list(sig.parameters.values())
     if not params or params[0].kind in (3, 4):
@@ -627,8 +602,6 @@ def _from_class(cls, follow_wrapped):
             break
         new = klass.__dict__.get('__new__')
         init = klass.__dict__.get('__init__')
-        if '__dataclass_fields__' in klass.__dict__ and init is not None and init.__code__.co_varnames[:1] == ('args',):
-            return _from_fields(klass)
         if new is not None:
             return _skip_first(signature(getattr(new, '__func__', new), follow_wrapped=follow_wrapped))
         if init is not None:

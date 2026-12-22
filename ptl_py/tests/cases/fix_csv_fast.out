@@ -1,0 +1,34 @@
+{} '1,a,2.5,\r\n"x,y","q""q","line\nbreak",\r\n""\r\n""\r\n\r\nTrue,False\r\na b, lead\r\nt,-1,1e+300\r\nnan,-inf,1000000000000000000000000000000\r\n"\r",\\,\'\r\na,b,c\r\nk\r\n1,z\r\n'
+[['1', 'a', '2.5', ''], ['x,y', 'q"q', 'line\nbreak', ''], [''], [''], [], ['True', 'False'], ['a b', ' lead'], ['t', '-1', '1e+300'], ['nan', '-inf', '1000000000000000000000000000000'], ['\r', '\\', "'"], ['a', 'b', 'c'], ['k'], ['1', 'z']]
+{'delimiter': ';'} '1;a;2.5;\r\nx,y;"q""q";"line\nbreak";\r\n""\r\n""\r\n\r\nTrue;False\r\na b; lead\r\nt;-1;1e+300\r\nnan;-inf;1000000000000000000000000000000\r\n"\r";\\;\'\r\na;b;c\r\nk\r\n1;z\r\n'
+[['1', 'a', '2.5', ''], ['x,y', 'q"q', 'line\nbreak', ''], [''], [''], [], ['True', 'False'], ['a b', ' lead'], ['t', '-1', '1e+300'], ['nan', '-inf', '1000000000000000000000000000000'], ['\r', '\\', "'"], ['a', 'b', 'c'], ['k'], ['1', 'z']]
+{'delimiter': '1'} '"1"1a12.51\r\nx,y1"q""q"1"line\nbreak"1\r\n""\r\n""\r\n\r\nTrue1False\r\na b1 lead\r\nt1"-1"1"1e+300"\r\nnan1-inf1"1000000000000000000000000000000"\r\n"\r"1\\1\'\r\na1b1c\r\nk\r\n"1"1z\r\n'
+[['1', 'a', '2.5', ''], ['x,y', 'q"q', 'line\nbreak', ''], [''], [''], [], ['True', 'False'], ['a b', ' lead'], ['t', '-1', '1e+300'], ['nan', '-inf', '1000000000000000000000000000000'], ['\r', '\\', "'"], ['a', 'b', 'c'], ['k'], ['1', 'z']]
+{'lineterminator': '\n'} '1,a,2.5,\n"x,y","q""q","line\nbreak",\n""\n""\n\nTrue,False\na b, lead\nt,-1,1e+300\nnan,-inf,1000000000000000000000000000000\n"\r",\\,\'\na,b,c\nk\n1,z\n'
+[['1', 'a', '2.5', ''], ['x,y', 'q"q', 'line\nbreak', ''], [''], [''], [], ['True', 'False'], ['a b', ' lead'], ['t', '-1', '1e+300'], ['nan', '-inf', '1000000000000000000000000000000'], ['\r', '\\', "'"], ['a', 'b', 'c'], ['k'], ['1', 'z']]
+{'lineterminator': 'xa'} '1,"a",2.5,xa"x,y","q""q","line\nbreak",xa""xa""xaxaTrue,"False"xa"a b"," lead"xat,-1,1e+300xa"nan",-inf,1000000000000000000000000000000xa"\r",\\,\'xa"a",b,cxakxa1,zxa'
+{'quotechar': "'"} '1,a,2.5,\r\n\'x,y\',q"q,\'line\nbreak\',\r\n\'\'\r\n\'\'\r\n\r\nTrue,False\r\na b, lead\r\nt,-1,1e+300\r\nnan,-inf,1000000000000000000000000000000\r\n\'\r\',\\,\'\'\'\'\r\na,b,c\r\nk\r\n1,z\r\n'
+[['1', 'a', '2.5', ''], ['x,y', 'q"q', 'line\nbreak', ''], [''], [''], [], ['True', 'False'], ['a b', ' lead'], ['t', '-1', '1e+300'], ['nan', '-inf', '1000000000000000000000000000000'], ['\r', '\\', "'"], ['a', 'b', 'c'], ['k'], ['1', 'z']]
+{'quoting': 1} '"1","a","2.5",""\r\n"x,y","q""q","line\nbreak",""\r\n""\r\n""\r\n\r\n"True","False"\r\n"a b"," lead"\r\n"t","-1","1e+300"\r\n"nan","-inf","1000000000000000000000000000000"\r\n"\r","\\","\'"\r\n"a","b","c"\r\n"k"\r\n"1","z"\r\n'
+[['1', 'a', '2.5', ''], ['x,y', 'q"q', 'line\nbreak', ''], [''], [''], [], ['True', 'False'], ['a b', ' lead'], ['t', '-1', '1e+300'], ['nan', '-inf', '1000000000000000000000000000000'], ['\r', '\\', "'"], ['a', 'b', 'c'], ['k'], ['1', 'z']]
+{'quoting': 2} '1,"a",2.5,""\r\n"x,y","q""q","line\nbreak",""\r\n""\r\n""\r\n\r\nTrue,False\r\n"a b"," lead"\r\n"t",-1,1e+300\r\nnan,-inf,1000000000000000000000000000000\r\n"\r","\\","\'"\r\n"a","b","c"\r\n"k"\r\n1,"z"\r\n'
+ValueError could not convert string to float: 'True'
+{'delimiter': '.', 'escapechar': '\\'} '1.a."2.5".\r\nx,y."q""q"."line\nbreak".\r\n""\r\n""\r\n\r\nTrue.False\r\na b. lead\r\nt.-1.1e+300\r\nnan.-inf.1000000000000000000000000000000\r\n"\r".\\\\.\'\r\na.b.c\r\nk\r\n1.z\r\n'
+[['1', 'a', '2.5', ''], ['x,y', 'q"q', 'line\nbreak', ''], [''], [''], [], ['True', 'False'], ['a b', ' lead'], ['t', '-1', '1e+300'], ['nan', '-inf', '1000000000000000000000000000000'], ['\r', '\\', "'"], ['a', 'b', 'c'], ['k'], ['1', 'z']]
+{'delimiter': 'e'} '1eae2.5e\r\nx,ye"q""q"e"line\nbreak"e\r\n""\r\n""\r\n\r\n"True"e"False"\r\na be" lead"\r\nte-1e"1e+300"\r\nnane-infe1000000000000000000000000000000\r\n"\r"e\\e\'\r\naebec\r\nk\r\n1ez\r\n'
+[['1', 'a', '2.5', ''], ['x,y', 'q"q', 'line\nbreak', ''], [''], [''], [], ['True', 'False'], ['a b', ' lead'], ['t', '-1', '1e+300'], ['nan', '-inf', '1000000000000000000000000000000'], ['\r', '\\', "'"], ['a', 'b', 'c'], ['k'], ['1', 'z']]
+[['a', 'b']]
+[['a', 'b']]
+[['a', 'b']]
+[['a', 'b']]
+[[]]
+[[]]
+[[]]
+[['', '']]
+Error new-line character seen in unquoted field - do you need to open the file with newline=''?
+[['xy', 'z']]
+[['é', 'ü']]
+[['a', '', 'b']]
+iterable expected, not int
+['a', 'b'] 1 ['c', 'd'] 2
+[{'a': '1', 'b': '2'}, {'a': '3', 'b': None}, {'a': '4', 'b': '5', None: ['6']}]

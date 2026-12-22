@@ -110,172 +110,103 @@ def _annotation_is(annotation, names):
     return head in names
 
 
-def _name_list(names):
-    quoted = [repr(n) for n in names]
-    if len(quoted) == 1:
-        return quoted[0]
-    if len(quoted) == 2:
-        return quoted[0] + ' and ' + quoted[1]
-    return ', '.join(quoted[:-1]) + ', and ' + quoted[-1]
-
-
-def _missing_error(function, names, kind):
-    return TypeError('%s() missing %d required %s argument%s: %s'
-                     % (function, len(names), kind, '' if len(names) == 1 else 's', _name_list(names)))
-
-
-def _make_init(cls, all_fields, std, kwonly, frozen):
-    function = cls.__qualname__ + '.__init__'
-    positional = tuple([f.name for f in std])
-    npos = len(positional)
-    valid = set(positional)
-    valid.update([f.name for f in kwonly])
-    required = tuple([f.name for f in std
-                      if f.default is MISSING and f.default_factory is MISSING])
-    required_kw = tuple([f.name for f in kwonly
-                         if f.default is MISSING and f.default_factory is MISSING])
-    plan = []
-    initvars = []
-    for f in all_fields:
-        if f._field_type is _FIELD_INITVAR:
-            initvars.append((f.name, f.default))
-        elif f._field_type is _FIELD:
-            if f.init:
-                if f.default_factory is MISSING:
-                    plan.append((f.name, 0, f.default))
-                else:
-                    plan.append((f.name, 1, f.default_factory))
-            elif f.default_factory is not MISSING:
-                plan.append((f.name, 2, f.default_factory))
-    initvars = tuple(initvars)
-    post = hasattr(cls, '__post_init__')
-    setter = object.__setattr__ if frozen else setattr
-    simple = (not initvars and not kwonly and len(plan) == npos
-              and positional == tuple([p[0] for p in plan]))
-
-    def __init__(*args, **kwargs):
-        if simple and not kwargs and len(args) == npos + 1:
-            obj = args[0]
-            i = 1
-            for name in positional:
-                setter(obj, name, args[i])
-                i += 1
-            if post:
-                obj.__post_init__()
-            return
-        if not args:
-            raise _missing_error(function, ['self'], 'positional')
-        obj = args[0]
-        given = len(args) - 1
-        values = dict(zip(positional, args[1:]))
-        if kwargs:
-            for name in kwargs:
-                if name not in valid:
-                    raise TypeError('%s() got an unexpected keyword argument %r' % (function, name))
-                if name in values:
-                    raise TypeError('%s() got multiple values for argument %r' % (function, name))
-                values[name] = kwargs[name]
-        if given > npos:
-            low = len(required) + 1
-            high = npos + 1
-            takes = str(high) if low == high else 'from %d to %d' % (low, high)
-            plural = '' if low == high == 1 else 's'
-            extra = len([f for f in kwonly if f.name in kwargs])
-            if extra:
-                got = '%d positional arguments (and %d keyword-only argument%s) were' % (
-                    given + 1, extra, '' if extra == 1 else 's')
-            else:
-                got = '%d were' % (given + 1)
-            raise TypeError('%s() takes %s positional argument%s but %s given'
-                            % (function, takes, plural, got))
-        for name in required:
-            if name not in values:
-                raise _missing_error(function, [n for n in required if n not in values],
-                                     'positional')
-        for name in required_kw:
-            if name not in values:
-                raise _missing_error(function, [n for n in required_kw if n not in values],
-                                     'keyword-only')
-        for name, kind, default in plan:
-            if kind == 0:
-                value = values[name] if name in values else default
-            elif kind == 1:
-                value = values[name] if name in values else default()
-            else:
-                value = default()
-            setter(obj, name, value)
-        if post:
-            obj.__post_init__(*[values[n] if n in values else d for n, d in initvars])
-
-    return __init__
-
-
-def _make_repr(names):
-    running = set()
-
+class _DefaultFactory:
     def __repr__(self):
-        key = id(self)
-        if key in running:
-            return '...'
-        running.add(key)
-        try:
-            body = ', '.join([name + '=' + repr(getattr(self, name)) for name in names])
-            return self.__class__.__qualname__ + '(' + body + ')'
-        finally:
-            running.discard(key)
-
-    __repr__._generated = True
-    return __repr__
+        return '<factory>'
 
 
-def _make_eq(names):
-    def __eq__(self, other):
-        if self is other:
-            return True
-        if other.__class__ is self.__class__:
-            result = True
-            for name in names:
-                result = getattr(self, name) == getattr(other, name)
-                if not result:
-                    break
-            return result
-        return NotImplemented
-
-    return __eq__
+_FACTORY = _DefaultFactory()
 
 
-def _make_order(names):
-    def values(obj):
-        return tuple([getattr(obj, n) for n in names])
+def _generate(cls, all_fields, std, kwonly, params):
+    """The methods of a dataclass, compiled from a text made for its fields."""
+    # `outer` holds the objects the text refers to; no field can have such a name twice
+    outer = {'_dc_FACTORY': _FACTORY, '_dc_set': object.__setattr__}
+    me = 'self' if all([f.name != 'self' for f in all_fields]) else '_dc_self'
+    out = []
+    if params.init:
+        def parameter(f):
+            if f.default is not MISSING:
+                outer['_dc_d_' + f.name] = f.default
+                return f.name + '=_dc_d_' + f.name
+            if f.default_factory is not MISSING:
+                return f.name + '=_dc_FACTORY'
+            return f.name
 
-    def __lt__(self, other):
-        if other.__class__ is self.__class__:
-            return values(self) < values(other)
-        return NotImplemented
-
-    def __le__(self, other):
-        if other.__class__ is self.__class__:
-            return values(self) <= values(other)
-        return NotImplemented
-
-    def __gt__(self, other):
-        if other.__class__ is self.__class__:
-            return values(self) > values(other)
-        return NotImplemented
-
-    def __ge__(self, other):
-        if other.__class__ is self.__class__:
-            return values(self) >= values(other)
-        return NotImplemented
-
-    return (('__lt__', __lt__), ('__le__', __le__), ('__gt__', __gt__), ('__ge__', __ge__))
-
-
-def _make_hash(names):
-    def __hash__(self):
-        return hash(tuple([getattr(self, n) for n in names]))
-
-    return __hash__
+        head = [me] + [parameter(f) for f in std]
+        if kwonly:
+            head += ['*'] + [parameter(f) for f in kwonly]
+        out.append(' def __init__(' + ', '.join(head) + '):')
+        size = len(out)
+        for f in all_fields:
+            if f._field_type is not _FIELD:
+                continue
+            name = f.name
+            value = name
+            if f.default_factory is not MISSING:
+                outer['_dc_f_' + name] = f.default_factory
+                value = '_dc_f_' + name + '()'
+                if f.init:
+                    value += ' if ' + name + ' is _dc_FACTORY else ' + name
+            elif not f.init:
+                continue
+            if params.frozen:
+                out.append('  _dc_set(' + me + ', ' + repr(name) + ', ' + value + ')')
+            else:
+                out.append('  ' + me + '.' + name + ' = ' + value)
+        if hasattr(cls, '__post_init__'):
+            given = [f.name for f in all_fields if f._field_type is _FIELD_INITVAR]
+            out.append('  ' + me + '.__post_init__(' + ', '.join(given) + ')')
+        if len(out) == size:
+            out.append('  pass')
+    real = [f for f in all_fields if f._field_type is _FIELD]
+    if params.repr:
+        shown = ', '.join([f.name + '={self.' + f.name + '!r}' for f in real if f.repr])
+        outer['_dc_running'] = set()
+        out.append(' def __repr__(self):\n'
+                   '  key = id(self)\n'
+                   '  if key in _dc_running:\n'
+                   "   return '...'\n"
+                   '  _dc_running.add(key)\n'
+                   '  try:\n'
+                   "   return self.__class__.__qualname__ + f'(" + shown + ")'\n"
+                   '  finally:\n'
+                   '   _dc_running.discard(key)')
+    compared = [f.name for f in real if f.compare]
+    if params.eq:
+        tests = ' and '.join(['self.' + n + ' == other.' + n for n in compared])
+        out.append(' def __eq__(self, other):\n'
+                   '  if self is other:\n'
+                   '   return True\n'
+                   '  if other.__class__ is self.__class__:\n'
+                   '   return ' + (tests or 'True') + '\n'
+                   '  return NotImplemented')
+    if params.order:
+        left = '(' + ''.join(['self.' + n + ', ' for n in compared]) + ')'
+        right = '(' + ''.join(['other.' + n + ', ' for n in compared]) + ')'
+        for name, op in (('__lt__', '<'), ('__le__', '<='), ('__gt__', '>'), ('__ge__', '>=')):
+            out.append(' def ' + name + '(self, other):\n'
+                       '  if other.__class__ is self.__class__:\n'
+                       '   return ' + left + ' ' + op + ' ' + right + '\n'
+                       '  return NotImplemented')
+    hashed = [f.name for f in real if (f.compare if f.hash is None else f.hash)]
+    if params.unsafe_hash or (params.eq and params.frozen):
+        out.append(' def __hash__(self):\n'
+                   '  return hash((' + ''.join(['self.' + n + ', ' for n in hashed]) + '))')
+    if not out:
+        return {}
+    names = list(outer)
+    made = {}
+    text = ('def _dc_create(' + ', '.join(names) + '):\n' + '\n'.join(out) + '\n return locals()\n')
+    exec(text, {}, made)
+    methods = made['_dc_create'](*[outer[n] for n in names])
+    if params.init:
+        notes = {f.name: f.type for f in std + kwonly}
+        notes['return'] = None
+        methods['__init__'].__annotations__ = notes
+    if params.repr:
+        methods['__repr__']._generated = True
+    return methods
 
 
 def _make_frozen(cls, names):
@@ -300,6 +231,12 @@ def _install(cls, name, function):
     function.__qualname__ = cls.__qualname__ + '.' + name
     setattr(cls, name, function)
     return False
+
+
+def _set_hash(cls, methods):
+    function = methods['__hash__']
+    function.__qualname__ = cls.__qualname__ + '.__hash__'
+    cls.__hash__ = function
 
 
 def _get_field(cls, name, annotation, default_kw_only):
@@ -386,15 +323,13 @@ def _process(cls, params):
             elif with_default is not None:
                 raise TypeError('non-default argument %r follows default argument %r'
                                 % (f.name, with_default.name))
-        _install(cls, '__init__', _make_init(cls, all_fields, std, kwonly, params.frozen))
-    if params.repr:
-        _install(cls, '__repr__', _make_repr(tuple([f.name for f in real if f.repr])))
-    compared = tuple([f.name for f in real if f.compare])
-    if params.eq:
-        _install(cls, '__eq__', _make_eq(compared))
+    methods = _generate(cls, all_fields, std, kwonly, params)
+    for name in ('__init__', '__repr__', '__eq__'):
+        if name in methods:
+            _install(cls, name, methods[name])
     if params.order:
-        for name, function in _make_order(compared):
-            if _install(cls, name, function):
+        for name in ('__lt__', '__le__', '__gt__', '__ge__'):
+            if _install(cls, name, methods[name]):
                 raise TypeError('Cannot overwrite attribute %s in class %s Consider using '
                                 'functools.total_ordering' % (name, cls.__name__))
     if params.frozen:
@@ -402,13 +337,15 @@ def _process(cls, params):
         for name, function in _make_frozen(cls, names):
             if _install(cls, name, function):
                 raise TypeError('Cannot overwrite attribute %s in class %s' % (name, cls.__name__))
-    hashed = tuple([f.name for f in real if (f.compare if f.hash is None else f.hash)])
     if params.unsafe_hash:
         if explicit_hash:
             raise TypeError('Cannot overwrite attribute __hash__ in class %s' % cls.__name__)
-        cls.__hash__ = _make_hash(hashed)
+        _set_hash(cls, methods)
     elif params.eq and not explicit_hash:
-        cls.__hash__ = _make_hash(hashed) if params.frozen else None
+        if params.frozen:
+            _set_hash(cls, methods)
+        else:
+            cls.__hash__ = None
     if params.match_args and '__match_args__' not in cls.__dict__:
         cls.__match_args__ = tuple([f.name for f in std])
     if '__replace__' not in cls.__dict__:

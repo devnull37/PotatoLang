@@ -42,16 +42,16 @@ const OWN: &[Entry3] = &[
         let r = if a.len() > 1 { vm.next(&a[0])? } else { vm.next_raw(&a[0])? };
         match r { Some(v) => Ok(v), None => match a.get(1) { Some(d) => Ok(d.clone()), None => { let v = std::mem::take(&mut vm.st.retval); Err(vm.stop_iteration(if v.unbound() { Val::None } else { v })) } } }
     }),
-    ("builtins", "isinstance", |vm, a, k| { vm.arity("isinstance", a, 2, 2, k, &[])?; Ok(Val::Bool(vm.isinstance(&a[0], &a[1])?)) }),
-    ("builtins", "issubclass", |vm, a, k| { vm.arity("issubclass", a, 2, 2, k, &[])?; let Val::Class(c) = &a[0] else { return vm.type_err("issubclass() arg 1 must be a class") }; Ok(Val::Bool(vm.is_sub(c, &a[1], None)?)) }),
-    ("builtins", "callable", |vm, a, k| { vm.arity("callable", a, 1, 1, k, &[])?; Ok(Val::Bool(callable(vm, &a[0]))) }),
+    ("builtins", "isinstance", |vm, a, k| { vm.arity("isinstance", a, 2, 2, k, &[])?; Ok(Val::bool(vm.isinstance(&a[0], &a[1])?)) }),
+    ("builtins", "issubclass", |vm, a, k| { vm.arity("issubclass", a, 2, 2, k, &[])?; let Val::Class(c) = &a[0] else { return vm.type_err("issubclass() arg 1 must be a class") }; Ok(Val::bool(vm.is_sub(c, &a[1], None)?)) }),
+    ("builtins", "callable", |vm, a, k| { vm.arity("callable", a, 1, 1, k, &[])?; Ok(Val::bool(callable(vm, &a[0]))) }),
     ("builtins", "getattr", |vm, a, k| {
         vm.arity("getattr", a, 2, 3, k, &[])?;
         let n = attr_name(vm, &a[1])?;
         let r = vm.getattr(&a[0], n);
         match a.get(2) { Some(d) => Ok(vm.catch(r, s::AttributeError)?.unwrap_or_else(|| d.clone())), None => r }
     }),
-    ("builtins", "hasattr", |vm, a, k| { vm.arity("hasattr", a, 2, 2, k, &[])?; let n = attr_name(vm, &a[1])?; let r = vm.getattr(&a[0], n); Ok(Val::Bool(vm.catch(r, s::AttributeError)?.is_some())) }),
+    ("builtins", "hasattr", |vm, a, k| { vm.arity("hasattr", a, 2, 2, k, &[])?; let n = attr_name(vm, &a[1])?; let r = vm.getattr(&a[0], n); Ok(Val::bool(vm.catch(r, s::AttributeError)?.is_some())) }),
     ("builtins", "setattr", |vm, a, k| { vm.arity("setattr", a, 3, 3, k, &[])?; let n = attr_name(vm, &a[1])?; vm.setattr(&a[0], n, a[2].clone())?; Ok(Val::None) }),
     ("builtins", "delattr", |vm, a, k| { vm.arity("delattr", a, 2, 2, k, &[])?; let n = attr_name(vm, &a[1])?; vm.delattr(&a[0], n)?; Ok(Val::None) }),
     ("builtins", "format", |vm, a, k| { vm.arity("format", a, 1, 2, k, &[])?; let sp = a.get(1).cloned().unwrap_or(Val::str("")); vm.want_str(&sp, "format() argument 2")?; vm.format_conv(&a[0], &sp, 0) }),
@@ -103,9 +103,9 @@ pub fn native_func(module: &str, name: &str) -> Option<Val> {
     // the key borrows from statics, so look the module up through its own table entry
     static MODS: OnceLock<HashMap<&'static str, HashMap<&'static str, u16>>> = OnceLock::new();
     let m = MODS.get_or_init(|| outside(|| { let mut m: HashMap<&'static str, HashMap<&'static str, u16>> = HashMap::new(); for ((a, b), i) in index() { m.entry(a).or_default().insert(b, *i); } m }));
-    m.get(module)?.get(name).map(|i| Val::NFunc(*i))
+    m.get(module)?.get(name).map(|i| Val::NFunc(*i as u64))
 }
-pub fn module_funcs(module: &str) -> Vec<(&'static str, Val)> { FUNCS.iter().enumerate().filter(|(_, f)| f.0 == module).map(|(i, f)| (f.1, Val::NFunc(i as u16))).collect() }
+pub fn module_funcs(module: &str) -> Vec<(&'static str, Val)> { FUNCS.iter().enumerate().filter(|(_, f)| f.0 == module).map(|(i, f)| (f.1, Val::NFunc((i as u16) as u64))).collect() }
 
 const CLASS_NAMES: &[Sym] = &[
     s::object, s::type_, s::int, s::bool_, s::float, s::str_, s::bytes, s::bytearray, s::list, s::tuple, s::dict, s::set, s::frozenset, s::complex, s::range, s::slice, s::property, s::staticmethod, s::classmethod, s::super_, s::enumerate, s::zip, s::map,
@@ -115,7 +115,7 @@ const CLASS_NAMES: &[Sym] = &[
 pub fn builtin(n: Sym) -> Val {
     if n >= crate::sym::STATIC_COUNT { return Val::Unbound }
     match n {
-        s::NotImplemented => return Val::NotImpl, s::Ellipsis => return Val::Ellipsis, s::__debug__ => return Val::Bool(true), s::__name__ => return Val::Unbound,
+        s::NotImplemented => return Val::NotImpl, s::Ellipsis => return Val::Ellipsis, s::__debug__ => return Val::Bool(Flag::T), s::__name__ => return Val::Unbound,
         s::JSONDecodeError => return Val::Unbound,
         _ => {}
     }
@@ -230,10 +230,10 @@ pub fn abs(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
         if let Some(r) = vm.call_dunder(v, s::__abs__, &[])? { return Ok(r) }
         if let Val::Other(o) = v { if matches!(o.o, Other::Nd(_)) { return crate::nd::abs(vm, v) } }
     }
-    if let Some(c) = crate::cplx::is(v.base()) { return Ok(Val::Float(c.0.hypot(c.1))) }
+    if let Some(c) = crate::cplx::is(v.base()) { return Ok(Val::float(c.0.hypot(c.1))) }
     match v.num() {
         Some(Num::I(n)) => Ok(match n.checked_abs() { Some(n) => Val::Int(n), None => Val::i128((n as i128).abs()) }),
-        Some(Num::F(f)) => Ok(Val::Float(f.abs())),
+        Some(Num::F(f)) => Ok(Val::float(f.abs())),
         Some(Num::B(b)) => Ok(Val::big(b.abs())),
         None => { let t = vm.type_name(v); vm.type_err(format!("bad operand type for abs(): '{t}'")) }
     }
@@ -262,15 +262,15 @@ pub fn round(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
             None => float_to_int(vm, f.round_ties_even()),
             Some(n) => {
                 let n = vm.index(&n)?.clamp(-400, 400) as i32;
-                if !f.is_finite() { return Ok(Val::Float(f)) }
+                if !f.is_finite() { return Ok(Val::float(f)) }
                 let r = numfmt::round_ndigits(f, n);
                 if r.is_infinite() { return vm.err(s::OverflowError, "rounded value too large to represent") }
-                Ok(Val::Float(r))
+                Ok(Val::float(r))
             }
         },
         Some(x) => {
             let k = match nd { Some(n) => vm.index(&n)?, None => 0 };
-            if k >= 0 { return Ok(match v.base() { Val::Bool(b) => Val::Int(*b as i64), v => v.clone() }) }
+            if k >= 0 { return Ok(match v.base() { Val::Bool(b) => Val::Int(b.get() as i64), v => v.clone() }) }
             let b = to_big(&x);
             if k < -400_000 || (-k) as u64 > b.bit_length() / 3 + 2 { return Ok(Val::Int(0)) }
             let w = b.bit_length() / 64 + 1;
@@ -344,6 +344,12 @@ fn sum(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     vm.arity("sum", a, 1, 2, kw, &[s::start])?;
     let mut acc = a.get(1).or_else(|| kw_get(kw, s::start)).cloned().unwrap_or(Val::Int(0));
     match acc { Val::Str(_) => return vm.type_err("sum() can't sum strings [use ''.join(seq) instead]"), Val::Bytes(_) => return vm.type_err("sum() can't sum bytes [use b''.join(seq) instead]"), _ => {} }
+    // bytes: no need for an object per item
+    if let Val::Int(n) = acc {
+        let total = |b: &[u8]| b.iter().map(|x| *x as i64).sum::<i64>();
+        let t = match a[0].base() { Val::Bytes(b) => Some((b.len(), total(b))), Val::Other(o) => if let Other::ByteArray(b) = &o.o { let b = b.borrow(); Some((b.len(), total(&b))) } else { None }, _ => None };
+        if let Some((len, t)) = t { if let Some(t) = n.checked_add(t) { vm.tick(len as u64 / 32 + 1)?; return Ok(Val::Int(t)) } }
+    }
     let it = vm.iter(&a[0])?;
     // floats add with a compensation term, as CPython 3.12+ does
     let mut comp = 0.0f64;
@@ -352,21 +358,22 @@ fn sum(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
         vm.tick(1)?;
         if let (Val::Int(x), Val::Int(y)) = (&acc, &v) { if let Some(z) = x.checked_add(*y) { acc = Val::Int(z); continue } }
         if let Val::Float(x) = acc {
-            let y = match &v { Val::Float(y) => Some(*y), Val::Int(y) => Some(*y as f64), Val::Bool(y) => Some(*y as i64 as f64), _ => None };
+            let x = x.get();
+            let y = match &v { Val::Float(y) => Some(y.get()), Val::Int(y) => Some(*y as f64), Val::Bool(y) => Some(y.get() as i64 as f64), _ => None };
             if let Some(y) = y {
                 floating = true;
                 if matches!(v, Val::Float(_)) {
                     let t = x + y;
                     if x.abs() >= y.abs() { comp += (x - t) + y } else { comp += (y - t) + x }
-                    acc = Val::Float(t);
-                } else { acc = Val::Float(x + y) }
+                    acc = Val::float(t);
+                } else { acc = Val::float(x + y) }
                 continue;
             }
-            if floating && comp != 0.0 && comp.is_finite() { acc = Val::Float(x + comp); comp = 0.0 }
+            if floating && comp != 0.0 && comp.is_finite() { acc = Val::float(x + comp); comp = 0.0 }
         }
         acc = vm.binop(BinOp::Add, &acc, &v, false)?;
     }
-    if let (Val::Float(x), true) = (&acc, comp != 0.0 && comp.is_finite()) { return Ok(Val::Float(x + comp)) }
+    if let (Val::Float(x), true) = (&acc, comp != 0.0 && comp.is_finite()) { return Ok(Val::float(x.get() + comp)) }
     Ok(acc)
 }
 fn extreme(vm: &mut Vm, a: &[Val], kw: Kw, max: bool) -> R<Val> {
@@ -391,8 +398,8 @@ fn extreme(vm: &mut Vm, a: &[Val], kw: Kw, max: bool) -> R<Val> {
 }
 fn quant(vm: &mut Vm, v: &Val, want: bool) -> R<Val> {
     let it = vm.iter(v)?;
-    while let Some(x) = vm.next(&it)? { vm.tick(1)?; if vm.truth(&x)? == want { return Ok(Val::Bool(want)) } }
-    Ok(Val::Bool(!want))
+    while let Some(x) = vm.next(&it)? { vm.tick(1)?; if vm.truth(&x)? == want { return Ok(Val::bool(want)) } }
+    Ok(Val::bool(!want))
 }
 pub fn sorted(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     if a.len() != 1 { return vm.type_err(format!("sorted expected 1 argument, got {}", a.len())) }
@@ -448,7 +455,7 @@ impl Vm<'_> {
                 }
                 return self.type_new(None, a, kw)
             }
-            Bt::Bool => { one(self)?; Val::Bool(match a.first() { Some(v) => self.truth(v)?, None => false }) }
+            Bt::Bool => { one(self)?; Val::Bool(match a.first() { Some(v) => Flag::new(self.truth(v)?), None => Flag::new(false) }) }
             Bt::Int => {
                 self.arity("int", a, 0, 2, kw, &[s::base])?;
                 let Some(v) = a.first() else { if !kw.is_empty() { return self.type_err("int() missing string argument") } return Ok(Val::Int(0)) };
@@ -459,8 +466,8 @@ impl Vm<'_> {
                 }
                 match v {
                     Val::Int(_) | Val::Big(_) => return Ok(v.clone()),
-                    Val::Bool(b) => return Ok(Val::Int(*b as i64)),
-                    Val::Float(f) => return float_to_int(self, *f),
+                    Val::Bool(b) => return Ok(Val::Int(b.get() as i64)),
+                    Val::Float(f) => return float_to_int(self, f.get()),
                     Val::Str(t) => return parse_int(self, &t.s.clone(), 10, &repr_str(&t.s)),
                     Val::Other(o) if matches!(o.o, Other::Nd(_)) => { let x = crate::nd::item(self, v)?; return self.construct(c, &[x], NO_KW) }
                     _ => {}
@@ -468,7 +475,7 @@ impl Vm<'_> {
                 for d in [s::__int__, s::__index__, s::__trunc__] {
                     if let Some(r) = self.call_dunder(v, d, &[])? {
                         if !matches!(r.num(), Some(Num::I(_) | Num::B(_))) { let t = self.type_name(&r); return self.type_err(format!("{} returned non-int (type {t})", self.nm(d).to_string())) }
-                        return Ok(match r.base() { Val::Bool(b) => Val::Int(*b as i64), b => b.clone() });
+                        return Ok(match r.base() { Val::Bool(b) => Val::Int(b.get() as i64), b => b.clone() });
                     }
                 }
                 match v.base() {
@@ -482,20 +489,20 @@ impl Vm<'_> {
             Bt::Complex => return crate::cplx::construct(self, a, kw),
             Bt::Float => {
                 one(self)?;
-                let Some(v) = a.first() else { return Ok(Val::Float(0.0)) };
+                let Some(v) = a.first() else { return Ok(Val::float(0.0)) };
                 match v {
                     Val::Float(_) => return Ok(v.clone()),
-                    Val::Int(n) => return Ok(Val::Float(*n as f64)),
+                    Val::Int(n) => return Ok(Val::float(*n as f64)),
                     Val::Inst(_) => { if let Some(r) = self.call_dunder(v, s::__float__, &[])? { return match r.base() { Val::Float(f) => Ok(Val::Float(*f)), _ => { let t = self.type_name(&r); let n = self.type_name(v); self.type_err(format!("{n}.__float__ returned non-float (type {t})")) } } } }
                     _ => {}
                 }
                 match v.base() {
-                    Val::Str(t) => match numfmt::parse_float(&t.s) { Some(f) => Val::Float(f), None => { let t = repr_str(&t.s); return self.value_err(format!("could not convert string to float: {t}")) } },
-                    b if self.bytes_of(b).is_some() => { let b = self.bytes_of(b).unwrap_or_default(); match numfmt::parse_float(&String::from_utf8_lossy(&b)) { Some(f) => Val::Float(f), None => return self.value_err(format!("could not convert string to float: {}", repr_bytes(&b))) } }
+                    Val::Str(t) => match numfmt::parse_float(&t.s) { Some(f) => Val::float(f), None => { let t = repr_str(&t.s); return self.value_err(format!("could not convert string to float: {t}")) } },
+                    b if self.bytes_of(b).is_some() => { let b = self.bytes_of(b).unwrap_or_default(); match numfmt::parse_float(&String::from_utf8_lossy(&b)) { Some(f) => Val::float(f), None => return self.value_err(format!("could not convert string to float: {}", repr_bytes(&b))) } }
                     b => match b.num() {
-                        Some(Num::B(b)) => match b.to_f64() { Some(f) if f.is_finite() => Val::Float(f), _ => return self.err(s::OverflowError, "int too large to convert to float") },
-                        Some(Num::I(n)) => Val::Float(n as f64), Some(Num::F(f)) => Val::Float(f),
-                        None => { if let Val::Other(o) = v { if matches!(o.o, Other::Nd(_)) { let x = crate::nd::item(self, v)?; return self.construct(c, &[x], NO_KW) } } if self.dunder(v, s::__index__).is_some() { return Ok(Val::Float(self.index(v)? as f64)) } let t = self.type_name(v); return self.type_err(format!("float() argument must be a string or a real number, not '{t}'")) }
+                        Some(Num::B(b)) => match b.to_f64() { Some(f) if f.is_finite() => Val::float(f), _ => return self.err(s::OverflowError, "int too large to convert to float") },
+                        Some(Num::I(n)) => Val::float(n as f64), Some(Num::F(f)) => Val::float(f),
+                        None => { if let Val::Other(o) = v { if matches!(o.o, Other::Nd(_)) { let x = crate::nd::item(self, v)?; return self.construct(c, &[x], NO_KW) } } if self.dunder(v, s::__index__).is_some() { return Ok(Val::float(self.index(v)? as f64)) } let t = self.type_name(v); return self.type_err(format!("float() argument must be a string or a real number, not '{t}'")) }
                     },
                 }
             }
@@ -620,7 +627,7 @@ impl Vm<'_> {
             Bt::None => Val::None, Bt::NotImpl => Val::NotImpl, Bt::Ellipsis => Val::Ellipsis,
             Bt::Method => { self.arity("method", a, 2, 2, kw, &[])?; Val::Bound(Rc::new(BoundObj { f: a[0].clone(), me: a[1].clone() })) }
             Bt::Cell => Val::Cell(CellObj::new(a.first().cloned().unwrap_or_default())),
-            Bt::Module => { let n = self.want_str(a.first().unwrap_or(&Val::None), "module name")?; let i = self.new_module(&n.s); let doc = a.get(1).cloned().unwrap_or(Val::None); self.st.mods[i as usize].set(s::__doc__, doc); Val::Module(i) }
+            Bt::Module => { let n = self.want_str(a.first().unwrap_or(&Val::None), "module name")?; let i = self.new_module(&n.s); let doc = a.get(1).cloned().unwrap_or(Val::None); self.st.mods[i as usize].set(s::__doc__, doc); Val::Module(i as u64) }
             Bt::StringIO => {
                 self.arity("StringIO", a, 0, 2, kw, &[s::initial_value, s::newline])?;
                 let t = match a.first().or_else(|| kw_get(kw, s::initial_value)) { Some(v) if !v.is_none() => match v.as_str() { Some(t) => t.s.clone(), None => { let t = self.type_name(v); return self.type_err(format!("initial_value must be str or None, not {t}")) } }, _ => String::new() };

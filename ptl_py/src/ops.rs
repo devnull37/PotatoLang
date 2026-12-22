@@ -106,10 +106,10 @@ impl Vm<'_> {
 
     pub fn truth(&mut self, v: &Val) -> R<bool> {
         Ok(match v {
-            Val::Bool(b) => *b, Val::None | Val::Unbound => false, Val::Int(n) => *n != 0, Val::Float(f) => *f != 0.0, Val::Str(t) => !t.s.is_empty(), Val::List(l) => !l.v.borrow().is_empty(),
+            Val::Bool(b) => b.get(), Val::None | Val::Unbound => false, Val::Int(n) => *n != 0, Val::Float(f) => f.get() != 0.0, Val::Str(t) => !t.s.is_empty(), Val::List(l) => !l.v.borrow().is_empty(),
             Val::Tuple(t) => !t.is_empty(), Val::Dict(d) => d.d.borrow().live > 0, Val::Set(x) => x.t.borrow().used > 0, Val::Bytes(b) => !b.is_empty(), Val::Range(r) => r.len() > 0,
             Val::Inst(i) => {
-                if let Some(r) = self.call_dunder(v, s::__bool__, &[])? { return match r { Val::Bool(b) => Ok(b), r => { let t = self.type_name(&r); self.type_err(format!("__bool__ should return bool, returned {t}")) } } }
+                if let Some(r) = self.call_dunder(v, s::__bool__, &[])? { return match r { Val::Bool(b) => Ok(b.get()), r => { let t = self.type_name(&r); self.type_err(format!("__bool__ should return bool, returned {t}")) } } }
                 if let Some(r) = self.call_dunder(v, s::__len__, &[])? { return Ok(self.len_value(&r)? != 0) }
                 if let Load::Val(x) = &i.load { let x = x.clone(); return self.truth(&x) }
                 true
@@ -125,7 +125,7 @@ impl Vm<'_> {
     pub fn eq(&mut self, a: &Val, b: &Val) -> R<bool> {
         if a.is(b) { return Ok(true) }
         let r = self.rich_eq(a, b)?;
-        if let Val::Bool(b) = r { return Ok(b) }
+        if let Val::Bool(b) = r { return Ok(b.get()) }
         self.truth(&r)
     }
     /// `a == b` as a value (arrays and user classes return what they like).
@@ -139,12 +139,12 @@ impl Vm<'_> {
                 if let Some(r) = self.call_dunder(x, s::__eq__, std::slice::from_ref(y))? { if !matches!(r, Val::NotImpl) { return Ok(r) } }
             }
             let (x, y) = (a.base(), b.base());
-            if matches!(x, Val::Inst(_) | Val::Class(_)) || matches!(y, Val::Inst(_) | Val::Class(_)) { return Ok(Val::Bool(a.is(b))) }
+            if matches!(x, Val::Inst(_) | Val::Class(_)) || matches!(y, Val::Inst(_) | Val::Class(_)) { return Ok(Val::bool(a.is(b))) }
             let (x, y) = (x.clone(), y.clone());
             return self.rich_eq(&x, &y);
         }
         if let (Val::Other(x), _) | (_, Val::Other(x)) = (a, b) { if matches!(x.o, Other::Nd(_)) { return crate::nd::compare(self, CmpOp::Eq, a, b) } }
-        self.native_eq(a, b).map(Val::Bool)
+        self.native_eq(a, b).map(Val::bool)
     }
     fn reflected_first(&self, a: &Val, b: &Val, n: Sym) -> bool {
         let (Val::Inst(x), Val::Inst(y)) = (a, b) else { return false };
@@ -223,10 +223,10 @@ impl Vm<'_> {
             if let Some(v) = crate::nd::compare_hook(self, op, a, b)? { return Ok(v) }
         }
         match op {
-            CmpOp::Is => return Ok(Val::Bool(a.is(b))),
-            CmpOp::IsNot => return Ok(Val::Bool(!a.is(b))),
-            CmpOp::In => return self.contains(b, a).map(Val::Bool),
-            CmpOp::NotIn => return self.contains(b, a).map(|x| Val::Bool(!x)),
+            CmpOp::Is => return Ok(Val::bool(a.is(b))),
+            CmpOp::IsNot => return Ok(Val::bool(!a.is(b))),
+            CmpOp::In => return self.contains(b, a).map(Val::bool),
+            CmpOp::NotIn => return self.contains(b, a).map(|x| Val::bool(!x)),
             CmpOp::Eq => return self.rich_eq(a, b),
             CmpOp::Ne => {
                 if let (Val::Inst(_), _) | (_, Val::Inst(_)) = (a, b) {
@@ -234,11 +234,11 @@ impl Vm<'_> {
                 }
                 if let (Val::Other(x), _) | (_, Val::Other(x)) = (a, b) { if matches!(x.o, Other::Nd(_)) { return crate::nd::compare(self, op, a, b) } }
                 let r = self.rich_eq(a, b)?;
-                return Ok(Val::Bool(!self.truth(&r)?));
+                return Ok(Val::bool(!Flag::new(self.truth(&r)?).get()));
             }
             _ => {}
         }
-        if let (Some(x), Some(y)) = (a.num(), b.num()) { if !matches!((a, b), (Val::Inst(_), _) | (_, Val::Inst(_))) { return Ok(Val::Bool(num_cmp(&x, &y).is_some_and(|o| ord_ok(op, o)))) } }
+        if let (Some(x), Some(y)) = (a.num(), b.num()) { if !matches!((a, b), (Val::Inst(_), _) | (_, Val::Inst(_))) { return Ok(Val::bool(num_cmp(&x, &y).is_some_and(|o| ord_ok(op, o)))) } }
         let (d, rd, text) = cmp_dunder(op);
         if let (Val::Inst(_) | Val::Class(_), _) | (_, Val::Inst(_) | Val::Class(_)) = (a, b) {
             let swap = self.reflected_first(a, b, rd);
@@ -250,19 +250,19 @@ impl Vm<'_> {
             return self.compare(op, &x, &y);
         }
         match (a, b) {
-            (Val::Str(x), Val::Str(y)) => return Ok(Val::Bool(ord_ok(op, x.s.cmp(&y.s)))),
+            (Val::Str(x), Val::Str(y)) => return Ok(Val::bool(ord_ok(op, x.s.cmp(&y.s)))),
             (Val::List(x), Val::List(y)) => { let (x, y) = (x.v.borrow().clone(), y.v.borrow().clone()); return self.nested(|vm| vm.seq_cmp(op, &x, &y)) }
             (Val::Tuple(x), Val::Tuple(y)) => { let (x, y) = (x.clone(), y.clone()); return self.nested(|vm| vm.seq_cmp(op, &x, &y)) }
-            (Val::Bytes(x), Val::Bytes(y)) => return Ok(Val::Bool(ord_ok(op, x.cmp(y)))),
+            (Val::Bytes(x), Val::Bytes(y)) => return Ok(Val::bool(ord_ok(op, x.cmp(y)))),
             (Val::Set(x), Val::Set(y)) => {
                 let (n, m) = (x.t.borrow().used, y.t.borrow().used);
-                return Ok(Val::Bool(match op { CmpOp::Le => n <= m && self.subset(x, y)?, CmpOp::Lt => n < m && self.subset(x, y)?, CmpOp::Ge => m <= n && self.subset(y, x)?, _ => m < n && self.subset(y, x)? }));
+                return Ok(Val::Bool(match op { CmpOp::Le => Flag::new(n <= m && self.subset(x, y)?), CmpOp::Lt => Flag::new(n < m && self.subset(x, y)?), CmpOp::Ge => Flag::new(m <= n && self.subset(y, x)?), _ => Flag::new(m < n && self.subset(y, x)?) }));
             }
             (Val::Other(x), _) | (_, Val::Other(x)) => match &x.o {
                 Other::Nd(_) => return crate::nd::compare(self, op, a, b),
                 Other::View(Bt::Keys | Bt::Items, _) => { let (p, q) = (self.to_set(a)?, self.to_set(b)?); return self.compare(op, &Val::Set(p), &Val::Set(q)) }
                 Other::Deque(..) if matches!((bt(a), bt(b)), (Bt::Deque, Bt::Deque)) => { let (x, y) = (self.collect(a)?, self.collect(b)?); return self.nested(|vm| vm.seq_cmp(op, &x, &y)) }
-                Other::ByteArray(_) => { let (x, y) = (self.bytes_of(a), self.bytes_of(b)); if let (Some(x), Some(y)) = (x, y) { return Ok(Val::Bool(ord_ok(op, x.cmp(&y)))) } }
+                Other::ByteArray(_) => { let (x, y) = (self.bytes_of(a), self.bytes_of(b)); if let (Some(x), Some(y)) = (x, y) { return Ok(Val::bool(ord_ok(op, x.cmp(&y)))) } }
                 _ => {}
             },
             _ => {}
@@ -272,16 +272,16 @@ impl Vm<'_> {
     fn no_order<T>(&mut self, op: &str, a: &Val, b: &Val) -> R<T> { let (x, y) = (self.tp_name(a), self.tp_name(b)); self.type_err(format!("'{op}' not supported between instances of '{x}' and '{y}'")) }
     fn seq_cmp(&mut self, op: CmpOp, x: &[Val], y: &[Val]) -> R<Val> {
         for (p, q) in x.iter().zip(y) { self.tick(1)?; if !self.eq(p, q)? { return self.compare(op, p, q) } }
-        Ok(Val::Bool(ord_ok(op, x.len().cmp(&y.len()))))
+        Ok(Val::bool(ord_ok(op, x.len().cmp(&y.len()))))
     }
     /// `a < b` as a bool (sorting, heaps, min/max).
     #[inline]
     pub fn lt(&mut self, a: &Val, b: &Val) -> R<bool> {
         match (a, b) {
             (Val::Int(x), Val::Int(y)) => Ok(x < y),
-            (Val::Float(x), Val::Float(y)) => Ok(x < y),
+            (Val::Float(x), Val::Float(y)) => Ok(x.get() < y.get()),
             (Val::Str(x), Val::Str(y)) => Ok(x.s < y.s),
-            _ => { let r = self.compare(CmpOp::Lt, a, b)?; if let Val::Bool(b) = r { Ok(b) } else { self.truth(&r) } }
+            _ => { let r = self.compare(CmpOp::Lt, a, b)?; if let Val::Bool(b) = r { Ok(b.get()) } else { self.truth(&r) } }
         }
     }
 
@@ -291,9 +291,9 @@ impl Vm<'_> {
         Ok(match v {
             Val::Str(t) => t.hash(),
             Val::Int(n) => int_hash(*n),
-            Val::Bool(b) => *b as i64,
+            Val::Bool(b) => b.get() as i64,
             Val::None | Val::Unbound => 0xfca86420,
-            Val::Float(f) => if f.is_nan() { 0 } else { numfmt::float_hash(*f) },
+            Val::Float(f) => if f.get().is_nan() { 0 } else { numfmt::float_hash(f.get()) },
             Val::Big(b) => b.py_hash(),
             Val::Tuple(t) => {
                 let t = t.clone();
@@ -570,7 +570,7 @@ impl Vm<'_> {
         if let (Val::Other(x), _) | (_, Val::Other(x)) = (a, b) { if matches!(x.o, Other::Nd(_)) { return crate::nd::binop(self, op, a, b, inplace) } }
         if crate::cplx::is(a).is_some() || crate::cplx::is(b).is_some() { return crate::cplx::binop(self, op, a, b) }
         if let (Some(x), Some(y)) = (a.num(), b.num()) {
-            if let (Val::Bool(p), Val::Bool(q)) = (a, b) { match op { BinOp::And => return Ok(Some(Val::Bool(p & q))), BinOp::Or => return Ok(Some(Val::Bool(p | q))), BinOp::Xor => return Ok(Some(Val::Bool(p ^ q))), _ => {} } }
+            if let (Val::Bool(p), Val::Bool(q)) = (a, b) { match op { BinOp::And => return Ok(Some(Val::bool(p.get() & q.get()))), BinOp::Or => return Ok(Some(Val::bool(p.get() | q.get()))), BinOp::Xor => return Ok(Some(Val::bool(p.get() ^ q.get()))), _ => {} } }
             return self.num_op(op, x, y);
         }
         Ok(Some(match (op, a, b) {
@@ -688,7 +688,7 @@ impl Vm<'_> {
                 BinOp::FloorDiv | BinOp::Mod if y == 0 => { return self.err(s::ZeroDivisionError, if op == BinOp::Mod { "integer modulo by zero" } else { "integer division or modulo by zero" }) }
                 BinOp::FloorDiv => x.checked_div_euclid(y).map(|q| if y < 0 && x.rem_euclid(y) != 0 { q - 1 } else { q }),
                 BinOp::Mod => Some(if y == -1 { 0 } else { let r = x % y; if r != 0 && (r < 0) != (y < 0) { r + y } else { r } }),
-                BinOp::Div => { if y == 0 { return self.err(s::ZeroDivisionError, "division by zero") } if x.unsigned_abs() < 1 << 53 && y.unsigned_abs() < 1 << 53 { return Ok(Some(Val::Float(x as f64 / y as f64))) } None }
+                BinOp::Div => { if y == 0 { return self.err(s::ZeroDivisionError, "division by zero") } if x.unsigned_abs() < 1 << 53 && y.unsigned_abs() < 1 << 53 { return Ok(Some(Val::float(x as f64 / y as f64))) } None }
                 BinOp::Pow if y >= 0 => match u32::try_from(y) { Ok(e) => x.checked_pow(e), Err(_) => match x { 0 | 1 => Some(x), -1 => Some(if y % 2 == 0 { 1 } else { -1 }), _ => None } },
                 BinOp::Shr if y >= 0 => Some(x >> y.min(63)),
                 BinOp::Shl if (0..63).contains(&y) => { let r = x << y; if r >> y == x { Some(r) } else { None } }
@@ -708,7 +708,7 @@ impl Vm<'_> {
                 self.tick(p.saturating_sub(q).saturating_add(1).saturating_mul(q) / 16)?;
                 match a.divmod_floor(&b) { Some((q, r)) => Val::big(if op == BinOp::Mod { r } else { q }), None => return self.err(s::ZeroDivisionError, if op == BinOp::Mod { "integer modulo by zero" } else { "integer division or modulo by zero" }) }
             }
-            BinOp::Div => { if b.is_zero() { return self.err(s::ZeroDivisionError, "division by zero") } match a.true_div(&b) { Some(f) => Val::Float(f), None => return self.err(s::OverflowError, "integer division result too large for a float") } }
+            BinOp::Div => { if b.is_zero() { return self.err(s::ZeroDivisionError, "division by zero") } match a.true_div(&b) { Some(f) => Val::float(f), None => return self.err(s::OverflowError, "integer division result too large for a float") } }
             BinOp::And => Val::big(a.and(&b)), BinOp::Or => Val::big(a.or(&b)), BinOp::Xor => Val::big(a.xor(&b)),
             BinOp::Shl | BinOp::Shr => {
                 if b.is_negative() { return self.value_err("negative shift count") }
@@ -735,19 +735,19 @@ impl Vm<'_> {
     }
     pub fn float_op(&mut self, op: BinOp, x: f64, y: f64) -> R<Val> {
         Ok(Val::Float(match op {
-            BinOp::Add => x + y, BinOp::Sub => x - y, BinOp::Mul => x * y,
-            BinOp::Div => { if y == 0.0 { return self.err(s::ZeroDivisionError, "float division by zero") } x / y }
+            BinOp::Add => Real::new(x + y), BinOp::Sub => Real::new(x - y), BinOp::Mul => Real::new(x * y),
+            BinOp::Div => { if y == 0.0 { return self.err(s::ZeroDivisionError, "float division by zero") } Real::new(x / y) }
             BinOp::FloorDiv | BinOp::Mod => {
                 if y == 0.0 { return self.err(s::ZeroDivisionError, if op == BinOp::Mod { "float modulo by zero" } else { "float floor division by zero" }) }
                 let (q, r) = float_divmod(x, y);
-                if op == BinOp::Mod { r } else { q }
+                if op == BinOp::Mod { Real::new(r) } else { Real::new(q) }
             }
             BinOp::Pow => {
                 if x == 0.0 && y < 0.0 { return self.err(s::ZeroDivisionError, "0.0 cannot be raised to a negative power") }
                 if x < 0.0 && x.is_finite() && y.is_finite() && y.fract() != 0.0 { let r = crate::cplx::pow((x, 0.0), (y, 0.0)).unwrap_or((0.0, 0.0)); return Ok(crate::cplx::new(r.0, r.1)) }
                 let r = if x == 1.0 || y == 0.0 { 1.0 } else { x.powf(y) };
                 if r.is_infinite() && x.is_finite() && y.is_finite() { let e = self.exc(s::OverflowError, vec![Val::Int(34), Val::str("Numerical result out of range")]); return Err(Box::new(Er::Exc(e))) }
-                r
+                Real::new(r)
             }
             _ => return self.type_err("unsupported operand type(s)"),
         }))
@@ -759,10 +759,10 @@ impl Vm<'_> {
         if let Some(r) = crate::cplx::is(v).and_then(|c| crate::cplx::unary(op, c)) { return Ok(r) }
         match (op, v.num()) {
             (UnOp::Neg, Some(Num::I(n))) => return Ok(Val::i128(-(n as i128))),
-            (UnOp::Neg, Some(Num::F(f))) => return Ok(Val::Float(-f)),
+            (UnOp::Neg, Some(Num::F(f))) => return Ok(Val::float(-f)),
             (UnOp::Neg, Some(Num::B(b))) => return Ok(Val::big(b.neg())),
             (UnOp::Pos, Some(Num::I(n))) => return Ok(Val::Int(n)),
-            (UnOp::Pos, Some(Num::F(f))) => return Ok(Val::Float(f)),
+            (UnOp::Pos, Some(Num::F(f))) => return Ok(Val::float(f)),
             (UnOp::Pos, Some(Num::B(b))) => return Ok(Val::big(b.clone())),
             (UnOp::Inv, Some(Num::I(n))) => return Ok(Val::Int(!n)),
             (UnOp::Inv, Some(Num::B(b))) => return Ok(Val::big(b.not())),
@@ -848,19 +848,19 @@ impl Vm<'_> {
     pub fn repr(&mut self, v: &Val) -> R<String> { if v.nests() { self.nested(|vm| vm.repr_here(v)) } else { self.repr_here(v) } }
     fn repr_here(&mut self, v: &Val) -> R<String> {
         Ok(match v {
-            Val::None => "None".into(), Val::Unbound => "<unbound>".into(), Val::NotImpl => "NotImplemented".into(), Val::Ellipsis => "Ellipsis".into(), Val::Bool(b) => if *b { "True" } else { "False" }.into(),
-            Val::Int(n) => n.to_string(), Val::Float(f) => numfmt::float_repr(*f), Val::Str(t) => { self.tick(t.s.len() as u64 / 32)?; repr_str(&t.s) }, Val::Bytes(b) => { self.tick(b.len() as u64 / 32)?; repr_bytes(b) }
+            Val::None => "None".into(), Val::Unbound => "<unbound>".into(), Val::NotImpl => "NotImplemented".into(), Val::Ellipsis => "Ellipsis".into(), Val::Bool(b) => if b.get() { "True" } else { "False" }.into(),
+            Val::Int(n) => n.to_string(), Val::Float(f) => numfmt::float_repr(f.get()), Val::Str(t) => { self.tick(t.s.len() as u64 / 32)?; repr_str(&t.s) }, Val::Bytes(b) => { self.tick(b.len() as u64 / 32)?; repr_bytes(b) }
             Val::Big(b) => { self.may_print(b)?; let max = self.st.max_digits; let t = b.to_string_radix(10); if max != 0 && t.len() - usize::from(t.starts_with('-')) > max { return self.digits_err() } t }
             Val::List(_) | Val::Tuple(_) | Val::Dict(_) | Val::Set(_) => return self.repr_container(v),
             Val::Range(r) => if r.step == 1 { format!("range({}, {})", r.start, r.stop) } else { format!("range({}, {}, {})", r.start, r.stop, r.step) },
             Val::Slice(x) => { let x = x.clone(); format!("slice({}, {}, {})", self.repr(&x.a)?, self.repr(&x.b)?, self.repr(&x.c)?) }
             Val::Func(f) => format!("<function {} at {:#x}>", self.func_qualname(f), self.id_of(v)),
             Val::NFunc(i) => { let (_, n, _) = crate::builtins::FUNCS[*i as usize]; format!("<built-in function {n}>") }
-            Val::NMethod(t, n) => format!("<method '{}' of '{}' objects>", self.nm(*n), crate::obj::bt_name(*t)),
+            Val::NMethod(m) => format!("<method '{}' of '{}' objects>", self.nm(m.name()), crate::obj::bt_name(m.of())),
             Val::Bound(b) => {
                 let b = b.clone();
                 match &b.f {
-                    Val::NMethod(_, n) => { let id = self.id_of(&b.me); format!("<built-in method {} of {} object at {id:#x}>", self.nm(*n), self.type_name(&b.me)) }
+                    Val::NMethod(m) => { let id = self.id_of(&b.me); format!("<built-in method {} of {} object at {id:#x}>", self.nm(m.name()), self.type_name(&b.me)) }
                     Val::Func(f) => { let q = self.func_qualname(f); let me = self.repr(&b.me)?; format!("<bound method {q} of {me}>") }
                     f => { let q = self.repr(f)?; let me = self.repr(&b.me)?; format!("<bound method {q} of {me}>") }
                 }
@@ -1036,10 +1036,10 @@ impl Vm<'_> {
         let float_ty = matches!(sp.ty, Some('e' | 'E' | 'f' | 'F' | 'g' | 'G' | '%'));
         let r = match &v {
             Val::Str(t) => numfmt::format_str(&t.s, &sp),
-            Val::Float(f) => numfmt::format_float(*f, &sp),
+            Val::Float(f) => numfmt::format_float(f.get(), &sp),
             Val::Int(_) | Val::Bool(_) | Val::Big(_) if float_ty => match self.to_f64(&v)? { f => numfmt::format_float(f, &sp) },
             Val::Int(n) => numfmt::format_i64(*n, &sp),
-            Val::Bool(b) => numfmt::format_i64(*b as i64, &sp),
+            Val::Bool(b) => numfmt::format_i64(b.get() as i64, &sp),
             Val::Big(b) => {
                 if matches!(sp.ty, None | Some('d' | 'n')) { self.may_print(b)? } else { self.room(b.bit_length() as usize / 3)? }
                 numfmt::format_int(b, &sp)
@@ -1141,7 +1141,7 @@ impl Vm<'_> {
             Some(Num::B(b)) => return match b.to_f64() { Some(f) => Ok(f), None => self.err(s::OverflowError, "int too large to convert to float") },
             None => {}
         }
-        if let Some(r) = self.call_dunder(v, s::__float__, &[])? { if let Val::Float(f) = r.base() { return Ok(*f) } let (a, b) = (self.type_name(v), self.type_name(&r)); return self.type_err(format!("{a}.__float__ returned non-float (type {b})")) }
+        if let Some(r) = self.call_dunder(v, s::__float__, &[])? { if let Val::Float(f) = r.base() { return Ok(f.get()) } let (a, b) = (self.type_name(v), self.type_name(&r)); return self.type_err(format!("{a}.__float__ returned non-float (type {b})")) }
         if let Some(r) = self.call_dunder(v, s::__index__, &[])? { return self.to_f64(&r) }
         if let Val::Other(o) = v { if matches!(o.o, Other::Nd(_)) { let x = crate::nd::item(self, v)?; return self.to_f64(&x) } }
         let t = self.type_name(v);
@@ -1448,7 +1448,7 @@ impl Vm<'_> {
                 let l = l.clone();
                 let mut i = 0;
                 loop {
-                    let hit = { let b = l.v.borrow(); match b.get(i) { None => return Ok(false), Some(y) => match key_eq(y, x) { Some(r) => r && !matches!((y, x), (Val::Float(a), Val::Float(_)) if a.is_nan() && !y.is(x)), None => { let y = y.clone(); drop(b); self.eq(&y, x)? } } } };
+                    let hit = { let b = l.v.borrow(); match b.get(i) { None => return Ok(false), Some(y) => match key_eq(y, x) { Some(r) => r && !matches!((y, x), (Val::Float(a), Val::Float(_)) if a.get().is_nan() && !y.is(x)), None => { let y = y.clone(); drop(b); self.eq(&y, x)? } } } };
                     if hit { return Ok(true) }
                     i += 1;
                     if i & 15 == 0 { self.tick(16)? }

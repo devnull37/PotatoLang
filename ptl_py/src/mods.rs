@@ -39,7 +39,7 @@ const LAZY: &[(&str, &str, &[&str])] = &[
     ("io", "_io_py", &["IOBase", "RawIOBase", "BufferedIOBase", "TextIOBase", "TextIOWrapper", "UnsupportedOperation", "SEEK_SET", "SEEK_CUR", "SEEK_END", "DEFAULT_BUFFER_SIZE"]),
 ];
 /// Modules without an embedded file: their functions are in the table below.
-const NATIVE: &[&str] = &["math", "time", "sys", "operator", "functools", "collections", "itertools", "json", "re", "os", "os.path", "heapq", "bisect", "copy", "hashlib", "base64", "binascii", "io", "_random", "_legacy", "_traceback", "gc", "builtins", "_ast", "errno", "keyword", "urllib", "xml", "concurrent", "__future__", "importlib", "email", "http", "_thread", "_np"];
+const NATIVE: &[&str] = &["math", "time", "sys", "operator", "functools", "collections", "itertools", "json", "re", "os", "os.path", "heapq", "bisect", "copy", "hashlib", "base64", "binascii", "io", "_random", "_legacy", "_traceback", "gc", "builtins", "_ast", "_csv", "errno", "keyword", "urllib", "xml", "concurrent", "__future__", "importlib", "email", "http", "_thread", "_np"];
 /// Modules that would need real authority over the host.
 const DENIED: &[(&str, Capability)] = &[
     ("ctypes", Capability::Native), ("cffi", Capability::Native), ("mmap", Capability::Native), ("_ctypes", Capability::Native), ("socket", Capability::Network), ("ssl", Capability::Network), ("http.client", Capability::Network), ("http.server", Capability::Network),
@@ -186,12 +186,12 @@ impl Vm<'_> {
             let end = full[at..].find('.').map(|i| at + i);
             let part = &full[..end.unwrap_or(full.len())];
             let m = self.load(part)?;
-            if let (Some(_), Some((_, leaf))) = (first, part.rsplit_once('.')) { let n = self.sym(leaf); self.st.mods[last as usize].set(n, Val::Module(m)) }
+            if let (Some(_), Some((_, leaf))) = (first, part.rsplit_once('.')) { let n = self.sym(leaf); self.st.mods[last as usize].set(n, Val::Module(m as u64)) }
             first.get_or_insert(m);
             last = m;
             match end { Some(e) => at = e + 1, None => break }
         }
-        Ok(Val::Module(if top { first.unwrap_or(last) } else { last }))
+        Ok(Val::Module(if top { (first.unwrap_or(last)) as u64 } else { last as u64 }))
     }
     /// What the program itself put into `sys.modules`.
     fn injected(&mut self, name: &str) -> Option<Val> {
@@ -207,14 +207,14 @@ impl Vm<'_> {
         let (me, leaf) = (self.st.mods[*m as usize].name.clone(), self.nm(n).to_string());
         let sub = format!("{me}.{leaf}");
         let r = self.load(&sub);
-        if let Some(x) = self.catch(r, s::ModuleNotFoundError)? { self.st.mods[*m as usize].set(n, Val::Module(x)); return Ok(Val::Module(x)) }
+        if let Some(x) = self.catch(r, s::ModuleNotFoundError)? { self.st.mods[*m as usize].set(n, Val::Module(x as u64)); return Ok(Val::Module(x as u64)) }
         self.import_error(s::ImportError, format!("cannot import name '{leaf}' from '{me}' (unknown location)"), &me)
     }
     /// Constants of a native module.
     fn fill(&mut self, m: u32, name: &str) -> R<()> {
         let mut put = |vm: &mut Self, n: &str, v: Val| { let n = vm.sym(n); vm.st.mods[m as usize].set(n, v) };
         match name {
-            "math" => for (n, v) in [("pi", std::f64::consts::PI), ("e", std::f64::consts::E), ("tau", std::f64::consts::TAU), ("inf", f64::INFINITY), ("nan", f64::NAN)] { put(self, n, Val::Float(v)) },
+            "math" => for (n, v) in [("pi", std::f64::consts::PI), ("e", std::f64::consts::E), ("tau", std::f64::consts::TAU), ("inf", f64::INFINITY), ("nan", f64::NAN)] { put(self, n, Val::float(v)) },
             "sys" => {
                 self.st.sys_mod = Some(m);
                 let argv = Val::list(self.st.argv.iter().map(|t| Val::str(t)).collect());
@@ -226,7 +226,7 @@ impl Vm<'_> {
                 put(self, "path", Val::list(vec![Val::str("")]));
                 put(self, "api_version", Val::Int(1013));
                 put(self, "hexversion", Val::Int(0x030d_05f0));
-                put(self, "dont_write_bytecode", Val::Bool(true));
+                put(self, "dont_write_bytecode", Val::Bool(Flag::T));
                 let names = NATIVE.iter().chain(&["string", "datetime", "random", "typing"]).map(|n| Val::str(n)).collect();
                 put(self, "builtin_module_names", Val::tuple(names));
             }
@@ -235,7 +235,7 @@ impl Vm<'_> {
                 for (n, v) in [("R_OK", 4), ("W_OK", 2), ("X_OK", 1), ("F_OK", 0)] { put(self, n, Val::Int(v)) }
                 put(self, "altsep", Val::None);
                 let p = self.load("os.path")?;
-                put(self, "path", Val::Module(p));
+                put(self, "path", Val::Module(p as u64));
             }
             "os.path" => {
                 let p = self.load("_os_path")?;
@@ -251,8 +251,8 @@ impl Vm<'_> {
                 put(self, "errorcode", Val::Dict(codes))
             }
             "keyword" => { let v = Val::list(["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"].iter().map(|t| Val::str(t)).collect()); put(self, "kwlist", v); let v = Val::list(["_", "case", "match", "type"].iter().map(|t| Val::str(t)).collect()); put(self, "softkwlist", v) }
-            "__future__" => for n in ["annotations", "division", "print_function", "absolute_import", "unicode_literals", "generators", "nested_scopes", "with_statement", "generator_stop"] { put(self, n, Val::Bool(true)) },
-            "builtins" => for n in crate::builtins::builtin_names() { let k = self.sym(&n); let v = match n.as_str() { "None" => Val::None, "True" => Val::Bool(true), "False" => Val::Bool(false), _ => crate::builtins::builtin(k) }; if !v.unbound() { put(self, &n, v) } },
+            "__future__" => for n in ["annotations", "division", "print_function", "absolute_import", "unicode_literals", "generators", "nested_scopes", "with_statement", "generator_stop"] { put(self, n, Val::Bool(Flag::T)) },
+            "builtins" => for n in crate::builtins::builtin_names() { let k = self.sym(&n); let v = match n.as_str() { "None" => Val::None, "True" => Val::Bool(Flag::T), "False" => Val::Bool(Flag::F), _ => crate::builtins::builtin(k) }; if !v.unbound() { put(self, &n, v) } },
             _ => {}
         }
         let bt = |t: Bt| Val::Class(crate::obj::bt_class(t));
@@ -265,7 +265,7 @@ impl Vm<'_> {
         if !md.native { return Ok(()) }
         let name = md.name.clone();
         for (n, v) in crate::builtins::module_funcs(&name) { if !n.starts_with('_') { let k = self.sym(n); if self.st.mods[m as usize].get(k).is_none() { self.st.mods[m as usize].set(k, v) } } }
-        for l in LAZY.iter().filter(|l| l.0 == name) { for n in l.2 { let k = self.sym(n); self.getattr(&Val::Module(m), k)?; } }
+        for l in LAZY.iter().filter(|l| l.0 == name) { for n in l.2 { let k = self.sym(n); self.getattr(&Val::Module(m as u64), k)?; } }
         Ok(())
     }
 }
@@ -288,7 +288,7 @@ pub fn lazy_attr(vm: &mut Vm, m: u32, n: Sym) -> R<Option<Val>> {
             let mut list: Vec<(String, u32)> = vm.st.modmap.iter().map(|x| (x.0.clone(), *x.1)).collect();
             list.sort_by_key(|x| x.1);
             list.insert(0, ("__main__".into(), 0));
-            for (k, v) in list { if d.d.borrow().get_str(&k).is_none() { d.d.borrow_mut().set_str(&k, Val::Module(v)) } }
+            for (k, v) in list { if d.d.borrow().get_str(&k).is_none() { d.d.borrow_mut().set_str(&k, Val::Module(v as u64)) } }
             return Ok(Some(Val::Dict(d)));
         }
         ("os", "environ") => {
@@ -297,8 +297,8 @@ pub fn lazy_attr(vm: &mut Vm, m: u32, n: Sym) -> R<Option<Val>> {
             if sandbox::policy().is_none_or(|p| p.env) { let mut e: Vec<(String, String)> = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect(); e.sort(); for (k, v) in e { t.set_str(&k, Val::string(v)) } }
             Some(Val::dict(t))
         }
-        ("collections", "abc") => Some(Val::Module(vm.load("collections.abc")?)),
-        ("json", "decoder" | "encoder") => Some(Val::Module(m)),
+        ("collections", "abc") => Some(Val::Module((vm.load("collections.abc")?) as u64)),
+        ("json", "decoder" | "encoder") => Some(Val::Module(m as u64)),
         ("importlib", "util") => None,
         _ => native_func(&name, &key),
     };
@@ -314,12 +314,12 @@ pub fn func_attr(vm: &mut Vm, name: &str, n: Sym) -> Option<Val> {
         _ => None,
     }
 }
-pub fn import_name(vm: &mut Vm, module: &str, name: &str) -> R<Val> { let m = vm.load(module)?; let n = vm.sym(name); vm.getattr(&Val::Module(m), n) }
+pub fn import_name(vm: &mut Vm, module: &str, name: &str) -> R<Val> { let m = vm.load(module)?; let n = vm.sym(name); vm.getattr(&Val::Module(m as u64), n) }
 
 // ------------------------------------------------------------------------------------------- math
 
 pub fn floor_ceil(vm: &mut Vm, v: &Val, up: bool) -> R<Val> {
-    match v { Val::Int(_) | Val::Big(_) => return Ok(v.clone()), Val::Float(f) => return float_to_int(vm, if up { f.ceil() } else { f.floor() }), Val::Inst(_) => if let Some(r) = vm.call_dunder(v, if up { s::__ceil__ } else { s::__floor__ }, &[])? { return Ok(r) }, _ => {} }
+    match v { Val::Int(_) | Val::Big(_) => return Ok(v.clone()), Val::Float(f) => return float_to_int(vm, if up { f.get().ceil() } else { f.get().floor() }), Val::Inst(_) => if let Some(r) = vm.call_dunder(v, if up { s::__ceil__ } else { s::__floor__ }, &[])? { return Ok(r) }, _ => {} }
     let f = vm.to_f64(v)?;
     float_to_int(vm, if up { f.ceil() } else { f.floor() })
 }
@@ -329,7 +329,7 @@ fn f1(vm: &mut Vm, a: &[Val], kw: Kw, name: &str, f: fn(f64) -> f64) -> R<Val> {
     let r = f(x);
     if r.is_nan() && !x.is_nan() { return vm.value_err("math domain error") }
     if r.is_infinite() && x.is_finite() { return if matches!(name, "log" | "log2" | "log10" | "log1p" | "atanh") { vm.value_err("math domain error") } else { vm.err(s::OverflowError, "math range error") } }
-    Ok(Val::Float(r))
+    Ok(Val::float(r))
 }
 macro_rules! m1 { ($($n:literal => $f:expr),* $(,)?) => { &[$(("math", $n, |vm, a, k| f1(vm, a, k, $n, $f))),*] }; }
 const MATH1: &[(&str, &str, F)] = m1! {
@@ -458,10 +458,10 @@ fn is_close(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     let rel = match kw_get(kw, s::rel_tol) { Some(v) => vm.to_f64(v)?, None => 1e-9 };
     let abs = match kw_get(kw, s::abs_tol) { Some(v) => vm.to_f64(v)?, None => 0.0 };
     if rel < 0.0 || abs < 0.0 { return vm.value_err("tolerances must be non-negative") }
-    if x == y { return Ok(Val::Bool(true)) }
-    if x.is_infinite() || y.is_infinite() { return Ok(Val::Bool(false)) }
+    if x == y { return Ok(Val::Bool(Flag::T)) }
+    if x.is_infinite() || y.is_infinite() { return Ok(Val::Bool(Flag::F)) }
     let d = (y - x).abs();
-    Ok(Val::Bool(d <= (rel * y).abs() || d <= (rel * x).abs() || d <= abs))
+    Ok(Val::bool(d <= (rel * y).abs() || d <= (rel * x).abs() || d <= abs))
 }
 fn ldexp(m: f64, e: i64) -> f64 {
     let mut e = e.clamp(-5000, 5000) as i32;
@@ -853,7 +853,7 @@ pub fn close_files(vm: &mut Vm) -> R<()> {
 pub fn at_exit(vm: &mut Vm) -> R<()> {
     if let Some(&m) = vm.st.modmap.get("atexit") {
         let n = vm.st.names.sym("_run_exitfuncs");
-        if let Ok(f) = vm.getattr(&Val::Module(m), n) { vm.call(&f, &[], NO_KW)?; }
+        if let Ok(f) = vm.getattr(&Val::Module(m as u64), n) { vm.call(&f, &[], NO_KW)?; }
     }
     if !vm.st.fin { return Ok(()) }
     vm.finalize()?;
@@ -911,8 +911,8 @@ pub fn io_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, a: &[Val], kw:
             (s::writelines, 1 | 2) => { for x in vm.collect(&a[0])? { io_method(vm, me, o, s::write, &[x], NO_KW)?; } Val::None }
             (s::read | s::readlines, 0) => { let r = vm.host.read_all(); let t = match r { Ok(t) => t, Err(f) => return vm.fault(f, None) }; if n == s::read { Val::string(t) } else { Val::list(t.split_inclusive('\n').map(Val::str).collect()) } }
             (s::readline, 0) => { let r = vm.host.read_line(); match r { Ok(t) => Val::string(t.unwrap_or_default()), Err(f) => return vm.fault(f, None) } }
-            (s::flush | s::close | s::__exit__, _) => Val::None, (s::isatty, _) => Val::Bool(false), (s::fileno, k) => Val::Int(*k as i64),
-            (s::readable, k) => Val::Bool(*k == 0), (s::writable, k) => Val::Bool(*k != 0), (s::seekable, _) => Val::Bool(false), (s::__enter__ | s::__iter__, _) => me.clone(),
+            (s::flush | s::close | s::__exit__, _) => Val::None, (s::isatty, _) => Val::Bool(Flag::F), (s::fileno, k) => Val::Int(*k as i64),
+            (s::readable, k) => Val::bool(*k == 0), (s::writable, k) => Val::bool(*k != 0), (s::seekable, _) => Val::Bool(Flag::F), (s::__enter__ | s::__iter__, _) => me.clone(),
             (s::__next__, 0) => { let r = vm.host.read_line(); match r { Ok(Some(t)) => Val::string(t), Ok(None) => return Err(vm.stop_iteration(Val::None)), Err(f) => return vm.fault(f, None) } }
             (s::read | s::readline | s::readlines, _) => return unsupported(vm, "not readable"),
             (s::write | s::writelines, _) => return unsupported(vm, "not writable"),
@@ -932,8 +932,8 @@ pub fn io_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, a: &[Val], kw:
         s::__enter__ | s::__iter__ => return Ok(Some(me.clone())),
         s::__next__ => { let r = io_method(vm, me, o, s::readline, &[], NO_KW)?.unwrap_or(Val::None); return if vm.truth(&r)? { Ok(Some(r)) } else { Err(vm.stop_iteration(Val::None)) } }
         s::flush => { flush_file(vm, o)?; return Ok(Some(Val::None)) }
-        s::isatty => return Ok(Some(Val::Bool(false))), s::seekable => return Ok(Some(Val::Bool(true))), s::fileno => return unsupported(vm, "fileno"),
-        s::readable | s::writable => { let r = if let Other::File(f) = &o.o { let f = f.borrow(); if n == s::readable { f.readable } else { f.writable } } else { true }; return Ok(Some(Val::Bool(r))) }
+        s::isatty => return Ok(Some(Val::Bool(Flag::F))), s::seekable => return Ok(Some(Val::Bool(Flag::T))), s::fileno => return unsupported(vm, "fileno"),
+        s::readable | s::writable => { let r = if let Other::File(f) = &o.o { let f = f.borrow(); if n == s::readable { f.readable } else { f.writable } } else { true }; return Ok(Some(Val::bool(r))) }
         s::writelines => { for x in vm.collect(&a[0])? { io_method(vm, me, o, s::write, &[x], NO_KW)?; } return Ok(Some(Val::None)) }
         s::readlines => { let mut v = vec![]; loop { vm.tick(1)?; let l = io_method(vm, me, o, s::readline, &[], NO_KW)?.unwrap_or(Val::None); if !vm.truth(&l)? { break } v.push(l) } return Ok(Some(Val::list(v))) }
         _ => {}
@@ -1024,7 +1024,7 @@ fn profile(vm: &mut Vm, on: bool) -> R<Val> {
     p.finish(fuel);
     let rows = p.rows.into_iter().map(|r| {
         let file = match vm.st.mods[r.module as usize].get(s::__file__) { Some(Val::Str(f)) if r.module != 0 => f.s.clone(), _ if r.name == "<module>" => "<string>".into(), _ => "main.py".into() };
-        let time = |t: i64| Val::Float(t as f64 / crate::prof::PER_SECOND);
+        let time = |t: i64| Val::float(t as f64 / crate::prof::PER_SECOND);
         Val::tuple(vec![Val::string(file), Val::Int(r.line.into()), Val::string(r.name), Val::Int(r.primitive as i64), Val::Int(r.calls as i64), time(r.own), time(r.total)])
     }).collect();
     Ok(Val::list(rows))
@@ -1125,7 +1125,7 @@ fn rng_seed(vm: &mut Vm, v: Option<&Val>) -> R<crate::mt::Mt> {
 }
 pub fn rng_method(vm: &mut Vm, r: &RefCell<crate::mt::Mt>, n: Sym, a: &[Val]) -> R<Option<Val>> {
     Ok(Some(match n {
-        s::random => Val::Float(r.borrow_mut().random()),
+        s::random => Val::float(r.borrow_mut().random()),
         s::getrandbits => { let k = vm.index(&a[0])?; if k < 0 { return vm.value_err("number of bits must be non-negative") } vm.room(crate::val::us(k / 8))?; if k <= 63 { Val::Int(if k == 0 { 0 } else { r.borrow_mut().getrandbits64(k as u32) as i64 }) } else { Val::big(r.borrow_mut().getrandbits(k.min(1 << 28) as u32)) } }
         s::seed => { let m = rng_seed(vm, a.first())?; *r.borrow_mut() = m; Val::None }
         s::getstate => { let r = r.borrow(); let (w, i) = r.state(); let mut v: Vec<Val> = w.iter().map(|x| Val::Int(*x as i64)).collect(); v.push(Val::Int(i as i64)); Val::tuple(v) }
@@ -1145,7 +1145,7 @@ pub fn provided(vm: &mut Vm, module: u32, n: Sym) -> R<Option<Val>> {
     // a name the program added with `builtins.name = ...`
     if let Some(&b) = vm.st.modmap.get("builtins") { if let Some(v) = vm.st.mods[b as usize].get(n).filter(|v| !v.unbound()).cloned() { return Ok(Some(v)) } }
     if matches!(&*k, "read_file" | "write_file" | "append_file") { return import_name(vm, "_ptl", &k).map(Some) }
-    if READY.contains(&&*k) { let m = vm.load(&k)?; return Ok(Some(Val::Module(m))) }
+    if READY.contains(&&*k) { let m = vm.load(&k)?; return Ok(Some(Val::Module(m as u64))) }
     Ok(None)
 }
 
@@ -1218,46 +1218,46 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("math", "sqrt", |vm, a, k| f1(vm, a, k, "sqrt", f64::sqrt)), ("math", "sin", MATH1[1].2), ("math", "cos", MATH1[2].2), ("math", "tan", MATH1[3].2), ("math", "asin", MATH1[4].2), ("math", "acos", MATH1[5].2), ("math", "atan", MATH1[6].2),
     ("math", "sinh", MATH1[7].2), ("math", "cosh", MATH1[8].2), ("math", "tanh", MATH1[9].2), ("math", "asinh", MATH1[10].2), ("math", "acosh", MATH1[11].2), ("math", "atanh", MATH1[12].2), ("math", "exp", MATH1[13].2), ("math", "exp2", MATH1[14].2),
     ("math", "expm1", MATH1[15].2), ("math", "log1p", MATH1[16].2), ("math", "fabs", MATH1[17].2), ("math", "cbrt", MATH1[18].2), ("math", "degrees", MATH1[19].2), ("math", "radians", MATH1[20].2), ("math", "erf", MATH1[21].2), ("math", "erfc", MATH1[22].2),
-    ("math", "log", |vm, a, k| { vm.arity("log", a, 1, 2, k, &[])?; let x = log(vm, &a[0], f64::ln, std::f64::consts::LN_2)?; match a.get(1) { None => Ok(Val::Float(x)), Some(b) => { let y = log(vm, b, f64::ln, std::f64::consts::LN_2)?; if y == 0.0 { return vm.err(s::ZeroDivisionError, "division by zero") } Ok(Val::Float(x / y)) } } }),
-    ("math", "log2", |vm, a, k| { vm.arity("log2", a, 1, 1, k, &[])?; Ok(Val::Float(log(vm, &a[0], f64::log2, 1.0)?)) }),
-    ("math", "log10", |vm, a, k| { vm.arity("log10", a, 1, 1, k, &[])?; Ok(Val::Float(log(vm, &a[0], f64::log10, std::f64::consts::LOG10_2)?)) }),
+    ("math", "log", |vm, a, k| { vm.arity("log", a, 1, 2, k, &[])?; let x = log(vm, &a[0], f64::ln, std::f64::consts::LN_2)?; match a.get(1) { None => Ok(Val::float(x)), Some(b) => { let y = log(vm, b, f64::ln, std::f64::consts::LN_2)?; if y == 0.0 { return vm.err(s::ZeroDivisionError, "division by zero") } Ok(Val::float(x / y)) } } }),
+    ("math", "log2", |vm, a, k| { vm.arity("log2", a, 1, 1, k, &[])?; Ok(Val::float(log(vm, &a[0], f64::log2, 1.0)?)) }),
+    ("math", "log10", |vm, a, k| { vm.arity("log10", a, 1, 1, k, &[])?; Ok(Val::float(log(vm, &a[0], f64::log10, std::f64::consts::LOG10_2)?)) }),
     ("math", "floor", |vm, a, k| { vm.arity("floor", a, 1, 1, k, &[])?; floor_ceil(vm, &a[0], false) }), ("math", "ceil", |vm, a, k| { vm.arity("ceil", a, 1, 1, k, &[])?; floor_ceil(vm, &a[0], true) }),
     ("math", "trunc", |vm, a, k| { vm.arity("trunc", a, 1, 1, k, &[])?; if let Some(r) = vm.call_dunder(&a[0], s::__trunc__, &[])? { return Ok(r) } match a[0].num() { Some(Num::F(f)) => float_to_int(vm, f), Some(_) => Ok(a[0].clone()), None => { let t = vm.type_name(&a[0]); vm.type_err(format!("type {t} doesn't define __trunc__ method")) } } }),
-    ("math", "pow", |vm, a, k| { let (x, y) = two(vm, a, k, "pow")?; let r = x.powf(y); if r.is_nan() && !x.is_nan() && !y.is_nan() { return vm.value_err("math domain error") } if r.is_infinite() && x.is_finite() && y.is_finite() { return if x == 0.0 { vm.value_err("math domain error") } else { vm.err(s::OverflowError, "math range error") } } Ok(Val::Float(r)) }),
-    ("math", "atan2", |vm, a, k| { let (x, y) = two(vm, a, k, "atan2")?; Ok(Val::Float(x.atan2(y))) }), ("math", "copysign", |vm, a, k| { let (x, y) = two(vm, a, k, "copysign")?; Ok(Val::Float(x.copysign(y))) }),
-    ("math", "fmod", |vm, a, k| { let (x, y) = two(vm, a, k, "fmod")?; if y == 0.0 || x.is_infinite() { return vm.value_err("math domain error") } Ok(Val::Float(x % y)) }),
-    ("math", "remainder", |vm, a, k| { let (x, y) = two(vm, a, k, "remainder")?; if y == 0.0 || x.is_infinite() { return vm.value_err("math domain error") } if y.is_infinite() { return Ok(Val::Float(x)) } let (ax, ay) = (x.abs(), y.abs()); let m = ax % ay; let c = ay - m; let r = if m < c { m } else if m > c { -c } else { m - 2.0 * ((0.5 * (ax - m)) % ay) }; Ok(Val::Float(1f64.copysign(x) * r)) }),
-    ("math", "hypot", |vm, a, _| { let mut v = vec![]; for x in a { v.push(vm.to_f64(x)?) } Ok(Val::Float(hypot(&v))) }),
-    ("math", "dist", |vm, a, k| { vm.arity("dist", a, 2, 2, k, &[])?; let (p, q) = (floats(vm, &a[0])?, floats(vm, &a[1])?); if p.len() != q.len() { return vm.value_err("both points must have the same number of dimensions") } let d: Vec<f64> = p.iter().zip(&q).map(|(a, b)| a - b).collect(); Ok(Val::Float(hypot(&d))) }),
-    ("math", "fsum", |vm, a, k| { vm.arity("fsum", a, 1, 1, k, &[])?; let v = floats(vm, &a[0])?; Ok(Val::Float(fsum(vm, &v)?)) }),
+    ("math", "pow", |vm, a, k| { let (x, y) = two(vm, a, k, "pow")?; let r = x.powf(y); if r.is_nan() && !x.is_nan() && !y.is_nan() { return vm.value_err("math domain error") } if r.is_infinite() && x.is_finite() && y.is_finite() { return if x == 0.0 { vm.value_err("math domain error") } else { vm.err(s::OverflowError, "math range error") } } Ok(Val::float(r)) }),
+    ("math", "atan2", |vm, a, k| { let (x, y) = two(vm, a, k, "atan2")?; Ok(Val::float(x.atan2(y))) }), ("math", "copysign", |vm, a, k| { let (x, y) = two(vm, a, k, "copysign")?; Ok(Val::float(x.copysign(y))) }),
+    ("math", "fmod", |vm, a, k| { let (x, y) = two(vm, a, k, "fmod")?; if y == 0.0 || x.is_infinite() { return vm.value_err("math domain error") } Ok(Val::float(x % y)) }),
+    ("math", "remainder", |vm, a, k| { let (x, y) = two(vm, a, k, "remainder")?; if y == 0.0 || x.is_infinite() { return vm.value_err("math domain error") } if y.is_infinite() { return Ok(Val::float(x)) } let (ax, ay) = (x.abs(), y.abs()); let m = ax % ay; let c = ay - m; let r = if m < c { m } else if m > c { -c } else { m - 2.0 * ((0.5 * (ax - m)) % ay) }; Ok(Val::float(1f64.copysign(x) * r)) }),
+    ("math", "hypot", |vm, a, _| { let mut v = vec![]; for x in a { v.push(vm.to_f64(x)?) } Ok(Val::float(hypot(&v))) }),
+    ("math", "dist", |vm, a, k| { vm.arity("dist", a, 2, 2, k, &[])?; let (p, q) = (floats(vm, &a[0])?, floats(vm, &a[1])?); if p.len() != q.len() { return vm.value_err("both points must have the same number of dimensions") } let d: Vec<f64> = p.iter().zip(&q).map(|(a, b)| a - b).collect(); Ok(Val::float(hypot(&d))) }),
+    ("math", "fsum", |vm, a, k| { vm.arity("fsum", a, 1, 1, k, &[])?; let v = floats(vm, &a[0])?; Ok(Val::float(fsum(vm, &v)?)) }),
     ("math", "prod", |vm, a, k| { vm.arity("prod", a, 1, 1, k, &[s::start])?; let mut r = kw_get(k, s::start).cloned().unwrap_or(Val::Int(1)); let it = vm.iter(&a[0])?; while let Some(x) = vm.next(&it)? { vm.tick(1)?; r = vm.binop(BinOp::Mul, &r, &x, false)? } Ok(r) }),
-    ("math", "sumprod", |vm, a, k| { vm.arity("sumprod", a, 2, 2, k, &[])?; let (p, q) = (vm.collect(&a[0])?, vm.collect(&a[1])?); if p.len() != q.len() { return vm.value_err("Inputs are not the same length") } if p.iter().chain(&q).any(|v| matches!(v, Val::Float(_))) { let mut v = vec![]; for (x, y) in p.iter().zip(&q) { let (x, y) = (vm.to_f64(x)?, vm.to_f64(y)?); let z = x * y; v.push(z); v.push(x.mul_add(y, -z)) } return Ok(Val::Float(fsum(vm, &v)?)) } let mut r = Val::Int(0); for (x, y) in p.iter().zip(&q) { vm.tick(1)?; let z = vm.binop(BinOp::Mul, x, y, false)?; r = vm.binop(BinOp::Add, &r, &z, false)? } Ok(r) }),
+    ("math", "sumprod", |vm, a, k| { vm.arity("sumprod", a, 2, 2, k, &[])?; let (p, q) = (vm.collect(&a[0])?, vm.collect(&a[1])?); if p.len() != q.len() { return vm.value_err("Inputs are not the same length") } if p.iter().chain(&q).any(|v| matches!(v, Val::Float(_))) { let mut v = vec![]; for (x, y) in p.iter().zip(&q) { let (x, y) = (vm.to_f64(x)?, vm.to_f64(y)?); let z = x * y; v.push(z); v.push(x.mul_add(y, -z)) } return Ok(Val::float(fsum(vm, &v)?)) } let mut r = Val::Int(0); for (x, y) in p.iter().zip(&q) { vm.tick(1)?; let z = vm.binop(BinOp::Mul, x, y, false)?; r = vm.binop(BinOp::Add, &r, &z, false)? } Ok(r) }),
     ("math", "gcd", |vm, a, _| { let mut r = BigInt::from_i64(0); for x in ints(vm, a)? { vm.tick(1 + x.size_bytes() as u64 / 8)?; r = r.gcd(&x) } Ok(Val::big(r)) }),
     ("math", "lcm", |vm, a, _| { let mut r = BigInt::from_i64(1); for x in ints(vm, a)? { vm.tick(1 + x.size_bytes() as u64 / 8)?; if x.is_zero() { return Ok(Val::Int(0)) } let g = r.gcd(&x); r = r.divmod_floor(&g).map_or(r, |d| d.0).mul(&x).abs() } Ok(Val::big(r)) }),
     ("math", "isqrt", |vm, a, k| { vm.arity("isqrt", a, 1, 1, k, &[])?; let v = ints(vm, a)?; vm.tick(1 + (v[0].size_bytes() as u64 / 8).pow(2) / 8)?; match v[0].isqrt() { Some(r) => Ok(Val::big(r)), None => vm.value_err("isqrt() argument must be nonnegative") } }),
     ("math", "factorial", |vm, a, k| { vm.arity("factorial", a, 1, 1, k, &[])?; let n = vm.index(&a[0])?; factorial(vm, n) }),
     ("math", "comb", |vm, a, k| { vm.arity("comb", a, 2, 2, k, &[])?; perm(vm, a, true) }), ("math", "perm", |vm, a, k| { vm.arity("perm", a, 1, 2, k, &[])?; perm(vm, if a.len() == 2 && a[1].is_none() { &a[..1] } else { a }, false) }),
-    ("math", "modf", |vm, a, _| { need(vm, a, 1, "modf")?; { let x = vm.to_f64(&a[0])?; if x.is_infinite() { return Ok(Val::tuple(vec![Val::Float(0f64.copysign(x)), Val::Float(x)])) } let t = x.trunc(); Ok(Val::tuple(vec![Val::Float((x - t).copysign(x)), Val::Float(t)])) } }),
-    ("math", "frexp", |vm, a, _| { need(vm, a, 1, "frexp")?; { let x = vm.to_f64(&a[0])?; let (m, e) = frexp(x); Ok(Val::tuple(vec![Val::Float(m), Val::Int(e)])) } }),
-    ("math", "ldexp", |vm, a, _| { need(vm, a, 2, "ldexp")?; { let (x, e) = (vm.to_f64(&a[0])?, vm.index(&a[1])?); let r = ldexp(x, e); if r.is_infinite() && x.is_finite() { return vm.err(s::OverflowError, "math range error") } Ok(Val::Float(r)) } }),
-    ("math", "isnan", |vm, a, _| { need(vm, a, 1, "isnan")?; Ok(Val::Bool(vm.to_f64(&a[0])?.is_nan())) }), ("math", "isinf", |vm, a, _| { need(vm, a, 1, "isinf")?; Ok(Val::Bool(vm.to_f64(&a[0])?.is_infinite())) }), ("math", "isfinite", |vm, a, _| { need(vm, a, 1, "isfinite")?; Ok(Val::Bool(vm.to_f64(&a[0])?.is_finite())) }), ("math", "isclose", is_close),
-    ("math", "gamma", |vm, a, _| { need(vm, a, 1, "gamma")?; { let x = vm.to_f64(&a[0])?; if x == f64::NEG_INFINITY || (x <= 0.0 && x.fract() == 0.0) { return vm.value_err("math domain error") } let r = digest::gamma(x); if r.is_infinite() && x.is_finite() { return vm.err(s::OverflowError, "math range error") } Ok(Val::Float(r)) } }),
-    ("math", "lgamma", |vm, a, _| { need(vm, a, 1, "lgamma")?; { let x = vm.to_f64(&a[0])?; if x <= 0.0 && x.fract() == 0.0 && x.is_finite() { return vm.value_err("math domain error") } Ok(Val::Float(digest::lgamma(x))) } }),
-    ("math", "nextafter", |vm, a, k| { vm.arity("nextafter", a, 2, 2, k, &[s::steps])?; let (mut x, y) = (vm.to_f64(&a[0])?, vm.to_f64(&a[1])?); let n = count_arg(vm, kw_get(k, s::steps), 1)?; for _ in 0..n { vm.tick(1)?; x = next_after(x, y) } Ok(Val::Float(x)) }),
-    ("math", "ulp", |vm, a, _| { need(vm, a, 1, "ulp")?; { let x = vm.to_f64(&a[0])?.abs(); if !x.is_finite() { return Ok(Val::Float(x)) } let n = next_after(x, f64::INFINITY); Ok(Val::Float(if n.is_infinite() { x - next_after(x, 0.0) } else { n - x })) } }),
-    ("math", "fma", |vm, a, k| { vm.arity("fma", a, 3, 3, k, &[])?; let (x, y, z) = (vm.to_f64(&a[0])?, vm.to_f64(&a[1])?, vm.to_f64(&a[2])?); Ok(Val::Float(x.mul_add(y, z))) }),
+    ("math", "modf", |vm, a, _| { need(vm, a, 1, "modf")?; { let x = vm.to_f64(&a[0])?; if x.is_infinite() { return Ok(Val::tuple(vec![Val::float(0f64.copysign(x)), Val::float(x)])) } let t = x.trunc(); Ok(Val::tuple(vec![Val::float((x - t).copysign(x)), Val::float(t)])) } }),
+    ("math", "frexp", |vm, a, _| { need(vm, a, 1, "frexp")?; { let x = vm.to_f64(&a[0])?; let (m, e) = frexp(x); Ok(Val::tuple(vec![Val::float(m), Val::Int(e)])) } }),
+    ("math", "ldexp", |vm, a, _| { need(vm, a, 2, "ldexp")?; { let (x, e) = (vm.to_f64(&a[0])?, vm.index(&a[1])?); let r = ldexp(x, e); if r.is_infinite() && x.is_finite() { return vm.err(s::OverflowError, "math range error") } Ok(Val::float(r)) } }),
+    ("math", "isnan", |vm, a, _| { need(vm, a, 1, "isnan")?; Ok(Val::bool(vm.to_f64(&a[0])?.is_nan())) }), ("math", "isinf", |vm, a, _| { need(vm, a, 1, "isinf")?; Ok(Val::bool(vm.to_f64(&a[0])?.is_infinite())) }), ("math", "isfinite", |vm, a, _| { need(vm, a, 1, "isfinite")?; Ok(Val::bool(vm.to_f64(&a[0])?.is_finite())) }), ("math", "isclose", is_close),
+    ("math", "gamma", |vm, a, _| { need(vm, a, 1, "gamma")?; { let x = vm.to_f64(&a[0])?; if x == f64::NEG_INFINITY || (x <= 0.0 && x.fract() == 0.0) { return vm.value_err("math domain error") } let r = digest::gamma(x); if r.is_infinite() && x.is_finite() { return vm.err(s::OverflowError, "math range error") } Ok(Val::float(r)) } }),
+    ("math", "lgamma", |vm, a, _| { need(vm, a, 1, "lgamma")?; { let x = vm.to_f64(&a[0])?; if x <= 0.0 && x.fract() == 0.0 && x.is_finite() { return vm.value_err("math domain error") } Ok(Val::float(digest::lgamma(x))) } }),
+    ("math", "nextafter", |vm, a, k| { vm.arity("nextafter", a, 2, 2, k, &[s::steps])?; let (mut x, y) = (vm.to_f64(&a[0])?, vm.to_f64(&a[1])?); let n = count_arg(vm, kw_get(k, s::steps), 1)?; for _ in 0..n { vm.tick(1)?; x = next_after(x, y) } Ok(Val::float(x)) }),
+    ("math", "ulp", |vm, a, _| { need(vm, a, 1, "ulp")?; { let x = vm.to_f64(&a[0])?.abs(); if !x.is_finite() { return Ok(Val::float(x)) } let n = next_after(x, f64::INFINITY); Ok(Val::Float(if n.is_infinite() { Real::new(x - next_after(x, 0.0)) } else { Real::new(n - x) })) } }),
+    ("math", "fma", |vm, a, k| { vm.arity("fma", a, 3, 3, k, &[])?; let (x, y, z) = (vm.to_f64(&a[0])?, vm.to_f64(&a[1])?, vm.to_f64(&a[2])?); Ok(Val::float(x.mul_add(y, z))) }),
     // operator (the arithmetic is in OPS)
     ("operator", "lt", |vm, a, k| cmp2(vm, a, k, CmpOp::Lt)), ("operator", "le", |vm, a, k| cmp2(vm, a, k, CmpOp::Le)), ("operator", "gt", |vm, a, k| cmp2(vm, a, k, CmpOp::Gt)), ("operator", "ge", |vm, a, k| cmp2(vm, a, k, CmpOp::Ge)),
-    ("operator", "eq", |vm, a, k| cmp2(vm, a, k, CmpOp::Eq)), ("operator", "ne", |vm, a, k| cmp2(vm, a, k, CmpOp::Ne)), ("operator", "is_", |vm, a, _| { need(vm, a, 2, "is_")?; Ok(Val::Bool(a[0].is(&a[1]))) }), ("operator", "is_not", |vm, a, _| { need(vm, a, 2, "is_not")?; Ok(Val::Bool(!a[0].is(&a[1]))) }),
+    ("operator", "eq", |vm, a, k| cmp2(vm, a, k, CmpOp::Eq)), ("operator", "ne", |vm, a, k| cmp2(vm, a, k, CmpOp::Ne)), ("operator", "is_", |vm, a, _| { need(vm, a, 2, "is_")?; Ok(Val::bool(a[0].is(&a[1]))) }), ("operator", "is_not", |vm, a, _| { need(vm, a, 2, "is_not")?; Ok(Val::bool(!a[0].is(&a[1]))) }),
     ("operator", "neg", |vm, a, _| { need(vm, a, 1, "neg")?; vm.unary(crate::ast::UnOp::Neg, &a[0]) }), ("operator", "pos", |vm, a, _| { need(vm, a, 1, "pos")?; vm.unary(crate::ast::UnOp::Pos, &a[0]) }), ("operator", "inv", |vm, a, _| { need(vm, a, 1, "inv")?; vm.unary(crate::ast::UnOp::Inv, &a[0]) }), ("operator", "invert", |vm, a, _| { need(vm, a, 1, "invert")?; vm.unary(crate::ast::UnOp::Inv, &a[0]) }),
-    ("operator", "not_", |vm, a, _| { need(vm, a, 1, "not_")?; Ok(Val::Bool(!vm.truth(&a[0])?)) }), ("operator", "truth", |vm, a, _| { need(vm, a, 1, "truth")?; Ok(Val::Bool(vm.truth(&a[0])?)) }), ("operator", "abs", crate::builtins::abs), ("operator", "index", |vm, a, _| { need(vm, a, 1, "index")?; match a[0].num() { Some(Num::B(_)) => Ok(a[0].base().clone()), _ => Ok(Val::Int(vm.index(&a[0])?)) } }),
+    ("operator", "not_", |vm, a, _| { need(vm, a, 1, "not_")?; Ok(Val::bool(!Flag::new(vm.truth(&a[0])?).get())) }), ("operator", "truth", |vm, a, _| { need(vm, a, 1, "truth")?; Ok(Val::bool(vm.truth(&a[0])?)) }), ("operator", "abs", crate::builtins::abs), ("operator", "index", |vm, a, _| { need(vm, a, 1, "index")?; match a[0].num() { Some(Num::B(_)) => Ok(a[0].base().clone()), _ => Ok(Val::Int(vm.index(&a[0])?)) } }),
     ("operator", "iconcat", |vm, a, k| {
         if let Some(x) = a.first() { if !matches!(x.base(), Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Bytes(_)) && vm.bytes_of(x).is_none() && vm.dunder(x, s::__getitem__).is_none() { let t = vm.type_name(x); return vm.type_err(format!("'{t}' object can't be concatenated")) } }
         op2(vm, a, k, BinOp::Add, true)
     }), ("operator", "concat", |vm, a, k| {
         if let Some(x) = a.first() { if !matches!(x.base(), Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Bytes(_)) && vm.bytes_of(x).is_none() && vm.dunder(x, s::__getitem__).is_none() { let t = vm.type_name(x); return vm.type_err(format!("'{t}' object can't be concatenated")) } }
         op2(vm, a, k, BinOp::Add, false)
-    }), ("operator", "contains", |vm, a, k| { vm.arity("contains", a, 2, 2, k, &[])?; Ok(Val::Bool(vm.contains(&a[0], &a[1])?)) }),
+    }), ("operator", "contains", |vm, a, k| { vm.arity("contains", a, 2, 2, k, &[])?; Ok(Val::bool(vm.contains(&a[0], &a[1])?)) }),
     ("operator", "getitem", |vm, a, k| { vm.arity("getitem", a, 2, 2, k, &[])?; vm.getitem(&a[0], &a[1]) }), ("operator", "setitem", |vm, a, k| { vm.arity("setitem", a, 3, 3, k, &[])?; vm.setitem(&a[0], &a[1], a[2].clone())?; Ok(Val::None) }), ("operator", "delitem", |vm, a, k| { vm.arity("delitem", a, 2, 2, k, &[])?; vm.delitem(&a[0], &a[1])?; Ok(Val::None) }),
     ("operator", "countOf", |vm, a, _| { need(vm, a, 2, "countOf")?; { let mut n = 0; for x in vm.collect(&a[0])? { if vm.eq(&x, &a[1])? { n += 1 } } Ok(Val::Int(n)) } }), ("operator", "indexOf", |vm, a, _| { need(vm, a, 2, "indexOf")?; { for (i, x) in vm.collect(&a[0])?.iter().enumerate() { if vm.eq(x, &a[1])? { return Ok(Val::Int(i as i64)) } } vm.value_err("sequence.index(x): x not in sequence") } }),
     ("operator", "length_hint", |vm, a, _| { need(vm, a, 1, "length_hint")?; { let r = vm.len(&a[0]); Ok(Val::Int(vm.catch(r, s::TypeError)?.unwrap_or(0) as i64)) } }), ("operator", "call", |vm, a, k| { let Some((f, r)) = a.split_first() else { return vm.type_err("call() needs a callable") }; vm.call(f, r, k) }),
@@ -1269,9 +1269,9 @@ pub const FUNCS: &[(&str, &str, F)] = &[
         let m = a.first().or_else(|| kw_get(k, s::maxsize)).cloned();
         let typed = match a.get(1).or_else(|| kw_get(k, s::typed)) { Some(v) => vm.truth(v)?, None => false };
         let max = match &m { None => Some(128), Some(Val::None) => None, Some(v) if v.num().is_some() => Some(vm.index(v)?.max(0) as usize), Some(f) => { if !crate::builtins::callable(vm, f) { return vm.type_err("Expected first argument to be an integer, a callable, or None") } return Ok(crate::builtins::lru(f.clone(), Some(128), false)) } };
-        Ok(Val::other(Other::Partial { f: native_func("functools", "_lru").unwrap_or(Val::None), args: vec![max.map_or(Val::None, |m| Val::Int(m as i64)), Val::Bool(typed)], kw: vec![], attrs: RefCell::default() }))
+        Ok(Val::other(Other::Partial { f: native_func("functools", "_lru").unwrap_or(Val::None), args: vec![max.map_or(Val::None, |m| Val::Int(m as i64)), Val::bool(typed)], kw: vec![], attrs: RefCell::default() }))
     }),
-    ("functools", "_lru", |vm, a, k| { vm.arity("lru_cache", a, 3, 3, k, &[])?; Ok(crate::builtins::lru(a[2].clone(), a[0].small().map(|m| m as usize), matches!(a[1], Val::Bool(true)))) }),
+    ("functools", "_lru", |vm, a, k| { vm.arity("lru_cache", a, 3, 3, k, &[])?; Ok(crate::builtins::lru(a[2].clone(), a[0].small().map(|m| m as usize), matches!(a[1], Val::Bool(Flag::T)))) }),
     ("functools", "cache", |vm, a, k| { vm.arity("cache", a, 1, 1, k, &[])?; Ok(crate::builtins::lru(a[0].clone(), None, false)) }),
     ("collections", "_count_elements", |vm, a, k| {
         vm.arity("_count_elements", a, 2, 2, k, &[])?;
@@ -1339,8 +1339,8 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("binascii", "unhexlify", |vm, a, _| unhexlify(vm, a)), ("binascii", "a2b_hex", |vm, a, _| unhexlify(vm, a)),
     ("binascii", "crc32", |vm, a, _| { let b = raw(vm, a.first())?; vm.tick(b.len() as u64 / 4)?; let st = count_arg(vm, a.get(1), 0)?; Ok(Val::Int(digest::crc32(st as u32, &b) as i64)) }), ("binascii", "b2a_base64", |vm, a, _| { let b = raw(vm, a.first())?; let mut o = b64_encode(&b); o.push(b'\n'); Ok(Val::bytes(o)) }), ("binascii", "a2b_base64", |vm, a, _| { let b = raw_or_ascii(vm, a.first())?; b64_decode(vm, &b).map(Val::bytes) }),
     // time
-    ("time", "time", |vm, _, _| Ok(Val::Float(clock(vm, true)?))), ("time", "time_ns", |vm, _, _| Ok(Val::Int((clock(vm, true)? * 1e9) as i64))), ("time", "perf_counter", |vm, _, _| Ok(Val::Float(clock(vm, false)?))), ("time", "perf_counter_ns", |vm, _, _| Ok(Val::Int((clock(vm, false)? * 1e9) as i64))),
-    ("time", "monotonic", |vm, _, _| Ok(Val::Float(clock(vm, false)?))), ("time", "monotonic_ns", |vm, _, _| Ok(Val::Int((clock(vm, false)? * 1e9) as i64))), ("time", "process_time", |vm, _, _| Ok(Val::Float(clock(vm, false)?))), ("time", "process_time_ns", |vm, _, _| Ok(Val::Int((clock(vm, false)? * 1e9) as i64))), ("time", "thread_time", |vm, _, _| Ok(Val::Float(clock(vm, false)?))),
+    ("time", "time", |vm, _, _| Ok(Val::float(clock(vm, true)?))), ("time", "time_ns", |vm, _, _| Ok(Val::Int((clock(vm, true)? * 1e9) as i64))), ("time", "perf_counter", |vm, _, _| Ok(Val::float(clock(vm, false)?))), ("time", "perf_counter_ns", |vm, _, _| Ok(Val::Int((clock(vm, false)? * 1e9) as i64))),
+    ("time", "monotonic", |vm, _, _| Ok(Val::float(clock(vm, false)?))), ("time", "monotonic_ns", |vm, _, _| Ok(Val::Int((clock(vm, false)? * 1e9) as i64))), ("time", "process_time", |vm, _, _| Ok(Val::float(clock(vm, false)?))), ("time", "process_time_ns", |vm, _, _| Ok(Val::Int((clock(vm, false)? * 1e9) as i64))), ("time", "thread_time", |vm, _, _| Ok(Val::float(clock(vm, false)?))),
     ("time", "sleep", |vm, a, k| { vm.arity("sleep", a, 1, 1, k, &[])?; let t = vm.to_f64(&a[0])?; if t < 0.0 { return vm.value_err("sleep length must be non-negative") } match vm.host.sleep(t) { Ok(()) => Ok(Val::None), Err(f) => vm.fault(f, None) } }),
     // re
     ("re", "compile", |vm, a, k| { let (a, k) = vm.lead("compile", a, k, &[s::pattern, s::flags])?; let (a, k) = (&a[..], &k[..]); vm.arity("compile", a, 1, 2, k, &[s::flags])?; let f = count_arg(vm, a.get(1).or_else(|| kw_get(k, s::flags)), 0)?; if f != 0 && matches!(&a[0], Val::Other(_)) { return vm.value_err("cannot process flags argument with a compiled pattern") } Ok(Val::Other(vm.cached_regex(&a[0], f)?)) }),
@@ -1351,7 +1351,7 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("sys", "exit", |vm, a, _| Err(crate::builtins::system_exit(vm, a))), ("sys", "getrecursionlimit", |vm, _, _| Ok(Val::Int(vm.st.limit as i64))),
     ("sys", "setrecursionlimit", |vm, a, _| { need(vm, a, 1, "setrecursionlimit")?; { let n = vm.index(&a[0])?; if n < 1 { return vm.value_err("recursion limit must be greater or equal than 1") } vm.st.limit = n.min(1_000_000) as usize; Ok(Val::None) } }), ("sys", "getsizeof", |vm, a, _| { need(vm, a, 1, "getsizeof")?; Ok(Val::Int(getsizeof(vm, &a[0])?)) }),
     ("sys", "intern", |vm, a, _| { need(vm, a, 1, "intern")?; Ok(a[0].clone()) }), ("sys", "getdefaultencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getfilesystemencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getrefcount", |_, _, _| Ok(Val::Int(2))), ("sys", "set_int_max_str_digits", |vm, a, k| { let v = match a.first().or_else(|| kw_get(k, s::maxdigits)) { Some(v) => vm.index(v)?, None => return vm.type_err("set_int_max_str_digits() missing required argument 'maxdigits'") }; if v != 0 && !(640..=i32::MAX as i64).contains(&v) { return vm.value_err("maxdigits must be 0 or larger than 640") } vm.st.max_digits = v as usize; Ok(Val::None) }), ("sys", "get_int_max_str_digits", |vm, _, _| Ok(Val::Int(vm.st.max_digits as i64))),
-    ("sys", "settrace", |_, _, _| Ok(Val::None)), ("sys", "gettrace", |_, _, _| Ok(Val::None)), ("sys", "is_finalizing", |_, _, _| Ok(Val::Bool(false))), ("sys", "getswitchinterval", |_, _, _| Ok(Val::Float(0.005))),
+    ("sys", "settrace", |_, _, _| Ok(Val::None)), ("sys", "gettrace", |_, _, _| Ok(Val::None)), ("sys", "is_finalizing", |_, _, _| Ok(Val::Bool(Flag::F))), ("sys", "getswitchinterval", |_, _, _| Ok(Val::float(0.005))),
     ("os", "getcwd", |vm, _, _| if sandbox::policy().is_some_and(|p| !p.filesystem) { Ok(Val::str(&vm.st.cwd.clone())) } else { legacy(vm, "os.getcwd", &[], &[]) }), ("os", "listdir", |vm, a, _| listdir(vm, a)), ("os", "chdir", |vm, a, _| chdir(vm, a)), ("os", "getpid", |_, _, _| Ok(Val::Int(1))), ("os", "cpu_count", |_, _, _| Ok(Val::Int(1))),
     ("os", "urandom", |vm, a, _| { need(vm, a, 1, "urandom")?; { let n = crate::val::us(vm.index(&a[0])?.max(0)); vm.room(n)?; vm.st.urandom = vm.st.urandom.wrapping_add(1); let mut m = if sandbox::deterministic() { crate::mt::Mt::seed_int(&BigInt::from_u64(vm.st.seed ^ vm.st.urandom.wrapping_mul(0x9e37_79b9_7f4a_7c15))) } else { rng_seed(vm, None)? }; Ok(Val::bytes((0..n).map(|_| m.next_u32() as u8).collect())) } }),
     ("os", "remove", |vm, a, _| { need(vm, a, 1, "remove")?; fs_change(vm, "os.remove", &a[..1]) }), ("os", "unlink", |vm, a, _| { need(vm, a, 1, "unlink")?; fs_change(vm, "os.remove", &a[..1]) }), ("os", "rename", |vm, a, _| { need(vm, a, 2, "rename")?; fs_change(vm, "os.rename", &a[..2]) }), ("os", "replace", |vm, a, _| { need(vm, a, 2, "replace")?; fs_change(vm, "os.rename", &a[..2]) }), ("os", "_mkdir", |vm, a, _| { need(vm, a, 1, "_mkdir")?; fs_change(vm, "os.makedirs", &a[..1]) }), ("os", "rmdir", |vm, a, _| { need(vm, a, 1, "rmdir")?; fs_change(vm, "os.rmdir", &a[..1]) }),
@@ -1360,7 +1360,7 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     // library code asks for a variable this way: no fault when the program may not read the environment
     ("os", "_env", |vm, a, _| { need(vm, a, 1, "_env")?; let k = vm.want_str(&a[0], "key")?; let v = if sandbox::policy().is_none_or(|p| p.env) && !k.s.contains(['=', '\0']) { std::env::var(&k.s).ok() } else { None }; Ok(v.map_or(Val::None, Val::string)) }),
     ("os", "_exit", |vm, a, _| { let e = vm.exc(s::SystemExit, a.to_vec()); Err(Box::new(Er::Exc(e))) }),
-    ("os", "_stat", |vm, a, _| { need(vm, a, 2, "_stat")?; { let n = vm.want_str(&a[0], "name")?; let p = path_of(vm, &a[1])?; let name = match n.s.as_str() { "os.path.isfile" => "os.path.isfile", "os.path.isdir" => "os.path.isdir", "os.path.getsize" => "os.path.getsize", _ => "os.path.exists" }; let (f, d, z) = stat(vm, name, &p)?; Ok(Val::tuple(vec![Val::Bool(f), Val::Bool(d), Val::Int(z as i64)])) } }), ("os", "_path", |vm, a, _| { need(vm, a, 1, "_path")?; Ok(Val::string(path_of(vm, &a[0])?)) }),
+    ("os", "_stat", |vm, a, _| { need(vm, a, 2, "_stat")?; { let n = vm.want_str(&a[0], "name")?; let p = path_of(vm, &a[1])?; let name = match n.s.as_str() { "os.path.isfile" => "os.path.isfile", "os.path.isdir" => "os.path.isdir", "os.path.getsize" => "os.path.getsize", _ => "os.path.exists" }; let (f, d, z) = stat(vm, name, &p)?; Ok(Val::tuple(vec![Val::bool(f), Val::bool(d), Val::Int(z as i64)])) } }), ("os", "_path", |vm, a, _| { need(vm, a, 1, "_path")?; Ok(Val::string(path_of(vm, &a[0])?)) }),
     ("_legacy", "call", |vm, a, k| { need(vm, a, 1, "call")?; { let n = vm.want_str(&a[0], "name")?; let mut args = vec![]; for x in &a[1..] { args.push(crate::conv::to_value(vm, x)?) } let mut kws = vec![]; for (k, x) in k { kws.push((vm.nm(*k).to_string(), crate::conv::to_value(vm, x)?)) } legacy(vm, &n.s, &args, &kws) } }),
     ("_legacy", "require", |vm, a, _| { need(vm, a, 2, "require")?; { let n = vm.want_str(&a[0], "name")?; let w = vm.want_str(&a[1], "what")?; let c = match n.s.as_str() { "filesystem" => Capability::Filesystem, "env" => Capability::Env, "subprocess" => Capability::Subprocess, "network" => Capability::Network, "threads" => Capability::Threads, _ => Capability::Native }; match sandbox::require(c, &w.s) { Ok(()) => Ok(Val::None), Err(f) => vm.fault(f, None) } } }),
     ("_traceback", "entries", |vm, a, _| { let Some(Val::Inst(i)) = a.first() else { return Ok(Val::list(vec![])) }; let Load::Exc(d) = &i.load else { return Ok(Val::list(vec![])) }; let tb = d.borrow().tb.clone(); Ok(Val::list(tb.into_iter().rev().map(|(n, l, m)| { let f = vm.st.file_of(m); Val::tuple(vec![Val::string(f), Val::Int(l as i64), Val::Str(n)]) }).collect())) }),
@@ -1381,10 +1381,52 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     }),
     ("gc", "_memory", |_, _, _| { let peak = sandbox::current().map_or(0, |c| c.usage().memory_peak_bytes); Ok(Val::tuple(vec![Val::Int(sandbox::live_bytes() as i64), Val::Int(peak as i64)])) }),
     ("sys", "_profile", |vm, a, _| { need(vm, a, 1, "_profile")?; let on = vm.truth(&a[0])?; profile(vm, on) }),
-    ("gc", "collect", |vm, _, _| { vm.finalize()?; Ok(Val::Int(0)) }), ("gc", "disable", |_, _, _| Ok(Val::None)), ("gc", "enable", |_, _, _| Ok(Val::None)), ("gc", "isenabled", |_, _, _| Ok(Val::Bool(true))), ("gc", "get_objects", |_, _, _| Ok(Val::list(vec![]))),
-    ("keyword", "issoftkeyword", |_, a, _| Ok(Val::Bool(a.first().and_then(|v| v.as_str()).is_some_and(|t| matches!(t.s.as_str(), "_" | "case" | "match" | "type"))))),
-    ("keyword", "iskeyword", |_, a, _| Ok(Val::Bool(a.first().and_then(|v| v.as_str()).and_then(|t| crate::sym::known(&t.s)).is_some_and(crate::sym::is_keyword)))),
+    ("gc", "collect", |vm, _, _| { vm.finalize()?; Ok(Val::Int(0)) }), ("gc", "disable", |_, _, _| Ok(Val::None)), ("gc", "enable", |_, _, _| Ok(Val::None)), ("gc", "isenabled", |_, _, _| Ok(Val::Bool(Flag::T))), ("gc", "get_objects", |_, _, _| Ok(Val::list(vec![]))),
+    ("keyword", "issoftkeyword", |_, a, _| Ok(Val::bool(a.first().and_then(|v| v.as_str()).is_some_and(|t| matches!(t.s.as_str(), "_" | "case" | "match" | "type"))))),
+    ("keyword", "iskeyword", |_, a, _| Ok(Val::bool(a.first().and_then(|v| v.as_str()).and_then(|t| crate::sym::known(&t.s)).is_some_and(crate::sym::is_keyword)))),
     ("importlib", "import_module", |vm, a, _| { need(vm, a, 1, "import_module")?; { let n = vm.want_str(&a[0], "name")?; vm.import(&n.s, 0, false, 0) } }), ("importlib", "reload", |vm, a, _| { need(vm, a, 1, "reload")?; Ok(a[0].clone()) }),
+    // rows without quotes or escapes; None: the Python code does it
+    ("_csv", "split", |vm, a, _| {
+        let [Val::Str(line), Val::Str(by)] = a else { return Ok(Val::None) };
+        let t = line.s.strip_suffix("\r\n").or_else(|| line.s.strip_suffix(['\n', '\r'])).unwrap_or(&line.s);
+        if t.contains(['\n', '\r']) || by.s.is_empty() { return Ok(Val::None) }
+        if t.is_empty() { return Ok(Val::list(vec![])) }
+        let mut v = vec![];
+        for x in t.split(&*by.s) { vm.room(x.len() + 64)?; v.push(Val::str(x)) }
+        vm.tick(v.len() as u64 + t.len() as u64 / 32)?;
+        Ok(Val::list(v))
+    }),
+    ("_csv", "join", |vm, a, _| {
+        let [row, Val::Str(by), Val::Str(q), Val::Str(end)] = a else { return Ok(Val::None) };
+        let held;
+        let vals: &[Val] = match row { Val::List(l) => { held = l.v.borrow().clone(); &held }, Val::Tuple(t) => &t.v, _ => return Ok(Val::None) };
+        let mut o = String::new();
+        for (i, v) in vals.iter().enumerate() {
+            if i > 0 { o.push_str(&by.s) }
+            let at = o.len();
+            match v {
+                Val::Str(t) => {
+                    vm.room(o.len() + t.s.len())?;
+                    if t.s.contains(&*q.s) { return Ok(Val::None) }
+                    let quote = t.s.contains(&*by.s) || t.s.contains(['\r', '\n']) || t.s.contains(|c| end.s.contains(c));
+                    if quote { o.push_str(&q.s) }
+                    o.push_str(&t.s);
+                    if quote { o.push_str(&q.s) }
+                    vm.tick(t.s.len() as u64 / 16)?;
+                }
+                Val::Int(n) => crate::vm::push_int(&mut o, *n),
+                Val::Float(x) => o.push_str(&crate::numfmt::float_repr(x.get())),
+                Val::None => {}
+                _ => return Ok(Val::None),
+            }
+            // a number that holds the delimiter or the quote
+            if !matches!(v, Val::Str(_) | Val::None) && (o[at..].contains(&*by.s) || o[at..].contains(&*q.s) || o[at..].contains(|c| end.s.contains(c))) { return Ok(Val::None) }
+        }
+        vm.tick(vals.len() as u64 * 2)?;
+        if vals.len() == 1 && o.is_empty() { o = format!("{0}{0}", q.s) }
+        o.push_str(&end.s);
+        Ok(Val::string(o))
+    }),
     ("_ast", "parse_tree", |vm, a, k| {
         vm.arity("parse_tree", a, 2, 2, k, &[])?;
         let (t, mode) = (vm.want_str(&a[0], "parse() source")?, vm.want_str(&a[1], "parse() mode")?);

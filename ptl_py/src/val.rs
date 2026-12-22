@@ -19,19 +19,34 @@ pub enum Bt {
     MapProxy, Alias, Union, Code, Traceback, Stream, Iter, Enumerate, Zip, Map, Filter, Reversed, Awaitable, WeakRef, Nd, Dtype,
     ItemGetter, AttrGetter, CachedProperty, Date, Handle, Complex, MemoryView,
 }
+const BTS: [Bt; 69] = [
+    Bt::Object, Bt::Type, Bt::None, Bt::NotImpl, Bt::Ellipsis, Bt::Bool, Bt::Int, Bt::Float, Bt::Str, Bt::Bytes,
+    Bt::ByteArray, Bt::List, Bt::Tuple, Bt::Dict, Bt::Set, Bt::FrozenSet, Bt::Range, Bt::Slice, Bt::Function, Bt::Native,
+    Bt::NativeMethod, Bt::Method, Bt::Module, Bt::Generator, Bt::Coroutine, Bt::AsyncGen, Bt::Cell, Bt::Exc, Bt::Property,
+    Bt::StaticMethod, Bt::ClassMethod, Bt::Super, Bt::Deque, Bt::DefaultDict, Bt::Pattern, Bt::Match, Bt::Keys, Bt::Values,
+    Bt::Items, Bt::StringIO, Bt::BytesIO, Bt::File, Bt::Partial, Bt::Lru, Bt::Hash, Bt::Rng, Bt::MapProxy, Bt::Alias,
+    Bt::Union, Bt::Code, Bt::Traceback, Bt::Stream, Bt::Iter, Bt::Enumerate, Bt::Zip, Bt::Map, Bt::Filter, Bt::Reversed,
+    Bt::Awaitable, Bt::WeakRef, Bt::Nd, Bt::Dtype, Bt::ItemGetter, Bt::AttrGetter, Bt::CachedProperty, Bt::Date, Bt::Handle,
+    Bt::Complex, Bt::MemoryView,
+];
+const _: () = { let mut i = 0; while i < BTS.len() { assert!(BTS[i] as usize == i); i += 1 } };
 
-#[derive(Clone)]
+
+/// A Python value. Every payload is one 64-bit word: the compiler then moves a value in two
+/// registers, which makes the whole engine faster. `Flag`, `Real` and `Meth` exist for that.
 pub enum Val {
     Unbound,
     None,
     NotImpl,
     Ellipsis,
-    Bool(bool),
+    Bool(Flag),
     Int(i64),
-    Float(f64),
-    NFunc(u16),
-    NMethod(Bt, Sym),
-    Module(u32),
+    Float(Real),
+    /// Index in `builtins::FUNCS`.
+    NFunc(u64),
+    NMethod(Meth),
+    /// Index in `State::mods`.
+    Module(u64),
     Str(Rc<PStr>),
     Big(Rc<BigInt>),
     Bytes(Rc<Vec<u8>>),
@@ -52,9 +67,76 @@ pub enum Val {
 }
 const _: () = assert!(std::mem::size_of::<Val>() == 16);
 
+/// A `bool` in a 64-bit word.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Flag(u64);
+impl Flag {
+    pub const T: Flag = Flag(1);
+    pub const F: Flag = Flag(0);
+    #[inline(always)]
+    pub fn new(b: bool) -> Flag { Flag(b as u64) }
+    #[inline(always)]
+    pub fn get(self) -> bool { self.0 != 0 }
+}
+/// The bits of an `f64`.
+#[derive(Clone, Copy)]
+pub struct Real(u64);
+impl Real {
+    #[inline(always)]
+    pub fn new(x: f64) -> Real { Real(x.to_bits()) }
+    #[inline(always)]
+    pub fn get(self) -> f64 { f64::from_bits(self.0) }
+}
+/// A method of a built-in type: the type and the name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Meth(u64);
+impl Meth {
+    #[inline]
+    pub fn new(t: Bt, n: Sym) -> Meth { Meth((t as u64) << 32 | n as u64) }
+    #[inline]
+    pub fn of(self) -> Bt { BTS[(self.0 >> 32) as usize] }
+    #[inline]
+    pub fn name(self) -> Sym { self.0 as Sym }
+}
+
 /// A size as `usize`; one that does not fit (32-bit hosts) is larger than any limit.
 pub fn us(n: impl TryInto<usize>) -> usize { n.try_into().unwrap_or(usize::MAX) }
 
+impl Clone for Val {
+    #[inline(always)]
+    fn clone(&self) -> Val {
+        match self {
+            Val::Unbound => Val::Unbound, Val::None => Val::None, Val::NotImpl => Val::NotImpl, Val::Ellipsis => Val::Ellipsis,
+            Val::Bool(x) => Val::Bool(*x), Val::Int(x) => Val::Int(*x), Val::Float(x) => Val::Float(*x),
+            Val::NFunc(x) => Val::NFunc(*x), Val::NMethod(x) => Val::NMethod(*x), Val::Module(x) => Val::Module(*x),
+            _ => self.share(),
+        }
+    }
+}
+impl Val {
+    /// Another reference to a counted value.
+    #[inline(never)]
+    fn share(&self) -> Val {
+        match self {
+            Val::Str(x) => Val::Str(x.clone()), Val::Big(x) => Val::Big(x.clone()), Val::Bytes(x) => Val::Bytes(x.clone()), Val::List(x) => Val::List(x.clone()),
+            Val::Tuple(x) => Val::Tuple(x.clone()), Val::Dict(x) => Val::Dict(x.clone()), Val::Set(x) => Val::Set(x.clone()), Val::Range(x) => Val::Range(x.clone()),
+            Val::Slice(x) => Val::Slice(x.clone()), Val::Func(x) => Val::Func(x.clone()), Val::Bound(x) => Val::Bound(x.clone()), Val::Class(x) => Val::Class(x.clone()),
+            Val::Inst(x) => Val::Inst(x.clone()), Val::Iter(x) => Val::Iter(x.clone()), Val::Gen(x) => Val::Gen(x.clone()), Val::Cell(x) => Val::Cell(x.clone()), Val::Other(x) => Val::Other(x.clone()),
+            Val::Unbound | Val::None | Val::NotImpl | Val::Ellipsis | Val::Bool(_) | Val::Int(_) | Val::Float(_) | Val::NFunc(_) | Val::NMethod(_) | Val::Module(_) => Val::Unbound,
+        }
+    }
+    /// The value holds no counted reference: nothing happens when it goes.
+    #[inline(always)]
+    pub fn plain(&self) -> bool {
+        matches!(self, Val::Unbound | Val::None | Val::NotImpl | Val::Ellipsis | Val::Bool(_) | Val::Int(_) | Val::Float(_) | Val::NFunc(_) | Val::NMethod(_) | Val::Module(_))
+    }
+    /// `*self = v`, without a call when the old value is plain.
+    #[inline(always)]
+    pub fn put(&mut self, v: Val) {
+        let old = std::mem::replace(self, v);
+        if old.plain() { std::mem::forget(old) } else { drop(old) }
+    }
+}
 impl Default for Val {
     #[inline]
     fn default() -> Self { Val::Unbound }
@@ -582,7 +664,7 @@ impl CodeRt {
 }
 pub fn const_val(k: &K) -> Val {
     match k {
-        K::None => Val::None, K::Bool(b) => Val::Bool(*b), K::Int(n) => Val::Int(*n), K::Float(f) => Val::Float(*f), K::Imag(f) => Val::other(Other::Complex(0.0, *f)), K::Big(b) => Val::big(b.clone()),
+        K::None => Val::None, K::Bool(b) => Val::bool(*b), K::Int(n) => Val::Int(*n), K::Float(f) => Val::float(*f), K::Imag(f) => Val::other(Other::Complex(0.0, *f)), K::Big(b) => Val::big(b.clone()),
         K::Str(t) => Val::str(t), K::Bytes(b) => Val::Bytes(Rc::new(b.clone())), K::Ellipsis => Val::Ellipsis, K::Tuple(xs) => Val::tuple(xs.iter().map(const_val).collect()),
     }
 }
@@ -627,7 +709,10 @@ impl Default for Attrs { fn default() -> Self { Attrs::Vec(Vec::new()) } }
 #[derive(Default, Clone, Copy)]
 pub struct ClassFlags {
     pub getattr: bool, pub getattribute: bool, pub setattr: bool, pub delattr: bool, pub slots: bool,
-    pub eq: bool, pub hash: bool, pub unhashable: bool, pub data_desc: bool, pub abstract_: bool,
+    pub eq: bool, pub hash: bool, pub unhashable: bool, pub abstract_: bool,
+    /// Names (modulo 64, one bit each) that a property or another data descriptor of the class
+    /// may handle: an instance attribute does not hide those. All bits with `__getattribute__`.
+    pub desc: u64,
     /// `__new__` / `__init__` come from Python code.
     pub new: bool, pub init: bool,
 }
@@ -726,7 +811,7 @@ impl Drop for InstObj {
 
 // -------------------------------------------------------------------------- generators, iterators
 
-/// A suspended or running activation.
+/// A suspended or running activation. Its registers may outnumber those its code uses.
 pub struct Frame {
     pub code: Rc<CodeRt>,
     pub regs: Vec<Val>,
@@ -769,8 +854,8 @@ pub struct GenObj {
     pub fin: Cell<bool>,
 }
 impl GenObj {
-    pub fn new(frame: Frame, kind: Bt) -> Rc<GenObj> {
-        let g = Rc::new(GenObj { code: frame.code.clone(), frame: RefCell::new(Some(Box::new(frame))), state: Cell::new(GenState::New), kind, id: next_id(), sub: Cell::new(false), slot: Cell::new(0), fin: Cell::new(false) });
+    pub fn new(frame: Box<Frame>, kind: Bt) -> Rc<GenObj> {
+        let g = Rc::new(GenObj { code: frame.code.clone(), frame: RefCell::new(Some(frame)), state: Cell::new(GenState::New), kind, id: next_id(), sub: Cell::new(false), slot: Cell::new(0), fin: Cell::new(false) });
         g.slot.set(track(Tracked::Gen(Rc::downgrade(&g))));
         g
     }
@@ -965,6 +1050,10 @@ impl Val {
     pub fn nests(&self) -> bool {
         matches!(self, Val::List(_) | Val::Tuple(_) | Val::Dict(_) | Val::Set(_) | Val::Func(_) | Val::Bound(_) | Val::Class(_) | Val::Inst(_) | Val::Iter(_) | Val::Gen(_) | Val::Cell(_) | Val::Other(_) | Val::Slice(_))
     }
+    #[inline(always)]
+    pub fn bool(b: bool) -> Val { Val::Bool(Flag::new(b)) }
+    #[inline(always)]
+    pub fn float(x: f64) -> Val { Val::Float(Real::new(x)) }
     #[inline]
     pub fn unbound(&self) -> bool { matches!(self, Val::Unbound) }
     pub fn is_none(&self) -> bool { matches!(self, Val::None) }
@@ -976,9 +1065,9 @@ impl Val {
             (Val::None, Val::None) | (Val::NotImpl, Val::NotImpl) | (Val::Ellipsis, Val::Ellipsis) | (Val::Unbound, Val::Unbound) => true,
             (Val::Bool(a), Val::Bool(b)) => a == b,
             (Val::Int(a), Val::Int(b)) => a == b,
-            (Val::Float(a), Val::Float(b)) => a.to_bits() == b.to_bits(),
+            (Val::Float(a), Val::Float(b)) => a.get().to_bits() == b.get().to_bits(),
             (Val::NFunc(a), Val::NFunc(b)) => a == b,
-            (Val::NMethod(a, b), Val::NMethod(c, d)) => a == c && b == d,
+            (Val::NMethod(a), Val::NMethod(b)) => a == b,
             (Val::Module(a), Val::Module(b)) => a == b,
             (Val::Str(a), Val::Str(b)) => Rc::ptr_eq(a, b) || (a.s.len() < 24 && a.s == b.s),
             (Val::Big(a), Val::Big(b)) => Rc::ptr_eq(a, b),
@@ -1004,7 +1093,7 @@ impl Val {
     #[inline]
     pub fn num(&self) -> Option<Num<'_>> {
         Some(match self {
-            Val::Int(n) => Num::I(*n), Val::Bool(b) => Num::I(*b as i64), Val::Float(f) => Num::F(*f), Val::Big(b) => Num::B(b),
+            Val::Int(n) => Num::I(*n), Val::Bool(b) => Num::I(b.get() as i64), Val::Float(f) => Num::F(f.get()), Val::Big(b) => Num::B(b),
             Val::Inst(i) => match &i.load { Load::Val(v @ (Val::Int(_) | Val::Float(_) | Val::Big(_) | Val::Bool(_))) => return v.num(), _ => return None },
             _ => return None,
         })
@@ -1016,7 +1105,7 @@ impl Val {
         self
     }
     pub fn as_str(&self) -> Option<&Rc<PStr>> { if let Val::Str(t) = self.base() { Some(t) } else { None } }
-    pub fn small(&self) -> Option<i64> { match self.base() { Val::Int(n) => Some(*n), Val::Bool(b) => Some(*b as i64), _ => None } }
+    pub fn small(&self) -> Option<i64> { match self.base() { Val::Int(n) => Some(*n), Val::Bool(b) => Some(b.get() as i64), _ => None } }
 }
 impl ListObj {
     pub fn new(v: Vec<Val>) -> Rc<ListObj> { Rc::new(ListObj { v: RefCell::new(v), slot: Cell::new(0) }) }

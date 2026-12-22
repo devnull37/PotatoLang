@@ -109,7 +109,7 @@ pub fn construct(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
 }
 pub fn method(vm: &mut Vm, me: &Val, (a, b): C, n: crate::sym::Sym) -> R<Option<Val>> {
     let _ = vm;
-    Ok(match n { s::conjugate => Some(new(a, -b)), s::__complex__ => Some(me.clone()), s::__abs__ => Some(Val::Float(a.hypot(b))), _ => None })
+    Ok(match n { s::conjugate => Some(new(a, -b)), s::__complex__ => Some(me.clone()), s::__abs__ => Some(Val::float(a.hypot(b))), _ => None })
 }
 pub fn format(vm: &mut Vm, (a, b): C, spec: &str) -> R<Val> {
     let sp = match numfmt::parse_spec_for(spec, "complex") { Ok(p) => p, Err(m) => return vm.value_err(m) };

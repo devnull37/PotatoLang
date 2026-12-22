@@ -274,7 +274,7 @@ pub fn plain(v: &Val, depth: usize) -> Option<Value> {
     if depth > 60 { return None }
     let many = |xs: &[Val]| xs.iter().map(|x| plain(x, depth + 1)).collect::<Option<Vec<_>>>();
     Some(match v.base() {
-        Val::None => Value::None, Val::Bool(b) => Value::Bool(*b), Val::Int(n) => Value::Int(*n), Val::Float(f) => Value::Float(*f), Val::Str(t) => Value::str(&t.s),
+        Val::None => Value::None, Val::Bool(b) => Value::Bool(b.get()), Val::Int(n) => Value::Int(*n), Val::Float(f) => Value::Float(f.get()), Val::Str(t) => Value::str(&t.s),
         Val::Big(b) => Value::str(&b.to_string()),
         Val::List(l) => Value::List(ptl_rt::list::List::from_vec(many(&l.v.borrow())?)),
         Val::Tuple(t) => Value::Tuple(ptl_rt::list::Tuple::new(many(t)?)),

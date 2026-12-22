@@ -326,10 +326,10 @@ pub fn binary(vm: &mut Vm, op: Bin, x: Opnd, y: Opnd) -> R<Nd> {
                 else if op.is_cmp() {
                     let c = match op { Bin::Eq => CmpOp::Eq, Bin::Ne => CmpOp::Ne, Bin::Lt => CmpOp::Lt, Bin::Le => CmpOp::Le, Bin::Gt => CmpOp::Gt, _ => CmpOp::Ge };
                     let v = vm.compare(c, x, y)?;
-                    Val::Bool(vm.truth(&v)?)
+                    Val::bool(vm.truth(&v)?)
                 } else if op.is_logical() {
                     let (s, t) = (vm.truth(x)?, vm.truth(y)?);
-                    Val::Bool(match op { Bin::LogicalAnd => s && t, Bin::LogicalOr => s || t, _ => s != t })
+                    Val::Bool(match op { Bin::LogicalAnd => Flag::new(s && t), Bin::LogicalOr => Flag::new(s || t), _ => Flag::new(s != t) })
                 } else if matches!(op, Bin::Max | Bin::Fmax | Bin::Min | Bin::Fmin) {
                     let c = if matches!(op, Bin::Max | Bin::Fmax) { CmpOp::Ge } else { CmpOp::Le };
                     let v = vm.compare(c, x, y)?;
@@ -339,7 +339,7 @@ pub fn binary(vm: &mut Vm, op: Bin, x: Opnd, y: Opnd) -> R<Nd> {
             }
             Ok(r)
             })?;
-            if out == Dt::Bool { Data::Bool(r.iter().map(|x| matches!(x, Val::Bool(true))).collect()) } else { Data::Obj(r) }
+            if out == Dt::Bool { Data::Bool(r.iter().map(|x| matches!(x, Val::Bool(Flag::T))).collect()) } else { Data::Obj(r) }
         }
     };
     Ok(Nd::new(out, shape, data))

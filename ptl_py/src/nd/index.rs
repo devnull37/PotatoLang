@@ -12,7 +12,7 @@ fn item(vm: &mut Vm, v: &Val) -> R<Item> {
         Val::None => Item::New,
         Val::Ellipsis => Item::Ellipsis,
         Val::Slice(x) => Item::Slice(x.a.clone(), x.b.clone(), x.c.clone()),
-        Val::Bool(b) => Item::Arr(Nd::scalar(Dt::Bool, Data::Bool(vec![*b]))),
+        Val::Bool(b) => Item::Arr(Nd::scalar(Dt::Bool, Data::Bool(vec![b.get()]))),
         Val::List(_) | Val::Range(_) => {
             let a = from_val(vm, v, None)?;
             if a.size() == 0 && a.dt == Dt::F64 { return Ok(Item::Arr(Nd::new(Dt::I64, a.shape.clone(), Data::I64(vec![])))) }
