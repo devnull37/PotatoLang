@@ -1,6 +1,6 @@
 # Sandbox and Code Mode
 
-PotatoLang ships a deny-by-default sandbox written in Rust. It runs standard Python 3 syntax (and
+PotatoLang ships a deny-by-default sandbox written in Rust. It runs Python 3 (and
 classic PotatoLang `.ptl`) in-process, with no CPython, no containers and no `pip install`. Use it
 to run code that an AI agent wrote, to give an agent "Code Mode" (write one short program instead
 of calling twenty tools), for fast data and tensor scripts, and for evaluation harnesses that need
@@ -18,11 +18,12 @@ reproducible, metered runs.
   Copy-on-write snapshots and forks of a workspace that holds a 100,000-element list, a
   10,000-entry dict and a 256x256 tensor take 0.05 us and 0.04 us in Rust and 1.28 us from Python
   ([measurements](../../bench/sandbox/measurements.txt)).
-- **Python syntax, compiled.** Programs are type-checked and run on a bytecode VM. Typed `def`
-  functions run as native code through a Cranelift JIT, and the JIT is fuel-metered too.
-- **Batteries included.** `json`, `csv`, `re`, `math`, `random`, `hashlib`, `base64`, `uuid`,
-  `datetime` (with `datetime.date`), `heapq`, `bisect`, `operator` and `numpy`-style SIMD tensors
-  are built in, and Python classes with methods work. Nothing is downloaded.
+- **Real Python.** Classes, generators, `async`, `match`, exceptions, big integers and shared
+  objects work as in CPython 3.13. Programs that an analysis proves equal run on a typed bytecode VM
+  with a Cranelift JIT, and the JIT is fuel-metered too ([Python support](#python-support)).
+- **Batteries included.** More than 80 standard library modules (`json`, `csv`, `re`, `datetime`,
+  `collections`, `itertools`, `dataclasses`, `decimal`, `pathlib`, `asyncio`, `unittest` and more)
+  and a part of NumPy are built in. Nothing is downloaded.
 - **Try it in the browser.** The [playground](https://devnull37.github.io/PotatoLang/) has a
   **Python Sandbox** mode (the strict sandbox in WebAssembly, with the receipt of every run) and a
   **Classic PotatoLang** mode.
@@ -349,11 +350,10 @@ Both packages have zero dependencies.
 
 `eval` and `eval_compiled` run on the calling thread with the sandbox state attached, on every
 platform; sessions (and callers with less than 1 MiB of stack left) use a worker thread with an
-8 MiB stack. Nothing recurses without a bound on the native stack: deeply nested values drop
-iteratively, `==` compares them iteratively, printing elides containers past 256 levels, hashing,
-ordering, JSON and tool arguments stop there with a fault, callbacks stop with `R208` before the
-stack runs low, and the parsers stop deep source with `E100`. The checker and the runtime both
-enforce the policy:
+8 MiB stack. Nothing recurses without a bound on the native stack: the parsers stop deep source with
+`E100`, Python code gets a `RecursionError` before the stack runs low, and very deep values are
+freed without recursion. The full Python engine is Rust without `unsafe` code. The checker and the
+runtime both enforce the policy:
 
 - Effects a program declares (FFI `extern` functions, `os.environ`) are refused before it runs.
 - Effects it calls (`read_file`, `os.listdir`, `subprocess.run`, `requests.get`, `spawn`,
@@ -361,7 +361,8 @@ enforce the policy:
 - Files live in a virtual filesystem. `--mount` copies data in; nothing is written back to the host.
 - Deterministic mode (the default) uses a fixed RNG seed, a virtual clock and a virtual `time.sleep`,
   so the same program and inputs give the same receipt.
-- `try`/`except` (including bare `except` and `except Exception`) never catches a sandbox fault.
+- `try`/`except` (including bare `except` and `except BaseException`) never catches a sandbox
+  fault, and no `finally` block, finalizer or `atexit` handler runs after one.
 
 | Code | Meaning | Exit code |
 |---|---|---|
@@ -380,49 +381,54 @@ process or container isolation.
 
 ## Python support
 
-Supported: indentation blocks, `def` with optional type hints (typed functions run on the JIT),
-nested `def` (lifted to the top level; the outer names they read are passed in, and lists or dicts
-they change are written back), bare assignment, Python truthiness, value-returning `a or b` and
-`a and b` (the right side runs only when needed), `if`/`elif`/`else`, `for`/`while` with
-`break`/`continue`, list, dict and set literals and comprehensions, generator expressions in calls,
-`lambda`, keyword and default arguments, tuple unpacking, slicing, f-strings and `str.format`,
-`@dataclass` classes with typed fields, classes with `__init__`, methods, `@staticmethod` and class
-attributes (see below), `try`/`except`/`raise`, `with open(path, mode) as f` on
-virtual files (`r`, `w`, `a`; `read`, `readline`, `readlines`, iteration, `write`, `writelines`,
-`json.load`/`json.dump`, `csv.reader`/`csv.DictReader`/`csv.writer`, `print(..., file=f)`),
-`import numpy as np` (mapped onto built-in tensors), the modules listed above plus `collections`
-(`Counter`, `defaultdict`), `itertools`, `statistics`, `functools.reduce`, `string`, `heapq`
-(`heapify`, `heappush`, `heappop`, `heappushpop`, `heapreplace`, `nlargest`, `nsmallest`; they
-change the list in place, in O(log n)), `bisect` (`bisect_left`, `bisect_right`, `insort*`),
-`operator` (`itemgetter`, `attrgetter`, `add`, `sub`, `mul`, `truediv`, `floordiv`, `mod`, `neg`),
-`datetime.date` and `datetime.timedelta`, and `tools.NAME(...)` for host tools.
+The sandbox runs Python 3.13. Two engines share the same policy, budgets and receipts, and the
+sandbox chooses one for each program:
 
-Classes become a record plus functions. An object is a value, like every ptl value: `b = a` is a
-copy, and passing an object to a function passes a copy. A method that changes `self` changes the
-object it is called on (`c.inc()` writes the new object back to `c`, also for `xs[0].inc()` and
-`self.child.inc()`); such a call cannot run inside a lambda, comprehension, conditional
-expression, `or`/`and`, `elif` or `while` condition (E126). Inheritance, metaclasses,
-`@property`, `@classmethod`, `__getattr__` and special methods other than `__init__` are E126.
+- The **typed engine** compiles to bytecode and native code. It runs a program only when an analysis
+  proves that the result is the same as in Python. Typed loops and arithmetic get JIT speed there.
+- The **full engine** runs everything else. It is a complete dynamic Python: objects are shared by
+  reference, integers have no size limit, and exceptions carry a traceback.
 
-Dates are ISO text (`"2024-01-15"`), so they print, compare, sort and go through JSON like
-Python's `str(date)`; `d.year`, `d.weekday()`, `d.isoformat()`, `d.strftime(...)`,
-`date.fromisoformat(...)`, `d + timedelta(days=7)`, `d2 - d1` and `td.days` /
-`td.total_seconds()` work. A `timedelta` prints as `timedelta(days=7, seconds=0, microseconds=0)`.
+You do not choose, and you do not write anything special. A program that the analysis cannot prove
+runs on the full engine; it is slower there, not different.
 
-`open()` uses the same rules as `read_file`/`write_file`: paths outside the virtual filesystem and
-writes to read-only mounts are R222, and file contents count against the memory budget (R224).
+The language is complete: classes with inheritance, `super()`, properties, descriptors, metaclasses
+and special methods; closures with `nonlocal` and `global`; generators, `yield from`, `async` and
+`await`; `match`; the walrus operator; decorators; `*args` and `**kwargs`; `with` on any context
+manager; exception groups; f-strings with every format; type hints, `type` statements and generics.
 
-Not supported yet (each gives a clear error with the Python line number):
+The standard library is written for the sandbox. These modules import:
 
-- class inheritance, `@property`, special methods except `__init__`, `global`/`nonlocal`
-- `yield` and generators, `async`/`await`, `with` on anything but `open()`, `match`, the walrus
-  operator `:=`, `*args`
-- binary files (`"rb"`, `"wb"`) and read-write (`"r+"`) files, modules outside the built-in list
-- a nested `def` that changes an outer list or dict cannot be called inside a lambda,
-  comprehension, `or`/`and`, conditional expression, `elif` or `while` condition
-- NumPy is a subset mapped onto the built-in tensors; float tensors use the ptl default `f32`
-  (`np.arange(0.0, 1.0, 0.25)` and `np.linspace` too) unless you pass `dtype=np.float64`
-- No `pip` packages inside the sandbox (the Python bridge is a denied capability)
+`abc`, `argparse`, `array`, `ast`, `asyncio`, `atexit`, `base64`, `binascii`, `bisect`, `calendar`,
+`cmath`, `cmd`, `codecs`, `collections`, `colorsys`, `concurrent.futures`, `configparser`,
+`contextlib`, `copy`, `copyreg`, `csv`, `dataclasses`, `datetime`, `decimal`, `difflib`, `enum`,
+`errno`, `fnmatch`, `fractions`, `functools`, `gc`, `getpass`, `glob`, `graphlib`, `gzip`,
+`hashlib`, `heapq`, `hmac`, `html`, `inspect`, `io`, `itertools`, `json`, `keyword`, `locale`,
+`logging`, `math`, `numbers`, `operator`, `os`, `pathlib`, `pickle`, `platform`, `pprint`, `queue`,
+`random`, `re`, `reprlib`, `requests`, `sched`, `secrets`, `shlex`, `shutil`, `signal`,
+`statistics`, `string`, `struct`, `subprocess`, `sys`, `tempfile`, `textwrap`, `threading`, `time`,
+`timeit`, `tomllib`, `traceback`, `types`, `typing`, `unicodedata`, `unittest`, `urllib`, `uuid`,
+`warnings`, `weakref`, `xml.etree.ElementTree`, `zipfile`, `zlib` and `numpy`.
+
+A module may leave out rare functions. Call `sandbox_info` in Code Mode for the list of your build.
+
+What differs from CPython:
+
+- **No real threads.** `threading.Thread.start()` and executors run the work at once, in order.
+  `asyncio` is a real event loop with virtual time, so `asyncio.sleep(10)` takes no wall time.
+- **No collector during a run.** `weakref` keeps its target alive, and `gc.collect()` does
+  nothing. All memory is free again when the run ends.
+- **`pickle` has its own format.** It cannot read files from CPython, and loading never imports a
+  module or calls an arbitrary function.
+- **Files are virtual.** Text, binary, append and `r+` modes work on the virtual filesystem. A
+  missing relative file is `FileNotFoundError`; a host path is `R222`, which nothing catches.
+- **Modules that need the host are denied.** `socket`, `ssl`, `sqlite3`, `ctypes`,
+  `multiprocessing` and similar modules stop the program with `R222` at the import.
+- **No `pip` packages.** `pandas`, `yaml` and other packages are `ModuleNotFoundError`. NumPy is the
+  exception: a part of its API is built in.
+
+`potato check --dialect py` reports syntax errors for every program. For a program that the typed
+engine can run, it also reports undefined names and wrong argument types before the run.
 
 ## Measured results
 

@@ -146,6 +146,12 @@ pub fn read() -> Reading {
     })
 }
 
+/// Whether this thread's meter saw more live bytes than its limit.
+#[inline]
+pub fn over() -> bool {
+    HOOKS_ACTIVE.load(Ordering::Relaxed) != 0 && METER.with(|m| m.active.get() && m.over.get())
+}
+
 /// Whether `bytes` more would pass the limit of this thread's meter.
 pub fn would_exceed(bytes: usize) -> Option<Reading> {
     if HOOKS_ACTIVE.load(Ordering::Relaxed) == 0 {

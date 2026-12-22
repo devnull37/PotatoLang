@@ -1,0 +1,28 @@
+0 b'BZh9' True
+1 b'BZh9' True
+4 b'BZh9' True
+5 b'BZh9' True
+1000 b'BZh9' True
+100000 b'BZh9' True
+18 b'BZh9' True
+4383 b'BZh9' True
+b'BZh1' b'hello hello hello\nhello hello hello\n'
+b'hello hello hello\nhello hello hello\n' True False b''
+b'hello' False False b' hello hello\nhello hello hello\n' True b'extra'
+End of stream already reached
+b'hello hello hello\nhello hello hello\nmore' b'hello hello hello\nhello hello hello\n'
+OSError Invalid data stream
+ValueError Compressed data ended before the end-of-stream marker was reached
+OSError Invalid data stream
+Invalid data stream
+2297 6a50e4f71eabf342818d744978b43349cdddeb5f358d9291980354e5971e61a1 b'the quick brown pota' b'aaaaaaaaaaa\n'
+1218 e1248317eeed142eca79624287e27e1df04c85a6ac5eaa7450960aea9a54e58b b'first first first fi' b'secondsecond'
+['line one', 'line two', '']
+['line one\n', 'line two\n']
+b'line one\n' b'line' 13 b' two\n' rb True False
+False
+True
+13
+b'into a buffer'
+Invalid mode: 'q'
+compresslevel must be between 1 and 9

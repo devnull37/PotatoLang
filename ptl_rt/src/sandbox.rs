@@ -763,6 +763,12 @@ pub fn again() {
     reset_memory();
 }
 
+/// Whether the live heap passed the memory budget since the last check (the next [`poll`] faults).
+#[inline]
+pub fn over_memory() -> bool {
+    ptl_tensor::budget::over()
+}
+
 /// Refuse an allocation of `bytes` that would pass the memory budget (R224).
 #[inline]
 pub fn reserve(bytes: usize) -> RtResult<()> {

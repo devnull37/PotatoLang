@@ -50,6 +50,12 @@ use std::time::Duration;
 pub use crate::py_dialect::Dialect;
 pub use workspace::{SandboxWorkspace, WorkspaceSnapshot};
 
+/// For hosts that move a workspace (with all its forks and snapshots) between threads: Python
+/// values refer to registries of the thread that made them, which must move with them.
+#[doc(hidden)]
+pub mod python_thread {
+    pub use ptl_py::{swap_thread, ThreadState};
+}
 #[path = "sandbox_workspace.rs"]
 mod workspace;
 pub use ptl_rt::sandbox::{Capability, CapabilityPolicy, SandboxLimits};

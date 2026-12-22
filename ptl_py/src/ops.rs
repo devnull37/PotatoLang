@@ -56,6 +56,13 @@ pub fn take_span<T: Clone>(v: &[T], (start, step, count): (i64, i64, usize)) -> 
     (0..count).map(|i| v[(start + i as i64 * step) as usize].clone()).collect()
 }
 
+/// Steps for the product of numbers of `p` and `q` words: by hand, or Karatsuba for big ones.
+pub fn mul_cost(p: u64, q: u64) -> u64 {
+    let (p, q) = (p.max(q), p.min(q));
+    let fast = p as f64 * (q as f64).powf(0.585) / 4.0;
+    (p.saturating_mul(q) / 16).min(fast as u64)
+}
+
 /// Python's `repr` of a string.
 pub fn repr_str(t: &str) -> String {
     let q = if t.contains('\'') && !t.contains('"') { '"' } else { '\'' };
@@ -123,6 +130,9 @@ impl Vm<'_> {
     }
     /// `a == b` as a value (arrays and user classes return what they like).
     pub fn rich_eq(&mut self, a: &Val, b: &Val) -> R<Val> {
+        if matches!(a, Val::Inst(_) | Val::Other(_)) || matches!(b, Val::Inst(_) | Val::Other(_)) {
+            if let Some(v) = crate::nd::compare_hook(self, CmpOp::Eq, a, b)? { return Ok(v) }
+        }
         if let (Val::Inst(_) | Val::Class(_), _) | (_, Val::Inst(_) | Val::Class(_)) = (a, b) {
             let (first, second) = if self.reflected_first(a, b, s::__eq__) { (b, a) } else { (a, b) };
             for (x, y) in [(first, second), (second, first)] {
@@ -176,25 +186,25 @@ impl Vm<'_> {
                 self.nested(|vm| { for e in &es { vm.tick(2)?; match vm.dict_find(&y, e.h, &e.k)? { Some(v) => if !vm.eq(&e.v, &v)? { return Ok(false) }, None => return Ok(false) } } Ok(true) })?
             }
             (Val::Set(x), Val::Set(y)) => { if x.t.borrow().used != y.t.borrow().used { return Ok(false) } self.subset(x, y)? }
-            (Val::Bytes(a), Val::Bytes(b)) => a == b,
+            (Val::Bytes(a), Val::Bytes(b)) => { self.tick(a.len().min(b.len()) as u64 / 256)?; a == b }
             (Val::Range(a), Val::Range(b)) => { let (n, m) = (a.len(), b.len()); n == m && (n == 0 || a.start == b.start && (n == 1 || a.step == b.step)) }
-            (Val::Slice(x), Val::Slice(y)) => { let (x, y) = (x.clone(), y.clone()); self.eq(&x.a, &y.a)? && self.eq(&x.b, &y.b)? && self.eq(&x.c, &y.c)? }
+            (Val::Slice(x), Val::Slice(y)) => { let (x, y) = (x.clone(), y.clone()); self.nested(|vm| { vm.tick(1)?; Ok(vm.eq(&x.a, &y.a)? && vm.eq(&x.b, &y.b)? && vm.eq(&x.c, &y.c)?) })? }
             (Val::Bound(x), Val::Bound(y)) => x.f.is(&y.f) && x.me.is(&y.me),
             (Val::Other(x), Val::Other(y)) => match (&x.o, &y.o) {
                 (Other::Deque(p, _), Other::Deque(q, _)) => { let (p, q): (Vec<Val>, Vec<Val>) = (p.borrow().iter().cloned().collect(), q.borrow().iter().cloned().collect()); return self.native_eq(&Val::tuple(p), &Val::tuple(q)) }
-                (Other::ByteArray(p), Other::ByteArray(q)) => *p.borrow() == *q.borrow(),
+                (Other::ByteArray(p), Other::ByteArray(q)) => { self.tick(p.borrow().len() as u64 / 256)?; *p.borrow() == *q.borrow() }
                 (Other::Memory(_), Other::Memory(_) | Other::ByteArray(_)) | (Other::ByteArray(_), Other::Memory(_)) => self.bytes_of(a) == self.bytes_of(b),
                 (Other::View(..), Other::View(..)) => { let (p, q) = (self.to_set(a)?, self.to_set(b)?); return self.native_eq(&Val::Set(p), &Val::Set(q)) }
-                (Other::Proxy(p), Other::Proxy(q)) => { let (p, q) = (p.clone(), q.clone()); return self.eq(&p, &q) }
+                (Other::Proxy(p), Other::Proxy(q)) => { let (p, q) = (p.clone(), q.clone()); return self.nested(|vm| vm.eq(&p, &q)) }
                 (Other::Alias { origin: o1, args: a1 }, Other::Alias { origin: o2, args: a2 }) => { let (o1, a1, o2, a2) = (o1.clone(), a1.clone(), o2.clone(), a2.clone()); return Ok(o1.is(&o2) && self.eq(&Val::tuple(a1), &Val::tuple(a2))?) }
-                (Other::Union(p), Other::Union(q)) => p.len() == q.len() && p.iter().all(|x| q.iter().any(|y| x.is(y))),
+                (Other::Union(p), Other::Union(q)) => { self.tick((p.len() * q.len()) as u64)?; p.len() == q.len() && p.iter().all(|x| q.iter().any(|y| x.is(y))) }
                 (Other::Regex(p, t), Other::Regex(q, u)) => p.flags == q.flags && p.bytes == q.bytes && t.s == u.s,
                 (Other::Dtype(p), Other::Dtype(q)) => p == q,
                 _ => Rc::ptr_eq(x, y),
             },
             (Val::Other(x), y) | (y, Val::Other(x)) => match (&x.o, y) {
-                (Other::ByteArray(p), Val::Bytes(q)) => *p.borrow() == **q,
-                (Other::Memory(m), Val::Bytes(q)) => !m.released.get() && m.bytes() == **q,
+                (Other::ByteArray(p), Val::Bytes(q)) => { self.tick(q.len() as u64 / 256)?; *p.borrow() == **q }
+                (Other::Memory(m), Val::Bytes(q)) => !m.released.get() && { self.room(q.len())?; m.bytes() == **q },
                 (Other::View(..), Val::Set(q)) => { let q = q.clone(); let p = self.to_set(&Val::Other(x.clone()))?; return self.native_eq(&Val::Set(p), &Val::Set(q)) }
                 (Other::Dtype(_), _) => { let r = crate::nd::dtype_eq(self, a, b)?; return self.truth(&r) }
                 _ => false,
@@ -209,6 +219,9 @@ impl Vm<'_> {
     }
 
     pub fn compare(&mut self, op: CmpOp, a: &Val, b: &Val) -> R<Val> {
+        if matches!(op, CmpOp::Ne | CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge) && (matches!(a, Val::Inst(_) | Val::Other(_)) || matches!(b, Val::Inst(_) | Val::Other(_))) {
+            if let Some(v) = crate::nd::compare_hook(self, op, a, b)? { return Ok(v) }
+        }
         match op {
             CmpOp::Is => return Ok(Val::Bool(a.is(b))),
             CmpOp::IsNot => return Ok(Val::Bool(!a.is(b))),
@@ -294,7 +307,7 @@ impl Vm<'_> {
                     Ok(if acc == u64::MAX { 1546275796 } else { acc as i64 })
                 })?
             }
-            Val::Bytes(b) => str_hash(b) ^ 0x55,
+            Val::Bytes(b) => { self.tick(b.len() as u64 / 128)?; str_hash(b) ^ 0x55 }
             Val::Other(o) if matches!(o.o, Other::Complex(..)) => crate::cplx::hash(crate::cplx::is(v).unwrap_or_default()),
             Val::Set(x) if x.frozen => {
                 let mut h: u64 = 0;
@@ -341,14 +354,22 @@ impl Vm<'_> {
             match r {
                 Look::Found(i) => return Ok(Some(i)),
                 Look::Missing => return Ok(None),
-                Look::Ask(i) => { let c = d.d.borrow().e[i].k.clone(); self.tick(2)?; if self.eq(&c, k)? { return Ok(Some(i)) } skip.push(i) }
+                Look::Ask(i) => {
+                    let c = d.d.borrow().e[i].k.clone();
+                    self.tick(2 + skip.len() as u64 / 8)?;
+                    let same = self.eq(&c, k)?;
+                    // `__eq__` may have changed the dict: then look again
+                    if !d.d.borrow().e.get(i).is_some_and(|e| e.k.is(&c)) { skip.clear(); continue }
+                    if same { return Ok(Some(i)) }
+                    skip.push(i)
+                }
             }
         }
     }
     pub fn dict_find(&mut self, d: &Rc<DictObj>, h: i64, k: &Val) -> R<Option<Val>> { Ok(self.dict_pos(d, h, k)?.and_then(|i| d.d.borrow().e.get(i).map(|e| e.v.clone()))) }
     #[inline]
     pub fn dict_get(&mut self, d: &Rc<DictObj>, k: &Val) -> R<Option<Val>> {
-        if let Val::Str(t) = k { let b = d.d.borrow(); if !b.odd { return Ok(b.find_str(t.hash(), &t.s).map(|i| b.e[i].v.clone())) } }
+        if let Val::Str(t) = k { self.st.fuel -= t.s.len() as i64 / 256; let b = d.d.borrow(); if !b.odd { return Ok(b.find_str(t.hash(), &t.s).map(|i| b.e[i].v.clone())) } }
         let h = self.hash(k)?;
         self.dict_find(d, h, k)
     }
@@ -358,6 +379,7 @@ impl Vm<'_> {
         if self.st.globals_taken { self.write_globals(d, &k, &v) }
         let odd = d.d.borrow().odd;
         if let (Val::Str(t), false) = (&k, odd) {
+            self.st.fuel -= t.s.len() as i64 / 256;
             let h = t.hash();
             let mut b = d.d.borrow_mut();
             match b.find_str(h, &t.s) { Some(i) => { let old = std::mem::replace(&mut b.e[i].v, v); drop(b); drop(old) } None => b.push(h, k, v) }
@@ -388,7 +410,14 @@ impl Vm<'_> {
             match r {
                 Look::Found(i) => return Ok(Some(i)),
                 Look::Missing => return Ok(None),
-                Look::Ask(i) => { let c = o.t.borrow().t[i].1.clone(); self.tick(2)?; if self.eq(&c, k)? { return Ok(Some(i)) } skip.push(i) }
+                Look::Ask(i) => {
+                    let c = o.t.borrow().t[i].1.clone();
+                    self.tick(2 + skip.len() as u64 / 8)?;
+                    let same = self.eq(&c, k)?;
+                    if !o.t.borrow().t.get(i).is_some_and(|e| e.1.is(&c)) { skip.clear(); continue }
+                    if same { return Ok(Some(i)) }
+                    skip.push(i)
+                }
             }
         }
     }
@@ -474,7 +503,10 @@ impl Vm<'_> {
     // ------------------------------------------------------------------------------- arithmetic
 
     pub fn binop(&mut self, op: BinOp, a: &Val, b: &Val, inplace: bool) -> R<Val> {
-        if let (Val::Inst(_), _) | (_, Val::Inst(_)) = (a, b) { return self.inst_binop(op, a, b, inplace) }
+        if let (Val::Inst(_), _) | (_, Val::Inst(_)) = (a, b) {
+            if let Some(v) = crate::nd::binop_inst(self, op, a, b, inplace)? { return Ok(v) }
+            return self.inst_binop(op, a, b, inplace)
+        }
         if let Some(v) = self.native_binop(op, a, b, inplace)? { return Ok(v) }
         if let (Val::Class(_), _) | (_, Val::Class(_)) = (a, b) {
             let (d, r, _) = dunders(op);
@@ -612,7 +644,7 @@ impl Vm<'_> {
         Ok(())
     }
     fn repeat(&mut self, a: &Val, n: i64, inplace: bool) -> R<Option<Val>> {
-        let n = n.max(0) as usize;
+        let n = crate::val::us(n.max(0));
         let len = match a { Val::Str(t) => t.s.len(), Val::List(l) => l.v.borrow().len() * 16, Val::Tuple(t) => t.len() * 16, Val::Bytes(b) => b.len(), Val::Other(o) => match &o.o { Other::ByteArray(b) => b.borrow().len(), Other::Deque(d, _) => d.borrow().len() * 16, _ => return Ok(None) }, _ => return Ok(None) };
         let Some(total) = len.checked_mul(n) else { return self.err(s::MemoryError, "") };
         self.room(total)?;
@@ -670,7 +702,7 @@ impl Vm<'_> {
         self.tick(bits / 256 + 1)?;
         Ok(Some(match op {
             BinOp::Add => Val::big(a.add(&b)), BinOp::Sub => Val::big(a.sub(&b)),
-            BinOp::Mul => { let (p, q) = (a.bit_length() / 64 + 1, b.bit_length() / 64 + 1); self.room((p + q) as usize * 8)?; self.tick(p.saturating_mul(q).min(p.max(q).saturating_mul(400)) / 16)?; Val::big(a.mul(&b)) }
+            BinOp::Mul => { let (p, q) = (a.bit_length() / 64 + 1, b.bit_length() / 64 + 1); self.room(crate::val::us(p + q).saturating_mul(8))?; self.tick(mul_cost(p, q))?; Val::big(a.mul(&b)) }
             BinOp::FloorDiv | BinOp::Mod => {
                 let (p, q) = (a.bit_length() / 64 + 1, b.bit_length() / 64 + 1);
                 self.tick(p.saturating_sub(q).saturating_add(1).saturating_mul(q) / 16)?;
@@ -682,7 +714,7 @@ impl Vm<'_> {
                 if b.is_negative() { return self.value_err("negative shift count") }
                 let Some(n) = b.to_i64() else { if a.is_zero() || op == BinOp::Shr { return Ok(Some(Val::Int(if a.is_negative() { -1 } else { 0 }))) } return self.err(s::OverflowError, "too many digits in integer") };
                 if op == BinOp::Shr { return Ok(Some(Val::big(a.shr(n as u64)))) }
-                self.room((n as usize / 8).saturating_add(a.size_bytes()))?;
+                self.room(crate::val::us(n / 8).saturating_add(a.size_bytes()))?;
                 match a.checked_shl(n as u64) { Some(v) => Val::big(v), None => return self.err(s::MemoryError, "") }
             }
             BinOp::Pow => {
@@ -693,7 +725,7 @@ impl Vm<'_> {
                 let e = b.to_i64().and_then(|e| u32::try_from(e).ok());
                 let bits = e.map(|e| a.bit_length().saturating_mul(e as u64));
                 let (Some(e), Some(bits)) = (e, bits) else { return self.err(s::MemoryError, "") };
-                self.room(bits as usize / 8)?;
+                self.room(crate::val::us(bits / 8))?;
                 let limbs = bits / 64 + 1;
                 self.tick(limbs.saturating_mul(limbs.min(400)) / 16)?;
                 match a.checked_pow(e) { Some(v) => Val::big(v), None => return self.err(s::MemoryError, "") }
@@ -805,12 +837,20 @@ impl Vm<'_> {
         match args.len() { 0 => Ok(String::new()), 1 => Ok(self.str(&args[0])?.s.clone()), _ => self.repr(&Val::tuple(args)) }
     }
 
+    /// Refuse the decimal text of a number over the digit limit, and pay for it otherwise.
+    fn may_print(&mut self, b: &BigInt) -> R<()> {
+        let (n, max) = (b.bit_length() / 64, self.st.max_digits);
+        if max != 0 && b.bit_length() as f64 * 0.30103 > max as f64 + 2.0 { return self.digits_err() }
+        self.tick((n * n / 16) as u64)
+    }
+    fn digits_err<T>(&mut self) -> R<T> { let t = format!("Exceeds the limit ({} digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit", self.st.max_digits); self.value_err(t) }
+
     pub fn repr(&mut self, v: &Val) -> R<String> { if v.nests() { self.nested(|vm| vm.repr_here(v)) } else { self.repr_here(v) } }
     fn repr_here(&mut self, v: &Val) -> R<String> {
         Ok(match v {
             Val::None => "None".into(), Val::Unbound => "<unbound>".into(), Val::NotImpl => "NotImplemented".into(), Val::Ellipsis => "Ellipsis".into(), Val::Bool(b) => if *b { "True" } else { "False" }.into(),
             Val::Int(n) => n.to_string(), Val::Float(f) => numfmt::float_repr(*f), Val::Str(t) => { self.tick(t.s.len() as u64 / 32)?; repr_str(&t.s) }, Val::Bytes(b) => { self.tick(b.len() as u64 / 32)?; repr_bytes(b) }
-            Val::Big(b) => { let n = b.bit_length() / 64; if n > 224 { return self.value_err("Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit") } self.tick(n * n / 16)?; b.to_string_radix(10) }
+            Val::Big(b) => { self.may_print(b)?; let max = self.st.max_digits; let t = b.to_string_radix(10); if max != 0 && t.len() - usize::from(t.starts_with('-')) > max { return self.digits_err() } t }
             Val::List(_) | Val::Tuple(_) | Val::Dict(_) | Val::Set(_) => return self.repr_container(v),
             Val::Range(r) => if r.step == 1 { format!("range({}, {})", r.start, r.stop) } else { format!("range({}, {}, {})", r.start, r.stop, r.step) },
             Val::Slice(x) => { let x = x.clone(); format!("slice({}, {}, {})", self.repr(&x.a)?, self.repr(&x.b)?, self.repr(&x.c)?) }
@@ -985,6 +1025,7 @@ impl Vm<'_> {
     pub fn format(&mut self, v: &Val, spec: &str) -> R<Val> {
         if let Val::Inst(_) = v { if let Some(r) = self.call_dunder(v, s::__format__, &[Val::str(spec)])? { return if r.as_str().is_some() { Ok(r) } else { let t = self.type_name(&r); self.type_err(format!("__format__ must return a str, not {t}")) } } }
         if spec.is_empty() { return self.str(v).map(Val::Str) }
+        if let Val::Other(o) = v { if matches!(o.o, Other::Nd(_)) { return crate::nd::format(self, v, spec) } }
         let own = v;
         let v = if matches!(v, Val::Inst(i) if matches!(i.load, Load::Val(Val::Str(_)))) && self.dunder(v, s::__str__).is_some() { Val::Str(self.str(v)?) } else { v.base().clone() };
         if let Some(c) = crate::cplx::is(&v) { return crate::cplx::format(self, c, spec) }
@@ -999,7 +1040,10 @@ impl Vm<'_> {
             Val::Int(_) | Val::Bool(_) | Val::Big(_) if float_ty => match self.to_f64(&v)? { f => numfmt::format_float(f, &sp) },
             Val::Int(n) => numfmt::format_i64(*n, &sp),
             Val::Bool(b) => numfmt::format_i64(*b as i64, &sp),
-            Val::Big(b) => numfmt::format_int(b, &sp),
+            Val::Big(b) => {
+                if matches!(sp.ty, None | Some('d' | 'n')) { self.may_print(b)? } else { self.room(b.bit_length() as usize / 3)? }
+                numfmt::format_int(b, &sp)
+            }
             _ => Err("bad format".into()),
         };
         match r { Ok(t) => Ok(Val::string(t)), Err(m) => self.err(crate::obj::class_sym(numfmt::error_kind(&m)).unwrap_or(s::ValueError), m) }
@@ -1077,6 +1121,7 @@ impl Vm<'_> {
                         }
                         Some(n) => to_big(&n),
                     };
+                    if matches!(k, 'd' | 'i' | 'u') { self.may_print(&b)? } else { self.room(b.bit_length() as usize / 3)? }
                     numfmt::format_percent_one(&flags, width, prec, k, numfmt::PctArg::Int(&b))
                 }
                 _ => { let f = match self.to_f64(&v) { Err(e) if self.is_exc(&e, s::TypeError) => { let t = self.type_name(&v); return self.type_err(format!("must be real number, not {t}")) } r => r? }; numfmt::format_percent_one(&flags, width, prec, k, numfmt::PctArg::Float(f)) }
@@ -1106,7 +1151,7 @@ impl Vm<'_> {
     pub fn index(&mut self, v: &Val) -> R<i64> {
         match v.num() { Some(Num::I(n)) => return Ok(n), Some(Num::B(_)) => return self.err(s::OverflowError, "Python int too large to convert to C ssize_t"), _ => {} }
         if let Some(r) = self.call_dunder(v, s::__index__, &[])? { return self.index(&r) }
-        if let Val::Other(o) = v { if matches!(o.o, Other::Nd(_)) { let x = crate::nd::item(self, v)?; if x.small().is_some() { return self.index(&x) } } }
+        if let Val::Other(o) = v { if matches!(o.o, Other::Nd(_)) { return crate::nd::index_of(self, v) } }
         let t = self.type_name(v);
         self.type_err(format!("'{t}' object cannot be interpreted as an integer"))
     }
@@ -1115,7 +1160,13 @@ impl Vm<'_> {
         match v.num() { Some(Num::F(_)) | None => {} Some(n) => return Ok(to_big(&n)) }
         self.index(v).map(BigInt::from_i64)
     }
-    pub fn bytes_of(&self, v: &Val) -> Option<Vec<u8>> {
+    /// A copy of the bytes of a bytes-like object; the copy is paid at the next check.
+    pub fn bytes_of(&mut self, v: &Val) -> Option<Vec<u8>> {
+        let r = Self::bytes_in(v);
+        if let Some(b) = &r { self.st.fuel -= b.len() as i64 / 128 }
+        r
+    }
+    fn bytes_in(v: &Val) -> Option<Vec<u8>> {
         match v.base() { Val::Bytes(b) => Some(b.to_vec()), Val::Other(o) => match &o.o { Other::ByteArray(b) => Some(b.borrow().clone()), Other::Memory(m) if !m.released.get() => Some(m.bytes()), _ => None }, _ => None }
     }
     pub fn want_str(&mut self, v: &Val, what: &str) -> R<Rc<PStr>> {
@@ -1161,7 +1212,23 @@ impl Vm<'_> {
         if p < 0 || p >= n as i64 { return self.err(s::IndexError, format!("{what} {verb}index out of range")) }
         Ok(p as usize)
     }
+    /// The key of a sequence with plain numbers in it. User code (`__index__`) runs here, before
+    /// anything looks at the length: it may change the sequence.
+    fn plain_key(&mut self, o: &Val, i: &Val) -> R<Option<Val>> {
+        if !match o { Val::List(_) => true, Val::Other(x) => matches!(x.o, Other::Deque(..) | Other::ByteArray(_) | Other::Memory(_)), _ => false } { return Ok(None) }
+        let user = |v: &Val| matches!(v, Val::Inst(_) | Val::Class(_));
+        match i {
+            Val::Inst(_) if i.num().is_none() => match self.call_dunder(i, s::__index__, &[])? { Some(r) => self.index(&r).map(|k| Some(Val::Int(k))), None => Ok(None) },
+            Val::Slice(x) if user(&x.a) || user(&x.b) || user(&x.c) => {
+                let mut one = |v: &Val| -> R<Val> { if !user(v) || v.num().is_some() { return Ok(v.clone()) } Ok(match self.call_dunder(v, s::__index__, &[])? { Some(r) if r.num().is_some() => r, _ => return self.type_err("slice indices must be integers or None or have an __index__ method") }) };
+                let (a, b, c) = (one(&x.a)?, one(&x.b)?, one(&x.c)?);
+                Ok(Some(Val::Slice(Rc::new(SliceObj { a, b, c }))))
+            }
+            _ => Ok(None),
+        }
+    }
     pub fn getitem(&mut self, o: &Val, i: &Val) -> R<Val> {
+        if let Val::Inst(_) | Val::Slice(_) = i { if let Some(k) = self.plain_key(o, i)? { return self.getitem(o, &k) } }
         Ok(match (o, i) {
             (Val::Dict(d), _) => {
                 match self.dict_get(d, i)? {
@@ -1250,6 +1317,7 @@ impl Vm<'_> {
         })
     }
     pub fn setitem(&mut self, o: &Val, i: &Val, v: Val) -> R<()> {
+        if let Val::Inst(_) | Val::Slice(_) = i { if let Some(k) = self.plain_key(o, i)? { return self.setitem(o, &k, v) } }
         match (o, i) {
             (Val::Dict(d), _) => return self.dict_set(d, i.clone(), v),
             (Val::List(l), Val::Slice(x)) => {
@@ -1284,8 +1352,8 @@ impl Vm<'_> {
                         for (k, x) in y.into_iter().enumerate() { if let Some(slot) = b.get_mut((a + k as i64 * st) as usize) { *slot = x } }
                         return Ok(());
                     }
-                    let k = self.seq_index(i, n, "bytearray", "")?;
                     let y = self.index(&v)?;
+                    let k = self.seq_index(i, b.borrow().len(), "bytearray", "")?;
                     if !(0..256).contains(&y) { return self.value_err("byte must be in range(0, 256)") }
                     b.borrow_mut()[k] = y as u8;
                     return Ok(());
@@ -1321,6 +1389,7 @@ impl Vm<'_> {
         self.type_err(format!("'{t}' object does not support item assignment"))
     }
     pub fn delitem(&mut self, o: &Val, i: &Val) -> R<()> {
+        if let Val::Inst(_) | Val::Slice(_) = i { if let Some(k) = self.plain_key(o, i)? { return self.delitem(o, &k) } }
         match (o, i) {
             (Val::Dict(d), _) => return match self.dict_del(d, i)? { Some(_) => Ok(()), None => self.key_err(i) },
             (Val::List(l), Val::Slice(x)) => {
@@ -1341,7 +1410,7 @@ impl Vm<'_> {
                 if let Load::Val(b) = &x.load { let b = b.clone(); return self.delitem(&b, i) }
             }
             (Val::Other(x), _) => match &x.o {
-                Other::Deque(d, _) => { let n = d.borrow().len(); let k = self.seq_index(i, n, "deque", "")?; let old = d.borrow_mut().remove(k); drop(old); return Ok(()) }
+                Other::Deque(d, _) => { let n = d.borrow().len(); let k = self.seq_index(i, n, "deque", "")?; let old = d.borrow_mut().remove(k); self.st.fuel -= n as i64 / 256; drop(old); return Ok(()) }
                 Other::ByteArray(b) => {
                     let n = b.borrow().len();
                     if let Val::Slice(sl) = i {
@@ -1387,7 +1456,7 @@ impl Vm<'_> {
             }
             Val::Tuple(t) => { let t = t.clone(); for y in t.iter() { self.tick(1)?; if self.eq(y, x)? { return Ok(true) } } return Ok(false) }
             Val::Range(r) => return Ok(match x.num() { Some(Num::I(n)) => { let d = n as i128 - r.start as i128; let inside = if r.step > 0 { n >= r.start && n < r.stop } else { n <= r.start && n > r.stop }; inside && d % (r.step as i128) == 0 } Some(Num::F(f)) if f.fract() == 0.0 && f.abs() < 9e18 => { let n = Val::Int(f as i64); return self.contains(o, &n) } _ => false }),
-            Val::Bytes(_) => if let Some(b) = self.bytes_of(o) { return self.bytes_has(&b, x) },
+            Val::Bytes(b) => { let b = b.clone(); return self.bytes_has(&b, x) }
             Val::Inst(i) => {
                 if let Some(r) = self.call_dunder(o, s::__contains__, std::slice::from_ref(x))? { return self.truth(&r) }
                 if self.dunder(o, s::__iter__).is_none() { if let Load::Val(b) = &i.load { let b = b.clone(); return self.contains(&b, x) } }
@@ -1409,8 +1478,9 @@ impl Vm<'_> {
         Ok(false)
     }
     fn bytes_has(&mut self, b: &[u8], x: &Val) -> R<bool> {
+        self.tick(b.len() as u64 / 64)?;
         if let Some(n) = x.small() { return Ok(b.iter().any(|c| *c as i64 == n)) }
-        match self.bytes_of(x) { Some(y) => Ok(y.is_empty() || b.windows(y.len()).any(|w| w == y)), None => { let t = self.type_name(x); self.type_err(format!("a bytes-like object is required, not '{t}'")) } }
+        match self.bytes_of(x) { Some(y) => Ok(crate::types::find_bytes(b, &y, false).is_some()), None => { let t = self.type_name(x); self.type_err(format!("a bytes-like object is required, not '{t}'")) } }
     }
 
     // -------------------------------------------------------------------------------- iteration
@@ -1515,7 +1585,7 @@ impl Vm<'_> {
         match v {
             Val::List(l) => { let n = l.v.borrow().len(); self.room(n * 16)?; return Ok(l.v.borrow().clone()) }
             Val::Tuple(t) => { self.room(t.len() * 16)?; return Ok(t.v.clone()) }
-            Val::Range(r) => { let n = r.len(); self.room((n as usize).saturating_mul(16))?; self.tick(n as u64 / 4)?; return Ok((0..n).map(|i| Val::Int(r.at(i))).collect()) }
+            Val::Range(r) => { let n = r.len(); self.room(crate::val::us(n).saturating_mul(16))?; self.tick(n as u64 / 4)?; return Ok((0..n).map(|i| Val::Int(r.at(i))).collect()) }
             _ => {}
         }
         let it = self.iter(v)?;

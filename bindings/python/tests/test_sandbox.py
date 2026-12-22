@@ -610,6 +610,66 @@ class WorkspaceTests(unittest.TestCase):
         ws.close()
         self.assertEqual(errors, [])
 
+    def test_python_objects_move_between_threads(self):
+        import threading
+        code = (
+            "class Node:\n    def __init__(self, v, next=None): self.v, self.next = v, next\n"
+            "    def __iter__(self):\n        n = self\n        while n: yield n.v; n = n.next\n"
+            "class Odd(ValueError): pass\n"
+            "head = None\nfor i in range(5): head = Node(i, head)\nhead.loop = head\n"
+        )
+        use = "head = Node(len(list(head)), head)\ntry: raise Odd(head.v)\nexcept ValueError as e: r = e.args[0]\n[r, sum(head)]"
+        ws = Sandbox.strict_python().workspace()
+        ws.eval(code).raise_for_error()
+        errors, forks = [], []
+
+        def worker(n):
+            try:
+                for _ in range(10):
+                    r = ws.eval(use)
+                    if not r.ok:
+                        errors.append(r.raw_json)
+                snap = ws.snapshot()
+                forks.append(snap.fork())
+                snap.close()
+            except Exception as exc:
+                errors.append(repr(exc))
+
+        threads = [threading.Thread(target=worker, args=(n,)) for n in range(4)]
+        for t in threads:
+            t.start()
+        # the same built-in classes in this thread's own sandboxes
+        for _ in range(30):
+            r = Sandbox.strict_python().eval(code + use)
+            self.assertEqual((r.ok, r.result), (True, [5, 15]), r.raw_json)
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        r = ws.eval("[len(list(head)), sorted(head)[-1]]")
+        self.assertEqual(r.result, [45, 44], r.raw_json)
+        for f in forks:
+            self.assertTrue(f.eval("isinstance(head, Node) and issubclass(Odd, Exception)").result)
+            f.close()
+        ws.close()
+
+    def test_closed_workspaces_leave_no_memory(self):
+        def rss():
+            with open("/proc/self/statm") as f:
+                return int(f.read().split()[1]) * 4
+        if not os.path.exists("/proc/self/statm"):
+            self.skipTest("needs /proc")
+
+        def once():
+            ws = Sandbox.strict_python().workspace()
+            ws.eval("class A:\n    pass\na = A()\na.me = a\nxs = [a] * 1000\nimport json").raise_for_error()
+            ws.close()
+        for _ in range(30):
+            once()
+        before = rss()
+        for _ in range(200):
+            once()
+        self.assertLess(rss() - before, 4000)
+
     def test_error_hierarchy_and_eval_value(self):
         sb = Sandbox.strict_python(fuel=5000)
         self.assertEqual(sb.eval_value("sum(range(10))"), 45)

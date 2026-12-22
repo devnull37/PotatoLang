@@ -40,3 +40,19 @@ module 2 True
 [4, 36, 12, 20, 28]
 4 36 12 20 28 
 [4, 36, 20, 12, 28] [4, 36, 12, 20, 28]
+Vector Pair list[float] (T,) Pair[int] list[Tree] | int Vector
+(T,) (K, V) 3 Box
+3 ('Secret  1 2', 'Secret  1 5', '__private Secret.__private') ['_Secret__hidden'] ['_Secret__count', '_Secret__private'] [0, 1, 2] Secret  1 2
+1
+1 ['_Under__a']
+2
+4 5
+'Secret' object has no attribute '__hidden'
+{'keep': [1], 'drop': 'restored'} True
+{'keep': [1], 'drop': 'restored'} False
+['a'] ['a']
+[1] 2 [[1]] True {'a': 1, 'b': 2, 'extra': [1]}
+True True False
+True False
+['res', 'sq']
+['__builtins__', '__doc__', 'v'] doc

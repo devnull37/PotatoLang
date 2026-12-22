@@ -876,6 +876,9 @@ class time:
         a, b = self._micros(), other._micros()
         if self._tz is not other._tz:
             x, y = self.utcoffset(), other.utcoffset()
+            # PEP 495: a skipped or repeated time equals nothing in another zone
+            if eq and (self._depends_on_fold(x) or other._depends_on_fold(y)):
+                return 2
             if x != y:
                 if x is None or y is None:
                     if eq:
@@ -883,6 +886,9 @@ class time:
                     raise TypeError("can't compare offset-naive and offset-aware times")
                 a, b = a - x._us, b - y._us
         return _sign(a, b)
+
+    def _depends_on_fold(self, offset):
+        return self._tz is not None and self.replace(fold=1 - self._fold).utcoffset() != offset
 
     __eq__, __lt__, __le__, __gt__, __ge__ = _eq, _lt, _le, _gt, _ge
 
@@ -1077,10 +1083,10 @@ class datetime(date):
 
     def __repr__(self):
         tail = f", {self._S}, {self._f}" if self._f else (f", {self._S}" if self._S else "")
-        if self._tz is not None:
-            tail += f", tzinfo={self._tz!r}"
         if self._fold:
             tail += ", fold=1"
+        if self._tz is not None:
+            tail += f", tzinfo={self._tz!r}"
         return f"{_qual(self)}({self._y}, {self._m}, {self._d}, {self._H}, {self._M}{tail})"
 
     def ctime(self):
@@ -1092,6 +1098,9 @@ class datetime(date):
             return NotImplemented
         if self._tz is not other._tz:
             x, y = self.utcoffset(), other.utcoffset()
+            # PEP 495: a skipped or repeated time equals nothing in another zone
+            if eq and (self._depends_on_fold(x) or other._depends_on_fold(y)):
+                return 2
             if x != y:
                 if x is None or y is None:
                     if eq:
@@ -1100,6 +1109,9 @@ class datetime(date):
                 return _sign(self._micros() - x._us, other._micros() - y._us)
         return _sign((self._y, self._m, self._d, self._H, self._M, self._S, self._f),
                      (other._y, other._m, other._d, other._H, other._M, other._S, other._f))
+
+    def _depends_on_fold(self, offset):
+        return self._tz is not None and self.replace(fold=1 - self._fold).utcoffset() != offset
 
     __eq__, __lt__, __le__, __gt__, __ge__ = _eq, _lt, _le, _gt, _ge
 

@@ -139,6 +139,10 @@ class PrettyPrinter:
         cls = type(object)
         if _kind(cls, str):
             return self._pprint_str
+        if _kind(cls, bytes):
+            return self._pprint_bytes
+        if _kind(cls, bytearray):
+            return self._pprint_bytearray
         if _kind(cls, dict):
             return self._pprint_dict
         if _kind(cls, list):
@@ -284,6 +288,41 @@ class PrettyPrinter:
         out.append(('\n' + ' ' * indent).join(chunks))
         if level == 1:
             out.append(')')
+
+    def _bytes_chunks(self, data, width, allowance):
+        # whole groups of four bytes on each line
+        current = b''
+        last = len(data) // 4 * 4
+        for i in range(0, len(data), 4):
+            part = bytes(data[i:i + 4])
+            if i == last:
+                width -= allowance
+            if len(repr(current + part)) > width:
+                if current:
+                    yield repr(current)
+                current = part
+            else:
+                current += part
+        if current:
+            yield repr(current)
+
+    def _pprint_bytes(self, object, out, indent, allowance, context, level):
+        if len(object) <= 4:
+            out.append(repr(object))
+            return
+        parens = level == 1
+        if parens:
+            indent += 1
+            allowance += 1
+            out.append('(')
+        out.append(('\n' + ' ' * indent).join(self._bytes_chunks(object, self._width - indent, allowance)))
+        if parens:
+            out.append(')')
+
+    def _pprint_bytearray(self, object, out, indent, allowance, context, level):
+        out.append('bytearray(')
+        self._pprint_bytes(bytes(object), out, indent + 10, allowance + 1, context, level + 1)
+        out.append(')')
 
     def _named_items(self, items, out, indent, allowance, context, level):
         separator = ',\n' + ' ' * indent

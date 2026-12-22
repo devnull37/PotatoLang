@@ -1053,6 +1053,7 @@ impl Vm<'_> {
 
     /// `isinstance` / `issubclass` against a class, tuple or union.
     pub fn is_sub(&mut self, c: &Rc<ClassObj>, k: &Val, inst: Option<&Val>) -> R<bool> {
+        self.tick(1)?;
         match k {
             Val::Class(k) => {
                 if c.is_sub(k) || k.native == Bt::Object && k.builtin { return Ok(true) }
@@ -1062,7 +1063,7 @@ impl Vm<'_> {
                 }
                 Ok(false)
             }
-            Val::Tuple(t) => { for x in t.iter() { if self.is_sub(c, x, inst)? { return Ok(true) } } Ok(false) }
+            Val::Tuple(t) => { let t = t.clone(); self.nested(|vm| { for x in t.iter() { if vm.is_sub(c, x, inst)? { return Ok(true) } } Ok(false) }) }
             Val::Other(o) => match &o.o {
                 Other::Union(v) => { let v = v.clone(); for x in &v { if x.is_none() { if c.native == Bt::None { return Ok(true) } } else if self.is_sub(c, x, inst)? { return Ok(true) } } Ok(false) }
                 Other::Alias { .. } => { let w = if inst.is_some() { "isinstance" } else { "issubclass" }; self.type_err(format!("{w}() argument 2 cannot be a parameterized generic")) }

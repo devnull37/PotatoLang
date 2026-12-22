@@ -4,7 +4,18 @@ from collections import namedtuple
 from abc import ABC, abstractmethod
 
 error = OSError
-stat_result = namedtuple('stat_result', ['st_mode', 'st_size', 'st_mtime', 'st_atime', 'st_ctime'])
+
+
+class stat_result(namedtuple('stat_result', 'st_mode st_ino st_dev st_nlink st_uid st_gid st_size st_atime st_mtime st_ctime')):
+    # as tuple items the times are ints, as attributes floats
+    st_atime = property(lambda self: float(self[7]))
+    st_mtime = property(lambda self: float(self[8]))
+    st_ctime = property(lambda self: float(self[9]))
+
+    def __repr__(self):
+        return 'os.' + super().__repr__()
+
+
 terminal_size = namedtuple('terminal_size', ['columns', 'lines'])
 
 
@@ -26,6 +37,19 @@ def fspath(path):
     if hasattr(type(path), '__fspath__'):
         return type(path).__fspath__(path)
     raise TypeError(f'expected str, bytes or os.PathLike object, not {type(path).__name__}')
+
+
+SEEK_SET, SEEK_CUR, SEEK_END = 0, 1, 2
+
+
+def fsdecode(filename):
+    path = fspath(filename)
+    return path.decode('utf-8', 'surrogateescape') if isinstance(path, bytes) else path
+
+
+def fsencode(filename):
+    path = fspath(filename)
+    return path.encode('utf-8', 'surrogateescape') if isinstance(path, str) else path
 
 
 def getenv(key, default=None):
@@ -53,7 +77,7 @@ def stat(path, **kwargs):
     file, folder, size = os._stat('os.path.getsize', path)
     if not file and not folder:
         raise FileNotFoundError(2, 'No such file or directory', fspath(path))
-    return stat_result(0o040755 if folder else 0o100644, size, 0.0, 0.0, 0.0)
+    return stat_result(0o040755 if folder else 0o100644, hash(os.path.abspath(path)) & 0x7fffffff, 1, 1, 0, 0, size, 0, 0, 0)
 
 
 def access(path, mode, **kwargs):

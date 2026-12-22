@@ -256,6 +256,8 @@ pub fn copy(st: &State) -> Option<State> {
     n.sources = st.sources.clone();
     n.bound = st.bound.clone();
     n.seed = st.seed;
+    n.max_digits = st.max_digits;
+    n.sys_modules = st.sys_modules.as_ref().map(|d| c.dict(d));
     n.urandom = st.urandom;
     n.extra_ids = st.extra_ids.iter().filter_map(|(a, id)| match c.memo.get(a) { Some(v) => address(v).map(|a| (a, *id)), None => Some((*a, *id)) }).collect();
     swap_ids(ids);

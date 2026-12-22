@@ -52,8 +52,13 @@ class Thread:
     def _bootstrap(self):
         self._alive = True
         _running.append(self)
+        # a new thread starts with an empty context
+        contextvars = sys.modules.get('contextvars')
         try:
-            self.run()
+            if contextvars is None:
+                self.run()
+            else:
+                contextvars.Context().run(self.run)
         except SystemExit:
             pass
         except BaseException as e:

@@ -1,0 +1,42 @@
+['RCS', 'CVS', 'tags', '.git', '.hg', '.bzr', '_darcs', '__pycache__']
+True False True False
+(['same'], ['diff'], ['nope'])
+diff fc_l fc_r
+Only in fc_l : ['onlyl', 'z']
+Only in fc_r : ['a']
+Identical files : ['same']
+Differing files : ['diff']
+Common subdirectories : ['sub']
+Common funny cases : ['funny']
+---
+diff fc_l fc_r
+Only in fc_l : ['onlyl', 'z']
+Only in fc_r : ['a']
+Identical files : ['same']
+Differing files : ['diff']
+Common subdirectories : ['sub']
+Common funny cases : ['funny']
+
+diff fc_l/sub fc_r/sub
+Differing files : ['s']
+Common subdirectories : ['deep']
+---
+diff fc_l fc_r
+Only in fc_l : ['onlyl', 'z']
+Only in fc_r : ['a']
+Identical files : ['same']
+Differing files : ['diff']
+Common subdirectories : ['sub']
+Common funny cases : ['funny']
+
+diff fc_l/sub fc_r/sub
+Differing files : ['s']
+Common subdirectories : ['deep']
+
+diff fc_l/sub/deep fc_r/sub/deep
+Identical files : ['d']
+['diff', 'funny', 'onlyl', 'same', 'sub', 'z'] ['a', 'diff', 'funny', 'same', 'sub'] ['diff', 'funny', 'same', 'sub']
+['onlyl', 'z'] ['a'] ['sub'] ['diff', 'same'] ['funny']
+['same'] ['diff'] [] ['sub']
+['onlyl'] ['__pycache__']
+missing fc_l/missing

@@ -1,0 +1,23 @@
+import numpy as np
+for g in ["rng", "rs"]:
+    def mk():
+        return np.random.default_rng(123) if g == "rng" else np.random.RandomState(123)
+    print(g)
+    r = mk(); print(r.random(3) if g == "rng" else r.rand(3), r.standard_normal(3), r.normal(2, 3, (2, 2)), r.uniform(-1, 1, 4))
+    r = mk(); print(r.integers(0, 10, 8) if g == "rng" else r.randint(0, 10, 8), r.choice(5, 3, replace=False), r.choice([10, 20, 30], size=5, p=[0.2, 0.3, 0.5]))
+    r = mk(); x = np.arange(10); r.shuffle(x); print(x, r.permutation(6), r.exponential(2.0, 3), r.lognormal(0, 1, 3))
+    r = mk(); print(r.poisson(3.5, 6), r.poisson(50, 4), r.binomial(10, 0.3, 6), r.binomial(1000, 0.4, 3))
+    r = mk(); print(r.gamma(2.0, 1.5, 4), r.gamma(0.5, size=4), r.standard_gamma(1, 3))
+    r = mk(); print(r.beta(2, 3, 4), r.beta(0.5, 0.5, 4), r.chisquare(3, 4))
+    r = mk(); print(r.standard_cauchy(3), r.standard_t(4, 3), r.f(3, 5, 3))
+    r = mk(); print(r.pareto(3, 3), r.weibull(2, 3), r.power(2, 3), r.rayleigh(2, 3))
+    r = mk(); print(r.laplace(0, 1, 4), r.logistic(1, 2, 4), r.gumbel(0, 1, 4), r.triangular(0, 1, 3, 4))
+    r = mk(); print(r.geometric(0.5, 5), r.geometric(0.1, 5), r.negative_binomial(3, 0.5, 4))
+    r = mk(); print(r.multinomial(20, [0.2, 0.3, 0.5]), r.multinomial(5, [0.5, 0.5], size=2), r.dirichlet([1, 2, 3]), r.dirichlet([0.5, 0.5], size=2))
+    r = mk(); print(r.multivariate_normal([0, 1], [[2.0, 0.5], [0.5, 1.0]], 3))
+    r = mk(); print(r.multivariate_normal([0, 0, 0], [[4.0, 1, 0.5], [1, 3, 0.2], [0.5, 0.2, 2]], size=2))
+    r = mk(); print(r.gamma([1.0, 2.0, 3.0]), r.normal([0, 10, 20]), r.uniform(0, [1, 100]))
+r = np.random.default_rng(7)
+print(r.permuted(np.arange(12).reshape(3, 4), axis=1), r.permuted(np.arange(6)))
+np.random.seed(0)
+print(np.random.gamma(2, 2, 3), np.random.beta(1, 3), np.random.multivariate_normal([0, 0], np.eye(2), 2), np.random.triangular(0, 1, 2), np.random.rayleigh(1.0))

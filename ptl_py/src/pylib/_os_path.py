@@ -158,6 +158,40 @@ def samefile(a, b):
     return abspath(a) == abspath(b)
 
 
+def samestat(s1, s2):
+    return s1.st_ino == s2.st_ino and s1.st_dev == s2.st_dev
+
+
+def sameopenfile(a, b):
+    return a == b
+
+
+def normcase(path):
+    return _text(path)
+
+
+def splitroot(p):
+    p = _text(p)
+    if not p.startswith('/'):
+        return '', '', p
+    if p.startswith('//') and not p.startswith('///'):
+        return '', p[:2], p[2:]
+    return '', '/', p[1:]
+
+
+def ismount(path):
+    return abspath(path) == '/'
+
+
+def isjunction(path):
+    _text(path)
+    return False
+
+
+defpath, devnull, extsep, altsep = '/bin:/usr/bin', '/dev/null', '.', None
+supports_unicode_filenames = False
+
+
 def expanduser(path):
     return _text(path)
 

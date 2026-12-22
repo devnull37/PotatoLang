@@ -35,8 +35,8 @@ classes, imports and virtual files stay for the next call, and a call that fails
 one checkpoint and keep the one that works. On a workspace that holds a 100,000-element list, a
 10,000-entry dict and a 256x256 tensor, a snapshot takes 0.05 us and a fork 0.04 us in Rust
 (1.28 us each from Python) ([measurements](../../bench/sandbox/measurements.txt)). Agent code
-can use Python classes with methods, `heapq`, `bisect`, `operator` and `datetime.date`. To try
-the sandbox without installing anything, open the **Python Sandbox** mode of the
+is plain Python 3.13: classes, generators, `async`, exceptions and more than 80 standard library
+modules work ([what differs from CPython](sandbox.md#python-support)). To try the sandbox without installing anything, open the **Python Sandbox** mode of the
 [playground](https://devnull37.github.io/PotatoLang/).
 
 If your agent harness is itself a program, embed the sandbox instead of starting a server: Python

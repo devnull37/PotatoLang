@@ -52,6 +52,9 @@ pub enum Val {
 }
 const _: () = assert!(std::mem::size_of::<Val>() == 16);
 
+/// A size as `usize`; one that does not fit (32-bit hosts) is larger than any limit.
+pub fn us(n: impl TryInto<usize>) -> usize { n.try_into().unwrap_or(usize::MAX) }
+
 impl Default for Val {
     #[inline]
     fn default() -> Self { Val::Unbound }
@@ -94,6 +97,8 @@ pub fn next_final() -> Option<Val> {
 }
 #[inline]
 pub fn has_final() -> bool { FINAL.with(|q| !q.borrow().is_empty()) }
+/// Forget everything that waits for a finalizer.
+pub fn forget_finals() { while let Some(x) = FINAL.with(|q| q.borrow_mut().pop_front()) { drop(x) } }
 /// Forget what `vm` had queued.
 pub fn clear_final(vm: u32) {
     let all = FINAL.try_with(|q| std::mem::take(&mut *q.borrow_mut())).unwrap_or_default();
@@ -911,6 +916,7 @@ impl Other {
             }
             Other::Partial { attrs, .. } => { let v = attrs.try_borrow_mut().map(|mut d| d.take()); drop(v) }
             Other::Property { doc, .. } => { let v = doc.try_borrow_mut().map(|mut d| std::mem::take(&mut *d)); drop(v) }
+            Other::Nd(a) => crate::nd::clear(a),
             _ => {}
         }
     }

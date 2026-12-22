@@ -773,7 +773,7 @@ fn deeply_nested_values_print_compare_dump_and_drop_on_small_stacks() {
         (deep(10_000, "x") + &deep(10_000, "y") + "print(x == y, x != [y])\n", &["", "R208"], "True True\n"),
         (deep(10_000, "x") + "s = str(x)\nprint(s[:4], len(s))\n", &["", "R208"], "[[[[ 20002\n"),
         (deep(10_000, "x") + "import json\nprint(len(json.dumps(x)))\n", &["", "R208", "R219"], "20002\n"),
-        (deep(10_000, "x") + "print(x < [x])\n", &["R208", "R223"], ""),
+        (deep(10_000, "x") + "print(x < [x])\n", &["", "R208", "R223"], "True\n"),
         // The program can catch it, as in CPython.
         (deep(10_000, "x") + "class C:\n    def __repr__(self): return repr(C())\ntry:\n    repr(C())\nexcept RecursionError:\n    print('caught')\n", &[""], "caught\n"),
         // A deep value handed to a host tool is refused, not walked.

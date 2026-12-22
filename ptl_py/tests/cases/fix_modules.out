@@ -1,0 +1,34 @@
+0 1 1 1; 0 1 0 1; 0 0 0 1; 0 1 0 1; 0 0 0 0; 0 0 0 0; 1 0 0 0; 1 0 0 0; 1 0 0 0; 1 0 0 0; 0 1 1 1; 0 0 0 0; 0 1 0 1; 
+work:24 a
+work:25 b 1
+<module>:29 c
+P(x=1, y=0) ('x', 'y') False
+AttributeError
+7 7 fake its doc True True True
+[('-v', ''), ('--name', 'bo'), ('-n', '3'), ('--count', '4')] ['f1', '-x']
+([('-v', '')], ['a', 'b', '-v'])
+option -z not recognized | z
+option --nope not recognized | nope
+option -n requires argument | n
+option --name requires argument | name
+Exceeds the limit (4300 digits) for inte
+5001 6000 5500
+5736
+maxdigits must be 0 or larger than 640
+5 b'el'
+DeprecationWarning old() is deprecated -5
+DeprecationWarning old() is deprecated -1
+UserWarning plain 0
+f.py 7
+['Plugin', 'Dyn'] Registry 1
+N N
+ba7816bf8f01cfea
+b'de:ad:be:ef' b'dead-beef'
+Not Found 200 201 True GET 418
+Box Box List
+True True False
+None () []
+None () []
+0 (0,) [0]
+m ('m',) [m]
+(1, 2) (1, 2) [(1, 2)]

@@ -56,8 +56,8 @@ const OWN: &[Entry3] = &[
     ("builtins", "delattr", |vm, a, k| { vm.arity("delattr", a, 2, 2, k, &[])?; let n = attr_name(vm, &a[1])?; vm.delattr(&a[0], n)?; Ok(Val::None) }),
     ("builtins", "format", |vm, a, k| { vm.arity("format", a, 1, 2, k, &[])?; let sp = a.get(1).cloned().unwrap_or(Val::str("")); vm.want_str(&sp, "format() argument 2")?; vm.format_conv(&a[0], &sp, 0) }),
     ("builtins", "input", input), ("builtins", "open", crate::mods::open),
-    ("builtins", "exit", |vm, a, _| { let e = vm.exc(s::SystemExit, a.to_vec()); Err(Box::new(Er::Exc(e))) }),
-    ("builtins", "quit", |vm, a, _| { let e = vm.exc(s::SystemExit, a.to_vec()); Err(Box::new(Er::Exc(e))) }),
+    ("builtins", "exit", |vm, a, _| Err(system_exit(vm, a))),
+    ("builtins", "quit", |vm, a, _| Err(system_exit(vm, a))),
     ("builtins", "compile", |vm, a, k| {
         let (a, k) = vm.lead("compile", a, k, &[s::source, s::filename, s::mode])?;
         let (a, k) = (&a[..], &k[..]);
@@ -66,10 +66,13 @@ const OWN: &[Entry3] = &[
         let mode = match a.get(2).or_else(|| kw_get(k, s::mode)) { Some(m) => vm.want_str(m, "compile() argument 'mode'")?.s.clone(), None => return vm.type_err("compile() missing required argument 'mode' (pos 3)") };
         if !matches!(mode.as_str(), "exec" | "eval" | "single") { return vm.value_err("compile() mode must be 'exec', 'eval' or 'single'") }
         vm.tick(src.s.len() as u64 * 4)?;
-        let r = if mode == "eval" { crate::parse::parse_expression(src.s.trim_start(), &mut vm.st.names).map(|_| ()) } else { crate::parse::parse_module(&src.s, &mut vm.st.names).map(|_| ()) };
+        let body = if mode == "eval" { crate::parse::parse_expression(src.s.trim_start(), &mut vm.st.names).map(|e| { let (line, col) = (e.line, e.col); vec![crate::ast::S { k: crate::ast::Sk::Expr(e), line, col }] }) } else { crate::parse::parse_module(&src.s, &mut vm.st.names) };
+        // the compiler too: `return` outside a function and the like are syntax errors here
+        let r = body.and_then(|b| crate::comp::compile(&b, &mut vm.st.names, vec![], crate::comp::Opts { capture: false }).map(|_| ()));
         if let Err(e) = r { return Err(syntax_error(vm, e, &src.s)) }
         Ok(Val::other(Other::Source(src, mode == "eval")))
     }),
+    ("builtins", "__type_alias__", |vm, a, _| { let f = crate::mods::import_name(vm, "typing", "_alias")?; vm.call(&f, a, NO_KW) }),
     ("builtins", "__import__", |vm, a, _| { if a.is_empty() { return vm.type_err("__import__() missing required argument 'name' (pos 1)") } let n = vm.want_str(&a[0], "__import__() argument 1")?; let from = a.get(3).is_some_and(|f| !f.is_none()); let m = vm.st.cur_mod; vm.import(&n.s, 0, !from, m) }),
     ("builtins", "aiter", |vm, a, k| { vm.arity("aiter", a, 1, 1, k, &[])?; vm.method(&a[0], s::__aiter__, &[]) }),
     ("builtins", "anext", |vm, a, k| { vm.arity("anext", a, 1, 2, k, &[])?; vm.method(&a[0], s::__anext__, &[]) }),
@@ -265,6 +268,8 @@ pub fn round(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
             if k >= 0 { return Ok(match v.base() { Val::Bool(b) => Val::Int(*b as i64), v => v.clone() }) }
             let b = to_big(&x);
             if k < -400_000 || (-k) as u64 > b.bit_length() / 3 + 2 { return Ok(Val::Int(0)) }
+            let w = b.bit_length() / 64 + 1;
+            vm.tick(4 * crate::ops::mul_cost(w, w) + w * w / 64)?;
             let p = BigInt::from_i64(10).pow((-k) as u32);
             let Some((q, r)) = b.divmod_floor(&p) else { return Ok(Val::Int(0)) };
             let two = r.add(&r);
@@ -308,6 +313,8 @@ fn pow(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
 fn radix(vm: &mut Vm, a: &[Val], kw: Kw, name: &str, r: u32, pre: &str) -> R<Val> {
     vm.arity(name, a, 1, 1, kw, &[])?;
     let b = vm.int_value(&a[0])?;
+    vm.room(b.bit_length() as usize / r.ilog2() as usize)?;
+    vm.tick(b.bit_length() / 64)?;
     let t = b.abs().to_string_radix(r);
     Ok(Val::string(format!("{}{pre}{t}", if b.is_negative() { "-" } else { "" })))
 }
@@ -411,7 +418,8 @@ pub const MAX_DIGITS: usize = 4300;
 fn parse_int(vm: &mut Vm, t: &str, base: i64, shown: &str) -> R<Val> {
     if base != 0 && !(2..=36).contains(&base) { return vm.value_err("int() base must be >= 2 and <= 36, or 0") }
     let digits = t.bytes().filter(u8::is_ascii_alphanumeric).count();
-    if digits > MAX_DIGITS && !matches!(base, 2 | 4 | 8 | 16 | 32) { return vm.value_err(format!("Exceeds the limit ({MAX_DIGITS} digits) for integer string conversion: value has {digits} digits; use sys.set_int_max_str_digits() to increase the limit")) }
+    let max = vm.st.max_digits;
+    if max != 0 && digits > max && !matches!(base, 2 | 4 | 8 | 16 | 32) { return vm.value_err(format!("Exceeds the limit ({max} digits) for integer string conversion: value has {digits} digits; use sys.set_int_max_str_digits() to increase the limit")) }
     vm.tick(t.len() as u64 / 8)?;
     if t.len() < 19 && base == 10 { if let Ok(n) = t.parse::<i64>() { return Ok(Val::Int(n)) } }
     match numfmt::parse_int(t, base as u32) { Some(b) => Ok(Val::big(b)), None => vm.value_err(format!("invalid literal for int() with base {base}: {shown}")) }
@@ -425,7 +433,16 @@ impl Vm<'_> {
         let one = |vm: &mut Self| vm.arity(&name, a, 0, 1, kw, &[]);
         Ok(match c.native {
             Bt::Object => { if !empty { return self.type_err("object() takes no arguments") } Val::Inst(InstObj::new(c.clone(), Load::None)) }
-            Bt::Type => { if a.len() == 1 && kw.is_empty() { return Ok(Val::Class(self.class_of(&a[0]))) } return self.type_new(None, a, kw) }
+            Bt::Type => {
+                if a.len() == 1 && kw.is_empty() { return Ok(Val::Class(self.class_of(&a[0]))) }
+                // `type(name, bases, ns)` runs the metaclass of the bases
+                if let [_, bases, _] = a {
+                    let mut meta: Option<std::rc::Rc<crate::val::ClassObj>> = None;
+                    for b in self.collect(bases)? { if let Val::Class(b) = b { if let Some(m) = &b.meta { if !m.builtin && meta.as_ref().is_none_or(|x| m.is_sub(x)) { meta = Some(m.clone()) } } } }
+                    if let Some(m) = meta { return self.call(&Val::Class(m), a, kw) }
+                }
+                return self.type_new(None, a, kw)
+            }
             Bt::Bool => { one(self)?; Val::Bool(match a.first() { Some(v) => self.truth(v)?, None => false }) }
             Bt::Int => {
                 self.arity("int", a, 0, 2, kw, &[s::base])?;
@@ -525,7 +542,7 @@ impl Vm<'_> {
                         Some(b) => { self.room(b.len())?; b }
                         None => {
                             if let Some(r) = self.call_dunder(v, s::__bytes__, &[])? { if c.native == Bt::Bytes { return Ok(r) } self.bytes_of(&r).unwrap_or_default() }
-                            else if v.num().is_some_and(|n| !matches!(n, Num::F(_))) || self.dunder(v, s::__index__).is_some() { let n = self.index(v)?; if n < 0 { return self.value_err("negative count") } self.room(n as usize)?; vec![0; n as usize] }
+                            else if v.num().is_some_and(|n| !matches!(n, Num::F(_))) || self.dunder(v, s::__index__).is_some() { let n = self.index(v)?; if n < 0 { return self.value_err("negative count") } self.room(crate::val::us(n))?; vec![0; n as usize] }
                             else if !self.is_iterable(v) { let t = self.type_name(v); return self.type_err(format!("cannot convert '{t}' object to {name}")) }
                             else { self.byte_list(v)? }
                         }
@@ -597,7 +614,7 @@ impl Vm<'_> {
             Bt::None => Val::None, Bt::NotImpl => Val::NotImpl, Bt::Ellipsis => Val::Ellipsis,
             Bt::Method => { self.arity("method", a, 2, 2, kw, &[])?; Val::Bound(Rc::new(BoundObj { f: a[0].clone(), me: a[1].clone() })) }
             Bt::Cell => Val::Cell(CellObj::new(a.first().cloned().unwrap_or_default())),
-            Bt::Module => { let n = self.want_str(a.first().unwrap_or(&Val::None), "module name")?; let i = self.new_module(&n.s); Val::Module(i) }
+            Bt::Module => { let n = self.want_str(a.first().unwrap_or(&Val::None), "module name")?; let i = self.new_module(&n.s); let doc = a.get(1).cloned().unwrap_or(Val::None); self.st.mods[i as usize].set(s::__doc__, doc); Val::Module(i) }
             Bt::StringIO => {
                 self.arity("StringIO", a, 0, 2, kw, &[s::initial_value, s::newline])?;
                 let t = match a.first().or_else(|| kw_get(kw, s::initial_value)) { Some(v) if !v.is_none() => match v.as_str() { Some(t) => t.s.clone(), None => { let t = self.type_name(v); return self.type_err(format!("initial_value must be str or None, not {t}")) } }, _ => String::new() };
@@ -695,6 +712,7 @@ pub fn code_attr(vm: &mut Vm, c: &Rc<CodeRt>, n: Sym) -> Option<Val> {
         s::co_consts => Val::tuple(c.consts.clone()),
         s::co_flags => Val::Int(3 | (k.vararg as i64) << 2 | (k.kwarg as i64) << 3 | (k.is_gen as i64) << 5 | (k.is_async as i64) << 7),
         s::co_filename => Val::string(if c.module == 0 { "main.py".into() } else { format!("{}.py", vm.st.mods[c.module as usize].name) }),
+        s::co_firstlineno if k.line > 0 => Val::Int(k.line as i64),
         s::co_firstlineno | s::f_lineno => Val::Int(k.lines.first().map_or(1, |l| l.0 as i64)),
         s::f_code => Val::other(Other::Code(c.clone())), s::f_back => Val::None, s::f_globals => Val::Dict(vm.globals_dict(c.module)), s::f_locals => Val::dict(Table::default()),
         _ => return None,
@@ -786,6 +804,8 @@ impl Vm<'_> {
         for (n, v) in list {
             let k = self.name_str(n);
             let same = |d: &Rc<DictObj>| d.d.borrow().get_str(&k.s).map(|x| x.is(&v));
+            // a namespace without a docstring gets no `__doc__`
+            if n == s::__doc__ && v.is_none() && ![g, l].into_iter().flatten().any(|d| d.d.borrow().get_str(&k.s).is_some()) { continue }
             match (g, l) {
                 (Some(g), None) | (None, Some(g)) => if v.unbound() { g.d.borrow_mut().del_str(&k.s); } else if same(g) != Some(true) { g.note(&v); g.d.borrow_mut().set_str(&k.s, v.clone()) },
                 (Some(g), Some(l)) => if !v.unbound() && same(l) != Some(true) && same(g) != Some(true) { l.note(&v); l.d.borrow_mut().set_str(&k.s, v.clone()) },
@@ -803,3 +823,9 @@ pub fn lru(f: Val, max: Option<usize>, typed: bool) -> Val {
 }
 #[allow(dead_code)]
 fn unused(_: UnOp) { let _ = (bt(&Val::None), bt_class(Bt::None), known("")); }
+
+/// `sys.exit(None)` raises `SystemExit` with no arguments.
+pub fn system_exit(vm: &mut Vm, a: &[Val]) -> Box<Er> {
+    let args = match a { [Val::None] => vec![], [Val::Tuple(t)] => t.iter().cloned().collect(), _ => a.to_vec() };
+    Box::new(Er::Exc(vm.exc(s::SystemExit, args)))
+}

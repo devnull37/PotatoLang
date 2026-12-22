@@ -40,7 +40,7 @@ pub fn to_value(vm: &mut Vm, v: &Val) -> R<Value> {
             if let Some(e) = fail { return Err(e) }
             Value::Dict(ptl_rt::dict::Dict::from_pairs(o)?)
         }
-        Val::Range(r) if v.num().is_none() => { let n = r.len(); vm.room(n as usize)?; let mut o = Vec::with_capacity(n as usize); for i in 0..n { o.push(r.at(i)) } Value::List(ptl_rt::list::List::from_ints(o)) }
+        Val::Range(r) if v.num().is_none() => { let n = r.len(); vm.room(crate::val::us(n))?; let mut o = Vec::with_capacity(n as usize); for i in 0..n { o.push(r.at(i)) } Value::List(ptl_rt::list::List::from_ints(o)) }
         Val::Other(o) if matches!(o.o, Other::Nd(_)) => { let l = vm.method(v, s::tolist, &[])?; return to_value(vm, &l) }
         _ => { let t = vm.repr(v)?; Value::str(&t) }
     })

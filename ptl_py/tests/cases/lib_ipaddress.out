@@ -1,0 +1,430 @@
+IPv4Address('0.0.0.0') 0.0.0.0 0
+[4, 32, '0.0.0.0', '0.0.0.0', b'\x00\x00\x00\x00', '0.0.0.0.in-addr.arpa', True, False, False, False, False, False, True]
+IPv6Address('::ffff:0.0.0.0') ::ffff:0.0.0.0
+0.0.0.0 00000000 0b00000000000000000000000000000000 0000_0000 00000000000000000000000000000000 0.0.0.0                                     0.0.0.0
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('1.2.3.4') 1.2.3.4 16909060
+[4, 32, '1.2.3.4', '1.2.3.4', b'\x01\x02\x03\x04', '4.3.2.1.in-addr.arpa', False, True, False, False, False, False, False]
+IPv6Address('::ffff:1.2.3.4') ::ffff:1.2.3.4
+1.2.3.4 01020304 0b00000001000000100000001100000100 0102_0304 00000001000000100000001100000100 1.2.3.4                                     1.2.3.4
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('10.1.2.3') 10.1.2.3 167838211
+[4, 32, '10.1.2.3', '10.1.2.3', b'\n\x01\x02\x03', '3.2.1.10.in-addr.arpa', True, False, False, False, False, False, False]
+IPv6Address('::ffff:10.1.2.3') ::ffff:10.1.2.3
+10.1.2.3 0a010203 0b00001010000000010000001000000011 0A01_0203 00001010000000010000001000000011 10.1.2.3                                   10.1.2.3
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('127.0.0.1') 127.0.0.1 2130706433
+[4, 32, '127.0.0.1', '127.0.0.1', b'\x7f\x00\x00\x01', '1.0.0.127.in-addr.arpa', True, False, False, True, False, False, False]
+IPv6Address('::ffff:127.0.0.1') ::ffff:127.0.0.1
+127.0.0.1 7f000001 0b01111111000000000000000000000001 7F00_0001 01111111000000000000000000000001 127.0.0.1                                 127.0.0.1
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('169.254.3.4') 169.254.3.4 2851996420
+[4, 32, '169.254.3.4', '169.254.3.4', b'\xa9\xfe\x03\x04', '4.3.254.169.in-addr.arpa', True, False, False, False, True, False, False]
+IPv6Address('::ffff:169.254.3.4') ::ffff:169.254.3.4
+169.254.3.4 a9fe0304 0b10101001111111100000001100000100 A9FE_0304 10101001111111100000001100000100 169.254.3.4                             169.254.3.4
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('172.31.255.1') 172.31.255.1 2887778049
+[4, 32, '172.31.255.1', '172.31.255.1', b'\xac\x1f\xff\x01', '1.255.31.172.in-addr.arpa', True, False, False, False, False, False, False]
+IPv6Address('::ffff:172.31.255.1') ::ffff:172.31.255.1
+172.31.255.1 ac1fff01 0b10101100000111111111111100000001 AC1F_FF01 10101100000111111111111100000001 172.31.255.1                           172.31.255.1
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('192.0.0.9') 192.0.0.9 3221225481
+[4, 32, '192.0.0.9', '192.0.0.9', b'\xc0\x00\x00\t', '9.0.0.192.in-addr.arpa', False, True, False, False, False, False, False]
+IPv6Address('::ffff:192.0.0.9') ::ffff:192.0.0.9
+192.0.0.9 c0000009 0b11000000000000000000000000001001 C000_0009 11000000000000000000000000001001 192.0.0.9                                 192.0.0.9
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('192.0.0.8') 192.0.0.8 3221225480
+[4, 32, '192.0.0.8', '192.0.0.8', b'\xc0\x00\x00\x08', '8.0.0.192.in-addr.arpa', True, False, False, False, False, False, False]
+IPv6Address('::ffff:192.0.0.8') ::ffff:192.0.0.8
+192.0.0.8 c0000008 0b11000000000000000000000000001000 C000_0008 11000000000000000000000000001000 192.0.0.8                                 192.0.0.8
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('192.168.1.1') 192.168.1.1 3232235777
+[4, 32, '192.168.1.1', '192.168.1.1', b'\xc0\xa8\x01\x01', '1.1.168.192.in-addr.arpa', True, False, False, False, False, False, False]
+IPv6Address('::ffff:192.168.1.1') ::ffff:192.168.1.1
+192.168.1.1 c0a80101 0b11000000101010000000000100000001 C0A8_0101 11000000101010000000000100000001 192.168.1.1                             192.168.1.1
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('100.64.0.1') 100.64.0.1 1681915905
+[4, 32, '100.64.0.1', '100.64.0.1', b'd@\x00\x01', '1.0.64.100.in-addr.arpa', False, False, False, False, False, False, False]
+IPv6Address('::ffff:100.64.0.1') ::ffff:100.64.0.1
+100.64.0.1 64400001 0b01100100010000000000000000000001 6440_0001 01100100010000000000000000000001 100.64.0.1                               100.64.0.1
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('224.0.0.5') 224.0.0.5 3758096389
+[4, 32, '224.0.0.5', '224.0.0.5', b'\xe0\x00\x00\x05', '5.0.0.224.in-addr.arpa', False, True, True, False, False, False, False]
+IPv6Address('::ffff:224.0.0.5') ::ffff:224.0.0.5
+224.0.0.5 e0000005 0b11100000000000000000000000000101 E000_0005 11100000000000000000000000000101 224.0.0.5                                 224.0.0.5
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('240.1.1.1') 240.1.1.1 4026597633
+[4, 32, '240.1.1.1', '240.1.1.1', b'\xf0\x01\x01\x01', '1.1.1.240.in-addr.arpa', True, False, False, False, False, True, False]
+IPv6Address('::ffff:240.1.1.1') ::ffff:240.1.1.1
+240.1.1.1 f0010101 0b11110000000000010000000100000001 F001_0101 11110000000000010000000100000001 240.1.1.1                                 240.1.1.1
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('255.255.255.255') 255.255.255.255 4294967295
+[4, 32, '255.255.255.255', '255.255.255.255', b'\xff\xff\xff\xff', '255.255.255.255.in-addr.arpa', True, False, False, False, False, True, False]
+IPv6Address('::ffff:255.255.255.255') ::ffff:255.255.255.255
+255.255.255.255 ffffffff 0b11111111111111111111111111111111 FFFF_FFFF 11111111111111111111111111111111 255.255.255.255                     255.255.255.255
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('8.8.8.8') 8.8.8.8 134744072
+[4, 32, '8.8.8.8', '8.8.8.8', b'\x08\x08\x08\x08', '8.8.8.8.in-addr.arpa', False, True, False, False, False, False, False]
+IPv6Address('::ffff:8.8.8.8') ::ffff:8.8.8.8
+8.8.8.8 08080808 0b00001000000010000000100000001000 0808_0808 00001000000010000000100000001000 8.8.8.8                                     8.8.8.8
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv4Address('198.19.1.1') 198.19.1.1 3323134209
+[4, 32, '198.19.1.1', '198.19.1.1', b'\xc6\x13\x01\x01', '1.1.19.198.in-addr.arpa', True, False, False, False, False, False, False]
+IPv6Address('::ffff:198.19.1.1') ::ffff:198.19.1.1
+198.19.1.1 c6130101 0b11000110000100110000000100000001 C613_0101 11000110000100110000000100000001 198.19.1.1                               198.19.1.1
+! TypeError unsupported format string passed to IPv4Address.__format__
+IPv6Address('::') :: 0
+[6, 128, '::', '0000:0000:0000:0000:0000:0000:0000:0000', b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00', '0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa', True, False, False, False, False, True, True]
+(None, None, None, None, False)
+:: 00000000000000000000000000000000 0b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 0000_0000_0000_0000_0000_0000_0000_0000 00000000000000000000000000000000 ::                                               ::
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('::1') ::1 1
+[6, 128, '::1', '0000:0000:0000:0000:0000:0000:0000:0001', b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01', '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa', True, False, False, True, False, True, False]
+(None, None, None, None, False)
+::1 00000000000000000000000000000001 0b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001 0000_0000_0000_0000_0000_0000_0000_0001 00000000000000000000000000000001 ::1                                             ::1
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('fe80::1') fe80::1 338288524927261089654018896841347694593
+[6, 128, 'fe80::1', 'fe80:0000:0000:0000:0000:0000:0000:0001', b'\xfe\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01', '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.e.f.ip6.arpa', True, False, False, False, True, False, False]
+(None, None, None, None, False)
+fe80::1 fe800000000000000000000000000001 0b11111110100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001 FE80_0000_0000_0000_0000_0000_0000_0001 fe800000000000000000000000000001 fe80::1                                     fe80::1
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('fec0::1') fec0::1 338620831926207318622244848606417780737
+[6, 128, 'fec0::1', 'fec0:0000:0000:0000:0000:0000:0000:0001', b'\xfe\xc0\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01', '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.c.e.f.ip6.arpa', False, True, False, False, False, False, False]
+(None, None, None, None, True)
+fec0::1 fec00000000000000000000000000001 0b11111110110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001 FEC0_0000_0000_0000_0000_0000_0000_0001 fec00000000000000000000000000001 fec0::1                                     fec0::1
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('ff02::2') ff02::2 338963523518870617245727861364146307074
+[6, 128, 'ff02::2', 'ff02:0000:0000:0000:0000:0000:0000:0002', b'\xff\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02', '2.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.2.0.f.f.ip6.arpa', False, True, True, False, False, False, False]
+(None, None, None, None, False)
+ff02::2 ff020000000000000000000000000002 0b11111111000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010 FF02_0000_0000_0000_0000_0000_0000_0002 ff020000000000000000000000000002 ff02::2                                     ff02::2
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('2001:db8::1') 2001:db8::1 42540766411282592856903984951653826561
+[6, 128, '2001:db8::1', '2001:0db8:0000:0000:0000:0000:0000:0001', b' \x01\r\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01', '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa', True, False, False, False, False, False, False]
+(None, None, None, None, False)
+2001:db8::1 20010db8000000000000000000000001 0b00100000000000010000110110111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001 2001_0DB8_0000_0000_0000_0000_0000_0001 20010db8000000000000000000000001 2001:db8::1                             2001:db8::1
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('2001:0:4136:e378:8000:63bf:3fff:fdd2') 2001:0:4136:e378:8000:63bf:3fff:fdd2 42540488182158724593221357832373272018
+[6, 128, '2001:0:4136:e378:8000:63bf:3fff:fdd2', '2001:0000:4136:e378:8000:63bf:3fff:fdd2', b' \x01\x00\x00A6\xe3x\x80\x00c\xbf?\xff\xfd\xd2', '2.d.d.f.f.f.f.3.f.b.3.6.0.0.0.8.8.7.3.e.6.3.1.4.0.0.0.0.1.0.0.2.ip6.arpa', True, False, False, False, False, False, False]
+(None, None, (IPv4Address('65.54.227.120'), IPv4Address('192.0.2.45')), None, False)
+2001:0:4136:e378:8000:63bf:3fff:fdd2 200100004136e378800063bf3ffffdd2 0b00100000000000010000000000000000010000010011011011100011011110001000000000000000011000111011111100111111111111111111110111010010 2001_0000_4136_E378_8000_63BF_3FFF_FDD2 200100004136e378800063bf3ffffdd2 2001:0:4136:e378:8000:63bf:3fff:fdd2 2001:0:4136:e378:8000:63bf:3fff:fdd2
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('2002:c000:204::') 2002:c000:204:: 42549574682102084431821433448024768512
+[6, 128, '2002:c000:204::', '2002:c000:0204:0000:0000:0000:0000:0000', b' \x02\xc0\x00\x02\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00', '0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.4.0.2.0.0.0.0.c.2.0.0.2.ip6.arpa', True, False, False, False, False, False, False]
+(None, IPv4Address('192.0.2.4'), None, None, False)
+2002:c000:204:: 2002c000020400000000000000000000 0b00100000000000101100000000000000000000100000010000000000000000000000000000000000000000000000000000000000000000000000000000000000 2002_C000_0204_0000_0000_0000_0000_0000 2002c000020400000000000000000000 2002:c000:204::                     2002:c000:204::
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('::ffff:192.168.1.1') ::ffff:192.168.1.1 281473913979137
+[6, 128, '::ffff:192.168.1.1', '0000:0000:0000:0000:0000:ffff:192.168.1.1', b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xc0\xa8\x01\x01', '1.0.1.0.8.a.0.c.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa', True, False, False, False, False, False, False]
+(IPv4Address('192.168.1.1'), None, None, None, False)
+::ffff:192.168.1.1 00000000000000000000ffffc0a80101 0b00000000000000000000000000000000000000000000000000000000000000000000000000000000111111111111111111000000101010000000000100000001 0000_0000_0000_0000_0000_FFFF_C0A8_0101 00000000000000000000ffffc0a80101 ::ffff:192.168.1.1               ::ffff:192.168.1.1
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('::ffff:8.8.8.8') ::ffff:8.8.8.8 281470816487432
+[6, 128, '::ffff:8.8.8.8', '0000:0000:0000:0000:0000:ffff:8.8.8.8', b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\x08\x08\x08\x08', '8.0.8.0.8.0.8.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa', False, True, False, False, False, False, False]
+(IPv4Address('8.8.8.8'), None, None, None, False)
+::ffff:8.8.8.8 00000000000000000000ffff08080808 0b00000000000000000000000000000000000000000000000000000000000000000000000000000000111111111111111100001000000010000000100000001000 0000_0000_0000_0000_0000_FFFF_0808_0808 00000000000000000000ffff08080808 ::ffff:8.8.8.8                       ::ffff:8.8.8.8
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('fc00::5') fc00::5 334965454937798799971759379190646833157
+[6, 128, 'fc00::5', 'fc00:0000:0000:0000:0000:0000:0000:0005', b'\xfc\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05', '5.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.c.f.ip6.arpa', True, False, False, False, False, False, False]
+(None, None, None, None, False)
+fc00::5 fc000000000000000000000000000005 0b11111100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000101 FC00_0000_0000_0000_0000_0000_0000_0005 fc000000000000000000000000000005 fc00::5                                     fc00::5
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('2001:4860:4860::8888') 2001:4860:4860::8888 42541956123769884636017138956568135816
+[6, 128, '2001:4860:4860::8888', '2001:4860:4860:0000:0000:0000:0000:8888', b' \x01H`H`\x00\x00\x00\x00\x00\x00\x00\x00\x88\x88', '8.8.8.8.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.6.8.4.0.6.8.4.1.0.0.2.ip6.arpa', False, True, False, False, False, False, False]
+(None, None, None, None, False)
+2001:4860:4860::8888 20014860486000000000000000008888 0b00100000000000010100100001100000010010000110000000000000000000000000000000000000000000000000000000000000000000001000100010001000 2001_4860_4860_0000_0000_0000_0000_8888 20014860486000000000000000008888 2001:4860:4860::8888           2001:4860:4860::8888
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('1:0:0:2::3') 1:0:0:2::3 5192296858534864522018643748323331
+[6, 128, '1:0:0:2::3', '0001:0000:0000:0002:0000:0000:0000:0003', b'\x00\x01\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x03', '3.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.2.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.ip6.arpa', False, True, False, False, False, True, False]
+(None, None, None, None, False)
+1:0:0:2::3 00010000000000020000000000000003 0b00000000000000010000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000011 0001_0000_0000_0002_0000_0000_0000_0003 00010000000000020000000000000003 1:0:0:2::3                               1:0:0:2::3
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('1::2:0:0:3') 1::2:0:0:3 5192296858534827629093446282641411
+[6, 128, '1::2:0:0:3', '0001:0000:0000:0000:0002:0000:0000:0003', b'\x00\x01\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x03', '3.0.0.0.0.0.0.0.0.0.0.0.2.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.ip6.arpa', False, True, False, False, False, True, False]
+(None, None, None, None, False)
+1::2:0:0:3 00010000000000000002000000000003 0b00000000000000010000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000011 0001_0000_0000_0000_0002_0000_0000_0003 00010000000000000002000000000003 1::2:0:0:3                               1::2:0:0:3
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('0:0:1::') 0:0:1:: 1208925819614629174706176
+[6, 128, '0:0:1::', '0000:0000:0001:0000:0000:0000:0000:0000', b'\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00', '0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa', False, True, False, False, False, True, False]
+(None, None, None, None, False)
+0:0:1:: 00000000000100000000000000000000 0b00000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000 0000_0000_0001_0000_0000_0000_0000_0000 00000000000100000000000000000000 0:0:1::                                     0:0:1::
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('3fff::1') 3fff::1 85065399433376081038215121361612832769
+[6, 128, '3fff::1', '3fff:0000:0000:0000:0000:0000:0000:0001', b'?\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01', '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.f.f.f.3.ip6.arpa', True, False, False, False, False, False, False]
+(None, None, None, None, False)
+3fff::1 3fff0000000000000000000000000001 0b00111111111111110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001 3FFF_0000_0000_0000_0000_0000_0000_0001 3fff0000000000000000000000000001 3fff::1                                     3fff::1
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('64:ff9b:1::1') 64:ff9b:1::1 524413980668812575603097810486951937
+[6, 128, '64:ff9b:1::1', '0064:ff9b:0001:0000:0000:0000:0000:0001', b'\x00d\xff\x9b\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01', '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.b.9.f.f.4.6.0.0.ip6.arpa', True, False, False, False, False, True, False]
+(None, None, None, None, False)
+64:ff9b:1::1 0064ff9b000100000000000000000001 0b00000000011001001111111110011011000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000001 0064_FF9B_0001_0000_0000_0000_0000_0001 0064ff9b000100000000000000000001 64:ff9b:1::1                           64:ff9b:1::1
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('2001:1::1') 2001:1::1 42540488241204005274814694018844196865
+[6, 128, '2001:1::1', '2001:0001:0000:0000:0000:0000:0000:0001', b' \x01\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01', '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.1.0.0.2.ip6.arpa', False, True, False, False, False, False, False]
+(None, None, None, None, False)
+2001:1::1 20010001000000000000000000000001 0b00100000000000010000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001 2001_0001_0000_0000_0000_0000_0000_0001 20010001000000000000000000000001 2001:1::1                                 2001:1::1
+! TypeError unsupported format string passed to IPv6Address.__format__
+IPv6Address('fe80::1%eth0') fe80::1%eth0 eth0 True False b'\xfe\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01'
+! ValueError 'fe80::1%25%x' does not appear to be an IPv4 or IPv6 address
+! ValueError '' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Address cannot be empty
+! AddressValueError Address cannot be empty
+! ValueError 'a' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in 'a'
+! AddressValueError At least 3 parts expected in 'a'
+! ValueError '1.2.3' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in '1.2.3'
+! AddressValueError At least 3 parts expected in '1.2.3'
+! ValueError '1.2.3.4.5' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in '1.2.3.4.5'
+! AddressValueError At least 3 parts expected in '1.2.3.4.5'
+! ValueError '1.2.3.256' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Octet 256 (> 255) not permitted in '1.2.3.256'
+! AddressValueError At least 3 parts expected in '1.2.3.256'
+! ValueError '01.2.3.4' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Leading zeros are not permitted in '01' in '01.2.3.4'
+! AddressValueError At least 3 parts expected in '01.2.3.4'
+! ValueError '1.2.3.-1' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Only decimal digits permitted in '-1' in '1.2.3.-1'
+! AddressValueError At least 3 parts expected in '1.2.3.-1'
+! ValueError '1.2..4' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Empty octet not permitted in '1.2..4'
+! AddressValueError At least 3 parts expected in '1.2..4'
+! ValueError '1.2.3.4444' does not appear to be an IPv4 or IPv6 address
+! AddressValueError At most 3 characters permitted in '4444' in '1.2.3.4444'
+! AddressValueError At least 3 parts expected in '1.2.3.4444'
+! ValueError '1.2.3.4/8' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Unexpected '/' in '1.2.3.4/8'
+! AddressValueError Unexpected '/' in '1.2.3.4/8'
+! ValueError ':' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in ':'
+! AddressValueError At least 3 parts expected in ':'
+! ValueError ':::' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in ':::'
+! AddressValueError At most one '::' permitted in ':::'
+! ValueError '1::2::3' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in '1::2::3'
+! AddressValueError At most one '::' permitted in '1::2::3'
+! ValueError '1:2:3:4:5:6:7' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in '1:2:3:4:5:6:7'
+! AddressValueError Exactly 8 parts expected without '::' in '1:2:3:4:5:6:7'
+! ValueError '1:2:3:4:5:6:7:8:9' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in '1:2:3:4:5:6:7:8:9'
+! AddressValueError Exactly 8 parts expected without '::' in '1:2:3:4:5:6:7:8:9'
+! ValueError ':1::2' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in ':1::2'
+! AddressValueError Leading ':' only permitted as part of '::' in ':1::2'
+! ValueError '1::2:' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in '1::2:'
+! AddressValueError Trailing ':' only permitted as part of '::' in '1::2:'
+! ValueError 'gggg::' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in 'gggg::'
+! AddressValueError Only hex digits permitted in 'gggg' in 'gggg::'
+! ValueError '12345::' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in '12345::'
+! AddressValueError At most 4 characters permitted in '12345' in '12345::'
+! ValueError '1:2:3:4:5:6:7:1.2.3.4' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Only decimal digits permitted in '1:2:3:4:5:6:7:1' in '1:2:3:4:5:6:7:1.2.3.4'
+! AddressValueError Exactly 8 parts expected without '::' in '1:2:3:4:5:6:7:1.2.3.4'
+! ValueError '::1.2.3' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in '::1.2.3'
+! AddressValueError Expected 4 octets in '1.2.3' in '::1.2.3'
+! ValueError 'fe80::1%' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in 'fe80::1%'
+! AddressValueError Invalid IPv6 address: "'fe80::1%'"
+! ValueError 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+! AddressValueError At most 45 characters expected in 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+! ValueError -1 does not appear to be an IPv4 or IPv6 address
+! AddressValueError -1 (< 0) is not permitted as an IPv4 address
+! AddressValueError -1 (< 0) is not permitted as an IPv6 address
+IPv6Address('::1:0:0') ::1:0:0
+! AddressValueError 4294967296 (>= 2**32) is not permitted as an IPv4 address
+IPv6Address('::1:0:0') ::1:0:0
+! ValueError 340282366920938463463374607431768211456 does not appear to be an IPv4 or IPv6 address
+! AddressValueError 340282366920938463463374607431768211456 (>= 2**32) is not permitted as an IPv4 address
+! AddressValueError 340282366920938463463374607431768211456 (>= 2**128) is not permitted as an IPv6 address
+! ValueError b'abc' does not appear to be an IPv4 or IPv6 address
+! AddressValueError b'abc' (len 3 != 4) is not permitted as an IPv4 address
+! AddressValueError b'abc' (len 3 != 16) is not permitted as an IPv6 address
+IPv4Address('97.98.99.100') 97.98.99.100
+IPv4Address('97.98.99.100') 97.98.99.100
+! AddressValueError b'abcd' (len 4 != 16) is not permitted as an IPv6 address
+IPv6Address('3031:3233:3435:3637:3839:6162:6364:6566') 3031:3233:3435:3637:3839:6162:6364:6566
+! AddressValueError b'0123456789abcdef' (len 16 != 4) is not permitted as an IPv4 address
+IPv6Address('3031:3233:3435:3637:3839:6162:6364:6566') 3031:3233:3435:3637:3839:6162:6364:6566
+! ValueError 1.5 does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in '1.5'
+! AddressValueError At least 3 parts expected in '1.5'
+! ValueError None does not appear to be an IPv4 or IPv6 address
+! AddressValueError Expected 4 octets in 'None'
+! AddressValueError At least 3 parts expected in 'None'
+IPv4Network('0.0.0.0/0') 0.0.0.0/0
+0.0.0.0/0 0.0.0.0 255.255.255.255 0.0.0.0 255.255.255.255 0 4294967296
+0.0.0.0/0 0.0.0.0/0.0.0.0 0.0.0.0/255.255.255.255 0.0.0.0/0 0.0.0.0/0
+[False, True, False, False, False, False, False]
+gen ['0.0.0.1', '0.0.0.2', '0.0.0.3']
+0.0.0.0 255.255.255.255 0.0.0.0/0 ['0.0.0.0/1', '128.0.0.0/1']
+IPv4Network('10.0.0.0/8') 10.0.0.0/8
+10.0.0.0/8 10.0.0.0 10.255.255.255 255.0.0.0 0.255.255.255 8 16777216
+10.0.0.0/8 10.0.0.0/255.0.0.0 10.0.0.0/0.255.255.255 10.0.0.0/8 10.0.0.0/8
+[True, False, False, False, False, False, False]
+gen ['10.0.0.1', '10.0.0.2', '10.0.0.3']
+10.0.0.0 10.255.255.255 10.0.0.0/7 ['10.0.0.0/9', '10.128.0.0/9']
+IPv4Network('192.168.1.0/24') 192.168.1.0/24
+192.168.1.0/24 192.168.1.0 192.168.1.255 255.255.255.0 0.0.0.255 24 256
+192.168.1.0/24 192.168.1.0/255.255.255.0 192.168.1.0/0.0.0.255 192.168.1.0/24 192.168.1.0/24
+[True, False, False, False, False, False, False]
+gen ['192.168.1.1', '192.168.1.2', '192.168.1.3']
+192.168.1.0 192.168.1.255 192.168.0.0/23 ['192.168.1.0/25', '192.168.1.128/25']
+IPv4Network('192.168.1.0/24') 192.168.1.0/24
+192.168.1.0/24 192.168.1.0 192.168.1.255 255.255.255.0 0.0.0.255 24 256
+192.168.1.0/24 192.168.1.0/255.255.255.0 192.168.1.0/0.0.0.255 192.168.1.0/24 192.168.1.0/24
+[True, False, False, False, False, False, False]
+gen ['192.168.1.1', '192.168.1.2', '192.168.1.3']
+192.168.1.0 192.168.1.255 192.168.0.0/23 ['192.168.1.0/25', '192.168.1.128/25']
+IPv4Network('192.168.1.0/24') 192.168.1.0/24
+192.168.1.0/24 192.168.1.0 192.168.1.255 255.255.255.0 0.0.0.255 24 256
+192.168.1.0/24 192.168.1.0/255.255.255.0 192.168.1.0/0.0.0.255 192.168.1.0/24 192.168.1.0/24
+[True, False, False, False, False, False, False]
+gen ['192.168.1.1', '192.168.1.2', '192.168.1.3']
+192.168.1.0 192.168.1.255 192.168.0.0/23 ['192.168.1.0/25', '192.168.1.128/25']
+IPv4Network('192.168.1.7/32') 192.168.1.7/32
+192.168.1.7/32 192.168.1.7 192.168.1.7 255.255.255.255 0.0.0.0 32 1
+192.168.1.7/32 192.168.1.7/255.255.255.255 192.168.1.7/0.0.0.0 192.168.1.7/32 192.168.1.7/32
+[True, False, False, False, False, False, False]
+list ['192.168.1.7']
+192.168.1.7 192.168.1.7 192.168.1.6/31 ['192.168.1.7/32']
+IPv4Network('192.168.1.8/31') 192.168.1.8/31
+192.168.1.8/31 192.168.1.8 192.168.1.9 255.255.255.254 0.0.0.1 31 2
+192.168.1.8/31 192.168.1.8/255.255.255.254 192.168.1.8/0.0.0.1 192.168.1.8/31 192.168.1.8/31
+[True, False, False, False, False, False, False]
+gen ['192.168.1.8', '192.168.1.9']
+192.168.1.8 192.168.1.9 192.168.1.8/30 ['192.168.1.8/32', '192.168.1.9/32']
+IPv4Network('172.16.0.0/12') 172.16.0.0/12
+172.16.0.0/12 172.16.0.0 172.31.255.255 255.240.0.0 0.15.255.255 12 1048576
+172.16.0.0/12 172.16.0.0/255.240.0.0 172.16.0.0/0.15.255.255 172.16.0.0/12 172.16.0.0/12
+[True, False, False, False, False, False, False]
+gen ['172.16.0.1', '172.16.0.2', '172.16.0.3']
+172.16.0.0 172.31.255.255 172.0.0.0/11 ['172.16.0.0/13', '172.24.0.0/13']
+IPv4Network('100.64.0.0/10') 100.64.0.0/10
+100.64.0.0/10 100.64.0.0 100.127.255.255 255.192.0.0 0.63.255.255 10 4194304
+100.64.0.0/10 100.64.0.0/255.192.0.0 100.64.0.0/0.63.255.255 100.64.0.0/10 100.64.0.0/10
+[False, False, False, False, False, False, False]
+gen ['100.64.0.1', '100.64.0.2', '100.64.0.3']
+100.64.0.0 100.127.255.255 100.0.0.0/9 ['100.64.0.0/11', '100.96.0.0/11']
+IPv4Network('224.0.0.0/4') 224.0.0.0/4
+224.0.0.0/4 224.0.0.0 239.255.255.255 240.0.0.0 15.255.255.255 4 268435456
+224.0.0.0/4 224.0.0.0/240.0.0.0 224.0.0.0/15.255.255.255 224.0.0.0/4 224.0.0.0/4
+[False, True, True, False, False, False, False]
+gen ['224.0.0.1', '224.0.0.2', '224.0.0.3']
+224.0.0.0 239.255.255.255 224.0.0.0/3 ['224.0.0.0/5', '232.0.0.0/5']
+IPv4Network('192.0.0.0/24') 192.0.0.0/24
+192.0.0.0/24 192.0.0.0 192.0.0.255 255.255.255.0 0.0.0.255 24 256
+192.0.0.0/24 192.0.0.0/255.255.255.0 192.0.0.0/0.0.0.255 192.0.0.0/24 192.0.0.0/24
+[True, False, False, False, False, False, False]
+gen ['192.0.0.1', '192.0.0.2', '192.0.0.3']
+192.0.0.0 192.0.0.255 192.0.0.0/23 ['192.0.0.0/25', '192.0.0.128/25']
+IPv6Network('::/0') ::/0
+::/0 :: ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff :: ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 0 340282366920938463463374607431768211456
+::/0 ::/:: ::/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff ::/0 0000:0000:0000:0000:0000:0000:0000:0000/0
+[False, True, False, False, False, False, False]
+gen ['::1', '::2', '::3']
+:: ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff ::/0 ['::/1', '8000::/1']
+IPv6Network('2001:db8::/32') 2001:db8::/32
+2001:db8::/32 2001:db8:: 2001:db8:ffff:ffff:ffff:ffff:ffff:ffff ffff:ffff:: ::ffff:ffff:ffff:ffff:ffff:ffff 32 79228162514264337593543950336
+2001:db8::/32 2001:db8::/ffff:ffff:: 2001:db8::/::ffff:ffff:ffff:ffff:ffff:ffff 2001:db8::/32 2001:0db8:0000:0000:0000:0000:0000:0000/32
+[True, False, False, False, False, False, False]
+gen ['2001:db8::1', '2001:db8::2', '2001:db8::3']
+2001:db8:: 2001:db8:ffff:ffff:ffff:ffff:ffff:ffff 2001:db8::/31 ['2001:db8::/33', '2001:db8:8000::/33']
+IPv6Network('fe80::/64') fe80::/64
+fe80::/64 fe80:: fe80::ffff:ffff:ffff:ffff ffff:ffff:ffff:ffff:: ::ffff:ffff:ffff:ffff 64 18446744073709551616
+fe80::/64 fe80::/ffff:ffff:ffff:ffff:: fe80::/::ffff:ffff:ffff:ffff fe80::/64 fe80:0000:0000:0000:0000:0000:0000:0000/64
+[True, False, False, False, True, False, False]
+gen ['fe80::1', 'fe80::2', 'fe80::3']
+fe80:: fe80::ffff:ffff:ffff:ffff fe80::/63 ['fe80::/65', 'fe80::8000:0:0:0/65']
+IPv6Network('ff00::/8') ff00::/8
+ff00::/8 ff00:: ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff ff00:: ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 8 1329227995784915872903807060280344576
+ff00::/8 ff00::/ff00:: ff00::/ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff ff00::/8 ff00:0000:0000:0000:0000:0000:0000:0000/8
+[False, True, True, False, False, False, False]
+gen ['ff00::1', 'ff00::2', 'ff00::3']
+ff00:: ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff fe00::/7 ['ff00::/9', 'ff80::/9']
+IPv6Network('2001:db8::1/128') 2001:db8::1/128
+2001:db8::1/128 2001:db8::1 2001:db8::1 ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff :: 128 1
+2001:db8::1/128 2001:db8::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 2001:db8::1/:: 2001:db8::1/128 2001:0db8:0000:0000:0000:0000:0000:0001/128
+[True, False, False, False, False, False, False]
+list ['2001:db8::1']
+2001:db8::1 2001:db8::1 2001:db8::/127 ['2001:db8::1/128']
+IPv6Network('2001:db8::/127') 2001:db8::/127
+2001:db8::/127 2001:db8:: 2001:db8::1 ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe ::1 127 2
+2001:db8::/127 2001:db8::/ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe 2001:db8::/::1 2001:db8::/127 2001:0db8:0000:0000:0000:0000:0000:0000/127
+[True, False, False, False, False, False, False]
+gen ['2001:db8::', '2001:db8::1']
+2001:db8:: 2001:db8::1 2001:db8::/126 ['2001:db8::/128', '2001:db8::1/128']
+IPv6Network('fc00::/7') fc00::/7
+fc00::/7 fc00:: fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff fe00:: 1ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 7 2658455991569831745807614120560689152
+fc00::/7 fc00::/fe00:: fc00::/1ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff fc00::/7 fc00:0000:0000:0000:0000:0000:0000:0000/7
+[True, False, False, False, False, False, False]
+gen ['fc00::1', 'fc00::2', 'fc00::3']
+fc00:: fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff fc00::/6 ['fc00::/8', 'fd00::/8']
+! ValueError 192.168.1.1/24 has host bits set
+192.168.1.0/24 192.168.1.0 192.168.1.255 255.255.255.0 0.0.0.255 24 256
+192.168.1.0/24 192.168.1.0/255.255.255.0 192.168.1.0/0.0.0.255 192.168.1.0/24 192.168.1.0/24
+[True, False, False, False, False, False, False]
+gen ['192.168.1.1', '192.168.1.2', '192.168.1.3']
+192.168.1.0 192.168.1.255 192.168.0.0/23 ['192.168.1.0/25', '192.168.1.128/25']
+! ValueError '1.2.3.4/33' does not appear to be an IPv4 or IPv6 network
+! ValueError '1.2.3.4/33' does not appear to be an IPv4 or IPv6 network
+! ValueError '1.2.3.0/255.0.255.0' does not appear to be an IPv4 or IPv6 network
+! ValueError '1.2.3.0/255.0.255.0' does not appear to be an IPv4 or IPv6 network
+! ValueError '1.2.3.0/x' does not appear to be an IPv4 or IPv6 network
+! ValueError '1.2.3.0/x' does not appear to be an IPv4 or IPv6 network
+! ValueError '1.2.3.0//24' does not appear to be an IPv4 or IPv6 network
+! ValueError '1.2.3.0//24' does not appear to be an IPv4 or IPv6 network
+! ValueError '2001:db8::/255.0.0.0' does not appear to be an IPv4 or IPv6 network
+! ValueError '2001:db8::/255.0.0.0' does not appear to be an IPv4 or IPv6 network
+(True, True, True, False, -1, False, True)
+[IPv4Network('10.0.0.0/8'), IPv4Network('192.168.0.0/24'), IPv4Network('192.168.0.128/25')]
+[IPv4Network('192.168.0.128/25'), IPv4Network('192.168.0.0/26'), IPv4Network('192.168.0.96/27'), IPv4Network('192.168.0.80/28')]
+[IPv4Network('192.168.0.0/27'), IPv4Network('192.168.0.32/27'), IPv4Network('192.168.0.64/27'), IPv4Network('192.168.0.96/27'), IPv4Network('192.168.0.128/27'), IPv4Network('192.168.0.160/27'), IPv4Network('192.168.0.192/27'), IPv4Network('192.168.0.224/27')]
+[IPv4Network('192.168.0.0/27'), IPv4Network('192.168.0.32/27'), IPv4Network('192.168.0.64/27'), IPv4Network('192.168.0.96/27'), IPv4Network('192.168.0.128/27'), IPv4Network('192.168.0.160/27'), IPv4Network('192.168.0.192/27'), IPv4Network('192.168.0.224/27')]
+IPv4Network('192.168.0.0/16') 192.168.0.0/16
+! ValueError current prefixlen is 24, cannot have a prefixlen_diff of 30
+! ValueError new prefix must be shorter
+! ValueError new prefix must be longer
+! IndexError address out of range
+True
+True
+False
+False
+[IPv4Network('10.0.0.1/32'), IPv4Network('10.0.0.2/31'), IPv4Network('10.0.0.4/30'), IPv4Network('10.0.0.8/29'), IPv4Network('10.0.0.16/30'), IPv4Network('10.0.0.20/32')]
+! ValueError last IP address must be greater than first
+! TypeError 10.0.0.5 and ::1 are not of the same version
+[IPv6Network('::/120')]
+[IPv4Network('10.0.0.1/32'), IPv4Network('192.168.0.0/24'), IPv4Network('192.168.1.0/31')]
+! TypeError 1.1.1.1 and ::1 are not of the same version
+(b'\x00\x00\x00\x05', b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05')
+IPv4Address('10.0.1.45') 10.0.1.45
+IPv4Address('9.255.255.255') 9.255.255.255
+! AddressValueError -8422162431 (< 0) is not permitted as an IPv4 address
+! TypeError 10.0.0.1 and ::1 are not of the same version
+True
+False
+! TypeError '<' not supported between instances of 'IPv4Address' and 'IPv4Network'
+(True, 3)
+[IPv4Address('10.0.0.1'), IPv6Address('::1')]
+IPv4Address('9.9.9.9') 9.9.9.9
+IPv4Interface('192.168.1.5/24') 192.168.1.5/24 192.168.1.5 192.168.1.0/24 255.255.255.0 0.0.0.255 192.168.1.5/24 192.168.1.5/255.255.255.0 192.168.1.5/0.0.0.255
+True False True 4 True 192.168.1.5/24
+IPv4Interface('10.0.0.1/32') 10.0.0.1/32 10.0.0.1 10.0.0.1/32 255.255.255.255 0.0.0.0 10.0.0.1/32 10.0.0.1/255.255.255.255 10.0.0.1/0.0.0.0
+True False True 4 True 10.0.0.1/32
+IPv6Interface('2001:db8::5/64') 2001:db8::5/64 2001:db8::5 2001:db8::/64 ffff:ffff:ffff:ffff:: ::ffff:ffff:ffff:ffff 2001:db8::5/64 2001:db8::5/ffff:ffff:ffff:ffff:: 2001:db8::5/::ffff:ffff:ffff:ffff
+True False True 6 True 2001:0db8:0000:0000:0000:0000:0000:0005/64
+IPv6Interface('fe80::2%en0/64') fe80::2%en0/64 fe80::2 fe80::/64 ffff:ffff:ffff:ffff:: ::ffff:ffff:ffff:ffff fe80::2/64 fe80::2/ffff:ffff:ffff:ffff:: fe80::2/::ffff:ffff:ffff:ffff
+True False True 6 True fe80:0000:0000:0000:0000:0000:0000:0002/64
+True
+True
+IPv4Network('192.168.1.0/24') 192.168.1.0/24
+IPv6Network('2001:db8::/48') 2001:db8::/48
+IPv4Network('1.2.3.4/32') 1.2.3.4/32
+True
+4 ['192.168.0.0', '192.168.0.1', '192.168.0.2', '192.168.0.3']

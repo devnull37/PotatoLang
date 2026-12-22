@@ -8,6 +8,18 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
 
 ### Work packages (WPs) done
 
+- **Complete Python 3.13 in the sandbox.** A new crate, `ptl_py` (no `unsafe` code), is a full
+  dynamic Python engine: inheritance, descriptors, metaclasses, special methods, generators,
+  `async`, `match`, closures, big integers, exception groups, tracebacks and more than 80 standard
+  library modules, all under the same policy, budgets, receipts, workspaces, snapshots and forks.
+  Objects are shared by reference, as in Python. The typed engine still runs a program when an
+  analysis proves that both give the same result, so typed loops keep their JIT speed. Earlier
+  versions ran every Python program with value semantics (`b = a` made a copy); that is gone.
+  A denied capability (`R222`) and a spent budget (`R223` to `R226`) still cannot be caught.
+  `potato check --dialect py`, `check_code` and the editor take their syntax rules from the full
+  engine, so correct Python no longer gives false errors. The engine is compared with CPython
+  3.13.5 on recorded case programs, and with random programs.
+
 - **Python classes, more of the standard library, a sandbox playground.** The Python dialect
   lowers classes with `__init__`, methods, `@staticmethod` and class attributes to a record plus
   functions (`__init_C`, `C__method`); objects stay values (`b = a` copies), and a method that

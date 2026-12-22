@@ -57,8 +57,8 @@ fn python_turns_keep_variables_functions_imports_and_files() {
     let r = ok(&mut ws, "with open(\"out.txt\", \"a\") as f: f.write(\"|\" + str(len(rows)))");
     assert_eq!(r.virtual_files_written, vec!["out.txt".to_string()]);
     assert_eq!(file(&ws, "out.txt").as_deref(), Some("3.0|3"));
-    // `f` stays bound after `with ... as f`, as in Python.
-    assert_eq!(ws.variables(), vec!["rows", "w", "text", "f"]);
+    // `f` stays bound after `with ... as f`, as in Python (names in the order they were made).
+    assert_eq!(ws.variables(), vec!["rows", "w", "f", "text"]);
     assert_eq!(ws.definitions(), vec!["score"]);
     assert_eq!(ws.turns(), 5);
 }

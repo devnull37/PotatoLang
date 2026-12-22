@@ -167,6 +167,7 @@ class Executor:
 
 class _EagerExecutor(Executor):
     _broken = False
+    _context = None
 
     def _setup(self, max_workers, initializer, initargs):
         if max_workers <= 0:
@@ -183,10 +184,18 @@ class _EagerExecutor(Executor):
         if self._closed:
             raise RuntimeError('cannot schedule new futures after shutdown')
         f = Future()
+        # the worker has a context of its own, not the caller's
+        contextvars = sys.modules.get('contextvars')
+        if contextvars is None:
+            enter = lambda f, *args, **kwargs: f(*args, **kwargs)
+        else:
+            if self._context is None:
+                self._context = contextvars.Context()
+            enter = self._context.run
         if self._initializer is not None:
             init, self._initializer = self._initializer, None
             try:
-                init(*self._initargs)
+                enter(init, *self._initargs)
             except BaseException as e:
                 _report('Exception in initializer:', e)
                 self._broken = True
@@ -195,7 +204,7 @@ class _EagerExecutor(Executor):
             return f
         f.set_running_or_notify_cancel()
         try:
-            result = fn(*args, **kwargs)
+            result = enter(fn, *args, **kwargs)
         except BaseException as e:
             f.set_exception(e)
         else:

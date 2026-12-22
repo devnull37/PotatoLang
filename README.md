@@ -10,10 +10,13 @@
 ```
 
 **A sub-millisecond, deny-by-default Rust sandbox for AI Code Mode, fast data and tensor scripts,
-and evaluation harnesses.** Write standard Python 3 (`--dialect py`, the default for `potato sandbox`)
-or classic PotatoLang (`.ptl`). Both run on the same type-checked bytecode VM and fuel-metered JIT,
-with no CPython, no containers and no `pip install`.
+and evaluation harnesses.** Write plain Python 3 (`--dialect py`, the default for `potato sandbox`)
+or classic PotatoLang (`.ptl`). There is no CPython inside, no containers and no `pip install`.
 
+- **Real Python.** Classes, inheritance, generators, `async`, `match`, exceptions, big integers and
+  more than 80 standard library modules work as in CPython 3.13. Programs that an analysis proves
+  equal run on a typed bytecode VM with a fuel-metered JIT; everything else runs on a complete
+  dynamic engine in the same sandbox ([what differs](docs/guides/sandbox.md#python-support)).
 - **Fast.** A strict in-process sandbox eval takes a median of 38.9 us, and 0.95 us for a program
   compiled once with `Sandbox::compile` (`SandboxRunner::run_value`: 0.54 us); a fresh
   `potato sandbox` process takes 4.69 ms against 17.03 ms for `python3`. From Python, the
@@ -29,9 +32,8 @@ with no CPython, no containers and no `pip install`.
   bridge are off. Fuel, memory, wall-time and output budgets stop runaway code, and `try`/`except` cannot
   catch those faults. 28 of 28 escape and exhaustion attacks are blocked in the
   [security matrix](bench/sandbox/measurements.txt).
-- **Batteries included.** `json`, `csv`, `re`, `math`, `random`, `hashlib`, `datetime` (with `datetime.date`),
-  `heapq`, `bisect`, `operator` and NumPy-style SIMD tensors are built in. Python classes with
-  `__init__`, methods, `@staticmethod` and class attributes work too.
+- **Batteries included.** `json`, `csv`, `re`, `datetime`, `collections`, `dataclasses`, `decimal`,
+  `pathlib`, `unittest`, a part of NumPy and many more modules are built in.
 - **Receipts.** Every run returns a `ptl.receipt/1` JSON receipt with the result, output, error position,
   fuel, peak memory, denied capabilities and SHA-256 hashes of the source and every tool call.
 
@@ -58,7 +60,7 @@ writes one short program, does its loops and joins inside the sandbox, and calls
 expose as `tools.NAME(...)`. Rust hosts embed the same sandbox with `Sandbox::strict_python()`, including
 sessions that suspend at a tool call and resume when the host answers. The
 [sandbox guide](docs/guides/sandbox.md) covers setup for Claude Code, Codex and OpenCode, embedding,
-the security model and the supported Python subset.
+the security model and what differs from CPython.
 
 Python, Node.js and C hosts use zero-dependency packages:
 
@@ -324,6 +326,7 @@ See [CHANGELOG.md](CHANGELOG.md).
 potato_lang/          the Rust crate: parser, checker, VM, JIT glue, CLI, bakers (src/backends/)
 ptl_rt/ ptl_vm/       runtime values and the register VM
 ptl_jit/              the Cranelift JIT and code cache
+ptl_py/               the full Python 3.13 engine and its standard library (no unsafe code)
 ptl_tensor/           tensor kernels and autodiff
 bench/                sandbox, perf, speed, native and agents suites
 examples/             example programs with .out golden output

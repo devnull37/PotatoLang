@@ -1,0 +1,9 @@
+'import linecache\n'
+'def f(x):\n'
+'    # a comment\n'
+'' '' ''
+True ['import linecache\n', '\n']
+['one\n', 'two\n', 'three\n'] 'two\n'
+'two\n'
+'dos, changed\n'
+[] '' [] []

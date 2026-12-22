@@ -16,8 +16,55 @@ pub struct Parser {
     blocks: u32,
 }
 
+/// Private names (`__x`) in a class body become `_Class__x`, before anything looks at them.
+fn mangle(t: &mut [Token], names: &mut Interner) {
+    // (indent depth of the body, class); depth 0: the body is the rest of the header line
+    let mut classes: Vec<(u32, Sym)> = vec![];
+    let (mut depth, mut brackets, mut header) = (0u32, 0u32, None);
+    for i in 0..t.len() {
+        match &t[i].t {
+            Tok::Indent => depth += 1,
+            Tok::Dedent => { depth = depth.saturating_sub(1); while classes.last().is_some_and(|c| c.0 > depth) { classes.pop(); } }
+            Tok::Newline => while classes.last().is_some_and(|c| c.0 == 0) { classes.pop(); },
+            Tok::Op("(" | "[" | "{") => brackets += 1,
+            Tok::Op(")" | "]" | "}") => brackets = brackets.saturating_sub(1),
+            Tok::Name(s::kw_class) => if let Some(Token { t: Tok::Name(n), .. }) = t.get(i + 1) { header = Some(*n) },
+            Tok::Op(":") if brackets == 0 => if let Some(c) = header.take() {
+                let block = matches!(t.get(i + 1), Some(Token { t: Tok::Newline, .. }));
+                classes.push((if block { depth + 1 } else { 0 }, c));
+            },
+            _ => {}
+        }
+        if let Some(c) = classes.last() { private(&mut t[i], c.1, names) }
+    }
+}
+
+fn private(t: &mut Token, class: Sym, names: &mut Interner) {
+    match &mut t.t {
+        Tok::Name(n) => {
+            let text = names.name(*n);
+            if !text.starts_with("__") || text.ends_with("__") { return }
+            let c = names.name(class).trim_start_matches('_');
+            if c.is_empty() { return }
+            let full = format!("_{c}{text}");
+            *n = names.sym(&full);
+        }
+        Tok::FStr(parts) => private_parts(parts, class, names),
+        _ => {}
+    }
+}
+fn private_parts(parts: &mut [FTok], class: Sym, names: &mut Interner) {
+    for p in parts {
+        if let FTok::Expr { toks, spec, .. } = p {
+            for t in toks { private(t, class, names) }
+            private_parts(spec, class, names);
+        }
+    }
+}
+
 pub fn parse_module(src: &str, names: &mut Interner) -> P<Vec<S>> {
-    let t = Lexer::new(src, names).run()?;
+    let mut t = Lexer::new(src, names).run()?;
+    mangle(&mut t, names);
     let mut p = Parser { t, i: 0, next_id: 1, depth: 0, blocks: 0 };
     let mut out = vec![];
     while !matches!(p.cur(), Tok::End) {
@@ -275,6 +322,21 @@ impl Parser {
     }
 
     /// `[T, *Ts, **P]` (names only; they are bound as plain globals by the compiler's fallback).
+    /// `type N[T] = v` is `N = __type_alias__(f)` with `def N(T): return v`, so that `v` is
+    /// made on first use with the type parameters as variables.
+    fn type_alias(&mut self, name: Sym, params: Vec<Sym>) -> P<Sk> {
+        let at = self.pos();
+        let id = self.id();
+        let value = self.test()?;
+        let (line, col, depth) = (value.line, value.col, value.h);
+        let params = Params { pos: params.into_iter().map(|n| Param { name: n, default: None, ann: None }).collect(), ..Default::default() };
+        let thunk = Func { id, name, params, body: vec![S { k: Sk::Return(Some(value)), line, col }], is_async: false, is_lambda: false, decorators: vec![], returns: None, tparams: vec![] };
+        let thunk = self.mk(Ek::Lambda(Box::new(thunk)), at, depth)?;
+        let helper = self.mk(Ek::Name(s::__type_alias__), at, 0)?;
+        let call = self.mk(Ek::Call(Box::new(helper), vec![Arg::Pos(thunk)]), at, depth)?;
+        let target = self.mk(Ek::Name(name), at, 0)?;
+        Ok(Sk::Assign(vec![target], call))
+    }
     fn type_params(&mut self) -> P<Vec<Sym>> {
         self.need("[")?;
         let mut d = 1;
@@ -434,9 +496,9 @@ impl Parser {
                     if let (Tok::Name(name), true) = (self.at(1).clone(), matches!(self.at(2), Tok::Op("=" | "["))) {
                         if !is_keyword(name) {
                             self.i += 2;
-                            if self.is("[") { self.type_params()?; }
+                            let params = if self.is("[") { self.type_params()? } else { vec![] };
                             self.need("=")?;
-                            return Ok(Sk::TypeAlias(name, self.test()?));
+                            return self.type_alias(name, params);
                         }
                     }
                 }

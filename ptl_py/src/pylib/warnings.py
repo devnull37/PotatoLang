@@ -1,5 +1,6 @@
 """Warning messages go to standard error."""
 import sys
+import _traceback
 
 filters = []
 _state = {'action': 'default', 'seen': set(), 'record': None}
@@ -42,18 +43,36 @@ def warn(message, category=None, stacklevel=1, source=None, *, skip_file_prefixe
         raise message if isinstance(message, Warning) else category(message)
     if not isinstance(message, Warning):
         message = category(message)
+    lineno = _traceback.caller('warnings', stacklevel)[1]
+    _show(action, message, category, 'main.py', lineno)
+
+
+def _show(action, message, category, filename, lineno):
     if _state['record'] is not None:
-        _state['record'].append(WarningMessage(message, category, 'main.py', 0))
+        _state['record'].append(WarningMessage(message, category, filename, lineno))
         return
-    key = (str(message), category)
-    if action in ('default', 'once', 'module') and key in _state['seen']:
-        return
-    _state['seen'].add(key)
-    showwarning(message, category, 'main.py', 0)
+    if action != 'always' and action != 'all':
+        key = (str(message), category, lineno if action == 'default' else None)
+        if key in _state['seen']:
+            return
+        _state['seen'].add(key)
+    showwarning(message, category, filename, lineno)
 
 
 def warn_explicit(message, category, filename, lineno, module=None, registry=None, module_globals=None, source=None):
-    warn(message, category)
+    if isinstance(message, Warning):
+        category = type(message)
+    else:
+        message = category(message)
+    action = _state['action']
+    for a, text, kind in filters:
+        if issubclass(category, kind) and (not text or str(message).startswith(text)):
+            action = a
+            break
+    if action == 'error':
+        raise message
+    if action != 'ignore':
+        _show(action, message, category, filename, lineno)
 
 
 def filterwarnings(action, message='', category=Warning, module='', lineno=0, append=False):

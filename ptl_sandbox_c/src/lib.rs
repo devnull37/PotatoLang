@@ -16,6 +16,7 @@
 //! error receipt (code `I799`).
 
 use potatolang::sandbox::{value_json, with_keywords, CompiledProgram, Dialect, ExecutionReceipt, Sandbox, SandboxError, SandboxRunner, SandboxWorkspace, WorkspaceSnapshot};
+use potatolang::sandbox::python_thread::{swap_thread, ThreadState};
 use potatolang::sandbox_cli::PolicyArgs;
 use ptl_rt::builtins::json::loads;
 use ptl_rt::Value;
@@ -294,6 +295,7 @@ fn refused(source: &str, error: SandboxError) -> ExecutionReceipt {
         result: None,
         result_json: "null".into(),
         stdout: String::new(),
+        stderr: String::new(),
         error: Some(error),
         fuel_used: 0,
         memory_peak_bytes: 0,
@@ -1265,7 +1267,13 @@ struct Family {
     busy: AtomicBool,
     owner: AtomicU64,
     deferred: Mutex<Vec<Deferred>>,
+    /// The registries Python values of this family belong to. The call that holds the lock runs
+    /// with them in place of its thread's own, so the family may move between threads.
+    python: std::cell::UnsafeCell<ThreadState>,
 }
+// SAFETY: only the holder of `busy` touches `python` (and the values that refer to it).
+unsafe impl Send for Family {}
+unsafe impl Sync for Family {}
 
 /// A handle freed while its family was busy on this thread.
 enum Deferred {
@@ -1280,16 +1288,22 @@ fn thread_tag() -> u64 {
 }
 
 /// The family lock, held for one call.
-struct Held(Arc<Family>);
+struct Held {
+    family: Arc<Family>,
+    /// What the thread had before.
+    own: ThreadState,
+}
 
 impl Family {
     fn new() -> Arc<Family> {
-        Arc::new(Family { busy: AtomicBool::new(false), owner: AtomicU64::new(0), deferred: Mutex::new(vec![]) })
+        Arc::new(Family { busy: AtomicBool::new(false), owner: AtomicU64::new(0), deferred: Mutex::new(vec![]), python: Default::default() })
     }
     fn try_hold(self: &Arc<Self>) -> Option<Held> {
         self.busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).ok()?;
         self.owner.store(thread_tag(), Ordering::Relaxed);
-        Some(Held(self.clone()))
+        // SAFETY: this call has the lock.
+        let python = unsafe { std::mem::take(&mut *self.python.get()) };
+        Some(Held { family: self.clone(), own: swap_thread(python) })
     }
     /// Wait for the lock; `None` when this thread holds it already (a host tool callback).
     fn hold(self: &Arc<Self>) -> Option<Held> {
@@ -1308,7 +1322,7 @@ impl Family {
 impl Drop for Held {
     fn drop(&mut self) {
         loop {
-            let items = std::mem::take(&mut *self.0.deferred.lock().unwrap_or_else(|e| e.into_inner()));
+            let items = std::mem::take(&mut *self.family.deferred.lock().unwrap_or_else(|e| e.into_inner()));
             if items.is_empty() {
                 break;
             }
@@ -1322,8 +1336,10 @@ impl Drop for Held {
                 }));
             }
         }
-        self.0.owner.store(0, Ordering::Relaxed);
-        self.0.busy.store(false, Ordering::Release);
+        // SAFETY: this call has the lock until the last line.
+        unsafe { *self.family.python.get() = swap_thread(std::mem::take(&mut self.own)) };
+        self.family.owner.store(0, Ordering::Relaxed);
+        self.family.busy.store(false, Ordering::Release);
     }
 }
 

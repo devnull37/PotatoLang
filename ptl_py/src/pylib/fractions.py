@@ -1,5 +1,6 @@
 """Exact rational numbers."""
 import math
+import numbers
 import operator
 import re
 
@@ -413,3 +414,5 @@ class Fraction:
                 fill = fill or "0"
             body = _group(whole, sep) + tail
         return _pad(sign, body, fill or " ", align or ">", width)
+
+numbers.Rational.register(Fraction)

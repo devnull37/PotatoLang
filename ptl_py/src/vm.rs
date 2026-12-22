@@ -49,6 +49,8 @@ pub struct State {
     pub name_vals: Vec<Option<Rc<PStr>>>,
     pub mods: Vec<Module>,
     pub modmap: HashMap<String, u32>,
+    /// `sys.modules`, filled up on each access.
+    pub sys_modules: Option<Rc<crate::val::DictObj>>,
     pub frames: Vec<Frame>,
     pub pool: Vec<Vec<Val>>,
     pub depth: usize,
@@ -91,6 +93,10 @@ pub struct State {
     pub bound: Vec<crate::val::CodeSet>,
     /// What `random` starts from in deterministic mode.
     pub seed: u64,
+    /// `sys.set_int_max_str_digits`; 0 means no limit.
+    pub max_digits: usize,
+    /// Native calls so far, to look at the clock now and then.
+    pub calls: u32,
     /// Calls of `os.urandom`, so two blocks differ under a fixed seed.
     pub urandom: u64,
     /// The program has `__del__` methods or generators with exits: look for garbage that has
@@ -118,16 +124,19 @@ impl State {
         if m == 0 || m == OLD_TEXT | self.turn { "main.py".into() } else if m & OLD_TEXT != 0 { format!("turn{}.py", m & !OLD_TEXT) } else { self.mods.get(m as usize).map_or("?".into(), |m| format!("{}.py", m.name)) }
     }
     pub fn line_of(&self, file: &str, line: usize) -> &str {
-        let text = if file == "main.py" { &self.source[..] } else { file.strip_prefix("turn").and_then(|t| t.strip_suffix(".py")).and_then(|t| t.parse::<usize>().ok()).and_then(|t| self.sources.get(t.wrapping_sub(1))).map_or("", |s| s) };
-        text.lines().nth(line.saturating_sub(1)).unwrap_or("").trim()
+        self.source_of(file).lines().nth(line.saturating_sub(1)).unwrap_or("").trim()
+    }
+    /// The source text of the program ("main.py") or of an earlier turn.
+    pub fn source_of(&self, file: &str) -> &str {
+        if file == "main.py" { &self.source[..] } else { file.strip_prefix("turn").and_then(|t| t.strip_suffix(".py")).and_then(|t| t.parse::<usize>().ok()).and_then(|t| self.sources.get(t.wrapping_sub(1))).map_or("", |s| s) }
     }
     pub fn new(names: Interner) -> State {
         static VMS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
         let id = VMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         State {
-            names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
+            names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), sys_modules: None, frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
             class_ver: 1, chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], result: Val::Unbound,
-            id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, argv: vec!["main.py".into()], cwd: "/".into(), turn: 0, sources: vec![], bound: vec![], seed: 42, urandom: 0, named_result: true, fin: false, finalizing: false,
+            calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, argv: vec!["main.py".into()], cwd: "/".into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false,
         }
     }
 }
@@ -140,8 +149,9 @@ impl Drop for State {
         self.retval = Val::None;
         drop(mods);
         for b in self.bound.drain(..) { let v = b.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)); drop(v) }
-        clear_cycles(self.id);
+        // what is freed below may queue finalizers: they belong to this VM, and go too
         let owner = set_owner(self.id);
+        clear_cycles(self.id);
         clear_final(self.id);
         set_owner(owner);
     }
@@ -184,6 +194,29 @@ impl<'h> Vm<'h> {
             self.st.fuel += (sandbox::grant(want.div_ceil(STEPS))? * STEPS) as i64;
         }
         Ok(())
+    }
+    /// After native work: pay what it charged without asking (`st.fuel` below zero), and stop
+    /// when it went over the memory budget.
+    #[inline]
+    pub fn settle(&mut self) -> R<()> {
+        if self.st.fuel < 0 { self.refill()? }
+        // the clock too: a few calls on large data can take long and yet pay little
+        self.st.calls = self.st.calls.wrapping_add(1);
+        if self.st.calls & 31 == 0 || sandbox::over_memory() { sandbox::poll()? }
+        Ok(())
+    }
+    /// The end of a run: work since the last look at the budgets counts too.
+    pub fn last_check(&mut self) -> R<()> {
+        if self.st.fuel < 0 { self.refill()? }
+        Ok(sandbox::poll()?)
+    }
+    /// `len` is the size of a buffer that grows; pay for what is new.
+    #[inline]
+    pub fn grown(&mut self, len: usize, paid: &mut usize) -> R<()> {
+        if len < *paid + (1 << 14) { return Ok(()) }
+        let n = len - *paid;
+        *paid = len;
+        self.room(n)
     }
     /// Refuse an allocation of `bytes` that cannot fit, and pay for the work to fill it.
     pub fn room(&mut self, bytes: usize) -> R<()> {
@@ -340,7 +373,7 @@ impl<'h> Vm<'h> {
                     self.start(func, regs)
                 }
                 Val::NMethod(_, n) => { let (me, n) = (b.me.clone(), *n); self.call_native_method(&me, n, args, kw) }
-                g => { let mut v = vec![b.me.clone()]; v.extend_from_slice(args); let g = g.clone(); self.call(&g, &v, kw) }
+                g => { self.room((args.len() + 1) * 16)?; let mut v = vec![b.me.clone()]; v.extend_from_slice(args); let g = g.clone(); self.nested(|vm| vm.call(&g, &v, kw)) }
             },
             Val::NFunc(i) => { self.tick(4)?; self.guard(|vm| (crate::builtins::FUNCS[*i as usize].2)(vm, args, kw)) }
             Val::NMethod(bt, n) => {
@@ -379,7 +412,8 @@ impl<'h> Vm<'h> {
     #[inline]
     pub fn guard<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self))) {
-            Ok(r) => r,
+            Ok(Ok(r)) => { self.settle()?; Ok(r) }
+            Ok(e) => e,
             Err(_) => self.err(s::SystemError, "internal error in a built-in function"),
         }
     }
@@ -637,7 +671,7 @@ impl<'h> Vm<'h> {
         let c = i.cls();
         match t {
             Val::Class(k) if k.is_exc() => Ok(c.is_sub(k)),
-            Val::Tuple(ts) => { for x in ts.iter() { if self.exc_match(e, x)? { return Ok(true) } } Ok(false) }
+            Val::Tuple(ts) => { let ts = ts.clone(); self.nested(|vm| { for x in ts.iter() { vm.tick(1)?; if vm.exc_match(e, x)? { return Ok(true) } } Ok(false) }) }
             _ => self.type_err("catching classes that do not inherit from BaseException is not allowed"),
         }
     }

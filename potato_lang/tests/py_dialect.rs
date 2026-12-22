@@ -372,7 +372,7 @@ print(hashlib.sha256(b"spud").hexdigest()[:8], base64.b64encode(b"hi"), time.tim
 }
 
 #[test]
-fn numpy_maps_onto_builtin_tensors() {
+fn numpy_prints_and_computes_as_numpy() {
     out(
         r#"import numpy as np
 a = np.array([[1.0, 2.0], [3.0, 4.0]])
@@ -385,7 +385,7 @@ r = np.random.randn(2, 3)
 print(r.shape, np.arange(4), a.reshape(4).shape, np.reshape(a, (4, 1)).shape)
 print(np.sqrt(np.array([4.0, 9.0])), np.exp(np.zeros(2)), np.abs(np.array([-1.0])))
 "#,
-        "(3, 3) 10.0 2.5 4.0\ntensor([[3.0, 3.0], [7.0, 7.0]], f32)\ntensor([[3.0, 3.0], [7.0, 7.0]], f32) (2, 2)\n(2, 3) tensor([0, 1, 2, 3], i64) (4,) (4, 1)\ntensor([2.0, 3.0], f32) tensor([1.0, 1.0], f32) tensor([1.0], f32)\n",
+        "(3, 3) 10.0 2.5 4.0\n[[3. 3.]\n [7. 7.]]\n[[3. 3.]\n [7. 7.]] (2, 2)\n(2, 3) [0 1 2 3] (4,) (4, 1)\n[2. 3.] [1. 1.] [1.]\n",
     );
 }
 
@@ -1129,13 +1129,7 @@ def relu(v):
     return np.maximum(v, 0.0)
 print(relu(x).sum(), int(np.argmax(relu(x))))
 "#,
-        "tensor([0.0, 0.25, 0.5, 0.75], f32) tensor([0.0, 1.0, 2.0, 3.0, 4.0], f32) tensor([0, 1, 2], i64)\n\
-tensor([1.0, 1.25, 1.5, 1.75], f32) tensor([0.0, 0.25, 0.5, 0.75, 1.0], f32)\n\
-tensor([0.0, 2.0, 0.0, 4.0], f32) tensor([-1.0, 1.0, -3.0, 1.0], f32) tensor([0.0, 2.0, 0.0, 4.0], f32)\n\
-tensor([-1.0, 1.5, -1.5, 1.5], f32) 2.692582368850708 7.25 3 2\n\
-tensor([[1.0, 0.0], [0.0, 1.0]], f32) tensor([0.0, 2.0, 0.0, 4.0], f32) tensor([-1.0, 1.0, -1.0, 1.0], f32)\n\
-32.0 tensor([[7.0, 10.0], [15.0, 22.0]], f32) tensor([3.0, 7.0], f32)\n\
-6.0 3\n",
+        "[0.   0.25 0.5  0.75] [0. 1. 2. 3. 4.] [0 1 2]\n[1.   1.25 1.5  1.75] [0.   0.25 0.5  0.75 1.  ]\n[0. 2. 0. 4.] [-1.  1. -3.  1.] [0. 2. 0. 4.]\n[-1.   1.5 -1.5  1.5] 2.692582403567252 7.25 3 2\n[[1. 0.]\n [0. 1.]] [0. 2. 0. 4.] [-1.  1. -1.  1.]\n32.0 [[ 7. 10.]\n [15. 22.]] [3. 7.]\n6.0 3\n",
     );
 }
 

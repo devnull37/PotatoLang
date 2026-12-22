@@ -98,6 +98,9 @@ class _Alias(_Base):
         if name is not None:
             self.__name__ = name
             self.__qualname__ = name
+        elif isinstance(origin, type):
+            self.__name__ = origin.__name__
+            self.__qualname__ = origin.__qualname__
         self.__parameters__ = tuple(_type_variables(args, []))
 
     def _prefix(self):
@@ -441,6 +444,39 @@ class TypeVar(_Base):
             return self.__name__
         prefix = '+' if self.__covariant__ else '-' if self.__contravariant__ else '~'
         return prefix + self.__name__
+
+
+class TypeAliasType(_Base):
+    """The value of a `type` statement, made on first use."""
+
+    def __init__(self, name, value, *, type_params=()):
+        self.__name__ = name
+        self.__type_params__ = type_params
+        self._value = value
+        self._thunk = None
+
+    @property
+    def __value__(self):
+        if self._thunk is not None:
+            self._value = self._thunk(*self.__type_params__)
+            self._thunk = None
+        return self._value
+
+    def __repr__(self):
+        return self.__name__
+
+    def __getitem__(self, params):
+        if not self.__type_params__:
+            raise TypeError('Only generic type aliases are subscriptable')
+        return _Alias(self, params if isinstance(params, tuple) else (params,))
+
+
+def _alias(thunk):
+    code = thunk.__code__
+    params = tuple([TypeVar(n, infer_variance=True) for n in code.co_varnames[:code.co_argcount]])
+    alias = TypeAliasType(thunk.__name__, None, type_params=params)
+    alias._thunk = thunk
+    return alias
 
 
 class _ParamPart:

@@ -170,11 +170,13 @@ impl Session {
         st.fatal_at = None;
         st.err_text.clear();
         st.tool_calls = 0;
-        let owner = set_owner(st.id);
-        let ids = swap_ids(st.ids);
+        // put the thread's registry back even when an engine bug unwinds through here
+        struct Back { owner: u32, ids: u32 }
+        impl Drop for Back { fn drop(&mut self) { set_owner(self.owner); swap_ids(self.ids); } }
+        let _back = Back { owner: set_owner(st.id), ids: swap_ids(st.ids) };
         let mut vm = Vm::new(st, host);
         let code = vm.bind_unit(unit, 0);
-        let r = vm.exec_unit(code, None).and_then(|_| mods::close_files(&mut vm));
+        let r = vm.exec_unit(code, None).and_then(|_| mods::close_files(&mut vm)).and_then(|_| vm.last_check());
         let out = vm.finish(r);
         let mut st = vm.st;
         st.frames.clear();
@@ -185,9 +187,8 @@ impl Session {
         st.nest = 0;
         if st.fuel > 0 { sandbox::refund(st.fuel as u64 / vm::STEPS) }
         st.fuel = 0;
-        st.ids = swap_ids(ids);
+        st.ids = swap_ids(0);
         self.st = Some(st);
-        set_owner(owner);
         out
     }
     /// An independent copy. `None` when its values are nested too deeply to copy.
@@ -212,8 +213,8 @@ impl Session {
     }
     /// The names of the variables that hold data.
     pub fn variables(&self) -> Vec<String> { self.globals().filter(|x| !definition(x.1)).map(|x| x.0.to_string()).collect() }
-    /// The names of functions, classes and imported modules.
-    pub fn definitions(&self) -> Vec<String> { self.globals().filter(|x| definition(x.1)).map(|x| x.0.to_string()).collect() }
+    /// The names of functions and classes.
+    pub fn definitions(&self) -> Vec<String> { self.globals().filter(|x| definition(x.1) && !matches!(x.1, Val::Module(_))).map(|x| x.0.to_string()).collect() }
     /// The value of a variable, when it is plain data.
     pub fn get(&self, name: &str) -> Option<Value> { self.globals().find(|x| x.0 == name && !definition(x.1)).and_then(|x| snap::plain(x.1, 0)) }
     pub fn remove(&mut self, name: &str) {
@@ -225,12 +226,25 @@ impl Session {
 }
 fn definition(v: &Val) -> bool { matches!(v, Val::Func(_) | Val::Class(_) | Val::Module(_) | Val::NFunc(_)) }
 
-/// What this thread keeps for all its sessions. A host that lets another thread use its
-/// sessions, while it waits, must hand this over and take it back (`swap_thread`).
-pub struct ThreadState { local: val::Local, classes: obj::Builtins }
-pub fn swap_thread(t: Option<ThreadState>) -> ThreadState {
-    let (l, c) = match t { Some(t) => (Some(t.local), t.classes), None => (None, Default::default()) };
-    ThreadState { local: val::swap_local(l), classes: obj::swap_builtins(c) }
+/// What a thread keeps for all its sessions: the registry of live objects and the built-in
+/// classes. Sessions hold counted references into it, so a host that runs a session on another
+/// thread must move this with it (`swap_thread`), and may let only one of them run at a time.
+#[derive(Default)]
+pub struct ThreadState(Option<(val::Local, obj::Builtins)>);
+/// Make `t` (`Default`: an empty one) the state of this thread and give back the old one.
+pub fn swap_thread(mut t: ThreadState) -> ThreadState {
+    let (l, c) = match t.0.take() { Some((l, c)) => (Some(l), c), None => (None, Default::default()) };
+    ThreadState(Some((val::swap_local(l), obj::swap_builtins(c))))
+}
+impl Drop for ThreadState {
+    fn drop(&mut self) {
+        // its objects leave the registry they are in, not the one of this thread
+        let Some((l, c)) = self.0.take() else { return };
+        let own = val::swap_local(Some(l));
+        val::forget_finals();
+        drop(c);
+        drop(val::swap_local(Some(own)));
+    }
 }
 
 /// The fault code that stands for a Python exception class.

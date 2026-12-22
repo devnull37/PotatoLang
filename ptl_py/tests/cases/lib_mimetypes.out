@@ -1,0 +1,62 @@
+a.tar.gz ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip')
+a.tgz ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip')
+a.TGZ ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip')
+a.svgz ('image/svg+xml', 'gzip') ('image/svg+xml', 'gzip') ('image/svg+xml', 'gzip')
+x.txt.bz2 ('text/plain', 'bzip2') ('text/plain', 'bzip2') ('text/plain', 'bzip2')
+file.unknown (None, None) (None, None) (None, None)
+noext (None, None) (None, None) (None, None)
+data:,abc ('text/plain', None) ('text/plain', None) (None, None)
+data:text/x-foo;base64,aaaa ('text/x-foo', None) ('text/x-foo', None) (None, None)
+data:base64,xx ('text/plain', None) ('text/plain', None) (None, None)
+data:nocomma (None, None) (None, None) (None, None)
+http://h/x.html?q=1 ('text/html', None) ('text/html', None) (None, None)
+http://h/x.tar.xz#f ('application/x-tar', 'xz') ('application/x-tar', 'xz') (None, None)
+a.JPG ('image/jpeg', None) ('image/jpeg', None) ('image/jpeg', None)
+a.Gz (None, None) (None, None) (None, None)
+a.tar.Z ('application/x-tar', 'compress') ('application/x-tar', 'compress') ('application/x-tar', 'compress')
+a.py ('text/x-python', None) ('text/x-python', None) ('text/x-python', None)
+/p.q/r (None, None) (None, None) (None, None)
+.bashrc (None, None) (None, None) (None, None)
+a. (None, None) (None, None) (None, None)
+C:/x.zip ('application/zip', None) ('application/zip', None) ('application/zip', None)
+ftp://x/y.md ('text/markdown', None) ('text/markdown', None) ('text/markdown', None)
+photo.jpeg ('image/jpeg', None) ('image/jpeg', None) ('image/jpeg', None)
+logo.svg ('image/svg+xml', None) ('image/svg+xml', None) ('image/svg+xml', None)
+data.csv ('text/csv', None) ('text/csv', None) ('text/csv', None)
+page.htm ('text/html', None) ('text/html', None) ('text/html', None)
+mod.wasm ('application/wasm', None) ('application/wasm', None) ('application/wasm', None)
+f.json ('application/json', None) ('application/json', None) ('application/json', None)
+f.xml ('text/xml', None) ('text/xml', None) ('text/xml', None)
+f.yaml (None, None) (None, None) (None, None)
+f.toml (None, None) (None, None) (None, None)
+f.mp3 ('audio/mpeg', None) ('audio/mpeg', None) ('audio/mpeg', None)
+f.mp4 ('video/mp4', None) ('video/mp4', None) ('video/mp4', None)
+f.webp ('image/webp', None) ('image/webp', None) ('image/webp', None)
+f.avif ('image/avif', None) ('image/avif', None) ('image/avif', None)
+f.woff2 (None, None) (None, None) (None, None)
+f.pdf ('application/pdf', None) ('application/pdf', None) ('application/pdf', None)
+f.docx (None, None) (None, None) (None, None)
+f.xlsx (None, None) (None, None) (None, None)
+f.ico ('image/vnd.microsoft.icon', None) ('image/vnd.microsoft.icon', None) ('image/vnd.microsoft.icon', None)
+f.midi (None, None) ('audio/midi', None) (None, None)
+f.mid (None, None) ('audio/midi', None) (None, None)
+f.xul (None, None) ('text/xul', None) (None, None)
+f.rtf ('text/rtf', None) ('text/rtf', None) ('text/rtf', None)
+('text/css', None)
+text/plain .txt ['.txt', '.bat', '.c', '.h', '.ksh', '.pl', '.srt'] .txt ['.txt', '.bat', '.c', '.h', '.ksh', '.pl', '.srt']
+TEXT/HTML .html ['.html', '.htm'] .html ['.html', '.htm']
+image/jpeg .jpg ['.jpg', '.jpe', '.jpeg'] .jpg ['.jpg', '.jpe', '.jpeg']
+image/jpg None [] .jpg ['.jpg']
+application/octet-stream .bin ['.bin', '.a', '.dll', '.exe', '.o', '.obj', '.so'] .bin ['.bin', '.a', '.dll', '.exe', '.o', '.obj', '.so']
+video/mp4 .mp4 ['.mp4'] .mp4 ['.mp4']
+nope/x None [] None []
+application/x-tar .tar ['.tar'] .tar ['.tar']
+audio/midi None [] .midi ['.midi', '.mid']
+True text/plain image/jpg
+[('.svgz', '.svg.gz'), ('.taz', '.tar.gz'), ('.tbz2', '.tar.bz2'), ('.tgz', '.tar.gz'), ('.txz', '.tar.xz'), ('.tz', '.tar.gz')] [('.Z', 'compress'), ('.br', 'br'), ('.bz2', 'bzip2'), ('.gz', 'gzip'), ('.xz', 'xz')]
+('x/y', None) ('application/x-potato', None) .potato
+(None, None) ('a/b', None) ['.txt', '.bat', '.c']
+('text/plain', None) (None, None) text/javascript image/pict
+('text/x-spud', None) ('text/x-spud', None) ('image/x-eye', None) (None, None)
+[('.eye', 'image/x-eye'), ('.spud', 'text/x-spud'), ('.tater', 'text/x-spud')]
+None

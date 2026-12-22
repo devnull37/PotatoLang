@@ -141,6 +141,7 @@ pub fn step(vm: &mut Vm, i: &Rc<IterObj>) -> R<Option<Val>> {
             vm.tick(1)?;
         },
         It::ZipLongest(mut its, fill) => {
+            vm.room(its.len() * 16)?;
             let mut out = Vec::with_capacity(its.len());
             for it in &mut its { let v = if it.unbound() { None } else { vm.next(it)? }; match v { Some(v) => out.push(v), None => { *it = Val::Unbound; out.push(fill.clone()) } } }
             if its.iter().all(Val::unbound) { return Ok(None) }
@@ -152,6 +153,8 @@ pub fn step(vm: &mut Vm, i: &Rc<IterObj>) -> R<Option<Val>> {
                 let mut j = pools.len();
                 loop { if j == 0 { return Ok(None) } j -= 1; idx[j] += 1; if idx[j] < pools[j].len() { break } idx[j] = 0 }
             }
+            vm.tick(1 + pools.len() as u64)?;
+            vm.room(pools.len() * 16)?;
             let v = Val::tuple(pools.iter().zip(&idx).map(|(p, k)| p[*k].clone()).collect());
             put(i, It::Product(pools, idx, 1));
             Ok(Some(v))
@@ -164,9 +167,11 @@ pub fn step(vm: &mut Vm, i: &Rc<IterObj>) -> R<Option<Val>> {
                     if j == 0 { return Ok(None) }
                     j -= 1;
                     cyc[j] -= 1;
-                    if cyc[j] == 0 { let x = idx.remove(j); idx.push(x); cyc[j] = n - j } else { let k = cyc[j]; idx.swap(j, n - k); break }
+                    if cyc[j] == 0 { vm.tick((n - j) as u64 / 8)?; let x = idx.remove(j); idx.push(x); cyc[j] = n - j } else { let k = cyc[j]; idx.swap(j, n - k); break }
                 }
             }
+            vm.tick(1 + r as u64)?;
+            vm.room(r * 16)?;
             let v = Val::tuple(idx[..r].iter().map(|k| pool[*k].clone()).collect());
             put(i, It::Perms(pool, idx, cyc, r, 1));
             Ok(Some(v))
@@ -182,6 +187,8 @@ pub fn step(vm: &mut Vm, i: &Rc<IterObj>) -> R<Option<Val>> {
                     else if idx[j] != j + n - r { idx[j] += 1; for k in j + 1..r { idx[k] = idx[k - 1] + 1 } break }
                 }
             }
+            vm.tick(1 + r as u64)?;
+            vm.room(r * 16)?;
             let v = Val::tuple(idx.iter().map(|k| pool[*k].clone()).collect());
             put(i, It::Combs(pool, idx, 1, rep));
             Ok(Some(v))

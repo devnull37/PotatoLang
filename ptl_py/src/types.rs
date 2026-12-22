@@ -28,7 +28,7 @@ const MSET_M: &[Sym] = &[s::add, s::remove, s::discard, s::pop, s::clear, s::upd
 const GEN_M: &[Sym] = &[s::send, s::throw, s::close, s::__iter__, s::__next__];
 const DEQUE_M: &[Sym] = &[s::append, s::appendleft, s::pop, s::popleft, s::extend, s::extendleft, s::rotate, s::clear, s::copy, s::count, s::index, s::insert, s::remove, s::reverse, s::__len__, s::__iter__, s::__getitem__, s::__setitem__, s::__delitem__, s::__contains__, s::__reversed__, s::__add__, s::__iadd__];
 const EXC_M: &[Sym] = &[s::with_traceback, s::add_note, s::__setstate__, s::split, s::subgroup, s::derive];
-const FILE_M: &[Sym] = &[s::read, s::write, s::readline, s::readlines, s::writelines, s::seek, s::tell, s::truncate, s::flush, s::close, s::getvalue, s::readable, s::writable, s::seekable, s::isatty, s::fileno, s::getbuffer, s::__enter__, s::__exit__, s::__iter__, s::__next__];
+const FILE_M: &[Sym] = &[s::read, s::write, s::readline, s::readlines, s::writelines, s::seek, s::tell, s::truncate, s::flush, s::close, s::getvalue, s::readable, s::writable, s::seekable, s::isatty, s::fileno, s::getbuffer, s::read1, s::readinto, s::__enter__, s::__exit__, s::__iter__, s::__next__];
 
 /// Method names of a native type (without those of `object`).
 pub fn method_names(t: Bt) -> Vec<&'static Sym> {
@@ -250,7 +250,7 @@ impl Vm<'_> {
             Val::List(l) => list_method(self, &l.clone(), n, args, kw)?,
             Val::Dict(d) => dict_method(self, me, &d.clone(), n, args, kw)?,
             Val::Set(x) => set_method(self, me, &x.clone(), n, args, kw)?,
-            Val::Tuple(t) => { let t = t.clone(); match n { s::index => return self.find_in(&t, args, "tuple.index(x): x not in tuple"), s::count => { self.arity("count", args, 1, 1, kw, &[])?; let mut c = 0; for x in t.iter() { if self.eq(x, &args[0])? { c += 1 } } Some(Val::Int(c)) } _ => None } }
+            Val::Tuple(t) => { let t = t.clone(); match n { s::index => return self.find_in(&t, args, "tuple.index(x): x not in tuple"), s::count => { self.arity("count", args, 1, 1, kw, &[])?; self.tick(t.len() as u64)?; let mut c = 0; for x in t.iter() { if self.eq(x, &args[0])? { c += 1 } } Some(Val::Int(c)) } _ => None } }
             Val::Int(_) | Val::Bool(_) | Val::Big(_) | Val::Float(_) => num_method(self, v, n, args, kw)?,
             Val::Bytes(b) => { let b = b.clone(); bytes_method(self, &b, None, n, args, kw)? }
             Val::Range(r) => match n {
@@ -361,6 +361,7 @@ impl Vm<'_> {
     }
 
     fn type_method(&mut self, me: &Val, n: Sym, args: &[Val], kw: Kw) -> R<Val> {
+        if n == s::__prepare__ { return Ok(Val::dict(Table::default())) }
         let Val::Class(c) = me else { let t = self.type_name(me); return self.type_err(format!("descriptor requires a 'type' object but received a '{t}'")) };
         let c = c.clone();
         Ok(match n {
@@ -370,7 +371,6 @@ impl Vm<'_> {
             s::__call__ => return self.type_call(&c, args, kw),
             s::__instancecheck__ => { let k = self.class_of(&args[0]); Val::Bool(k.is_sub(&c)) }
             s::__subclasscheck__ => Val::Bool(matches!(&args[0], Val::Class(k) if k.is_sub(&c))),
-            s::__prepare__ => Val::dict(Table::default()),
             s::__init_subclass__ | s::__init__ => { if n == s::__init_subclass__ && !kw.is_empty() { let t = format!("{}.__init_subclass__() takes no keyword arguments", self.class_name(&c)); return self.type_err(t) } Val::None }
             s::__or__ => return self.binop(BinOp::Or, me, &args[0], false),
             s::__ror__ => return self.binop(BinOp::Or, &args[0], me, false),
@@ -387,6 +387,7 @@ impl Vm<'_> {
                 let (args, kw) = (&args[..], &kw[..]);
                 self.arity("from_bytes", args, 1, 2, kw, &[s::signed])?;
                 let b = match self.bytes_of(&args[0]) { Some(b) => b, None => self.byte_list(&args[0])? };
+                self.room(b.len() * 3)?;
                 let order = match opt(args, kw, 1, s::byteorder) { Some(v) => self.want_str(v, "byteorder")?.s.clone(), None => "big".into() };
                 let signed = match kw_get(kw, s::signed) { Some(v) => self.truth(v)?, None => false };
                 let mut b = b;
@@ -422,8 +423,9 @@ impl Vm<'_> {
                 } else {
                     let (a, b) = (self.want_str(&args[0], "maketrans() argument")?, self.want_str(&args[1], "maketrans() argument")?);
                     if a.len() != b.len() { return self.value_err("the first two maketrans arguments must have equal length") }
+                    self.tick(2 * a.len() as u64)?;
                     for (x, y) in a.s.chars().zip(b.s.chars()) { self.dict_set(&d, Val::Int(x as i64), Val::Int(y as i64))? }
-                    if let Some(z) = args.get(2) { let z = self.want_str(z, "maketrans() argument")?; for x in z.s.chars() { self.dict_set(&d, Val::Int(x as i64), Val::None)? } }
+                    if let Some(z) = args.get(2) { let z = self.want_str(z, "maketrans() argument")?; self.tick(2 * z.len() as u64)?; for x in z.s.chars() { self.dict_set(&d, Val::Int(x as i64), Val::None)? } }
                 }
                 Val::Dict(d)
             }
@@ -444,7 +446,8 @@ fn sub_range(vm: &mut Vm, t: &PStr, args: &[Val], i: usize) -> R<Option<(usize, 
 }
 fn is_space(c: char) -> bool { c.is_whitespace() || matches!(c, '\x1c'..='\x1f') }
 fn strip_text(t: &str, set: Option<&str>, left: bool, right: bool) -> String {
-    let f = |c: char| match set { Some(x) => x.contains(c), None => is_space(c) };
+    let big: Option<std::collections::HashSet<char>> = set.filter(|x| x.len() > 32).map(|x| x.chars().collect());
+    let f = |c: char| match (set, &big) { (_, Some(b)) => b.contains(&c), (Some(x), None) => x.contains(c), _ => is_space(c) };
     let mut r = t;
     if left { r = r.trim_start_matches(f) }
     if right { r = r.trim_end_matches(f) }
@@ -502,12 +505,12 @@ fn casefold(t: &str) -> String {
     o
 }
 fn pad(vm: &mut Vm, t: &Rc<PStr>, args: &[Val], n: Sym) -> R<Val> {
-    let w = vm.index(&args[0])?.max(0) as usize;
+    let w = crate::val::us(vm.index(&args[0])?.max(0));
     let fill = match args.get(1) { Some(f) => { let f = vm.want_str(f, "The fill character")?; if f.len() != 1 { return vm.type_err("The fill character must be exactly one character long") } f.s.chars().next().unwrap_or(' ') } None => ' ' };
     let len = t.len();
     if w <= len { return Ok(Val::Str(t.clone())) }
     let k = w - len;
-    vm.room(w * fill.len_utf8())?;
+    vm.room(w.saturating_mul(4))?;
     let left = match n { s::ljust => 0, s::rjust => k, _ => k / 2 + (k & w & 1) };
     let mut o = String::with_capacity(t.s.len() + k * fill.len_utf8());
     o.extend(std::iter::repeat_n(fill, left));
@@ -534,15 +537,16 @@ pub fn split_lines(t: &str, keep: bool) -> Vec<&str> {
 fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
     let x = &t.s;
     let name = |vm: &Vm| vm.nm(n).to_string();
-    vm.tick(x.len() as u64 / 32)?;
+    vm.tick(if matches!(n, s::startswith | s::endswith) { 1 } else { x.len() as u64 / 32 })?;
     let need = |vm: &mut Vm, i: usize| -> R<Rc<PStr>> { match args.get(i) { Some(v) => match v.as_str() { Some(t) => Ok(t.clone()), None => { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(v)); vm.type_err(if args.len() == 1 { format!("{m}() argument must be str, not {ty}") } else { format!("{m}() argument {} must be str, not {ty}", i + 1) }) } }, None => { let m = vm.nm(n).to_string(); vm.type_err(format!("{m}() takes at least {} argument ({} given)", i + 1, args.len())) } } };
     let all = |f: &dyn Fn(char) -> bool| Val::Bool(!x.is_empty() && x.chars().all(f));
     Ok(Some(match n {
         s::upper => { vm.room(x.len())?; Val::string(x.to_uppercase()) }
         s::lower => { vm.room(x.len())?; Val::string(x.to_lowercase()) }
-        s::casefold => Val::string(casefold(x)),
+        s::casefold => { vm.room(x.len())?; Val::string(casefold(x)) }
         s::strip | s::lstrip | s::rstrip => {
             let set = match args.first() { Some(v) if !v.is_none() => match v.as_str() { Some(t) => Some(t.clone()), None => { let m = name(vm); return vm.type_err(format!("{m} arg must be None or str")) } }, _ => None };
+            if let Some(t) = &set { vm.tick(t.s.len() as u64 / 8)? }
             let r = strip_text(x, set.as_ref().map(|t| t.s.as_str()), n != s::rstrip, n != s::lstrip);
             if r.len() == x.len() { Val::Str(t.clone()) } else { Val::string(r) }
         }
@@ -550,6 +554,9 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             let sep = match opt(args, kw, 0, s::sep) { Some(v) if !v.is_none() => match v.as_str() { Some(t) => Some(t.clone()), None => { let ty = vm.type_name(v); return vm.type_err(format!("must be str or None, not {ty}")) } }, _ => None };
             let max = match opt(args, kw, 1, s::maxsplit) { Some(v) => vm.index(v)?, None => -1 };
             let max = if max < 0 { usize::MAX } else { max as usize };
+            // the pieces, before they exist
+            let pieces = match &sep { Some(p) if !p.s.is_empty() => x.matches(p.s.as_str()).count(), _ => x.split_ascii_whitespace().count() };
+            vm.room(pieces.min(max).saturating_add(1).saturating_mul(80))?;
             let mut out: Vec<Val> = vec![];
             match &sep {
                 Some(p) if p.s.is_empty() => return vm.value_err("empty separator"),
@@ -570,10 +577,9 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
                     out.reverse();
                 }
             }
-            vm.room(out.len() * 80)?;
             Val::list(out)
         }
-        s::splitlines => { let keep = match opt(args, kw, 0, s::keepends) { Some(v) => vm.truth(v)?, None => false }; Val::list(split_lines(x, keep).into_iter().map(Val::str).collect()) }
+        s::splitlines => { let keep = match opt(args, kw, 0, s::keepends) { Some(v) => vm.truth(v)?, None => false }; vm.room((x.bytes().filter(|b| matches!(b, 10..=13 | 28..=30 | 0xc2 | 0xe2)).count() + 1) * 80)?; Val::list(split_lines(x, keep).into_iter().map(Val::str).collect()) }
         s::join => {
             vm.arity("str.join", args, 1, 1, kw, &[])?;
             if !vm.is_iterable(&args[0]) { return vm.type_err("can only join an iterable") }
@@ -590,6 +596,7 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             vm.arity("replace", args, 2, 3, kw, &[s::count])?;
             let (a, b) = (need(vm, 0)?, need(vm, 1)?);
             let c = match opt(args, kw, 2, s::count) { Some(v) => vm.index(v)?, None => -1 };
+            vm.tick(a.s.len() as u64 / 32)?;
             let hits = if a.s.is_empty() { t.len() + 1 } else { x.matches(a.s.as_str()).count() };
             let hits = if c < 0 { hits } else { hits.min(c as usize) };
             if hits == 0 { return Ok(Some(Val::Str(t.clone()))) }
@@ -610,8 +617,8 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             let test = |p: &str| match r { Some((a, b)) => if n == s::startswith { x[a..b].starts_with(p) } else { x[a..b].ends_with(p) }, None => false };
             let bad = |vm: &mut Vm, v: &Val| { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(v)); vm.type_err(format!("{m} first arg must be str or a tuple of str, not {ty}")) };
             match args[0].base() {
-                Val::Str(p) => Val::Bool(test(&p.s)),
-                Val::Tuple(ps) => { let mut ok = false; for p in ps.iter() { match p.as_str() { Some(p) => ok |= test(&p.s), None => return bad(vm, p) } } Val::Bool(ok) }
+                Val::Str(p) => { vm.tick(p.s.len() as u64 / 256)?; Val::Bool(test(&p.s)) }
+                Val::Tuple(ps) => { let mut ok = false; for p in ps.iter() { match p.as_str() { Some(p) => { vm.tick(1 + p.s.len() as u64 / 256)?; ok |= test(&p.s) } None => return bad(vm, p) } } Val::Bool(ok) }
                 _ => return bad(vm, &args[0]),
             }
         }
@@ -627,12 +634,12 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
         s::isidentifier => { let mut c = x.chars(); Val::Bool(c.next().is_some_and(id_start) && c.all(id_continue)) }
         s::isprintable => Val::Bool(x.chars().all(printable)),
         s::isascii => Val::Bool(x.is_ascii()),
-        s::title => Val::string(title_case(x)),
+        s::title => { vm.tick(x.len() as u64 / 8)?; Val::string(title_case(x)) }
         s::capitalize => { let mut o = String::with_capacity(x.len()); let mut c = x.chars(); if let Some(f) = c.next() { upper_first(f, &mut o) } o.push_str(&c.as_str().to_lowercase()); Val::string(o) }
-        s::swapcase => Val::string(x.chars().flat_map(|c| if c.is_uppercase() { c.to_lowercase().collect::<Vec<_>>() } else if c.is_lowercase() { c.to_uppercase().collect() } else { vec![c] }).collect()),
+        s::swapcase => { vm.tick(x.len() as u64 / 8)?; Val::string(x.chars().flat_map(|c| if c.is_uppercase() { c.to_lowercase().collect::<Vec<_>>() } else if c.is_lowercase() { c.to_uppercase().collect() } else { vec![c] }).collect()) }
         s::center | s::ljust | s::rjust => { vm.arity(&name(vm), args, 1, 2, kw, &[])?; return pad(vm, t, args, n).map(Some) }
         s::zfill => {
-            let w = vm.index(&args[0])?.max(0) as usize;
+            let w = crate::val::us(vm.index(&args[0])?.max(0));
             let len = t.len();
             if w <= len { return Ok(Some(Val::Str(t.clone()))) }
             vm.room(w)?;
@@ -668,16 +675,17 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             match if n == s::partition { x.split_once(p.s.as_str()) } else { x.rsplit_once(p.s.as_str()) } { Some((a, b)) => Val::tuple(vec![Val::str(a), Val::Str(p), Val::str(b)]), None if n == s::partition => Val::tuple(vec![Val::Str(t.clone()), e(), e()]), None => Val::tuple(vec![e(), e(), Val::Str(t.clone())]) }
         }
         s::expandtabs => {
-            let w = match opt(args, kw, 0, s::tabsize) { Some(v) => vm.index(v)?.max(0) as usize, None => 8 };
+            let w = match opt(args, kw, 0, s::tabsize) { Some(v) => crate::val::us(vm.index(v)?.max(0)), None => 8 };
             vm.room(x.matches('\t').count().saturating_mul(w))?;
             let (mut o, mut col) = (String::new(), 0);
             for c in x.chars() { match c { '\t' => if w > 0 { let k = w - col % w; o.extend(std::iter::repeat_n(' ', k)); col += k }, '\n' | '\r' => { o.push(c); col = 0 } c => { o.push(c); col += 1 } } }
             Val::string(o)
         }
         s::translate => {
-            let mut o = String::with_capacity(x.len());
+            let (mut o, mut paid) = (String::with_capacity(x.len()), 0);
             for c in x.chars() {
-                vm.tick(1)?;
+                vm.tick(6)?;
+                vm.grown(o.len(), &mut paid)?;
                 let r = vm.getitem(&args[0], &Val::Int(c as i64));
                 match vm.catch(r, s::LookupError)? { None => o.push(c), Some(Val::None) => {} Some(v) => match v.base() { Val::Int(k) => o.push(char::from_u32(*k as u32).unwrap_or('\u{fffd}')), Val::Str(r) => o.push_str(&r.s), _ => return vm.type_err("character mapping must return integer, None or str") } }
             }
@@ -751,6 +759,7 @@ fn format_text(vm: &mut Vm, t: &str, args: &[Val], kw: Kw, map: Option<&Val>, au
 pub fn sort(vm: &mut Vm, items: Vec<Val>, key: Option<&Val>, reverse: bool) -> R<Vec<Val>> {
     let n = items.len();
     vm.tick(n as u64 * (usize::BITS - n.leading_zeros()) as u64 / 4)?;
+    vm.room(n * 24)?;
     let keys: Option<Vec<Val>> = match key { Some(f) if !f.is_none() => { let mut k = Vec::with_capacity(n); for x in &items { k.push(vm.call1(f, x)?) } Some(k) } _ => None };
     let k = keys.as_ref().unwrap_or(&items);
     // plain keys sort without the VM
@@ -760,7 +769,7 @@ pub fn sort(vm: &mut Vm, items: Vec<Val>, key: Option<&Val>, reverse: bool) -> R
     let floats = !ints && !strs && k.iter().all(|v| match v { Val::Float(f) => !f.is_nan(), Val::Int(n) => n.unsigned_abs() < 1 << 53, _ => false });
     let ord = |o: std::cmp::Ordering| if reverse { o.reverse() } else { o };
     if ints { let v: Vec<i64> = k.iter().map(|v| if let Val::Int(n) = v { *n } else { 0 }).collect(); idx.sort_by(|a, b| ord(v[*a as usize].cmp(&v[*b as usize]))) }
-    else if strs { let v: Vec<&str> = k.iter().map(|v| if let Val::Str(t) = v { t.s.as_str() } else { "" }).collect(); idx.sort_by(|a, b| ord(v[*a as usize].cmp(v[*b as usize]))) }
+    else if strs { let v: Vec<&str> = k.iter().map(|v| if let Val::Str(t) = v { t.s.as_str() } else { "" }).collect(); let all: usize = v.iter().map(|t| t.len()).sum(); vm.tick(all as u64 / 256 * (usize::BITS - n.leading_zeros()) as u64)?; idx.sort_by(|a, b| ord(v[*a as usize].cmp(v[*b as usize]))) }
     else if floats { let v: Vec<f64> = k.iter().map(|v| match v { Val::Float(f) => *f, Val::Int(n) => *n as f64, _ => 0.0 }).collect(); idx.sort_by(|a, b| ord(v[*a as usize].partial_cmp(&v[*b as usize]).unwrap_or(std::cmp::Ordering::Equal))) }
     else {
         // merge sort: stable, never confused by inconsistent user comparisons
@@ -796,12 +805,12 @@ fn list_method(vm: &mut Vm, l: &Rc<ListObj>, n: Sym, args: &[Val], kw: Kw) -> R<
     Ok(Some(match n {
         s::append => { vm.arity("list.append", args, 1, 1, kw, &[])?; l.note(&args[0]); l.v.borrow_mut().push(args[0].clone()); Val::None }
         s::extend => { vm.arity("list.extend", args, 1, 1, kw, &[])?; let xs = vm.collect(&args[0])?; vm.grow(l, xs)?; Val::None }
-        s::insert => { vm.arity("insert", args, 2, 2, kw, &[])?; let len = l.v.borrow().len() as i64; let i = vm.index(&args[0])?; let i = if i < 0 { (i + len).max(0) } else { i.min(len) }; vm.tick((len - i) as u64 / 64)?; l.note(&args[1]); l.v.borrow_mut().insert(i as usize, args[1].clone()); Val::None }
+        s::insert => { vm.arity("insert", args, 2, 2, kw, &[])?; let i = vm.index(&args[0])?; let len = l.v.borrow().len() as i64; let i = if i < 0 { (i + len).max(0) } else { i.min(len) }; vm.tick((len - i) as u64 / 64)?; l.note(&args[1]); l.v.borrow_mut().insert(i as usize, args[1].clone()); Val::None }
         s::pop => {
             vm.arity("pop", args, 0, 1, kw, &[])?;
+            let i = match args.first() { Some(v) => vm.index(v)?, None => -1 };
             let len = l.v.borrow().len() as i64;
             if len == 0 { return vm.err(s::IndexError, "pop from empty list") }
-            let i = match args.first() { Some(v) => vm.index(v)?, None => -1 };
             let i = if i < 0 { i + len } else { i };
             if i < 0 || i >= len { return vm.err(s::IndexError, "pop index out of range") }
             vm.tick((len - i) as u64 / 64)?;
@@ -892,10 +901,11 @@ fn set_method(vm: &mut Vm, me: &Val, x: &Rc<SetObj>, n: Sym, args: &[Val], kw: K
         s::pop if !frozen => { let v = x.t.borrow_mut().pop(); match v { Some(v) => v, None => { let e = vm.exc(s::KeyError, vec![Val::str("pop from an empty set")]); return Err(Box::new(Er::Exc(e))) } } }
         s::clear if !frozen => { let t = std::mem::take(&mut *x.t.borrow_mut()); drop(t); Val::None }
         s::update if !frozen => { for a in args { vm.set_update(x, a)? } Val::None }
-        s::copy => if frozen { me.clone() } else { Val::set(SetTable::copy_of(&x.t.borrow()), false) },
-        s::union => { let o = SetObj::new(SetTable::copy_of(&x.t.borrow()), frozen); for a in args { vm.set_update(&o, a)? } Val::Set(o) }
+        s::copy => if frozen { me.clone() } else { vm.room(x.t.borrow().t.len() * 24)?; Val::set(SetTable::copy_of(&x.t.borrow()), false) },
+        s::union => { vm.room(x.t.borrow().t.len() * 24)?; let o = SetObj::new(SetTable::copy_of(&x.t.borrow()), frozen); for a in args { vm.set_update(&o, a)? } Val::Set(o) }
         s::intersection | s::difference | s::symmetric_difference => {
             let op = match n { s::intersection => BinOp::And, s::difference => BinOp::Sub, _ => BinOp::Xor };
+            vm.room(x.t.borrow().t.len() * 24)?;
             let mut r = Val::Set(SetObj::new(SetTable::copy_of(&x.t.borrow()), frozen));
             for a in args { let a = vm.to_set(a)?; if let Val::Set(c) = &r { r = vm.set_op(op, &c.clone(), &a, frozen)? } }
             r
@@ -938,7 +948,7 @@ fn num_method(vm: &mut Vm, v: &Val, n: Sym, args: &[Val], kw: Kw) -> R<Option<Va
             if len < 0 { return vm.value_err("length argument must be non-negative") }
             let order = match opt(args, kw, 1, s::byteorder) { Some(v) => vm.want_str(v, "byteorder")?.s.clone(), None => "big".into() };
             let signed = match kw_get(kw, s::signed) { Some(v) => vm.truth(v)?, None => false };
-            vm.room(len as usize)?;
+            vm.room(crate::val::us(len))?;
             let b = to_big(&x);
             if b.is_negative() && !signed { return vm.err(s::OverflowError, "can't convert negative int to unsigned") }
             let bits = if b.is_negative() { b.not().bit_length() } else { b.bit_length() } + signed as u64;
@@ -955,10 +965,23 @@ fn num_method(vm: &mut Vm, v: &Val, n: Sym, args: &[Val], kw: Kw) -> R<Option<Va
 
 // ------------------------------------------------------------------------------------------ bytes
 
-fn find_bytes(h: &[u8], n: &[u8], rev: bool) -> Option<usize> {
+pub fn find_bytes(h: &[u8], n: &[u8], rev: bool) -> Option<usize> {
     if n.is_empty() { return Some(if rev { h.len() } else { 0 }) }
     if n.len() > h.len() { return None }
-    if rev { h.windows(n.len()).rposition(|w| w == n) } else { h.windows(n.len()).position(|w| w == n) }
+    if n.len() == 1 { return if rev { h.iter().rposition(|c| *c == n[0]) } else { h.iter().position(|c| *c == n[0]) } }
+    // Knuth-Morris-Pratt from either end: linear for every input
+    let (l, m) = (h.len(), n.len());
+    let at = |s: &[u8], i: usize| if rev { s[s.len() - 1 - i] } else { s[i] };
+    let mut back = vec![0usize; m];
+    let mut k = 0;
+    for i in 1..m { while k > 0 && at(n, i) != at(n, k) { k = back[k - 1] } if at(n, i) == at(n, k) { k += 1 } back[i] = k }
+    k = 0;
+    for i in 0..l {
+        while k > 0 && at(h, i) != at(n, k) { k = back[k - 1] }
+        if at(h, i) == at(n, k) { k += 1 }
+        if k == m { return Some(if rev { l - 1 - i } else { i + 1 - m }) }
+    }
+    None
 }
 pub fn decode(vm: &mut Vm, b: &[u8], enc: &str, errs: &str) -> R<Val> {
     vm.room(b.len())?;
@@ -1013,7 +1036,7 @@ fn byte_range(vm: &mut Vm, args: &[Val], i: usize, len: usize) -> R<Option<(usiz
     let (a, e) = (g(i, 0)?, g(i + 1, len)?.min(len));
     Ok(if a > e { None } else { Some((a as usize, e as usize)) })
 }
-fn hex_text(vm: &mut Vm, b: &[u8], args: &[Val]) -> R<String> {
+pub(crate) fn hex_text(vm: &mut Vm, b: &[u8], args: &[Val]) -> R<String> {
     let sep = match args.first() {
         Some(v) if !v.is_none() => {
             let t: String = match v.as_str() { Some(t) => t.s.clone(), None => match vm.bytes_of(v) { Some(x) => x.iter().map(|c| *c as char).collect(), None => return vm.type_err("sep must be str or bytes.") } };
@@ -1026,17 +1049,18 @@ fn hex_text(vm: &mut Vm, b: &[u8], args: &[Val]) -> R<String> {
     let per = match args.get(1) { Some(v) => vm.index(v)?, None => 1 };
     let (len, k) = (b.len(), per.unsigned_abs() as usize);
     vm.room(len * 3)?;
+    vm.tick(len as u64 / 4)?;
     let mut o = String::with_capacity(len * 3);
     for (i, x) in b.iter().enumerate() {
         // a positive group size counts from the right end, a negative one from the left
         if i > 0 && k > 0 && (if per > 0 { (len - i) % k == 0 } else { i % k == 0 }) { o.push_str(&sep) }
-        o.push_str(&format!("{x:02x}"));
+        for d in [x >> 4, x & 15] { o.push(char::from_digit(d.into(), 16).unwrap_or('0')) }
     }
     Ok(o)
 }
 fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
     let make = |v: Vec<u8>| if cell.is_some() { Val::other(Other::ByteArray(v.into())) } else { Val::bytes(v) };
-    vm.tick(b.len() as u64 / 32)?;
+    vm.tick(if matches!(n, s::startswith | s::endswith) { 1 } else { b.len() as u64 / 32 })?;
     let need = |vm: &mut Vm, i: usize| -> R<Vec<u8>> { match args.get(i) { Some(v) => match vm.bytes_of(v) { Some(b) => Ok(b), None => { let t = vm.type_name(v); vm.type_err(format!("a bytes-like object is required, not '{t}'")) } }, None => { let m = vm.nm(n).to_string(); vm.type_err(format!("{m}() takes at least 1 argument (0 given)")) } } };
     // searches also take one byte as an int
     let needle = |vm: &mut Vm| -> R<Vec<u8>> { match args.first().map(|v| v.base()) { Some(Val::Int(k)) => if (0..256).contains(k) { Ok(vec![*k as u8]) } else { vm.value_err("byte must be in range(0, 256)") }, _ => need(vm, 0) } };
@@ -1051,7 +1075,7 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
                 let Some(h) = h else { return Ok(Some(Val::Int(0))) };
                 if p.is_empty() { return Ok(Some(Val::Int(h.len() as i64 + 1))) }
                 let (mut c, mut i) = (0, 0);
-                while let Some(j) = find_bytes(&h[i..], &p, false) { vm.tick(1)?; c += 1; i += j + p.len() }
+                while let Some(j) = find_bytes(&h[i..], &p, false) { vm.tick(1 + p.len() as u64 / 8)?; c += 1; i += j + p.len() }
                 return Ok(Some(Val::Int(c)));
             }
             match h.and_then(|h| find_bytes(h, &p, matches!(n, s::rfind | s::rindex))) { Some(i) => Val::Int((i + a) as i64), None if matches!(n, s::index | s::rindex) => return vm.value_err("subsection not found"), None => Val::Int(-1) }
@@ -1061,7 +1085,7 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
             let Some(first) = args.first() else { return need(vm, 0).map(|_| None) };
             let items: Vec<Val> = match first { Val::Tuple(t) => t.to_vec(), v => vec![v.clone()] };
             let mut ps = vec![];
-            for x in &items { match vm.bytes_of(x) { Some(p) => ps.push(p), None => { let t = vm.type_name(x); return vm.type_err(format!("{what} first arg must be bytes or a tuple of bytes, not {t}")) } } }
+            for x in &items { vm.tick(1)?; match vm.bytes_of(x) { Some(p) => ps.push(p), None => { let t = vm.type_name(x); return vm.type_err(format!("{what} first arg must be bytes or a tuple of bytes, not {t}")) } } }
             let found = match byte_range(vm, args, 1, b.len())? { Some((a, e)) => ps.iter().any(|p| if n == s::startswith { b[a..e].starts_with(p) } else { b[a..e].ends_with(p) }), None => false };
             Val::Bool(found)
         }
@@ -1076,7 +1100,8 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
                 if p.is_empty() { return vm.value_err("empty separator") }
                 while out.len() < max {
                     let Some(j) = find_bytes(rest, &p, right) else { break };
-                    vm.tick(1)?;
+                    vm.tick(8 + p.len() as u64 / 8)?;
+                    if out.len() % 256 == 0 { vm.room(256 * 80)? }
                     if right { out.push(make(rest[j + p.len()..].to_vec())); rest = &rest[..j] } else { out.push(make(rest[..j].to_vec())); rest = &rest[j + p.len()..] }
                 }
                 out.push(make(rest.to_vec()));
@@ -1085,7 +1110,8 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
                     if right { while rest.last().is_some_and(byte_space) { rest = &rest[..rest.len() - 1] } } else { while rest.first().is_some_and(byte_space) { rest = &rest[1..] } }
                     if rest.is_empty() { break }
                     if out.len() >= max { out.push(make(rest.to_vec())); break }
-                    vm.tick(1)?;
+                    vm.tick(8)?;
+                    if out.len() % 256 == 0 { vm.room(256 * 80)? }
                     if right { let i = rest.iter().rposition(byte_space).map_or(0, |i| i + 1); out.push(make(rest[i..].to_vec())); rest = &rest[..i] } else { let i = rest.iter().position(byte_space).unwrap_or(rest.len()); out.push(make(rest[..i].to_vec())); rest = &rest[i..] }
                 }
             }
@@ -1098,7 +1124,8 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
             while i < b.len() {
                 let j = i + b[i..].iter().position(|c| matches!(c, b'\n' | b'\r')).unwrap_or(b.len() - i);
                 let e = if j == b.len() { j } else if b[j] == b'\r' && b.get(j + 1) == Some(&b'\n') { j + 2 } else { j + 1 };
-                vm.tick(1)?;
+                vm.tick(8)?;
+                if out.len() % 256 == 0 { vm.room(256 * 80)? }
                 out.push(make(b[i..if keep { e } else { j }].to_vec()));
                 i = e;
             }
@@ -1106,10 +1133,10 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
         }
         s::expandtabs => {
             let t = match args.first() { Some(v) => vm.index(v)?, None => 8 };
-            let (mut o, mut col) = (vec![], 0usize);
+            let (mut o, mut col, mut paid) = (vec![], 0usize, 0);
             for &c in b {
                 match c {
-                    b'\t' => if t > 0 { let k = t as usize - col % t as usize; vm.room(o.len().saturating_add(k))?; o.extend(std::iter::repeat_n(b' ', k)); col += k },
+                    b'\t' => if t > 0 { let t = crate::val::us(t); let k = t - col % t; vm.room(k)?; vm.grown(o.len(), &mut paid)?; o.extend(std::iter::repeat_n(b' ', k)); col += k },
                     b'\n' | b'\r' => { o.push(c); col = 0 }
                     _ => { o.push(c); col += 1 }
                 }
@@ -1118,27 +1145,29 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
         }
         s::strip | s::lstrip | s::rstrip => {
             let set = match args.first() { Some(v) if !v.is_none() => need(vm, 0)?, _ => b" \t\n\r\x0b\x0c".to_vec() };
+            let mut has = [false; 256];
+            for c in &set { has[*c as usize] = true }
             let (mut i, mut j) = (0, b.len());
-            if n != s::rstrip { while i < j && set.contains(&b[i]) { i += 1 } }
-            if n != s::lstrip { while j > i && set.contains(&b[j - 1]) { j -= 1 } }
+            if n != s::rstrip { while i < j && has[b[i] as usize] { i += 1 } }
+            if n != s::lstrip { while j > i && has[b[j - 1] as usize] { j -= 1 } }
             make(b[i..j].to_vec())
         }
         s::join => {
             let Some(it) = args.first() else { return need(vm, 0).map(|_| None) };
-            let mut o = vec![];
-            for (i, x) in vm.collect(it)?.iter().enumerate() { if i > 0 { o.extend_from_slice(b) } match vm.bytes_of(x) { Some(y) => o.extend(y), None => { let t = vm.type_name(x); return vm.type_err(format!("sequence item {i}: expected a bytes-like object, {t} found")) } } vm.room(o.len())? }
+            let (mut o, mut paid) = (vec![], 0);
+            for (i, x) in vm.collect(it)?.iter().enumerate() { if i > 0 { o.extend_from_slice(b) } match vm.bytes_of(x) { Some(y) => o.extend(y), None => { let t = vm.type_name(x); return vm.type_err(format!("sequence item {i}: expected a bytes-like object, {t} found")) } } vm.tick(1)?; vm.grown(o.len(), &mut paid)? }
             make(o)
         }
         s::replace => {
             let (p, q) = (need(vm, 0)?, need(vm, 1)?);
             let max = match args.get(2) { Some(v) => vm.index(v)?, None => -1 };
             let max = if max < 0 { usize::MAX } else { max as usize };
-            let (mut o, mut i, mut done) = (vec![], 0, 0);
+            let (mut o, mut i, mut done, mut paid) = (vec![], 0, 0, 0);
             if p.is_empty() {
-                while done < max && done <= b.len() { o.extend_from_slice(&q); if done < b.len() { o.push(b[done]) } done += 1; vm.room(o.len())? }
+                while done < max && done <= b.len() { o.extend_from_slice(&q); if done < b.len() { o.push(b[done]) } done += 1; vm.tick(1)?; vm.grown(o.len(), &mut paid)? }
                 i = done.min(b.len());
             } else {
-                while done < max { let Some(j) = find_bytes(&b[i..], &p, false) else { break }; o.extend_from_slice(&b[i..i + j]); o.extend_from_slice(&q); i += j + p.len(); done += 1; vm.room(o.len())? }
+                while done < max { let Some(j) = find_bytes(&b[i..], &p, false) else { break }; o.extend_from_slice(&b[i..i + j]); o.extend_from_slice(&q); i += j + p.len(); done += 1; vm.tick(1 + p.len() as u64 / 8)?; vm.grown(o.len(), &mut paid)? }
             }
             o.extend_from_slice(&b[i..]);
             make(o)
@@ -1172,7 +1201,9 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
             let tab = if args.first().is_some_and(Val::is_none) { None } else { Some(need(vm, 0)?) };
             if tab.as_ref().is_some_and(|t| t.len() != 256) { return vm.value_err("translation table must be 256 characters long") }
             let del = if args.len() > 1 { need(vm, 1)? } else { vec![] };
-            make(b.iter().filter(|c| !del.contains(c)).map(|c| tab.as_ref().and_then(|t| t.get(*c as usize).copied()).unwrap_or(*c)).collect())
+            let mut gone = [false; 256];
+            for c in &del { gone[*c as usize] = true }
+            make(b.iter().filter(|c| !gone[**c as usize]).map(|c| tab.as_ref().and_then(|t| t.get(*c as usize).copied()).unwrap_or(*c)).collect())
         }
         _ => return Ok(None),
     }))
@@ -1263,6 +1294,7 @@ pub fn deque_push(o: &Rc<OtherObj>, v: Val, left: bool) {
     drop(old);
 }
 fn deque_method(vm: &mut Vm, o: &Rc<OtherObj>, d: &std::cell::RefCell<VecDeque<Val>>, max: Option<usize>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
+    if matches!(n, s::rotate | s::reverse | s::insert | s::copy | s::count | s::index | s::remove) { let k = d.borrow().len(); vm.tick(k as u64 / 16)?; if n != s::reverse && n != s::insert && n != s::rotate { vm.room(k * 16)? } }
     let items = || d.borrow().iter().cloned().collect::<Vec<_>>();
     Ok(Some(match n {
         s::append | s::appendleft => { vm.arity("append", args, 1, 1, kw, &[])?; deque_push(o, args[0].clone(), n == s::appendleft); Val::None }
@@ -1272,9 +1304,9 @@ fn deque_method(vm: &mut Vm, o: &Rc<OtherObj>, d: &std::cell::RefCell<VecDeque<V
         s::clear => { let v = std::mem::take(&mut *d.borrow_mut()); drop(v); Val::None }
         s::copy => Val::other(Other::Deque(d.borrow().clone().into(), max)),
         s::reverse => { d.borrow_mut().make_contiguous().reverse(); Val::None }
-        s::count => { let mut c = 0; for x in items() { if vm.eq(&x, &args[0])? { c += 1 } } Val::Int(c) }
+        s::count => { let mut c = 0; for x in items() { vm.tick(1)?; if vm.eq(&x, &args[0])? { c += 1 } } Val::Int(c) }
         s::index => { let t = vm.repr(&args[0])?; return vm.find_in(&items(), args, &format!("{t} is not in deque")).map(Some) }
-        s::insert => { if max.is_some_and(|m| d.borrow().len() >= m) { return vm.err(s::IndexError, "deque already at its maximum size") } let len = d.borrow().len() as i64; let i = vm.index(&args[0])?; let i = if i < 0 { (i + len).max(0) } else { i.min(len) }; o.note(&args[1]); d.borrow_mut().insert(i as usize, args[1].clone()); Val::None }
+        s::insert => { if max.is_some_and(|m| d.borrow().len() >= m) { return vm.err(s::IndexError, "deque already at its maximum size") } let i = vm.index(&args[0])?; let len = d.borrow().len() as i64; let i = if i < 0 { (i + len).max(0) } else { i.min(len) }; o.note(&args[1]); d.borrow_mut().insert(i as usize, args[1].clone()); Val::None }
         s::remove => { for (i, x) in items().iter().enumerate() { if vm.eq(x, &args[0])? { d.borrow_mut().remove(i); return Ok(Some(Val::None)) } } let t = format!("{} is not in deque", vm.repr(&args[0])?); return vm.value_err(t) }
         s::__reversed__ => Val::iter(It::DequeRev(o.clone(), d.borrow().len())),
         _ => return Ok(None),
@@ -1286,11 +1318,12 @@ fn other_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, args: &[Val], k
         Other::Complex(a, b) => crate::cplx::method(vm, me, (*a, *b), n),
         Other::Deque(d, max) => deque_method(vm, o, d, *max, n, args, kw),
         Other::ByteArray(b) => {
+            if !matches!(n, s::append | s::clear) { let k = b.borrow().len(); vm.tick(k as u64 / 256)?; if n == s::copy { vm.room(k)? } }
             Ok(Some(match n {
                 s::append => { let v = vm.index(&args[0])?; if !(0..256).contains(&v) { return vm.value_err("byte must be in range(0, 256)") } b.borrow_mut().push(v as u8); Val::None }
                 s::extend => { let v = match vm.bytes_of(&args[0]) { Some(v) => v, None => vm.byte_list(&args[0])? }; vm.room(v.len())?; b.borrow_mut().extend(v); Val::None }
-                s::pop => { let len = b.borrow().len() as i64; if len == 0 { return vm.err(s::IndexError, "pop from empty bytearray") } let i = match args.first() { Some(v) => vm.index(v)?, None => -1 }; let i = if i < 0 { i + len } else { i }; if i < 0 || i >= len { return vm.err(s::IndexError, "pop index out of range") } let v = b.borrow_mut().remove(i as usize); Val::Int(v as i64) }
-                s::insert => { let len = b.borrow().len() as i64; let i = vm.index(&args[0])?; let v = vm.index(&args[1])?; if !(0..256).contains(&v) { return vm.value_err("byte must be in range(0, 256)") } b.borrow_mut().insert(if i < 0 { (i + len).max(0) } else { i.min(len) } as usize, v as u8); Val::None }
+                s::pop => { let i = match args.first() { Some(v) => vm.index(v)?, None => -1 }; let len = b.borrow().len() as i64; if len == 0 { return vm.err(s::IndexError, "pop from empty bytearray") } let i = if i < 0 { i + len } else { i }; if i < 0 || i >= len { return vm.err(s::IndexError, "pop index out of range") } let v = b.borrow_mut().remove(i as usize); Val::Int(v as i64) }
+                s::insert => { let i = vm.index(&args[0])?; let v = vm.index(&args[1])?; let len = b.borrow().len() as i64; if !(0..256).contains(&v) { return vm.value_err("byte must be in range(0, 256)") } b.borrow_mut().insert(if i < 0 { (i + len).max(0) } else { i.min(len) } as usize, v as u8); Val::None }
                 s::remove => { let v = vm.index(&args[0])?; let p = b.borrow().iter().position(|x| *x as i64 == v); match p { Some(p) => { b.borrow_mut().remove(p); } None => return vm.value_err("value not found in bytearray") } Val::None }
                 s::clear => { b.borrow_mut().clear(); Val::None }
                 s::reverse => { b.borrow_mut().reverse(); Val::None }
@@ -1303,6 +1336,7 @@ fn other_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, args: &[Val], k
             if n == s::release { m.released.set(true); return Ok(Some(Val::None)) }
             if n == s::__exit__ { m.released.set(true); return Ok(Some(Val::None)) }
             if m.released.get() { return vm.value_err("operation forbidden on released memoryview object") }
+            if n != s::__enter__ { vm.room(m.len)?; vm.tick(m.len as u64 / 64)? }
             Ok(Some(match n {
                 s::__enter__ => me.clone(),
                 s::tobytes => Val::bytes(m.bytes()),
@@ -1365,7 +1399,7 @@ fn other_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, args: &[Val], k
         Other::Hash { alg, data } => Ok(Some(match n {
             s::update => { vm.arity("update", args, 1, 1, kw, &[])?; let Some(b) = vm.bytes_of(&args[0]) else { return vm.type_err("Strings must be encoded before hashing") }; vm.room(b.len())?; data.borrow_mut().extend(b); Val::None }
             s::hexdigest | s::digest => { let d = data.borrow().clone(); vm.tick(d.len() as u64 / 4)?; let h = crate::mods::digest(alg, &d, args.first().and_then(|v| v.small())); if n == s::digest { Val::bytes(h) } else { Val::string(h.iter().map(|b| format!("{b:02x}")).collect()) } }
-            s::copy => Val::other(Other::Hash { alg: alg.clone(), data: data.clone() }),
+            s::copy => { vm.room(data.borrow().len())?; Val::other(Other::Hash { alg: alg.clone(), data: data.clone() }) }
             _ => return Ok(None),
         })),
         Other::Rng(r) => crate::mods::rng_method(vm, r, n, args),
@@ -1481,8 +1515,12 @@ fn template(vm: &mut Vm, re: &Rc<OtherObj>, t: &str) -> R<Vec<Part>> {
     if !lit.is_empty() { out.push(Part::Lit(lit)) }
     Ok(out)
 }
-fn expand(parts: &[Part], t: &PStr, caps: &[usize], o: &mut String) {
+fn expand(vm: &mut Vm, parts: &[Part], t: &PStr, caps: &[usize], o: &mut String) -> R<()> {
+    let mut n = 0;
+    for p in parts { vm.tick(1)?; n += match p { Part::Lit(l) => l.len(), Part::Group(g) => match (caps.get(g * 2), caps.get(g * 2 + 1)) { (Some(a), Some(b)) if *a != usize::MAX && *b != usize::MAX => b - a, _ => 0 } } }
+    vm.room(n)?;
     for p in parts { match p { Part::Lit(l) => o.push_str(l), Part::Group(g) => if let (Some(a), Some(b)) = (caps.get(g * 2), caps.get(g * 2 + 1)) { if *a != usize::MAX && *b != usize::MAX { o.push_str(&t.s[*a..*b]) } } } }
+    Ok(())
 }
 
 fn re_method(vm: &mut Vm, o: &Rc<OtherObj>, n: Sym, args: &[Val], kw: Kw) -> R<Val> {
@@ -1504,6 +1542,7 @@ fn re_method(vm: &mut Vm, o: &Rc<OtherObj>, n: Sym, args: &[Val], kw: Kw) -> R<V
         s::findall => {
             let (mut out, mut at, mut adv) = (vec![], start, false);
             while let Some((c, _)) = re_exec(vm, o, &t, at, end, Mode::Search, adv)? {
+                if out.len() % 64 == 0 { vm.room((64 + r.groups) * 80)? }
                 let e = |v: Option<&str>| text(v.unwrap_or(""));
                 out.push(match r.groups { 0 => e(cap(&t, &c, 0)), 1 => e(cap(&t, &c, 1)), k => Val::tuple((1..=k).map(|g| e(cap(&t, &c, g))).collect()) });
                 adv = c[0] == c[1];
@@ -1518,6 +1557,7 @@ fn re_method(vm: &mut Vm, o: &Rc<OtherObj>, n: Sym, args: &[Val], kw: Kw) -> R<V
             let mut k = 0;
             while max == 0 || k < max {
                 let Some((c, _)) = re_exec(vm, o, &t, at, end, Mode::Search, adv)? else { break };
+                if out.len() % 64 == 0 { vm.room((64 + r.groups) * 80)? }
                 out.push(text(&t.s[from..c[0]]));
                 for g in 1..=r.groups { out.push(cap(&t, &c, g).map_or(Val::None, &text)) }
                 adv = c[0] == c[1];
@@ -1532,7 +1572,7 @@ fn re_method(vm: &mut Vm, o: &Rc<OtherObj>, n: Sym, args: &[Val], kw: Kw) -> R<V
             let Some(repl) = args.first().or_else(|| kw_get(kw, s::repl)) else { return vm.type_err("sub() missing required argument 'repl' (pos 1)") };
             let max = match args.get(2).or_else(|| kw_get(kw, s::count)) { Some(v) => vm.index(v)?, None => 0 };
             let parts = match repl.base() { Val::Str(p) => Some(template(vm, o, &p.s.clone())?), Val::Bytes(p) => { let p: String = p.iter().map(|c| *c as char).collect(); Some(template(vm, o, &p)?) } _ => None };
-            let (mut out, mut from, mut at, mut adv, mut k) = (String::with_capacity(t.s.len()), 0, 0, false, 0);
+            let (mut out, mut from, mut at, mut adv, mut k, mut paid) = (String::with_capacity(t.s.len()), 0, 0, false, 0, 0);
             while max == 0 || k < max {
                 let Some((c, last)) = re_exec(vm, o, &t, at, end, Mode::Search, adv)? else { break };
                 out.push_str(&t.s[from..c[0]]);
@@ -1540,11 +1580,11 @@ fn re_method(vm: &mut Vm, o: &Rc<OtherObj>, n: Sym, args: &[Val], kw: Kw) -> R<V
                 at = c[1];
                 from = c[1];
                 match &parts {
-                    Some(p) => expand(p, &t, &c, &mut out),
+                    Some(p) => expand(vm, p, &t, &c, &mut out)?,
                     None => { let m = Val::other(Other::Match(MatchObj { re: o.clone(), text: t.clone(), caps: c, last, pos: 0, end })); let v = vm.call1(repl, &m)?; match re_text(vm, &v, is_bytes) { Ok(x) => out.push_str(&x.s), Err(_) => { let ty = vm.type_name(&v); return vm.type_err(format!("expected str instance, {ty} found")) } } }
                 }
                 k += 1;
-                if k & 63 == 0 { vm.room(out.len())? }
+                vm.grown(out.len(), &mut paid)?;
             }
             out.push_str(&t.s[from..]);
             let v = if is_bytes { text(&out) } else { Val::string(out) };
@@ -1574,7 +1614,7 @@ fn match_method(vm: &mut Vm, o: &Rc<OtherObj>, m: &MatchObj, n: Sym, args: &[Val
             let (a, b) = (at(m.caps[g * 2]), at(m.caps[g * 2 + 1]));
             match n { s::start => Val::Int(a), s::end => Val::Int(b), _ => Val::tuple(vec![Val::Int(a), Val::Int(b)]) }
         }
-        s::expand => { let t = re_text(vm, &args[0], r.bytes)?; let p = template(vm, &m.re, &t.s)?; let mut b = String::new(); expand(&p, &m.text, &m.caps, &mut b); if r.bytes { re_value(&b, true) } else { Val::string(b) } }
+        s::expand => { let t = re_text(vm, &args[0], r.bytes)?; let p = template(vm, &m.re, &t.s)?; let mut b = String::new(); expand(vm, &p, &m.text, &m.caps, &mut b)?; if r.bytes { re_value(&b, true) } else { Val::string(b) } }
         _ => return Ok(None),
     }))
 }

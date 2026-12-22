@@ -67,3 +67,32 @@ try:
     b'\x80abc'.decode('ascii')
 except UnicodeError as e:
     print(type(e).__name__, e)
+
+# opening a directory, read1, readinto, seek names, closed files
+os.mkdir('adir')
+for mode in ('r', 'w', 'ab'):
+    try:
+        open('adir', mode)
+    except OSError as e:
+        print(type(e).__name__, e.errno, e.strerror, e.filename)
+with open('r1.bin', 'wb') as f:
+    f.write(b'0123456789')
+with open('r1.bin', 'rb') as f:
+    f.seek(-4, os.SEEK_END)
+    print(f.read1(2), f.tell())
+    buf = bytearray(5)
+    print(f.readinto(buf), buf, f.readinto(memoryview(buf)[1:]))
+    print(f.seek(1, os.SEEK_SET), f.seek(1, os.SEEK_CUR), f.read1())
+import io
+for obj in (io.StringIO('x'), io.BytesIO(b'x'), open('r1.bin')):
+    obj.close()
+    try:
+        obj.read()
+    except ValueError as e:
+        print(e)
+import pprint
+pprint.pprint(bytes(range(70)), width=40)
+pprint.pprint([b'ab' * 30, bytearray(b'z' * 50)], width=36)
+import xml.etree.ElementTree as ET
+el = ET.Element('a', {'k': '1'})
+print(el.keys(), el.items())

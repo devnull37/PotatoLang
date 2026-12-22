@@ -770,7 +770,7 @@ impl CodeMode {
             .bool("deterministic", p.deterministic)
             .raw("capabilities", &capabilities)
             .raw("modules", &strs(&mut ptl_py::library().into_iter()))
-            .str("numpy", "np.array/zeros/ones/arange/dot/matmul/sum/mean/... on SIMD tensors with autodiff")
+            .str("numpy", "import numpy as np: arrays (float64 default), broadcasting, indexing, reductions, linalg, fft, random with NumPy's own streams; no float16, complex64, datetime64 or masked arrays")
             .raw("mounts", &mounts)
             .raw("tools", &tools)
             .raw("compiled_cache", &self.cache.borrow().json())

@@ -228,7 +228,7 @@ class _TextFile:
         self.encoding = encoding or 'utf-8'
         self.errors = errors or 'strict'
         self._newline = newline
-        if raw.mode == READ:
+        if raw.readable():
             text = raw.read().decode(self.encoding, self.errors)
             if newline is None:
                 text = text.replace('\r\n', '\n').replace('\r', '\n')
@@ -238,7 +238,7 @@ class _TextFile:
         self.closed = False
 
     def write(self, text):
-        if self.buffer.mode != WRITE:
+        if not self.buffer.writable():
             raise io.UnsupportedOperation('write')
         return self._text.write(text)
 
@@ -247,7 +247,7 @@ class _TextFile:
             self.write(line)
 
     def read(self, size=-1):
-        if self.buffer.mode != READ:
+        if not self.buffer.readable():
             raise io.UnsupportedOperation('not readable')
         return self._text.read(size)
 
@@ -280,16 +280,16 @@ class _TextFile:
         pass
 
     def readable(self):
-        return self.buffer.mode == READ
+        return self.buffer.readable()
 
     def writable(self):
-        return self.buffer.mode == WRITE
+        return self.buffer.writable()
 
     def close(self):
         if self.closed:
             return
         self.closed = True
-        if self.buffer.mode == WRITE:
+        if self.buffer.writable():
             text = self._text.getvalue()
             if self._newline not in (None, '', '\n'):
                 text = text.replace('\n', self._newline)

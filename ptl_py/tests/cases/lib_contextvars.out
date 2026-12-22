@@ -1,0 +1,21 @@
+user anon none <ContextVar name='user' default='anon'> <ContextVar name='req'>
+unset LookupError <ContextVar name='req'>
+2 1 <Token.MISSING> <Token.MISSING> True
+1 <Token used var=<ContextVar name='req'>>
+twice RuntimeError <Token used var=<ContextVar name='req'>> has already been used once
+other var ValueError <Token var=<ContextVar name='req'>> was created by a different ContextVar
+not token TypeError expected an instance of Token, got 5
+name TypeError context variable name must be a str
+after reset LookupError <ContextVar name='req'>
+0 False None d True
+bob anon bob True True 1
+anon 0
+reenter RuntimeError cannot enter context: <_contextvars.Context object> is already entered
+foreign ValueError <Token var=<ContextVar name='user' default='anon'>> was created in a different Context
+5 ContextVar
+[('main', 'a'), ('main', 'b')] main
+('main', 'g') main
+['cb', 'cb'] later
+('custom', 'c') c
+anon
+['anon', 'anon'] top

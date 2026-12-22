@@ -1,0 +1,69 @@
+[3 1 2 0] 2 [[2]
+ [3]]
+[[1 1]
+ [2 2]
+ [3 3]] [[4 5]
+ [4 5]
+ [4 5]] (1, 4, 2) [array([0, 1, 2]), array([3, 4, 5, 6]), array([7, 8, 9])] (array([[0, 1, 2],
+       [0, 1, 2]]), array([[0, 0, 0],
+       [1, 1, 1]]))
+[[0. 0. 0.]
+ [0. 0. 0.]] [1 1 1 1] [[7. 7. 7.]
+ [7. 7. 7.]] (2, 3) [2 2 2 2] [[False False False]
+ [False False False]]
+[0.22199317 0.87073231 0.20671916] [9 4 6 7]
+[[ 9 10 11]
+ [ 3  4  5]
+ [ 0  1  2]
+ [ 6  7  8]]
+[6 5 6 1 3 4] [4 6 5 3] [[0.0823561  0.32651343]
+ [0.14114062 0.74585247]] [[ 0 -2  3]
+ [-4 -5  3]] [[-0.1436532  -0.87845293  0.80019567]
+ [ 0.69282829  0.35441004 -1.94459101]]
+[1.5 3.5 3.5 3.5 1.5] [[4 5]
+ [2 3]
+ [0 1]] [ 478541058389 1096830063091  436799392594] [15 41 98]
+[1. 2. 3. 4.] [28.       10.452504  5.656854  4.329569  4.        4.329569  5.656854
+ 10.452504]
+[2.+0.j 3.+0.j] [[1.        +0.j 0.70710678+0.j]
+ [0.        +0.j 0.70710678+0.j]]
+[[0.169031 0.897085]
+ [0.507093 0.276026]
+ [0.845154 0.345033]] [[5.91608  7.437357]
+ [0.       0.828079]]
+[7.348469 1.      ] True
+[[0.04 0.08]
+ [0.08 0.16]] 1 1.76759188 SlogdetResult(sign=np.float64(1.0), logabsdet=np.float64(1.791759469228055))
+2 2 2 [1.3 3.7]
+(array([1, 2, 1]), array([0., 2., 4., 6.])) (array([0.375, 0.125]), array([1., 3., 5.])) [0.5 3.  0.  0. ]
+[ 1. -0.  1.] [-1. -2.] [0 1 2]
+[[0 5]
+ [1 2]] (np.float64(2.3333333333333335), np.float64(6.0)) [1. 3.] 6.0 0.6666666666666666 [120 460]
+[  0.     1.5  100.25] [     0.000001 123456.      ]
+Machine parameters for int8
+---------------------------------------------------------------
+min = -128
+max = 127
+---------------------------------------------------------------
+ 1.7976931348623157e+308 255 2.2250738585072014e-308
+axis axis 3 is out of bounds for array of dimension 1
+assert failed
+-inf [inf] nan
+[14 38] [[[0 1]
+  [2 3]]
+
+ [[4 5]
+  [6 7]]] [2 8]
+[2.23606798 5.        ] 7.0 5.477225575051661 [[89 55]
+ [55 34]]
+['a' 'b' 'c'] [False  True False] ['no' 'yes' 'no'] <U1 array(['B', 'A', 'C'], dtype='<U1')
+[[1 'a']
+ [2.5 None]] (2, 2) [1 'a']
+[1, 2, 3] (2, 1) 5 3 8
+[1.5 2. ] [0 1 2] [0 1] np.float64(1.5) 3.14 4
+[None None None] [0 0] [None None None]
+[1, 2] (3,) array([0, 1, 2])
+[list([9, 9, 9]) list([3])] array([list([9, 9, 9]), list([3])], dtype=object) (2,)
+2.5; 2; only integer scalar arrays can be converted to a scalar index; 2.50; 2.5; 
+only 0-dimensional arrays can be converted to Python scalars; only 0-dimensional arrays can be converted to Python scalars; only integer scalar arrays can be converted to a scalar index; unsupported format string passed to numpy.ndarray.__format__; 1.5; 
+only 0-dimensional arrays can be converted to Python scalars; only 0-dimensional arrays can be converted to Python scalars; only integer scalar arrays can be converted to a scalar index; unsupported format string passed to numpy.ndarray.__format__; 3; 

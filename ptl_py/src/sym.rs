@@ -44,7 +44,7 @@ syms! {
     __mro_entries__, __subclasses__, __instancecheck__, __subclasscheck__, __copy__, __deepcopy__, __wrapped__, __defaults__,
     __kwdefaults__, __code__, __closure__, __globals__, __func__, __self__, __cause__, __context__, __suppress_context__,
     __traceback__, __notes__, __match_args__, __main__, __all__, __import__, __builtins__, __length_hint__, __sizeof__,
-    __bytes__, __complex__, __dir__, __del__, __post_init__, __abstractmethods__, __orig_bases__, __prepare__, __reduce__,
+    __bytes__, __complex__, __dir__, __del__, __post_init__, __abstractmethods__, __orig_bases__, __prepare__, __reduce__, __reduce_ex__,
     __fspath__, __concat__, __version__, __path__, __spec__, __loader__, __package__, __debug__, __type_params__,
     __array__, __origin__, __args__, __parameters__, __getstate__, __setstate__, __weakref__, __objclass__,
     // builtins and types
@@ -83,7 +83,7 @@ syms! {
     // collections / functools / itertools / misc natives
     defaultdict, Counter, OrderedDict, deque, namedtuple, ChainMap, UserDict, most_common, elements, subtract, total,
     move_to_end, last, appendleft, popleft, extendleft, rotate, maxlen, default_factory, _asdict, _replace, _fields, _make,
-    lru_cache, cache, cache_info, cache_clear, cache_parameters, hash_name, password, salt, iterations, dklen, partial, reduce, wraps, func, keywords, maxsize, typed,
+    lru_cache, cache, cache_info, cache_clear, cache_parameters, maxdigits, hash_name, password, salt, iterations, dklen, partial, reduce, wraps, func, keywords, maxsize, typed,
     read, write, readline, readlines, writelines, seek, tell, truncate, getvalue, closed, readable, writable, seekable,
     search, match_m = "match_m", fullmatch, findall, finditer, sub, subn, group, groups, groupdict, span, string, pattern, flags, repl,
     lastindex, lastgroup, re_ = "re", regs, groupindex, expand, endpos,
@@ -94,8 +94,8 @@ syms! {
     T, dtype, shape, ndim, size, axis, keepdims, tolist, astype, reshape, mean, std, var, dot, flatten, ravel, transpose,
     argmax, argmin, cumsum, cumprod, prod, fill, item, itemsize, nbytes, flat, nonzero, argsort, clip, squeeze, take, repeat,
     order, out, where_ = "where", ddof, endpoint, num, stdout, stderr, stdin, argv, modules, version, version_info, maxsize_ = "maxsize_",
-    isatty, fileno, getbuffer, asend, aclose, athrow, seed, getstate, setstate,
-    message, exceptions, __flags__, __isabstractmethod__, cell_contents, mapping, __constraints__, __bound__, __classcell__, derive, subgroup,
+    isatty, fileno, getbuffer, read1, readinto, asend, aclose, athrow, seed, getstate, setstate,
+    message, exceptions, __flags__, __isabstractmethod__, cell_contents, mapping, __constraints__, __bound__, __type_alias__, __classcell__, derive, subgroup,
     co_name, co_varnames, co_argcount, co_flags, co_consts, co_filename, co_firstlineno, co_kwonlyargcount, co_posonlyargcount, tb_lineno, tb_next, tb_frame, f_code, f_lineno, f_locals, f_globals, f_back,
     source, ndigits, number, exp, mod_ = "mod", iterable, initial_value, initial_bytes, offset, text, co_qualname, co_nlocals,
     rel_tol, abs_tol, steps, lo, hi, times, fillvalue, r, n, memo, validate, opener, fp, check_circular, parse_constant, getrandbits,

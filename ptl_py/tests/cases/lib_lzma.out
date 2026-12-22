@@ -1,0 +1,29 @@
+0 6383 f811fd3e6084e7524be7e76b13e950ed22b298c31b8b9a6da0dacb79208c5b9b b'the quick brown pota' 4 True
+1 4500 d302f5a6e88ad9138a12df3d513cf60540a5599d96a2827bb3381ce6acc08c4d b'toto   \nao p\n\np taoo' 10 True
+2 4500 d302f5a6e88ad9138a12df3d513cf60540a5599d96a2827bb3381ce6acc08c4d b'toto   \nao p\n\np taoo' 0 True
+3 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 b'' 1 True
+4 1500 798c758d0ce62aaf29d0d29cdce1b27605c7eadb8c2d653dca3a15f23c68f0f3 b'\xeedV\x92T\xaf\xcbiW\xff\x96\xca\xb0A\xf1g\xc1\x9dF\xc5' 0 True
+5 6383 f811fd3e6084e7524be7e76b13e950ed22b298c31b8b9a6da0dacb79208c5b9b b'the quick brown pota' 0 True
+6 4500 d302f5a6e88ad9138a12df3d513cf60540a5599d96a2827bb3381ce6acc08c4d b'toto   \nao p\n\np taoo' 1 True
+0 round trip b'\xfd7zXZ\x00'
+1 round trip b'\xfd7zXZ\x00'
+6500 round trip b'\xfd7zXZ\x00'
+76800 round trip b'\xfd7zXZ\x00'
+b'one two'
+Compressed data ended before the end-of-stream marker was reached
+b'one two'
+b'one two'
+b'one two!'
+b'one ' True 4 b''
+Already at end of stream
+Input format not supported by decoder
+Compressed data ended before the end-of-stream marker was reached
+LZMAError
+Integrity checks are only supported by FORMAT_XZ
+Cannot specify both preset and filter chain
+Invalid container format: 9
+Must specify filters for FORMAT_RAW
+True True True True False 
+['line one\n', 'line two\n']
+b'line o' 6 0 b'line one\n' rb
+b'into a buffer' False

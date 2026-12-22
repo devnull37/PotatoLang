@@ -1,0 +1,160 @@
+**********************************************************************
+File "main.py", line 112, in __main__.Stack.make
+Failed example:
+    Stack.make().items
+Expected:
+    ['wrong']
+Got:
+    []
+**********************************************************************
+File "main.py", line 38, in __main__.bad
+Failed example:
+    bad(1)
+Expected:
+    100
+Got:
+    1
+**********************************************************************
+File "main.py", line 40, in __main__.bad
+Failed example:
+    bad(2)
+Expected nothing
+Got:
+    2
+**********************************************************************
+File "main.py", line 42, in __main__.bad
+Failed example:
+    y
+Expected nothing
+Got:
+    1
+**********************************************************************
+File "main.py", line 53, in __main__.boom
+Failed example:
+    boom()
+Expected:
+    Traceback (most recent call last):
+    ValueError: other
+Got:
+    Traceback (most recent call last):
+    ValueError: nope
+**********************************************************************
+File "main.py", line 63, in __main__.boom
+Failed example:
+    undefined_name
+Exception raised:
+    Traceback (most recent call last):
+    NameError: name 'undefined_name' is not defined
+**********************************************************************
+3 items had failures:
+   1 of   1 in __main__.Stack.make
+   3 of   4 in __main__.bad
+   2 of   5 in __main__.boom
+***Test Failed*** 6 failures and 1 skipped test.
+
+TestResults(failed=6, attempted=31, skipped=1)
+=== verbose
+Finding tests in add
+Trying:
+    add(1, 2)
+Expecting:
+    3
+ok
+Trying:
+    add('a', 'b')
+Expecting:
+    'ab'
+ok
+Trying:
+    x = add(2, 2)
+Expecting nothing
+ok
+Trying:
+    x
+Expecting:
+    4
+ok
+Trying:
+    print(add(1, 1))
+Expecting:
+    2
+ok
+Trying:
+    None
+Expecting nothing
+ok
+Trying:
+    add(1,
+Expecting:
+    6
+ok
+Trying:
+    for i in range(2):
+Expecting:
+    0
+    1
+ok
+
+None
+**********************************************************************
+File "main.py", line 38, in bad
+Failed example:
+    bad(1)
+Expected:
+    100
+Got:
+    1
+**********************************************************************
+File "main.py", line 40, in bad
+Failed example:
+    bad(2)
+Expected nothing
+Got:
+    2
+**********************************************************************
+File "main.py", line 42, in bad
+Failed example:
+    y
+Expected nothing
+Got:
+    1
+
+None
+skip
+**********************************************************************
+File "main.py", line 143, in diff
+Failed example:
+    print('one\ntwo\nthree\nfour')
+Differences (unified diff with -expected +actual):
+    @@ -1,4 +1,4 @@
+     one
+    -2
+    +two
+     three
+     four
+
+None
+**********************************************************************
+File "main.py", line 143, in diff
+Failed example:
+    print('one\ntwo\nthree\nfour')
+Differences (context diff with expected followed by actual):
+    ***************
+    *** 1,4 ****
+    ! 2
+    --- 1,4 ----
+    ! two
+
+None
+**********************************************************************
+File "main.py", line 143, in diff
+Failed example:
+    print('one\ntwo\nthree\nfour')
+Differences (ndiff with -expected +actual):
+    - 2
+    + two
+
+None
+'a = 1  # doctest: +SKIP\n' '' 1 2 {16: True}
+'a\n' '1\n' 2 2 {}
+TestResults(failed=1, attempted=2) TestResults(failed=0, attempted=0, skipped=2)

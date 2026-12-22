@@ -148,24 +148,31 @@ impl SandboxWorkspace {
         // SAFETY: see above; the owner thread is blocked in `join` while the worker runs.
         unsafe impl<T> Send for Unsync<T> {}
         let me = Unsync(self as *mut SandboxWorkspace);
-        // Python values belong to registries of this thread: they move to the worker and back.
-        let registry = Unsync(ptl_py::swap_thread(None));
+        // Python values belong to registries of this thread: they move to the worker and come
+        // back in every case, also when the worker panics or never starts.
+        let mut registry = ptl_py::swap_thread(Default::default());
+        let lent = Unsync(&mut registry as *mut ptl_py::ThreadState);
         let deterministic = self.policy.deterministic;
-        std::thread::scope(|s| {
+        let receipt = std::thread::scope(|s| {
             let spawned = std::thread::Builder::new().name("potato-sandbox".into()).stack_size(stack::WORKER_BYTES).spawn_scoped(s, move || {
-                let (me, registry) = (me, registry);
-                let own = ptl_py::swap_thread(Some(registry.0));
+                let (me, lent) = (me, lent);
+                // SAFETY: `registry` outlives the scope and only this thread uses it until `join`.
+                let slot = unsafe { &mut *lent.0 };
+                let own = ptl_py::swap_thread(std::mem::take(slot));
                 // SAFETY: `self` is borrowed mutably for the whole scope and used by this thread only.
-                let r = unsafe { (*me.0).turn(code, dialect) };
-                Unsync((r, ptl_py::swap_thread(Some(own))))
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { (*me.0).turn(code, dialect) }));
+                *slot = ptl_py::swap_thread(own);
+                Unsync(r)
             });
             match spawned {
-                Ok(h) => h.join().map(|r| { let (r, registry) = r.0; ptl_py::swap_thread(Some(registry)); r }).unwrap_or_else(|_| {
+                Ok(h) => h.join().and_then(|r| r.0).unwrap_or_else(|_| {
                     ExecutionReceipt::failed(code, deterministic, SandboxError::new("I799", "the sandbox stopped without a result"))
                 }),
                 Err(e) => ExecutionReceipt::failed(code, deterministic, SandboxError::new("R221", format!("cannot start the sandbox thread: {e}"))),
             }
-        })
+        });
+        ptl_py::swap_thread(registry);
+        receipt
     }
 
     /// The workspace's state now, in O(1) (see [`WorkspaceSnapshot`]).
@@ -189,7 +196,8 @@ impl SandboxWorkspace {
         self.state.variables()
     }
 
-    /// The names of the kept functions, record types and imports, in definition order.
+    /// The names of the kept functions, record types, classes and (in PotatoLang) imports, in
+    /// definition order.
     pub fn definitions(&self) -> Vec<String> {
         if let (Some(Dialect::Python), Some(p)) = (self.state.last, &self.state.python) {
             return p.definitions();

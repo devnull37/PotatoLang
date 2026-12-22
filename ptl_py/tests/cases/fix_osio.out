@@ -26,3 +26,23 @@ UnicodeDecodeError('x', b'ab', 0, 1, 'why')
 'ascii' codec can't encode characters in position 0-1: ordinal not in range(128) | 0 2 True
 'latin-1' codec can't encode character '\u20ac' in position 1: ordinal not in range(256) | 1 2 True
 UnicodeDecodeError 'ascii' codec can't decode byte 0x80 in position 0: ordinal not in range(128)
+IsADirectoryError 21 Is a directory adir
+IsADirectoryError 21 Is a directory adir
+IsADirectoryError 21 Is a directory adir
+b'67' 8
+2 bytearray(b'89\x00\x00\x00') 0
+1 2 b'23456789'
+I/O operation on closed file
+I/O operation on closed file.
+I/O operation on closed file.
+(b'\x00\x01\x02\x03\x04\x05\x06\x07'
+ b'\x08\t\n\x0b\x0c\r\x0e\x0f'
+ b'\x10\x11\x12\x13\x14\x15\x16\x17'
+ b'\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !"#'
+ b"$%&'()*+,-./0123456789:;<=>?@ABCDE")
+[b'abababababababababababababababab'
+ b'abababababababababababababab',
+ bytearray(b'zzzzzzzzzzzzzzzzzzzz'
+           b'zzzzzzzzzzzzzzzzzzzz'
+           b'zzzzzzzzzz')]
+['k'] [('k', '1')]

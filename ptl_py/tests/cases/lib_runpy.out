@@ -1,0 +1,19 @@
+running <run_path> 1 True
+1 <run_path> True True
+running __main__ 42 True
+42 __main__
+in mod rp_pkg.mod rp_pkg
+42 rp_pkg.mod
+main of pkg __main__ rp_pkg
+ImportError No module named nothing_here
+pkg True
+script False
+zeta False
+rp_pkg.__main__ False FileFinder
+rp_pkg.mod False FileFinder
+rp_pkg.sub True FileFinder
+rp_pkg.sub.deep False FileFinder
+['p.__main__', 'p.mod', 'p.sub']
+b'data here'
+in mod rp_pkg.mod rp_pkg
+42 1

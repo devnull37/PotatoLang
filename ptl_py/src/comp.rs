@@ -621,6 +621,9 @@ fn compile_inner(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts
     sc.cur = 0;
     sc.body(body)?;
     sc.resolve()?;
+    // a documented module needs the slot even if its code never names `__doc__`
+    let mut globals = globals;
+    if docstring(body).is_some() && !globals.contains(&s::__doc__) { globals.push(s::__doc__) }
     let gmap = globals.iter().enumerate().map(|(i, n)| (*n, i as u16)).collect();
     let future_ann = body.iter().any(|x| matches!(&x.k, Sk::From(m, 0, Some(ns)) if m.len() == 1 && names.name(m[0]) == "__future__" && ns.iter().any(|n| names.name(n.0) == "annotations")));
     let finalize = sc.m.values().any(|x| x.has_yield && x.protects || x.kind == Kind::Class && x.bound.contains(&s::__del__));
@@ -911,7 +914,7 @@ impl<'a> Gen<'a, '_> {
                 self.fun().bound = before;
                 self.op(Op::Mov { d, a: r });
             }
-            Ek::Attr(a, n) => { let a = self.expr(a)?; self.at(e.line, e.col); let n = self.mangle(*n); self.op(Op::GetAttr { d, a, n }) }
+            Ek::Attr(a, n) => { let a = self.expr(a)?; self.at(e.line, e.col); self.op(Op::GetAttr { d, a, n: *n }) }
             Ek::Index(a, i) => {
                 let ra = self.operand(a, !Self::simple(i))?;
                 let ri = self.expr(i)?;
@@ -990,22 +993,6 @@ impl<'a> Gen<'a, '_> {
         if !comps.is_empty() { if let Ok(Var::Reg(r)) = self.var(n) { self.fun().bound.remove(&r); } }
         self.fun().comps = comps;
         r
-    }
-
-    fn mangle(&mut self, n: Sym) -> Sym {
-        let t = self.names.name(n);
-        if !t.starts_with("__") || t.ends_with("__") || t.contains('.') { return n }
-        // the innermost enclosing class
-        let cls = self.f.iter().rev().find(|f| self.sc.m[&f.scope].kind == Kind::Class).map(|f| f.code.name);
-        match cls {
-            Some(c) => {
-                let c = self.names.name(c).trim_start_matches('_').to_string();
-                if c.is_empty() { return n }
-                let m = format!("_{c}{}", self.names.name(n));
-                self.names.sym(&m)
-            }
-            None => n,
-        }
     }
 
     fn seq(&mut self, xs: &'a [E], d: Reg, kind: u8) -> C<()> {
@@ -1113,7 +1100,7 @@ impl<'a> Gen<'a, '_> {
                     self.expr_to(o, r)?;
                     for (i, a) in args.iter().enumerate() { if let Arg::Pos(x) = a { self.expr_to(x, r + 1 + i as u16)? } }
                     self.at(f.line, f.col);
-                    let name = self.mangle(*name);
+                    let name = *name;
                     self.op(Op::CallMethod { d, s: r, n: args.len() as u16, name });
                     return Ok(());
                 }
@@ -1426,6 +1413,7 @@ impl<'a> Gen<'a, '_> {
 
     fn func(&mut self, f: &'a Func, d: Reg) -> C<()> {
         let m = self.mark();
+        let first_line = self.fr().pos.0;
         // decorators first, then defaults
         let nd = f.decorators.len();
         let decs = self.tmps(nd * 2)?;
@@ -1469,9 +1457,18 @@ impl<'a> Gen<'a, '_> {
         } else { None };
         let outer = self.fr().qual.clone();
         let in_class = self.sc.m[&self.fr().scope].kind == Kind::Class;
-        let nm = self.names.name(f.name).to_string();
+        let mut nm = self.names.name(f.name).to_string();
+        let mut shown = f.name;
+        if in_class {
+            // a private method keeps its own name; only the binding is mangled
+            let cls = outer.rsplit('.').next().unwrap_or("").trim_start_matches('_');
+            if let Some(rest) = nm.strip_prefix('_').and_then(|r| r.strip_prefix(cls)).filter(|r| !cls.is_empty() && r.starts_with("__") && !r.ends_with("__")) {
+                nm = rest.to_string();
+                shown = self.names.sym(&nm);
+            }
+        }
         let qual = if outer.is_empty() { nm } else if in_class { format!("{outer}.{nm}") } else { format!("{outer}.<locals>.{nm}") };
-        self.enter(f.id, f.name, qual, f.is_async);
+        self.enter(f.id, shown, qual, f.is_async);
         self.at(pos.0, pos.1);
         {
             let p = &f.params;
@@ -1485,7 +1482,7 @@ impl<'a> Gen<'a, '_> {
             c.kwarg = p.kwarg.is_some();
             c.params = names.clone();
             c.ann = ann;
-            c.line = pos.0;
+            c.line = first_line;
             self.frame_vars(&names)?;
         }
         for x in &f.body { self.stmt(x)? }
@@ -1528,7 +1525,12 @@ impl<'a> Gen<'a, '_> {
         self.at(pos.0, pos.1);
         self.fun().code.is_class = true;
         self.frame_vars(&[])?;
-        if !c.tparams.is_empty() { let k = self.konst(K::Bool(true))?; self.op(Op::StoreName { a: k, n: s::__type_params__ }) }
+        if !c.tparams.is_empty() {
+            let (r, t) = (self.tmps(c.tparams.len())?, self.tmp()?);
+            for (i, n) in c.tparams.iter().enumerate() { self.op(Op::TypeVar { d: r + i as u16, n: *n }) }
+            self.op(Op::Tuple { d: t, s: r, n: c.tparams.len() as u32 });
+            self.op(Op::StoreName { a: t, n: s::__type_params__ })
+        }
         for x in &c.body { self.stmt(x)? }
         let k = match self.fr().regs.get(&s::__class__) {
             Some(r) if self.sc.m[&c.id].cells.contains(&s::__class__) => *r,
@@ -1552,8 +1554,8 @@ impl<'a> Gen<'a, '_> {
     fn assign(&mut self, t: &'a E, a: Reg) -> C<()> {
         let m = self.mark();
         match &t.k {
-            Ek::Name(n) => { self.at(t.line, t.col); let n = self.mangle(*n); self.store(n, a)? }
-            Ek::Attr(o, n) => { let o = self.expr(o)?; self.at(t.line, t.col); let n = self.mangle(*n); self.op(Op::SetAttr { a: o, v: a, n }) }
+            Ek::Name(n) => { self.at(t.line, t.col); self.store(*n, a)? }
+            Ek::Attr(o, n) => { let o = self.expr(o)?; self.at(t.line, t.col); self.op(Op::SetAttr { a: o, v: a, n: *n }) }
             Ek::Index(o, i) => { let o = self.operand(o, !Self::simple(i))?; let i = self.expr(i)?; self.at(t.line, t.col); self.op(Op::SetItem { a: o, i, v: a }) }
             Ek::Tuple(xs) | Ek::List(xs) => {
                 let r = self.tmps(xs.len())?;
@@ -1619,7 +1621,7 @@ impl<'a> Gen<'a, '_> {
                 }
                 Ek::Attr(o, n) => {
                     let o = self.operand(o, true)?;
-                    let n = self.mangle(*n);
+                    let n = *n;
                     let d = self.tmp()?;
                     self.at(t.line, t.col);
                     self.op(Op::GetAttr { d, a: o, n });
@@ -1721,10 +1723,16 @@ impl<'a> Gen<'a, '_> {
                 self.op(Op::Unset { r: it });
             }
             Sk::Def(f) => {
-                for t in &f.tparams { let r = self.tmp()?; self.op(Op::TypeVar { d: r, n: *t }); self.store(*t, r)? }
+                let r = self.tmps(f.tparams.len())?;
+                for (i, t) in f.tparams.iter().enumerate() { let r = r + i as u16; self.op(Op::TypeVar { d: r, n: *t }); self.store(*t, r)? }
                 let d = self.tmp()?;
                 self.func(f, d)?;
-                let n = self.mangle(f.name);
+                if !f.tparams.is_empty() && f.decorators.is_empty() {
+                    let t = self.tmp()?;
+                    self.op(Op::Tuple { d: t, s: r, n: f.tparams.len() as u32 });
+                    self.op(Op::SetAttr { a: d, v: t, n: s::__type_params__ });
+                }
+                let n = f.name;
                 self.store(n, d)?;
             }
             Sk::Class(c) => self.class(c)?,
@@ -1816,7 +1824,7 @@ impl<'a> Gen<'a, '_> {
                 Var::Global(g) => self.op(Op::DelGlobal { g }),
                 Var::Name => self.op(Op::DelName { n: *n }),
             },
-            Ek::Attr(o, n) => { let o = self.expr(o)?; let n = self.mangle(*n); self.op(Op::DelAttr { a: o, n }) }
+            Ek::Attr(o, n) => { let o = self.expr(o)?; self.op(Op::DelAttr { a: o, n: *n }) }
             Ek::Index(o, i) => { let o = self.operand(o, true)?; let i = self.expr(i)?; self.op(Op::DelItem { a: o, i }) }
             Ek::Tuple(xs) | Ek::List(xs) => for x in xs { self.del(x)? },
             _ => return self.fail("cannot delete expression"),

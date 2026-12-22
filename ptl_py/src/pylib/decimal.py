@@ -1,6 +1,7 @@
 """Decimal floating point arithmetic (General Decimal Arithmetic)."""
 import collections
 import math
+import numbers
 import re
 
 ROUND_CEILING = "ROUND_CEILING"
@@ -1806,3 +1807,5 @@ def _pad(sign, body, fill, align, width):
     if align == "=":
         return sign + fill * missing + body
     return fill * missing + sign + body
+
+numbers.Number.register(Decimal)

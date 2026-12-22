@@ -1,0 +1,37 @@
+import numpy as np
+import numpy.linalg as la
+from numpy.random import default_rng
+a = np.array([3, 1, 4, 1, 5, 9, 2, 6, 5, 3])
+print(np.sort(a), np.argsort(a, kind="stable"), np.sort(a)[::-1])
+print(np.unique(a, return_counts=True), np.bincount(a), np.searchsorted(np.sort(a), [0, 3, 10], side="right"))
+u, i, v = np.unique(a, return_index=True, return_inverse=True)
+print(u, i, v)
+print(np.diff(a), np.diff(a, n=2), np.ediff1d(a[:4]), np.gradient(a.astype(float)))
+print(np.histogram(a, bins=4), np.histogram(a, bins=[0, 2, 5, 10]), np.digitize(a, [2, 4, 6]))
+print(np.convolve([1, 2, 3], [0, 1, 0.5]), np.correlate([1, 2, 3], [0, 1, 0.5], "full"), np.interp([1.5, 3, 7], [1, 2, 3], [10, 20, 30]))
+print(np.intersect1d(a, [1, 2, 11]), np.union1d([1, 3], [2, 3]), np.setdiff1d(a, [1, 5]), np.setxor1d([1, 2, 3], [3, 4]), np.isin(a, [5, 9]))
+x = np.arange(6).reshape(2, 3)
+y = np.arange(12).reshape(3, 4)
+print(x @ y, np.dot(x, y[:, 0]), np.matmul(y.T, y[:, 1]), np.inner([1, 2], [3, 4]), np.outer([1, 2], [3, 4]), np.vdot([1j, 2], [3, 4]), np.cross([1, 0, 0], [0, 1, 0]))
+print(np.einsum("ij,jk->ik", x, y), np.einsum("ii->i", np.eye(3)), np.einsum("ij->", x), np.einsum("ij->j", x), np.einsum("i,i->", [1, 2], [3, 4]), np.tensordot(x, y, axes=1))
+print(np.kron([[1, 2]], [[1], [3]]), np.trace(np.eye(3)))
+print(np.polyfit([0, 1, 2, 3], [1, 3, 5, 7], 1).round(8), np.polyval([1, 2, 3], [0, 1, 2]), np.roots([1, -3, 2]), np.poly1d([1, 0, -1])(3), np.polyadd([1, 2], [3]), np.polymul([1, 1], [1, -1]), np.polyder([3, 2, 1]))
+print(np.trapezoid([1, 2, 3]), np.cov([1, 2, 3, 4], [2, 4, 5, 9]).round(6), np.corrcoef([1, 2, 3, 4], [2, 4, 5, 9]).round(6))
+print(np.allclose([1.0], [1 + 1e-9]), np.isclose([1, 2], [1, 2.1]), np.array_equal([1, 2], [1, 2]), np.array_equal([1], [1, 1]))
+f = np.fft.fft([1, 2, 3, 4])
+print(f, np.fft.ifft(f).real, np.fft.rfft([1.0, 0, 0, 0]), np.fft.fftfreq(5, 0.5))
+m = np.array([[4.0, 1.0], [1.0, 3.0]])
+w, q = la.eigh(m)
+print(w.round(8), np.abs(q).round(8), la.norm(m), round(float(la.det(m)), 8), la.matrix_rank(m), la.matrix_power(m, 2), np.linalg.cholesky(m).round(8))
+print(la.lstsq([[1, 0], [1, 1], [1, 2]], [1, 2, 3], rcond=None)[0].round(8), la.solve(m, [1, 2]).round(8), la.pinv(m).round(8))
+vf = np.vectorize(lambda v: "even" if v % 2 == 0 else "odd")
+print(vf(a[:5]), np.apply_along_axis(lambda r: r.max() - r.min(), 1, y), np.piecewise(a, [a < 3, a >= 3], [0, 1]), np.select([a < 2, a > 4], [a, a * 10], default=-1))
+rng = default_rng(42)
+print(rng.integers(0, 100, 5), rng.random(3), rng.permutation(5), rng.choice(["a", "b", "c"], 4))
+big = np.broadcast_to(np.arange(4.0), (600000, 4))
+print(big.sum(), big.sum(axis=0), big.mean(axis=1).shape, big.max(), big.min(axis=0), big.mean(), np.broadcast_to(True, (3000000,)).all(), np.count_nonzero(np.broadcast_to(1, (2000000, 2)), axis=1)[:3])
+for bad in [lambda: la.inv(np.ones((2, 2))), lambda: la.solve(np.zeros((2, 2)), [1, 2]), lambda: la.cholesky(-np.eye(2)), lambda: np.zeros((2,) * 70), lambda: np.ones(3) @ np.ones(4), lambda: np.arange(3).reshape(2, -1)]:
+    try:
+        print("ok", bad())
+    except Exception as e:
+        print(type(e).__name__, str(e)[:120])

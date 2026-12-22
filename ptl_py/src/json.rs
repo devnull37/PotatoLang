@@ -61,23 +61,27 @@ fn dumps(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     emit(vm, &mut o, &a[0])?;
     Ok(Val::string(o.o))
 }
-fn line(o: &mut Out, depth: usize) { if let Some(i) = &o.indent { o.o.push('\n'); for _ in 0..depth { o.o.push_str(i) } } }
+fn line(vm: &mut Vm, o: &mut Out, depth: usize) -> R<()> {
+    if let Some(i) = &o.indent { vm.room(i.len().saturating_mul(depth))?; vm.tick(depth as u64 / 4)?; o.o.push('\n'); for _ in 0..depth { o.o.push_str(i) } }
+    Ok(())
+}
 fn enter(vm: &mut Vm, o: &mut Out, p: usize) -> R<()> { if o.open.contains(&p) { return vm.value_err("Circular reference detected") } o.open.push(p); Ok(()) }
 fn emit(vm: &mut Vm, o: &mut Out, v: &Val) -> R<()> {
     vm.tick(1)?;
     if o.o.len() > o.paid + (1 << 14) { let n = o.o.len() - o.paid; o.paid = o.o.len(); vm.room(n)? }
-    match v.base() {
+    let rejected = matches!(v, Val::Inst(_)) && crate::nd::json_rejects(vm, v);
+    match if rejected { v } else { v.base() } {
         Val::None => o.o.push_str("null"), Val::Bool(b) => o.o.push_str(if *b { "true" } else { "false" }),
         Val::Int(n) => push_int(&mut o.o, *n),
         Val::Big(b) => { let t = vm.repr(&Val::Big(b.clone()))?; o.o.push_str(&t) }
         Val::Float(f) => { let t = float(vm, *f, o.nan)?; o.o.push_str(&t) }
-        Val::Str(t) => escape(&mut o.o, &t.s, o.ascii),
+        Val::Str(t) => { vm.tick(t.s.len() as u64 / 16)?; escape(&mut o.o, &t.s, o.ascii) }
         Val::List(l) => { let l = l.clone(); enter(vm, o, Rc::as_ptr(&l) as usize)?; let r = array(vm, o, &mut |i| l.v.borrow().get(i).cloned()); o.open.pop(); return r }
         Val::Tuple(t) => { let t = t.clone(); enter(vm, o, Rc::as_ptr(&t) as usize)?; let r = array(vm, o, &mut |i| t.v.get(i).cloned()); o.open.pop(); return r }
         Val::Dict(d) => { let d = d.clone(); enter(vm, o, Rc::as_ptr(&d) as usize)?; let r = object(vm, o, &d); o.open.pop(); return r }
         _ => {
             let Some(f) = o.default else { let t = vm.type_name(v); return vm.type_err(format!("Object of type {t} is not JSON serializable")) };
-            let p = vm.id_of(v) as usize | 1 << 62;
+            let p = vm.id_of(v) as usize | 1 << (usize::BITS - 2);
             enter(vm, o, p)?;
             let x = vm.call1(f, v)?;
             // an entry of `open` that is no level of the output
@@ -96,11 +100,11 @@ fn array(vm: &mut Vm, o: &mut Out, get: &mut dyn FnMut(usize) -> Option<Val>) ->
     let mut i = 0;
     while let Some(x) = get(i) {
         if i > 0 { o.o.push_str(&o.item) }
-        line(o, depth);
+        line(vm, o, depth)?;
         match &x { Val::Int(n) => { vm.tick(1)?; push_int(&mut o.o, *n) } x => vm.nested(|vm| emit(vm, o, x))? }
         i += 1;
     }
-    line(o, depth - 1);
+    line(vm, o, depth - 1)?;
     o.o.push(']');
     Ok(())
 }
@@ -126,12 +130,12 @@ fn object(vm: &mut Vm, o: &mut Out, d: &Rc<DictObj>) -> R<()> {
         };
         if !first { o.o.push_str(&o.item) }
         first = false;
-        line(o, depth);
+        line(vm, o, depth)?;
         match (text, k.as_str()) { (Some(t), _) => { o.o.push('"'); o.o.push_str(&t); o.o.push('"') } (_, Some(t)) => escape(&mut o.o, &t.s, o.ascii), _ => {} }
         o.o.push_str(&o.colon);
         vm.nested(|vm| emit(vm, o, x))?;
     }
-    if !first { line(o, depth - 1) }
+    if !first { line(vm, o, depth - 1)? }
     o.o.push('}');
     Ok(())
 }

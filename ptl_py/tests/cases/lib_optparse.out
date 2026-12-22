@@ -1,0 +1,117 @@
+Usage: tool.py [options] FILE...
+
+A tool that does things with files; this description is long enough that it
+has to be wrapped over more than one line.
+
+Options:
+  --version             show program's version number and exit
+  -h, --help            show this help message and exit
+  -f FILE, --file=FILE  write report to FILE
+  -q, --quiet           don't print status messages to stdout
+  -n NUM                a number (default: 7)
+  --rate=RATE           rate, default none
+  -v                    
+  --mode=MODE           one of fast or slow [fast]
+  -I INCLUDE            
+  --on                  
+  --off                 
+  --k                   
+  --pair=PAIR           two values
+  --a-very-long-option-name-indeed=SOMETHING
+                        this option has a very long name so the help text must
+                        start on the next line of the output
+
+  Dangerous Options:
+    Caution: use these options at your own risk.  It is believed that some
+    of them bite.
+
+    -g                  Group option.
+
+See also: nothing.
+----
+Usage: tool.py [options] FILE...
+
+tool.py 1.2
+[('a_very_long_option_name_indeed', None), ('answer', 42), ('filename', 'out'), ('flags', ['on', 'off']), ('g', None), ('include', ['x', 'y']), ('level', 3), ('mode', 'slow'), ('num', 7), ('pair', ('1', '2')), ('rate', 2.5), ('secret', None), ('verbose', False)] ['a', 'b', '-c']
+31 1 False z True []
+8 5 -5
+Usage: tool.py [options] FILE...
+
+tool.py: error: option -n: invalid integer value: 'abc'
+exit 2
+Usage: tool.py [options] FILE...
+
+tool.py: error: option --rate: invalid floating-point value: 'x'
+exit 2
+Usage: tool.py [options] FILE...
+
+tool.py: error: option --mode: invalid choice: 'medium' (choose from 'fast', 'slow')
+exit 2
+Usage: tool.py [options] FILE...
+
+tool.py: error: no such option: --nope
+exit 2
+Usage: tool.py [options] FILE...
+
+tool.py: error: no such option: -z
+exit 2
+Usage: tool.py [options] FILE...
+
+tool.py: error: -f option requires 1 argument
+exit 2
+Usage: tool.py [options] FILE...
+
+tool.py: error: --pair option requires 2 arguments
+exit 2
+Usage: tool.py [options] FILE...
+
+tool.py: error: --quiet option does not take a value
+exit 2
+Usage: tool.py [options] FILE...
+
+tool.py: error: ambiguous option: --o (--off, --on?)
+exit 2
+tool.py 1.2
+exit 0
+Usage: tool.py [options] FILE...
+
+tool.py: error: no such option: --help-me
+exit 2
+OptionError invalid option string 'x': must be at least two characters long
+OptionError invalid long option string '-ab': must start with --, followed by non-dash
+OptionError invalid short option string '--': must be of the form -x, (x any non-dash char)
+OptionError invalid option string '-': must be at least two characters long
+TypeError not an Option instance: 1
+option -x: invalid action: 'nope'
+option -x: invalid option type: 'weird'
+option -x: must not supply a type for action 'store_true'
+option -x: must supply a list of choices for type 'choice'
+option -x: must not supply choices for type 'int'
+option -x: 'const' must not be supplied for action 'store'
+option -x: 'nargs' must not be supplied for action 'store_true'
+option -x: callback not callable: None
+option -x: callback supplied (<built-in function print>) for non-callback option
+option -x: invalid keyword arguments: bar, foo
+option -f/--other: conflicting option string(s): -f
+Usage
+=====
+  q [options]
+
+Options
+=======
+--all=ALL          first
+--any=ANY, -a ANY  second
+
+second True --all
+False True
+('-c/--call', '-c', 'v', 'X', 'K', ['stop', '-c', 'w'], []) 3 ['stop', '-c', 'w'] True {'call': None, 'seen': None, 'other': 3}
+r: error: bad value for --call
+exit 2
+{'x': 1, 'y': [2]} True True
+Usage: s [options]
+
+Options:
+  --num=NUM   n
+  -h, --help  show this help message and exit
+
+{'num': 3}

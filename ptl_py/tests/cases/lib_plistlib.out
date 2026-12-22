@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>big</key>
+	<integer>9223372036854775813</integer>
+	<key>blob</key>
+	<data>
+	AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEy
+	MzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiYw==
+	</data>
+	<key>count</key>
+	<integer>42</integer>
+	<key>empty</key>
+	<string></string>
+	<key>list</key>
+	<array>
+		<integer>1</integer>
+		<array>
+			<integer>2</integer>
+			<array/>
+		</array>
+		<dict/>
+		<string>x
+y</string>
+	</array>
+	<key>long</key>
+	<string>zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz</string>
+	<key>mid</key>
+	<integer>65536</integer>
+	<key>name</key>
+	<string>Potato &lt;&amp;&gt; "quoted"</string>
+	<key>neg</key>
+	<integer>-7</integer>
+	<key>nested</key>
+	<dict>
+		<key>a</key>
+		<dict>
+			<key>deep</key>
+			<array>
+				<data>
+				YWJj
+				</data>
+			</array>
+		</dict>
+		<key>b</key>
+		<array>
+			<integer>1</integer>
+			<integer>2</integer>
+		</array>
+	</dict>
+	<key>no</key>
+	<false/>
+	<key>ratio</key>
+	<real>1.5</real>
+	<key>small</key>
+	<integer>255</integer>
+	<key>uni</key>
+	<string>café 世</string>
+	<key>when</key>
+	<date>2024-03-05T14:30:15Z</date>
+	<key>yes</key>
+	<true/>
+</dict>
+</plist>
+
+True ['big', 'blob', 'count']
+518 b'bplist00' 0000000000000201000000000000002e0000000000000000000000000000018a
+62706c6973743030df10100102030405060708090a0b0c0d0e0f1011121314151c1d1e1f2028292a2b2c2d5362696754626c6f6255636f756e7455656d707479546c697374546c6f6e67536d6964546e616d65536e6567566e6573746564526e6f55726174696f55736d616c6c53756e69547768656e5379657314000000000000000080000000000000054f1064000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60616263102a50a416171a1b1001a218191002a0d054780d0a795f101e7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a12000100005f1013506f7461746f203c263e202271756f7465642213fffffffffffffff9d22122232751615162d124255464656570a12643616263a2161808233ff800000000000010ff6600630061006600e900204e163341c5cbb1fb800000090008002b002f0034003a00400045004a004e00530057005e00610067006d00710076007a008b00f200f400f500fa00fc00ff01010102010301080129012e0144014d0152015401560159015e016001640167016801710173018001890000000000000201000000000000002e0000000000000000000000000000018a
+False 2024-03-05 14:30:15
+2 ['z', 'a']
+[b'<dict>', b'\t<key>k</key>', b'\t<integer>3</integer>']
+2040 True 62706c6973743030af1101400001000200030004
+62706c6973743030a2010280018300011170080b0d0000000000000101000000000000000300000000000000000000000000000012 [UID(1), UID(70000)] True
+TypeError keys must be strings
+TypeError keys must be strings
+TypeError TypeError
+TypeError TypeError
+OverflowError 18446744073709551616
+OverflowError 18446744073709551616
+ValueError strings can't contain control characters
+ok 50
+InvalidFileException True
+InvalidFileException True
+ValueError missing value for key 'a' at line 1
+InvalidFileException True
+['a<b', '<tag> AB', 31, datetime.datetime(2001, 1, 1, 0, 0), True, '']
+['a'] PlistFormat.FMT_XML FMT_BINARY
+{'k': [1, 2, 3]}

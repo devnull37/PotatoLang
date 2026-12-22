@@ -35,8 +35,17 @@ class QueueFull(Exception):
     pass
 
 
+def _context(context):
+    # tasks and callbacks get a context of their own once the program uses contextvars
+    if context is not None:
+        return context
+    contextvars = sys.modules.get('contextvars')
+    return None if contextvars is None else contextvars.copy_context()
+
+
 class Handle:
-    def __init__(self, callback, args, when=0.0):
+    def __init__(self, callback, args, when=0.0, context=None):
+        self._context = context
         self._callback = callback
         self._args = args
         self._when = when
@@ -71,14 +80,14 @@ class AbstractEventLoop:
         return self._time
 
     def call_soon(self, callback, *args, context=None):
-        handle = Handle(callback, args)
+        handle = Handle(callback, args, context=_context(context))
         self._ready.append(handle)
         return handle
 
     call_soon_threadsafe = call_soon
 
     def call_at(self, when, callback, *args, context=None):
-        handle = Handle(callback, args, when)
+        handle = Handle(callback, args, when, _context(context))
         timers = self._timers
         low = 0
         high = len(timers)
@@ -92,19 +101,20 @@ class AbstractEventLoop:
         return handle
 
     def call_later(self, delay, callback, *args, context=None):
-        return self.call_at(self._time + delay, callback, *args)
+        return self.call_at(self._time + delay, callback, *args, context=context)
 
     def create_future(self):
         return Future(loop=self)
 
     def create_task(self, coro, *, name=None, context=None):
         self._check_closed()
-        return Task(coro, loop=self, name=name)
+        return Task(coro, loop=self, name=name, context=context)
 
     def run_in_executor(self, executor, func, *args):
         future = Future(loop=self)
+        contextvars = sys.modules.get('contextvars')
         try:
-            future.set_result(func(*args))
+            future.set_result(func(*args) if contextvars is None else contextvars.Context().run(func, *args))
         except Exception as exc:
             future.set_exception(exc)
         return future
@@ -134,7 +144,10 @@ class AbstractEventLoop:
         for _ in range(len(ready)):
             handle = ready.popleft()
             if not handle._cancelled:
-                handle._callback(*handle._args)
+                if handle._context is None:
+                    handle._callback(*handle._args)
+                else:
+                    handle._context.run(handle._callback, *handle._args)
 
     def run_forever(self):
         global _running_loop
@@ -261,8 +274,8 @@ class Future:
         self._state = state
         callbacks = self._callbacks
         self._callbacks = []
-        for callback in callbacks:
-            self._loop.call_soon(callback, self)
+        for callback, context in callbacks:
+            self._loop.call_soon(callback, self, context=context)
 
     def cancel(self, msg=None):
         if self._state != _PENDING:
@@ -311,12 +324,12 @@ class Future:
 
     def add_done_callback(self, fn, *, context=None):
         if self._state != _PENDING:
-            self._loop.call_soon(fn, self)
+            self._loop.call_soon(fn, self, context=context)
         else:
-            self._callbacks.append(fn)
+            self._callbacks.append((fn, _context(context)))
 
     def remove_done_callback(self, fn):
-        kept = [c for c in self._callbacks if c != fn]
+        kept = [c for c in self._callbacks if c[0] != fn]
         removed = len(self._callbacks) - len(kept)
         self._callbacks = kept
         return removed
@@ -340,6 +353,7 @@ class Task(Future):
         _task_count += 1
         self._name = 'Task-%d' % _task_count if name is None else str(name)
         self._coro = coro
+        self._context = _context(context)
         self._waiter = None
         self._must_cancel = False
         self._cancels = 0
@@ -401,10 +415,8 @@ class Task(Future):
         previous = loop._current
         loop._current = self
         try:
-            if exc is None:
-                result = self._coro.send(None)
-            else:
-                result = self._coro.throw(exc)
+            resume, arg = (self._coro.send, None) if exc is None else (self._coro.throw, exc)
+            result = resume(arg) if self._context is None else self._context.run(resume, arg)
         except StopIteration as stop:
             if self._must_cancel:
                 self._must_cancel = False
@@ -491,7 +503,7 @@ def ensure_future(coro_or_future, *, loop=None):
 
 
 def create_task(coro, *, name=None, context=None):
-    return get_running_loop().create_task(coro, name=name)
+    return get_running_loop().create_task(coro, name=name, context=context)
 
 
 def _set_result_unless_done(future, result):
@@ -785,6 +797,9 @@ class as_completed:
 
 
 async def to_thread(func, /, *args, **kwargs):
+    contextvars = sys.modules.get('contextvars')
+    if contextvars is not None:
+        return contextvars.copy_context().run(func, *args, **kwargs)
     return func(*args, **kwargs)
 
 
@@ -1161,7 +1176,7 @@ class TaskGroup:
         if problem is not None:
             coro.close()
             raise RuntimeError('TaskGroup %r %s' % (self, problem))
-        task = get_running_loop().create_task(coro, name=name)
+        task = get_running_loop().create_task(coro, name=name, context=context)
         self._tasks[task] = None
         task.add_done_callback(self._on_done)
         return task
