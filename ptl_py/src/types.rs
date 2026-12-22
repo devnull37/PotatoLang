@@ -62,20 +62,18 @@ pub fn defines(t: Bt, n: Sym) -> bool {
         n => has_method(t, n),
     }
 }
-thread_local! { static SETS: std::cell::RefCell<Vec<Option<Rc<std::collections::HashSet<Sym, SymHash>>>>> = const { std::cell::RefCell::new(Vec::new()) }; }
+/// One bit per well-known name: does type `t` define the method?
+fn method_bits(t: Bt) -> &'static [u64] {
+    static BITS: [std::sync::OnceLock<Vec<u64>>; 96] = [const { std::sync::OnceLock::new() }; 96];
+    BITS[t as usize].get_or_init(|| ptl_rt::sandbox::outside(|| {
+        let mut v = vec![0u64; (crate::sym::STATIC_COUNT as usize).div_ceil(64)];
+        for n in method_names(t) { v[*n as usize / 64] |= 1 << (*n % 64) }
+        v
+    }))
+}
+#[inline]
 pub fn has_method(t: Bt, n: Sym) -> bool {
-    let i = t as usize;
-    SETS.with(|c| {
-        if let Some(Some(x)) = c.borrow().get(i) { return x.contains(&n) }
-        ptl_rt::sandbox::outside(|| {
-            let x: std::collections::HashSet<Sym, SymHash> = method_names(t).into_iter().copied().collect();
-            let r = x.contains(&n);
-            let mut c = c.borrow_mut();
-            if c.len() <= i { c.resize(i + 1, None) }
-            c[i] = Some(Rc::new(x));
-            r
-        })
-    })
+    method_bits(t).get(n as usize / 64).is_some_and(|w| w >> (n % 64) & 1 != 0)
 }
 /// Methods called on the class itself.
 pub fn has_class_method(t: Bt, n: Sym) -> bool {
@@ -185,7 +183,21 @@ impl Vm<'_> {
     }
 
     /// Check a native call: `lo..=hi` arguments and only the keywords in `kws`.
+    #[inline]
     pub fn arity(&mut self, name: &str, args: &[Val], lo: usize, hi: usize, kw: Kw, kws: &[Sym]) -> R<()> {
+        if kw.is_empty() && args.len() >= lo && args.len() <= hi { return Ok(()) }
+        self.arity_slow(name, args, lo, hi, kw, kws)
+    }
+    /// `arity` for method `n`: the name is looked up only for the message.
+    #[inline]
+    pub fn arity_sym(&mut self, n: Sym, args: &[Val], lo: usize, hi: usize, kw: Kw, kws: &[Sym]) -> R<()> {
+        if kw.is_empty() && args.len() >= lo && args.len() <= hi { return Ok(()) }
+        let name = self.nm(n).to_string();
+        self.arity_slow(&name, args, lo, hi, kw, kws)
+    }
+    #[cold]
+    #[inline(never)]
+    fn arity_slow(&mut self, name: &str, args: &[Val], lo: usize, hi: usize, kw: Kw, kws: &[Sym]) -> R<()> {
         if let Some(k) = kw.iter().find(|k| !kws.contains(&k.0)) {
             if kws.is_empty() { return self.type_err(format!("{name}() takes no keyword arguments")) }
             let t = format!("{name}() got an unexpected keyword argument '{}'", self.nm(k.0));
@@ -439,19 +451,54 @@ impl Vm<'_> {
 /// Byte span of character positions `args[i]`, `args[i + 1]`; `None` when it is empty beyond the end.
 fn sub_range(vm: &mut Vm, t: &PStr, args: &[Val], i: usize) -> R<Option<(usize, usize)>> {
     let n = t.len() as i64;
-    let mut g = |k: usize, d: i64| -> R<i64> { match args.get(k) { Some(v) if !v.is_none() => { let x = vm.index(v)?; Ok(if x < 0 { (x + n).max(0) } else { x }) } _ => Ok(d) } };
+    let mut g = |k: usize, d: i64| -> R<i64> {
+        match args.get(k) {
+            Some(v) if !v.is_none() => {
+                if v.small().is_none() && !matches!(v.base(), Val::Big(_)) && !vm.has_method(v, s::__index__) { return vm.type_err("slice indices must be integers or None or have an __index__ method") }
+                let x = vm.index(v)?;
+                Ok(if x < 0 { (x + n).max(0) } else { x })
+            }
+            _ => Ok(d),
+        }
+    };
     let (a, b) = (g(i, 0)?, g(i + 1, n)?.min(n));
     if a > b { return Ok(None) }
     Ok(Some((t.offset(a as usize), t.offset(b as usize))))
 }
 fn is_space(c: char) -> bool { c.is_whitespace() || matches!(c, '\x1c'..='\x1f') }
-fn strip_text(t: &str, set: Option<&str>, left: bool, right: bool) -> String {
-    let big: Option<std::collections::HashSet<char>> = set.filter(|x| x.len() > 32).map(|x| x.chars().collect());
-    let f = |c: char| match (set, &big) { (_, Some(b)) => b.contains(&c), (Some(x), None) => x.contains(c), _ => is_space(c) };
+#[inline]
+fn ascii_space(b: u8) -> bool { matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c | 0x1c..=0x1f) }
+/// `t` without the white space at the ends asked for.
+fn trim_ws(t: &str, left: bool, right: bool) -> &str {
+    let b = t.as_bytes();
+    let (mut i, mut j) = (0, b.len());
+    if left { while i < j && ascii_space(b[i]) { i += 1 } }
+    if right { while j > i && ascii_space(b[j - 1]) { j -= 1 } }
+    let mut r = &t[i..j];
+    if left && r.as_bytes().first().is_some_and(|b| *b >= 0x80) { r = r.trim_start_matches(is_space) }
+    if right && r.as_bytes().last().is_some_and(|b| *b >= 0x80) { r = r.trim_end_matches(is_space) }
+    r
+}
+/// `t` without the characters of `set` (or white space) at the ends asked for.
+fn strip_text<'a>(t: &'a str, set: Option<&str>, left: bool, right: bool) -> &'a str {
+    let Some(set) = set else { return trim_ws(t, left, right) };
+    if set.is_ascii() && set.len() <= 128 {
+        // a bit set for the bytes of an ASCII set: other characters never match
+        let mut bits = [0u64; 2];
+        for b in set.bytes() { bits[(b >> 6) as usize] |= 1 << (b & 63) }
+        let hit = |b: u8| b < 128 && bits[(b >> 6) as usize] >> (b & 63) & 1 != 0;
+        let by = t.as_bytes();
+        let (mut i, mut j) = (0, by.len());
+        if left { while i < j && hit(by[i]) { i += 1 } }
+        if right { while j > i && hit(by[j - 1]) { j -= 1 } }
+        return &t[i..j];
+    }
+    let big: Option<std::collections::HashSet<char>> = Some(set).filter(|x| x.len() > 32).map(|x| x.chars().collect());
+    let f = |c: char| match &big { Some(b) => b.contains(&c), None => set.contains(c) };
     let mut r = t;
     if left { r = r.trim_start_matches(f) }
     if right { r = r.trim_end_matches(f) }
-    r.to_string()
+    r
 }
 /// Titlecase letters (category Lt).
 fn is_titlecase(c: char) -> bool { matches!(c, 'ǅ' | 'ǈ' | 'ǋ' | 'ǲ' | '\u{1f88}'..='\u{1f8f}' | '\u{1f98}'..='\u{1f9f}' | '\u{1fa8}'..='\u{1faf}' | '\u{1fbc}' | '\u{1fcc}' | '\u{1ffc}') }
@@ -512,6 +559,13 @@ fn pad(vm: &mut Vm, t: &Rc<PStr>, args: &[Val], n: Sym) -> R<Val> {
     let k = w - len;
     vm.room(w.saturating_mul(4))?;
     let left = match n { s::ljust => 0, s::rjust => k, _ => k / 2 + (k & w & 1) };
+    if fill.is_ascii() {
+        let mut o: Vec<u8> = Vec::with_capacity(t.s.len() + k);
+        o.resize(left, fill as u8);
+        o.extend_from_slice(t.s.as_bytes());
+        o.resize(left + t.s.len() + (k - left), fill as u8);
+        return Ok(Val::string(String::from_utf8(o).unwrap_or_default()));
+    }
     let mut o = String::with_capacity(t.s.len() + k * fill.len_utf8());
     o.extend(std::iter::repeat_n(fill, left));
     o.push_str(&t.s);
@@ -519,16 +573,20 @@ fn pad(vm: &mut Vm, t: &Rc<PStr>, args: &[Val], n: Sym) -> R<Val> {
     Ok(Val::string(o))
 }
 pub fn split_lines(t: &str, keep: bool) -> Vec<&str> {
-    let mut out = vec![];
-    let mut start = 0;
-    let mut it = t.char_indices().peekable();
-    while let Some((i, c)) = it.next() {
-        if matches!(c, '\n' | '\r' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}') {
-            let mut e = i + c.len_utf8();
-            if c == '\r' { if let Some((_, '\n')) = it.peek() { it.next(); e += 1 } }
-            out.push(&t[start..if keep { e } else { i }]);
-            start = e;
-        }
+    let b = t.as_bytes();
+    let mut out = Vec::with_capacity(8);
+    let (mut start, mut i) = (0, 0);
+    while i < b.len() {
+        let len = match b[i] {
+            b'\n' | 0x0b | 0x0c | 0x1c | 0x1d | 0x1e => 1,
+            b'\r' => if b.get(i + 1) == Some(&b'\n') { 2 } else { 1 },
+            0xc2 if b.get(i + 1) == Some(&0x85) => 2,
+            0xe2 if b.get(i + 1) == Some(&0x80) && matches!(b.get(i + 2), Some(0xa8 | 0xa9)) => 3,
+            _ => { i += 1; continue }
+        };
+        out.push(&t[start..if keep { i + len } else { i }]);
+        i += len;
+        start = i;
     }
     if start < t.len() { out.push(&t[start..]) }
     out
@@ -536,37 +594,85 @@ pub fn split_lines(t: &str, keep: bool) -> Vec<&str> {
 
 fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
     let x = &t.s;
-    let name = |vm: &Vm| vm.nm(n).to_string();
     vm.tick(if matches!(n, s::startswith | s::endswith) { 1 } else { x.len() as u64 / 32 })?;
-    let need = |vm: &mut Vm, i: usize| -> R<Rc<PStr>> { match args.get(i) { Some(v) => match v.as_str() { Some(t) => Ok(t.clone()), None => { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(v)); vm.type_err(if args.len() == 1 { format!("{m}() argument must be str, not {ty}") } else { format!("{m}() argument {} must be str, not {ty}", i + 1) }) } }, None => { let m = vm.nm(n).to_string(); vm.type_err(format!("{m}() takes at least {} argument ({} given)", i + 1, args.len())) } } };
-    let all = |f: &dyn Fn(char) -> bool| Val::bool(!x.is_empty() && x.chars().all(f));
+    let need = |vm: &mut Vm, i: usize| -> R<Rc<PStr>> { match args.get(i) { Some(v) => match v.as_str() { Some(t) => Ok(t.clone()), None => { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(v)); vm.type_err(if args.len() == 1 && !matches!(n, s::find | s::rfind | s::index | s::rindex | s::count) { format!("{m}() argument must be str, not {ty}") } else { format!("{m}() argument {} must be str, not {ty}", i + 1) }) } }, None => { let m = vm.nm(n).to_string(); vm.type_err(format!("{m}() takes at least {} argument ({} given)", i + 1, args.len())) } } };
+    macro_rules! all { ($f:expr) => { Val::bool(!x.is_empty() && x.chars().all($f)) } }
     Ok(Some(match n {
-        s::upper => { vm.room(x.len())?; Val::string(x.to_uppercase()) }
-        s::lower => { vm.room(x.len())?; Val::string(x.to_lowercase()) }
-        s::casefold => { vm.room(x.len())?; Val::string(casefold(x)) }
+        s::upper => { vm.room(x.len())?; Val::string(if t.ascii() { x.to_ascii_uppercase() } else { x.to_uppercase() }) }
+        s::lower => { vm.room(x.len())?; Val::string(if t.ascii() { x.to_ascii_lowercase() } else { x.to_lowercase() }) }
+        s::casefold => { vm.room(x.len())?; Val::string(if t.ascii() { x.to_ascii_lowercase() } else { casefold(x) }) }
         s::strip | s::lstrip | s::rstrip => {
-            let set = match args.first() { Some(v) if !v.is_none() => match v.as_str() { Some(t) => Some(t.clone()), None => { let m = name(vm); return vm.type_err(format!("{m} arg must be None or str")) } }, _ => None };
+            let set = match args.first() { Some(v) if !v.is_none() => match v.as_str() { Some(t) => Some(t.clone()), None => { let m = vm.nm(n).to_string(); return vm.type_err(format!("{m} arg must be None or str")) } }, _ => None };
             if let Some(t) = &set { vm.tick(t.s.len() as u64 / 8)? }
             let r = strip_text(x, set.as_ref().map(|t| t.s.as_str()), n != s::rstrip, n != s::lstrip);
-            if r.len() == x.len() { Val::Str(t.clone()) } else { Val::string(r) }
+            if r.len() == x.len() { Val::Str(t.clone()) } else { Val::str(r) }
         }
         s::split | s::rsplit => {
             let sep = match opt(args, kw, 0, s::sep) { Some(v) if !v.is_none() => match v.as_str() { Some(t) => Some(t.clone()), None => { let ty = vm.type_name(v); return vm.type_err(format!("must be str or None, not {ty}")) } }, _ => None };
             let max = match opt(args, kw, 1, s::maxsplit) { Some(v) => vm.index(v)?, None => -1 };
             let max = if max < 0 { usize::MAX } else { max as usize };
             // the pieces, before they exist
-            let pieces = match &sep { Some(p) if !p.s.is_empty() => x.matches(p.s.as_str()).count(), _ => x.split_ascii_whitespace().count() };
-            vm.room(pieces.min(max).saturating_add(1).saturating_mul(80))?;
-            let mut out: Vec<Val> = vec![];
+            if x.len() > 50 {
+                let pieces = match &sep { Some(p) if !p.s.is_empty() => crate::fast::count(x.as_bytes(), p.s.as_bytes()), _ => x.split_ascii_whitespace().count() };
+                vm.room(pieces.min(max).saturating_add(1).saturating_mul(80))?;
+            }
+            let mut out: Vec<Val> = Vec::with_capacity(8);
             match &sep {
                 Some(p) if p.s.is_empty() => return vm.value_err("empty separator"),
-                Some(p) => { if n == s::split { out.extend(x.splitn(max.saturating_add(1), p.s.as_str()).map(Val::str)) } else { out.extend(x.rsplitn(max.saturating_add(1), p.s.as_str()).map(Val::str)); out.reverse() } }
+                Some(p) if n == s::split => {
+                    let (hb, pb) = (x.as_bytes(), p.s.as_bytes());
+                    let (mut at, mut left) = (0, max);
+                    while left > 0 {
+                        let Some(i) = crate::fast::find_from(hb, pb, at) else { break };
+                        out.push(Val::str(&x[at..i]));
+                        at = i + pb.len();
+                        left -= 1;
+                    }
+                    out.push(Val::str(&x[at..]));
+                }
+                Some(p) => {
+                    let (hb, pb) = (x.as_bytes(), p.s.as_bytes());
+                    let (mut end, mut left) = (hb.len(), max);
+                    while left > 0 {
+                        let Some(i) = crate::fast::rfind(&hb[..end], pb) else { break };
+                        out.push(Val::str(&x[i + pb.len()..end]));
+                        end = i;
+                        left -= 1;
+                    }
+                    out.push(Val::str(&x[..end]));
+                    out.reverse();
+                }
+                None if n == s::split && t.ascii() => {
+                    let b = x.as_bytes();
+                    let mut i = 0;
+                    loop {
+                        while i < b.len() && ascii_space(b[i]) { i += 1 }
+                        if i >= b.len() { break }
+                        if out.len() == max { out.push(Val::str(&x[i..])); break }
+                        let st = i;
+                        while i < b.len() && !ascii_space(b[i]) { i += 1 }
+                        out.push(Val::str(&x[st..i]));
+                    }
+                }
                 None if n == s::split => {
                     let mut r = x.trim_start_matches(is_space);
                     while !r.is_empty() {
                         if out.len() == max { out.push(Val::str(r)); break }
                         match r.find(is_space) { Some(p) => { out.push(Val::str(&r[..p])); r = r[p..].trim_start_matches(is_space) } None => { out.push(Val::str(r)); break } }
                     }
+                }
+                None if t.ascii() => {
+                    let b = x.as_bytes();
+                    let mut e = b.len();
+                    loop {
+                        while e > 0 && ascii_space(b[e - 1]) { e -= 1 }
+                        if e == 0 { break }
+                        if out.len() == max { out.push(Val::str(&x[..e])); break }
+                        let en = e;
+                        while e > 0 && !ascii_space(b[e - 1]) { e -= 1 }
+                        out.push(Val::str(&x[e..en]));
+                    }
+                    out.reverse();
                 }
                 None => {
                     let mut r = x.trim_end_matches(is_space);
@@ -579,73 +685,142 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             }
             Val::list(out)
         }
-        s::splitlines => { let keep = match opt(args, kw, 0, s::keepends) { Some(v) => vm.truth(v)?, None => false }; vm.room((x.bytes().filter(|b| matches!(b, 10..=13 | 28..=30 | 0xc2 | 0xe2)).count() + 1) * 80)?; Val::list(split_lines(x, keep).into_iter().map(Val::str).collect()) }
+        s::splitlines => { let keep = match opt(args, kw, 0, s::keepends) { Some(v) => vm.truth(v)?, None => false }; if x.len() > 50 { vm.room((x.bytes().filter(|b| matches!(b, 10..=13 | 28..=30 | 0xc2 | 0xe2)).count() + 1) * 80)? } Val::list(split_lines(x, keep).into_iter().map(Val::str).collect()) }
         s::join => {
             vm.arity("str.join", args, 1, 1, kw, &[])?;
-            if !vm.is_iterable(&args[0]) { return vm.type_err("can only join an iterable") }
-            let xs = vm.collect(&args[0])?;
-            let mut len = 0;
-            for (i, v) in xs.iter().enumerate() { match v.as_str() { Some(t) => len += t.s.len() + x.len(), None => { let ty = vm.type_name(v); return vm.type_err(format!("sequence item {i}: expected str instance, {ty} found")) } } }
-            vm.room(len)?;
-            vm.tick(xs.len() as u64 / 4)?;
-            let mut o = String::with_capacity(len);
-            for (i, v) in xs.iter().enumerate() { if i > 0 { o.push_str(x) } if let Some(t) = v.as_str() { o.push_str(&t.s) } }
-            Val::string(o)
+            // one pass over the items; they are read in place when the argument is a plain list or tuple
+            let join = |vm: &mut Vm, xs: &[Val]| -> R<Val> {
+                let mut len = 0;
+                for (i, v) in xs.iter().enumerate() { match v.as_str() { Some(t) => len += t.s.len() + x.len(), None => { let ty = vm.type_name(v); return vm.type_err(format!("sequence item {i}: expected str instance, {ty} found")) } } }
+                vm.room(len)?;
+                vm.tick(xs.len() as u64 / 4)?;
+                let mut o = String::with_capacity(len.saturating_sub(x.len()));
+                for (i, v) in xs.iter().enumerate() { if i > 0 { o.push_str(x) } if let Some(t) = v.as_str() { o.push_str(&t.s) } }
+                Ok(Val::string(o))
+            };
+            match &args[0] {
+                Val::List(l) => { let b = l.v.borrow(); join(vm, &b)? }
+                Val::Tuple(tp) => join(vm, &tp.v)?,
+                a => {
+                    if !vm.is_iterable(a) { return vm.type_err("can only join an iterable") }
+                    let xs = vm.collect(a)?;
+                    join(vm, &xs)?
+                }
+            }
         }
         s::replace => {
             vm.arity("replace", args, 2, 3, kw, &[s::count])?;
             let (a, b) = (need(vm, 0)?, need(vm, 1)?);
             let c = match opt(args, kw, 2, s::count) { Some(v) => vm.index(v)?, None => -1 };
             vm.tick(a.s.len() as u64 / 32)?;
-            let hits = if a.s.is_empty() { t.len() + 1 } else { x.matches(a.s.as_str()).count() };
-            let hits = if c < 0 { hits } else { hits.min(c as usize) };
-            if hits == 0 { return Ok(Some(Val::Str(t.clone()))) }
-            vm.room(x.len().saturating_add(hits.saturating_mul(b.s.len())))?;
-            Val::string(if c < 0 { x.replace(a.s.as_str(), &b.s) } else { x.replacen(a.s.as_str(), &b.s, c as usize) })
+            if a.s.is_empty() {
+                let hits = t.len() + 1;
+                let hits = if c < 0 { hits } else { hits.min(c as usize) };
+                if hits == 0 { return Ok(Some(Val::Str(t.clone()))) }
+                vm.room(x.len().saturating_add(hits.saturating_mul(b.s.len())))?;
+                return Ok(Some(Val::string(if c < 0 { x.replace(a.s.as_str(), &b.s) } else { x.replacen(a.s.as_str(), &b.s, c as usize) })));
+            }
+            let (xb, ab) = (x.as_bytes(), a.s.as_bytes());
+            let limit = if c < 0 { usize::MAX } else { c as usize };
+            if limit == 0 { return Ok(Some(Val::Str(t.clone()))) }
+            // refuse a result that cannot fit before it exists (small texts cannot reach the limit)
+            let mut cap = x.len();
+            if x.len() > 4096 || x.len() / ab.len() * b.s.len() > 4096 {
+                let hits = crate::fast::count(xb, ab).min(limit);
+                if hits == 0 { return Ok(Some(Val::Str(t.clone()))) }
+                vm.room(x.len().saturating_add(hits.saturating_mul(b.s.len())))?;
+                cap = (x.len() + hits * b.s.len()).saturating_sub(hits * ab.len());
+            }
+            let Some(mut i) = crate::fast::find_from(xb, ab, 0) else { return Ok(Some(Val::Str(t.clone()))) };
+            let mut o = String::with_capacity(cap);
+            let (mut at, mut done) = (0, 0);
+            loop {
+                o.push_str(&x[at..i]);
+                o.push_str(&b.s);
+                at = i + ab.len();
+                done += 1;
+                if done == limit { break }
+                match crate::fast::find_from(xb, ab, at) { Some(j) => i = j, None => break }
+            }
+            o.push_str(&x[at..]);
+            Val::string(o)
         }
         s::find | s::rfind | s::index | s::rindex | s::count => {
-            vm.arity(&name(vm), args, 1, 3, kw, &[])?;
-            let p = need(vm, 0)?;
-            let r = sub_range(vm, t, args, 1)?;
-            if n == s::count { return Ok(Some(Val::Int(match r { Some((a, b)) => if p.s.is_empty() { x[a..b].chars().count() as i64 + 1 } else { x[a..b].matches(p.s.as_str()).count() as i64 }, None => 0 }))) }
-            let hit = r.and_then(|(a, b)| if matches!(n, s::find | s::index) { x[a..b].find(p.s.as_str()) } else { x[a..b].rfind(p.s.as_str()) }.map(|i| i + a));
+            vm.arity_sym(n, args, 1, 3, kw, &[])?;
+            let p = match &args[0] { Val::Str(p) => p.clone(), _ => need(vm, 0)? };
+            let r = if args.len() == 1 { Some((0, x.len())) } else { sub_range(vm, t, args, 1)? };
+            let pb = p.s.as_bytes();
+            if n == s::count {
+                return Ok(Some(Val::Int(match r {
+                    Some((a, b)) => if pb.is_empty() { (if t.ascii() { b - a } else { x[a..b].chars().count() }) as i64 + 1 } else { crate::fast::count(&x.as_bytes()[a..b], pb) as i64 },
+                    None => 0,
+                })))
+            }
+            let hit = r.and_then(|(a, b)| if matches!(n, s::find | s::index) { crate::fast::find(&x.as_bytes()[a..b], pb) } else { crate::fast::rfind(&x.as_bytes()[a..b], pb) }.map(|i| i + a));
             match hit { Some(i) => Val::Int(t.char_at_byte(i) as i64), None if matches!(n, s::index | s::rindex) => return vm.value_err("substring not found"), None => Val::Int(-1) }
         }
         s::startswith | s::endswith => {
-            vm.arity(&name(vm), args, 1, 3, kw, &[])?;
+            if let ([Val::Str(p)], true) = (args, kw.is_empty()) {
+                vm.tick(p.s.len() as u64 / 256)?;
+                let (xb, pb) = (x.as_bytes(), p.s.as_bytes());
+                return Ok(Some(Val::bool(if n == s::startswith { xb.starts_with(pb) } else { xb.ends_with(pb) })));
+            }
+            vm.arity_sym(n, args, 1, 3, kw, &[])?;
             let r = sub_range(vm, t, args, 1)?;
             let test = |p: &str| match r { Some((a, b)) => if n == s::startswith { x[a..b].starts_with(p) } else { x[a..b].ends_with(p) }, None => false };
             let bad = |vm: &mut Vm, v: &Val| { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(v)); vm.type_err(format!("{m} first arg must be str or a tuple of str, not {ty}")) };
             match args[0].base() {
                 Val::Str(p) => { vm.tick(p.s.len() as u64 / 256)?; Val::bool(test(&p.s)) }
-                Val::Tuple(ps) => { let mut ok = false; for p in ps.iter() { match p.as_str() { Some(p) => { vm.tick(1 + p.s.len() as u64 / 256)?; ok |= test(&p.s) } None => { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(p)); return vm.type_err(format!("tuple for {m} must only contain str, not {ty}")) } } } Val::bool(ok) }
+                Val::Tuple(ps) => { let mut ok = false; for p in ps.iter() { match p.as_str() { Some(p) => { vm.tick(1 + p.s.len() as u64 / 256)?; if test(&p.s) { ok = true; break } } None => { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(p)); return vm.type_err(format!("tuple for {m} must only contain str, not {ty}")) } } } Val::bool(ok) }
                 _ => return bad(vm, &args[0]),
             }
         }
-        s::isdigit => all(&is_digit),
-        s::isdecimal => all(&|c| c.is_ascii_digit() || (!c.is_ascii() && numfmt::decimal_digit(c).is_some())),
-        s::isnumeric => all(&is_numeric),
-        s::isalpha => all(&|c| is_letter(c) && !(!c.is_ascii() && c.is_numeric())),
-        s::isalnum => all(&|c| is_letter(c) || c.is_numeric() || is_numeric(c)),
-        s::isspace => all(&is_space),
+        s::isdigit => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(|b| b.is_ascii_digit())) } else { all!(is_digit) },
+        s::isdecimal => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(|b| b.is_ascii_digit())) } else { all!(|c| c.is_ascii_digit() || (!c.is_ascii() && numfmt::decimal_digit(c).is_some())) },
+        s::isnumeric => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(|b| b.is_ascii_digit())) } else { all!(is_numeric) },
+        s::isalpha => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(|b| b.is_ascii_alphabetic())) } else { all!(|c| is_letter(c) && !(!c.is_ascii() && c.is_numeric())) },
+        s::isalnum => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(|b| b.is_ascii_alphanumeric())) } else { all!(|c| is_letter(c) || c.is_numeric() || is_numeric(c)) },
+        s::isspace => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(ascii_space)) } else { all!(is_space) },
+        s::isupper if t.ascii() => Val::bool(x.bytes().any(|b| b.is_ascii_uppercase()) && !x.bytes().any(|b| b.is_ascii_lowercase())),
+        s::islower if t.ascii() => Val::bool(x.bytes().any(|b| b.is_ascii_lowercase()) && !x.bytes().any(|b| b.is_ascii_uppercase())),
         s::isupper => Val::bool(x.chars().any(char::is_uppercase) && !x.chars().any(|c| c.is_lowercase() || is_titlecase(c))),
         s::islower => Val::bool(x.chars().any(char::is_lowercase) && !x.chars().any(|c| c.is_uppercase() || is_titlecase(c))),
         s::istitle => { let (mut prev, mut any, mut ok) = (false, false, true); for c in x.chars() { if c.is_uppercase() || is_titlecase(c) { if prev { ok = false } prev = true; any = true } else if c.is_lowercase() { if !prev { ok = false } prev = true; any = true } else { prev = false } } Val::bool(ok && any) }
+        s::isidentifier if t.ascii() => { let b = x.as_bytes(); Val::bool(b.first().is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')) }
         s::isidentifier => { let mut c = x.chars(); Val::bool(c.next().is_some_and(id_start) && c.all(id_continue)) }
         s::isprintable => Val::bool(x.chars().all(printable)),
         s::isascii => Val::bool(x.is_ascii()),
+        s::title if t.ascii() => {
+            vm.tick(x.len() as u64 / 8)?;
+            let mut prev = false;
+            let o: Vec<u8> = x.bytes().map(|b| { let r = if prev { b.to_ascii_lowercase() } else { b.to_ascii_uppercase() }; prev = b.is_ascii_alphabetic(); r }).collect();
+            Val::string(String::from_utf8(o).unwrap_or_default())
+        }
         s::title => { vm.tick(x.len() as u64 / 8)?; Val::string(title_case(x)) }
+        s::capitalize if t.ascii() => {
+            let o: Vec<u8> = x.bytes().enumerate().map(|(i, b)| if i == 0 { b.to_ascii_uppercase() } else { b.to_ascii_lowercase() }).collect();
+            Val::string(String::from_utf8(o).unwrap_or_default())
+        }
+        s::swapcase if t.ascii() => {
+            let o: Vec<u8> = x.bytes().map(|b| if b.is_ascii_uppercase() { b.to_ascii_lowercase() } else { b.to_ascii_uppercase() }).collect();
+            Val::string(String::from_utf8(o).unwrap_or_default())
+        }
         s::capitalize => { let mut o = String::with_capacity(x.len()); let mut c = x.chars(); if let Some(f) = c.next() { upper_first(f, &mut o) } o.push_str(&c.as_str().to_lowercase()); Val::string(o) }
         s::swapcase => { vm.tick(x.len() as u64 / 8)?; Val::string(x.chars().flat_map(|c| if c.is_uppercase() { c.to_lowercase().collect::<Vec<_>>() } else if c.is_lowercase() { c.to_uppercase().collect() } else { vec![c] }).collect()) }
-        s::center | s::ljust | s::rjust => { vm.arity(&name(vm), args, 1, 2, kw, &[])?; return pad(vm, t, args, n).map(Some) }
+        s::center | s::ljust | s::rjust => { vm.arity_sym(n, args, 1, 2, kw, &[])?; return pad(vm, t, args, n).map(Some) }
         s::zfill => {
             let w = crate::val::us(vm.index(&args[0])?.max(0));
             let len = t.len();
             if w <= len { return Ok(Some(Val::Str(t.clone()))) }
             vm.room(w)?;
             let (sign, rest) = if x.starts_with(['+', '-']) { x.split_at(1) } else { ("", x.as_str()) };
-            Val::string(format!("{sign}{}{rest}", "0".repeat(w - len)))
+            let mut o = String::with_capacity(x.len() + w - len);
+            o.push_str(sign);
+            o.extend(std::iter::repeat_n('0', w - len));
+            o.push_str(rest);
+            Val::string(o)
         }
+        s::encode if args.is_empty() && kw.is_empty() => { vm.room(x.len())?; Val::bytes(x.as_bytes().to_vec()) }
         s::encode => {
             let enc = match opt(args, kw, 0, s::encoding) { Some(v) => vm.want_str(v, "encoding")?.s.to_lowercase().replace('_', "-"), None => "utf-8".into() };
             let errs = match opt(args, kw, 1, s::errors) { Some(v) => vm.want_str(v, "errors")?.s.clone(), None => "strict".into() };
@@ -672,7 +847,8 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             let p = need(vm, 0)?;
             if p.s.is_empty() { return vm.value_err("empty separator") }
             let e = || Val::str("");
-            match if n == s::partition { x.split_once(p.s.as_str()) } else { x.rsplit_once(p.s.as_str()) } { Some((a, b)) => Val::tuple(vec![Val::str(a), Val::Str(p), Val::str(b)]), None if n == s::partition => Val::tuple(vec![Val::Str(t.clone()), e(), e()]), None => Val::tuple(vec![e(), e(), Val::Str(t.clone())]) }
+            let hit = if n == s::partition { crate::fast::find(x.as_bytes(), p.s.as_bytes()) } else { crate::fast::rfind(x.as_bytes(), p.s.as_bytes()) };
+            match hit { Some(i) => Val::tuple(vec![Val::str(&x[..i]), Val::Str(p.clone()), Val::str(&x[i + p.s.len()..])]), None if n == s::partition => Val::tuple(vec![Val::Str(t.clone()), e(), e()]), None => Val::tuple(vec![e(), e(), Val::Str(t.clone())]) }
         }
         s::expandtabs => {
             let w = match opt(args, kw, 0, s::tabsize) { Some(v) => crate::val::us(vm.index(v)?.max(0)), None => 8 };
@@ -693,8 +869,8 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
         }
         s::format => { let mut auto = 0; Val::string(format_text(vm, x, args, kw, None, &mut auto, 0)?) }
         s::format_map => { let mut auto = 0; Val::string(format_text(vm, x, &[], &[], args.first(), &mut auto, 0)?) }
-        s::removeprefix => { let p = need(vm, 0)?; Val::str(x.strip_prefix(p.s.as_str()).unwrap_or(x)) }
-        s::removesuffix => { let p = need(vm, 0)?; Val::str(x.strip_suffix(p.s.as_str()).unwrap_or(x)) }
+        s::removeprefix => { let p = need(vm, 0)?; match x.strip_prefix(p.s.as_str()) { Some(r) if !p.s.is_empty() => Val::str(r), _ => Val::Str(t.clone()) } }
+        s::removesuffix => { let p = need(vm, 0)?; match x.strip_suffix(p.s.as_str()) { Some(r) if !p.s.is_empty() => Val::str(r), _ => Val::Str(t.clone()) } }
         _ => return Ok(None),
     }))
 }

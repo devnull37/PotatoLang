@@ -11,6 +11,7 @@ pub mod comp;
 mod cplx;
 mod conv;
 mod digest;
+mod fast;
 mod iters;
 mod json;
 pub mod lex;
