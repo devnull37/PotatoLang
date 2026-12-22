@@ -945,6 +945,27 @@ impl<'h> Vm<'h> {
 
     /// Find a handler for `e`, leaving frames until one has it (then `Ok`). Frames at `floor`
     /// and below belong to the native caller: `Err` gives the exception to it.
+    /// Add a line to the traceback of `e`.
+    fn trace_note(&mut self, e: &Er, co: &CodeRt, name: String, (l, col): (u32, u32)) {
+        let Er::Exc(Val::Inst(i)) = e else { return };
+        let Load::Exc(d) = &i.load else { return };
+        if co.module == 0 && co.unit.turn == self.st.turn { self.st.trace.push((l, col)) }
+        let mut d = d.borrow_mut();
+        if d.tb.len() < 2000 { d.tb.push((Rc::new(PStr::new(name)), l, if co.module == 0 && co.unit.turn != 0 { OLD_TEXT | co.unit.turn } else { co.module })) }
+    }
+    /// `e` leaves the generator expressions that run in this frame: to the reader they are frames
+    /// of their own. Returns the position in the frame itself.
+    #[cold]
+    fn leave_inner(&mut self, co: &CodeRt, at: usize, mut pos: (u32, u32), e: &mut Box<Er>) -> (u32, u32) {
+        let mut on: Vec<_> = co.code().inner.iter().filter(|x| x.start as usize <= at && at < x.end as usize).collect();
+        on.sort_by_key(|x| x.end - x.start);
+        for x in on {
+            self.trace_note(e, co, "<genexpr>".into(), pos);
+            pos = (x.line, x.col);
+            if self.is_exc(e, s::StopIteration) { if let Er::Exc(v) = &**e { *e = self.not_stop("generator", "StopIteration", v.clone()) } }
+        }
+        pos
+    }
     #[cold]
     #[inline(never)]
     fn unwind(&mut self, f: &mut Box<Frame>, mut e: Box<Er>, floor: usize) -> R<bool> {
@@ -956,13 +977,13 @@ impl<'h> Vm<'h> {
                 if let Val::Inst(i) = x { if let Load::Exc(d) = &i.load {
                     let fresh = d.borrow().tb.is_empty();
                     if fresh { self.set_context(x, f) }
-                    let q = Rc::new(PStr::new(if co.idx == co.unit.main { "<module>".into() } else { c.name_text(&self.st.names) }));
-                    let (l, col) = c.lines.get(at).copied().unwrap_or((0, 0));
                     if fresh { self.st.trace.clear() }
-                    if co.module == 0 && co.unit.turn == self.st.turn { self.st.trace.push((l, col)) }
-                    let mut d = d.borrow_mut();
-                    if d.tb.len() < 2000 { d.tb.push((q, l, if co.module == 0 && co.unit.turn != 0 { OLD_TEXT | co.unit.turn } else { co.module })) }
                 } }
+                let pos = c.lines.get(at).copied().unwrap_or((0, 0));
+                let pos = if c.inner.is_empty() { pos } else { self.leave_inner(&co, at, pos, &mut e) };
+                self.trace_note(&e, &co, if co.idx == co.unit.main { "<module>".into() } else { c.name_text(&self.st.names) }, pos);
+            }
+            if let Er::Exc(x) = &*e {
                 let h = c.handlers.iter().filter(|h| (h.start as usize) <= at && at < h.end as usize).max_by_key(|h| h.depth);
                 if let Some(h) = h {
                     f.excs.truncate(h.handling as usize);
@@ -979,9 +1000,7 @@ impl<'h> Vm<'h> {
                 let bad = if self.is_exc(&e, s::StopIteration) { Some("StopIteration") } else if g.kind == Bt::AsyncGen && self.is_exc(&e, s::StopAsyncIteration) { Some("StopAsyncIteration") } else { None };
                 if let (Some(b), Er::Exc(x)) = (bad, &*e) {
                     let x = x.clone();
-                    let k = gen_word(g.kind);
-                    e = self.error(s::RuntimeError, &format!("{k} raised {b}"));
-                    if let Er::Exc(Val::Inst(i)) = &*e { if let Load::Exc(d) = &i.load { let mut d = d.borrow_mut(); d.cause = Some(x.clone()); d.context = Some(x); d.suppress = true } }
+                    e = self.not_stop(gen_word(g.kind), b, x);
                 }
             }
             let entry = matches!(f.ret, Ret::Entry);
@@ -990,6 +1009,26 @@ impl<'h> Vm<'h> {
         }
     }
 
+    /// `x`, an exception of the iterator protocol, left a generator.
+    fn not_stop(&mut self, kind: &str, name: &str, x: Val) -> Box<Er> {
+        let e = self.error(s::RuntimeError, &format!("{kind} raised {name}"));
+        if let Er::Exc(Val::Inst(i)) = &*e { if let Load::Exc(d) = &i.load { let mut d = d.borrow_mut(); d.cause = Some(x.clone()); d.context = Some(x); d.suppress = true } }
+        e
+    }
+    /// One more item for `sum`. Floats add with a compensation term, as CPython 3.12+ does.
+    pub fn sum_item(&mut self, acc: &Val, v: &Val, lost: &mut f64) -> R<Val> {
+        if let Val::Float(x) = acc {
+            let x = x.get();
+            match v {
+                Val::Float(y) => { let y = y.get(); let t = x + y; *lost += if x.abs() >= y.abs() { (x - t) + y } else { (y - t) + x }; return Ok(Val::float(t)) }
+                Val::Int(y) => return Ok(Val::float(x + *y as f64)),
+                Val::Bool(y) => return Ok(Val::float(x + y.get() as i64 as f64)),
+                _ => {}
+            }
+            if *lost != 0.0 && lost.is_finite() { let x = Val::float(x + *lost); *lost = 0.0; return self.binop(BinOp::Add, &x, v, false) }
+        }
+        self.binop(BinOp::Add, acc, v, false)
+    }
     /// Execute instructions until control goes back to native code or something unusual happens
     /// (`run` handles that). Plain calls, returns and generator loops change `f` right here.
     /// `M`: `RUN`, `NOTE` (note types for the compiler) or `ONE` (a single instruction).
@@ -1311,6 +1350,37 @@ impl<'h> Vm<'h> {
                     let mut it = v.into_iter();
                     while let (Some(k), Some(v)) = (it.next(), it.next()) { tri!(self.dict_set(&o, k, v)) }
                     set!(d, Val::Dict(o));
+                }
+                Op::Eats { a, w, t } => if !crate::comp::is_eater(get!(a), w) { pc = t as usize },
+                Op::Sum { s, a } => {
+                    let s = s as usize;
+                    let sum = match (&f.regs[s], get!(a)) { (Val::Int(x), Val::Int(y)) => x.checked_add(*y), (Val::Int(x), Val::Bool(y)) => x.checked_add(y.get() as i64), _ => None };
+                    if let Some(z) = sum { f.regs[s] = Val::Int(z); continue }
+                    let v = get!(a).clone();
+                    let acc = std::mem::take(&mut f.regs[s]);
+                    let mut lost = if let Val::Float(x) = &f.regs[s + 1] { x.get() } else { 0.0 };
+                    f.pc = pc;
+                    f.regs[s] = tri!(self.sum_item(&acc, &v, &mut lost));
+                    f.regs[s + 1] = Val::float(lost);
+                }
+                Op::SumEnd { d, s } => {
+                    let v = match (&f.regs[s as usize], &f.regs[s as usize + 1]) { (Val::Float(x), Val::Float(y)) if y.get() != 0.0 && y.get().is_finite() => Val::float(x.get() + y.get()), (x, _) => x.clone() };
+                    set!(d, v);
+                }
+                Op::Best { s, a, max } => {
+                    let v = get!(a).clone();
+                    let better = match (&f.regs[s as usize], &v) {
+                        (Val::Unbound, _) => true,
+                        (Val::Int(x), Val::Int(y)) => if max { x < y } else { y < x },
+                        (Val::Float(x), Val::Float(y)) => if max { x.get() < y.get() } else { y.get() < x.get() },
+                        (x, y) => { let x = x.clone(); f.pc = pc; if max { let r = tri!(self.compare(CmpOp::Gt, y, &x)); tri!(self.truth(&r)) } else { tri!(self.lt(y, &x)) } }
+                    };
+                    if better { f.regs[s as usize].put(v) }
+                }
+                Op::BestEnd { d, s, b, max } => {
+                    let v = match &f.regs[s as usize] { Val::Unbound => get!(b).clone(), v => v.clone() };
+                    if v.unbound() { bail!(self.error(s::ValueError, if max { "max() iterable argument is empty" } else { "min() iterable argument is empty" })) }
+                    set!(d, v);
                 }
                 Op::ListAppend { l, a } => { let v = get!(a).clone(); if let Val::List(l) = &f.regs[l as usize] { l.v.borrow_mut().push(v) } }
                 Op::SetAdd { l, a } => { let v = get!(a).clone(); if let Val::Set(o) = f.regs[l as usize].clone() { f.pc = pc; tri!(self.set_add(&o, v)); } }

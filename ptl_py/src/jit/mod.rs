@@ -905,6 +905,8 @@ impl<'h> Vm<'h> {
         match op {
             Op::Add { a, b, .. } | Op::Sub { a, b, .. } | Op::Mul { a, b, .. } | Op::IAdd { a, b, .. } | Op::Bin { a, b, .. } | Op::IBin { a, b, .. } | Op::Cmp { a, b, .. } | Op::JCmp { a, b, .. } => { see(2, g(a)); see(3, g(b)) }
             Op::GetItem { a, i, .. } => { see(2, g(a)); see(3, g(i)) }
+            Op::Sum { s, a } | Op::Best { s, a, .. } => { see(2, g(s)); see(3, g(a)) }
+            Op::Eats { a: s, .. } | Op::SumEnd { s, .. } | Op::BestEnd { s, .. } => see(2, g(s)),
             Op::SetItem { a, i, v } => { see(1, g(v)); see(2, g(a)); see(3, g(i)) }
             Op::Mov { a, .. } | Op::Not { a, .. } | Op::Un { a, .. } | Op::JT { a, .. } | Op::JF { a, .. } | Op::GetIter { a, .. } | Op::Ret { a } | Op::ListAppend { a, .. } | Op::GetAttr { a, .. } | Op::Unpack { a, .. } | Op::StoreDeref { a, .. } | Op::Format { a, .. } | Op::SetAdd { a, .. } => see(2, g(a)),
             Op::SetAttr { a, v, .. } => { see(1, g(v)); see(2, g(a)) }

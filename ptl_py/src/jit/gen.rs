@@ -719,6 +719,67 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 }
             }
             Op::Unset { r } => { if (CONST..GLOBAL).contains(&r) { return Ok(()) } let z = self.k(0); self.def(r, tag::UNB, z, Known::No); if r >= GLOBAL { let l = self.loc(r); self.st[l].known = self.p.gnow[l - self.n].1 } }
+            Op::Eats { a, w, t } => {
+                let x = self.read(a, ha)?;
+                let same = match x.known { Known::Native(i) => i == w as u64, Known::Class(c) => w != crate::comp::STR && w == crate::comp::CLASS | c as u32, _ => x.t == tag::STR && w == crate::comp::STR };
+                if !same { return self.slow(op, Some(t as usize)) }
+            }
+            Op::Sum { s, a } => {
+                let (x, y) = (self.read(s, ha)?, self.read(a, hb)?);
+                let int = |t: u8| matches!(t, tag::INT | tag::BOOL);
+                if int(x.t) && int(y.t) {
+                    let (v, bad) = self.b.ins().sadd_overflow(x.v, y.v);
+                    self.refuse(bad);
+                    self.def(s, tag::INT, v, Known::No);
+                } else if x.t == tag::FLOAT && y.t == tag::FLOAT {
+                    let lost = self.read(s + 1, tag::FLOAT)?.v;
+                    let t = self.b.ins().fadd(x.v, y.v);
+                    // (the larger one first)
+                    let (p, q) = (self.b.ins().fabs(x.v), self.b.ins().fabs(y.v));
+                    let c = self.b.ins().fcmp(FloatCC::GreaterThanOrEqual, p, q);
+                    let (p, q) = (self.b.ins().select(c, x.v, y.v), self.b.ins().select(c, y.v, x.v));
+                    let e = self.b.ins().fsub(p, t);
+                    let e = self.b.ins().fadd(e, q);
+                    let lost = self.b.ins().fadd(lost, e);
+                    self.def(s, tag::FLOAT, t, Known::No);
+                    self.def(s + 1, tag::FLOAT, lost, Known::No);
+                } else if (int(x.t) || x.t == tag::FLOAT) && (int(y.t) || y.t == tag::FLOAT) {
+                    let (p, q) = (self.float(x), self.float(y));
+                    let v = self.b.ins().fadd(p, q);
+                    self.def(s, tag::FLOAT, v, Known::No);
+                } else { return self.slow(op, None) }
+            }
+            Op::SumEnd { d, s } => {
+                let x = self.read(s, ha)?;
+                if x.t >= tag::POLY || x.t == tag::UNB { return self.slow(op, None) }
+                if x.t != tag::FLOAT { self.def(d, x.t, x.v, x.known); return Ok(()) }
+                let lost = self.read(s + 1, tag::FLOAT)?.v;
+                let z = self.b.ins().f64const(0.0);
+                let n = self.b.ins().fsub(lost, lost);
+                let (some, finite) = (self.b.ins().fcmp(FloatCC::NotEqual, lost, z), self.b.ins().fcmp(FloatCC::Equal, n, z));
+                let c = self.b.ins().band(some, finite);
+                let v = self.b.ins().fadd(x.v, lost);
+                let v = self.b.ins().select(c, v, x.v);
+                self.def(d, tag::FLOAT, v, Known::No);
+            }
+            Op::Best { s, a, max } => {
+                let (x, y) = (self.read(s, ha)?, self.read(a, hb)?);
+                match (x.t, y.t) {
+                    (tag::UNB, t) if t < tag::POLY && t != tag::UNB => self.def(s, y.t, y.v, y.known),
+                    (tag::INT, tag::INT) => { let v = if max { self.b.ins().smax(x.v, y.v) } else { self.b.ins().smin(x.v, y.v) }; self.def(s, tag::INT, v, Known::No) }
+                    (tag::FLOAT, tag::FLOAT) => {
+                        let c = self.b.ins().fcmp(if max { FloatCC::GreaterThan } else { FloatCC::LessThan }, y.v, x.v);
+                        let v = self.b.ins().select(c, y.v, x.v);
+                        self.def(s, tag::FLOAT, v, Known::No);
+                    }
+                    _ => return self.slow(op, None),
+                }
+            }
+            Op::BestEnd { d, s, .. } => {
+                let x = self.read(s, ha)?;
+                if x.t >= tag::POLY || x.t == tag::UNB { return self.slow(op, None) }
+                self.def(d, x.t, x.v, x.known);
+            }
             Op::Add { d, a, b } | Op::IAdd { d, a, b } => return self.arith(op, BinOp::Add, d, a, b, fb),
             Op::Sub { d, a, b } => return self.arith(op, BinOp::Sub, d, a, b, fb),
             Op::Mul { d, a, b } => return self.arith(op, BinOp::Mul, d, a, b, fb),

@@ -58,6 +58,11 @@ pub fn operands(op: &Op, f: &mut dyn FnMut(Reg, Use)) -> Option<()> {
         Op::MatchRest { d, a, s, n } => { f(a, Read); many(f, s, n as u32, Read); f(d, Write) }
         Op::MatchClass { d, a, c, .. } => { f(a, Read); f(c, Read); f(d, Write) }
         Op::IsUnset { d, a } => { f(a, Read); f(d, Write) }
+        Op::Eats { a, .. } => f(a, Read),
+        Op::Sum { s, a } => { f(s, Read); f(s + 1, Read); f(a, Read); f(s, Write); f(s + 1, Write) }
+        Op::SumEnd { d, s } => { f(s, Read); f(s + 1, Read); f(d, Write) }
+        Op::Best { s, a, .. } => { f(s, Read); f(a, Read); f(s, Write) }
+        Op::BestEnd { d, s, b, .. } => { f(s, Read); f(b, Read); f(d, Write) }
         Op::SetCopy { d } => f(d, Read),
         Op::SetResult { a } => f(a, Read),
         _ => return None,
@@ -71,7 +76,7 @@ pub fn single(op: &Op) -> bool {
 }
 /// Where `op` can jump to.
 pub fn target(op: &Op) -> Option<u32> {
-    match *op { Op::Jmp { t } | Op::Loop { t } | Op::JT { t, .. } | Op::JF { t, .. } | Op::JCmp { t, .. } | Op::ForIter { t, .. } | Op::ForPair { t, .. } => Some(t), _ => None }
+    match *op { Op::Jmp { t } | Op::Loop { t } | Op::JT { t, .. } | Op::JF { t, .. } | Op::JCmp { t, .. } | Op::ForIter { t, .. } | Op::ForPair { t, .. } | Op::Eats { t, .. } => Some(t), _ => None }
 }
 /// Control never goes on to the next instruction.
 pub fn ends(op: &Op) -> bool { matches!(op, Op::Jmp { .. } | Op::Loop { .. } | Op::Ret { .. } | Op::Raise { .. } | Op::RaiseFrom { .. } | Op::RaiseBare | Op::Reraise { .. } | Op::AssertFail { .. }) }

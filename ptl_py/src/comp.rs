@@ -121,6 +121,16 @@ pub enum Op {
     LoadLocals { d: Reg },
     /// Lay the set in `d` out again, as a copy of itself.
     SetCopy { d: Reg },
+    /// Go on when `a` is what `w` says (see `Eat::word`), else jump.
+    Eats { a: Reg, w: u32, t: u32 },
+    /// `sum` of a generator expression, right here: `s` is the total, `s + 1` what float
+    /// additions lost.
+    Sum { s: Reg, a: Reg },
+    SumEnd { d: Reg, s: Reg },
+    /// The same for `min` and `max`; `s` is unset before the first item.
+    Best { s: Reg, a: Reg, max: bool },
+    /// `b`: the default, or `s` itself.
+    BestEnd { d: Reg, s: Reg, b: Reg, max: bool },
     /// End of a statement in a unit that finalizes: clear the registers from `from` on.
     Final { from: Reg, to: Reg },
 }
@@ -136,6 +146,59 @@ pub struct Handler {
     pub depth: u16,
     /// Exceptions being handled at that point (`except` bodies around it).
     pub handling: u16,
+}
+
+/// The body of a generator expression that the call around it consumes: tracebacks show it as a
+/// frame of its own.
+#[derive(Clone, Copy, Debug)]
+pub struct Inner { pub start: u32, pub end: u32, /// Where the call is.
+    pub line: u32, pub col: u32 }
+
+/// Builtins that consume a generator expression in the frame of their caller. No generator is
+/// made then: the loop is part of the caller, as in a list comprehension.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Eat { Sum, Any, All, Min, Max, Next, List, Tuple, Set, FrozenSet, Dict, Sorted, Join }
+pub const STR: u32 = u32::MAX;
+pub const CLASS: u32 = 1 << 31;
+impl Eat {
+    fn of(n: Sym) -> Option<Eat> {
+        Some(match n {
+            s::sum => Eat::Sum, s::any => Eat::Any, s::all => Eat::All, s::min => Eat::Min, s::max => Eat::Max, s::next => Eat::Next, s::sorted => Eat::Sorted,
+            s::list => Eat::List, s::tuple => Eat::Tuple, s::set => Eat::Set, s::frozenset => Eat::FrozenSet, s::dict => Eat::Dict,
+            _ => return None,
+        })
+    }
+    /// What the callee must be: a native function (its number), a builtin class or a string.
+    fn word(self) -> u32 {
+        let f = |n: &str| match crate::builtins::native_func("builtins", n) { Some(crate::val::Val::NFunc(i)) => i as u32, _ => STR - 1 };
+        match self {
+            Eat::Sum => f("sum"), Eat::Any => f("any"), Eat::All => f("all"), Eat::Min => f("min"), Eat::Max => f("max"), Eat::Next => f("next"), Eat::Sorted => f("sorted"),
+            Eat::List => CLASS | s::list as u32, Eat::Tuple => CLASS | s::tuple as u32, Eat::Set => CLASS | s::set as u32, Eat::FrozenSet => CLASS | s::frozenset as u32, Eat::Dict => CLASS | s::dict as u32,
+            Eat::Join => STR,
+        }
+    }
+}
+/// Whether `v` is what `w` says.
+pub fn is_eater(v: &crate::val::Val, w: u32) -> bool {
+    use crate::val::Val;
+    match v { Val::Str(_) => w == STR, Val::NFunc(i) => *i == w as u64, Val::Class(c) => c.builtin && w != STR && w == CLASS | c.sym as u32, _ => false }
+}
+/// The generator expression that the call `f(args)` consumes, when the call has that form.
+/// `no`: names the module gives other values.
+fn eats<'e>(f: &'e E, args: &'e [Arg], no: &HashSet<Sym>) -> Option<(Eat, &'e Comp)> {
+    let Some(Arg::Pos(E { k: Ek::Comp(c), .. })) = args.first() else { return None };
+    if c.kind != CompKind::Gen { return None }
+    let eat = match &f.k { Ek::Attr(_, s::join) => Eat::Join, Ek::Name(n) if !no.contains(n) => Eat::of(*n)?, _ => return None };
+    let more = &args[1..];
+    let fine = match eat {
+        Eat::Sum => more.is_empty() || matches!(more, [Arg::Pos(e) | Arg::Kw(s::start, e)] if matches!(e.k, Ek::Const(K::Int(_) | K::Float(_)) | Ek::List(_) | Ek::Tuple(_))),
+        Eat::Min | Eat::Max => matches!(more, [] | [Arg::Kw(s::default, _)]),
+        Eat::Next => matches!(more, [Arg::Pos(_)]),
+        Eat::Sorted => more.len() <= 2 && more.iter().all(|a| matches!(a, Arg::Kw(s::key | s::reverse, _))),
+        Eat::Dict => more.is_empty() && matches!(&c.elt.k, Ek::Tuple(xs) if xs.len() == 2 && !xs.iter().any(|x| matches!(x.k, Ek::Star(_)))),
+        _ => more.is_empty(),
+    };
+    (fine && !c.gens.iter().any(|g| g.is_async) && !comp_awaits(c)).then_some((eat, c))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -160,6 +223,8 @@ pub struct Code {
     pub is_async: bool,
     pub is_class: bool,
     pub handlers: Vec<Handler>,
+    /// Generator expressions that run in this frame.
+    pub inner: Vec<Inner>,
     /// Named registers, for messages and `locals()`: (register, name, is cell).
     pub locals: Vec<(Reg, Sym, bool)>,
     pub doc: Option<std::sync::Arc<str>>,
@@ -243,7 +308,19 @@ struct Scopes {
     m: HashMap<u32, Scope>,
     order: Vec<u32>,
     cur: u32,
+    /// Generator expressions that the call around them consumes.
+    eaten: HashSet<u32>,
+    /// Names of consumers that this code gives other values.
+    no: HashSet<Sym>,
 }
+/// What happens to each item of a comprehension.
+#[derive(Clone, Copy)]
+enum Leaf { Append, Add, Put, Sum, Best(bool), /// Jump to the label when the truth of the item is that.
+    If(bool, u32), /// Keep the item and jump.
+    First(u32) }
+/// The consumer of a generator expression: what it does, where the loop starts, where the call is.
+#[derive(Clone, Copy)]
+struct Eater { leaf: Leaf, start: u32, line: u32, col: u32 }
 
 const ANN: u32 = 0x8000_0000;
 
@@ -419,7 +496,11 @@ impl Scopes {
             Ek::Un(_, a) | Ek::Star(a) | Ek::Attr(a, _) => self.expr(a)?,
             Ek::Bool(_, xs) | Ek::List(xs) | Ek::Tuple(xs) | Ek::Set(xs) => for x in xs { self.expr(x)? },
             Ek::Cmp(a, xs) => { self.expr(a)?; for (_, x) in xs { self.expr(x)? } }
-            Ek::Call(f, args) => { self.expr(f)?; for a in args { self.arg(a)? } }
+            Ek::Call(f, args) => {
+                if let Some((_, c)) = eats(f, args, &self.no) { self.eaten.insert(c.id); }
+                self.expr(f)?;
+                for a in args { self.arg(a)? }
+            }
             Ek::Index(a, b) => { self.expr(a)?; self.expr(b)? }
             Ek::Slice(a, b, c) => for x in [a, b, c].into_iter().flatten() { self.expr(x)? },
             Ek::Dict(xs) => for (k, v) in xs { if let Some(k) = k { self.expr(k)? } self.expr(v)? },
@@ -427,8 +508,9 @@ impl Scopes {
             Ek::IfExp(t) => { self.expr(&t.0)?; self.expr(&t.1)?; self.expr(&t.2)? }
             Ek::Comp(c) => {
                 self.expr(&c.gens[0].iter)?;
-                let old = self.push(c.id, if c.kind == CompKind::Gen { Kind::Func } else { Kind::Comp });
-                if c.kind == CompKind::Gen { self.bind(s::dot0) }
+                let own = c.kind == CompKind::Gen && !self.eaten.contains(&c.id);
+                let old = self.push(c.id, if own { Kind::Func } else { Kind::Comp });
+                if own { self.bind(s::dot0) }
                 for (i, g) in c.gens.iter().enumerate() {
                     if i > 0 { self.expr(&g.iter)? }
                     self.target(&g.target)?;
@@ -624,10 +706,18 @@ pub fn compile(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) 
 }
 
 fn compile_inner(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) -> C<Unit> {
-    let mut sc = Scopes { m: HashMap::default(), order: vec![], cur: 0 };
-    sc.push(0, Kind::Module);
-    sc.cur = 0;
-    sc.body(body)?;
+    let scan = |no| -> C<Scopes> {
+        let mut sc = Scopes { m: HashMap::default(), order: vec![], cur: 0, eaten: HashSet::default(), no };
+        sc.push(0, Kind::Module);
+        sc.cur = 0;
+        sc.body(body)?;
+        Ok(sc)
+    };
+    let mut sc = scan(HashSet::default())?;
+    if !sc.eaten.is_empty() {
+        let no: HashSet<Sym> = sc.m.values().flat_map(|x| x.bound.iter()).filter(|n| Eat::of(**n).is_some()).copied().collect();
+        if !no.is_empty() { sc = scan(no)? }
+    }
     sc.resolve()?;
     // a documented module needs the slot even if its code never names `__doc__`
     let mut globals = globals;
@@ -705,7 +795,7 @@ impl<'a> Gen<'a, '_> {
         for (pc, o) in c.ops.iter_mut().enumerate() {
             let back = matches!(o, Op::Loop { .. });
             match o {
-                Op::Jmp { t } | Op::Loop { t } | Op::JT { t, .. } | Op::JF { t, .. } | Op::JCmp { t, .. } | Op::ForIter { t, .. } | Op::ForPair { t, .. } => {
+                Op::Jmp { t } | Op::Loop { t } | Op::JT { t, .. } | Op::JF { t, .. } | Op::JCmp { t, .. } | Op::ForIter { t, .. } | Op::ForPair { t, .. } | Op::Eats { t, .. } => {
                     *t = l[*t as usize];
                     // only `Loop` may go back: it checks the budget
                     if !back && *t as usize <= pc { return err(0, 0, "a loop without a budget check") }
@@ -1083,7 +1173,105 @@ impl<'a> Gen<'a, '_> {
         Ok(())
     }
 
+    /// A call that consumes a generator expression: the loop runs here. `false`: another call.
+    fn eat(&mut self, e: &'a E, f: &'a E, args: &'a [Arg], d: Reg) -> C<bool> {
+        let Some((eat, c)) = eats(f, args, &self.sc.no) else { return Ok(false) };
+        if !self.sc.eaten.contains(&c.id) { return Ok(false) }
+        // everything is evaluated in the order of the call: callee, first iterable, the rest
+        let r = self.tmps(args.len() + 1)?;
+        self.expr_to(if let (Eat::Join, Ek::Attr(o, _)) = (eat, &f.k) { o } else { f }, r)?;
+        let first = self.tmp()?;
+        let a = self.loop_iter(&c.gens[0].iter)?;
+        self.at(c.gens[0].iter.line, c.gens[0].iter.col);
+        self.op(Op::GetIter { d: first, a });
+        let mut kws = vec![];
+        for (i, a) in args.iter().enumerate().skip(1) {
+            match a { Arg::Pos(x) => self.expr_to(x, r + 1 + i as u16)?, Arg::Kw(k, x) => { kws.push(*k); self.expr_to(x, r + 1 + i as u16)? } _ => {} }
+        }
+        let extra = (args.len() > 1).then_some(r + 2);
+        let (line, col) = if eat == Eat::Join { (f.line, f.col) } else { (e.line, e.col) };
+        let bound = self.comp_names(c)?;
+        self.at(line, col);
+        let (other, end) = (self.label(), self.label());
+        let x = Eater { leaf: Leaf::Append, start: 0, line, col };
+        let check = Op::Eats { a: r, w: eat.word(), t: other };
+        // the call itself, on an argument that is ready in `r + 1`
+        let call = |g: &mut Self| {
+            g.at(line, col);
+            let n = args.len() as u16;
+            if eat == Eat::Join { g.op(Op::CallMethod { d, s: r, n, name: s::join }) } else if kws.is_empty() { g.op(Op::Call { d, s: r, n }) } else {
+                let k = &mut g.fun().code.kwnames;
+                k.push(kws.clone());
+                let kw = k.len() as u32 - 1;
+                g.op(Op::CallKw { d, s: r, n, kw });
+            }
+        };
+        if matches!(eat, Eat::List | Eat::Tuple | Eat::Sorted | Eat::Join) {
+            // a list is made in any case
+            let acc = r + 1;
+            self.op(Op::List { d: acc, s: 0, n: 0 });
+            self.eaten(c, acc, first, x)?;
+            self.op(check);
+            match eat { Eat::List => self.op(Op::Mov { d, a: acc }), Eat::Tuple => self.op(Op::ListToTuple { d, a: acc }), _ => call(self) }
+            self.op(Op::Jmp { t: end });
+            self.here(other);
+            self.op(Op::GetIter { d: acc, a: acc });
+            call(self);
+        } else {
+            let acc = if matches!(eat, Eat::Set | Eat::FrozenSet | Eat::Dict) { r + 1 } else { self.tmps(2)? };
+            let hit = self.label();
+            self.op(check);
+            match eat {
+                Eat::Set | Eat::FrozenSet => self.op(Op::Set { d: acc, s: 0, n: 0 }),
+                Eat::Dict => self.op(Op::Dict { d: acc, s: 0, n: 0 }),
+                Eat::Sum => {
+                    let a = match extra { Some(a) => a, None => self.konst(K::Int(0))? };
+                    self.op(Op::Mov { d: acc, a });
+                    let a = self.konst(K::Float(0.0))?;
+                    self.op(Op::Mov { d: acc + 1, a });
+                }
+                _ => self.op(Op::Unset { r: acc }),
+            }
+            let leaf = match eat {
+                Eat::Set | Eat::FrozenSet => Leaf::Add, Eat::Dict => Leaf::Put, Eat::Sum => Leaf::Sum, Eat::Min => Leaf::Best(false), Eat::Max => Leaf::Best(true),
+                Eat::Any => Leaf::If(true, hit), Eat::All => Leaf::If(false, hit), _ => Leaf::First(hit),
+            };
+            self.eaten(c, acc, first, Eater { leaf, ..x })?;
+            match eat {
+                Eat::Set | Eat::Dict => self.op(Op::Mov { d, a: acc }),
+                Eat::FrozenSet => call(self),
+                Eat::Sum => self.op(Op::SumEnd { d, s: acc }),
+                Eat::Min | Eat::Max => self.op(Op::BestEnd { d, s: acc, b: extra.unwrap_or(acc), max: eat == Eat::Max }),
+                _ => {
+                    let (out, item) = if eat == Eat::Next { (extra.unwrap_or(acc), acc) } else { (self.konst(K::Bool(eat == Eat::All))?, self.konst(K::Bool(eat == Eat::Any))?) };
+                    self.op(Op::Mov { d, a: out });
+                    self.op(Op::Jmp { t: end });
+                    self.here(hit);
+                    self.op(Op::Mov { d, a: item });
+                }
+            }
+            self.op(Op::Jmp { t: end });
+            // the name has another value: that gets an iterator over the items
+            self.here(other);
+            self.fun().bound = bound.clone();
+            self.op(Op::List { d: r + 1, s: 0, n: 0 });
+            self.eaten(c, r + 1, first, x)?;
+            self.op(Op::GetIter { d: r + 1, a: r + 1 });
+            call(self);
+        }
+        self.here(end);
+        self.fun().bound = bound;
+        self.fun().comps.pop();
+        Ok(true)
+    }
+    fn eaten(&mut self, c: &'a Comp, acc: Reg, first: Reg, x: Eater) -> C<()> {
+        let start = self.pc();
+        self.gens(c, 0, Some((acc, first)), Some(Eater { start, ..x }))?;
+        self.at(x.line, x.col);
+        Ok(())
+    }
     fn call(&mut self, e: &'a E, f: &'a E, args: &'a [Arg], d: Reg) -> C<()> {
+        if self.eat(e, f, args, d)? { return Ok(()) }
         let plain = args.len() < 200 && args.iter().all(|a| matches!(a, Arg::Pos(_) | Arg::Kw(..)));
         let nkw = args.iter().filter(|a| matches!(a, Arg::Kw(..))).count();
         if plain {
@@ -1224,7 +1412,7 @@ impl<'a> Gen<'a, '_> {
             self.fun().code.npos = 1;
             self.fun().code.is_gen = true;
             self.frame_vars(&[s::dot0])?;
-            self.gens(c, 0, None)?;
+            self.gens(c, 0, None, None)?;
             let k = self.konst(K::None)?;
             self.op(Op::Ret { a: k });
             let code = self.leave(None)?;
@@ -1240,6 +1428,15 @@ impl<'a> Gen<'a, '_> {
         self.at(c.gens[0].iter.line, c.gens[0].iter.col);
         self.op(if c.gens[0].is_async { Op::GetAiter { d: it, a } } else { Op::GetIter { d: it, a } });
         self.op(match c.kind { CompKind::List => Op::List { d: acc, s: 0, n: 0 }, CompKind::Set => Op::Set { d: acc, s: 0, n: 0 }, _ => Op::Dict { d: acc, s: 0, n: 0 } });
+        let bound = self.comp_names(c)?;
+        self.gens(c, 0, Some((acc, it)), None)?;
+        self.fun().bound = bound;
+        self.fun().comps.pop();
+        self.op(Op::Mov { d, a: acc });
+        Ok(())
+    }
+    /// Registers for the names of a comprehension that runs in this frame. Returns what was bound.
+    fn comp_names(&mut self, c: &'a Comp) -> C<HashSet<Reg>> {
         let binds = self.sc.m[&c.id].binds.clone();
         let cells = self.sc.m[&c.id].cells.clone();
         let mut map = HashMap::default();
@@ -1250,18 +1447,26 @@ impl<'a> Gen<'a, '_> {
             map.insert(n, r);
         }
         self.fun().comps.push((c.id, map));
-        let bound = self.fr().bound.clone();
-        self.gens(c, 0, Some((acc, it)))?;
-        self.fun().bound = bound;
-        self.fun().comps.pop();
-        self.op(Op::Mov { d, a: acc });
-        Ok(())
+        Ok(self.fr().bound.clone())
     }
 
     /// The nested loops of a comprehension from `i` on. `acc`: (accumulator, first iterator).
-    fn gens(&mut self, c: &'a Comp, i: usize, acc: Option<(Reg, Reg)>) -> C<()> {
+    fn gens(&mut self, c: &'a Comp, i: usize, acc: Option<(Reg, Reg)>, eater: Option<Eater>) -> C<()> {
         let Some(g) = c.gens.get(i) else {
             let m = self.mark();
+            if let (Some(x), Some((l, _))) = (eater, acc) {
+                let op = match (x.leaf, &c.elt.k) {
+                    (Leaf::If(want, t), _) => { self.cond(&c.elt, want, t)?; None }
+                    (Leaf::First(t), _) => { self.expr_to(&c.elt, l)?; Some(Op::Jmp { t }) }
+                    (Leaf::Put, Ek::Tuple(kv)) => { let k = self.operand(&kv[0], !Self::simple(&kv[1]))?; let v = self.expr(&kv[1])?; Some(Op::DictPut { d: l, k, v }) }
+                    (leaf, _) => { let a = self.expr(&c.elt)?; Some(match leaf { Leaf::Add => Op::SetAdd { l, a }, Leaf::Sum => Op::Sum { s: l, a }, Leaf::Best(max) => Op::Best { s: l, a, max }, _ => Op::ListAppend { l, a } }) }
+                };
+                let end = self.pc();
+                self.fun().code.inner.push(Inner { start: x.start, end, line: x.line, col: x.col });
+                if let Some(o) = op { let p = self.fr().pos; self.at(x.line, x.col); self.op(o); self.at(p.0, p.1) }
+                self.release(m);
+                return Ok(());
+            }
             match (c.kind, acc) {
                 (CompKind::Gen, _) => { let t = self.tmp()?; let a = self.expr(&c.elt)?; self.op(Op::Yield { d: t, a }) }
                 (CompKind::Dict, Some((l, _))) => {
@@ -1295,7 +1500,7 @@ impl<'a> Gen<'a, '_> {
         // every way back to the top goes through `Loop`, which checks the budget
         let next = self.label();
         for x in &g.ifs { self.cond(x, false, next)? }
-        self.gens(c, i + 1, acc)?;
+        self.gens(c, i + 1, acc, eater)?;
         self.here(next);
         self.op(Op::Loop { t: top });
         self.here(end);
