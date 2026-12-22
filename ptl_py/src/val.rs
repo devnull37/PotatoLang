@@ -344,6 +344,7 @@ pub fn str_hash(b: &[u8]) -> i64 {
 // ------------------------------------------------------------------------------------- containers
 
 pub struct ListObj { pub v: RefCell<Vec<Val>>, slot: Cell<u32> }
+impl ListObj { pub const SLOT: i32 = std::mem::offset_of!(ListObj, slot) as i32; }
 impl Drop for ListObj {
     fn drop(&mut self) {
         untrack(self.slot.get());
@@ -375,9 +376,11 @@ impl RangeObj {
 
 pub struct CellObj { pub v: RefCell<Val>, slot: Cell<u32> }
 impl CellObj {
+    pub const SLOT: i32 = std::mem::offset_of!(CellObj, slot) as i32;
     pub fn new(v: Val) -> Rc<CellObj> { Rc::new(CellObj { v: RefCell::new(v), slot: Cell::new(0) }) }
+    pub fn note(self: &Rc<Self>, v: &Val) { if v.nests() && self.slot.get() == 0 { self.slot.set(track(Tracked::Cell(Rc::downgrade(self)))) } }
     pub fn set(self: &Rc<Self>, v: Val) {
-        if v.nests() && self.slot.get() == 0 { self.slot.set(track(Tracked::Cell(Rc::downgrade(self)))) }
+        self.note(&v);
         let old = std::mem::replace(&mut *self.v.borrow_mut(), v);
         drop(old);
     }
@@ -776,6 +779,8 @@ pub struct ClassObj {
     pub slot: Cell<u32>,
     /// Set when the class has `__del__`: a dropped instance is queued.
     pub del: Cell<bool>,
+    /// Shape of a new instance (0: none yet).
+    pub root: Cell<u32>,
 }
 #[derive(Clone, Copy, Default)]
 pub struct SymHash;
@@ -826,20 +831,24 @@ pub struct ExcData {
 pub enum Load { None, Val(Val), Exc(RefCell<ExcData>) }
 
 pub struct InstObj { pub class: RefCell<Rc<ClassObj>>, pub attrs: RefCell<Attrs>, pub load: Load, pub id: u32, slot: Cell<u32>, /// `__del__` ran or is queued.
-    pub fin: Cell<bool> }
+    pub fin: Cell<bool>, /// See `shape`; 0: not known.
+    pub shape: Cell<u32> }
 impl InstObj {
+    pub const SLOT: i32 = std::mem::offset_of!(InstObj, slot) as i32;
     pub fn new(class: Rc<ClassObj>, load: Load) -> Rc<InstObj> { Self::with(class, Attrs::Vec(Vec::new()), load) }
     pub fn with(class: Rc<ClassObj>, attrs: Attrs, load: Load) -> Rc<InstObj> {
-        Rc::new(InstObj { class: RefCell::new(class), attrs: RefCell::new(attrs), load, id: next_id(), slot: Cell::new(0), fin: Cell::new(false) })
+        let shape = Cell::new(if matches!(&attrs, Attrs::Vec(v) if v.is_empty()) { class.root.get() } else { 0 });
+        Rc::new(InstObj { class: RefCell::new(class), attrs: RefCell::new(attrs), load, id: next_id(), slot: Cell::new(0), fin: Cell::new(false), shape })
     }
     #[inline]
     pub fn note(self: &Rc<Self>, v: &Val) { if v.nests() && self.slot.get() == 0 { self.slot.set(track(Tracked::Inst(Rc::downgrade(self)))) } }
     pub fn cls(&self) -> Rc<ClassObj> { self.class.borrow().clone() }
+    pub fn untracked(&self) -> bool { self.slot.get() == 0 }
 }
 impl InstObj {
     /// The last reference went but `__del__` has not run: queue the same object under a new one.
     fn revive(&mut self) {
-        let o = Rc::new(InstObj { class: RefCell::new(self.class.get_mut().clone()), attrs: RefCell::new(std::mem::take(self.attrs.get_mut())), load: std::mem::replace(&mut self.load, Load::None), id: self.id, slot: Cell::new(0), fin: Cell::new(true) });
+        let o = Rc::new(InstObj { class: RefCell::new(self.class.get_mut().clone()), attrs: RefCell::new(std::mem::take(self.attrs.get_mut())), load: std::mem::replace(&mut self.load, Load::None), id: self.id, slot: Cell::new(0), fin: Cell::new(true), shape: Cell::new(0) });
         o.slot.set(track(Tracked::Inst(Rc::downgrade(&o))));
         queue_final(Val::Inst(o));
     }

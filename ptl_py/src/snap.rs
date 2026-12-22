@@ -74,7 +74,7 @@ impl Copy_ {
                 let meta = c.meta.as_ref().map(|m| self.class(m));
                 let n = Rc::new(ClassObj {
                     name: RefCell::new(c.name.borrow().clone()), sym: c.sym, native: c.native, builtin: false, bases, mro, dict: Default::default(), order: RefCell::new(c.order.borrow().clone()), meta,
-                    flags: c.flags.clone(), subs: Default::default(), cache: Default::default(), cache_ver: Default::default(), id: c.id, slot: Default::default(), del: c.del.clone(),
+                    flags: c.flags.clone(), subs: Default::default(), cache: Default::default(), cache_ver: Default::default(), id: c.id, slot: Default::default(), del: c.del.clone(), root: Default::default(),
                 });
                 n.track();
                 for b in &n.bases { if !b.builtin { b.subs.borrow_mut().push(Rc::downgrade(&n)) } }
@@ -263,6 +263,7 @@ pub fn copy(st: &State) -> Option<State> {
     n.modmap = st.modmap.clone();
     n.limit = st.limit;
     n.class_ver = st.class_ver;
+    n.facts = st.facts;
     n.chars = st.chars.clone();
     n.sys_mod = st.sys_mod;
     n.dirs = st.dirs.clone();

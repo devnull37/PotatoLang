@@ -10,7 +10,7 @@ pub enum Use { Read, Write, /// Read, and left empty.
 /// `None`: the instruction looks at the frame as a whole.
 pub fn operands(op: &Op, f: &mut dyn FnMut(Reg, Use)) -> Option<()> {
     use Use::*;
-    let mut many = |f: &mut dyn FnMut(Reg, Use), s: Reg, n: u32, u: Use| for i in 0..n { f(s + i as Reg, u) };
+    let many = |f: &mut dyn FnMut(Reg, Use), s: Reg, n: u32, u: Use| for i in 0..n { f(s + i as Reg, u) };
     match *op {
         Op::Mov { d, a } => { f(a, Read); f(d, Write) }
         Op::LoadK { d, .. } => f(d, Write),

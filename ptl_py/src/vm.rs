@@ -63,6 +63,9 @@ pub struct State {
     pub nest: usize,
     pub fuel: i64,
     pub class_ver: u32,
+    /// Changes with every change of a class that compiled code may rely on.
+    pub facts: u64,
+    pub shapes: crate::shape::Shapes,
     pub chars: Vec<Val>,
     pub busy: Vec<usize>,
     pub retval: Val,
@@ -149,7 +152,7 @@ impl State {
         let id = VMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         State {
             prof: None, names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), sys_modules: None, frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
-            class_ver: 1, chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], result: Val::Unbound,
+            class_ver: 1, facts: 1, shapes: Default::default(), chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], result: Val::Unbound,
             calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false, looking: 0,
             #[cfg(feature = "jit")]
             jit: None,
@@ -1507,7 +1510,7 @@ impl<'h> Vm<'h> {
                 Op::ForPair { a, b, it, t } => {
                     let p = match &f.regs[it as usize] { Val::Iter(i) => self.pair(i), _ => Pair::Slow };
                     match p {
-                        Pair::Two(x, y) => { set!(a, x); set!(b, y) }
+                        Pair::Two(x, y) => { #[cfg(feature = "jit")] if M == NOTE { self.note_outs(co, pc - 1, &[x.tag(), y.tag()]) } set!(a, x); set!(b, y) }
                         Pair::End => { pc = t as usize; continue }
                         Pair::Slow => {
                             let i = f.regs[it as usize].clone();
@@ -1533,6 +1536,8 @@ impl<'h> Vm<'h> {
                         _ => false,
                     };
                     if !fast { f.pc = pc; let xs = tri!(self.unpack(&v, n)); for (i, x) in xs.into_iter().enumerate() { f.regs[s + i] = x } }
+                    #[cfg(feature = "jit")]
+                    if M == NOTE { let t: Vec<u8> = f.regs[s..s + n].iter().map(Val::tag).collect(); self.note_outs(co, pc - 1, &t) }
                 }
                 Op::UnpackEx { s, before, after, a } => {
                     let v = get!(a).clone();

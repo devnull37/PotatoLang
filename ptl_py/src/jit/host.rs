@@ -1,0 +1,329 @@
+//! What machine code asks the engine for while it runs: small helpers on borrowed values, and
+//! native functions that never run Python code nor look at frames.
+use super::{tag, Bridge, W};
+use crate::ast::BinOp;
+use crate::sym::{s, Sym};
+use crate::val::*;
+use crate::vm::{Er, Vm};
+use ptl_pyjit::{address, Ctx};
+use std::rc::Rc;
+
+/// Small helpers. The result is a word; values go to `ctx.tmp`.
+pub mod leaf {
+    /// (dict, key) -> address of the value, or 0.
+    pub const DICT_AT: usize = 0;
+    /// (dict, key) -> 0, 1, or 2: ask the interpreter.
+    pub const DICT_HAS: usize = 1;
+    /// (dict, key, value) -> 0, or 1: ask the interpreter.
+    pub const DICT_SET: usize = 2;
+    pub const SET_HAS: usize = 3;
+    /// (set, key) -> 0 (it is in the set now), or 1: ask.
+    pub const SET_ADD: usize = 4;
+    pub const SET_DEL: usize = 5;
+    /// (str, int) -> the character as a string that lives as long as the engine, or 0.
+    pub const CHAR: usize = 6;
+    /// (str, str) -> 0 or 1.
+    pub const STR_EQ: usize = 7;
+    /// (str, str) -> -1, 0, 1.
+    pub const STR_CMP: usize = 8;
+    /// (iterator) -> 1: the next item is in `tmp`; 0: ask.
+    pub const NEXT: usize = 9;
+    /// The same for two items.
+    pub const PAIR: usize = 10;
+    /// Word: shape -> a new instance.
+    pub const NEW: usize = 11;
+    /// (instance), word: name -> 1: the class attribute is in `tmp`; 0: ask.
+    pub const CLASS_ATTR: usize = 12;
+    /// (a, b) -> 0, 1, or 2: ask.
+    pub const SAME: usize = 13;
+    /// (list) -> 1: the last item is in `tmp`; 0: ask.
+    pub const POP: usize = 14;
+    /// (str) -> length in characters.
+    pub const STR_LEN: usize = 15;
+    /// (list or tuple, x) -> 0, 1, or 2: ask.
+    pub const SEQ_HAS: usize = 16;
+    /// (instance or container, value): it takes part in cycles from now on.
+    pub const NOTE: usize = 17;
+}
+/// Kinds of native calls: the high byte of the word.
+pub mod nat {
+    /// A builtin function; low bits: its index.
+    pub const FUNC: u64 = 1 << 56;
+    /// A method of the first value; low bits: its name.
+    pub const METHOD: u64 = 2 << 56;
+    pub const LIST: u64 = 3 << 56;
+    pub const TUPLE: u64 = 4 << 56;
+    pub const DICT: u64 = 5 << 56;
+    pub const SET: u64 = 6 << 56;
+    pub const ITER: u64 = 7 << 56;
+    /// `a[b]`, `a[b:c:d]`.
+    pub const ITEM: u64 = 8 << 56;
+    pub const SPAN: u64 = 9 << 56;
+    /// Low bits: number of the operator.
+    pub const BIN: u64 = 10 << 56;
+    /// `f"{a}"` pieces: conversion, and whether there is a format text.
+    pub const FORMAT: u64 = 11 << 56;
+    pub const CONCAT: u64 = 12 << 56;
+    pub const HAS: u64 = 13 << 56;
+    /// Construct a builtin class; low bits: its name.
+    pub const CLASS: u64 = 14 << 56;
+}
+pub const BINOPS: [BinOp; 13] = [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::FloorDiv, BinOp::Mod, BinOp::Pow, BinOp::Shl, BinOp::Shr, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::MatMul];
+
+/// A key whose hash and equality need no Python code, no fuel and no recursion.
+#[inline]
+fn key(k: &Val) -> Option<i64> {
+    match k { Val::Str(t) => Some(t.hash()), Val::Int(n) => Some(crate::ops::int_hash(*n)), Val::Bool(b) => Some(b.get() as i64), Val::None => Some(0xfca86420), _ => None }
+}
+/// The same with tuples of such keys (fuel is counted).
+fn deep_key(vm: &mut Vm, k: &Val) -> Option<i64> {
+    if let Some(h) = key(k) { return Some(h) }
+    match k {
+        Val::Tuple(t) if t.iter().all(|x| key(x).is_some() || matches!(x, Val::Float(_)) || matches!(x, Val::Tuple(u) if u.iter().all(|y| key(y).is_some()))) => vm.hash(k).ok(),
+        Val::Float(_) => vm.hash(k).ok(),
+        _ => None,
+    }
+}
+/// Values whose natives never call Python code: numbers, texts, and containers of them.
+fn flat(v: &Val, deep: u32) -> bool {
+    match v {
+        Val::None | Val::Ellipsis | Val::NotImpl | Val::Bool(_) | Val::Int(_) | Val::Float(_) | Val::Str(_) | Val::Big(_) | Val::Bytes(_) | Val::Range(_) => true,
+        Val::Tuple(t) => deep > 0 && t.len() <= 64 && t.iter().all(|x| flat(x, deep - 1)),
+        Val::List(l) => deep > 0 && l.v.try_borrow().is_ok_and(|l| l.len() <= 64 && l.iter().all(|x| flat(x, deep - 1))),
+        Val::Other(o) => matches!(o.o, Other::Complex(..)),
+        _ => false,
+    }
+}
+fn is_list_of_plain(v: &Val) -> bool { matches!(v, Val::List(l) if l.v.try_borrow().is_ok_and(|l| l.iter().all(|x| matches!(x, Val::Int(_) | Val::Float(_) | Val::Str(_) | Val::Bool(_))))) }
+
+/// Methods that do nothing but read and make values, by the tag of their receiver.
+pub fn method_ok(t: u8, n: Sym) -> bool {
+    match t {
+        tag::STR => !matches!(n, s::format | s::format_map | s::join | s::translate),
+        tag::DICT => matches!(n, s::get | s::keys | s::values | s::items | s::copy),
+        tag::LIST => matches!(n, s::copy | s::extend),
+        tag::SET => matches!(n, s::copy | s::union | s::intersection | s::difference | s::issubset | s::issuperset | s::isdisjoint),
+        tag::INT | tag::FLOAT | tag::BYTES | tag::BIG | tag::BOOL => true,
+        _ => false,
+    }
+}
+/// Functions that are only called here with values `flat` accepts (or that ask nothing of them).
+pub fn func_ok(module: &str, name: &str) -> bool {
+    match module {
+        "builtins" => matches!(name, "abs" | "round" | "divmod" | "pow" | "len" | "chr" | "ord" | "bin" | "oct" | "hex" | "repr" | "min" | "max" | "sum" | "sorted" | "any" | "all" | "isinstance" | "print" | "hash" | "format" | "ascii" | "callable"),
+        "math" | "random" | "time" | "operator" | "bisect" | "heapq" | "_heapq" | "_bisect" => true,
+        _ => false,
+    }
+}
+
+impl Bridge<'_, '_> {
+    /// Give the outcome of a native call to machine code. 0: done, 2: an error.
+    fn outcome(&mut self, ctx: &mut Ctx, r: Result<Val, Box<Er>>) -> u64 {
+        match r { Ok(v) => { ctx.give(0, v); 0 } Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 } }
+    }
+    pub fn do_leaf<const I: usize>(&mut self, ctx: &mut Ctx, w: u64, a: &Val, b: &Val, c: &Val) -> u64 {
+        let vm = &mut *self.vm;
+        match I {
+            leaf::DICT_AT => {
+                let Val::Dict(d) = a else { return 0 };
+                let Ok(t) = d.d.try_borrow() else { return 0 };
+                let i = match b {
+                    Val::Str(k) if !t.odd => { if k.s.len() >= 256 { return 0 } t.find_str(k.hash(), &k.s) }
+                    _ => { let h = match key(b) { Some(h) => h, None => { vm.st.fuel = ctx.fuel; let h = deep_key(vm, b); ctx.fuel = vm.st.fuel; let Some(h) = h else { return 0 }; h } }; match t.find(h, b, &[]) { Look::Found(i) => Some(i), _ => None } }
+                };
+                i.map_or(0, |i| address(&t.e[i].v))
+            }
+            leaf::DICT_HAS => {
+                let Val::Dict(d) = a else { return 2 };
+                let Ok(t) = d.d.try_borrow() else { return 2 };
+                if let (Val::Str(k), false) = (b, t.odd) { return t.find_str(k.hash(), &k.s).is_some() as u64 }
+                let h = match key(b) { Some(h) => h, None => { vm.st.fuel = ctx.fuel; let h = deep_key(vm, b); ctx.fuel = vm.st.fuel; let Some(h) = h else { return 2 }; h } };
+                match t.find(h, b, &[]) { Look::Found(_) => 1, Look::Missing => 0, _ => 2 }
+            }
+            leaf::DICT_SET => {
+                let Val::Dict(d) = a else { return 1 };
+                if d.names.get() { return 1 }
+                if let Val::Str(k) = b { if k.s.len() >= 256 { return 1 } }
+                let Some(h) = key(b) else { return 1 };
+                let Ok(mut t) = d.d.try_borrow_mut() else { return 1 };
+                match t.find(h, b, &[]) {
+                    Look::Found(i) => { let x = &mut t.e[i].v; if last(x) { return 1 } d.note(c); *x = c.clone(); 0 }
+                    Look::Missing => { d.note(c); t.push(h, b.clone(), c.clone()); 0 }
+                    _ => 1,
+                }
+            }
+            leaf::SET_HAS => {
+                let Val::Set(x) = a else { return 2 };
+                let h = match key(b) { Some(h) => h, None => { vm.st.fuel = ctx.fuel; let h = deep_key(vm, b); ctx.fuel = vm.st.fuel; let Some(h) = h else { return 2 }; h } };
+                let Ok(t) = x.t.try_borrow() else { return 2 };
+                match t.find(h, b, &[]) { Look::Found(_) => 1, Look::Missing => 0, _ => 2 }
+            }
+            leaf::SET_ADD | leaf::SET_DEL => {
+                let (Val::Set(x), Some(h)) = (a, key(b)) else { return 1 };
+                if x.frozen { return 1 }
+                let Ok(mut t) = x.t.try_borrow_mut() else { return 1 };
+                match t.find(h, b, &[]) {
+                    Look::Found(i) => { if I == leaf::SET_DEL { if last(&t.t[i].1) { return 1 } drop(t.remove(i)) } 0 }
+                    Look::Missing => { if I == leaf::SET_DEL { return w } t.push(h, b.clone()); 0 }
+                    _ => 1,
+                }
+            }
+            leaf::CHAR => {
+                let (Val::Str(t), Val::Int(i)) = (a, b) else { return 0 };
+                if !t.ascii() { return 0 }
+                let i = if *i < 0 { *i + t.s.len() as i64 } else { *i };
+                let Some(c) = t.s.as_bytes().get(i as usize) else { return 0 };
+                if vm.st.chars.is_empty() { let _ = vm.chr('a'); }
+                vm.st.chars.get(*c as usize).map_or(0, |v| ptl_pyjit::words(v)[1])
+            }
+            leaf::STR_EQ => { let (Val::Str(a), Val::Str(b)) = (a, b) else { return 0 }; (a.s == b.s) as u64 }
+            leaf::STR_CMP => { let (Val::Str(a), Val::Str(b)) = (a, b) else { return 0 }; a.s.cmp(&b.s) as i64 as u64 }
+            leaf::NEXT => match vm.quick(a) { Some(Some(v)) => { ctx.give(0, v); 1 } _ => 0 },
+            leaf::PAIR => {
+                let Val::Iter(i) = a else { return 0 };
+                vm.st.fuel = ctx.fuel;
+                let r = if vm.pair_ready(i) { vm.pair(i) } else { Pair::Slow };
+                ctx.fuel = vm.st.fuel;
+                match r { Pair::Two(x, y) => { ctx.give(0, x); ctx.give(1, y); 1 } _ => 0 }
+            }
+            leaf::NEW => vm.pooled(w as u32),
+            leaf::CLASS_ATTR => {
+                let (Val::Inst(i), n) = (a, w as Sym) else { return 0 };
+                let c = i.class.borrow();
+                match vm.class_get(&c, n) { Some(v) if !matches!(v, Val::Func(_) | Val::NMethod(_) | Val::Other(_) | Val::Inst(_)) => { ctx.give(0, v); 1 } _ => 0 }
+            }
+            leaf::SAME => match key_eq(a, b) { Some(r) => (r && !matches!(a, Val::Float(x) if x.get().is_nan())) as u64, None => 2 },
+            leaf::POP => {
+                let Val::List(l) = a else { return 0 };
+                match l.v.try_borrow_mut().ok().and_then(|mut l| l.pop()) { Some(v) => { ctx.give(0, v); 1 } None => 0 }
+            }
+            leaf::STR_LEN => if let Val::Str(t) = a { t.len() as u64 } else { 0 },
+            leaf::SEQ_HAS => {
+                let look = |v: &[Val]| -> u64 {
+                    if v.len() > 14 { return 2 }
+                    for y in v { match key_eq(y, b) { Some(true) => return if matches!(y, Val::Float(_)) { 2 } else { 1 }, Some(false) => {} None => return 2 } }
+                    0
+                };
+                match a {
+                    Val::List(l) => l.v.try_borrow().map_or(2, |l| look(&l)),
+                    Val::Tuple(t) => { let n = t.iter().position(|y| key_eq(y, b) != Some(false)).map_or(t.len(), |i| i + 1); let r = look(t); if r < 2 { ctx.fuel -= n as i64 } r }
+                    _ => 2,
+                }
+            }
+            leaf::NOTE => { match a { Val::Inst(i) => i.note(b), Val::List(l) => l.note(b), Val::Cell(x) => x.note(b), _ => return 1 } 0 }
+            _ => 0,
+        }
+    }
+    pub fn do_native(&mut self, ctx: &mut Ctx, what: u64, a: &[Val]) -> u64 {
+        let vm = &mut *self.vm;
+        let low = what & !(255 << 56);
+        vm.st.fuel = ctx.fuel;
+        let r = match what & 255 << 56 {
+            nat::FUNC => {
+                let f = &crate::builtins::FUNCS[low as usize];
+                let fine = match f.1 {
+                    "len" | "callable" => matches!(a[0], Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Dict(_) | Val::Set(_) | Val::Range(_) | Val::Bytes(_)),
+                    "print" => vm.stdout_now().is_none() && a.iter().all(|x| flat(x, 2)),
+                    "isinstance" => plain_class(&a[1], &a[0]),
+                    "min" | "max" | "sum" | "sorted" | "any" | "all" if a.len() == 1 => flat(&a[0], 2) || is_list_of_plain(&a[0]),
+                    _ if f.0.ends_with("heapq") || f.0.ends_with("bisect") => a.iter().enumerate().all(|(i, x)| if i == 0 && !matches!(x, Val::List(l) if l.v.try_borrow().is_ok_and(|l| l.first().is_none_or(|x| flat(x, 2)))) { flat(x, 2) } else { i == 0 || flat(x, 2) }) && a.first().is_some_and(|l| heap_ok(l)),
+                    _ => a.iter().all(|x| flat(x, 2)),
+                };
+                if !fine { return 1 }
+                vm.st.fuel -= 4;
+                vm.guard(|vm| (f.2)(vm, a, NO_KW))
+            }
+            nat::METHOD => {
+                let n = low as Sym;
+                let fine = match &a[0] { Val::Dict(_) => a[1..].iter().enumerate().all(|(i, x)| i > 0 || flat(x, 2)), Val::List(_) => a[1..].iter().all(|x| matches!(x, Val::List(_) | Val::Tuple(_) | Val::Range(_) | Val::Str(_))), Val::Set(_) => a[1..].iter().all(|x| matches!(x, Val::Set(_))), _ => a.iter().all(|x| flat(x, 2)) };
+                if !fine { return 1 }
+                vm.call_native_method(&a[0], n, &a[1..], NO_KW)
+            }
+            nat::LIST => Ok(Val::list(a.to_vec())),
+            nat::TUPLE => Ok(Val::tuple(a.to_vec())),
+            nat::DICT => {
+                if a.chunks(2).any(|p| key(&p[0]).is_none()) { return 1 }
+                let d = DictObj::new(Table::default());
+                let mut r = Ok(());
+                for p in a.chunks(2) { r = vm.dict_set(&d, p[0].clone(), p[1].clone()); if r.is_err() { break } }
+                r.map(|()| Val::Dict(d))
+            }
+            nat::SET => {
+                if a.iter().any(|k| key(k).is_none()) { return 1 }
+                let o = SetObj::new(SetTable::default(), false);
+                let mut r = Ok(true);
+                for x in a { r = vm.set_add(&o, x.clone()); if r.is_err() { break } }
+                r.map(|_| Val::Set(o))
+            }
+            nat::ITER => { if !matches!(a[0], Val::List(_) | Val::Tuple(_) | Val::Str(_) | Val::Range(_) | Val::Dict(_) | Val::Set(_) | Val::Bytes(_) | Val::Iter(_)) && !matches!(&a[0], Val::Other(o) if matches!(o.o, Other::View(..) | Other::Deque(..))) { return 1 } vm.iter(&a[0]) }
+            nat::ITEM => { if matches!(a[0], Val::Inst(_) | Val::Other(_) | Val::Class(_) | Val::Dict(_)) || !matches!(a[1], Val::Int(_) | Val::Slice(_) | Val::Bool(_)) { return 1 } vm.getitem(&a[0], &a[1]) }
+            nat::SPAN => {
+                if !matches!(a[0], Val::List(_) | Val::Str(_) | Val::Tuple(_) | Val::Bytes(_)) || !a[1..].iter().all(|x| matches!(x, Val::Int(_) | Val::None)) { return 1 }
+                let sl = Val::Slice(Rc::new(SliceObj { a: a[1].clone(), b: a[2].clone(), c: a[3].clone() }));
+                vm.getitem(&a[0], &sl)
+            }
+            nat::BIN => { if !a.iter().all(|x| flat(x, 0) || matches!(x, Val::List(_) | Val::Tuple(_) | Val::Set(_)) && low != 5) && !(matches!(a[0], Val::Str(_)) && flat(&a[1], 2)) { return 1 } let o = BINOPS[(low & 255) as usize]; if low >> 8 != 0 { return 1 } vm.binop(o, &a[0], &a[1], false) }
+            nat::FORMAT => { if !flat(&a[0], 2) { return 1 } let r = vm.format_conv(&a[0], &a[1], low as u8); r }
+            nat::CONCAT => { let mut t = String::with_capacity(a.iter().map(|v| v.as_str().map_or(0, |t| t.s.len())).sum()); for v in a { let Some(x) = v.as_str() else { return 1 }; t.push_str(&x.s) } Ok(Val::string(t)) }
+            nat::HAS => { if !matches!(a[0], Val::Str(_) | Val::Range(_) | Val::Bytes(_)) || !flat(&a[1], 0) { return 1 } vm.contains(&a[0], &a[1]).map(Val::bool) }
+            nat::CLASS => { if !a.iter().all(|x| flat(x, 2) || matches!(x, Val::Dict(_) | Val::Set(_) | Val::List(_) | Val::Tuple(_)) && low != s::str_ as u64 && low != s::set as u64 && low != s::frozenset as u64 && low != s::dict as u64 && low != s::bool_ as u64) { return 1 } let c = crate::obj::builtin_class(low as Sym); vm.call(&Val::Class(c), a, NO_KW) }
+            _ => return 1,
+        };
+        ctx.fuel = vm.st.fuel;
+        self.outcome(ctx, r)
+    }
+}
+/// Items that compare without Python code: enough to look at the ends, the rest is checked as it is used.
+fn heap_ok(v: &Val) -> bool { matches!(v, Val::List(l) if l.v.try_borrow().is_ok_and(|l| { let n = l.len(); n <= 2 || flat(&l[n / 2], 2) && flat(&l[n - 1], 2) })) }
+/// `isinstance(x, c)` asks no `__instancecheck__`.
+fn plain_class(c: &Val, x: &Val) -> bool {
+    let _ = x;
+    match c { Val::Class(c) => c.meta.is_none(), Val::Tuple(t) => t.iter().all(|c| matches!(c, Val::Class(c) if c.meta.is_none())), _ => false }
+}
+/// The only reference to a counted value: it goes when this one goes.
+pub fn last(v: &Val) -> bool {
+    match v {
+        Val::Str(x) => Rc::strong_count(x) == 1, Val::Big(x) => Rc::strong_count(x) == 1, Val::Bytes(x) => Rc::strong_count(x) == 1, Val::List(x) => Rc::strong_count(x) == 1, Val::Tuple(x) => Rc::strong_count(x) == 1,
+        Val::Dict(x) => Rc::strong_count(x) == 1, Val::Set(x) => Rc::strong_count(x) == 1, Val::Range(x) => Rc::strong_count(x) == 1, Val::Slice(x) => Rc::strong_count(x) == 1, Val::Func(x) => Rc::strong_count(x) == 1,
+        Val::Bound(x) => Rc::strong_count(x) == 1, Val::Class(x) => Rc::strong_count(x) == 1, Val::Inst(x) => Rc::strong_count(x) == 1, Val::Iter(x) => Rc::strong_count(x) == 1, Val::Gen(x) => Rc::strong_count(x) == 1,
+        Val::Cell(x) => Rc::strong_count(x) == 1, Val::Other(x) => Rc::strong_count(x) == 1,
+        _ => false,
+    }
+}
+const _: u64 = W;
+
+/// Instances that machine code let go, ready to be used again: for each shape of a new instance.
+#[derive(Default)]
+pub struct Pool { of: Vec<(u32, Vec<Rc<InstObj>>)> }
+impl Vm<'_> {
+    /// A new instance with the shape `root`; the caller owns the reference.
+    fn pooled(&mut self, root: u32) -> u64 {
+        let ready = self.st.jit.as_mut().and_then(|c| c.pool.of.iter_mut().find(|p| p.0 == root)).and_then(|p| p.1.pop());
+        let o = match ready {
+            Some(mut o) => { if let Some(i) = Rc::get_mut(&mut o) { i.id = next_id() } o }
+            None => {
+                let Some(s) = self.st.shapes.get(root) else { return 0 };
+                InstObj::with(s.class.clone(), Attrs::Vec(Vec::with_capacity(s.most as usize)), Load::None)
+            }
+        };
+        let v = Val::Inst(o);
+        let w = ptl_pyjit::words(&v)[1];
+        std::mem::forget(v);
+        w
+    }
+    /// Release a value that machine code held last.
+    pub fn free_value(&mut self, v: Val) {
+        if let Val::Inst(mut o) = v {
+            let Some(i) = Rc::get_mut(&mut o) else { return };
+            let root = i.class.get_mut().root.get();
+            if root == 0 || !i.untracked() || !matches!(i.load, Load::None) || i.class.get_mut().del.get() { return }
+            let Attrs::Vec(a) = i.attrs.get_mut() else { return };
+            if a.iter().any(|x| x.1.nests()) { return }
+            a.clear();
+            i.shape.set(root);
+            i.fin.set(false);
+            let Some(c) = self.st.jit.as_mut() else { return };
+            match c.pool.of.iter_mut().find(|p| p.0 == root) { Some(p) => if p.1.len() < 64 { p.1.push(o) }, None => if c.pool.of.len() < 64 { c.pool.of.push((root, vec![o])) } }
+        }
+    }
+}

@@ -44,6 +44,8 @@ pub struct Ctx {
     pub ext: u64,
     /// The globals of each module.
     pub globals: u64,
+    /// Not zero: a class changed, so what the code assumes about classes may be wrong.
+    pub stale: u64,
     /// A value on its way out (see `drop_slot`).
     pub tmp: [u64; 4],
     host: *mut (),
@@ -73,6 +75,7 @@ pub mod off {
     pub const REC: i32 = offset_of!(Ctx, rec) as i32;
     pub const EXT: i32 = offset_of!(Ctx, ext) as i32;
     pub const GLOBALS: i32 = offset_of!(Ctx, globals) as i32;
+    pub const STALE: i32 = offset_of!(Ctx, stale) as i32;
     pub const TMP: i32 = offset_of!(Ctx, tmp) as i32;
     pub const REC_UNIT: i32 = offset_of!(Rec, unit) as i32;
     pub const REC_EXIT: i32 = offset_of!(Rec, exit) as i32;
@@ -87,6 +90,12 @@ pub trait Host {
     type Val;
     /// Do operation `what` for the activation with registers at `base`.
     fn call(&mut self, ctx: &mut Ctx, what: u64, base: u64, arg: u64) -> u64;
+    /// Small helper `I`: three borrowed values and a word. It must not release anything.
+    fn leaf<const I: usize>(&mut self, ctx: &mut Ctx, w: u64, a: &Self::Val, b: &Self::Val, c: &Self::Val) -> u64;
+    /// A native function or method on borrowed values; the result goes to `ctx` (0: done).
+    fn native(&mut self, ctx: &mut Ctx, what: u64, args: &[Self::Val]) -> u64;
+    /// The last reference to a value goes.
+    fn free(&mut self, v: Self::Val);
 }
 
 unsafe extern "C" fn host_call<H: Host>(ctx: *mut Ctx, what: u64, base: u64, arg: u64) -> u64 {
@@ -95,16 +104,36 @@ unsafe extern "C" fn host_call<H: Host>(ctx: *mut Ctx, what: u64, base: u64, arg
     h.call(c, what, base, arg)
 }
 /// Release the value in `ctx.tmp`, whose count is one.
-unsafe extern "C" fn drop_slot<V>(ctx: *mut Ctx) {
-    unsafe {
-        let v = std::ptr::read((&raw const (*ctx).tmp).cast::<V>());
-        drop(v);
-    }
+unsafe extern "C" fn drop_slot<H: Host>(ctx: *mut Ctx) {
+    let c = unsafe { &mut *ctx };
+    let v: H::Val = c.take();
+    let h = unsafe { &mut *(c.host as *mut H) };
+    h.free(v);
+}
+/// Small helper `I`. `w`: the tags of the three values in its low bytes, and what else the helper takes.
+unsafe extern "C" fn leaf_call<H: Host, const I: usize>(ctx: *mut Ctx, w: u64, a: u64, b: u64, c: u64) -> u64 {
+    const { assert!(std::mem::size_of::<H::Val>() == 16 && std::mem::align_of::<H::Val>() == 8) }
+    let x = unsafe { &mut *ctx };
+    let h = unsafe { &mut *(x.host as *mut H) };
+    let v: [[u64; 2]; 3] = [[w & 255, a], [w >> 8 & 255, b], [w >> 16 & 255, c]];
+    let v: &[H::Val; 3] = unsafe { &*(&raw const v).cast() };
+    h.leaf::<I>(x, w >> 24, &v[0], &v[1], &v[2])
+}
+unsafe extern "C" fn native_call<H: Host>(ctx: *mut Ctx, what: u64, args: *const H::Val, n: u64) -> u64 {
+    let x = unsafe { &mut *ctx };
+    let h = unsafe { &mut *(x.host as *mut H) };
+    h.native(x, what, unsafe { std::slice::from_raw_parts(args, n as usize) })
+}
+/// Number of small helpers.
+pub const LEAFS: usize = 24;
+fn leafs<H: Host>() -> [*const u8; LEAFS] {
+    macro_rules! all { ($($i:literal)*) => { [$(leaf_call::<H, $i> as *const u8),*] } }
+    all!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23)
 }
 
 /// The functions generated code can call.
 #[derive(Clone, Copy)]
-pub struct Imports { pub host: FuncId, pub drop: FuncId, pub math1: [FuncId; MATH1.len()], pub pow: FuncId, pub fmod: FuncId }
+pub struct Imports { pub host: FuncId, pub drop: FuncId, pub leaf: [FuncId; LEAFS], pub native: FuncId, pub math1: [FuncId; MATH1.len()], pub pow: FuncId, pub fmod: FuncId }
 
 extern "C" fn m_sin(x: f64) -> f64 { x.sin() }
 extern "C" fn m_cos(x: f64) -> f64 { x.cos() }
@@ -129,7 +158,9 @@ impl Engine {
         if isa.pointer_bits() != 64 { return None }
         let mut b = JITBuilder::with_isa(isa, default_libcall_names());
         b.symbol("py_host", host_call::<H> as *const u8);
-        b.symbol("py_drop", drop_slot::<H::Val> as *const u8);
+        b.symbol("py_drop", drop_slot::<H> as *const u8);
+        b.symbol("py_native", native_call::<H> as *const u8);
+        for (i, p) in leafs::<H>().into_iter().enumerate() { b.symbol(format!("py_leaf{i}"), p); }
         for (n, p) in MATH1.iter().zip(MATH1_AT) { b.symbol(format!("py_{n}"), p as *const u8); }
         b.symbol("py_pow", m_pow as *const u8);
         b.symbol("py_fmod", m_fmod as *const u8);
@@ -143,12 +174,15 @@ impl Engine {
         };
         let host = import("py_host", &[i; 4], Some(i))?;
         let drop = import("py_drop", &[i], None)?;
+        let native = import("py_native", &[i; 4], Some(i))?;
+        let mut leaf = [host; LEAFS];
+        for (k, f) in leaf.iter_mut().enumerate() { *f = import(&format!("py_leaf{k}"), &[i; 5], Some(i))? }
         let mut math1 = [host; MATH1.len()];
         for (k, n) in MATH1.iter().enumerate() { math1[k] = import(&format!("py_{n}"), &[d], Some(d))? }
         let pow = import("py_pow", &[d; 2], Some(d))?;
         let fmod = import("py_fmod", &[d; 2], Some(d))?;
         let cx = m.make_context();
-        Some(Engine { m: Some(m), cx, fcx: FunctionBuilderContext::new(), imports: Imports { host, drop, math1, pow, fmod }, code_bytes: 0, n: 0 })
+        Some(Engine { m: Some(m), cx, fcx: FunctionBuilderContext::new(), imports: Imports { host, drop, leaf, native, math1, pow, fmod }, code_bytes: 0, n: 0 })
     }
     /// The convention between generated functions.
     pub fn signature(&self, params: &[ir::Type], returns: &[ir::Type]) -> Signature {
@@ -199,7 +233,7 @@ impl Drop for Engine {
     fn drop(&mut self) { if let Some(m) = self.m.take() { unsafe { m.free_memory() } } }
 }
 impl Ctx {
-    pub fn new() -> Ctx { Ctx { fuel: 0, sp: 0, sp_end: 0, depth: 0, limit: 0, dump: 0, dump_end: 0, rec: 0, ext: 0, globals: 0, tmp: [0; 4], host: std::ptr::null_mut() } }
+    pub fn new() -> Ctx { Ctx { fuel: 0, sp: 0, sp_end: 0, depth: 0, limit: 0, dump: 0, dump_end: 0, rec: 0, ext: 0, globals: 0, stale: 0, tmp: [0; 4], host: std::ptr::null_mut() } }
 }
 impl Ctx {
     /// The value generated code left in `tmp` (tag, payload), with its reference.
@@ -208,6 +242,15 @@ impl Ctx {
         let v = unsafe { std::ptr::read(self.tmp.as_ptr().cast()) };
         self.tmp = [0; 4];
         v
+    }
+}
+impl Ctx {
+    /// Hand a value (with its reference) to generated code, in `tmp[2 * i..]`.
+    pub fn give<V>(&mut self, i: usize, v: V) {
+        const { assert!(std::mem::size_of::<V>() == 16 && std::mem::align_of::<V>() == 8) }
+        let w = words(&v);
+        std::mem::forget(v);
+        self.tmp[2 * i..2 * i + 2].copy_from_slice(&w);
     }
 }
 impl Default for Ctx { fn default() -> Self { Ctx::new() } }
@@ -225,6 +268,8 @@ pub fn four_words<V>(v: &V) -> [u64; 4] {
     const { assert!(std::mem::size_of::<V>() >= 32 && std::mem::align_of::<V>() == 8) }
     unsafe { std::ptr::read((v as *const V).cast()) }
 }
+/// The address of a value, for generated code that reads it at once.
+pub fn address<V>(v: &V) -> u64 { v as *const V as u64 }
 /// Where a `Vec` keeps its pointer and its length and capacity, in bytes; `None` if that cannot be told.
 pub struct VecAt { pub ptr: i32, pub len: i32, pub cap: i32 }
 pub fn probe_vec<T>() -> Option<VecAt> {

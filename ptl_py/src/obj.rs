@@ -67,7 +67,7 @@ fn make_builtin(n: Sym, name: &str, native: Bt, base: Option<Rc<ClassObj>>) -> R
     if n == s::ExceptionGroup { let e = builtin_class(s::Exception); mro.insert(1.min(mro.len()), e.clone()); bases.push(e) }
     Rc::new(ClassObj {
         name: RefCell::new(Rc::new(PStr::new(name.to_string()))), sym: n, native, builtin: true, bases, mro, dict: Default::default(), order: Default::default(), meta: None,
-        flags: Cell::default(), subs: Default::default(), cache: Default::default(), cache_ver: Cell::new(0), id: 0x100 + n, slot: Cell::new(0), del: Cell::new(false),
+        flags: Cell::default(), subs: Default::default(), cache: Default::default(), cache_ver: Cell::new(0), id: 0x100 + n, slot: Cell::new(0), del: Cell::new(false), root: Cell::new(0),
     })
 }
 /// The class object of a builtin type or exception (one per thread, never changed by programs).
@@ -227,6 +227,8 @@ impl Vm<'_> {
             Attrs::Vec(xs) => {
                 if let Some(x) = xs.iter_mut().find(|x| x.0 == n) { old = std::mem::replace(&mut x.1, v); drop_later(old); return }
                 xs.push((n, v));
+                let s = i.shape.get();
+                if s != 0 { i.shape.set(self.st.shapes.step(s, n)) }
                 xs.len() > 24
             }
             Attrs::Dict(d) => { d.note(&v); d.d.borrow_mut().set_str(self.st.names.name(n), v); false }
@@ -234,6 +236,7 @@ impl Vm<'_> {
         if grow { self.inst_dict(i); }
     }
     pub fn del_own(&mut self, i: &Rc<InstObj>, n: Sym) -> bool {
+        i.shape.set(0);
         let gone = match &mut *i.attrs.borrow_mut() {
             Attrs::Vec(xs) => xs.iter().position(|x| x.0 == n).map(|p| xs.remove(p).1),
             Attrs::Dict(d) => d.d.borrow_mut().del_str(self.st.names.name(n)),
@@ -243,6 +246,7 @@ impl Vm<'_> {
     /// The live `__dict__` of an instance.
     pub fn inst_dict(&mut self, i: &Rc<InstObj>) -> Rc<DictObj> {
         if let Attrs::Dict(d) = &*i.attrs.borrow() { return d.clone() }
+        i.shape.set(0);
         let xs = match std::mem::take(&mut *i.attrs.borrow_mut()) { Attrs::Vec(v) => v, Attrs::Dict(d) => return d };
         let mut t = Table::default();
         for (n, v) in xs { let k = self.name_str(n); t.push(k.hash(), Val::Str(k), v) }
@@ -668,7 +672,13 @@ impl Vm<'_> {
         if c.builtin { let t = format!("cannot set '{}' attribute of immutable type '{}'", self.nm(n), self.class_name(c)); return self.type_err(t) }
         if n == s::__name__ { if let Some(t) = v.as_str() { *c.name.borrow_mut() = t.clone(); return Ok(()) } }
         c.track();
-        if c.dict.borrow_mut().insert(n, v).is_none() { c.order.borrow_mut().push(n) }
+        let data = |v: &Val| v.plain() && !matches!(v, Val::NFunc(_) | Val::NMethod(_)) || matches!(v, Val::Str(_) | Val::List(_) | Val::Dict(_) | Val::Set(_) | Val::Tuple(_));
+        let new = data(&v);
+        let old = c.dict.borrow_mut().insert(n, v);
+        // plain data for plain data: nothing the compiler relies on
+        if !(new && old.as_ref().is_some_and(data)) { self.st.facts += 1 }
+        if old.is_none() { c.order.borrow_mut().push(n) }
+        drop(old);
         if n == s::__del__ { c.arm_del(); self.st.fin = true }
         self.st.class_ver += 1;
         Ok(())
@@ -694,8 +704,8 @@ impl Vm<'_> {
             }
         }
         match n {
-            s::__class__ => { if let Val::Class(k) = &v { if k.native == c.native { *i.class.borrow_mut() = k.clone(); return Ok(()) } } return self.type_err("__class__ assignment only supported for mutable types or ModuleType subclasses") }
-            s::__dict__ => { if let Val::Dict(d) = &v { i.note(&v); *i.attrs.borrow_mut() = Attrs::Dict(d.clone()); return Ok(()) } return self.type_err("__dict__ must be set to a dictionary") }
+            s::__class__ => { if let Val::Class(k) = &v { if k.native == c.native { *i.class.borrow_mut() = k.clone(); i.shape.set(0); return Ok(()) } } return self.type_err("__class__ assignment only supported for mutable types or ModuleType subclasses") }
+            s::__dict__ => { if let Val::Dict(d) = &v { i.note(&v); i.shape.set(0); *i.attrs.borrow_mut() = Attrs::Dict(d.clone()); return Ok(()) } return self.type_err("__dict__ must be set to a dictionary") }
             _ => {}
         }
         if let Load::Exc(d) = &i.load {
@@ -756,6 +766,7 @@ impl Vm<'_> {
             Val::Class(c) if !c.builtin => {
                 if c.dict.borrow_mut().remove(&n).is_none() { return self.no_attr(o, n) }
                 c.order.borrow_mut().retain(|x| *x != n);
+                self.st.facts += 1;
                 self.st.class_ver += 1;
                 Ok(())
             }
@@ -1063,7 +1074,7 @@ impl Vm<'_> {
         if let std::collections::hash_map::Entry::Vacant(e) = dict.entry(s::__doc__) { e.insert(Val::None); order.push(s::__doc__) }
         let c = Rc::new(ClassObj {
             name: RefCell::new(name), sym: 0, native, builtin: false, bases: bs, mro, dict: RefCell::new(dict), order: RefCell::new(order), meta: meta.clone(), flags: Cell::default(), subs: Default::default(),
-            cache: Default::default(), cache_ver: Cell::new(0), id: next_id(), slot: Cell::new(0), del: Cell::new(false),
+            cache: Default::default(), cache_ver: Cell::new(0), id: next_id(), slot: Cell::new(0), del: Cell::new(false), root: Cell::new(0),
         });
         c.track();
         for b in &c.bases { if !b.builtin { b.subs.borrow_mut().push(Rc::downgrade(&c)) } }
@@ -1119,6 +1130,7 @@ impl Vm<'_> {
         for (n, v) in [(s::__abstractmethods__, names), (registry, Val::list(vec![])), (children, Val::list(vec![]))] {
             if c.dict.borrow_mut().insert(n, v).is_none() { c.order.borrow_mut().push(n) }
         }
+        self.st.facts += 1;
         // only this class changed: the other classes keep what they found
         if c.subs.borrow().is_empty() { c.cache_ver.set(0) } else { self.st.class_ver += 1 }
         for b in &c.bases {

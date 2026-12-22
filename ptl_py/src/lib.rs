@@ -15,6 +15,7 @@ mod iters;
 mod json;
 #[cfg(feature = "jit")]
 mod jit;
+mod shape;
 #[cfg(not(feature = "jit"))]
 #[path = "nojit.rs"]
 mod jit;

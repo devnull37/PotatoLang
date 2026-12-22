@@ -1,0 +1,844 @@
+//! Attributes, methods, new instances, closures, dicts, sets, strings: what typed bytecode does
+//! with objects.
+use super::gen::{heap, mf, nests, Bail, Gen, Rs, State, DEAD, G, T, V};
+use super::host::{leaf, nat, BINOPS};
+use super::{tag, Known, Why, W_BADINIT};
+use crate::ast::BinOp;
+use crate::comp::{Op, Reg, GLOBAL};
+use crate::sym::{s, Sym};
+use crate::val::*;
+use ptl_pyjit::condcodes::IntCC;
+use ptl_pyjit::ir::{Block, MemFlagsData, StackSlotData, StackSlotKind, Value};
+use ptl_pyjit::{off, types, InstBuilder};
+use std::rc::Rc;
+
+/// A compiled function and what a call of it needs.
+#[derive(Clone, Copy)]
+pub struct Callee { pub id: ptl_pyjit::FuncId, pub regs: u16, /// The function object, when it has cells.
+    pub func: Option<Value> }
+
+impl Gen<'_, '_, '_> {
+    // ------------------------------------------------------------------------------- slow twins
+
+    /// Leave after this instruction unless `ok`.
+    pub fn need_after(&mut self, ok: Value) {
+        let x = self.exit(self.pc + 1, Why::Guard, self.rest, None);
+        let c = self.b.create_block();
+        self.b.ins().brif(ok, c, &[], x, &[]);
+        self.go(c);
+    }
+    /// Fill block `cold`: from state `before` the interpreter does `op`, then control joins the
+    /// fast path at `end`, whose state is the current one. `d`: the result and its tag there.
+    /// `code`: the instruction may run Python code.
+    pub fn twin(&mut self, op: Op, cold: Block, end: Block, before: State, d: Option<(Reg, u8)>, code: bool) -> G<()> {
+        self.b.ins().jump(end, &[]);
+        let after = std::mem::replace(&mut self.st, before);
+        self.go(cold);
+        self.slow(op, None)?;
+        if let Some((d, t)) = d { if t < tag::POLY { let l = self.loc(d); self.refetch(l, t); } }
+        if code { for l in self.n..self.st.len() { if let T::Tag(t) = after[l].t { self.refetch(l, t); if after[l].known != Known::No { self.recheck(l, t, after[l].known) } } } }
+        for l in 0..self.st.len() { if self.st[l].dirty && !after[l].dirty && matches!(after[l].t, T::Tag(_)) { self.send_home(l)? } }
+        self.b.ins().jump(end, &[]);
+        let slow = std::mem::replace(&mut self.st, after);
+        for (a, b) in self.st.iter_mut().zip(slow) { a.heapy |= b.heapy; if code && matches!(a.known, Known::Shape(_)) { a.known = Known::No } }
+        if code { self.fresh = false }
+        self.go(end);
+        Ok(())
+    }
+    /// The value of `l` is at home: take it from there again, as a `t`.
+    fn refetch(&mut self, l: usize, t: u8) {
+        let (h, o) = self.home(l);
+        let x = self.load(types::I64, h, o);
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, x, t as i64);
+        self.need_after(ok);
+        if t > tag::NONE { let v = self.load(if t == tag::FLOAT { types::F64 } else { types::I64 }, h, o + 8); self.put(l, t, v) }
+    }
+    fn recheck(&mut self, l: usize, t: u8, k: Known) {
+        if t <= tag::NONE { return }
+        let v = self.get(l, t);
+        let ok = match k {
+            Known::Code(k) => { let at = self.c.ext_code(k); let have = self.load(types::I64, v, self.at.rc + self.at.func_code); let want = self.load(types::I64, self.ext, at as i32 * 8); self.b.ins().icmp(IntCC::Equal, have, want) }
+            Known::User(k) => { let w = self.class_ptr(k); self.b.ins().icmp(IntCC::Equal, v, w) }
+            Known::Native(n) | Known::Module(n) => self.b.ins().icmp_imm_u(IntCC::Equal, v, n as i64),
+            _ => return,
+        };
+        self.need_after(ok);
+    }
+
+    // ---------------------------------------------------------------------------------- helpers
+
+    fn word(&mut self, v: V) -> Value { if v.t == tag::FLOAT { self.b.ins().bitcast(types::I64, MemFlagsData::new(), v.v) } else { v.v } }
+    /// Call small helper `i` on up to three values.
+    pub fn leaf(&mut self, i: usize, w: u64, a: &[V]) -> Value {
+        let f = match self.leafs[i] { Some(f) => f, None => { let id = self.c.eng.imports.leaf[i]; let Some(f) = self.c.eng.import(id, self.b.func) else { return self.ctx }; self.leafs[i] = Some(f); f } };
+        let mut tags = w << 24;
+        let mut ps = vec![self.ctx, self.ctx];
+        for (k, v) in a.iter().enumerate() { tags |= u64::from(v.t) << (8 * k); ps.push(self.word(*v)) }
+        ps[1] = self.k(tags as i64);
+        while ps.len() < 5 { let z = self.k(0); ps.push(z) }
+        let c = self.b.ins().call(f, &ps);
+        self.b.inst_results(c)[0]
+    }
+    fn fuel_out(&mut self) { let f = self.b.use_var(self.fuel); self.store(f, self.ctx, off::FUEL) }
+    fn fuel_in(&mut self) { let f = self.load(types::I64, self.ctx, off::FUEL); self.b.def_var(self.fuel, f) }
+    /// A native call on borrowed values. The result goes to `d`; `false`: not here.
+    /// `own`: something may be released (or Python code run) meanwhile.
+    pub fn native(&mut self, op: Op, d: Reg, what: u64, a: &[V], own: bool, temps: (Reg, usize)) -> G<()> {
+        let f = match self.nativef { Some(f) => f, None => { let id = self.c.eng.imports.native; let f = self.c.eng.import(id, self.b.func).ok_or(Bail("import"))?; self.nativef = Some(f); f } };
+        if own { self.own_all() }
+        let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, a.len().max(1) as u32 * 16, 3));
+        for (i, v) in a.iter().enumerate() {
+            let (t, w) = (self.k(v.t as i64), self.word(*v));
+            self.b.ins().stack_store(types::I64, t, slot, i as i32 * 16);
+            self.b.ins().stack_store(types::I64, w, slot, i as i32 * 16 + 8);
+        }
+        let p = self.b.ins().stack_addr(types::I64, slot, 0);
+        self.fuel_out();
+        let (w, n) = (self.k(what as i64), self.k(a.len() as i64));
+        let c = self.b.ins().call(f, &[self.ctx, w, p, n]);
+        let r = self.b.inst_results(c)[0];
+        // declined: the interpreter does it. An error: leave with it.
+        let before = self.st.clone();
+        let (odd, cold, fine, end) = (self.cold(), self.cold(), self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(r, odd, &[], fine, &[]);
+        self.go(odd);
+        let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
+        let e = self.b.ins().icmp_imm_u(IntCC::Equal, r, 1);
+        self.b.ins().brif(e, cold, &[], x, &[]);
+        self.go(fine);
+        self.fuel_in();
+        self.used(temps.0, temps.1);
+        let want = self.p.fb[self.pc][1];
+        let (t, v) = (self.load(types::I64, self.ctx, off::TMP), self.load(types::I64, self.ctx, off::TMP + 8));
+        self.result(d, t, v, want);
+        let l = self.loc(d);
+        let got = match self.st[l].t { T::Tag(t) => t, _ => tag::POLY };
+        self.twin(op, cold, end, before, Some((d, got)), true)
+    }
+    /// Give `d` a value that comes with its reference, and expect tag `want`.
+    pub fn result(&mut self, d: Reg, t: Value, v: Value, want: u8) {
+        if want >= tag::POLY || want == tag::UNB { return self.def_any(d, t, v, true, tag::POLY) }
+        if want >= tag::STR {
+            self.def_any(d, t, v, true, want);
+            let ok = self.b.ins().icmp_imm_u(IntCC::Equal, t, want as i64);
+            self.need_after(ok);
+            let l = self.loc(d);
+            self.put(l, want, v);
+            self.st[l] = Rs { t: T::Tag(want), dirty: false, heapy: true, pinned: false, pred: want, known: Known::No };
+            return;
+        }
+        let (yes, no) = (self.b.create_block(), self.cold());
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, t, want as i64);
+        self.b.ins().brif(ok, yes, &[], no, &[]);
+        self.go(no);
+        let keep = self.st.clone();
+        self.def_any(d, t, v, true, tag::POLY);
+        let x = self.exit(self.pc + 1, Why::Guard, self.rest, None);
+        self.b.ins().jump(x, &[]);
+        self.st = keep;
+        self.go(yes);
+        let v = if want == tag::FLOAT { self.b.ins().bitcast(types::F64, MemFlagsData::new(), v) } else { v };
+        self.def(d, want, v, Known::No);
+    }
+    /// `d` = the borrowed value at address `p`, or, when `p` is 0, what the interpreter finds.
+    fn found(&mut self, op: Op, d: Reg, p: Value, want: u8, code: bool) -> G<()> {
+        let before = self.st.clone();
+        let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(p, yes, &[], cold, &[]);
+        self.go(yes);
+        self.element(d, p, want);
+        let l = self.loc(d);
+        let got = match self.st[l].t { T::Tag(t) => t, _ => tag::POLY };
+        self.twin(op, cold, end, before, Some((d, got)), code)
+    }
+    /// Do `op` in the interpreter when `odd`, else go on.
+    pub fn or_slow(&mut self, op: Op, odd: Value, code: bool) -> G<()> {
+        let before = self.st.clone();
+        let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(odd, cold, &[], yes, &[]);
+        self.go(yes);
+        self.twin(op, cold, end, before, None, code)
+    }
+    /// Put `v` at address `p` of an object, and release what was there. `reg`: address of the
+    /// word that says that the object is known to the cycle registry.
+    pub fn replace(&mut self, op: Op, p: Value, v: V, reg: Value) -> G<()> {
+        let before = self.st.clone();
+        let (cold, end) = (self.cold(), self.b.create_block());
+        if nests(v.t) {
+            let r = self.b.ins().load(types::I32, mf(), reg, 0);
+            let next = self.b.create_block();
+            self.b.ins().brif(r, next, &[], cold, &[]);
+            self.go(next);
+        }
+        let (t, w) = (self.k(v.t as i64), self.word(v));
+        let old = self.load(types::I64, p, 0);
+        let (counted, store) = (self.b.create_block(), self.b.create_block());
+        let c = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, old, tag::STR as i64);
+        self.b.ins().brif(c, counted, &[], store, &[]);
+        self.go(counted);
+        let q = self.load(types::I64, p, 8);
+        let n = self.load(types::I64, q, 0);
+        // the last reference: what borrows it must get its own first
+        let one = self.b.ins().icmp_imm_u(IntCC::Equal, n, 1);
+        let more = self.b.create_block();
+        self.b.ins().brif(one, cold, &[], more, &[]);
+        self.go(more);
+        let n = self.b.ins().iadd_imm_s(n, -1);
+        if heap(v.t) { self.inc(v.v) }
+        let n = if heap(v.t) { let m = self.load(types::I64, q, 0); self.b.ins().iadd_imm_s(m, -1) } else { n };
+        self.store(n, q, 0);
+        self.store(t, p, 0);
+        self.store(w, p, 8);
+        self.b.ins().jump(end, &[]);
+        self.go(store);
+        if heap(v.t) { self.inc(v.v) }
+        self.store(t, p, 0);
+        self.store(w, p, 8);
+        self.twin(op, cold, end, before, None, false)
+    }
+
+    // ------------------------------------------------------------------------------- attributes
+
+    /// The shape of instance `x`, checked: from what is known, or what was seen here.
+    fn shape(&mut self, x: V) -> Option<u32> {
+        if let Known::Shape(k) = x.known { return Some(k) }
+        let k = match self.p.sites.get(&(self.pc as u32)) { Some(s) if s.shapes.len() == 1 && !s.many => s.shapes[0], _ => return None };
+        let have = self.b.ins().load(types::I32, mf(), x.v, self.at.rc + self.at.shape);
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, have, k as i64);
+        self.need(ok);
+        if x.loc < self.st.len() && self.st[x.loc].t == T::Tag(tag::INST) { self.st[x.loc].known = Known::Shape(k) }
+        Some(k)
+    }
+    /// No class changed since the code was made (once after each call).
+    fn trust(&mut self) {
+        if self.fresh { return }
+        let v = self.load(types::I64, self.ctx, off::STALE);
+        let x = self.exit(self.pc, Why::Stale, self.rest + 1, None);
+        let c = self.b.create_block();
+        self.b.ins().brif(v, x, &[], c, &[]);
+        self.go(c);
+        self.fresh = true;
+    }
+    fn attrs(&mut self, i: Value) -> Value { self.load(types::I64, i, self.at.rc + self.at.attrs + self.at.vec_ptr) }
+    fn attr_reg(&mut self, i: Value) -> Value { self.b.ins().iadd_imm_u(i, (self.at.rc + self.at.inst_reg) as i64) }
+    pub fn get_attr(&mut self, op: Op, d: Reg, a: Reg, n: Sym, fb: [u8; 4]) -> G<()> {
+        let x = self.read(a, fb[2])?;
+        if x.t == tag::MODULE { return self.module_attr(op, d, x, n) }
+        if x.t != tag::INST { return self.slow(op, None) }
+        let Some(k) = self.shape(x) else { return self.slow(op, None) };
+        let Some(class) = self.vm.st.shapes.get(k).map(|s| s.class.clone()) else { return self.slow(op, None) };
+        let f = self.c.fact(self.vm, &class, n);
+        if f.getattribute { return self.slow(op, None) }
+        if let Some(i) = self.vm.st.shapes.find(k, n) {
+            if f.desc { return self.slow(op, None) }
+            self.trust();
+            let p = self.attrs(x.v);
+            let p = self.b.ins().iadd_imm_u(p, (i as i32 * self.at.attr_size + self.at.attr_val) as i64);
+            let mut want = fb[1];
+            if want == tag::UNB { want = tag::POLY }
+            self.element(d, p, want);
+            return Ok(());
+        }
+        match &f.val {
+            // a property: its getter is a call
+            Some(Val::Other(o)) => {
+                let Other::Property { get: Val::Func(g), .. } = &o.o else { return self.slow(op, None) };
+                // (register `a` keeps the instance alive; a global could get another value meanwhile)
+                if !g.closure.is_empty() || a >= GLOBAL { return self.slow(op, None) }
+                let Some(c) = self.c.callee_of(&g.code, &[(tag::INST, k)]) else { return self.slow(op, None) };
+                self.trust();
+                self.call_native(d, (a, 0), &[V { known: Known::Shape(k), ..x }], c, false)
+            }
+            Some(v) if !matches!(v, Val::Func(_) | Val::NMethod(_) | Val::Inst(_)) => {
+                self.trust();
+                let r = self.leaf(leaf::CLASS_ATTR, n as u64, &[x]);
+                self.need(r);
+                let (t, v) = (self.load(types::I64, self.ctx, off::TMP), self.load(types::I64, self.ctx, off::TMP + 8));
+                self.result(d, t, v, fb[1]);
+                Ok(())
+            }
+            _ => self.slow(op, None),
+        }
+    }
+    /// A name of a module, when it is a native function or a number now: checked each time.
+    fn module_attr(&mut self, op: Op, d: Reg, x: V, n: Sym) -> G<()> {
+        let Some((t, v)) = self.module_item(x, n)? else { return self.slow(op, None) };
+        let known = match self.module_value(x, n) { Some(Val::NFunc(i)) => Known::Native(i), _ => Known::No };
+        self.def(d, t, v, known);
+        Ok(())
+    }
+    fn module_value(&mut self, x: V, n: Sym) -> Option<Val> {
+        let Known::Module(m) = x.known else { return None };
+        let md = &self.vm.st.mods[m as usize];
+        md.get(n).cloned()
+    }
+    fn module_item(&mut self, x: V, n: Sym) -> G<Option<(u8, Value)>> {
+        let Known::Module(m) = x.known else { return Ok(None) };
+        let Some(v) = self.module_value(x, n) else { return Ok(None) };
+        if !matches!(v, Val::NFunc(_) | Val::Float(_) | Val::Int(_)) { return Ok(None) }
+        let slot = self.vm.st.mods[m as usize].slot(n);
+        self.c.use_module(m as u32);
+        let t = self.load(types::I64, self.ctx, off::GLOBALS);
+        let g = self.load(types::I64, t, m as i32 * 8);
+        let have = self.load(types::I64, g, slot as i32 * 16);
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, have, v.tag() as i64);
+        self.need(ok);
+        let r = self.load(if v.tag() == tag::FLOAT { types::F64 } else { types::I64 }, g, slot as i32 * 16 + 8);
+        if let Val::NFunc(i) = v { let ok = self.b.ins().icmp_imm_u(IntCC::Equal, r, i as i64); self.need(ok) }
+        Ok(Some((v.tag(), r)))
+    }
+    pub fn set_attr(&mut self, op: Op, a: Reg, v: Reg, n: Sym, fb: [u8; 4]) -> G<()> {
+        let x = self.read(a, fb[2])?;
+        if x.t != tag::INST { return self.slow(op, None) }
+        let v = self.read(v, fb[1])?;
+        if v.t >= tag::POLY || v.t == tag::UNB { return self.slow(op, None) }
+        let Some(k) = self.shape(x) else { return self.slow(op, None) };
+        let Some((class, len)) = self.vm.st.shapes.get(k).map(|s| (s.class.clone(), s.keys.len())) else { return self.slow(op, None) };
+        let f = self.c.fact(self.vm, &class, n);
+        if f.desc || f.setattr { return self.slow(op, None) }
+        if let Some(i) = self.vm.st.shapes.find(k, n) {
+            self.trust();
+            let p = self.attrs(x.v);
+            let p = self.b.ins().iadd_imm_u(p, (i as i32 * self.at.attr_size + self.at.attr_val) as i64);
+            let reg = self.attr_reg(x.v);
+            return self.replace(op, p, v, reg);
+        }
+        // a new attribute that an instance of this shape got before
+        let Some(k2) = self.vm.st.shapes.known_step(k, n) else { return self.slow(op, None) };
+        if len >= 24 || k2 == 0 { return self.slow(op, None) }
+        self.trust();
+        let before = self.st.clone();
+        let (cold, end) = (self.cold(), self.b.create_block());
+        if nests(v.t) {
+            let r = self.b.ins().load(types::I32, mf(), x.v, self.at.rc + self.at.inst_reg);
+            let next = self.b.create_block();
+            self.b.ins().brif(r, next, &[], cold, &[]);
+            self.go(next);
+        }
+        let o = self.at.rc + self.at.attrs;
+        let cap = self.load(types::I64, x.v, o + self.at.vec_cap);
+        let room = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, cap, len as i64);
+        let next = self.b.create_block();
+        self.b.ins().brif(room, next, &[], cold, &[]);
+        self.go(next);
+        if heap(v.t) { self.inc(v.v) }
+        let p = self.attrs(x.v);
+        let e = len as i32 * self.at.attr_size;
+        let key = self.b.ins().iconst(types::I32, n as i64);
+        self.store(key, p, e + self.at.attr_key);
+        let (t, w) = (self.k(v.t as i64), self.word(v));
+        self.store(t, p, e + self.at.attr_val);
+        self.store(w, p, e + self.at.attr_val + 8);
+        let m = self.k(len as i64 + 1);
+        self.store(m, x.v, o + self.at.vec_len);
+        let sh = self.b.ins().iconst(types::I32, k2 as i64);
+        self.store(sh, x.v, self.at.rc + self.at.shape);
+        // other names of the same instance have the new shape too
+        for r in &mut self.st { if matches!(r.known, Known::Shape(_)) { r.known = Known::No } }
+        if x.loc < self.st.len() && self.st[x.loc].t == T::Tag(tag::INST) { self.st[x.loc].known = Known::Shape(k2) }
+        self.twin(op, cold, end, before, None, false)
+    }
+
+    // ------------------------------------------------------------------------------------ calls
+
+    /// The arguments of a call laid out as the parameters of `code`: positions, names, defaults.
+    fn arrange(&mut self, code: &Rc<CodeRt>, func: Option<(&Rc<FuncObj>, Value)>, mut pos: Vec<V>, kws: &[(Sym, V)]) -> G<Option<Vec<V>>> {
+        let c = code.code();
+        let (np, nk) = (c.npos as usize, c.nkwonly as usize);
+        if c.vararg || c.kwarg || c.is_gen || c.is_async || pos.len() > np { return Ok(None) }
+        if pos.len() == np && nk == 0 && kws.is_empty() { return Ok(Some(pos)) }
+        let given = pos.len();
+        let mut all: Vec<Option<V>> = pos.drain(..).map(Some).collect();
+        all.resize(np + nk, None);
+        for (n, v) in kws {
+            let Some(i) = c.params[c.npos_only as usize..np + nk].iter().position(|p| p == n) else { return Ok(None) };
+            let i = i + c.npos_only as usize;
+            if i < given || all[i].is_some() { return Ok(None) }
+            all[i] = Some(*v);
+        }
+        if all[np..].iter().any(Option::is_none) { return Ok(None) }
+        if all[..np].iter().any(Option::is_none) {
+            let Some((f, p)) = func else { return Ok(None) };
+            let defs = f.defaults.borrow();
+            if defs.len() > np { return Ok(None) }
+            let first = np - defs.len();
+            if all[..first].iter().any(Option::is_none) { return Ok(None) }
+            let (items, n) = self.vec(p, self.at.func_defs);
+            let ok = self.b.ins().icmp_imm_u(IntCC::Equal, n, defs.len() as i64);
+            self.need(ok);
+            for i in first..np {
+                if all[i].is_some() { continue }
+                let t = defs[i - first].tag();
+                let o = (i - first) as i32 * 16;
+                let have = self.load(types::I64, items, o);
+                let ok = self.b.ins().icmp_imm_u(IntCC::Equal, have, t as i64);
+                self.need(ok);
+                let mut v = if t <= tag::NONE { self.k(0) } else { self.load(if t == tag::FLOAT { types::F64 } else { types::I64 }, items, o + 8) };
+                if matches!(t, tag::INST | tag::OTHER) { return Ok(None) }
+                if heap(t) {
+                    // the compiler keeps this very object, whatever becomes of the function
+                    let at = self.c.ext_val(&defs[i - first]);
+                    let kept = self.load(types::I64, self.ext, at as i32 * 8);
+                    let ok = self.b.ins().icmp(IntCC::Equal, v, kept);
+                    self.need(ok);
+                    v = kept;
+                }
+                all[i] = Some(V { t, v, known: Known::No, loc: usize::MAX, lit: None });
+            }
+        }
+        Ok(all.into_iter().collect())
+    }
+    fn arg(&mut self, r: Reg) -> G<V> {
+        let l = self.loc(r);
+        let h = match self.st[l].t { T::Any => self.st[l].pred, _ => tag::POLY };
+        self.read(r, h)
+    }
+    pub fn args(&mut self, first: Reg, n: usize) -> G<Option<Vec<V>>> {
+        let mut a = vec![];
+        for i in 0..n { let v = self.arg(first + i as Reg)?; if v.t >= tag::POLY || v.t == tag::UNB { return Ok(None) } a.push(v) }
+        Ok(Some(a))
+    }
+    /// Call Python function `f` (its code is known) with arguments; `false`: not here.
+    fn python(&mut self, d: Reg, code: &Rc<CodeRt>, f: Option<(&Rc<FuncObj>, Value)>, a: Vec<V>, kws: &[(Sym, V)], temps: (Reg, usize)) -> G<bool> {
+        let Some(a) = self.arrange(code, f, a, kws)? else { return Ok(false) };
+        let tags: Vec<(u8, u32)> = a.iter().map(|v| (v.t, if let Known::Shape(k) = v.known { k } else { 0 })).collect();
+        let Some(mut c) = self.c.callee_of(code, &tags) else { return Ok(false) };
+        if code.code().nfree > 0 { let Some(f) = f else { return Ok(false) }; c.func = Some(f.1) }
+        self.call_native(d, temps, &a, c, false)?;
+        Ok(true)
+    }
+    /// A call whose callee is not one of the builtins `gen` knows. `kws`: names of the last arguments.
+    pub fn call_object(&mut self, op: Op, d: Reg, sr: Reg, n: usize, kws: &[Sym]) -> G<()> {
+        let mut f = self.read(sr, self.p.fb[self.pc][2])?;
+        let site = self.p.sites.get(&(self.pc as u32)).cloned().unwrap_or_default();
+        if f.t == tag::FUNC {
+            if !matches!(f.known, Known::Code(_)) { let Some(k) = site.code else { return self.slow(op, None) }; self.is_code(f.v, k); f.known = Known::Code(k) }
+            let Known::Code(k) = f.known else { return self.slow(op, None) };
+            let Some(a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+            let (pos, named) = a.split_at(n - kws.len());
+            let named: Vec<(Sym, V)> = kws.iter().copied().zip(named.iter().copied()).collect();
+            let code = self.c.keep[k as usize].clone();
+            let sample = site.func.or_else(|| self.c.func_of(k));
+            let fv = sample.as_ref().map(|s| (s, f.v));
+            if self.python(d, &code, fv, pos.to_vec(), &named, (sr, n + 1))? { return Ok(()) }
+            return self.slow(op, None);
+        }
+        if f.t == tag::CLASS {
+            let k = match f.known { Known::User(k) => k, Known::No => match site.class { Some(k) => { self.is_class(f.v, k); k } None => return self.slow(op, None) }, _ => return self.slow(op, None) };
+            return self.instance(op, d, sr, n, kws, k);
+        }
+        self.slow(op, None)
+    }
+    /// `C(...)` for a class of the program.
+    fn instance(&mut self, op: Op, d: Reg, sr: Reg, n: usize, kws: &[Sym], root: u32) -> G<()> {
+        let Some(class) = self.vm.st.shapes.get(root).map(|s| s.class.clone()) else { return self.slow(op, None) };
+        let f = self.c.fact(self.vm, &class, s::__init__);
+        if class.native != Bt::Object || f.new || f.abstract_ || f.meta || class.del.get() { return self.slow(op, None) }
+        let Some(a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+        let me = V { t: tag::INST, v: self.ctx, known: Known::Shape(root), loc: self.loc(sr), lit: None };
+        let init = match &f.val { Some(Val::Func(g)) => Some(g.clone()), None if n == 0 => None, _ => return self.slow(op, None) };
+        let mut plan = None;
+        if let Some(g) = &init {
+            if !g.closure.is_empty() && g.code.code().nfree > 0 { return self.slow(op, None) }
+            let gv = self.c.ext_val(&Val::Func(g.clone()));
+            let gv = self.load(types::I64, self.ext, gv as i32 * 8);
+            let (pos, named) = a.split_at(n - kws.len());
+            let named: Vec<(Sym, V)> = kws.iter().copied().zip(named.iter().copied()).collect();
+            let mut pos = pos.to_vec();
+            pos.insert(0, me);
+            self.trust();
+            let Some(args) = self.arrange(&g.code, Some((g, gv)), pos, &named)? else { return self.slow(op, None) };
+            let tags: Vec<(u8, u32)> = args.iter().map(|v| (v.t, if let Known::Shape(k) = v.known { k } else { 0 })).collect();
+            let Some(c) = self.c.callee_of(&g.code, &tags) else { return self.slow(op, None) };
+            // the instance must not be made twice: what can leave comes first
+            self.publish()?;
+            self.room(c.regs);
+            plan = Some((args, c));
+        }
+        self.trust();
+        let p = self.leaf(leaf::NEW, root as u64, &[]);
+        let l = self.loc(sr);
+        let heapy = self.st[l].heapy;
+        self.st[l] = Rs { heapy, ..DEAD };
+        if heapy { self.own_all() }
+        let t = self.k(tag::INST as i64);
+        self.put_home(l, t, p, heapy);
+        self.put(l, tag::INST, p);
+        self.st[l] = Rs { t: T::Tag(tag::INST), dirty: false, heapy: true, pinned: false, pred: tag::INST, known: Known::Shape(root) };
+        if let Some((mut args, c)) = plan {
+            args[0].v = p;
+            self.call_native(d, (sr, n + 1), &args, c, true)?;
+        } else { self.used(sr, n + 1) }
+        // the register of the callee still owns the instance
+        self.def(d, tag::INST, p, Known::No);
+        Ok(())
+    }
+    /// Check that there is room for one more activation with `regs` registers.
+    fn room(&mut self, regs: u16) -> Value {
+        let depth = self.load(types::I64, self.ctx, off::DEPTH);
+        let limit = self.load(types::I64, self.ctx, off::LIMIT);
+        let ok = self.b.ins().icmp(IntCC::SignedLessThan, depth, limit);
+        self.need(ok);
+        let sp = self.load(types::I64, self.ctx, off::SP);
+        let top = self.b.ins().iadd_imm_u(sp, regs as i64 * 16);
+        let end = self.load(types::I64, self.ctx, off::SP_END);
+        let ok = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, top, end);
+        self.need(ok);
+        depth
+    }
+    /// Call compiled code. `temps`: registers the call uses up (the callee, then arguments).
+    /// `init`: the result must be None and is not kept.
+    pub fn call_native(&mut self, d: Reg, temps: (Reg, usize), a: &[V], c: Callee, init: bool) -> G<()> {
+        // (the function itself is needed only when the checks below fail)
+        let l = self.loc(temps.0);
+        let lazy = !init && temps.1 > 0 && c.func.is_none() && self.st[l].t == T::Tag(tag::FUNC) && self.borrowed(l) && !(self.n..self.st.len()).any(|g| self.st[g].dirty);
+        if lazy { self.st[l].pinned = true }
+        // (an exception handler may look at what `d` was)
+        let dl = self.loc(d);
+        if dl < self.n && self.p.live.at(self.pc, dl) { self.send_home(dl)? }
+        self.publish()?;
+        let depth = if init { self.load(types::I64, self.ctx, off::DEPTH) } else { self.room(c.regs) };
+        let dp = self.b.ins().iadd_imm_u(depth, 1);
+        self.store(dp, self.ctx, off::DEPTH);
+        self.fuel_out();
+        let fr = self.c.eng.import(c.id, self.b.func).ok_or(Bail("import"))?;
+        let args: Vec<Value> = std::iter::once(self.ctx).chain(c.func).chain(a.iter().map(|v| v.v)).collect();
+        let call = self.b.ins().call(fr, &args);
+        let (t, v) = (self.b.inst_results(call)[0], self.b.inst_results(call)[1]);
+        let f = self.load(types::I64, self.ctx, off::FUEL);
+        self.b.def_var(self.fuel, f);
+        self.used(temps.0, temps.1);
+        self.forget_globals();
+        // the callee left: this frame waits for its result
+        let dl = self.loc(d);
+        let mine = self.st[dl];
+        if !init { self.st[dl] = Rs { heapy: mine.heapy, ..DEAD } }
+        let x = self.exit(self.pc + 1, Why::Wait, self.rest, Some(f));
+        if init { if let Some(e) = self.exits.last_mut() { e.init = true } }
+        let cont = self.b.create_block();
+        let gone = self.b.ins().icmp_imm_u(IntCC::Equal, t, tag::EXIT as i64);
+        self.b.ins().brif(gone, x, &[], cont, &[]);
+        self.go(cont);
+        self.store(depth, self.ctx, off::DEPTH);
+        self.reload_globals();
+        for i in 1..temps.1 {
+            // the temporaries that owned arguments
+            let l = self.loc(temps.0 + i as Reg);
+            if self.st[l].heapy { let z = self.k(0); self.put_home(l, z, z, true); self.st[l].heapy = false }
+        }
+        if init {
+            let ok = self.b.ins().icmp_imm_u(IntCC::Equal, t, tag::NONE as i64);
+            let (yes, no) = (self.b.create_block(), self.cold());
+            self.b.ins().brif(ok, yes, &[], no, &[]);
+            self.go(no);
+            self.store(t, self.ctx, off::TMP);
+            self.store(v, self.ctx, off::TMP + 8);
+            self.call_host(W_BADINIT, 0);
+            let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
+            self.b.ins().jump(x, &[]);
+            self.go(yes);
+            return Ok(());
+        }
+        let want = self.p.fb[self.pc][1];
+        self.result(d, t, v, want);
+        Ok(())
+    }
+    pub fn call_method(&mut self, op: Op, d: Reg, sr: Reg, n: usize, name: Sym, fb: [u8; 4]) -> G<()> {
+        let x = self.read(sr, fb[2])?;
+        match x.t {
+            tag::INST => {
+                let Some(k) = self.shape(x) else { return self.slow(op, None) };
+                let Some(class) = self.vm.st.shapes.get(k).map(|s| s.class.clone()) else { return self.slow(op, None) };
+                if self.vm.st.shapes.find(k, name).is_some() { return self.slow(op, None) }
+                let f = self.c.fact(self.vm, &class, name);
+                if f.getattribute { return self.slow(op, None) }
+                let g = match &f.val { Some(Val::Func(g)) => g.clone(), _ => return self.slow(op, None) };
+                let Some(mut a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+                a.insert(0, V { known: Known::Shape(k), ..x });
+                self.trust();
+                let gv = self.c.ext_val(&Val::Func(g.clone()));
+                let gv = self.load(types::I64, self.ext, gv as i32 * 8);
+                if self.python(d, &g.code, Some((&g, gv)), a, &[], (sr, n + 1))? { return Ok(()) }
+                self.slow(op, None)
+            }
+            tag::MODULE => {
+                let Some(Val::NFunc(i)) = self.module_value(x, name) else { return self.slow(op, None) };
+                if self.module_item(x, name)?.is_none() { return self.slow(op, None) }
+                self.call_builtin(op, d, sr, n, i)
+            }
+            tag::LIST if name == s::append && n == 1 => {
+                let v = self.read(sr + 1, fb[3])?;
+                if !self.append(op, x, v)? { return self.slow(op, None) }
+                self.used(sr, 2);
+                let z = self.k(0);
+                self.def(d, tag::NONE, z, Known::No);
+                Ok(())
+            }
+            tag::LIST if name == s::pop && n == 0 => {
+                let before = self.st.clone();
+                let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
+                let r = self.leaf(leaf::POP, 0, &[x]);
+                self.b.ins().brif(r, yes, &[], cold, &[]);
+                self.go(yes);
+                self.spend(2);
+                self.used(sr, 1);
+                let (t, v) = (self.load(types::I64, self.ctx, off::TMP), self.load(types::I64, self.ctx, off::TMP + 8));
+                self.result(d, t, v, fb[1]);
+                let l = self.loc(d);
+                let got = match self.st[l].t { T::Tag(t) => t, _ => tag::POLY };
+                self.twin(op, cold, end, before, Some((d, got)), false)
+            }
+            tag::SET if matches!(name, s::add | s::discard | s::remove) && n == 1 => {
+                let v = self.read(sr + 1, fb[3])?;
+                if !matches!(v.t, tag::STR | tag::INT | tag::BOOL | tag::NONE) { return self.slow(op, None) }
+                let r = self.leaf(if name == s::add { leaf::SET_ADD } else { leaf::SET_DEL }, (name == s::remove) as u64, &[x, v]);
+                let before = self.st.clone();
+                let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
+                self.b.ins().brif(r, cold, &[], yes, &[]);
+                self.go(yes);
+                self.spend(2);
+                self.used(sr, 2);
+                let z = self.k(0);
+                self.def(d, tag::NONE, z, Known::No);
+                self.twin(op, cold, end, before, Some((d, tag::NONE)), false)
+            }
+            t if super::host::method_ok(t, name) => {
+                let Some(mut a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+                a.insert(0, x);
+                self.native(op, d, nat::METHOD | name as u64, &a, t == tag::LIST, (sr, n + 1))
+            }
+            _ => self.slow(op, None),
+        }
+    }
+    /// A native function of the table, callee in `sr`, arguments after it.
+    pub fn call_builtin(&mut self, op: Op, d: Reg, sr: Reg, n: usize, i: u64) -> G<()> {
+        let (module, name) = { let f = &crate::builtins::FUNCS[i as usize]; (f.0, f.1) };
+        if i < crate::builtins::FRAME_FUNCS as u64 || !super::host::func_ok(module, name) { return self.slow(op, None) }
+        let Some(a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+        if let ("math", [x]) = (module, &a[..]) {
+            if x.t == tag::FLOAT || x.t == tag::INT {
+                if let Some(v) = self.math(name, *x)? { self.spend(4); self.used(sr, 2); self.def(d, v.0, v.1, Known::No); return Ok(()) }
+            }
+        }
+        if a.is_empty() && matches!(name, "min" | "max" | "sum" | "sorted" | "any" | "all" | "len" | "callable" | "isinstance") || name == "isinstance" && n != 2 { return self.slow(op, None) }
+        let own = !matches!(name, "abs" | "round" | "divmod" | "pow" | "len" | "chr" | "ord" | "bin" | "oct" | "hex" | "isinstance") && module != "math";
+        self.native(op, d, nat::FUNC | i, &a, own, (sr, n + 1))
+    }
+    /// A function of `math` on one number, when its result is plain.
+    fn math(&mut self, name: &str, x: V) -> G<Option<(u8, Value)>> {
+        if x.t == tag::INT { let s = self.b.ins().iadd_imm_s(x.v, 1 << 53); let bad = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, s, 1 << 54); self.refuse(bad) }
+        let v = self.float(x);
+        use ptl_pyjit::condcodes::FloatCC;
+        let finite = |g: &mut Self, v: Value| { let a = g.b.ins().fabs(v); let m = g.b.ins().f64const(f64::MAX); g.b.ins().fcmp(FloatCC::LessThanOrEqual, a, m) };
+        let r = match name {
+            "sqrt" => { let z = self.b.ins().f64const(0.0); let ok = self.b.ins().fcmp(FloatCC::GreaterThanOrEqual, v, z); self.need(ok); self.b.ins().sqrt(v) }
+            "fabs" => self.b.ins().fabs(v),
+            "floor" | "ceil" | "trunc" => {
+                if x.t == tag::INT { return Ok(Some((tag::INT, x.v))) }
+                let r = match name { "floor" => self.b.ins().floor(v), "ceil" => self.b.ins().ceil(v), _ => self.b.ins().trunc(v) };
+                let a = self.b.ins().fabs(r);
+                let m = self.b.ins().f64const(9.2e18);
+                let ok = self.b.ins().fcmp(FloatCC::LessThan, a, m);
+                self.need(ok);
+                return Ok(Some((tag::INT, self.b.ins().fcvt_to_sint_sat(types::I64, r))));
+            }
+            _ => return Ok(None),
+        };
+        let ok = finite(self, r);
+        self.need(ok);
+        Ok(Some((tag::FLOAT, r)))
+    }
+    pub fn call_kw(&mut self, op: Op, d: Reg, sr: Reg, n: usize, kw: u32) -> G<()> {
+        let names = self.p.code.code().kwnames[kw as usize].clone();
+        if names.len() > n { return self.slow(op, None) }
+        self.call_object(op, d, sr, n, &names)
+    }
+
+    // ------------------------------------------------------------------------------- containers
+
+    pub fn get_object(&mut self, op: Op, d: Reg, x: V, k: V, want: u8) -> G<()> {
+        match (x.t, k.t) {
+            (tag::DICT, tag::STR | tag::INT | tag::BOOL | tag::NONE | tag::TUPLE) => {
+                if k.t == tag::TUPLE { self.fuel_out() }
+                let p = self.leaf(leaf::DICT_AT, 0, &[x, k]);
+                if k.t == tag::TUPLE { self.fuel_in() }
+                self.found(op, d, p, want, true)
+            }
+            (tag::STR, tag::INT) => {
+                let c = self.leaf(leaf::CHAR, 0, &[x, k]);
+                let before = self.st.clone();
+                let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
+                self.b.ins().brif(c, yes, &[], cold, &[]);
+                self.go(yes);
+                self.def(d, tag::STR, c, Known::No);
+                self.twin(op, cold, end, before, Some((d, tag::STR)), false)
+            }
+            (tag::LIST | tag::STR | tag::TUPLE | tag::BYTES | tag::RANGE, tag::INT | tag::SLICE | tag::BOOL) => self.native(op, d, nat::ITEM, &[x, k], false, (0, 0)),
+            _ => self.slow(op, None),
+        }
+    }
+    pub fn set_object(&mut self, op: Op, x: V, k: V, v: V) -> G<()> {
+        if x.t == tag::DICT && matches!(k.t, tag::STR | tag::INT | tag::BOOL | tag::NONE) && v.t < tag::POLY && v.t != tag::UNB {
+            let r = self.leaf(leaf::DICT_SET, 0, &[x, k, v]);
+            return self.or_slow(op, r, true);
+        }
+        self.slow(op, None)
+    }
+    /// `a in b`: the answer, or `None`: not here. The interpreter answers what the helper cannot.
+    pub fn contains(&mut self, a: V, b: V) -> Option<Value> {
+        let simple = matches!(a.t, tag::STR | tag::INT | tag::BOOL | tag::NONE);
+        let i = match b.t { tag::DICT => leaf::DICT_HAS, tag::SET => leaf::SET_HAS, tag::LIST | tag::TUPLE if simple => leaf::SEQ_HAS, _ => return None };
+        if !simple && a.t != tag::TUPLE && a.t != tag::FLOAT { return None }
+        let sync = !simple || b.t == tag::TUPLE;
+        if sync { self.fuel_out() }
+        let r = self.leaf(i, 0, &[b, a]);
+        if sync { self.fuel_in() }
+        let ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, r, 2);
+        self.need(ok);
+        Some(self.b.ins().icmp_imm_u(IntCC::NotEqual, r, 0))
+    }
+    /// The items of a tuple or list of `n` go to registers from `sr` on.
+    pub fn unpack(&mut self, op: Op, sr: Reg, n: usize, a: Reg, fb: [u8; 4]) -> G<()> {
+        let x = self.read(a, fb[2])?;
+        let o = match x.t { tag::TUPLE => self.at.tuple, tag::LIST => self.at.list, _ => return self.slow(op, None) };
+        let (p, len) = self.vec(x.v, o);
+        let ok = self.b.ins().icmp_imm_u(IntCC::Equal, len, n as i64);
+        self.need(ok);
+        let outs = self.p.sites.get(&(self.pc as u32)).map(|s| s.outs.clone()).unwrap_or_default();
+        // every type first: when one differs, no register has changed yet
+        let mut vals = vec![];
+        for i in 0..n {
+            let want = outs.get(i).copied().unwrap_or(tag::POLY);
+            let e = i as i32 * 16;
+            let t = self.load(types::I64, p, e);
+            if want < tag::POLY && want != tag::UNB { let ok = self.b.ins().icmp_imm_u(IntCC::Equal, t, want as i64); self.need(ok) }
+            let v = if want <= tag::NONE { self.k(0) } else { self.load(if want == tag::FLOAT { types::F64 } else { types::I64 }, p, e + 8) };
+            vals.push((want, t, v));
+        }
+        for (i, (want, t, v)) in vals.into_iter().enumerate() {
+            let d = sr + i as Reg;
+            if want < tag::POLY && want != tag::UNB { self.def(d, want, v, Known::No) } else { let v = if want == tag::UNB { self.load(types::I64, p, i as i32 * 16 + 8) } else { v }; self.def_any(d, t, v, false, tag::POLY) }
+        }
+        Ok(())
+    }
+    /// The next item (or pair) of a native iterator.
+    pub fn next(&mut self, op: Op, it: V, ds: &[Reg], t: usize, wants: &[u8]) -> G<()> {
+        let pair = ds.len() == 2;
+        if pair { self.fuel_out() }
+        let r = self.leaf(if pair { leaf::PAIR } else { leaf::NEXT }, 0, &[it]);
+        if pair { self.fuel_in() }
+        let (yes, no) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(r, yes, &[], no, &[]);
+        // the end, or an iterator that runs code
+        self.go(no);
+        let keep = self.st.clone();
+        self.slow(op, Some(t))?;
+        let mut slow = std::mem::replace(&mut self.st, keep);
+        let back = self.b.create_block();
+        self.b.ins().jump(back, &[]);
+        self.go(yes);
+        let vals: Vec<(Value, Value)> = (0..ds.len()).map(|i| (self.load(types::I64, self.ctx, off::TMP + 16 * i as i32), self.load(types::I64, self.ctx, off::TMP + 16 * i as i32 + 8))).collect();
+        // (all values are owned: they go home before anything can leave)
+        for (d, (t, v)) in ds.iter().zip(&vals) { self.def_any(*d, *t, *v, true, tag::POLY) }
+        for ((d, (t, v)), want) in ds.iter().zip(&vals).zip(wants) {
+            if *want >= tag::POLY || *want == tag::UNB { continue }
+            let ok = self.b.ins().icmp_imm_u(IntCC::Equal, *t, *want as i64);
+            self.need_after(ok);
+            let l = self.loc(*d);
+            if *want > tag::NONE { let v = if *want == tag::FLOAT { self.b.ins().bitcast(types::F64, MemFlagsData::new(), *v) } else { *v }; self.put(l, *want, v) }
+            self.st[l] = Rs { t: T::Tag(*want), dirty: false, heapy: heap(*want), pinned: false, pred: *want, known: Known::No };
+        }
+        let end = self.b.create_block();
+        self.b.ins().jump(end, &[]);
+        // the slow way joins with the types of the fast one
+        let after = std::mem::take(&mut self.st);
+        self.go(back);
+        std::mem::swap(&mut self.st, &mut slow);
+        for l in 0..self.st.len() {
+            if let T::Tag(t) = after[l].t { if !after[l].dirty && matches!(self.st[l].t, T::Any) || l >= self.n { self.refetch(l, t); if after[l].known != Known::No { self.recheck(l, t, after[l].known) } } }
+        }
+        self.b.ins().jump(end, &[]);
+        let slow = std::mem::replace(&mut self.st, after);
+        for (a, b) in self.st.iter_mut().zip(slow) { a.heapy |= b.heapy; if matches!(a.known, Known::Shape(_)) { a.known = Known::No } }
+        self.fresh = false;
+        self.go(end);
+        Ok(())
+    }
+    /// A new list, tuple, dict or set of registers.
+    pub fn build(&mut self, op: Op, d: Reg, sr: Reg, n: usize) -> G<()> {
+        let kind = match op { Op::List { .. } => nat::LIST, Op::Tuple { .. } => nat::TUPLE, Op::Dict { .. } => nat::DICT, Op::Set { .. } => nat::SET, _ => return self.slow(op, None) };
+        if n > 64 { return self.slow(op, None) }
+        let Some(a) = self.args(sr, n)? else { return self.slow(op, None) };
+        self.native(op, d, kind, &a, false, (sr, n))
+    }
+    pub fn binary(&mut self, op: Op, o: BinOp, d: Reg, x: V, y: V) -> G<()> {
+        let plain = |t: u8| matches!(t, tag::NONE | tag::BOOL | tag::INT | tag::FLOAT | tag::STR | tag::BIG | tag::BYTES | tag::LIST | tag::TUPLE | tag::OTHER);
+        let inplace = matches!(op, Op::IAdd { .. } | Op::IBin { .. });
+        // `list += x` and `text += x` work in place
+        if !plain(x.t) || !plain(y.t) || inplace && matches!(x.t, tag::LIST | tag::STR | tag::OTHER) { return self.slow(op, None) }
+        let Some(i) = BINOPS.iter().position(|b| *b == o) else { return self.slow(op, None) };
+        self.native(op, d, nat::BIN | i as u64, &[x, y], false, (0, 0))
+    }
+    /// A cell of a closure.
+    pub fn load_cell(&mut self, op: Op, d: Reg, c: Reg, want: u8) -> G<()> {
+        let x = self.read(c, tag::CELL)?;
+        if x.t != tag::CELL { return self.slow(op, None) }
+        if want == tag::UNB || want >= tag::POLY {
+            let t = self.load(types::I64, x.v, self.at.rc + self.at.cell);
+            self.need(t);
+        }
+        let p = self.b.ins().iadd_imm_u(x.v, (self.at.rc + self.at.cell) as i64);
+        self.element(d, p, if want == tag::UNB { tag::POLY } else { want });
+        Ok(())
+    }
+    pub fn store_cell(&mut self, op: Op, c: Reg, a: Reg, hint: u8) -> G<()> {
+        let x = self.read(c, tag::CELL)?;
+        let v = self.read(a, hint)?;
+        if x.t != tag::CELL || v.t >= tag::POLY || v.t == tag::UNB { return self.slow(op, None) }
+        let p = self.b.ins().iadd_imm_u(x.v, (self.at.rc + self.at.cell) as i64);
+        let reg = self.b.ins().iadd_imm_u(x.v, (self.at.rc + self.at.cell_reg) as i64);
+        self.replace(op, p, v, reg)
+    }
+    pub fn format(&mut self, op: Op, d: Reg, a: Reg, spec: Reg, conv: u8, hint: u8) -> G<()> {
+        let (x, y) = (self.read(a, hint)?, self.read(spec, tag::STR)?);
+        if y.t != tag::STR || !matches!(x.t, tag::NONE | tag::BOOL | tag::INT | tag::FLOAT | tag::STR | tag::BIG | tag::TUPLE | tag::LIST) { return self.slow(op, None) }
+        self.native(op, d, nat::FORMAT | conv as u64, &[x, y], false, (0, 0))
+    }
+    pub fn concat(&mut self, op: Op, d: Reg, sr: Reg, n: usize) -> G<()> {
+        let Some(a) = self.args(sr, n)? else { return self.slow(op, None) };
+        if a.iter().any(|v| v.t != tag::STR) || n > 64 { return self.slow(op, None) }
+        self.native(op, d, nat::CONCAT, &a, false, (0, 0))
+    }
+    /// Equality and order of texts and other plain values.
+    pub fn compare_texts(&mut self, eq: bool, x: V, y: V) -> Value {
+        if !eq { return self.leaf(leaf::STR_CMP, 0, &[x, y]) }
+        // the same object, or another length: no call
+        let (ask, end) = (self.b.create_block(), self.b.create_block());
+        self.b.append_block_param(end, types::I64);
+        let same = self.b.ins().icmp(IntCC::Equal, x.v, y.v);
+        let same = self.b.ins().uextend(types::I64, same);
+        let next = self.b.create_block();
+        self.b.ins().brif(same, end, &[same.into()], next, &[]);
+        self.go(next);
+        let ((_, m), (_, n)) = (self.vec(x.v, self.at.text), self.vec(y.v, self.at.text));
+        let c = self.b.ins().icmp(IntCC::Equal, m, n);
+        let z = self.k(0);
+        self.b.ins().brif(c, ask, &[], end, &[z.into()]);
+        self.go(ask);
+        let r = self.leaf(leaf::STR_EQ, 0, &[x, y]);
+        self.b.ins().jump(end, &[r.into()]);
+        self.go(end);
+        self.b.block_params(end)[0]
+    }
+    pub fn same(&mut self, x: V, y: V) -> Value {
+        let r = self.leaf(leaf::SAME, 0, &[x, y]);
+        let ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, r, 2);
+        self.need(ok);
+        r
+    }
+    pub fn iterator(&mut self, op: Op, d: Reg, x: V) -> G<bool> {
+        if !matches!(x.t, tag::TUPLE | tag::STR | tag::DICT | tag::SET | tag::RANGE | tag::BYTES | tag::ITER | tag::OTHER | tag::LIST) { return Ok(false) }
+        self.native(op, d, nat::ITER, &[x], false, (0, 0))?;
+        Ok(true)
+    }
+}

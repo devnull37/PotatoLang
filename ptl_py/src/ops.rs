@@ -1572,7 +1572,7 @@ impl Vm<'_> {
     }
     /// The next item of a native iterator that needs no user code (`None`: use `next`).
     /// At the end it leaves the iterator for `next` to finish.
-    fn quick(&mut self, v: &Val) -> Option<Option<Val>> {
+    pub fn quick(&mut self, v: &Val) -> Option<Option<Val>> {
         let Val::Iter(i) = v else { return None };
         let mut k = i.k.try_borrow_mut().ok()?;
         Some(match &mut *k {
@@ -1591,6 +1591,10 @@ impl Vm<'_> {
     fn is_quick(v: &Val) -> bool {
         let Val::Iter(i) = v else { return false };
         i.k.try_borrow().is_ok_and(|k| match &*k { It::List(..) | It::Tuple(..) | It::Range(..) | It::Str(..) => true, It::Dict(d, _, _, n) => d.d.borrow().live == *n, _ => false })
+    }
+    /// `pair` would give a pair, without a change before it is sure of that.
+    pub fn pair_ready(&self, i: &Rc<IterObj>) -> bool {
+        i.k.try_borrow().is_ok_and(|k| match &*k { It::Dict(..) => true, It::Enumerate(x, _) => Self::is_quick(x), It::Zip(x, false) => x.len() == 2 && x.iter().all(Self::is_quick), _ => false })
     }
     /// The next pair of `items()`, `enumerate` or a `zip` of two, without its tuple.
     pub fn pair(&mut self, i: &Rc<IterObj>) -> Pair {
