@@ -84,8 +84,10 @@ impl Gen<'_, '_, '_> {
         let c = self.b.ins().call(f, &ps);
         self.b.inst_results(c)[0]
     }
-    fn fuel_out(&mut self) { let f = self.b.use_var(self.fuel); self.store(f, self.ctx, off::FUEL) }
-    fn fuel_in(&mut self) { let f = self.load(types::I64, self.ctx, off::FUEL); self.b.def_var(self.fuel, f) }
+    /// The engine sees the exact count: a block is paid for when it starts, and `rest` of it is
+    /// still to come.
+    pub fn fuel_out(&mut self) { let f = self.b.use_var(self.fuel); let f = if self.rest > 0 { self.b.ins().iadd_imm_s(f, self.rest) } else { f }; self.store(f, self.ctx, off::FUEL) }
+    pub fn fuel_in(&mut self) { let f = self.load(types::I64, self.ctx, off::FUEL); let f = if self.rest > 0 { self.b.ins().iadd_imm_s(f, -self.rest) } else { f }; self.b.def_var(self.fuel, f) }
     /// Call the engine with borrowed values; its answer is the status.
     fn send(&mut self, what: u64, a: &[V]) -> G<Value> {
         let f = match self.nativef { Some(f) => f, None => { let id = self.c.eng.imports.native; let f = self.c.eng.import(id, self.b.func).ok_or(Bail("import"))?; self.nativef = Some(f); f } };
@@ -111,7 +113,8 @@ impl Gen<'_, '_, '_> {
         let (odd, cold, fine, end) = (self.cold(), self.cold(), self.b.create_block(), self.b.create_block());
         self.b.ins().brif(r, odd, &[], fine, &[]);
         self.go(odd);
-        let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
+        let f = self.load(types::I64, self.ctx, off::FUEL);
+        let x = self.exit(self.pc + 1, Why::Other, 0, Some(f));
         let e = self.b.ins().icmp_imm_u(IntCC::Equal, r, 1);
         self.b.ins().brif(e, cold, &[], x, &[]);
         self.go(fine);
@@ -150,12 +153,14 @@ impl Gen<'_, '_, '_> {
         self.def(d, want, v, Known::No);
     }
     /// `d` = the borrowed value at address `p`, or, when `p` is 0, what the interpreter finds.
-    fn found(&mut self, op: Op, d: Reg, p: Value, want: u8, code: bool) -> G<()> {
+    fn found(&mut self, op: Op, d: Reg, p: Value, want: u8, code: bool, paid: bool) -> G<()> {
         let before = self.st.clone();
         let (cold, yes, end) = (self.cold(), self.b.create_block(), self.b.create_block());
         self.b.ins().brif(p, yes, &[], cold, &[]);
         self.go(yes);
         self.element(d, p, want);
+        // (an exit in `element` does it all again, so the charge counts only now)
+        if paid { self.fuel_in() }
         let l = self.loc(d);
         let got = match self.st[l].t { T::Tag(t) => t, _ => tag::POLY };
         self.twin(op, cold, end, before, Some((d, got)), code)
@@ -534,15 +539,14 @@ impl Gen<'_, '_, '_> {
         let args: Vec<Value> = std::iter::once(self.ctx).chain(c.func).chain(a.iter().map(|v| v.v)).collect();
         let call = self.b.ins().call(fr, &args);
         let (t, v) = (self.b.inst_results(call)[0], self.b.inst_results(call)[1]);
-        let f = self.load(types::I64, self.ctx, off::FUEL);
-        self.b.def_var(self.fuel, f);
+        self.fuel_in();
         self.used(temps.0, temps.1);
         self.forget_globals();
         // the callee left: this frame waits for its result
         let dl = self.loc(d);
         let mine = self.st[dl];
         if !init { self.st[dl] = Rs { heapy: mine.heapy, ..DEAD } }
-        let x = self.exit(self.pc + 1, Why::Wait, self.rest, Some(f));
+        let x = self.exit(self.pc + 1, Why::Wait, self.rest, None);
         if init { let id = self.pending_id(x); self.exits[id].init = true }
         let cont = self.b.create_block();
         let gone = self.b.ins().icmp_imm_u(IntCC::Equal, t, tag::EXIT as i64);
@@ -637,11 +641,11 @@ impl Gen<'_, '_, '_> {
     /// A native call that is never declined; it may run Python code.
     fn ask(&mut self, what: u64, a: &[V]) -> G<(Value, Value)> {
         let r = self.send(what, a)?;
+        self.fuel_in();
         let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
         let c = self.b.create_block();
         self.b.ins().brif(r, x, &[], c, &[]);
         self.go(c);
-        self.fuel_in();
         Ok((self.load(types::I64, self.ctx, off::TMP), self.load(types::I64, self.ctx, off::TMP + 8)))
     }
     /// Call method `g` of instance `x`, for an operator. `false`: not here.
@@ -835,8 +839,7 @@ impl Gen<'_, '_, '_> {
             (tag::DICT, tag::STR | tag::INT | tag::BOOL | tag::NONE | tag::TUPLE) => {
                 if k.t == tag::TUPLE { self.fuel_out() }
                 let p = self.leaf(leaf::DICT_AT, 0, &[x, k]);
-                if k.t == tag::TUPLE { self.fuel_in() }
-                self.found(op, d, p, want, true)
+                self.found(op, d, p, want, true, k.t == tag::TUPLE)
             }
             (tag::STR, tag::INT) => {
                 let c = self.leaf(leaf::CHAR, 0, &[x, k]);

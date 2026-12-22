@@ -480,12 +480,11 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 _ => x.dirty = false,
             }
         }
-        let f = self.b.use_var(self.fuel);
-        let f = self.b.ins().iadd_imm_u(f, 1);
-        self.store(f, self.ctx, off::FUEL);
+        // (the interpreter charges for the instruction itself)
+        self.spend(-1);
+        self.fuel_out();
         let r = self.call_host(self.pc as u64 | (self.p.unit as u64) << 32, home);
-        let f = self.load(types::I64, self.ctx, off::FUEL);
-        self.b.def_var(self.fuel, f);
+        self.fuel_in();
         self.reload_globals();
         self.forget_globals();
         for t in takes { let l = self.loc(t); self.st[l] = Rs { heapy: true, ..DEAD } }

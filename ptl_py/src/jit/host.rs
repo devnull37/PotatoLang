@@ -128,7 +128,16 @@ impl Bridge<'_, '_> {
     fn outcome(&mut self, ctx: &mut Ctx, r: Result<Val, Box<Er>>) -> u64 {
         match r { Ok(v) => { ctx.give(0, v); 0 } Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 } }
     }
+    #[inline]
     pub fn do_leaf<const I: usize>(&mut self, ctx: &mut Ctx, w: u64, a: &Val, b: &Val, c: &Val) -> u64 {
+        let fuel = ctx.fuel;
+        let r = self.try_leaf::<I>(ctx, w, a, b, c);
+        // the interpreter does it from the start then, and charges for it
+        if match I { leaf::DICT_AT => r == 0, leaf::DICT_HAS | leaf::SET_HAS => r == 2, _ => false } { ctx.fuel = fuel }
+        r
+    }
+    #[inline]
+    fn try_leaf<const I: usize>(&mut self, ctx: &mut Ctx, w: u64, a: &Val, b: &Val, c: &Val) -> u64 {
         let vm = &mut *self.vm;
         match I {
             leaf::DICT_AT => {
@@ -272,7 +281,7 @@ impl Bridge<'_, '_> {
             }
             nat::BIN => { if !a.iter().all(|x| flat(x, 0) || matches!(x, Val::List(_) | Val::Tuple(_) | Val::Set(_)) && low != 5) && !(matches!(a[0], Val::Str(_)) && flat(&a[1], 2)) { return 1 } let o = BINOPS[(low & 255) as usize]; if low >> 8 != 0 { return 1 } vm.binop(o, &a[0], &a[1], false) }
             nat::FORMAT => { if !flat(&a[0], 2) { return 1 } let r = vm.format_conv(&a[0], &a[1], low as u8); r }
-            nat::CONCAT => { let mut t = String::with_capacity(a.iter().map(|v| v.as_str().map_or(0, |t| t.s.len())).sum()); for v in a { let Some(x) = v.as_str() else { return 1 }; t.push_str(&x.s) } Ok(Val::string(t)) }
+            nat::CONCAT => { let len: usize = a.iter().map(|v| v.as_str().map_or(0, |t| t.s.len())).sum(); if a.iter().all(|v| v.as_str().is_some()) { vm.st.fuel -= len as i64 / 64 } let mut t = String::with_capacity(len); for v in a { let Some(x) = v.as_str() else { return 1 }; t.push_str(&x.s) } Ok(Val::string(t)) }
             nat::HAS => { if !matches!(a[0], Val::Str(_) | Val::Range(_) | Val::Bytes(_)) || !flat(&a[1], 0) { return 1 } vm.contains(&a[0], &a[1]).map(Val::bool) }
             nat::CLASS => { if !a.iter().all(|x| flat(x, 2) || matches!(x, Val::Dict(_) | Val::Set(_) | Val::List(_) | Val::Tuple(_)) && low != s::str_ as u64 && low != s::set as u64 && low != s::frozenset as u64 && low != s::dict as u64 && low != s::bool_ as u64) { return 1 } let c = crate::obj::builtin_class(low as Sym); vm.call(&Val::Class(c), a, NO_KW) }
             nat::REST if low >> 16 & 1 != 0 => vm.compare_rest(CMPS[(low & 255) as usize], &a[0], &a[1]),
