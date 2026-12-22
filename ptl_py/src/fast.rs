@@ -275,6 +275,24 @@ pub fn two_way(h: &[u8], n: &[u8]) -> Option<usize> {
     None
 }
 
+/// How many bytes from the start need no escape in JSON text: all up to a
+/// quote, a backslash, a control character or, for `ascii`, a byte of `\x7f`
+/// and above. The blocks are fixed arrays, so the compiler tests them at once.
+#[inline]
+pub fn json_plain(b: &[u8], ascii: bool) -> usize {
+    let top = if ascii { 0x7f } else { 0xff };
+    let special = |c: u8| (c == b'"') | (c == b'\\') | (c < 32) | (c >= top && ascii);
+    let mut i = 0;
+    while let Some(block) = b.get(i..i + 16).and_then(|x| <&[u8; 16]>::try_from(x).ok()) {
+        let mut any = false;
+        for &c in block { any |= special(c) }
+        if any { break }
+        i += 16;
+    }
+    while i < b.len() && !special(b[i]) { i += 1 }
+    i
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
