@@ -141,6 +141,7 @@ impl Vm<'_> {
     fn user_module(&mut self, name: &str) -> R<Option<(String, String)>> {
         if name.starts_with('.') || name.is_empty() { return Ok(None) }
         let stem = name.replace('.', "/");
+        settle_files(self)?;
         let files = self.host.virtual_files();
         let open = sandbox::policy().is_none_or(|p| p.filesystem);
         // a program on disk imports the files next to it
@@ -163,6 +164,7 @@ impl Vm<'_> {
             if parts.is_empty() { return self.err(s::ImportError, "attempted relative import with no known parent package") }
             parts.join(".")
         } else { name.to_string() };
+        if let Some(v) = self.injected(&full) { return Ok(v) }
         let mut first = None;
         let mut last = 0;
         let mut at = 0;
@@ -176,6 +178,15 @@ impl Vm<'_> {
             match end { Some(e) => at = e + 1, None => break }
         }
         Ok(Val::Module(if top { first.unwrap_or(last) } else { last }))
+    }
+    /// What the program itself put into `sys.modules`.
+    fn injected(&mut self, name: &str) -> Option<Val> {
+        if self.st.modmap.contains_key(name) { return None }
+        let sys = self.st.sys_mod?;
+        let n = self.sym("modules");
+        let Some(Val::Dict(d)) = self.st.mods[sys as usize].get(n) else { return None };
+        let found = d.d.borrow().get_str(name).cloned();
+        found
     }
     pub fn import_from(&mut self, o: &Val, n: Sym) -> R<Val> {
         let r = self.getattr(o, n);
@@ -462,6 +473,40 @@ fn two(vm: &mut Vm, a: &[Val], kw: Kw, name: &str) -> R<(f64, f64)> { vm.arity(n
 const HASHES: &[&str] = &["md5", "sha1", "sha224", "sha256", "sha384", "sha512", "sha3_224", "sha3_256", "sha3_384", "sha3_512", "blake2b"];
 pub fn digest_size(alg: &str) -> usize { match alg { "md5" => 16, "sha1" => 20, "sha224" | "sha3_224" => 28, "sha256" | "sha3_256" => 32, "sha384" | "sha3_384" => 48, a => a.split(':').nth(1).and_then(|n| n.parse().ok()).unwrap_or(64) } }
 pub fn block_size(alg: &str) -> usize { match alg { "sha384" | "sha512" => 128, "sha3_224" => 144, "sha3_256" => 136, "sha3_384" => 104, "sha3_512" => 72, a if a.starts_with("blake2b") => 128, _ => 64 } }
+/// `pbkdf2_hmac(hash_name, password, salt, iterations, dklen=None)` (RFC 8018).
+fn pbkdf2(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
+    let (a, _) = vm.lead("pbkdf2_hmac", a, kw, &[s::hash_name, s::password, s::salt, s::iterations, s::dklen])?;
+    if !(4..=5).contains(&a.len()) { return vm.type_err("pbkdf2_hmac() takes from 4 to 5 arguments") }
+    let alg = vm.want_str(&a[0], "hash_name")?.s.to_lowercase();
+    if !HASHES.contains(&alg.as_str()) || alg == "blake2b" { return vm.value_err("unsupported hash type") }
+    let (Some(key), Some(salt)) = (vm.bytes_of(&a[1]), vm.bytes_of(&a[2])) else { return vm.type_err("a bytes-like object is required") };
+    let rounds = vm.index(&a[3])?;
+    if rounds < 1 { return vm.value_err("iteration value must be greater than 0.") }
+    let len = match a.get(4) { Some(v) if !v.is_none() => vm.index(v)?, _ => digest_size(&alg) as i64 };
+    if len < 1 { return vm.value_err("key length must be greater than 0.") }
+    let len = len as usize;
+    vm.room(len)?;
+    let block = block_size(&alg);
+    let mut key = if key.len() > block { digest::digest(&alg, &key) } else { key };
+    key.resize(block, 0);
+    let inner: Vec<u8> = key.iter().map(|b| b ^ 0x36).collect();
+    let outer: Vec<u8> = key.iter().map(|b| b ^ 0x5c).collect();
+    vm.tick((salt.len() + inner.len()) as u64 / 8)?;
+    let mac = |m: &[u8]| { let mut x = inner.clone(); x.extend_from_slice(m); let h = digest::digest(&alg, &x); let mut y = outer.clone(); y.extend(h); digest::digest(&alg, &y) };
+    let mut out = vec![];
+    let mut index = 1u32;
+    while out.len() < len {
+        let mut first = salt.clone();
+        first.extend(index.to_be_bytes());
+        let mut u = mac(&first);
+        let mut t = u.clone();
+        for _ in 1..rounds { vm.tick(4)?; u = mac(&u); for (x, y) in t.iter_mut().zip(&u) { *x ^= y } }
+        out.extend(t);
+        index = index.wrapping_add(1);
+    }
+    out.truncate(len);
+    Ok(Val::bytes(out))
+}
 /// `blake2b(data=b'', *, digest_size=64, key=b'')`.
 fn blake2b(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     let size = match kw_get(kw, s::digest_size) { Some(v) => vm.index(v)?, None => 64 };
@@ -667,6 +712,7 @@ pub fn open(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     let binary = has('b');
     if binary && has('t') { return vm.value_err("can't have text and binary mode at once") }
     if binary && (kw_get(kw, s::encoding).is_some_and(|v| !v.is_none())) { return vm.value_err("binary mode doesn't take an encoding argument") }
+    settle_files(vm)?;
     let exists = |vm: &mut Vm| vm.host.virtual_files().is_some_and(|f| f.iter().any(|x| *x == sandbox::normalize_path(&path)));
     if has('x') && exists(vm) { return Err(vm.os_error(s::FileExistsError, 17, "File exists", &path)) }
     if has('r') && !exists(vm) && in_workspace(vm, &path) { return Err(vm.os_error(s::FileNotFoundError, 2, "No such file or directory", &path)) }
@@ -714,6 +760,16 @@ fn flush_file(vm: &mut Vm, o: &Rc<OtherObj>) -> R<()> {
         data = vm.bytes_of(&r).unwrap_or_default();
     }
     match vm.host.write_bytes(&path, &data) { Ok(()) => Ok(()), Err(e) => vm.fault(e, Some(&path)) }
+}
+/// Write the files nothing refers to any more: `open(p, 'w').write(x)` is on disk after its statement.
+fn settle_files(vm: &mut Vm) -> R<()> {
+    let mut i = 0;
+    while i < vm.st.files.len() {
+        if Rc::strong_count(&vm.st.files[i]) > 1 { i += 1; continue }
+        let o = vm.st.files.remove(i);
+        flush_file(vm, &o)?;
+    }
+    Ok(())
 }
 /// Write every open file at the end of a run.
 pub fn close_files(vm: &mut Vm) -> R<()> {
@@ -867,6 +923,8 @@ pub fn io_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, a: &[Val], kw:
     match buf { Buf::Text(_, p) | Buf::Bytes(_, p) => *p = np }
     let b = out.unwrap_or_default();
     vm.tick(b.len() as u64 / 64)?;
+    // a view of a copy: writes through it do not reach the buffer
+    if n == s::getbuffer { let len = b.len(); return Ok(Some(Val::other(Other::Memory(crate::val::MemView { base: Val::bytes(b), start: 0, len, step: 1, released: Default::default() })))) }
     Ok(Some(if bin { Val::bytes(b) } else {
         match String::from_utf8(b) { Ok(t) => { Val::string(t) } Err(e) => { let b = e.into_bytes(); crate::types::decode(vm, &b, "utf-8", "strict")? } }
     }))
@@ -874,6 +932,7 @@ pub fn io_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, a: &[Val], kw:
 
 /// What the program may see of a path: a file, a directory or nothing.
 fn stat(vm: &mut Vm, name: &str, path: &str) -> R<(bool, bool, u64)> {
+    settle_files(vm)?;
     let p = sandbox::normalize_path(path);
     if let Some(files) = vm.host.virtual_files() {
         if files.contains(&p) { let n = match vm.host.read_bytes(path) { Ok(b) => b.len() as u64, Err(f) => return vm.fault(f, Some(path)) }; return Ok((true, false, n)) }
@@ -906,6 +965,7 @@ impl Host for SameHost<'_> {
 const BRIDGE: &[&str] = &["csv.loads", "csv.loads_dicts", "csv.read", "csv.read_dicts", "subprocess.run", "requests.get", "requests.head", "requests.delete", "requests.post", "requests.put", "requests.patch", "os.listdir", "os.getcwd", "os.remove", "os.rename", "os.makedirs"];
 fn legacy(vm: &mut Vm, name: &str, args: &[Value], kw: &[(String, Value)]) -> R<Val> {
     if !BRIDGE.contains(&name) { return vm.value_err(format!("no runtime function '{name}'")) }
+    settle_files(vm)?;
     let mut rt = ptl_rt::builtins::Runtime::new(SameHost(&mut *vm.host), 0);
     vm.st.writes += 1;
     match rt.call(name, args, kw) { Ok(ptl_rt::builtins::CallResult::Value(v)) => crate::conv::from_value(vm, &v), Ok(_) => Ok(Val::None), Err(f) => { if f.code == "R218" { return vm.err(s::OSError, f.msg) } vm.fault(f, None) } }
@@ -913,6 +973,7 @@ fn legacy(vm: &mut Vm, name: &str, args: &[Value], kw: &[(String, Value)]) -> R<
 fn fs_change(vm: &mut Vm, name: &str, a: &[Val]) -> R<Val> {
     let mut v = vec![];
     for x in a { v.push(path_of(vm, x)?) }
+    settle_files(vm)?;
     let p = sandbox::normalize_path(&v[0]);
     let files = vm.host.virtual_files();
     if let Some(files) = files {
@@ -933,6 +994,7 @@ fn fs_change(vm: &mut Vm, name: &str, a: &[Val]) -> R<Val> {
 }
 fn listdir(vm: &mut Vm, a: &[Val]) -> R<Val> {
     let path = match a.first() { Some(v) if !v.is_none() => path_of(vm, v)?, _ => ".".into() };
+    settle_files(vm)?;
     let p = sandbox::normalize_path(&path);
     if let Some(files) = vm.host.virtual_files() {
         let dir = if p.is_empty() || p == "." { String::new() } else { format!("{p}/") };
@@ -999,6 +1061,7 @@ fn tool_call(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     for (k, x) in kw { kws.push((vm.nm(*k).to_string(), crate::conv::to_value(vm, x)?)) }
     vm.st.tool_calls += 1;
     // fuel already taken from the sandbox stays with this VM; the host accounts its own time
+    settle_files(vm)?;
     match vm.host.tool_call(&n.s, &args, &kws) { Ok(v) => crate::conv::from_value(vm, &v), Err(f) if f.code == "R222" || sandbox::is_limit_code(f.code) => vm.fault(f, None), Err(f) => { let e = vm.error(s::RuntimeError, &f.msg); if let Er::Exc(Val::Inst(i)) = &*e { let k = vm.sym("_fault"); vm.set_own(i, k, Val::str(f.code)); if let Some(h) = &f.hint { let k = vm.sym("_hint"); vm.set_own(i, k, Val::str(h)) } } Err(e) } }
 }
 
@@ -1080,7 +1143,10 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("operator", "eq", |vm, a, k| cmp2(vm, a, k, CmpOp::Eq)), ("operator", "ne", |vm, a, k| cmp2(vm, a, k, CmpOp::Ne)), ("operator", "is_", |vm, a, _| { need(vm, a, 2, "is_")?; Ok(Val::Bool(a[0].is(&a[1]))) }), ("operator", "is_not", |vm, a, _| { need(vm, a, 2, "is_not")?; Ok(Val::Bool(!a[0].is(&a[1]))) }),
     ("operator", "neg", |vm, a, _| { need(vm, a, 1, "neg")?; vm.unary(crate::ast::UnOp::Neg, &a[0]) }), ("operator", "pos", |vm, a, _| { need(vm, a, 1, "pos")?; vm.unary(crate::ast::UnOp::Pos, &a[0]) }), ("operator", "inv", |vm, a, _| { need(vm, a, 1, "inv")?; vm.unary(crate::ast::UnOp::Inv, &a[0]) }), ("operator", "invert", |vm, a, _| { need(vm, a, 1, "invert")?; vm.unary(crate::ast::UnOp::Inv, &a[0]) }),
     ("operator", "not_", |vm, a, _| { need(vm, a, 1, "not_")?; Ok(Val::Bool(!vm.truth(&a[0])?)) }), ("operator", "truth", |vm, a, _| { need(vm, a, 1, "truth")?; Ok(Val::Bool(vm.truth(&a[0])?)) }), ("operator", "abs", crate::builtins::abs), ("operator", "index", |vm, a, _| { need(vm, a, 1, "index")?; match a[0].num() { Some(Num::B(_)) => Ok(a[0].base().clone()), _ => Ok(Val::Int(vm.index(&a[0])?)) } }),
-    ("operator", "concat", |vm, a, k| {
+    ("operator", "iconcat", |vm, a, k| {
+        if let Some(x) = a.first() { if !matches!(x.base(), Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Bytes(_)) && vm.bytes_of(x).is_none() && vm.dunder(x, s::__getitem__).is_none() { let t = vm.type_name(x); return vm.type_err(format!("'{t}' object can't be concatenated")) } }
+        op2(vm, a, k, BinOp::Add, true)
+    }), ("operator", "concat", |vm, a, k| {
         if let Some(x) = a.first() { if !matches!(x.base(), Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Bytes(_)) && vm.bytes_of(x).is_none() && vm.dunder(x, s::__getitem__).is_none() { let t = vm.type_name(x); return vm.type_err(format!("'{t}' object can't be concatenated")) } }
         op2(vm, a, k, BinOp::Add, false)
     }), ("operator", "contains", |vm, a, k| { vm.arity("contains", a, 2, 2, k, &[])?; Ok(Val::Bool(vm.contains(&a[0], &a[1])?)) }),
@@ -1151,7 +1217,7 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("hashlib", "md5", |vm, a, _| new_hash(vm, "md5", a)), ("hashlib", "sha1", |vm, a, _| new_hash(vm, "sha1", a)), ("hashlib", "sha224", |vm, a, _| new_hash(vm, "sha224", a)), ("hashlib", "sha256", |vm, a, _| new_hash(vm, "sha256", a)),
     ("hashlib", "sha384", |vm, a, _| new_hash(vm, "sha384", a)), ("hashlib", "sha512", |vm, a, _| new_hash(vm, "sha512", a)),
     ("hashlib", "sha3_224", |vm, a, _| new_hash(vm, "sha3_224", a)), ("hashlib", "sha3_256", |vm, a, _| new_hash(vm, "sha3_256", a)), ("hashlib", "sha3_384", |vm, a, _| new_hash(vm, "sha3_384", a)), ("hashlib", "sha3_512", |vm, a, _| new_hash(vm, "sha3_512", a)),
-    ("hashlib", "blake2b", blake2b),
+    ("hashlib", "blake2b", blake2b), ("hashlib", "pbkdf2_hmac", pbkdf2),
     ("hashlib", "new", |vm, a, _| { need(vm, a, 1, "new")?; { let n = vm.want_str(&a[0], "name")?.s.to_lowercase().replace('-', ""); if n.starts_with("sha3_") || n == "blake2b" { let n = vm.want_str(&a[0], "name")?.s.to_lowercase(); if HASHES.contains(&n.as_str()) { return new_hash(vm, &n, &a[1..]) } } else if !HASHES.contains(&n.as_str()) { return vm.value_err(format!("unsupported hash type {n}")) } new_hash(vm, &n, &a[1..]) } }),
     ("base64", "b64encode", |vm, a, _| { let b = raw(vm, a.first())?; vm.room(b.len() * 4 / 3)?; let mut o = b64_encode(&b); if let Some(x) = a.get(1).and_then(|v| vm.bytes_of(v)) { for c in &mut o { if *c == b'+' { *c = x[0] } else if *c == b'/' { *c = x[1] } } } Ok(Val::bytes(o)) }), ("base64", "standard_b64encode", |vm, a, _| { let b = raw(vm, a.first())?; Ok(Val::bytes(b64_encode(&b))) }),
     ("base64", "urlsafe_b64encode", |vm, a, _| { let b = raw(vm, a.first())?; Ok(Val::bytes(b64_encode(&b).into_iter().map(|c| match c { b'+' => b'-', b'/' => b'_', c => c }).collect())) }), ("base64", "encodebytes", |vm, a, _| { let b = raw(vm, a.first())?; let mut o = vec![]; for c in b.chunks(57) { o.extend(b64_encode(c)); o.push(b'\n') } Ok(Val::bytes(o)) }),
@@ -1191,6 +1257,16 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("_legacy", "require", |vm, a, _| { need(vm, a, 2, "require")?; { let n = vm.want_str(&a[0], "name")?; let w = vm.want_str(&a[1], "what")?; let c = match n.s.as_str() { "filesystem" => Capability::Filesystem, "env" => Capability::Env, "subprocess" => Capability::Subprocess, "network" => Capability::Network, "threads" => Capability::Threads, _ => Capability::Native }; match sandbox::require(c, &w.s) { Ok(()) => Ok(Val::None), Err(f) => vm.fault(f, None) } } }),
     ("_traceback", "entries", |vm, a, _| { let Some(Val::Inst(i)) = a.first() else { return Ok(Val::list(vec![])) }; let Load::Exc(d) = &i.load else { return Ok(Val::list(vec![])) }; let tb = d.borrow().tb.clone(); Ok(Val::list(tb.into_iter().rev().map(|(n, l, m)| { let f = vm.st.file_of(m); Val::tuple(vec![Val::string(f), Val::Int(l as i64), Val::Str(n)]) }).collect())) }),
     ("_traceback", "source_line", |vm, a, _| { need(vm, a, 1, "source_line")?; { let n = vm.index(&a[0])?; let f = a.get(1).and_then(|f| f.as_str()).map_or("main.py".to_string(), |f| f.s.clone()); let t = vm.st.line_of(&f, n.max(0) as usize).to_string(); Ok(Val::string(t)) } }),
+    // the function and line of the closest frame outside `logging`
+    ("_traceback", "caller", |vm, _, _| {
+        let found = vm.frames.iter().rev().find(|f| vm.st.mods.get(f.code.module as usize).is_some_and(|m| m.name != "logging")).map(|f| {
+            let c = f.code.code();
+            let name = if f.code.idx == f.code.unit.main { "<module>".to_string() } else { c.name_text(&vm.st.names).to_string() };
+            (name, c.lines.get(f.pc.saturating_sub(1)).map_or(0, |l| l.0))
+        });
+        let (name, line) = found.unwrap_or_else(|| ("<module>".to_string(), 0));
+        Ok(Val::tuple(vec![Val::string(name), Val::Int(line as i64)]))
+    }),
     ("gc", "collect", |vm, _, _| { vm.finalize()?; Ok(Val::Int(0)) }), ("gc", "disable", |_, _, _| Ok(Val::None)), ("gc", "enable", |_, _, _| Ok(Val::None)), ("gc", "isenabled", |_, _, _| Ok(Val::Bool(true))), ("gc", "get_objects", |_, _, _| Ok(Val::list(vec![]))),
     ("keyword", "iskeyword", |_, a, _| Ok(Val::Bool(a.first().and_then(|v| v.as_str()).and_then(|t| crate::sym::known(&t.s)).is_some_and(crate::sym::is_keyword)))),
     ("importlib", "import_module", |vm, a, _| { need(vm, a, 1, "import_module")?; { let n = vm.want_str(&a[0], "name")?; vm.import(&n.s, 0, false, 0) } }), ("importlib", "reload", |vm, a, _| { need(vm, a, 1, "reload")?; Ok(a[0].clone()) }),

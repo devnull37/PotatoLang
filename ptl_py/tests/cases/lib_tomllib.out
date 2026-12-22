@@ -1,0 +1,79 @@
+title 'Demo é \t tab'
+lit.key 'C:\\path'
+quoted key 1
+a {'b': {'c': True, 'd': False}}
+big 1000000
+hex 3735928559
+oct 493
+bin 10
+neg -17
+pos 5
+zero 0
+pi 3.1415
+exp 5e+22
+exp2 -0.02
+under 9224.0001
+inf1 inf
+ninf -inf
+date datetime.date(1979, 5, 27)
+dt datetime.datetime(1979, 5, 27, 7, 32, tzinfo=datetime.timezone.utc)
+dt2 datetime.datetime(1979, 5, 27, 0, 32, 0, 999999, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=61200)))
+local datetime.datetime(1979, 5, 27, 7, 32)
+time datetime.time(7, 32, 0, 500000)
+multi 'Roses are red\nViolets are blue""  "quoted" '
+raw "first \\n\n'second'"
+empty ''
+array [1, 2, 3]
+nested [[1, 2], ['a', 'b'], []]
+inline {'x': 1, 'y': {'z': 'deep'}, 'd': {'e': 2}}
+server {'host': 'localhost', 'port': 8080, 'limits': {'max': 10}}
+database {'main one': {'enabled': True}}
+products [{'name': 'Hammer', 'sku': 738594937}, {}, {'name': 'Nail', 'meta': {'color': 'gray'}, 'variants': [{'size': 1}]}]
+x {'y': {'z': {'q': 1}}, 'r': 2}
+{'v': '1.5', 'w': ['2.25']}
+{'a': 1, 'b': 'xy'}
+'' {}
+'# only' {}
+'a' ! Expected '=' after a key in a key/value pair (at end of document)
+'a =' ! Invalid value (at end of document)
+'a = 1 b' ! Expected newline or end of document after a statement (at line 1, column 7)
+'[a' ! Expected ']' at the end of a table declaration (at end of document)
+'a = "x' ! Unterminated string (at end of document)
+"a = 'x" ! Expected "'" (at end of document)
+'a = 1\na = 2' ! Cannot overwrite a value (at end of document)
+'[a]\n[a]' ! Cannot declare ('a',) twice (at line 2, column 3)
+'a = [1,' ! Invalid value (at end of document)
+'a = {b=1,}' ! Invalid initial character for a key part (at line 1, column 10)
+'a = 01' ! Expected newline or end of document after a statement (at line 1, column 6)
+'= 1' ! Invalid statement (at line 1, column 1)
+'a = tru' ! Invalid value (at line 1, column 5)
+'a.b = 1\n[a.b]' ! Cannot overwrite a value (at line 2, column 5)
+'a = {}\n[a.b]' ! Cannot declare ('a', 'b') twice (at line 2, column 5)
+'[[a]]\n[a]' ! Cannot declare ('a',) twice (at line 2, column 3)
+'a = "\\q"' ! Unescaped '\' in a string (at line 1, column 8)
+'a = 1979-13-01' ! Expected newline or end of document after a statement (at line 1, column 9)
+'a = """x' ! Unterminated string (at end of document)
+'[]' ! Invalid initial character for a key part (at line 1, column 2)
+'a = "\x01"' ! Illegal character '\x01' (at line 1, column 6)
+'# c\x01' ! Found invalid character '\x01' (at line 1, column 4)
+'a=1\n[a]' ! Cannot overwrite a value (at line 2, column 3)
+'[a]\nb=1\n[a.b]' ! Cannot overwrite a value (at line 3, column 5)
+'a = [1]\n[[a]]' ! Cannot mutate immutable namespace ('a',) (at line 2, column 4)
+'[a.b]\n[a]\nb.c = 1' ! Cannot redefine namespace ('a', 'b') (at end of document)
+'x = +' ! Invalid value (at line 1, column 5)
+'"a" = 1\n"a" = 2' ! Cannot overwrite a value (at end of document)
+'a = 1\n\n  b = @' ! Invalid value (at line 3, column 7)
+'a.b=1\na.b.c=2' ! Cannot overwrite a value (at end of document)
+'t = {a=1, a=2}' ! Duplicate inline table key 'a' (at line 1, column 14)
+'x = 1.e5' ! Expected newline or end of document after a statement (at line 1, column 6)
+'x = .5' ! Invalid value (at line 1, column 5)
+'x=[1 2]' ! Unclosed array (at line 1, column 6)
+'x={a=1 b=2}' ! Unclosed inline table (at line 1, column 8)
+'x = """a\\ b"""' ! Unescaped '\' in a string (at line 1, column 11)
+'x = "\\ud800"' ! Escaped character is not a Unicode scalar value (at line 1, column 12)
+'[a]\n[a.b]\n[a.c]' {'a': {'b': {}, 'c': {}}}
+'[a.b]\nx=1\n[a]\ny=2' {'a': {'b': {'x': 1}, 'y': 2}}
+{'tool': {'name': 'x', 'versions': [1, 2]}}
+{'k': 'v'}
+File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`
+True

@@ -1,0 +1,11 @@
+https://api.example.com/v1/items?x=1 GET api.example.com https /v1/items?x=1
+[('Content-type', 'application/json'), ('X-api-key', 'k')]
+application/json True d
+[('Authorization', 'Bearer t'), ('Content-type', 'application/json'), ('X-api-key', 'k')]
+POST b'a=1'
+PUT
+! ValueError unknown url type: 'nonsense'
+<urlopen error down> down ('down',) True
+HTTP Error 404: Not Found 404 Not Found Not Found <HTTPError 404: 'Not Found'>
+b'gone' True 404 http://h
+caught HTTP Error 500: Internal Server Error

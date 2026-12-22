@@ -6,7 +6,7 @@ def _has(cls, *methods):
     mro = cls.__mro__
     for method in methods:
         for base in mro:
-            if method in base.__dict__ or (base.__module__ == 'builtins' and hasattr(base, method) and base is not object):
+            if method in base.__dict__ or (base.__module__ == 'builtins' and base is not object and method in dir(base)):
                 if base.__dict__.get(method, True) is None:
                     return NotImplemented
                 break
@@ -220,6 +220,11 @@ class MutableSequence(Sequence):
 
 MutableSequence.register(list)
 MutableSequence.register(bytearray)
+
+from collections import deque
+
+MutableSequence.register(deque)
+del deque
 
 
 class Set(Collection):

@@ -1,0 +1,66 @@
+True True True True True
+defaultdict(<class 'list'>, {'a': [1]})
+{'c': Counter({'a': 2, 'b': 1}),
+ 'k': defaultdict(<class 'list'>, {'a': [1]}),
+ 'o': OrderedDict({'a': 1}),
+ 'q': deque([1, 2], maxlen=5)}
+defaultdict(<class 'int'>,
+            {'key_0': 0,
+             'key_1': 1000,
+             'key_2': 2000,
+             'key_3': 3000,
+             'key_4': 4000,
+             'key_5': 5000,
+             'key_6': 6000,
+             'key_7': 7000})
+defaultdict(None, {})
+1 PermissionError [Errno 1] m: 'f.txt' (1, 'm') f.txt
+13 PermissionError [Errno 13] m: 'f.txt' (13, 'm') f.txt
+17 FileExistsError [Errno 17] m: 'f.txt' (17, 'm') f.txt
+21 IsADirectoryError [Errno 21] m: 'f.txt' (21, 'm') f.txt
+20 NotADirectoryError [Errno 20] m: 'f.txt' (20, 'm') f.txt
+32 BrokenPipeError [Errno 32] m: 'f.txt' (32, 'm') f.txt
+110 TimeoutError [Errno 110] m: 'f.txt' (110, 'm') f.txt
+111 ConnectionRefusedError [Errno 111] m: 'f.txt' (111, 'm') f.txt
+11 BlockingIOError [Errno 11] m: 'f.txt' (11, 'm') f.txt
+4 InterruptedError [Errno 4] m: 'f.txt' (4, 'm') f.txt
+10 ChildProcessError [Errno 10] m: 'f.txt' (10, 'm') f.txt
+3 ProcessLookupError [Errno 3] m: 'f.txt' (3, 'm') f.txt
+5 OSError [Errno 5] m: 'f.txt' (5, 'm') f.txt
+12 OSError [Errno 12] m: 'f.txt' (12, 'm') f.txt
+95 OSError [Errno 95] m: 'f.txt' (95, 'm') f.txt
+2 FileNotFoundError [Errno 2] m: 'f.txt' (2, 'm') f.txt
+[Errno 2] gone 2 gone None
+plain  [Errno 1] a: 'x' -> 'y'
+Mine [Errno 2] m: 'p'
+False True True True 1 1 1 True True
+cp1252 b'caf\xe9 \x80 \x93q\x94 \xbd' True True True
+windows-1252 b'caf\xe9 \x80 \x93q\x94 \xbd' True True True
+utf-8-sig b'\xef\xbb\xbfcaf\xc3\xa9 \xe2\x82\xac \xe2\x80\x9cq\xe2\x80\x9d \xc2\xbd' True True True
+UTF8 b'caf\xc3\xa9 \xe2\x82\xac \xe2\x80\x9cq\xe2\x80\x9d \xc2\xbd' True True True
+utf-16 b'\xff\xfec\x00a\x00f\x00\xe9\x00 \x00\xac  \x00\x1c q\x00\x1d  \x00\xbd\x00' True True True
+b'\\xe9' a
+b Uryyb
+'rot13' is not a text encoding; use codecs.encode() to handle arbitrary codecs
+UnicodeDecodeError
+latin-1
+b'\xe9 \xf1'
+True
+True
+cp1252
+b'\x805'
+True
+True
+utf-8-sig
+b'\xef\xbb\xbfn\xc3\xa9'
+True
+True
+utf-16
+b'\xff\xfeh\x00i\x00 \x00\xe9\x00'
+True
+True
+() None None
+(2, 'gone') 2 gone x [Errno 2] gone: 'x'
+(1,) 1
+(2, 'm') [Errno 2] m: 'p' H
+boo ('boo',)

@@ -1,0 +1,106 @@
+catalog {'region': 'eu'} 4 True
+book b1 - 3 '\n    ' '\n  '
+book b2 - 3 '\n    ' '\n  '
+magazine m1 - 1 None '\n  '
+empty None - 0 None '\n'
+Learning XML Ann & Bo Ann & Bo 39.95
+<Raw> & more None anon 12.5
+[('title', 'Learning XML'), ('title', '<Raw> & more')]
+[('price', '39.95'), ('price', '12.50')]
+[('title', 'Learning XML'), ('title', '<Raw> & more'), ('title', 'Weekly ☺ A')]
+[('tag', 'a'), ('tag', 'b'), ('tag', 'c')]
+[('title', 'Learning XML'), ('title', '<Raw> & more'), ('title', 'Weekly ☺ A')]
+[('tag', 'a'), ('tag', 'b'), ('tag', 'c')]
+[('tag', 'a'), ('tag', 'b'), ('tag', 'c')]
+[]
+[('price', '39.95'), ('price', '12.50')]
+[('title', '<Raw> & more')]
+[('book', '')]
+[('price', '12.50')]
+[('book', '')]
+[('book', '')]
+[('title', 'Learning XML')]
+[('price', '12.50')]
+[('title', '<Raw> & more')]
+[('tag', 'b')]
+[('tag', 'b')]
+[('title', 'Learning XML')]
+[('book', ''), ('book', '')]
+[('catalog', '')]
+[('title', 'Learning XML'), ('author', 'Ann & Bo'), ('price', '39.95'), ('title', '<Raw> & more'), ('price', '12.50'), ('tags', '')]
+[('book', '')]
+'a'
+None
+''
+'d'
+! SyntaxError cannot use absolute path on element
+['catalog', 'book', 'title', 'author', 'price', 'book', 'title', 'price', 'tags', 'tag', 'tag', 'tag', 'magazine', 'title', 'empty']
+['Learning XML', '<Raw> & more', 'Weekly ☺ A']
+['Learning', 'XML', 'Ann', '&', 'Bo', '39.95']
+['id', 'lang'] [('id', 'b1'), ('lang', 'en')] title ['book', 'magazine']
+b'<root v="1" extra="2"><first /><a q="x&quot;&lt;&gt;&amp;&#10;&#09;">some &lt;text&gt; &amp; "quotes" &#233;</a>tail<b /><!-- note --><?pi data?></root>'
+<root v="1" extra="2"><first /><a q="x&quot;&lt;&gt;&amp;&#10;&#09;">some &lt;text&gt; &amp; "quotes" é</a>tail<b /><!-- note --><?pi data?></root>
+b'<root v="1" extra="2"><first /><a q="x&quot;&lt;&gt;&amp;&#10;&#09;">some &lt;text&gt; &amp; "quotes" \xc3\xa9</a>tail<b /><!-- note --><?pi data?></root>'
+b'<?xml version=\'1.0\' encoding=\'utf-8\'?>\n<root v="1" extra="2"><first /><a q="x&quot;&lt;&gt;&amp;&#10;&#09;">some &lt;text&gt; &amp; "quotes" \xc3\xa9</a>tail<b /><!-- note --><?pi data?></root>'
+some <text> & "quotes" étail note pi data
+<b></b>
+<root v="3" extra="2"><a q="x&quot;&lt;&gt;&amp;&#10;&#09;">some &lt;text&gt; &amp; "quotes" é</a>tail<!-- note --><?pi data?></root> 3
+! ValueError list.remove(x): x not in list
+! TypeError append() argument 1 must be xml.etree.ElementTree.Element, not str
+! TypeError cannot serialize 5 (type int)
+<html><head><meta a="1"></head><body><br><p>x</p></body></html>
+<catalog region="eu">
+    <book id="b1" lang="en">
+        <title>Learning XML</title>
+        <author>Ann &amp; Bo</author>
+        <price cur="USD">39.95</price>
+    </book>
+    <book id="b2">
+        <title>&lt;Raw&gt; &amp; more</title>
+        <price cur="EUR">12.50</price>
+        <tags>
+            <tag>a</tag>
+            <tag>b</tag>
+            <tag>c</tag>
+        </tags>
+    </book>
+    <magazine id="m1">
+        <title>Weekly ☺ A</title>
+    </magazine>
+    <empty />
+</catalog>
+catalog Ann & Bo b2 3
+<people>
+  <person id="30">
+    <name>Ann</name>
+    <age>30</age>
+  </person>
+  <person id="25">
+    <name>Bob</name>
+    <age>25</age>
+  </person>
+</people>
+b'<people>\n  <person id="30">\n    <name>Ann</name>\n    <age>30'
+'b'
+[('start', 'a'), ('start', 'b'), ('start', 'c'), ('end', 'c'), ('end', 'b'), ('end', 'a')]
+{urn:d}r ['{urn:d}item'] {'{urn:x}id': '1'} {urn:x}name
+n n True 1 None
+<ns0:r xmlns:ns0="urn:d" xmlns:ns1="urn:x"><ns0:item ns1:id="1"><ns1:name>n</ns1:name></ns0:item></ns0:r>
+<ns0:r xmlns:ns0="urn:d" xmlns:x="urn:x"><ns0:item x:id="1"><x:name>n</x:name></ns0:item></ns0:r>
+True {urn:q}t
+'' -> no element found: line 1, column 0 (1, 0)
+'abc' -> syntax error: line 1, column 0 (1, 0)
+'<a>' -> no element found: line 1, column 3 (1, 3)
+'<a></b>' -> mismatched tag: line 1, column 5 (1, 5)
+'<a><b></a></b>' -> mismatched tag: line 1, column 8 (1, 8)
+'<a/><b/>' -> junk after document element: line 1, column 4 (1, 4)
+'<a x="1" x="2"/>' -> duplicate attribute: line 1, column 9 (1, 9)
+'<a>&nope;</a>' -> undefined entity: line 1, column 3 (1, 3)
+'<a>& </a>' -> not well-formed (invalid token): line 1, column 4 (1, 4)
+'<a x=1/>' -> not well-formed (invalid token): line 1, column 5 (1, 5)
+'<a' -> unclosed token: line 1, column 0 (1, 0)
+'<a>\n  <b>\n</a>' -> mismatched tag: line 3, column 2 (3, 2)
+'<p:a/>' -> unbound prefix: line 1, column 0 (1, 0)
+'<a>text</a> tail' -> junk after document element: line 1, column 12 (1, 12)
+'<!-- only -->' -> no element found: line 1, column 13 (1, 13)
+True

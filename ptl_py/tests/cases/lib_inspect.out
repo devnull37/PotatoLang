@@ -1,0 +1,56 @@
+a POSITIONAL_ONLY <Parameter "a"> POSITIONAL_ONLY <_ParameterKind.POSITIONAL_ONLY: 0> positional-only
+b: int = 1 POSITIONAL_ONLY <Parameter "b: int = 1"> POSITIONAL_ONLY <_ParameterKind.POSITIONAL_ONLY: 0> positional-only
+c=2 POSITIONAL_OR_KEYWORD <Parameter "c=2"> POSITIONAL_OR_KEYWORD <_ParameterKind.POSITIONAL_OR_KEYWORD: 1> positional or keyword
+*args VAR_POSITIONAL <Parameter "*args"> VAR_POSITIONAL <_ParameterKind.VAR_POSITIONAL: 2> variadic positional
+d KEYWORD_ONLY <Parameter "d"> KEYWORD_ONLY <_ParameterKind.KEYWORD_ONLY: 3> keyword-only
+e: str = 'x' KEYWORD_ONLY <Parameter "e: str = 'x'"> KEYWORD_ONLY <_ParameterKind.KEYWORD_ONLY: 3> keyword-only
+**kw VAR_KEYWORD <Parameter "**kw"> VAR_KEYWORD <_ParameterKind.VAR_KEYWORD: 4> variadic keyword
+(a, b: int = 1, /, c=2, *args, d, e: str = 'x', **kw) -> str <Signature (a, b: int = 1, /, c=2, *args, d, e: str = 'x', **kw) -> str> OrderedDict({'a': <Parameter "a">, 'b': <Parameter "b: int = 1">, 'c': <Parameter "c=2">, 'args': <Parameter "*args">, 'd': <Parameter "d">, 'e': <Parameter "e: str = 'x'">, 'kw': <Parameter "**kw">})
+missing a required argument: 'a'
+<BoundArguments (a=1, b=2, c=3, args=(4, 5), d=1)> (1, 2, 3, 4, 5) {'d': 1}
+{'a': 1, 'b': 2, 'c': 3, 'args': (4, 5), 'd': 1, 'e': 'x', 'kw': {}}
+missing a required argument: 'd'
+<BoundArguments (a=1, d=2, kw={'a': 3})> (1,) {'d': 2, 'a': 3}
+{'a': 1, 'b': 1, 'c': 2, 'args': (), 'd': 2, 'e': 'x', 'kw': {'a': 3}}
+<BoundArguments (a=1, c=1, d=2, kw={'z': 1})> (1,) {'c': 1, 'd': 2, 'z': 1}
+{'a': 1, 'b': 1, 'c': 1, 'args': (), 'd': 2, 'e': 'x', 'kw': {'z': 1}}
+too many positional arguments
+multiple values for argument 'x'
+got an unexpected keyword argument 'z'
+missing a required keyword-only argument: 'q'
+too many positional arguments
+(*args, d=4, e: str = 'x', **kw) -> str
+(*, x=4, y)
+(a, b=2) (z) (self, z) (w)
+(a, b=1)
+()
+(a: Optional[int] = None, b: list[int] = [], c: __main__.C = None, d: 'x' = 1) -> None
+(x: int, y: str = 'a', z: list = <factory>, *, w: int = 0) -> None
+5 is not a callable object
+FullArgSpec(args=['a', 'b', 'c'], varargs='args', varkw='kw', defaults=(1, 2), kwonlyargs=['d', 'e'], kwonlydefaults={'e': 'x'}, annotations={'return': <class 'str'>, 'b': <class 'int'>, 'e': <class 'str'>})
+int __main__.C Any
+True False False
+False True False
+False False True
+False False False
+False False False
+True True True False
+True True False True True False True True False True True False
+'Class doc.\n\nIndented.'
+'Method doc.'
+'Method doc.'
+'first\n\n  second\nthird'
+['cm', 'method', 'prop', 'st']
+['cm', 'method']
+['method', 'st']
+['Sub', 'Doc', 'object']
+(a, b=2) (*args, **kwargs) wrapped
+(a, /, *, b: int = 1) -> str 1 True <class 'str'>
+(a, /, *, b: int = 1)
+! ValueError variadic positional parameters cannot have default values
+! ValueError wrong parameter order: keyword-only parameter before positional-only parameter
+(x, *y, **z)
+b 1
+c 2
+e x
+True

@@ -1,0 +1,111 @@
+3 -4 -2 2 1267650600228229401496703205376 0.5 3.5 33333333333333333333
+(-4, 1) (3.0, 1.5) 2 4 2.67 1200 0
+0.30000000000000004 1e+100 1e+16 123456789012345678 1e-05 0.0001 inf -inf nan
+31 10 42 -1000 3 -3 5 15 255 1000000
+2 3 False False True False 0 x []
+b'\x00\xff' 256 4 3 5
+7 True (1, 2) 3
+True False True True True True True True
+1 7 6 -6 1180591620717411303424 4 -1 -4611686018427387904
+3 2.5 3 2 a 0 16 [1, 2]
+1024 24 5 1.4142135623730951 
+True True True
+1000.0 2.5 -inf 1.0 1.5e+300 1000000000000000.0 1000000000000000.5
+1,234,567.89 0xff 11111111 25.0% ****ab**** +3 1e+10    12 -   12
+int('x') -> ValueError invalid literal for int() with base 10: 'x'
+int('') -> ValueError invalid literal for int() with base 10: ''
+float('abc') -> ValueError could not convert string to float: 'abc'
+1/0 -> ZeroDivisionError division by zero
+1//0 -> ZeroDivisionError integer division or modulo by zero
+1%0 -> ZeroDivisionError integer modulo by zero
+1.0/0 -> ZeroDivisionError float division by zero
+'a'+1 -> TypeError can only concatenate str (not "int") to str
+1+'a' -> TypeError unsupported operand type(s) for +: 'int' and 'str'
+[]+() -> TypeError can only concatenate list (not "tuple") to list
+int([]) -> TypeError int() argument must be a string, a bytes-like object or a real number, not 'list'
+len(5) -> TypeError object of type 'int' has no len()
+None+1 -> TypeError unsupported operand type(s) for +: 'NoneType' and 'int'
+'a'*'b' -> TypeError can't multiply sequence by non-int of type 'str'
+-'a' -> TypeError bad operand type for unary -: 'str'
+[1][5] -> IndexError list index out of range
+{}['k'] -> KeyError 'k'
+(1,2)[9] -> IndexError tuple index out of range
+'abc'[10] -> IndexError string index out of range
+[1,2]['a'] -> TypeError list indices must be integers or slices, not str
+{}[[]] -> TypeError unhashable type: 'list'
+{[]} -> TypeError unhashable type: 'list'
+x_undefined -> NameError name 'x_undefined' is not defined
+None.foo -> AttributeError 'NoneType' object has no attribute 'foo'
+(1).foo -> AttributeError 'int' object has no attribute 'foo'
+'a'.foo() -> AttributeError 'str' object has no attribute 'foo'
+int.foo -> AttributeError type object 'int' has no attribute 'foo'
+[].foo -> AttributeError 'list' object has no attribute 'foo'
+max([]) -> ValueError max() iterable argument is empty
+range(1,2,0) -> ValueError range() arg 3 must not be zero
+chr(-1) -> ValueError chr() arg not in range(0x110000)
+ord('ab') -> TypeError ord() expected a character, but string of length 2 found
+sum(['a']) -> TypeError unsupported operand type(s) for +: 'int' and 'str'
+abs('a') -> TypeError bad operand type for abs(): 'str'
+round('a') -> TypeError type str doesn't define __round__ method
+1 < 'a' -> TypeError '<' not supported between instances of 'int' and 'str'
+[1] < 2 -> TypeError '<' not supported between instances of 'list' and 'int'
+sorted([1,'a']) -> TypeError '<' not supported between instances of 'str' and 'int'
+iter(5) -> TypeError 'int' object is not iterable
+next(iter([])) -> StopIteration 
+next(5) -> TypeError 'int' object is not an iterator
+list(5) -> TypeError 'int' object is not iterable
+dict([1]) -> TypeError cannot convert dictionary update sequence element #0 to a sequence
+dict([(1,2,3)]) -> ValueError dictionary update sequence element #0 has length 3; 2 is required
+set([[]]) -> TypeError unhashable type: 'list'
+2**'a' -> TypeError unsupported operand type(s) for ** or pow(): 'int' and 'str'
+3() -> TypeError 'int' object is not callable
+'a'() -> TypeError 'str' object is not callable
+[].pop() -> IndexError pop from empty list
+{}.pop('a') -> KeyError 'a'
+{}.popitem() -> KeyError 'popitem(): dictionary is empty'
+set().pop() -> KeyError 'pop from an empty set'
+[].remove(1) -> ValueError list.remove(x): x not in list
+[].index(1) -> ValueError 1 is not in list
+''.index('a') -> ValueError substring not found
+(1,).index(2) -> ValueError tuple.index(x): x not in tuple
+'a'.join([1]) -> TypeError sequence item 0: expected str instance, int found
+'%d' % 'a' -> TypeError %d format: a real number is required, not str
+'%s %s' % 1 -> TypeError not enough arguments for format string
+'%s' % (1,2) -> TypeError not all arguments converted during string formatting
+'{}'.format() -> IndexError Replacement index 0 out of range for positional args tuple
+'{a}'.format() -> KeyError 'a'
+'{0}{}'.format(1,2) -> ValueError cannot switch from manual field specification to automatic field numbering
+format(1,'q') -> ValueError Unknown format code 'q' for object of type 'int'
+format('a','d') -> ValueError Unknown format code 'd' for object of type 'str'
+format(1.5,'d') -> ValueError Unknown format code 'd' for object of type 'float'
+bytes([300]) -> ValueError bytes must be in range(0, 256)
+bytes('a') -> TypeError string argument without an encoding
+b'a'+'a' -> TypeError can't concat str to bytes
+'a'.encode('ascii2') -> LookupError unknown encoding: ascii2
+'é'.encode('ascii') -> UnicodeEncodeError 'ascii' codec can't encode character '\xe9' in position 0: ordinal not in range(128)
+b'\xff'.decode() -> UnicodeDecodeError 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+int('9'*5000) -> ValueError Exceeds the limit (4300 digits) for integer string conversion: value has 5000 digits; use sys.set_int_max_str_digits() to increase the limit
+isinstance(1, 5) -> TypeError isinstance() arg 2 must be a type, a tuple of types, or a union
+issubclass(1,int) -> TypeError issubclass() arg 1 must be a class
+type('A',(),{})()+1 -> TypeError unsupported operand type(s) for +: 'A' and 'int'
+complex -> ok
+10**400*1.0 -> OverflowError int too large to convert to float
+float(10**400) -> OverflowError int too large to convert to float
+[1,2,3][::0] -> ValueError slice step cannot be zero
+slice(1,2,3)[0] -> TypeError 'slice' object is not subscriptable
+print(1,sep=1) -> TypeError sep must be None or a string, not int
+list(zip([1],[1,2],strict=True)) -> ValueError zip() argument 2 is longer than argument 1
+int(float('nan')) -> ValueError cannot convert float NaN to integer
+int(float('inf')) -> OverflowError cannot convert float infinity to integer
+a.b.c -> NameError name 'a' is not defined
+hash([]) -> TypeError unhashable type: 'list'
+hash({}) -> TypeError unhashable type: 'dict'
+{}|1 -> TypeError unsupported operand type(s) for |: 'dict' and 'int'
+{1}|[1] -> TypeError unsupported operand type(s) for |: 'set' and 'list'
+lambda:0+1 -> ok
+eval('1+') -> SyntaxError invalid syntax (<string>, line 1)
+exec('a b') -> SyntaxError invalid syntax (<string>, line 1)
+getattr(1,'zz') -> AttributeError 'int' object has no attribute 'zz'
+getattr(1,2) -> TypeError attribute name must be string, not 'int'
+setattr(1,'a',2) -> AttributeError 'int' object has no attribute 'a' and no __dict__ for setting new attributes
+del_x -> NameError name 'del_x' is not defined

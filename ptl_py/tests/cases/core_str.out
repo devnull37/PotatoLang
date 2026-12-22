@@ -1,0 +1,18 @@
+H d ello dlroW ,olleH Hlo ol  rld 12 HELLO, WORLD hello, world hELLO, wORLD Hello, World Hello, world
+4 8 -1 3 7 HeLLo, WorLd HeLlo, World True True True
+['a', 'b', '', 'c'] ['a', 'b', 'c'] ['', 'a', 'b', ''] ['a', 'b,c'] ['a,b', 'c'] ['a', 'b', 'c'] ['a\n', 'b\n'] [] ['']
+x a axx xxa ---abc--- abc  |   abc 00042 -0042
+('a', '=', 'b=c') ('a=b', '=', 'c') ('abc', '', '') a,b 01234
+True True True True False True True True True True False
+1 a 1 2 1 1 'q'     1|2    |  3   00042 3.142 1,234,567 1 5 {}       3.14
+a 5  3.14 ff 10 1.234568e+04 0.0001 'q' % 1-002 a    |    b +3  4 aB abc     3
+5 'hi'    6 1 x=5 y = 'hi' 005 3.14 nested   5 {}     5 a 8 ab 5
+"it's" 'a"b\'c' 'a\nb\t\\' 'é\x00\x7f\u200b' '\xe9\u20ac\U0001f600' ab \n AB•
+😀 2 é😀 SS True ǅ ʼN strasse ας
+xyc zzc ac a   b x x
+True True True aaa ababab False True o ['e', 'h', 'l', 'l', 'o'] ['a', 'b', 'c'] ('a', 'b') {'a'}
+b'abc\xff' 97 b'bc' 616263ff b'AB' b'ab' [b'a', b'b'] bytearray(b'xy') b'\x00\x00\x00' b'AB' b'\xc3\xa9' b'\xe9' é b'AB' True [97, 98] 2 b'1x2'
+bytearray(b'HLLlo!!!') 8 b'HLLlo!!!' HLLlo!!!
+['a', 'b', 'c', 'd'] axbxc 4 ['a', 'bXc'] bcdef Test
+�� ab b'a&#8364;b' b'a\\u20acb' b'\xff\xfea\x00\xe9\x00' é
+None [1, 'a'] 1 {'a': 1} None True [1, 'a', None, 2.0] {'a': [1]} (1,) () set() frozenset({1}) {1: 'a', 'b': 2} range(0, 3) b'a'

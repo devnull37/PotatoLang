@@ -1,0 +1,69 @@
+b'\xef\xbb\xbf' b'\xff\xfe' b'\xff\xfe' b'\xfe\xff' b'\xff\xfe\x00\x00'
+UTF8 utf-8
+utf_8 utf-8
+latin1 iso8859-1
+Latin-1 iso8859-1
+us-ascii ascii
+utf-16 utf-16
+utf_16_le utf-16-le
+windows-1252 cp1252
+rot13 rot-13
+hex_codec hex
+base_64 base64
+zip zlib
+unicode-escape unicode-escape
+utf-8-sig utf-8-sig
+U8 utf-8
+iso-8859-1 iso8859-1
+UTF 8 utf-8
+utf-8 b'h\xc3\xa9llo \xe2\x82\xac\xf0\x9f\x98\x80\n\t\\'
+True
+utf-8-sig b'\xef\xbb\xbfh\xc3\xa9llo \xe2\x82\xac\xf0\x9f\x98\x80\n\t\\'
+True
+utf-16 b'\xff\xfeh\x00\xe9\x00l\x00l\x00o\x00 \x00\xac =\xd8\x00\xde\n\x00\t\x00\\\x00'
+True
+utf-16-le b'h\x00\xe9\x00l\x00l\x00o\x00 \x00\xac =\xd8\x00\xde\n\x00\t\x00\\\x00'
+True
+utf-32 b'\xff\xfe\x00\x00h\x00\x00\x00\xe9\x00\x00\x00l\x00\x00\x00l\x00\x00\x00o\x00\x00\x00 \x00\x00\x00\xac \x00\x00\x00\xf6\x01\x00\n\x00\x00\x00\t\x00\x00\x00\\\x00\x00\x00'
+True
+utf-32-be b'\x00\x00\x00h\x00\x00\x00\xe9\x00\x00\x00l\x00\x00\x00l\x00\x00\x00o\x00\x00\x00 \x00\x00 \xac\x00\x01\xf6\x00\x00\x00\x00\n\x00\x00\x00\t\x00\x00\x00\\'
+True
+unicode_escape b'h\\xe9llo \\u20ac\\U0001f600\\n\\t\\\\'
+True
+raw_unicode_escape b'h\xe9llo \\u20ac\\U0001f600\n\t\\'
+True
+b'h\xe9llo' hé b'abc'
+b'a\x80\xe9' €“hi”é
+b'a??' b'a'
+Uryyb, Jbeyq! é Hello
+b'61626300ff' b'abc'
+b'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4\nOTo7PD0+P0BBQkNERQ==\n'
+b'abcd'
+b'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'
+b'a\nA\xe2\x82\xacA\\q'
+! TypeError utf_8_encode() argument 1 must be str, not bytes
+! TypeError a bytes-like object is required, not 'str'
+! LookupError unknown encoding: nope
+! ValueError
+! ValueError
+! ValueError
+! ValueError
+! UnicodeDecodeError 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+! ValueError
+(b'h\xc3\xa9', 2)
+('hé', 3)
+['a', '', 'é', '', '', '€', '', '', '', '😀', 'z'] ''
+! ValueError
+utf-16 hi €
+b'\xff\xfea\x00b\x00'
+utf-8-sig hi €
+b'\xef\xbb\xbfab'
+utf-32 hi €
+b'\xff\xfe\x00\x00a\x00\x00\x00b\x00\x00\x00'
+b'h\xc3\xa9llo\na\nb\n'
+'héllo\n' 'a\n' 'b\n'
+['1\n', '2\n']
+'première ligne\n' 'second\n'
+['première ligne', 'second']
+b'premi\xc3\xa8re '
+b'\xff\xfea\x00b\x00c\x00d\x00'

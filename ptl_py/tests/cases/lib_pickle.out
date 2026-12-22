@@ -1,0 +1,80 @@
+None NoneType True
+True bool True
+False bool True
+0 int True
+-1 int True
+1180591620717411303424 int True
+-8727963568087712425891397479476727340041449 int True
+1.5 float True
+-0.0 float True
+inf float True
+'' str True
+'héllo ☃' str True
+b'' bytes True
+b'\x00\xff' bytes True
+bytearray(b'ab') bytearray True
+() tuple True
+(1,) tuple True
+[1, [2, (3, {4: 'five'})]] list True
+{} dict True
+{1: 2, 'a': None, (1, 2): [3]} dict True
+set() set True
+{1, 2, 3} set True
+frozenset({'x'}) frozenset True
+(1+2j) complex True
+range(1, 10, 3) range True
+slice(1, 2, None) slice True
+Ellipsis ellipsis True
+NotImplemented NotImplementedType True
+int type True
+str type True
+len builtin_function_or_method True
+print builtin_function_or_method True
+ValueError type True
+NoneType type True
+nan
+[[1, 2], [1, 2], {'s': [1, 2]}] True True False
+[1, [...]] True
+True v
+Point 3 -4 7 True
+a
+a b True
+1 [2]
+5 rebuilt
+init 1 two
+init 1 two
+1 two
+MyList [1, 2] t
+MyDict {'a': 1}
+MyInt 6
+MyStr HI!
+MyError ('boom', 2) ('boom', 2) 2
+KeyError 'k'
+Color.RED True [<Color.RED: 1>, <Color.RED: 1>] <enum 'Color'>
+True
+Pair(left=1, right=[2]) True {'left': 1, 'right': [2]}
+Item(name='n', qty=2, tags=['x']) True
+Key(a=1, b='b') 2
+Inner 3 4
+deque([1, 2, 3], maxlen=4) True
+defaultdict(<class 'list'>, {'a': [1]}) True
+OrderedDict({'z': 1, 'a': 2}) True
+Counter({'l': 2, 'h': 1, 'e': 1, 'o': 1}) True
+datetime.date(2020, 2, 29) True
+datetime.datetime(2021, 1, 2, 3, 4, 5, 6) True
+datetime.timedelta(days=1, seconds=2, microseconds=3) True
+datetime.time(1, 2) True
+datetime.datetime(2000, 1, 1, 0, 0, tzinfo=datetime.timezone.utc) True
+Decimal('3.14') True
+Fraction(1, 3) True
+UUID('12345678-1234-5678-1234-567812345678') True
+{'q': 1}
+42 Point 2
+2
+[1, 2] {'second': True} third
+! EOFError Ran out of input
+{'saved': (1, 2)}
+! EOFError Ran out of input
+! TypeError cannot pickle 'generator' object
+5 True True
+local function not picklable

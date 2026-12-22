@@ -1,0 +1,42 @@
+str_ascii_iterator reversed
+str_iterator reversed
+tuple_iterator reversed
+list_iterator list_reverseiterator
+dict_keyiterator dict_reversekeyiterator
+set_iterator -
+bytes_iterator reversed
+bytearray_iterator -
+range_iterator range_iterator
+_deque_iterator -
+dict_valueiterator dict_itemiterator dict_reversevalueiterator dict_reverseitemiterator dict_reversekeyiterator
+True True <class 'range_iterator'> [0, 1, 2]
+count(5) repeat('a', 2) count(2, 3) repeat([1]) count(0.5)
+repeat('a', 1)
+unsupported operand type(s) for +: 'datetime.date' and 'int'
+'<' not supported between instances of 'datetime.date' and 'int'
+unsupported operand type(s) for +: 'decimal.Decimal' and 'float'
+unsupported operand type(s) for +: 'datetime.timedelta' and 'str'
+'<' not supported between instances of 'datetime.timedelta' and 'str'
+can only concatenate deque (not "int") to deque
+'<' not supported between instances of 'collections.deque' and 'int'
+f 1 2 text bad None
+1
+undefined_name
+2 {1: 2} mappingproxy({1: 2})
+bytearray(b"a\'b") bytearray(b'"\'') bytearray(b'x')
+(1, 1) (-3, 1)
+(1, 2) 3 None
+math domain error
+math domain error
+math domain error
+math domain error
+120 20
+'q' is not in deque
+range indices must be integers or slices, not str
+[1, 2] [1, 2]
+module 2 True
+['as_integer_ratio', 'bit_count', 'bit_length', 'conjugate', 'denominator', 'from_bytes', 'imag', 'is_integer', 'numerator', 'real', 'to_bytes']
+['as_integer_ratio', 'conjugate', 'fromhex', 'hex', 'imag', 'is_integer', 'real']
+[4, 36, 12, 20, 28]
+4 36 12 20 28 
+[4, 36, 20, 12, 28] [4, 36, 12, 20, 28]

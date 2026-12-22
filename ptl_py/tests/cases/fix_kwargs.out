@@ -1,0 +1,82 @@
+round (2.67, 7)
+pow (1024, 4)
+enumerate [(1, 'a'), (2, 'b')]
+from_bytes (258, -1)
+to_bytes (b'\x05', b'\xe8\x03\x00\x00', b'\xff\xff')
+split (['a', 'b c'], ['a,b', 'c'])
+splitlines ['a\n', 'b']
+expandtabs 'a   b'
+encode (b'', 'é')
+replace 'bba'
+sort [3, 2, 1]
+bisect (1, 1)
+isclose True
+combinations [('a', 'b'), ('a', 'c'), ('b', 'c')]
+permutations [('a', 'b'), ('b', 'a')]
+accumulate [10, 11, 13, 16]
+repeat ['x', 'x', 'x']
+compress ['a', 'c']
+deepcopy [1, [2]]
+compile ['AAa', 'a']
+json.dumps '{"a": 1}'
+json.loads [1, 2]
+json.dump '[1, 2]'
+json.load {'k': 3}
+move_to_end ['b', 'c', 'a']
+popitem ('b', 2)
+groups ('a', '-')
+groupdict {'x': 'a', 'y': 0}
+sum(start) TypeError
+int(base) TypeError
+open() TypeError
+zfill TypeError
+upper TypeError
+append TypeError
+issubset TypeError
+startswith TypeError
+deque.count TypeError
+split twice TypeError
+maketrans TypeError
+fromhex TypeError
+hash.update TypeError
+getter TypeError
+json.load() TypeError
+json.dump() TypeError
+import TypeError
+getattribute {} TypeError
+getattribute {'a': 1} TypeError
+getattribute {'obj': 1, 'x': 2} TypeError
+delattr {} TypeError
+delattr {'a': 1} TypeError
+delattr {'obj': 1, 'x': 2} TypeError
+getitem {} TypeError
+getitem {'a': 1} TypeError
+getitem {'obj': 1, 'x': 2} TypeError
+classmethod get {} TypeError
+classmethod get {'a': 1} TypeError
+classmethod get {'obj': 1, 'x': 2} TypeError
+static delattr {} TypeError
+static delattr {'a': 1} TypeError
+static delattr {'obj': 1, 'x': 2} TypeError
+upper {} no error
+upper {'a': 1} TypeError
+upper {'obj': 1, 'x': 2} TypeError
+append {} TypeError
+append {'a': 1} TypeError
+append {'obj': 1, 'x': 2} TypeError
+count {} TypeError
+count {'a': 1} TypeError
+count {'obj': 1, 'x': 2} TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+deque([1, 2, 3]) 3 bytearray(b'ab') 1 2 2 {1: 2} {1} [3] [1, 2] ab b'a' bytearray(b'\x00\x00\x00') b'A'
+2 2 2 1

@@ -379,7 +379,7 @@ impl Vm<'_> {
             s::__suppress_context__ => Val::Bool(d.borrow().suppress),
             s::__traceback__ => if d.borrow().tb.is_empty() { Val::None } else { Val::other(Other::Traceback(o.clone())) },
             s::value if is(s::StopIteration) => arg(0),
-            s::code_ if is(s::SystemExit) => arg(0),
+            s::code_ if is(s::SystemExit) => { let a = d.borrow().args.clone(); if a.len() > 1 { Val::tuple(a) } else { arg(0) } }
             s::encoding if is(s::UnicodeError) && d.borrow().args.len() == 5 => arg(0),
             s::object | s::start | s::end | s::reason if is(s::UnicodeError) && d.borrow().args.len() >= 4 => { let k = d.borrow().args.len() - 4; arg(k + match n { s::object => 0, s::start => 1, s::end => 2, _ => 3 }) }
             s::errno if is(s::OSError) => if d.borrow().args.len() >= 2 { arg(0) } else { Val::None },

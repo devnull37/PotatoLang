@@ -1,0 +1,37 @@
+[(0, 0), (1, 1), (2, 4), (3, 9), (4, 16), (5, 25)]
+[0, 1, 4, 9, 16]
+[32, 9, 4]
+True False False KeyError
+! KeyError 2
+False
+1
+! KeyError 2
+2 0
+1 set()
+2 0
+hello, world
+[49]
+[3, 2, 1]
+! RuntimeError cannot schedule new futures after shutdown
+! ValueError max_workers must be greater than 0
+! ValueError max_workers must be greater than 0
+[0, 1, 4, 9]
+(3, 1)
+init
+3
+False False
+! TimeoutError 
+None
+[('cb', 10), 'late'] True 10
+invalid state
+True True True True
+! CancelledError 
+! CancelledError 
+cancelled
+True True False
+! ValueError nope
+ValueError('nope')
+! TimeoutError 1 (of 1) futures unfinished
+0 1
+True True FIRST_COMPLETED
+32 [2, 8]

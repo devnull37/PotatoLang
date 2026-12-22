@@ -1,0 +1,13 @@
+-1 -2 -3
+CompletedProcess(args=['ls', '-l'], returncode=0)
+CompletedProcess(args='x', returncode=2, stdout='out\n', stderr='')
+['ls', '-l'] 0 None None
+None
+! CalledProcessError Command '['false']' returned non-zero exit status 1.
+Command '['git', 'status']' returned non-zero exit status 3.
+3 ['git', 'status'] o o err
+True True False
+Command 'sleep 9' timed out after 1.5 seconds 1.5 sleep 9
+! ValueError stdin and input arguments may not both be used.
+! ValueError stdout and stderr arguments may not be used with capture_output.
+! ValueError stdout argument not allowed, it will be overridden.

@@ -1,0 +1,57 @@
+[0, 10, 20, 30, 40, 50, 60, 70] False
+['Thread-1 (worker)', 'Thread-2 (worker)', 'Thread-3 (worker)']
+[False, False, False] False
+! RuntimeError threads can only be started once
+! RuntimeError cannot join thread before it is started
+! RuntimeError cannot join current thread
+'MainThread'
+'MainThread'
+True
+1
+['MainThread']
+None False
+counter-10 True True True 2 True True
+45 True
+! RuntimeError cannot set daemon status of active thread
+renamed renamed
+after boom False
+after exit
+a-b
+printer
+50
+True
+False
+False
+False
+! ValueError can't specify a timeout for a non-blocking call
+True
+None
+! RuntimeError release unlocked lock
+True True
+! RuntimeError cannot release un-acquired lock
+(True, True, None, None)
+False False
+True True True
+False
+(True, True, False, False, None, None, None)
+! ValueError semaphore initial value must be >= 0
+! ValueError n must be one or more
+! ValueError can't specify timeout for non-blocking acquire
+False
+! ValueError Semaphore released too many times
+False
+7
+False
+! RuntimeError cannot notify on un-acquired lock
+! RuntimeError cannot wait on un-acquired lock
+! ValueError parties must be >= 1
+0
+3 0 False
+False
+thread ['value']
+main
+cfg [2] 0
+[1] 5
+['ran'] False
+['ran', 'slept']
+acquired True

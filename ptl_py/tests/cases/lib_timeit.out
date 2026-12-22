@@ -1,0 +1,10 @@
+1 5
+1
+1 [0, 1, 2]
+[1, 1, 1, 1] 8
+1 [1, 1] [4, 4, 4, 0, 4, 4, 0, 4, 4]
+(10, 0.3) [1, 2, 5, 10]
+! stmt is neither a string nor callable
+! setup is neither a string nor callable
+! SyntaxError
+True True True

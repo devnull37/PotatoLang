@@ -83,7 +83,7 @@ syms! {
     // collections / functools / itertools / misc natives
     defaultdict, Counter, OrderedDict, deque, namedtuple, ChainMap, UserDict, most_common, elements, subtract, total,
     move_to_end, last, appendleft, popleft, extendleft, rotate, maxlen, default_factory, _asdict, _replace, _fields, _make,
-    lru_cache, cache, cache_info, cache_clear, cache_parameters, partial, reduce, wraps, func, keywords, maxsize, typed,
+    lru_cache, cache, cache_info, cache_clear, cache_parameters, hash_name, password, salt, iterations, dklen, partial, reduce, wraps, func, keywords, maxsize, typed,
     read, write, readline, readlines, writelines, seek, tell, truncate, getvalue, closed, readable, writable, seekable,
     search, match_m = "match_m", fullmatch, findall, finditer, sub, subn, group, groups, groupdict, span, string, pattern, flags, repl,
     lastindex, lastgroup, re_ = "re", regs, groupindex, expand, endpos,

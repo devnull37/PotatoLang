@@ -1,0 +1,13 @@
+2 15 9 14 1
+True SIGINT SIGTERM 15 0 1
+True
+True
+0 True
+got 15 True
+True
+ignored
+! OSError [Errno 22] Invalid argument
+! TypeError signal handler must be signal.SIG_IGN, signal.SIG_DFL, or a callable object
+! ValueError signal number out of range
+0
+interrupted

@@ -1,0 +1,14 @@
+bytearray(b'a\x01b\x03c\x05d\x07e\t')
+bytearray(b'aAb\x03B\x05dCe\t')
+bytearray(b'A\x03\x05C\t')
+bytearray(b'AC\t')
+bytearray(b'C')
+bytearray(b'Cz')
+[0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0]
+bytearray(b'abcdabcd') True bytearray(b'abcdabcd')
+bytearray(b'abcdabcd!') bytearray(b'abcdabcd!')
+[] True [] []
+size ValueError attempt to assign bytes of size 3 to extended slice of size 2
+int TypeError can assign only bytes, buffers, or iterables of ints in range(0, 256)
+insert ValueError byte must be in range(0, 256)
+byte ValueError byte must be in range(0, 256)

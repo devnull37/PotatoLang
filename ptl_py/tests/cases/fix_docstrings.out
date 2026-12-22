@@ -1,0 +1,10 @@
+'Tool that reads data.\n\nUsage notes:\n    indented with a tab\n'
+'First.\n\nSecond line\n'
+'\na\n  b\n'
+'Summary\n\nDetails.'
+'one line   '
+'one line   '
+True True __main__
+Tool that reads data.
+True Tool
+None C

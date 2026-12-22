@@ -125,7 +125,8 @@ class AbstractEventLoop:
                 wait = timers[0]._when - self._time
                 if wait > 0:
                     time.sleep(wait)
-                    self._time = timers[0]._when
+                    # a selector waits whole milliseconds, so near timers come due together
+                    self._time = max(self._time - (-(wait * 1000 - 1e-6) // 1) / 1000, timers[0]._when)
                 self._busy = 0
             end = self._time + 1e-9
             while timers and timers[0]._when <= end:

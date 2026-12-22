@@ -1,0 +1,7 @@
+True
+the first argument must be callable
+decorated runs first
+lambda
+bye (1, 2) [('k', 'v')]
+bye () []
+end of program

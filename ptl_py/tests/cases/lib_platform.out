@@ -1,0 +1,5 @@
+Linux x86_64 CPython
+True ('3', '13') 3
+64bit Linux x86_64 x86_64 6
+True True True True glibc
+True True

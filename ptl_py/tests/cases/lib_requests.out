@@ -1,0 +1,19 @@
+200 404 201
+RequestException RequestException True True False
+HTTPError HTTPError True True False
+ConnectionError ConnectionError True True False
+Timeout Timeout True True False
+ConnectTimeout ConnectTimeout True True False
+ReadTimeout ReadTimeout True True False
+TooManyRedirects TooManyRedirects True True False
+MissingSchema MissingSchema True True True
+InvalidURL InvalidURL True True True
+JSONDecodeError JSONDecodeError True True True
+! MissingSchema Invalid URL 'example.com/x': No scheme supplied. Perhaps you meant https://example.com/x?
+<Response [200]> True True
+None
+<Response [404]> False False
+HTTPError 404 Client Error: Not Found for url: http://h/x True 404
+! HTTPError 503 Server Error: Service Unavailable for url: http://h/x
+abc abc True True
+['k']

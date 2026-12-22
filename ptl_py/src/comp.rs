@@ -597,7 +597,8 @@ struct Gen<'a, 'n> {
     f: Vec<Fun<'a>>,
     future_ann: bool,
     captures: bool,
-    finalize: bool,
+    /// Temporaries of a statement hold no reference past it.
+    clear: bool,
 }
 
 /// Compile a module body. `globals`: slots an earlier unit of the same module already uses.
@@ -623,7 +624,9 @@ fn compile_inner(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts
     let gmap = globals.iter().enumerate().map(|(i, n)| (*n, i as u16)).collect();
     let future_ann = body.iter().any(|x| matches!(&x.k, Sk::From(m, 0, Some(ns)) if m.len() == 1 && names.name(m[0]) == "__future__" && ns.iter().any(|n| names.name(n.0) == "annotations")));
     let finalize = sc.m.values().any(|x| x.has_yield && x.protects || x.kind == Kind::Class && x.bound.contains(&s::__del__));
-    let mut g = Gen { names, sc, codes: vec![], globals, gmap, f: vec![], future_ann, captures: false, finalize };
+    // a file closes when the statement that opened it ends
+    let files = sc.m.values().any(|x| x.used.contains(&s::open) || x.bound.iter().any(|n| matches!(names.name(*n), "pathlib" | "Path" | "io" | "gzip" | "codecs" | "tempfile")));
+    let mut g = Gen { names, sc, codes: vec![], globals, gmap, f: vec![], future_ann, captures: false, clear: finalize || files };
     g.enter(0, s::module_name, String::new(), false);
     let n = body.len();
     for (i, x) in body.iter().enumerate() {
@@ -1796,7 +1799,7 @@ impl<'a> Gen<'a, '_> {
             }
         }
         self.release(m);
-        if self.finalize { self.op(Op::Final { from: m }) }
+        if self.clear { self.op(Op::Final { from: m }) }
         Ok(())
     }
 

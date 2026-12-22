@@ -1,0 +1,37 @@
+['a.txt', 'dir/b.txt', 'dir/', 'fixed.bin', 'é.txt']
+True b'PK\x03\x04'
+['a.txt', 'dir/b.txt', 'dir/', 'fixed.bin', 'é.txt'] None
+a.txt 5 5 0 3504355690 False 25165824
+dir/b.txt 200 10 8 4198249468 False 25165824
+dir/ 0 0 0 0 True 1107099664
+fixed.bin 3 3 0 139757951 False 27525120
+é.txt 12 12 0 489674104 False 25165824
+b'alpha' b'beta beta be' b'unicode name'
+(2001, 2, 3, 4, 5, 6) <ZipInfo filename='fixed.bin' filemode='?rw-r--r--' file_size=3>
+<ZipInfo filename='dir/b.txt' compress_type=deflate filemode='?rw-------' file_size=200 compress_size=10>
+<ZipInfo filename='dir/' filemode='drwxrwxr-x' external_attr=0x10>
+b'alpha'
+! KeyError "There is no item named 'missing' in the archive"
+! KeyError "There is no item named 'missing' in the archive"
+! ValueError write() requires mode 'w', 'x', or 'a'
+! ValueError Attempt to use ZIP archive that was already closed
+True
+122 b'.txtPK\x05\x06\x00\x00\x00\x00\x01\x00\x01\x003\x00\x00\x00-\x00\x00\x00\x04\x00note'
+b'note'
+['one.txt', 'sub/two.txt', 'renamed.txt', 'added.txt', 'streamed.txt']
+[b'one\none\n', b'two', b'one\none\n', b'later', b'part1 pa']
+True
+lib_zip_tmp/unpacked ['added.txt', 'one.txt', 'renamed.txt', 'streamed.txt']
+lib_zip_tmp/unpacked/sub ['two.txt']
+two
+True
+False
+False
+! BadZipFile File is not a zip file
+! FileNotFoundError [Errno 2] No such file or directory: 'lib_zip_tmp/nope.zip'
+! ValueError ZipFile requires mode 'r', 'w', 'x', or 'a'
+! FileExistsError [Errno 17] File exists: 'lib_zip_tmp/out.zip'
+made.zip
+['one.txt', 'sub/', 'sub/two.txt']
+['one.txt', 'sub']
+True 0 8

@@ -1,0 +1,42 @@
+'lib_shutil_tmp/out/a.txt'
+'lib_shutil_tmp/out/a2.txt'
+'lib_shutil_tmp/out/b.log'
+'lib_shutil_tmp/out/a3.txt'
+'alpha'
+! SameFileError 'lib_shutil_tmp/src/a.txt' and 'lib_shutil_tmp/src/a.txt' are the same file
+! SameFileError 'lib_shutil_tmp/src/a.txt' and 'lib_shutil_tmp/src/a.txt' are the same file
+! FileNotFoundError [Errno 2] No such file or directory: 'lib_shutil_tmp/none'
+! IsADirectoryError [Errno 21] Is a directory: 'lib_shutil_tmp/out'
+! FileNotFoundError [Errno 2] No such file or directory: 'lib_shutil_tmp/nodir/a'
+True
+[('lib_shutil_tmp/out', [], ['a.txt', 'a2.txt', 'a3.txt', 'b.log'])]
+'lib_shutil_tmp/copy'
+[('lib_shutil_tmp/copy', ['inner'], ['a.txt', 'b.log']), ('lib_shutil_tmp/copy/inner', [], ['c.txt'])]
+'lib_shutil_tmp/copy'
+'lib_shutil_tmp/filtered'
+[('lib_shutil_tmp/filtered', [], ['a.txt'])]
+exists
+missing source
+'lib_shutil_tmp/copy/moved.txt'
+'lib_shutil_tmp/filtered/moved.txt'
+'lib_shutil_tmp/filtered/b.log'
+'lib_shutil_tmp/out/filtered'
+[('lib_shutil_tmp/out', ['filtered'], ['a.txt', 'a2.txt', 'a3.txt', 'b.log']), ('lib_shutil_tmp/out/filtered', [], ['a.txt', 'b.log', 'moved.txt'])]
+'lib_shutil_tmp/renamed'
+[('lib_shutil_tmp/renamed', ['inner'], []), ('lib_shutil_tmp/renamed/inner', [], ['c.txt'])]
+! Error Destination path 'lib_shutil_tmp/out/a.txt' already exists
+missing source
+! Error Cannot move a directory 'lib_shutil_tmp/renamed' into itself 'lib_shutil_tmp/renamed/inner'.
+False
+100000
+b'0123456789'
+None
+os.terminal_size(columns=80, lines=24)
+100
+(80, 24)
+! FileNotFoundError [Errno 2] No such file or directory: 'lib_shutil_tmp/absent'
+None
+! NotADirectoryError [Errno 20] Not a directory: 'lib_shutil_tmp/a.txt'
+[('lib_shutil_tmp/absent', 'FileNotFoundError')]
+False True
+False

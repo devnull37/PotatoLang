@@ -1,0 +1,5 @@
+<urlopen error boom> boom True ('boom',)
+HTTP Error 404: Not Found 404 Not Found http://example.invalid/x http://example.invalid/x {'A': 'b'} 404 <HTTPError 404: 'Not Found'>
+True True True
+<urlopen error short> (b'', None)
+caught HTTP Error 500: Server Error

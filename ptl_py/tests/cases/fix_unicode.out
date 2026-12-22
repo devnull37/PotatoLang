@@ -1,0 +1,62 @@
+'\u2460' True False True False True False False False False
+'\xb2' True False True False True False False False False
+'\xbd' False False True False True False False False False
+'\u4e00' False False True True True False False False True
+'\u216b' False False True False True True False True True
+'\u01c8' False False False True True False False True True
+'A\u01c8' False False False True True False False False True
+'\u01c8a' False False False True True False False True True
+'\u2118' False False False False False False False False True
+'a\xbd' False False False False True False True False False
+'a\u0301' False False False False False False True False True
+'\ufb01' False False False True True False True False True
+'\xdf' False False False True True False True False True
+'\u1e9e' False False False True True True False True True
+'\u1fb3' False False False True True False True False True
+'\u01c5' False False False True True False False True True
+'\u0130' False False False True True True False True True
+'\u0131' False False False True True False True False True
+'\xb5' False False False True True False True False True
+'\u03c2' False False False True True False True False True
+'\u03a3\u03af\u03c3\u03c5\u03c6\u03bf\u03c2' False False False True True False False True True
+'\u4e2da b' False False False False False False True False False
+'caf\xe9 au lait' False False False False False False True False False
+'ABC' False False False True True True False False True
+'Hello World' False False False False False False False True False
+'x1' False False False False True False True False True
+'_a' False False False False False False True False True
+'1a' False False False False True False True False False
+'\u10d0' False False False True True False True False True
+'\u24d0' False False False False False False True False False
+'\u0663' True True True False True False False False False
+'\u2460' '\u2460' '\u2460' '\u2460' '\u2460' '\u2460' '\u2460'
+'\xb2' '\xb2' '\xb2' '\xb2' '\xb2' '\xb2' '\xb2'
+'\xbd' '\xbd' '\xbd' '\xbd' '\xbd' '\xbd' '\xbd'
+'\u4e00' '\u4e00' '\u4e00' '\u4e00' '\u4e00' '\u4e00' '\u4e00'
+'\u216b' '\u217b' '\u216b' '\u216b' '\u217b' '\u216b' '\u217b'
+'\u01c8' '\u01c9' '\u01c8' '\u01c8' '\u01c8' '\u01c7' '\u01c9'
+'A\u01c8' 'a\u01c9' 'A\u01c9' 'A\u01c9' 'a\u01c8' 'A\u01c7' 'a\u01c9'
+'\u01c8a' '\u01c9a' '\u01c8a' '\u01c8a' '\u01c8A' '\u01c7A' '\u01c9a'
+'\u2118' '\u2118' '\u2118' '\u2118' '\u2118' '\u2118' '\u2118'
+'a\xbd' 'a\xbd' 'A\xbd' 'A\xbd' 'A\xbd' 'A\xbd' 'a\xbd'
+'a\u0301' 'a\u0301' 'A\u0301' 'A\u0301' 'A\u0301' 'A\u0301' 'a\u0301'
+'\ufb01' 'fi' 'Fi' 'Fi' 'FI' 'FI' '\ufb01'
+'\xdf' 'ss' 'Ss' 'Ss' 'SS' 'SS' '\xdf'
+'\u1e9e' 'ss' '\u1e9e' '\u1e9e' '\xdf' '\u1e9e' '\xdf'
+'\u1fb3' '\u03b1\u03b9' '\u1fbc' '\u1fbc' '\u0391\u0399' '\u0391\u0399' '\u1fb3'
+'\u01c5' '\u01c6' '\u01c5' '\u01c5' '\u01c5' '\u01c4' '\u01c6'
+'\u0130' 'i\u0307' '\u0130' '\u0130' 'i\u0307' '\u0130' 'i\u0307'
+'\u0131' '\u0131' 'I' 'I' 'I' 'I' '\u0131'
+'\xb5' '\u03bc' '\u039c' '\u039c' '\u039c' '\u039c' '\xb5'
+'\u03c2' '\u03c3' '\u03a3' '\u03a3' '\u03a3' '\u03a3' '\u03c2'
+'\u03a3\u03af\u03c3\u03c5\u03c6\u03bf\u03c2' '\u03c3\u03af\u03c3\u03c5\u03c6\u03bf\u03c3' '\u03a3\u03af\u03c3\u03c5\u03c6\u03bf\u03c2' '\u03a3\u03af\u03c3\u03c5\u03c6\u03bf\u03c2' '\u03c3\u038a\u03a3\u03a5\u03a6\u039f\u03a3' '\u03a3\u038a\u03a3\u03a5\u03a6\u039f\u03a3' '\u03c3\u03af\u03c3\u03c5\u03c6\u03bf\u03c2'
+'\u4e2da b' '\u4e2da b' '\u4e2dA B' '\u4e2da b' '\u4e2dA B' '\u4e2dA B' '\u4e2da b'
+'caf\xe9 au lait' 'caf\xe9 au lait' 'Caf\xe9 Au Lait' 'Caf\xe9 au lait' 'CAF\xc9 AU LAIT' 'CAF\xc9 AU LAIT' 'caf\xe9 au lait'
+'ABC' 'abc' 'Abc' 'Abc' 'abc' 'ABC' 'abc'
+'Hello World' 'hello world' 'Hello World' 'Hello world' 'hELLO wORLD' 'HELLO WORLD' 'hello world'
+'x1' 'x1' 'X1' 'X1' 'X1' 'X1' 'x1'
+'_a' '_a' '_A' '_a' '_A' '_A' '_a'
+'1a' '1a' '1A' '1a' '1A' '1A' '1a'
+'\u10d0' '\u10d0' '\u10d0' '\u10d0' '\u1c90' '\u1c90' '\u10d0'
+'\u24d0' '\u24d0' '\u24b6' '\u24b6' '\u24b6' '\u24b6' '\u24d0'
+'\u0663' '\u0663' '\u0663' '\u0663' '\u0663' '\u0663' '\u0663'

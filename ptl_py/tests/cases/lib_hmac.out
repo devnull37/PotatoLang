@@ -1,0 +1,24 @@
+8b5f48702995c1598c573db1e21866a9b825d4a794d169d7060a03605796360b 32 64 hmac-sha256
+md5 b255fa2d3dde32b018ea9d711b6bdb0f 16 64
+08fe69d2c5c00657b406e720 b255fa2d3dde32b018ea9d71
+sha1 290a41cc2aa7f6c5182a9d979c5578c330ccd07f 20 64
+1a68dcfe15b9f313bd76a5f3 290a41cc2aa7f6c5182a9d97
+sha224 22dd157b3193cbcd73273c7d70c3d7757bb899e2d1c1a288 28 64
+a32cede3523cc61004592b04 22dd157b3193cbcd73273c7d
+sha384 4647574070385fe67d783958b7c0d070220d63ee5fe15d44 48 128
+b9ca3f8ef9fefd5aa7500731 4647574070385fe67d783958
+sha512 f36f1f979d9fef597f71937598bceb8f38c650c1ffeabc47 64 128
+69c799ab7bc374de7efa6315 f36f1f979d9fef597f719375
+SHA256 b0f98def20c6efb0d043427daa2b9351c7aee9143b5b3194 32 64
+967cd4d6db9557a29895efc8 b0f98def20c6efb0d043427d
+203d1e5cedd2d18f8c5a3beff0bd9c1ebcb97097dfcb288c46b00c9227fde2c0
+f42bb0eeb018ebbd4597ae7213711ec60760843f
+! TypeError key: expected bytes or bytearray, but got 'str'
+! TypeError Missing required argument 'digestmod'.
+True
+False
+True
+! TypeError comparing strings with non-ASCII characters is not supported
+! TypeError a bytes-like object is required, not 'str'
+! TypeError a bytes-like object is required, not 'int'
+True

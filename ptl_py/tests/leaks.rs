@@ -10,7 +10,7 @@ fn resident() -> usize {
 }
 fn run(src: &str) {
     let mut cfg = SandboxConfig::default();
-    cfg.limits.fuel = Some(5_000_000);
+    cfg.limits.fuel = Some(300_000);
     let mut host = SandboxHost::new(&cfg, VirtualFs::new());
     let _guard = sandbox::enter(cfg);
     let p = ptl_py::compile(src).unwrap_or_else(|e| panic!("{}: {src}", e.message));

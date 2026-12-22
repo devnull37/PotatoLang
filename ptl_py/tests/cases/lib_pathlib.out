@@ -1,0 +1,181 @@
+'' PurePosixPath('.') . () '' '' '' []   False PurePosixPath('.') 0 []
+'.' PurePosixPath('.') . () '' '' '' []   False PurePosixPath('.') 0 []
+'/' PurePosixPath('/') / ('/',) '' '' '' [] / / True PurePosixPath('/') 0 []
+'//' PurePosixPath('//') // ('//',) '' '' '' [] // // True PurePosixPath('//') 0 []
+'///x' PurePosixPath('/x') /x ('/', 'x') 'x' 'x' '' [] / / True PurePosixPath('/') 1 [PurePosixPath('/')]
+'//a/b' PurePosixPath('//a/b') //a/b ('//', 'a', 'b') 'b' 'b' '' [] // // True PurePosixPath('//a') 2 [PurePosixPath('//a'), PurePosixPath('//')]
+'a' PurePosixPath('a') a ('a',) 'a' 'a' '' []   False PurePosixPath('.') 1 [PurePosixPath('.')]
+'a/b' PurePosixPath('a/b') a/b ('a', 'b') 'b' 'b' '' []   False PurePosixPath('a') 2 [PurePosixPath('a'), PurePosixPath('.')]
+'a//b/./c/' PurePosixPath('a/b/c') a/b/c ('a', 'b', 'c') 'c' 'c' '' []   False PurePosixPath('a/b') 3 [PurePosixPath('a/b'), PurePosixPath('a'), PurePosixPath('.')]
+'/a/b/c.tar.gz' PurePosixPath('/a/b/c.tar.gz') /a/b/c.tar.gz ('/', 'a', 'b', 'c.tar.gz') 'c.tar.gz' 'c.tar' '.gz' ['.tar', '.gz'] / / True PurePosixPath('/a/b') 3 [PurePosixPath('/a/b'), PurePosixPath('/a'), PurePosixPath('/')]
+'.bashrc' PurePosixPath('.bashrc') .bashrc ('.bashrc',) '.bashrc' '.bashrc' '' []   False PurePosixPath('.') 1 [PurePosixPath('.')]
+'..' PurePosixPath('..') .. ('..',) '..' '..' '' []   False PurePosixPath('.') 1 [PurePosixPath('.')]
+'../x' PurePosixPath('../x') ../x ('..', 'x') 'x' 'x' '' []   False PurePosixPath('..') 2 [PurePosixPath('..'), PurePosixPath('.')]
+'a.' PurePosixPath('a.') a. ('a.',) 'a.' 'a.' '' []   False PurePosixPath('.') 1 [PurePosixPath('.')]
+'..a.b' PurePosixPath('..a.b') ..a.b ('..a.b',) '..a.b' '..a' '.b' ['.b']   False PurePosixPath('.') 1 [PurePosixPath('.')]
+'x/.hidden.txt' PurePosixPath('x/.hidden.txt') x/.hidden.txt ('x', '.hidden.txt') '.hidden.txt' '.hidden' '.txt' ['.txt']   False PurePosixPath('x') 2 [PurePosixPath('x'), PurePosixPath('.')]
+'sp ace/é.py' PurePosixPath('sp ace/é.py') sp ace/é.py ('sp ace', 'é.py') 'é.py' 'é' '.py' ['.py']   False PurePosixPath('sp ace') 2 [PurePosixPath('sp ace'), PurePosixPath('.')]
+'a/..' PurePosixPath('a/..') a/.. ('a', '..') '..' '..' '' []   False PurePosixPath('a') 2 [PurePosixPath('a'), PurePosixPath('.')]
+'./a' PurePosixPath('a') a ('a',) 'a' 'a' '' []   False PurePosixPath('.') 1 [PurePosixPath('.')]
+'a/b.c/d' PurePosixPath('a/b.c/d') a/b.c/d ('a', 'b.c', 'd') 'd' 'd' '' []   False PurePosixPath('a/b.c') 3 [PurePosixPath('a/b.c'), PurePosixPath('a'), PurePosixPath('.')]
+PurePosixPath('/srv/data/x.txt')
+PurePosixPath('/srv/data/s.csv')
+PurePosixPath('/srv/data/report.final.md')
+PurePosixPath('/srv/data/report.final')
+! ValueError Invalid suffix 'md'
+! ValueError Invalid suffix '.'
+! ValueError Invalid name ''
+! ValueError Invalid name 'a/b'
+! ValueError PurePosixPath('/srv/data/report.final.csv') has a non-empty suffix
+! ValueError PurePosixPath('.') has an empty name
+! ValueError PurePosixPath('/') has an empty name
+PurePosixPath('/srv/data')
+PurePosixPath('/')
+(PurePosixPath('/srv'), PurePosixPath('/'))
+! IndexError 9
+<PurePosixPath.parents>
+PurePosixPath('data/report.final.csv')
+PurePosixPath('report.final.csv')
+! ValueError '/srv/data/report.final.csv' is not in the subpath of '/var'
+PurePosixPath('../../srv/data/report.final.csv')
+! ValueError '/srv/data/report.final.csv' and 'rel' have different anchors
+! ValueError '..' segment in 'c/..' cannot be walked
+True
+False
+True
+PurePosixPath('/srv/data/report.final.csv/x/y/z')
+PurePosixPath('/etc')
+PurePosixPath('/srv/data/report.final.csv/q/r/s')
+PurePosixPath('top/r')
+! TypeError unsupported operand type(s) for /: 'PurePosixPath' and 'int'
+! TypeError unsupported operand type(s) for /: 'int' and 'PurePosixPath'
+! TypeError argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'int'
+! TypeError argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'bytes'
+PurePosixPath('/b/c')
+PurePosixPath('a/b')
+'/srv/data/report.final.csv'
+'/srv/data/report.final.csv'
+'file:///srv/data/report.final.csv'
+'file:///a%20b/%C3%A9%23'
+! ValueError relative path can't be expressed as a file URI
+('*.csv', True)
+('data/*', True)
+('srv/*/*.csv', True)
+('/srv/*', False)
+('/*.csv', False)
+('report*', True)
+('*.CSV', False)
+('r?port.[!x]*', True)
+('**', True)
+('data/**', True)
+! ValueError empty pattern
+True
+('/srv/**', True)
+('/srv/**/*.csv', True)
+('**/*.csv', True)
+('*.csv', False)
+('/srv/*/report*', True)
+('/**', True)
+('srv/**', False)
+('/srv/data/report.final.csv', True)
+('**', True)
+True
+True
+[PurePosixPath('/z'), PurePosixPath('A'), PurePosixPath('a'), PurePosixPath('a/c'), PurePosixPath('a.b'), PurePosixPath('b')]
+True False True
+1 True
+! TypeError '<' not supported between instances of 'PurePosixPath' and 'str'
+1 True True PosixPath
+/srv/data/report.final.csv|PurePosixPath('/srv/data/report.f /SRV/DATA/REPORT.FINAL.CSV report.final.csv /srv/data/report.final.csv/b ('/srv/data/report.final', '.csv')
+PureWindowsPath('c:/Users/a.txt') c:\Users\a.txt ('c:\\', 'Users', 'a.txt') c: '\\' a.txt True
+PureWindowsPath('C:/x/y') C:\x\y ('C:\\', 'x', 'y') C: '\\' y True
+PureWindowsPath('c:rel') c:rel ('c:', 'rel') c: '' rel False
+PureWindowsPath('//srv/share/f') \\srv\share\f ('\\\\srv\\share\\', 'f') \\srv\share '\\' f True
+PureWindowsPath('//srv/share/') \\srv\share\ ('\\\\srv\\share\\',) \\srv\share '\\'  True
+PureWindowsPath('a/b') a\b ('a', 'b')  '' b False
+PureWindowsPath('/top') \top ('\\', 'top')  '\\' top False
+PureWindowsPath('.') . ()  ''  False
+True d:y c:\y c:\x\y True a/b
+MyPath A/B MyPath A/B.Q MyPath('a/b')
+False False
+! FileExistsError [Errno 17] File exists: 'lib_pathlib_tmp'
+None
+! FileNotFoundError [Errno 2] No such file or directory: 'lib_pathlib_tmp/x/y'
+None
+True
+12
+'hello\nworld\n'
+3
+b'\x00\x01\x02'
+3
+8
+2
+'é€'
+None
+None
+! FileExistsError [Errno 17] File exists: 'lib_pathlib_tmp/.hidden'
+! FileNotFoundError [Errno 2] No such file or directory: 'lib_pathlib_tmp/no/f'
+! NotADirectoryError [Errno 20] Not a directory: 'lib_pathlib_tmp/a.txt/f'
+! TypeError data must be str, not int
+! FileNotFoundError [Errno 2] No such file or directory: 'lib_pathlib_tmp/nope'
+! IsADirectoryError [Errno 21] Is a directory: 'lib_pathlib_tmp/x'
+! FileNotFoundError [Errno 2] No such file or directory: 'lib_pathlib_tmp/nope'
+! FileNotFoundError [Errno 2] No such file or directory: 'lib_pathlib_tmp/nope'
+! NotADirectoryError [Errno 20] Not a directory: 'lib_pathlib_tmp/a.txt'
+! FileExistsError [Errno 17] File exists: 'lib_pathlib_tmp/a.txt'
+! FileExistsError [Errno 17] File exists: 'lib_pathlib_tmp/a.txt'
+! NotADirectoryError [Errno 20] Not a directory: 'lib_pathlib_tmp/a.txt/sub'
+['hello', 'world']
+['hello', 'world', 'more']
+[PosixPath('lib_pathlib_tmp/.hidden'), PosixPath('lib_pathlib_tmp/a.txt'), PosixPath('lib_pathlib_tmp/b.bin'), PosixPath('lib_pathlib_tmp/empty'), PosixPath('lib_pathlib_tmp/x')]
+('*', ['lib_pathlib_tmp/.hidden', 'lib_pathlib_tmp/a.txt', 'lib_pathlib_tmp/b.bin', 'lib_pathlib_tmp/empty', 'lib_pathlib_tmp/x'])
+('*.txt', ['lib_pathlib_tmp/a.txt'])
+('*.py', [])
+('**', ['lib_pathlib_tmp', 'lib_pathlib_tmp/.hidden', 'lib_pathlib_tmp/a.txt', 'lib_pathlib_tmp/b.bin', 'lib_pathlib_tmp/empty', 'lib_pathlib_tmp/x', 'lib_pathlib_tmp/x/c.py', 'lib_pathlib_tmp/x/y', 'lib_pathlib_tmp/x/y/d.py'])
+('**/*', ['lib_pathlib_tmp/.hidden', 'lib_pathlib_tmp/a.txt', 'lib_pathlib_tmp/b.bin', 'lib_pathlib_tmp/empty', 'lib_pathlib_tmp/x', 'lib_pathlib_tmp/x/c.py', 'lib_pathlib_tmp/x/y', 'lib_pathlib_tmp/x/y/d.py'])
+('**/*.py', ['lib_pathlib_tmp/x/c.py', 'lib_pathlib_tmp/x/y/d.py'])
+('x/*', ['lib_pathlib_tmp/x/c.py', 'lib_pathlib_tmp/x/y'])
+('*/', ['lib_pathlib_tmp/empty', 'lib_pathlib_tmp/x'])
+('**/', ['lib_pathlib_tmp', 'lib_pathlib_tmp/empty', 'lib_pathlib_tmp/x', 'lib_pathlib_tmp/x/y'])
+('x', ['lib_pathlib_tmp/x'])
+('nothing', [])
+('x/c.py', ['lib_pathlib_tmp/x/c.py'])
+('.*', ['lib_pathlib_tmp/.hidden'])
+('*/*.py', ['lib_pathlib_tmp/x/c.py'])
+('[ab].*', ['lib_pathlib_tmp/a.txt', 'lib_pathlib_tmp/b.bin'])
+('?.txt', ['lib_pathlib_tmp/a.txt'])
+('a.txt/', [])
+('**/y/*', ['lib_pathlib_tmp/x/y/d.py'])
+[PosixPath('lib_pathlib_tmp/x/c.py'), PosixPath('lib_pathlib_tmp/x/y/d.py')]
+[PosixPath('lib_pathlib_tmp/x/y')]
+[PosixPath('lib_pathlib_tmp/a.txt')]
+! ValueError Unacceptable pattern: PosixPath('.')
+! NotImplementedError Non-relative patterns are unsupported
+[('lib_pathlib_tmp', ['empty', 'x'], ['.hidden', 'a.txt', 'b.bin']), ('lib_pathlib_tmp/empty', [], []), ('lib_pathlib_tmp/x', ['y'], ['c.py']), ('lib_pathlib_tmp/x/y', [], ['d.py'])]
+['lib_pathlib_tmp/x/y', 'lib_pathlib_tmp/x']
+[]
+True False False False
+True
+True
+PosixPath('lib_pathlib_tmp/a.txt')
+strict: missing
+'q'
+True
+True
+PosixPath('lib_pathlib_tmp/r.txt')
+PosixPath('lib_pathlib_tmp/b.bin')
+'hello\nworld\nmore\n'
+PosixPath('lib_pathlib_tmp/b.bin')
+True
+! FileNotFoundError [Errno 2] No such file or directory: 'lib_pathlib_tmp/nope' -> 'lib_pathlib_tmp/z'
+PosixPath('lib_pathlib_tmp/moved')
+[PosixPath('lib_pathlib_tmp/moved/c.py'), PosixPath('lib_pathlib_tmp/moved/y/d.py')]
+! FileNotFoundError [Errno 2] No such file or directory: 'lib_pathlib_tmp/nope'
+None
+! IsADirectoryError [Errno 21] Is a directory: 'lib_pathlib_tmp/moved'
+! OSError [Errno 39] Directory not empty: 'lib_pathlib_tmp/moved'
+! NotADirectoryError [Errno 20] Not a directory: 'lib_pathlib_tmp/b.bin'
+None
+False
+False
+! UnsupportedOperation cannot instantiate 'WindowsPath' on your system

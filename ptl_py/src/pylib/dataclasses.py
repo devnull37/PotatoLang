@@ -413,6 +413,10 @@ def _process(cls, params):
         cls.__match_args__ = tuple([f.name for f in std])
     if '__replace__' not in cls.__dict__:
         cls.__replace__ = _replace
+    if params.slots:
+        if '__slots__' in cls.__dict__:
+            raise TypeError('%s already specifies __slots__' % cls.__name__)
+        cls.__slots__ = tuple([f.name for f in real])
     return cls
 
 

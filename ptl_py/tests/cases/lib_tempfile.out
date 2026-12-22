@@ -1,0 +1,24 @@
+True True True True
+True True True
+True True True
+via fd
+b'raw bytes'
+! OSError [Errno 9] Bad file descriptor
+True True
+['a,b', '1,2']
+['line one', 'line two']
+2
+line one
+False
+b'binary'
+['abc\n', 'def\n']
+b'\x01\x02'
+5
+123456789012345
+['x.txt', 'y']
+False
+True True
+False
+tmp True
+no such dir
+False

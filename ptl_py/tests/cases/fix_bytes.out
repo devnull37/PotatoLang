@@ -1,0 +1,27 @@
+replace (b'one 2  three two one', b'0ne tw0  three tw0 0ne', b'-a-b-c-', b'-a-bc')
+split ([b'one', b'two', b'three', b'two', b'one'], [b'one', b'two  three two one'], [b'one ', b'  three ', b' one'], [b'one', b'two', b' three two one'])
+rsplit ([b'one two  three two', b'one'], [b'one two  three ', b' one'], [b'a,b', b'c'], [b'x'])
+splitlines ([b'a', b'b', b'c', b'd'], [b'a\n', b'b\r\n'], [b'a\x0bb'])
+startswith (True, True, True, True)
+find (4, 15, 15, 6, 4, 3, -1)
+hex ('01:02:03:04:05', '01-0203-0405', '0102 0304 05', '61.62', '6162')
+case (b'Hello World', b'hEllO', b'Abc de', True, True, False)
+pad (b'007', b'-007', b'a   bb  c', b'**ab**', b'  ab', [b'a', b'b'])
+strip (b'xy', b'yxx', b'xxy')
+translate (b'xyc', b'bc', b'aC')
+partition ((b'k', b'=', b'v'), (b'', b'', b'k=v'))
+empty sep ValueError empty separator
+bad table ValueError translation table must be 256 characters long
+bytearray ([bytearray(b'a'), bytearray(b'b c')], bytearray(b'aBBc'), '61-62', bytearray(b'AB'))
+percent b (b'k=v', b'   ab|', b'ab   |')
+percent c (b'Ab', b'3 002.5 ff', b"'\\xe9' b'x'")
+percent key b'5'
+percent bytearray bytearray(b'9!')
+percent str arg TypeError %b requires a bytes-like object, or an object that implements __bytes__, not 'str'
+percent c range OverflowError %c arg not in range(256)
+fromkeys {'a': 0, 'b': 0}
+maketrans 'zbc'
+from_bytes 256
+fromhex (b'\xde\xad\xbe\xef', bytearray(b'\x00\xff'), 3.0)
+subclass from_bytes 'Money'
+hasattr True True True

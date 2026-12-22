@@ -1,0 +1,50 @@
+A(3) B(4) 3 9 2 2 A(4) B(6) 2 3 6 doc True True True A(7) A(4) A(4) 3 6 True ('called', (1, 2)) False [0, 1, 2] 1 [A(1), A(3)] A(3)
+10 {'x': 10} {'x': 4, 'y': 5} True True True (<class '__main__.B'>, <class '__main__.A'>, <class 'object'>) (<class '__main__.A'>,) B False 7
+A.st() missing 1 required positional argument: 'a'
+A.__init__() missing 1 required positional argument: 'x'
+'A' object has no attribute 'nope'
+type object 'A' has no attribute 'nope'
+property 'r' of 'P' object has no setter
+'S' object has no attribute 'c' and no __dict__ for setting new attributes
+'S' object has no attribute 'b'
+name d
+set 5
+('get', False, 'E') ('get', True, 'E')
+FOO 8
+['M4', 'M2', 'M3', 'M1'] ['M4', 'M2', 'M3', 'M1', 'object']
+Cannot create a consistent method resolution order (MRO) for bases M1, M2
+um True 42 Meta
+[('S1', 't')]
+True
+[1, 2, 3, 4] 10 4 True [2, 3, 4] list True []
+{'a': 1, 'b': 2} zzzz None 2
+106 10 7 I 12
+HI! ab 3 True 1
+5.0 (1, 2) 1 True
+True True True
+unsupported operand type(s) for +: 'Cmp' and 'int'
+'<' not supported between instances of 'P' and 'P'
+<abc> <x> str! str!   str!
+3 c 0x2 range(0, 2) [0, 0]
+[1, 2, 3] [1, 2, 3] 6 True {1: 'a', 2: 'b', 3: 'c'}
+[0, 1, 4] True [0, 1, 4]
+5 T T(2)
+[1, 2] mat neg inv slice(1, 2, None) (1, 2) Ellipsis slice(None, None, 3)
+del 5
+set a 3
+set 0 1
+Pt(x=1, y=2, tags=[]) True True {'x': 1, 'y': 2, 'tags': []} Pt(x=9, y=2, tags=[]) {'x': <class 'int'>, 'y': <class 'int'>, 'tags': <class 'list'>}
+FrozenInstanceError cannot assign to field 'a'
+1
+Color.RED <Color.GREEN: 2> Color.GREEN Color.RED 1 [<Color.RED: 1>, <Color.GREEN: 2>] True red False 2 True
+9 is not a valid Color
+2 True 1 1 20 True
+Can't instantiate abstract class Shape without an implementation for abstract methods 'area', 'nm'
+4 True
+[1]
+True False
+NT(a=1, b='z') z {'a': 2, 'b': 'q'}
+{'a': 1}
+3 4
+Alias
+__init__ A.get True True __main__ True True False

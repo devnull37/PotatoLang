@@ -139,7 +139,7 @@ fn deep_values_never_overflow_the_stack() {
             std::thread::Builder::new().stack_size(2 << 20).spawn_scoped(s, || loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(level) = LEVELS.get(i / USES.len()) else { return };
-                run(&format!("{SETUP}x = deep(N, lambda x: {level}, [1])\n{}\n", USES[i % USES.len()]), 3_000_000);
+                run(&format!("{SETUP}x = deep(N, lambda x: {level}, [1])\n{}\n", USES[i % USES.len()]), 200_000);
             }).unwrap();
         }
     });
@@ -158,7 +158,7 @@ fn every_endless_loop_stops_on_the_budget() {
         let src = format!("{endless}{tail}\n");
         let t = Instant::now();
         let mut cfg = SandboxConfig::default();
-        cfg.limits.fuel = Some(1_000_000);
+        cfg.limits.fuel = Some(100_000);
         cfg.limits.memory_bytes = Some(64 << 20);
         let mut host = SandboxHost::new(&cfg, VirtualFs::new());
         let guard = sandbox::enter(cfg);

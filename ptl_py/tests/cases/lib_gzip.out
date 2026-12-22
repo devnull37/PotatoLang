@@ -1,0 +1,21 @@
+1f8b08000000000002ff4bafca2c50c84d5528c8494d2c4ed5514887f213d31333f3b8d229900500284f66db5a000000
+True 1f8b08000500000004ff4b040043beb7e801000000
+b'again\nsecond'
+True b''
+10 3
+1f8b08000000000002ffaba88001ae4a2e00b91f14140d000000
+b'xxx' b'xxxxxxx\n' b'y\n' b'' 0
+[b'line 1\n', b'line 2\n']
+[b'line 1\n', b'line 2\n', b'line 3\n']
+héllo
+printed 1
+'héllo\n' 'printed 1\n'
+[['a', 'b'], ['1', '2'], ['3', '4']]
+{'k': [1, 2]}
+1f8b0808
+True
+! BadGzipFile Not a gzipped file (b'no')
+! EOFError Compressed file ended before the end-of-stream marker was reached
+! BadGzipFile CRC check failed
+! ValueError Argument 'encoding' not supported in binary mode
+True

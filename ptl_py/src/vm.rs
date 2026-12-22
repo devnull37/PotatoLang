@@ -105,6 +105,9 @@ impl std::ops::Deref for Vm<'_> { type Target = State; #[inline] fn deref(&self)
 impl std::ops::DerefMut for Vm<'_> { #[inline] fn deref_mut(&mut self) -> &mut State { &mut self.st } }
 
 const CHUNK: u64 = 20_000;
+/// Engine steps (about one instruction each) per unit of sandbox fuel, so that one unit is about
+/// one round of a small loop or one call, as on the typed engine.
+pub const STEPS: u64 = 16;
 
 /// Marks a traceback entry whose text is that of a session turn (the low bits).
 const OLD_TEXT: u32 = 1 << 31;
@@ -178,7 +181,7 @@ impl<'h> Vm<'h> {
     pub fn refill(&mut self) -> R<()> {
         while self.st.fuel < 0 {
             let want = CHUNK.max((-self.st.fuel) as u64);
-            self.st.fuel += sandbox::grant(want)? as i64;
+            self.st.fuel += (sandbox::grant(want.div_ceil(STEPS))? * STEPS) as i64;
         }
         Ok(())
     }
@@ -275,17 +278,20 @@ impl<'h> Vm<'h> {
         let md = &mut self.st.mods[m as usize];
         // globals of a unit are the module's slots, in order
         for (i, n) in unit.globals.iter().enumerate() {
-            if i < md.names.len() { debug_assert_eq!(md.names[i], *n) } else { md.slot(*n); }
+            if i < md.names.len() { assert_eq!(md.names[i], *n, "global slots") } else { md.slot(*n); }
         }
         if let Some(i) = md.map.get(&s::__name__).map(|i| *i as usize) { if md.g[i].unbound() { md.g[i] = Val::str(&md.name) } }
         let main = unit.main;
         // the docstring, and the script's own path where the program names it
         let doc = unit.codes[main].doc.as_ref().map(|d| Val::str(d));
-        let i = md.slot(s::__doc__) as usize;
-        if doc.is_some() || md.g[i].unbound() { md.g[i] = doc.unwrap_or(Val::None) }
+        // (no new slot in the main module: units that are compiled already count on its slots)
+        let i = if m == 0 { md.map.get(&s::__doc__).map(|i| *i as usize) } else { Some(md.slot(s::__doc__) as usize) };
+        if let Some(i) = i { if doc.is_some() || md.g[i].unbound() { md.g[i] = doc.unwrap_or(Val::None) } }
         if let (0, Some(i)) = (m, md.map.get(&s::__file__).map(|i| *i as usize)) {
             if md.g[i].unbound() { md.g[i] = self.st.argv.first().map_or(Val::None, |p| Val::str(p)) }
         }
+        let builtins = m == 0 && md.map.get(&s::__builtins__).is_some_and(|i| md.g[*i as usize].unbound());
+        if builtins { if let Ok(b) = self.load("builtins") { self.st.mods[0].set(s::__builtins__, Val::Module(b)) } }
         let sib = Rc::new(RefCell::new(vec![None; unit.codes.len()]));
         self.st.bound.push(sib.clone());
         Self::code_rt(&unit, main, m, &sib)

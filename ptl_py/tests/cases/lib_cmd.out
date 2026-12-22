@@ -1,0 +1,52 @@
+Welcome
+
+Documented commands (type help <topic>):
+========================================
+add  help  show
+
+Miscellaneous help topics:
+==========================
+topic
+
+Undocumented commands:
+======================
+EOF  quit  secret  shell
+
+3
+6
+total=6
+Add numbers to the total.
+Usage: add 1 2
+    (indented)
+custom show help
+About a topic
+*** No help on secret
+*** No help on nope
+Add numbers to the total.
+Usage: add 1 2
+    (indented)
+shell(ls -l)
+*** Unknown syntax: bogus thing
+shh
+shh
+*** Unknown syntax: .x
+
+Custom intro
+> 5
+> total=5
+> 
+pre
+(Cmd) got EOF
+post 'EOF' True
+done
+('help', 'foo bar', 'help foo bar') (None, None, '!x') ('run', 'fast', 'run  fast') (None, None, '')
+command_00  command_04  command_08  command_12  command_16  command_20
+command_01  command_05  command_09  command_13  command_17  command_21
+command_02  command_06  command_10  command_14  command_18  command_22
+command_03  command_07  command_11  command_15  command_19
+a  a
+a
+<empty>
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+y
+['help'] (Cmd)  True

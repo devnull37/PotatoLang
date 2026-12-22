@@ -1,0 +1,88 @@
+(1, 2, (), 3, 4, {}) (1, 2, (3, 4), 5, 4, {'z': 6}) (1, 2, (), 3, 4, {'q': 1}) (1, 2, (3,), 0, 4, {})
+(1, 2, 3) (1, 2, 3)
+[1, 1] [1, 1] ([1, 1],) h {'d': 4}
+f() -> f() missing 1 required positional argument: 'a'
+f(1) -> f() missing 1 required keyword-only argument: 'c'
+f(1,2,c=1,a=2) -> f() got multiple values for argument 'a'
+g(a=1,b=2,c=3) -> g() got some positional-only arguments passed as keyword arguments: 'a'
+g(1,2,3) -> g() takes 2 positional arguments but 3 were given
+g(1,2) -> g() missing 1 required keyword-only argument: 'c'
+g(1,2,c=3,d=4) -> g() got an unexpected keyword argument 'd'
+h(1,2,3) -> h() takes from 0 to 1 positional arguments but 3 were given
+(lambda: 0)(1) -> <lambda>() takes 0 positional arguments but 1 was given
+(lambda a,b,c: 0)(1) -> <lambda>() missing 2 required positional arguments: 'b' and 'c'
+f(1, **{1: 2}) -> keywords must be strings
+len() -> len() takes exactly one argument (0 given)
+len(1, 2) -> len() takes exactly one argument (2 given)
+'a'.upper(1) -> str.upper() takes no arguments (1 given)
+[].append() -> list.append() takes exactly one argument (0 given)
+int(1,2,3) -> int expected at most 2 arguments, got 3
+print(foo=1) -> print() got an unexpected keyword argument 'foo'
+sorted() -> sorted expected 1 argument, got 0
+sorted([1], foo=1) -> sort() got an unexpected keyword argument 'foo'
+isinstance(1) -> isinstance expected 2 arguments, got 1
+dict(1,2) -> dict expected at most 1 argument, got 2
+ord() -> ord() takes exactly one argument (0 given)
+{}.get() -> get expected at least 1 argument, got 0
+'a'.split(1) -> must be str or None, not int
+'a'.replace('a') -> replace() takes at least 2 positional arguments (1 given)
+range() -> range expected at least 1 argument, got 0
+range('a') -> 'str' object cannot be interpreted as an integer
+abs() -> abs() takes exactly one argument (0 given)
+str(1,2,3,4) -> str expected at most 3 arguments, got 4
+2 2 outer.<locals>.inc ('n',)
+[2, 2, 2] [0, 1, 2]
+5
+cannot access local variable 'zz' where it is not associated with a value
+name 'undefined_name' is not defined
+0 2 else ran
+while else 3
+-1 yes
+fin 0; fin 1; fin 2; fin 9; ret val v ZeroDivisionError else
+fin 3; KeyError('k') ('k',) 'k'
+c 0 c 1 c 2 b
+2
+a a True
+ZeroDivisionError('division by zero') None
+ValueError() ()
+<5> 5 MyErr('m') ('m',)
+assert msg
+assert ''
+exceptions must derive from BaseException
+No active exception to reraise
+enter 1
+enter 2
+1 2
+exit 2 ValueError in
+exit 1 None None
+enter 3
+enter 4
+exit 4 None None
+exit 3 None None
+enter 5
+exit 5 KeyError 'z'
+out
+'int' object does not support the context manager protocol
+['zero', 'one-two', 'one-two', 'str a', 'str b', 'one 5', 'one rest [2, 3]', 'pair eq 4', 'pair 4 5', "map 1 {'z': 2}", 'other', 'num 7', 'num 2.5', 'cm 8', 'none', 'one-two', 'other', 'other']
+10
+[1, 2] generator
+got hey
+caught t
+1 2 3
+cleanup
+stop done
+r ret
+['a', 'end'] ['a', 'b'] 4
+[3, 2, 1] 4 [2, 1, 0] {2: 2, 1: 1}
+closed
+stopped
+RecursionError maximum recursion depth exceeded
+name 'x' is not defined
+syntax 1
+('dec', 3)
+V (ValueError(1),)
+T (TypeError(2),)
+1-2!
+
+ab
+1, None, [1]

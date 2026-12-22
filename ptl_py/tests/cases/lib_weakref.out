@@ -1,0 +1,22 @@
+True a True False True True
+a 1 hello a
+! TypeError cannot create weak reference to 'int' object
+! TypeError cannot create weak reference to 'str' object
+! TypeError cannot create weak reference to 'list' object
+! TypeError cannot create weak reference to 'NoneType' object
+hello a
+2 True b None True ['a', 'b'] ['a', 'b'] ['a', 'b']
+1 b 0
+! TypeError cannot create weak reference to 'int' object
+! KeyError 'missing'
+2 11 2 True ['a', 'b'] [2, 11]
+2 True ['a', 'b']
+1 False
+! TypeError cannot create weak reference to 'int' object
+True (('gone',), {})
+['gone'] False None None
+True ('never',) False None
+True
+0
+at exit
+False

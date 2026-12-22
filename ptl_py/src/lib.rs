@@ -183,7 +183,7 @@ impl Session {
         st.cur_locals = None;
         st.depth = 0;
         st.nest = 0;
-        if st.fuel > 0 { sandbox::refund(st.fuel as u64) }
+        if st.fuel > 0 { sandbox::refund(st.fuel as u64 / vm::STEPS) }
         st.fuel = 0;
         st.ids = swap_ids(ids);
         self.st = Some(st);

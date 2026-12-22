@@ -1,0 +1,62 @@
+['forge.example', 'topsecret.server.example'] True False True 3
+['DEFAULT', 'forge.example', 'topsecret.server.example']
+<Section: DEFAULT> DEFAULT ['serveraliveinterval', 'compression', 'root'] 3
+[('compression', 'yes'), ('root', '/srv'), ('serveraliveinterval', '45')]
+<Section: forge.example> forge.example ['user', 'multi', 'path', 'pct', 'serveraliveinterval', 'compression', 'root'] 7
+[('compression', 'yes'), ('multi', 'first\nsecond\n\nthird'), ('path', '/srv/forge'), ('pct', '100%'), ('root', '/srv'), ('serveraliveinterval', '45'), ('user', 'hg')]
+<Section: topsecret.server.example> topsecret.server.example ['port', 'forwardx11', 'ratio', 'empty', 'serveraliveinterval', 'compression', 'root'] 7
+[('compression', 'yes'), ('empty', ''), ('forwardx11', 'no'), ('port', '50022'), ('ratio', '0.5'), ('root', '/srv'), ('serveraliveinterval', '45')]
+hg hg None 22 'first\nsecond\n\nthird' /srv/forge 100% yes
+50022 False 0.5 None 7 ''
+hg 50022 None f %(root)s/forge /tmp/forge
+['user', 'multi', 'path', 'pct', 'serveraliveinterval', 'compression', 'root']
+[('serveraliveinterval', '45'), ('compression', 'yes'), ('root', '/srv'), ('port', '50022'), ('forwardx11', 'no'), ('ratio', '0.5'), ('empty', '')]
+{'serveraliveinterval': '45', 'compression': 'yes', 'root': '/srv'}
+True False True False
+! KeyError 'nope'
+! KeyError 'nope'
+! NoSectionError No section: 'nope'
+! NoOptionError No option 'nope' in section: 'forge.example'
+! ValueError Not a boolean: hg
+! ValueError invalid literal for int() with base 10: 'hg'
+! NoSectionError No section: 'nope'
+! TypeError option values must be strings
+! ValueError invalid interpolation syntax in '50%' at position 2
+! DuplicateSectionError Section 'forge.example' already exists
+! ValueError Invalid section name: 'DEFAULT'
+! NoSectionError No section: 'nope'
+! NoSectionError No section: 'nope'
+True False True False
+[DEFAULT]
+serveraliveinterval = 45
+compression = yes
+root = /srv
+
+[new]
+extra = e
+
+[other]
+a = 1
+b = True
+c = x
+	y
+
+
+['lib_cfg_tmp.ini']
+['new', 'other'] {'a': '1', 'b': 'True', 'c': 'x\ny', 'serveraliveinterval': '45', 'compression': 'yes', 'root': '/srv'}
+True
+! MissingSectionHeaderError File contains no section headers.
+file: '<string>', line: 1
+'x = 1\n'
+! DuplicateSectionError While reading from '<string>' [line  2]: section 'a' already exists
+! DuplicateOptionError While reading from '<string>' [line  3]: option 'x' in section 'a' already exists
+! ParsingError Source contains parsing errors: '<string>'
+	[line  2]: 'junk\n'
+{'x': '2', 'y': '3'}
+[('skip-name', None), ('k', 'v')]
+! InterpolationMissingOptionError Bad value substitution: option 'x' in section 'a' contains an interpolation key 'nope' which is not a valid option name. Raw value: '%(nope)s'
+! InterpolationSyntaxError '%' must be followed by '%' or '(', found: '%z'
+/h/app /h/app/log $5
+%(x)s 5 [('k', '%(x)s'), ('n', '1'), ('num', 5)]
+{'MixedCase': '%(Base)s', 'Base': 'b'}
+['a', 'b', 'c'] ['a', 'b', 'c']

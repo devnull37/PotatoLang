@@ -1,0 +1,14 @@
+b'key=' b'key' None (b'key', None) (b'key', b'-') {'k': b'key'} b'key' b'key= rest' (0, 4)
+<re.Match object; span=(0, 4), match=b'key='>
+re.compile(b'a+') b'a+' 0 re.compile('a+') a+
+b'aaa' [b'a', b'aa', b'aaa'] [b'x', b'y', b'z'] b'b-n-n-' (b'<aa>b', 1)
+b'bAnAnA' [b'aa', b'a']
+[(b'a', b'1'), (b'b', b'2')] [b'a', b'  ', b'b', b' ', b'c'] b'ab'
+b'key!' b'a\\.b' b'xy'
+cannot use a string pattern on a bytes-like object
+cannot use a bytes pattern on a string-like object
+PatternError look-behind requires fixed-width pattern None
+OverflowError the repetition number is too large
+PatternError look-behind requires fixed-width pattern None
+ASCII and UNICODE flags are incompatible
+missing ), unterminated subpattern at position 0 0

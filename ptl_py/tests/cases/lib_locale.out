@@ -1,0 +1,46 @@
+'C'
+(None, None)
+currency_symbol ''; decimal_point '.'; frac_digits 127; grouping []; int_curr_symbol ''; int_frac_digits 127; mon_decimal_point ''; mon_grouping []; mon_thousands_sep ''; n_cs_precedes 127; n_sep_by_space 127; n_sign_posn 127; negative_sign ''; p_cs_precedes 127; p_sep_by_space 127; p_sign_posn 127; positive_sign ''; thousands_sep ''; 
+'1234567'
+'-1234567.500|    4321.0|4321.0    |-12'
+'   1234567|1234      |00042|+1000'
+'a and % and ff'
+'1000000 items'
+'    1234'
+'1000000.00'
+! ValueError Currency formatting is not possible using the 'C' locale.
+! ValueError Currency formatting is not possible using the 'C' locale.
+! ValueError Currency formatting is not possible using the 'C' locale.
+! ValueError Currency formatting is not possible using the 'C' locale.
+'1234.5'
+1234.5
+1000
+'en_US.UTF-8'
+('en_US', 'UTF-8')
+'en_US.utf8'
+('en_US', 'UTF-8')
+'C.UTF-8'
+('C', 'UTF-8')
+'C'
+(None, None)
+! Error unsupported locale setting
+(None, None)
+'en_US.UTF-8'
+('en_US', 'UTF-8')
+currency_symbol '$'; decimal_point '.'; frac_digits 2; grouping [3]; int_curr_symbol 'USD '; int_frac_digits 2; mon_decimal_point '.'; mon_grouping [3]; mon_thousands_sep ','; n_cs_precedes 1; n_sep_by_space 0; n_sign_posn 1; negative_sign '-'; p_cs_precedes 1; p_sep_by_space 0; p_sign_posn 1; positive_sign ''; thousands_sep ','; 
+'1,234,567'
+'-1,234,567.500|   4,321.0|4,321.0   |-12'
+' 1,234,567|1,234     |00,042|+1,000'
+'a and % and ff'
+'1,000,000 items'
+'   1,234'
+'1000000.00'
+'$1234567.89'
+'-$1,234.50'
+'0.50'
+'USD 99.00'
+'1234.5'
+1234.5
+1000
+1000 $1,000.00 C en_US.UTF-8
+1,000 UTF-8 True ['a', 'b'] 6 1

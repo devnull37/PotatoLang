@@ -1,0 +1,113 @@
+creme-brulee-a-la-mode-no5 AEIOU cn Ελληνικα Еж Viet Nam
+fiancee-12-1-wide-bold-tm-...
+'\xe9' ["'\\xe9'", "'e\\u0301'", "'\\xe9'", "'e\\u0301'"] True
+'e\u0301' ["'\\xe9'", "'e\\u0301'", "'\\xe9'", "'e\\u0301'"] False
+'\u1ec7' ["'\\u1ec7'", "'e\\u0323\\u0302'", "'\\u1ec7'", "'e\\u0323\\u0302'"] True
+'e\u0302\u0323' ["'\\u1ec7'", "'e\\u0323\\u0302'", "'\\u1ec7'", "'e\\u0323\\u0302'"] False
+'e\u0323\u0302' ["'\\u1ec7'", "'e\\u0323\\u0302'", "'\\u1ec7'", "'e\\u0323\\u0302'"] False
+'\xc5' ["'\\xc5'", "'A\\u030a'", "'\\xc5'", "'A\\u030a'"] True
+'\u212b' ["'\\xc5'", "'A\\u030a'", "'\\xc5'", "'A\\u030a'"] False
+'\ud55c\uae00' ["'\\ud55c\\uae00'", "'\\u1112\\u1161\\u11ab\\u1100\\u1173\\u11af'", "'\\ud55c\\uae00'", "'\\u1112\\u1161\\u11ab\\u1100\\u1173\\u11af'"] True
+'\uff8a\uff9f\uff8a\uff9e' ["'\\uff8a\\uff9f\\uff8a\\uff9e'", "'\\uff8a\\uff9f\\uff8a\\uff9e'", "'\\u30d1\\u30d0'", "'\\u30cf\\u309a\\u30cf\\u3099'"] True
+'\u3071\u3070' ["'\\u3071\\u3070'", "'\\u306f\\u309a\\u306f\\u3099'", "'\\u3071\\u3070'", "'\\u306f\\u309a\\u306f\\u3099'"] True
+'\u2260' ["'\\u2260'", "'=\\u0338'", "'\\u2260'", "'=\\u0338'"] True
+'a\u0338\u0301' ["'\\xe1\\u0338'", "'a\\u0338\\u0301'", "'\\xe1\\u0338'", "'a\\u0338\\u0301'"] False
+'\u01c5' ["'\\u01c5'", "'\\u01c5'", "'D\\u017e'", "'Dz\\u030c'"] True
+'a' Ll Na 0 LATIN SMALL LETTER A
+'Z' Lu Na 0 LATIN CAPITAL LETTER Z
+'5' Nd Na 0 DIGIT FIVE
+' ' Zs Na 0 SPACE
+'_' Pc Na 0 LOW LINE
+'-' Pd Na 0 HYPHEN-MINUS
+'(' Ps Na 0 LEFT PARENTHESIS
+')' Pe Na 0 RIGHT PARENTHESIS
+'{' Ps Na 0 LEFT CURLY BRACKET
+'}' Pe Na 0 RIGHT CURLY BRACKET
+'[' Ps Na 0 LEFT SQUARE BRACKET
+']' Pe Na 0 RIGHT SQUARE BRACKET
+'\xab' Pi N 0 LEFT-POINTING DOUBLE ANGLE QUOTATION MARK
+'\xbb' Pf N 0 RIGHT-POINTING DOUBLE ANGLE QUOTATION MARK
+'\u201c' Pi A 0 LEFT DOUBLE QUOTATION MARK
+'\u201d' Pf A 0 RIGHT DOUBLE QUOTATION MARK
+'.' Po Na 0 FULL STOP
+',' Po Na 0 COMMA
+';' Po Na 0 SEMICOLON
+':' Po Na 0 COLON
+'!' Po Na 0 EXCLAMATION MARK
+'?' Po Na 0 QUESTION MARK
+'+' Sm Na 0 PLUS SIGN
+'<' Sm Na 0 LESS-THAN SIGN
+'=' Sm Na 0 EQUALS SIGN
+'>' Sm Na 0 GREATER-THAN SIGN
+'$' Sc Na 0 DOLLAR SIGN
+'\u20ac' Sc A 0 EURO SIGN
+'^' Sk Na 0 CIRCUMFLEX ACCENT
+'`' Sk Na 0 GRAVE ACCENT
+'|' Sm Na 0 VERTICAL LINE
+'~' Sm Na 0 TILDE
+'\xa9' So N 0 COPYRIGHT SIGN
+'\xae' So A 0 REGISTERED SIGN
+'\xb0' So A 0 DEGREE SIGN
+'\xb1' Sm A 0 PLUS-MINUS SIGN
+'\xbd' No A 0 VULGAR FRACTION ONE HALF
+'\xb2' No A 0 SUPERSCRIPT TWO
+'\xb5' Ll N 0 MICRO SIGN
+'\t' Cc N 0 ?
+'\n' Cc N 0 ?
+'\x00' Cc N 0 ?
+'\xad' Cf A 0 SOFT HYPHEN
+'\u2003' Zs N 0 EM SPACE
+'\u200b' Cf N 0 ZERO WIDTH SPACE
+'\u2028' Zl N 0 LINE SEPARATOR
+'\u4e2d' Lo W 0 CJK UNIFIED IDEOGRAPH-4E2D
+'\u3042' Lo W 0 HIRAGANA LETTER A
+'\u30a2' Lo W 0 KATAKANA LETTER A
+'\u0416' Lu A 0 CYRILLIC CAPITAL LETTER ZHE
+'\u03c9' Ll A 0 GREEK SMALL LETTER OMEGA
+'\u2192' Sm A 0 RIGHTWARDS ARROW
+'\u2211' Sm A 0 N-ARY SUMMATION
+'\u221a' Sm A 0 SQUARE ROOT
+'\u2713' So N 0 CHECK MARK
+'\u2605' So A 0 BLACK STAR
+'\U0001f389' So W 0 PARTY POPPER
+'\U0001f525' So W 0 FIRE
+'\u0301' Mn A 230 COMBINING ACUTE ACCENT
+'\ue000' Co A 0 ?
+'\u216b' Nl A 0 ROMAN NUMERAL TWELVE
+LATIN CAPITAL LETTER A True
+LATIN SMALL LETTER E WITH ACUTE True
+LATIN SMALL LETTER U WITH DIAERESIS True
+LATIN CAPITAL LETTER C WITH CEDILLA True
+LATIN SMALL LETTER SHARP S True
+LATIN SMALL LETTER O WITH STROKE True
+LATIN CAPITAL LETTER D WITH STROKE True
+LATIN SMALL LETTER L WITH STROKE True
+LATIN CAPITAL LIGATURE OE True
+LATIN CAPITAL LETTER Y WITH DIAERESIS True
+GREEK CAPITAL LETTER OMEGA True
+GREEK SMALL LETTER ALPHA WITH TONOS True
+CYRILLIC CAPITAL LETTER SHORT I True
+CYRILLIC SMALL LETTER IO True
+CYRILLIC SMALL LETTER GHE WITH UPTURN True
+CJK UNIFIED IDEOGRAPH-4E2D True
+HANGUL SYLLABLE HAN True
+EURO SIGN True
+BULLET True
+EM DASH True
+EN DASH True
+RIGHT SINGLE QUOTATION MARK True
+a π '\u2014' 中 한
+['Na', 'W', 'F', 'H', 'A', 'N']
+8
+7 3 2 0.5 12.0 0.6666666666666666 -1
+! TypeError category() argument must be a unicode character, not str
+! TypeError category() argument must be a unicode character, not int
+! TypeError name() argument 1 must be a unicode character, not str
+! ValueError no such name
+! KeyError "undefined character name 'nope'"
+! ValueError invalid normalization form
+! TypeError normalize() argument 2 must be str, not bytes
+! ValueError not a decimal
+! ValueError not a numeric character
+! ValueError not a digit
+15.1.0

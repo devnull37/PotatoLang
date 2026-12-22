@@ -1,0 +1,60 @@
+in local
+release local 0
+after local
+got returned
+release returned 0
+unset
+release temporary 0
+after temporary
+release c 2
+popped
+release a 1
+replaced
+release b 0
+deleted
+release in dict 0
+dict entry gone
+alias keeps it
+release one 0
+gone
+enter numbers
+finally numbers
+exit numbers GeneratorExit
+1
+enter numbers
+finally numbers
+exit numbers GeneratorExit
+finally chain
+1
+enter numbers
+1
+finally numbers
+exit numbers GeneratorExit
+finally chain
+after del g
+enter numbers
+finally numbers
+exit numbers GeneratorExit
+after break
+enter numbers
+finally numbers
+exit numbers None
+[1, 2, 3]
+after noisy
+keeper del
+resurrected 1
+cleared 0
+release child0 1
+release child1 1
+loop done
+caught boom
+release during error 1
+after except
+enter numbers
+end of program
+atexit runs first
+release child2 2
+release last 1
+finally numbers
+exit numbers GeneratorExit
+release held in list 0

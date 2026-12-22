@@ -1,6 +1,7 @@
 """A compact logging package: loggers, handlers, formatters and basicConfig."""
 
 import sys
+import _traceback
 import time
 import re
 
@@ -527,7 +528,8 @@ class Logger(Filterer):
                 exc_info = sys.exc_info()
         argv = getattr(sys, 'argv', None)
         path = argv[0] if argv else '<string>'
-        record = self.makeRecord(self.name, level, path, 0, msg, args, exc_info, '<module>', extra,
+        func, lineno = _traceback.caller()
+        record = self.makeRecord(self.name, level, path, lineno, msg, args, exc_info, func, extra,
                                  'Stack (most recent call last):' if stack_info else None)
         self.handle(record)
 
