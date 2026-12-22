@@ -529,12 +529,36 @@ impl Vm<'_> {
         *d.d.borrow_mut() = t;
         Ok(true)
     }
+    /// Put a plain dict into another one with the hashes it has. False: not
+    /// that case. The source is copied first: a `__eq__` may change it.
+    fn dict_merge(&mut self, d: &Rc<DictObj>, v: &Val) -> R<bool> {
+        let Val::Dict(x) = v else { return Ok(false) };
+        if Rc::ptr_eq(x, d) || d.names.get() { return Ok(false) }
+        let n = x.d.borrow().live;
+        self.tick(n as u64)?;
+        self.room(n * 40)?;
+        let items: Vec<(i64, Val, Val)> = x.d.borrow().iter().map(|e| (e.h, e.k.clone(), e.v.clone())).collect();
+        for (h, k, v) in items {
+            if let Val::Str(t) = &k { self.tick(t.s.len() as u64 / 256)? }
+            let at = d.d.borrow().find(h, &k, &[]);
+            match at {
+                Look::Found(i) => { d.note(&v); let old = std::mem::replace(&mut d.d.borrow_mut().e[i].v, v); drop(old) }
+                Look::Missing => { d.note(&k); d.note(&v); d.d.borrow_mut().push(h, k, v) }
+                Look::Ask(_) => self.dict_set(d, k, v)?,
+            }
+        }
+        Ok(true)
+    }
     /// `d.update(v)` for a mapping or pairs.
     pub fn dict_update(&mut self, d: &Rc<DictObj>, v: &Val) -> R<()> {
-        if self.dict_copy(d, v)? { return Ok(()) }
+        if self.dict_copy(d, v)? || self.dict_merge(d, v)? { return Ok(()) }
         if let Some(items) = self.mapping_items(v)? { for (k, x) in items { self.dict_set(d, k, x)? } return Ok(()) }
         let it = self.iter(v)?;
         let mut i = 0;
+        // `zip`, `items()` and `enumerate` give their pairs without a tuple
+        if let Val::Iter(z) = &it {
+            while let Pair::Two(k, x) = self.pair(z) { self.tick(2)?; self.dict_set(d, k, x)?; i += 1 }
+        }
         while let Some(p) = self.next(&it)? {
             self.tick(2)?;
             if !self.is_iterable(&p) { return self.type_err(format!("cannot convert dictionary update sequence element #{i} to a sequence")) }
@@ -1755,12 +1779,64 @@ impl Vm<'_> {
             Val::Tuple(t) => { self.room(t.len() * 16)?; return Ok(t.v.clone()) }
             Val::Str(t) => { let n = t.len(); self.room(n * 16)?; self.tick(n as u64)?; return Ok(t.s.chars().map(|c| self.chr(c)).collect()) }
             Val::Range(r) => { let n = r.len(); self.room(crate::val::us(n).saturating_mul(16))?; self.tick(n as u64 / 4)?; return Ok((0..n).map(|i| Val::Int(r.at(i))).collect()) }
-            _ => {}
+            _ => if let Some(out) = self.collect_bulk(v)? { return Ok(out) }
         }
         let it = self.iter(v)?;
         let mut out = vec![];
         while let Some(x) = self.next(&it)? { self.tick(1)?; out.push(x) }
         Ok(out)
+    }
+    /// The items of a dict, a set, a dict view or a native iterator, copied
+    /// in one pass. No user code runs here, so nothing can change under it.
+    /// A step of an iterator costs one tick, an item of a container one more.
+    fn collect_bulk(&mut self, v: &Val) -> R<Option<Vec<Val>>> {
+        Ok(Some(match v {
+            Val::Dict(d) => self.dict_column(d, Bt::Keys)?,
+            Val::Set(x) => {
+                let n = x.t.borrow().used;
+                self.room(n * 16)?;
+                self.tick(n as u64)?;
+                x.t.borrow().iter().map(|e| e.1.clone()).collect()
+            }
+            Val::Other(o) => match &o.o { Other::View(kind, d) => self.dict_column(d, *kind)?, _ => return Ok(None) },
+            Val::Iter(i) => {
+                let n = {
+                    let Ok(k) = i.k.try_borrow() else { return Ok(None) };
+                    match &*k {
+                        It::List(l, p) => l.v.borrow().len().saturating_sub(*p),
+                        It::ListRev(l, p) => if *p <= l.v.borrow().len() { *p } else { return Ok(None) },
+                        It::Tuple(t, p) => t.len().saturating_sub(*p),
+                        It::Range(_, _, left) => crate::val::us((*left).max(0)),
+                        _ => return Ok(None),
+                    }
+                };
+                self.room(n.saturating_mul(16))?;
+                self.tick(n as u64)?;
+                let Ok(mut k) = i.k.try_borrow_mut() else { return Ok(None) };
+                let used = std::mem::replace(&mut *k, It::Done);
+                drop(k);
+                match &used {
+                    It::List(l, p) => l.v.borrow().get(*p..).map(|a| a.to_vec()).unwrap_or_default(),
+                    It::ListRev(l, p) => l.v.borrow().get(..*p).map(|a| a.iter().rev().cloned().collect()).unwrap_or_default(),
+                    It::Tuple(t, p) => t.v.get(*p..).map(|a| a.to_vec()).unwrap_or_default(),
+                    It::Range(c, st, left) => (0..(*left).max(0)).map(|j| Val::Int(c.wrapping_add(st.wrapping_mul(j)))).collect(),
+                    _ => vec![],
+                }
+            }
+            _ => return Ok(None),
+        }))
+    }
+    /// The keys, values or items of a dict.
+    fn dict_column(&mut self, d: &Rc<DictObj>, kind: Bt) -> R<Vec<Val>> {
+        let n = d.d.borrow().live;
+        self.room(n * if matches!(kind, Bt::Items) { 56 } else { 16 })?;
+        self.tick(n as u64)?;
+        let t = d.d.borrow();
+        Ok(match kind {
+            Bt::Keys => t.iter().map(|e| e.k.clone()).collect(),
+            Bt::Values => t.iter().map(|e| e.v.clone()).collect(),
+            _ => t.iter().map(|e| Val::tuple(vec![e.k.clone(), e.v.clone()])).collect(),
+        })
     }
     pub fn unpack(&mut self, v: &Val, n: usize) -> R<Vec<Val>> {
         if let Val::List(_) | Val::Tuple(_) | Val::Dict(_) = v {
