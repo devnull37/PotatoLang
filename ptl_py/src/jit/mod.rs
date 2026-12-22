@@ -239,6 +239,8 @@ pub struct Compiler {
     used: Vec<u32>,
     todo: Vec<(u32, Key)>,
     failed: bool,
+    /// (trace) What the interpreter did for machine code.
+    slows: HashMap<(u32, u32), u32>,
 }
 const EXTS: usize = 1 << 12;
 
@@ -247,7 +249,7 @@ impl Compiler {
         let at = At::find()?;
         let mut stack = Vec::with_capacity(STACK);
         stack.resize_with(STACK, || Val::Unbound);
-        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), keep: vec![], vals: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], failed: false })
+        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), keep: vec![], vals: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], failed: false })
     }
     fn extern_word(&mut self, key: (u8, usize, u32), word: u64) -> u32 {
         if let Some(i) = self.named.get(&key) { return *i }
@@ -437,6 +439,14 @@ impl Compiler {
 }
 
 /// Print what is compiled and why code leaves (for development).
+impl Drop for Compiler {
+    fn drop(&mut self) {
+        if !trace() { return }
+        let mut v: Vec<_> = self.slows.iter().collect();
+        v.sort_by_key(|x| std::cmp::Reverse(*x.1));
+        for ((u, pc), n) in v.into_iter().take(12) { let c = self.units[*u as usize].code.clone(); let c = c.code(); eprintln!("[slow] {n} times {} {pc} {:?} line {}", c.qualname, c.ops[*pc as usize], c.lines[*pc as usize].0) }
+    }
+}
 fn trace() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *T.get_or_init(|| std::env::var_os("PTL_PYJIT_TRACE").is_some()) }
 /// `PTL_PYJIT_MAX=n`: compile only the first `n` units (to find a fault).
 fn over() -> bool {
@@ -543,6 +553,7 @@ impl Bridge<'_, '_> {
     }
     /// One instruction in the interpreter. 0: go on, 1: jumped, 2: an error, 3: elsewhere.
     fn one(&mut self, pc: usize, unit: usize, base: u64) -> u64 {
+        if trace() { if let Some(c) = self.vm.st.jit.as_mut() { *c.slows.entry((unit as u32, pc as u32)).or_default() += 1 } }
         let own = base == self.base;
         let r;
         let at;
