@@ -12,16 +12,19 @@
 //! tag, every index behind a check of the length, every reference it stores is counted, and
 //! nothing is kept across a callback but what the frame owns.
 
+mod pool;
+pub use pool::Wait;
+
 pub use cranelift_codegen::ir::{self, condcodes, types, InstBuilder};
 pub use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 pub use cranelift_module::FuncId;
 
 use cranelift_codegen::ir::{AbiParam, Function, Signature, UserFuncName};
-use cranelift_codegen::isa::CallConv;
+use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::Context;
 use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{default_libcall_names, Linkage, Module};
+use cranelift_module::{default_libcall_names, Linkage, Module, ModuleReloc};
 use std::rc::Rc;
 
 /// What generated code and the engine share. Generated code gets a pointer to it.
@@ -148,7 +151,8 @@ pub const MATH1: [&str; 5] = ["sin", "cos", "tan", "exp", "ln"];
 const MATH1_AT: [extern "C" fn(f64) -> f64; 5] = [m_sin, m_cos, m_tan, m_exp, m_ln];
 
 /// Executable memory and everything compiled into it.
-pub struct Engine { m: Option<JITModule>, cx: Context, pub fcx: FunctionBuilderContext, pub imports: Imports, pub code_bytes: usize, n: usize }
+pub struct Engine { m: Option<JITModule>, isa: OwnedTargetIsa, /// Functions that wait to be compiled.
+    queue: Vec<(FuncId, Function)>, pub imports: Imports, pub code_bytes: usize, n: usize }
 
 impl Engine {
     /// `None` when this machine or process cannot run generated code.
@@ -157,7 +161,7 @@ impl Engine {
         for (k, v) in [("opt_level", if std::env::var_os("PJ_O2").is_some() { "speed" } else { "none" }), ("regalloc_algorithm", if std::env::var_os("PJ_SP").is_some() { "single_pass" } else { "backtracking" }), ("enable_verifier", if cfg!(debug_assertions) { "true" } else { "false" }), ("use_colocated_libcalls", "false"), ("is_pic", "false"), ("unwind_info", "false"), ("enable_multi_ret_implicit_sret", "true")] { f.set(k, v).ok()? }
         let isa = cranelift_native::builder().ok()?.finish(settings::Flags::new(f)).ok()?;
         if isa.pointer_bits() != 64 { return None }
-        let mut b = JITBuilder::with_isa(isa, default_libcall_names());
+        let mut b = JITBuilder::with_isa(isa.clone(), default_libcall_names());
         b.symbol("py_host", host_call::<H> as *const u8);
         b.symbol("py_drop", drop_slot::<H> as *const u8);
         b.symbol("py_native", native_call::<H> as *const u8);
@@ -182,8 +186,7 @@ impl Engine {
         for (k, n) in MATH1.iter().enumerate() { math1[k] = import(&format!("py_{n}"), &[d], Some(d))? }
         let pow = import("py_pow", &[d; 2], Some(d))?;
         let fmod = import("py_fmod", &[d; 2], Some(d))?;
-        let cx = m.make_context();
-        Some(Engine { m: Some(m), cx, fcx: FunctionBuilderContext::new(), imports: Imports { host, drop, leaf, native, math1, pow, fmod }, code_bytes: 0, n: 0 })
+        Some(Engine { m: Some(m), isa, queue: vec![], imports: Imports { host, drop, leaf, native, math1, pow, fmod }, code_bytes: 0, n: 0 })
     }
     /// The convention between generated functions.
     pub fn signature(&self, params: &[ir::Type], returns: &[ir::Type]) -> Signature {
@@ -208,17 +211,26 @@ impl Engine {
     /// An empty function to build with `FunctionBuilder`.
     pub fn function(&self, s: Signature) -> Function { Function::with_name_signature(UserFuncName::user(0, 0), s) }
     pub fn import(&mut self, id: FuncId, f: &mut Function) -> Option<ir::FuncRef> { Some(self.m.as_mut()?.declare_func_in_func(id, f)) }
-    pub fn define(&mut self, id: FuncId, f: Function) -> Result<(), String> {
-        let m = self.m.as_mut().ok_or("closed")?;
-        self.cx.clear();
-        self.cx.func = f;
-        let r = m.define_function(id, &mut self.cx).map_err(|e| format!("{e:?}"));
-        if r.is_ok() { self.code_bytes += self.cx.compiled_code().map_or(0, |c| c.code_info().total_size as usize) }
-        self.cx.clear();
-        r
+    /// Compile this function with the next `finish` or `start`.
+    pub fn define(&mut self, id: FuncId, f: Function) { self.queue.push((id, f)) }
+    /// Compile what waits, here, and make it runnable.
+    pub fn finish(&mut self) -> Result<(), String> {
+        let mut parts = vec![];
+        for (id, f) in std::mem::take(&mut self.queue) { parts.push(compile(&self.isa, id, f)?) }
+        self.install(parts)
     }
-    /// Make everything defined so far runnable.
-    pub fn finish(&mut self) -> Result<(), String> { self.m.as_mut().ok_or("closed")?.finalize_definitions().map_err(|e| e.to_string()) }
+    /// Have other threads compile what waits; the code goes to `install`. `None`: nobody is free.
+    pub fn start(&mut self) -> Option<Wait> { pool::start(&self.isa, &mut self.queue) }
+    pub fn install(&mut self, parts: Vec<Part>) -> Result<(), String> {
+        let m = self.m.as_mut().ok_or("closed")?;
+        for p in parts {
+            m.define_function_bytes(p.id, p.align, &p.code, &p.relocs).map_err(|e| format!("{e:?}"))?;
+            self.code_bytes += p.code.len();
+        }
+        m.finalize_definitions().map_err(|e| e.to_string())
+    }
+    /// Forget what waits.
+    pub fn clear(&mut self) { self.queue.clear() }
     pub fn address(&self, id: FuncId) -> u64 { self.m.as_ref().map_or(0, |m| m.get_finalized_function(id) as u64) }
     /// Call the entry function at `at` (from [`Engine::address`]).
     #[inline]
@@ -229,6 +241,17 @@ impl Engine {
         ctx.host = old;
         r
     }
+}
+/// The machine code of one function, not in its place yet.
+pub struct Part { id: FuncId, align: u64, code: Vec<u8>, relocs: Vec<ModuleReloc> }
+fn compile(isa: &OwnedTargetIsa, id: FuncId, f: Function) -> Result<Part, String> {
+    let mut cx = Context::for_function(f);
+    cx.compile(&**isa, &mut Default::default()).map_err(|e| format!("{:?}", e.inner))?;
+    let r = cx.compiled_code().ok_or("no code")?;
+    let align = (r.buffer.alignment as u64).max(isa.function_alignment().minimum as u64).max(isa.symbol_alignment());
+    let code = r.code_buffer().to_vec();
+    let relocs = r.buffer.relocs().iter().map(|x| ModuleReloc::from_mach_reloc(x, &cx.func, id)).collect();
+    Ok(Part { id, align, code, relocs })
 }
 impl Drop for Engine {
     fn drop(&mut self) { if let Some(m) = self.m.take() { unsafe { m.free_memory() } } }

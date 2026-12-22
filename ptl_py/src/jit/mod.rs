@@ -175,7 +175,8 @@ struct Unit { /// Iterators that a loop takes apart: register, and tag of the se
 /// The state of one loop (by the instruction it starts at) or of the function (`FUNC`).
 #[derive(Clone, Copy)]
 enum Stage { /// Turns (or calls) seen since it got hot or was thrown away.
-    Look(u32), Code(u32), Off }
+    Look(u32), Code(u32), Off, /// Another thread compiles it.
+    Wait }
 /// Turns after which a unit is compiled, when nothing new was seen in the second half of them.
 const TURNS: u32 = 6;
 const FUNC: u32 = u32::MAX;
@@ -206,6 +207,8 @@ impl Prof {
 }
 /// Work in a code object (about one per instruction) before it counts as hot.
 pub const HOT: i32 = 6000;
+/// The same between two looks at whether code has arrived.
+const WAIT: i32 = 400;
 /// Native frames below one entry.
 const DEEP: i64 = 500;
 const STACK: usize = 1 << 14;
@@ -245,9 +248,16 @@ pub struct Compiler {
     used: Vec<u32>,
     todo: Vec<(u32, Key)>,
     failed: bool,
+    /// Units whose code is not in its place yet.
+    young: Vec<u32>,
+    /// What other threads compile now.
+    pending: Option<Pending>,
     /// (trace) What the interpreter did for machine code.
     slows: HashMap<(u32, u32), u32>,
 }
+/// One unit (and what it calls) that is compiled while the program goes on. `entry`: how the
+/// engine enters a function.
+struct Pending { wait: ptl_pyjit::Wait, epoch: u64, co: Rc<CodeRt>, at: u32, unit: u32, entry: Option<FuncId> }
 const EXTS: usize = 1 << 12;
 
 impl Compiler {
@@ -255,7 +265,7 @@ impl Compiler {
         let at = At::find()?;
         let mut stack = Vec::with_capacity(STACK);
         stack.resize_with(STACK, || Val::Unbound);
-        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], failed: false })
+        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], young: vec![], pending: None, failed: false })
     }
     fn extern_word(&mut self, key: (u8, usize, u32), word: u64) -> u32 {
         if let Some(i) = self.named.get(&key) { return *i }
@@ -306,7 +316,7 @@ impl Compiler {
         self.facts.clear();
         self.funcs.clear();
         self.entries.clear();
-        for k in &self.keep { if let Some(p) = &mut *k.prof.borrow_mut() { for s in &mut p.stage { if matches!(s.1, Stage::Code(_)) { s.1 = Stage::Look(3) } } } }
+        for k in &self.keep { if let Some(p) = &mut *k.prof.borrow_mut() { for s in &mut p.stage { if matches!(s.1, Stage::Code(_) | Stage::Wait) { s.1 = Stage::Look(3) } } } }
     }
     /// The compiled function for `co` and arguments of these types.
     pub fn callee_of(&mut self, co: &Rc<CodeRt>, tags: &[(u8, u32)]) -> Option<objs::Callee> {
@@ -337,8 +347,8 @@ impl Compiler {
         self.todo.push((u, tags.to_vec()));
         Some(u)
     }
-    /// Compile what is waiting, then make it runnable.
-    fn finish(&mut self, vm: &mut Vm) -> Result<(), String> {
+    /// Generate what is waiting.
+    fn prepare(&mut self, vm: &mut Vm) -> Result<(), String> {
         while let Some((u, tags)) = self.todo.pop() {
             let co = self.units[u as usize].code.clone();
             let id = self.units[u as usize].id.ok_or("no id")?;
@@ -352,10 +362,43 @@ impl Compiler {
                 self.generate(vm, &co, u, Some(id), 0, co.ops().len(), start, true)?;
             }
         }
-        self.eng.finish()?;
-        for u in &mut self.units { if u.at == 0 { if let (Some(id), Some(u)) = (u.id, Rc::get_mut(u)) { u.at = self.eng.address(id) } } }
         if self.failed { return Err("too many constants".into()) }
         Ok(())
+    }
+    /// Compile what `prepare` made: here and now, or on other threads (then the answer is `None`).
+    fn compile(&mut self, co: &Rc<CodeRt>, at: u32, unit: u32, entry: Option<FuncId>) -> Option<Result<(), String>> {
+        if apart() {
+            if let Some(wait) = self.eng.start() { self.pending = Some(Pending { wait, epoch: self.epoch, co: co.clone(), at, unit, entry }); return None }
+        }
+        let r = self.eng.finish();
+        Some(self.settle(r, unit, entry))
+    }
+    /// The code is in its place (or not): the units can run.
+    fn settle(&mut self, r: Result<(), String>, unit: u32, entry: Option<FuncId>) -> Result<(), String> {
+        let young = std::mem::take(&mut self.young);
+        if r.is_err() { self.reset(); return r }
+        for u in young { if let Some(u) = Rc::get_mut(&mut self.units[u as usize]) { if let Some(id) = u.id { u.at = self.eng.address(id) } } }
+        if let Some(e) = entry { let at = self.eng.address(e); self.entries.insert(unit, at); }
+        Ok(())
+    }
+    /// What was generated goes: nothing may call it.
+    fn give_up(&mut self) {
+        self.eng.clear();
+        self.todo.clear();
+        let young = std::mem::take(&mut self.young);
+        self.funcs.retain(|_, u| !young.contains(u) && self.units[*u as usize].at != 0);
+    }
+    /// Take the code that other threads made, if there is some. `false`: it is not ready.
+    fn arrive(&mut self) -> bool {
+        let Some(p) = &mut self.pending else { return true };
+        let Some(r) = p.wait.ready() else { return false };
+        let Some(p) = self.pending.take() else { return true };
+        if p.epoch != self.epoch { self.young.clear(); return true }
+        let r = r.and_then(|parts| self.eng.install(parts));
+        let r = self.settle(r, p.unit, p.entry);
+        if trace() { eprintln!("[jit] {} at {}: the code is here ({r:?})", p.co.code().qualname, p.at as i32) }
+        if let Some(q) = &mut *p.co.prof.borrow_mut() { q.set(p.at, if r.is_ok() { Stage::Code(p.unit) } else { Stage::Off }) }
+        true
     }
     /// Generate and compile one unit. `stub`: only the way back to the interpreter.
     #[allow(clippy::too_many_arguments)]
@@ -411,8 +454,9 @@ impl Compiler {
             let id = match id { Some(i) => i, None => self.eng.declare(&sig).ok_or("declare")? };
             let t1 = t0.elapsed();
             let (ni, nb) = (f.dfg.num_insts(), f.dfg.num_blocks());
-            self.eng.define(id, f)?;
-            if trace() { eprintln!("[jit]   {} {}..{}: {} turns, {ni} insts, {nb} blocks, {} exits, {} versions of {} blocks, build {t1:?}, compile {:?}", c.qualname, lo, hi, turn + 1, exits.len(), plan.assume.values().map(Vec::len).sum::<usize>(), plan.assume.len(), t0.elapsed() - t1) }
+            self.eng.define(id, f);
+            self.young.push(unit);
+            if trace() { eprintln!("[jit]   {} {}..{}: {} turns, {ni} insts, {nb} blocks, {} exits, {} versions of {} blocks, build {t1:?}", c.qualname, lo, hi, turn + 1, exits.len(), plan.assume.values().map(Vec::len).sum::<usize>(), plan.assume.len()) }
             let u = self.units.get_mut(unit as usize).and_then(Rc::get_mut).ok_or("unit in use")?;
             u.exits = exits;
             u.id = Some(id);
@@ -424,7 +468,7 @@ impl Compiler {
         Err("types do not settle".into())
     }
     /// A function the engine can call with the words of the arguments at `base`.
-    fn entry(&mut self, u: u32) -> Option<u64> {
+    fn entry(&mut self, u: u32) -> Option<FuncId> {
         let (id, ps) = { let u = &self.units[u as usize]; (u.id?, Self::params(&u.code, &u.tags)) };
         let s = self.eng.entry_signature()?;
         let me = self.eng.declare(&s)?;
@@ -445,9 +489,8 @@ impl Compiler {
         b.ins().return_(&[t]);
         b.seal_all_blocks();
         self.eng.seal(b);
-        self.eng.define(me, f).ok()?;
-        self.eng.finish().ok()?;
-        Some(self.eng.address(me))
+        self.eng.define(me, f);
+        Some(me)
     }
 }
 
@@ -469,6 +512,8 @@ fn over() -> bool {
 }
 /// Heat of new code: `PTL_PYJIT_HOT=n` leaves only `n` to go (to test the compiler with short programs).
 pub fn warm() -> i32 { static T: std::sync::OnceLock<i32> = std::sync::OnceLock::new(); *T.get_or_init(|| std::env::var("PTL_PYJIT_HOT").ok().and_then(|v| v.parse::<i32>().ok()).map_or(0, |n| HOT - n)) }
+/// Whether other threads compile (`PTL_PYJIT_SYNC=1`, and tests with a low heat: no).
+fn apart() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *T.get_or_init(|| std::env::var_os("PTL_PYJIT_SYNC").is_none() && warm() == 0) }
 /// `PTL_PYJIT=0` turns the compiler off (to compare).
 pub fn enabled() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *T.get_or_init(|| std::env::var("PTL_PYJIT").map_or(true, |v| v != "0")) }
 
@@ -660,6 +705,8 @@ impl<'h> Vm<'h> {
         if co.prof.borrow().is_none() { let n = co.ops().len(); let mut loops: Vec<(u32, u32)> = vec![]; for (i, o) in co.ops().iter().enumerate() { if let Op::Loop { t } = o { match loops.iter_mut().find(|l| l.0 == *t) { Some(l) => l.1 = i as u32 + 1, None => loops.push((*t, i as u32 + 1)) } } } *co.prof.borrow_mut() = Some(ptl_rt::sandbox::outside(|| Box::new(Prof { fb: vec![[0; 4]; n], bad: vec![false; n], stage: vec![], tries: vec![], loops, news: false, last: vec![] }))) }
         self.st.looking = 30_000;
     }
+    /// Whether no code is on its way (any more).
+    fn arrived(&mut self) -> bool { match &mut self.st.jit { Some(c) if c.pending.is_some() => ptl_rt::sandbox::outside(|| c.arrive()), _ => true } }
     /// A backward jump to `t` in hot code.
     pub fn hot_loop(&mut self, f: &mut Box<Frame>, t: usize) -> R<Hot> {
         let co = f.code.clone();
@@ -669,23 +716,26 @@ impl<'h> Vm<'h> {
         let stage = co.prof.borrow().as_ref().and_then(|p| p.stage(t as u32));
         match stage {
             Some(Stage::Code(u)) => return self.run_loop(f, t, u),
+            _ if !self.arrived() => { cool(WAIT); return Ok(Hot::On) }
+            Some(Stage::Wait) => return Ok(Hot::Moved),
             Some(Stage::Off) => { if self.st.looking == 0 { cool(4000) } return Ok(Hot::On) }
             None if !compilable(&co) || !self.jit_ready() => { cool(1 << 30); return Ok(Hot::On) }
             _ => {}
         }
         if self.st.looking == 0 { self.look(&co); }
         if !co.prof.borrow_mut().as_mut().is_some_and(|p| p.turn(t as u32)) { return Ok(Hot::On) }
-        let u = self.compile_loop(f, &co, t);
-        if let Some(p) = &mut *co.prof.borrow_mut() { p.set(t as u32, u.map_or(Stage::Off, Stage::Code)) }
+        let s = self.compile_loop(f, &co, t);
+        if let Some(p) = &mut *co.prof.borrow_mut() { p.set(t as u32, s) }
         self.st.looking = 0;
+        if let Stage::Wait = s { cool(WAIT) }
         Ok(Hot::Moved)
     }
-    fn compile_loop(&mut self, f: &Frame, co: &Rc<CodeRt>, t: usize) -> Option<u32> {
-        let mut c = self.st.jit.take()?;
+    fn compile_loop(&mut self, f: &Frame, co: &Rc<CodeRt>, t: usize) -> Stage {
+        let Some(mut c) = self.st.jit.take() else { return Stage::Off };
         let code = co.code();
         let end = code.ops.iter().enumerate().filter(|(i, o)| *i >= t && matches!(o, Op::Loop { t: x } if *x as usize == t)).map(|x| x.0 + 1).max();
         let r = ptl_rt::sandbox::outside(|| {
-            let end = end?;
+            let Some(end) = end else { return Stage::Off };
             let t0 = std::time::Instant::now();
             // (a loop over pairs that asked the interpreter too often)
             let shy = matches!(code.ops[t], Op::ForPair { .. }) && co.prof.borrow().as_ref().is_some_and(|p| p.bad[t]);
@@ -701,9 +751,10 @@ impl<'h> Vm<'h> {
             c.hold(co);
             c.units.push(Rc::new(Unit { walks, code: co.clone(), gl: vec![], tags: vec![], id: None, at: 0, exits: vec![], runs: Cell::new(0), fuel: Cell::new(0), fails: Cell::new(0), refused: Cell::new(0), stub: false, lost: Cell::new(0), size: 0 }));
             let r = if over() { Err("over the limit".into()) } else { c.generate(self, co, u, None, t, end, start, false) };
-            let r2 = c.finish(self);
-            if trace() { eprintln!("[jit] {} loop at {t} (line {}): {:?} {:?} {} bytes in {:?}", code.qualname, code.lines.get(t).map_or(0, |l| l.0), r, r2, c.eng.code_bytes, t0.elapsed()) }
-            (r.is_ok() && r2.is_ok()).then_some(u)
+            let r = r.and_then(|()| c.prepare(self));
+            let s = match r { Ok(()) => c.compile(co, t as u32, u, None), Err(e) => { c.give_up(); Some(Err(e)) } };
+            if trace() { eprintln!("[jit] {} loop at {t} (line {}): {s:?} {} bytes in {:?}", code.qualname, code.lines.get(t).map_or(0, |l| l.0), c.eng.code_bytes, t0.elapsed()) }
+            match s { None => Stage::Wait, Some(Ok(())) => Stage::Code(u), Some(Err(_)) => Stage::Off }
         });
         c.mods.resize(self.st.mods.len().max(c.mods.len()), 0);
         self.st.jit = Some(c);
@@ -860,6 +911,8 @@ impl<'h> Vm<'h> {
         let stage = co.prof.borrow().as_ref().and_then(|p| p.stage(FUNC));
         let u = match stage {
             Some(Stage::Code(u)) => u,
+            _ if !self.arrived() => { cool(WAIT); return Ok(Hot::On) }
+            Some(Stage::Wait) => return Ok(Hot::On),
             Some(Stage::Off) => { cool(4000); return Ok(Hot::On) }
             None if !fits(&co) || !co.code().simple || !self.jit_ready() => { cool(1 << 30); return Ok(Hot::On) }
             _ => {
@@ -870,18 +923,19 @@ impl<'h> Vm<'h> {
                 let r = ptl_rt::sandbox::outside(|| {
                     let t0 = std::time::Instant::now();
                     let u = c.func(&co, &tags)?;
-                    let r = c.finish(self);
+                    let mut r = c.prepare(self);
+                    // (the stub stays, so that nobody tries again)
+                    if r.is_ok() && c.units[u as usize].stub { let r = c.eng.finish(); let _ = c.settle(r, u, None); return None }
+                    if r.is_ok() && c.failed { r = Err("too many constants".into()) }
+                    let r = r.and_then(|()| c.entry(u).ok_or("no entry".into()));
+                    let r = match r { Ok(e) => c.compile(&co, FUNC, u, Some(e)), Err(e) => { c.give_up(); Some(Err(e)) } };
                     if trace() { eprintln!("[jit] function {} {tags:?}: {r:?} {} bytes in {:?}", co.code().qualname, c.eng.code_bytes, t0.elapsed()) }
-                    r.ok()?;
-                    if c.units[u as usize].stub { return None }
-                    let at = c.entry(u)?;
-                    c.entries.insert(u, at);
-                    Some(u)
-                });
+                    match r { None => Some(Stage::Wait), Some(r) => { r.ok()?; Some(Stage::Code(u)) } }
+                }).unwrap_or(Stage::Off);
                 self.st.jit = Some(c);
                 self.st.looking = 0;
-                if let Some(p) = &mut *co.prof.borrow_mut() { p.set(FUNC, r.map_or(Stage::Off, Stage::Code)) }
-                match r { Some(u) => u, None => return Ok(Hot::On) }
+                if let Some(p) = &mut *co.prof.borrow_mut() { p.set(FUNC, r) }
+                match r { Stage::Code(u) => u, Stage::Wait => { cool(WAIT); return Ok(Hot::On) } _ => return Ok(Hot::On) }
             }
         };
         let (unit, at) = { let Some(c) = &self.st.jit else { return Ok(Hot::On) }; (c.units[u as usize].clone(), c.entries.get(&u).copied().unwrap_or(0)) };
