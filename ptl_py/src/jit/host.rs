@@ -50,6 +50,8 @@ pub mod leaf {
     pub const DEQUE: usize = 19;
     /// (container) -> 0, 1, or 2: ask.
     pub const TRUTH: usize = 20;
+    /// (a, b), word: the comparison -> 0, 1, or 2: ask.
+    pub const ORDER: usize = 21;
 }
 /// Kinds of native calls: the high byte of the word.
 pub mod nat {
@@ -205,13 +207,29 @@ impl Bridge<'_, '_> {
             }
             leaf::STR_EQ => { let (Val::Str(a), Val::Str(b)) = (a, b) else { return 0 }; (a.s == b.s) as u64 }
             leaf::STR_CMP => { let (Val::Str(a), Val::Str(b)) = (a, b) else { return 0 }; a.s.cmp(&b.s) as i64 as u64 }
-            leaf::NEXT => match vm.quick(a) { Some(Some(v)) => { ctx.give(0, v); 1 } _ => 0 },
+            leaf::NEXT => {
+                if let Some(Some(v)) = vm.quick(a) { ctx.give(0, v); return 1 }
+                if !crate::ops::calm(a, 0) { return 0 }
+                vm.st.fuel = ctx.fuel;
+                let r = vm.next(a);
+                ctx.fuel = vm.st.fuel;
+                match r { Ok(Some(v)) => { ctx.give(0, v); 1 } Ok(None) => 3, Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 } }
+            }
             leaf::PAIR => {
                 let Val::Iter(i) = a else { return 0 };
                 vm.st.fuel = ctx.fuel;
                 let r = if vm.pair_ready(i) { vm.pair(i) } else { Pair::Slow };
                 ctx.fuel = vm.st.fuel;
-                match r { Pair::Two(x, y) => { ctx.give(0, x); ctx.give(1, y); 1 } _ => 0 }
+                match r { Pair::Two(x, y) => { ctx.give(0, x); ctx.give(1, y); return 1 } Pair::End => return 3, Pair::Slow => {} }
+                if !crate::ops::gives_pairs(i) || !crate::ops::calm(a, 0) { return 0 }
+                let r = vm.next(a);
+                ctx.fuel = vm.st.fuel;
+                match r {
+                    Ok(Some(Val::Tuple(t))) if t.len() == 2 => { ctx.give(0, t[0].clone()); ctx.give(1, t[1].clone()); 1 }
+                    Ok(None) => 3,
+                    Ok(_) => { self.err = Some(ptl_rt::error::Fault::new("I799", "a pair of another length").into()); self.pc = usize::MAX; 2 }
+                    Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 }
+                }
             }
             leaf::NEW => vm.pooled(w as u32),
             leaf::CLASS_ATTR => {
@@ -250,7 +268,15 @@ impl Bridge<'_, '_> {
                 let v = q.try_borrow_mut().ok().and_then(|mut q| if w == 2 { q.pop_back() } else { q.pop_front() });
                 match v { Some(v) => { ctx.give(0, v); 1 } None => 0 }
             }
+            leaf::ORDER => crate::ops::plain_order(w, a, b),
             leaf::TRUTH => match a {
+                Val::Int(n) => (*n != 0) as u64,
+                Val::Bool(b) => b.get() as u64,
+                Val::None => 0,
+                Val::Float(x) => (x.get() != 0.0) as u64,
+                Val::Str(t) => !t.s.is_empty() as u64,
+                Val::List(l) => l.v.try_borrow().map_or(2, |l| !l.is_empty() as u64),
+                Val::Tuple(t) => !t.is_empty() as u64,
                 Val::Dict(d) => d.d.try_borrow().map_or(2, |d| (d.live != 0) as u64),
                 Val::Set(x) => x.t.try_borrow().map_or(2, |t| (t.used != 0) as u64),
                 Val::Other(o) => match &o.o { Other::Deque(q, _) => q.try_borrow().map_or(2, |q| !q.is_empty() as u64), Other::Match(_) => 1, _ => 2 },

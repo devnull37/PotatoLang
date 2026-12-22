@@ -1134,14 +1134,18 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     }
     /// `l.append(v)` for the instruction `op`; `false`: not here.
     pub fn append(&mut self, op: Op, l: V, v: V) -> G<bool> {
-        if l.t != tag::LIST || v.t == tag::UNB || v.t >= tag::POLY { return Ok(false) }
+        if l.t != tag::LIST || v.t == tag::UNB || v.t > tag::POLY { return Ok(false) }
+        // (its type is not known: tag and bits)
+        let open = if v.t == tag::POLY { Some(self.open(v)) } else { None };
         self.unlocked(l.v);
         let (p, n) = self.vec(l.v, self.at.list);
         let o = self.at.list + self.at.rc;
         let cap = self.load(types::I64, l.v, o + self.at.vec_cap);
         let (fast, grow, end) = (self.b.create_block(), self.cold(), self.b.create_block());
-        if nests(v.t) {
+        // (a list that a comprehension fills has no name yet: no cycle can start here)
+        if (nests(v.t) || open.is_some()) && !matches!(op, Op::ListAppend { .. }) {
             let r = self.b.ins().load(types::I32, mf(), l.v, self.at.rc + self.at.list_reg);
+            let r = match open { Some((t, _)) => { let r = self.b.ins().uextend(types::I64, r); let flat = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, t, tag::LIST as i64); let flat = self.b.ins().uextend(types::I64, flat); self.b.ins().bor(r, flat) } None => r };
             let next = self.b.create_block();
             self.b.ins().brif(r, next, &[], grow, &[]);
             self.go(next);
@@ -1159,10 +1163,21 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         self.go(fast);
         let e = self.b.ins().ishl_imm_u(n, 4);
         let e = self.b.ins().iadd(p, e);
-        if heap(v.t) { self.inc(v.v) }
-        let t = self.k(v.t as i64);
+        let (t, w) = match open {
+            Some((t, w)) => {
+                let (up, on) = (self.b.create_block(), self.b.create_block());
+                let c = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, t, tag::STR as i64);
+                self.b.ins().brif(c, up, &[], on, &[]);
+                self.go(up);
+                self.inc(w);
+                self.b.ins().jump(on, &[]);
+                self.go(on);
+                (t, w)
+            }
+            None => { if heap(v.t) { self.inc(v.v) } (self.k(v.t as i64), v.v) }
+        };
         self.store(t, e, 0);
-        self.store(v.v, e, 8);
+        self.store(w, e, 8);
         let m = self.b.ins().iadd_imm_u(n, 1);
         self.store(m, l.v, o + self.at.vec_len);
         if matches!(op, Op::CallMethod { .. }) { self.spend(2) }
@@ -1203,7 +1218,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             tag::FUNC | tag::NFUNC | tag::CLASS => self.b.ins().iconst(types::I8, 1),
             tag::LIST | tag::TUPLE | tag::STR => { let o = match x.t { tag::LIST => self.at.list, tag::TUPLE => self.at.tuple, _ => self.at.text }; let (_, n) = self.vec(x.v, o); self.b.ins().icmp_imm_u(IntCC::NotEqual, n, 0) }
             tag::INST => return self.inst_truth(x),
-            tag::DICT | tag::SET | tag::OTHER => {
+            tag::DICT | tag::SET | tag::OTHER | tag::POLY => {
                 let r = self.leaf(leaf::TRUTH, 0, &[x]);
                 let ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, r, 2);
                 self.need(ok);
@@ -1216,8 +1231,23 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let (x, y) = (self.read(a, fb[2])?, self.read(b, fb[3])?);
         let num = |t: u8| matches!(t, tag::INT | tag::BOOL);
         let is = matches!(op, CmpOp::Is | CmpOp::IsNot);
-        if x.t >= tag::POLY || y.t >= tag::POLY { return Ok(None) }
+        if x.t > tag::POLY || y.t > tag::POLY || x.t == tag::UNB || y.t == tag::UNB { return Ok(None) }
         if matches!(op, CmpOp::In | CmpOp::NotIn) { let r = self.contains(x, y); return Ok(r.map(|r| if op == CmpOp::In { r } else { self.b.ins().bxor_imm_u(r, 1) })) }
+        if x.t == tag::POLY || y.t == tag::POLY {
+            if is {
+                let v = match (x.t, y.t) { (tag::POLY, tag::NONE) => x, (tag::NONE, tag::POLY) => y, _ => return Ok(None) };
+                let (h, o) = self.home(v.loc);
+                let t = self.load(types::I64, h, o);
+                self.need(t);
+                return Ok(Some(self.b.ins().icmp_imm_u(if op == CmpOp::Is { IntCC::Equal } else { IntCC::NotEqual }, t, tag::NONE as i64)));
+            }
+            let fine = |t: u8| matches!(t, tag::NONE | tag::BOOL | tag::INT | tag::FLOAT | tag::STR | tag::BIG | tag::POLY);
+            if !fine(x.t) || !fine(y.t) { return Ok(None) }
+            let r = self.leaf(leaf::ORDER, op as u64, &[x, y]);
+            let ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, r, 2);
+            self.need(ok);
+            return Ok(Some(self.b.ins().icmp_imm_u(IntCC::NotEqual, r, 0)));
+        }
         if is && (x.t == tag::NONE || y.t == tag::NONE) { return Ok(Some(self.b.ins().iconst(types::I8, ((x.t == y.t) == (op == CmpOp::Is)) as i64))) }
         if num(x.t) && num(y.t) && (!is || x.t == y.t) {
             let cc = match op { CmpOp::Lt => IntCC::SignedLessThan, CmpOp::Le => IntCC::SignedLessThanOrEqual, CmpOp::Gt => IntCC::SignedGreaterThan, CmpOp::Ge => IntCC::SignedGreaterThanOrEqual, CmpOp::Eq | CmpOp::Is => IntCC::Equal, _ => IntCC::NotEqual };
@@ -1398,7 +1428,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 }
             }
             Known::Class(c) if matches!(c, s::str_ | s::int | s::float | s::list | s::tuple | s::set | s::dict | s::bool_ | s::frozenset) && n <= 1 => {
-                let Some(a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+                let Some(a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
                 return self.native(op, Some(d), nat::CLASS | c as u64, &a, false, (sr, n + 1));
             }
             _ => {}

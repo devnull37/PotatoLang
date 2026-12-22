@@ -74,13 +74,29 @@ impl Gen<'_, '_, '_> {
     // ---------------------------------------------------------------------------------- helpers
 
     fn word(&mut self, v: V) -> Value { if v.t == tag::FLOAT { self.b.ins().bitcast(types::I64, MemFlagsData::new(), v.v) } else { v.v } }
+    /// Tag and bits of a value; also of one whose type is not known here (it is at home).
+    pub fn open(&mut self, v: V) -> (Value, Value) {
+        if v.t != tag::POLY { return (self.k(v.t as i64), self.word(v)) }
+        let (h, o) = self.home(v.loc);
+        let t = self.load(types::I64, h, o);
+        self.need(t);
+        (t, self.load(types::I64, h, o + 8))
+    }
     /// Call small helper `i` on up to three values.
     pub fn leaf(&mut self, i: usize, w: u64, a: &[V]) -> Value {
         let f = match self.leafs[i] { Some(f) => f, None => { let id = self.c.eng.imports.leaf[i]; let Some(f) = self.c.eng.import(id, self.b.func) else { return self.ctx }; self.leafs[i] = Some(f); f } };
         let mut tags = w << 24;
+        let mut open = None;
         let mut ps = vec![self.ctx, self.ctx];
-        for (k, v) in a.iter().enumerate() { tags |= u64::from(v.t) << (8 * k); ps.push(self.word(*v)) }
+        for (k, v) in a.iter().enumerate() {
+            let (t, w) = self.open(*v);
+            ps.push(w);
+            if v.t != tag::POLY { tags |= u64::from(v.t) << (8 * k); continue }
+            let t = self.b.ins().ishl_imm_u(t, 8 * k as i64);
+            open = Some(match open { Some(o) => self.b.ins().bor(o, t), None => t });
+        }
         ps[1] = self.k(tags as i64);
+        if let Some(o) = open { ps[1] = self.b.ins().bor(ps[1], o) }
         while ps.len() < 5 { let z = self.k(0); ps.push(z) }
         let c = self.b.ins().call(f, &ps);
         self.b.inst_results(c)[0]
@@ -94,7 +110,7 @@ impl Gen<'_, '_, '_> {
         let f = match self.nativef { Some(f) => f, None => { let id = self.c.eng.imports.native; let f = self.c.eng.import(id, self.b.func).ok_or(Bail("import"))?; self.nativef = Some(f); f } };
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, a.len().max(1) as u32 * 16, 3));
         for (i, v) in a.iter().enumerate() {
-            let (t, w) = (self.k(v.t as i64), self.word(*v));
+            let (t, w) = self.open(*v);
             self.b.ins().stack_store(types::I64, t, slot, i as i32 * 16);
             self.b.ins().stack_store(types::I64, w, slot, i as i32 * 16 + 8);
         }
@@ -431,6 +447,12 @@ impl Gen<'_, '_, '_> {
     pub fn args(&mut self, first: Reg, n: usize) -> G<Option<Vec<V>>> {
         let mut a = vec![];
         for i in 0..n { let v = self.arg(first + i as Reg)?; if v.t >= tag::POLY || v.t == tag::UNB { return Ok(None) } a.push(v) }
+        Ok(Some(a))
+    }
+    /// The same for native code, which looks at the types itself.
+    pub fn args_any(&mut self, first: Reg, n: usize) -> G<Option<Vec<V>>> {
+        let mut a = vec![];
+        for i in 0..n { let v = self.arg(first + i as Reg)?; if v.t == tag::UNB || v.t == tag::VIRT { return Ok(None) } a.push(v) }
         Ok(Some(a))
     }
     /// Call Python function `f` (its code is known) with arguments; `false`: not here.
@@ -823,7 +845,7 @@ impl Gen<'_, '_, '_> {
                 self.twin(op, cold, end, before, Some((d, got)), true)
             }
             t if super::host::method_ok(t, name) => {
-                let Some(mut a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+                let Some(mut a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
                 a.insert(0, x);
                 self.native(op, Some(d), nat::METHOD | name as u64, &a, t == tag::LIST || t == tag::OTHER, (sr, n + 1))
             }
@@ -833,7 +855,8 @@ impl Gen<'_, '_, '_> {
     /// A method that already has its object, known by its number in the compiler's list.
     pub fn call_bound(&mut self, op: Op, d: Reg, sr: Reg, n: usize, k: u32) -> G<()> {
         let Val::Bound(b) = self.c.bound[k as usize].clone() else { return self.slow(op, None) };
-        let Some(mut a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+        let native = matches!(b.f, Val::NMethod(_));
+        let Some(mut a) = (if native { self.args_any(sr + 1, n)? } else { self.args(sr + 1, n)? }) else { return self.slow(op, None) };
         if !heap(b.me.tag()) { return self.slow(op, None) }
         let at = self.c.ext_val(&b.me);
         let me = V { t: b.me.tag(), v: self.load(types::I64, self.ext, at as i32 * 8), known: Known::No, loc: usize::MAX, lit: None };
@@ -860,7 +883,7 @@ impl Gen<'_, '_, '_> {
     pub fn call_builtin(&mut self, op: Op, d: Reg, sr: Reg, n: usize, i: u64) -> G<()> {
         let (module, name) = { let f = &crate::builtins::FUNCS[i as usize]; (f.0, f.1) };
         if i < crate::builtins::FRAME_FUNCS as u64 || !super::host::func_ok(module, name) { return self.slow(op, None) }
-        let Some(a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
+        let Some(a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
         if let ("math", [x]) = (module, &a[..]) {
             if x.t == tag::FLOAT || x.t == tag::INT {
                 if let Some(v) = self.math(name, *x)? { self.spend(4); self.used(sr, 2); self.def(d, v.0, v.1, Known::No); return Ok(()) }
@@ -909,10 +932,11 @@ impl Gen<'_, '_, '_> {
             return self.slow(op, None);
         }
         match (x.t, k.t) {
-            (tag::DICT, tag::STR | tag::INT | tag::BOOL | tag::NONE | tag::TUPLE) => {
-                if k.t == tag::TUPLE { self.fuel_out() }
+            (tag::DICT, tag::STR | tag::INT | tag::BOOL | tag::NONE | tag::TUPLE | tag::POLY) => {
+                let deep = matches!(k.t, tag::TUPLE | tag::POLY);
+                if deep { self.fuel_out() }
                 let p = self.leaf(leaf::DICT_AT, 0, &[x, k]);
-                self.found(op, d, p, want, true, k.t == tag::TUPLE)
+                self.found(op, d, p, want, true, deep)
             }
             (tag::STR, tag::INT) => {
                 let c = self.leaf(leaf::CHAR, 0, &[x, k]);
@@ -928,7 +952,7 @@ impl Gen<'_, '_, '_> {
         }
     }
     pub fn set_object(&mut self, op: Op, x: V, k: V, v: V) -> G<()> {
-        if x.t == tag::DICT && matches!(k.t, tag::STR | tag::INT | tag::BOOL | tag::NONE) && v.t < tag::POLY && v.t != tag::UNB {
+        if x.t == tag::DICT && matches!(k.t, tag::STR | tag::INT | tag::BOOL | tag::NONE | tag::POLY) && v.t <= tag::POLY && v.t != tag::UNB {
             let r = self.leaf(leaf::DICT_SET, 0, &[x, k, v]);
             return self.or_slow(op, r, true);
         }
@@ -1022,8 +1046,9 @@ impl Gen<'_, '_, '_> {
     /// `a in b`: the answer, or `None`: not here. The interpreter answers what the helper cannot.
     pub fn contains(&mut self, a: V, b: V) -> Option<Value> {
         let simple = matches!(a.t, tag::STR | tag::INT | tag::BOOL | tag::NONE);
+        if a.t == tag::POLY && !matches!(b.t, tag::DICT | tag::SET) { return None }
         let i = match b.t { tag::DICT => leaf::DICT_HAS, tag::SET => leaf::SET_HAS, tag::LIST | tag::TUPLE if simple => leaf::SEQ_HAS, _ => return None };
-        if !simple && a.t != tag::TUPLE && a.t != tag::FLOAT { return None }
+        if !simple && !matches!(a.t, tag::TUPLE | tag::FLOAT | tag::POLY) { return None }
         let sync = !simple || b.t == tag::TUPLE;
         if sync { self.fuel_out() }
         let r = self.leaf(i, 0, &[b, a]);
@@ -1059,13 +1084,25 @@ impl Gen<'_, '_, '_> {
     /// The next item (or pair) of a native iterator.
     pub fn next(&mut self, op: Op, it: V, ds: &[Reg], t: usize, wants: &[u8]) -> G<()> {
         let pair = ds.len() == 2;
-        if pair { self.fuel_out() }
+        self.fuel_out();
         let r = self.leaf(if pair { leaf::PAIR } else { leaf::NEXT }, 0, &[it]);
-        if pair { self.fuel_in() }
-        let (yes, no) = (self.b.create_block(), self.b.create_block());
-        self.b.ins().brif(r, yes, &[], no, &[]);
-        // the end, or an iterator that runs code
+        self.fuel_in();
+        let (yes, no, odd, ask, end) = (self.b.create_block(), self.b.create_block(), self.b.create_block(), self.cold(), self.b.create_block());
+        let one = self.b.ins().icmp_imm_u(IntCC::Equal, r, 1);
+        self.b.ins().brif(one, yes, &[], no, &[]);
         self.go(no);
+        self.b.ins().brif(r, odd, &[], ask, &[]);
+        // the end, or an error
+        self.go(odd);
+        let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
+        let e = self.b.ins().icmp_imm_u(IntCC::Equal, r, 3);
+        self.b.ins().brif(e, end, &[], x, &[]);
+        self.go(end);
+        let keep = self.st.clone();
+        self.goto(t)?;
+        self.st = keep;
+        // an iterator that may run code
+        self.go(ask);
         let keep = self.st.clone();
         self.slow(op, Some(t))?;
         let mut slow = std::mem::replace(&mut self.st, keep);
@@ -1123,7 +1160,7 @@ impl Gen<'_, '_, '_> {
     pub fn build(&mut self, op: Op, d: Reg, sr: Reg, n: usize) -> G<()> {
         let kind = match op { Op::List { .. } => nat::LIST, Op::Tuple { .. } => nat::TUPLE, Op::Dict { .. } => nat::DICT, Op::Set { .. } => nat::SET, _ => return self.slow(op, None) };
         if n > 64 { return self.slow(op, None) }
-        let Some(a) = self.args(sr, n)? else { return self.slow(op, None) };
+        let Some(a) = self.args_any(sr, n)? else { return self.slow(op, None) };
         self.native(op, Some(d), kind, &a, false, (sr, n))
     }
     pub fn binary(&mut self, op: Op, o: BinOp, d: Reg, x: V, y: V) -> G<()> {
@@ -1131,7 +1168,8 @@ impl Gen<'_, '_, '_> {
         let plain = |t: u8| matches!(t, tag::NONE | tag::BOOL | tag::INT | tag::FLOAT | tag::STR | tag::BIG | tag::BYTES | tag::LIST | tag::TUPLE | tag::OTHER);
         let inplace = matches!(op, Op::IAdd { .. } | Op::IBin { .. });
         // `list += x` and `text += x` work in place
-        if !plain(x.t) || !plain(y.t) || inplace && matches!(x.t, tag::LIST | tag::STR | tag::OTHER) { return self.slow(op, None) }
+        let any = |t: u8| plain(t) || t == tag::POLY;
+        if !any(x.t) || !any(y.t) || inplace && x.t == tag::POLY || inplace && matches!(x.t, tag::LIST | tag::STR | tag::OTHER) { return self.slow(op, None) }
         let Some(i) = BINOPS.iter().position(|b| *b == o) else { return self.slow(op, None) };
         self.native(op, Some(d), nat::BIN | i as u64, &[x, y], false, (0, 0))
     }
@@ -1157,12 +1195,12 @@ impl Gen<'_, '_, '_> {
     }
     pub fn format(&mut self, op: Op, d: Reg, a: Reg, spec: Reg, conv: u8, hint: u8) -> G<()> {
         let (x, y) = (self.read(a, hint)?, self.read(spec, tag::STR)?);
-        if y.t != tag::STR || !matches!(x.t, tag::NONE | tag::BOOL | tag::INT | tag::FLOAT | tag::STR | tag::BIG | tag::TUPLE | tag::LIST) { return self.slow(op, None) }
+        if y.t != tag::STR || !matches!(x.t, tag::NONE | tag::BOOL | tag::INT | tag::FLOAT | tag::STR | tag::BIG | tag::TUPLE | tag::LIST | tag::POLY) { return self.slow(op, None) }
         self.native(op, Some(d), nat::FORMAT | conv as u64, &[x, y], false, (0, 0))
     }
     pub fn concat(&mut self, op: Op, d: Reg, sr: Reg, n: usize) -> G<()> {
-        let Some(a) = self.args(sr, n)? else { return self.slow(op, None) };
-        if a.iter().any(|v| v.t != tag::STR) || n > 64 { return self.slow(op, None) }
+        let Some(a) = self.args_any(sr, n)? else { return self.slow(op, None) };
+        if a.iter().any(|v| v.t != tag::STR && v.t != tag::POLY) || n > 64 { return self.slow(op, None) }
         self.native(op, Some(d), nat::CONCAT, &a, false, (0, 0))
     }
     /// Equality and order of texts and other plain values.

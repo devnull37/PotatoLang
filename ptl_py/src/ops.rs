@@ -1612,6 +1612,11 @@ impl Vm<'_> {
             It::Tuple(t, p) => { let v = t.get(*p).cloned(); *p += v.is_some() as usize; v }
             It::Range(c, st, left) => if *left <= 0 { None } else { let v = *c; *left -= 1; *c = c.wrapping_add(*st); Some(Val::Int(v)) },
             It::Str(t, p) => { let c = t.s[*p..].chars().next(); if let Some(c) = c { *p += c.len_utf8() } drop(k); c.map(|c| self.chr(c)) }
+            It::ListRev(l, p) => if *p == 0 { None } else { *p -= 1; l.v.borrow().get(*p).cloned() },
+            It::Bytes(b, p) => { let v = b.get(*p).map(|b| Val::Int(*b as i64)); *p += v.is_some() as usize; v }
+            It::ByteArray(o, p) => { let v = if let Other::ByteArray(b) = &o.o { b.borrow().get(*p).map(|b| Val::Int(*b as i64)) } else { None }; *p += v.is_some() as usize; v }
+            It::Set(x, p, n) => { let t = x.t.borrow(); if t.used != *n { return None } t.next(*p).map(|j| { *p = j + 1; t.t[j].1.clone() }) }
+            It::Deque(o, p, n) => { let Other::Deque(d, _) = &o.o else { return None }; let d = d.borrow(); if d.len() != *n { return None } let v = d.get(*p).cloned(); *p += v.is_some() as usize; v }
             It::Dict(d, p, kind, n) => {
                 let t = d.d.borrow();
                 if t.live != *n { return None }
@@ -1622,7 +1627,7 @@ impl Vm<'_> {
     }
     fn is_quick(v: &Val) -> bool {
         let Val::Iter(i) = v else { return false };
-        i.k.try_borrow().is_ok_and(|k| match &*k { It::List(..) | It::Tuple(..) | It::Range(..) | It::Str(..) => true, It::Dict(d, _, _, n) => d.d.borrow().live == *n, _ => false })
+        i.k.try_borrow().is_ok_and(|k| match &*k { It::List(..) | It::Tuple(..) | It::Range(..) | It::Str(..) | It::ListRev(..) | It::Bytes(..) | It::ByteArray(..) => true, It::Dict(d, _, _, n) => d.d.borrow().live == *n, It::Set(x, _, n) => x.t.borrow().used == *n, It::Deque(o, _, n) => matches!(&o.o, Other::Deque(d, _) if d.borrow().len() == *n), _ => false })
     }
     /// `pair` would give a pair, without a change before it is sure of that.
     pub fn pair_ready(&self, i: &Rc<IterObj>) -> bool {
@@ -1729,6 +1734,45 @@ impl Vm<'_> {
         if !self.is_iterable(v) { let t = self.type_name(v); return self.type_err(format!("cannot unpack non-iterable {t} object")) }
         self.collect(v)
     }
+}
+/// Whether stepping this iterator runs no Python code.
+pub fn calm(v: &Val, deep: u32) -> bool {
+    let Val::Iter(i) = v else { return false };
+    let Ok(k) = i.k.try_borrow() else { return false };
+    if deep > 4 { return false }
+    let on = |v: &Val| calm(v, deep + 1);
+    let number = |v: &Val| matches!(v, Val::Int(_) | Val::Float(_) | Val::Big(_));
+    match &*k {
+        It::Done | It::List(..) | It::ListRev(..) | It::Tuple(..) | It::Str(..) | It::Bytes(..) | It::ByteArray(..) | It::Range(..) | It::Dict(..) | It::DictRev(..) | It::Set(..) | It::Deque(..) | It::DequeRev(..) | It::Vals(..) | It::Repeat(..) | It::Product(..) | It::Perms(..) | It::Combs(..) => true,
+        It::Enumerate(x, _) | It::ISlice(x, ..) | It::Pairwise(x, _) => on(x),
+        It::Zip(xs, _) | It::ZipLongest(xs, _) => xs.len() <= 8 && xs.iter().all(on),
+        It::Count(a, b) => number(a) && number(b),
+        It::Cycle(x, ..) => x.unbound() || on(x),
+        It::Chain(x, now) => {
+            let whole = |v: &Val| matches!(v, Val::List(_) | Val::Tuple(_) | Val::Str(_) | Val::Range(_) | Val::Set(_) | Val::Bytes(_)) || on(v);
+            now.as_ref().is_none_or(on) && matches!(x, Val::Iter(s) if matches!(s.k.try_borrow().as_deref(), Ok(It::Tuple(t, p)) if t.len() <= p + 8 && t.iter().skip(*p).all(whole)))
+        }
+        _ => false,
+    }
+}
+/// Whether each item of this iterator is a tuple of two.
+pub fn gives_pairs(i: &Rc<IterObj>) -> bool {
+    i.k.try_borrow().is_ok_and(|k| match &*k { It::Enumerate(..) | It::Pairwise(..) => true, It::Zip(xs, _) | It::ZipLongest(xs, _) => xs.len() == 2, It::Product(p, ..) => p.len() == 2, It::Combs(_, n, ..) => n.len() == 2, _ => false })
+}
+/// A comparison (`op`: its number) of numbers, texts and None: 0, 1, or 2 for anything else.
+pub fn plain_order(op: u64, a: &Val, b: &Val) -> u64 {
+    let op = match op { 0 => CmpOp::Lt, 1 => CmpOp::Le, 2 => CmpOp::Gt, 3 => CmpOp::Ge, 4 => CmpOp::Eq, 5 => CmpOp::Ne, _ => return 2 };
+    let eq = matches!(op, CmpOp::Eq | CmpOp::Ne);
+    let number = |v: &Val| matches!(v, Val::Int(_) | Val::Float(_) | Val::Bool(_) | Val::Big(_));
+    let r = match (a, b) {
+        (Val::Int(x), Val::Int(y)) => ord_ok(op, x.cmp(y)),
+        (Val::Str(x), Val::Str(y)) => ord_ok(op, x.s.cmp(&y.s)),
+        _ if number(a) && number(b) => { let (Some(x), Some(y)) = (a.num(), b.num()) else { return 2 }; if eq { num_eq(&x, &y) == (op == CmpOp::Eq) } else { num_cmp(&x, &y).is_some_and(|o| ord_ok(op, o)) } }
+        (Val::None, Val::None) if eq => op == CmpOp::Eq,
+        _ if eq && [a, b].iter().all(|v| number(v) || matches!(v, Val::Str(_) | Val::None)) => op == CmpOp::Ne,
+        _ => return 2,
+    };
+    r as u64
 }
 fn x_is_named(v: &Val) -> bool { match v { Val::Dict(d) => d.isdefault, Val::Other(o) => matches!(o.o, Other::Deque(..) | Other::ByteArray(_)), _ => false } }
 pub fn float_divmod(x: f64, y: f64) -> (f64, f64) {
