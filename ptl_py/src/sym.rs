@@ -41,7 +41,7 @@ syms! {
     __aiter__, __anext__, __await__, __getattr__, __getattribute__, __setattr__, __delattr__, __get__, __set__, __delete__,
     __set_name__, __class__, __dict__, __name__, __qualname__, __module__, __doc__, __bases__, __base__, __mro__, __slots__,
     __annotations__, __file__, __format__, __missing__, __reversed__, __init_subclass__, __class_getitem__,
-    __mro_entries__, __subclasses__, __instancecheck__, __subclasscheck__, __copy__, __deepcopy__, __wrapped__, __defaults__,
+    __mro_entries__, __subclasses__, __instancecheck__, __subclasscheck__, __subclasshook__, __copy__, __deepcopy__, __wrapped__, __defaults__,
     __kwdefaults__, __code__, __closure__, __globals__, __func__, __self__, __cause__, __context__, __suppress_context__,
     __traceback__, __notes__, __match_args__, __main__, __all__, __import__, __builtins__, __length_hint__, __sizeof__,
     __bytes__, __complex__, __dir__, __del__, __post_init__, __abstractmethods__, __orig_bases__, __prepare__, __reduce__, __reduce_ex__,
@@ -103,10 +103,10 @@ syms! {
     a, b, x, data, selectors, delete, bytes_per_sep, s,
 }
 
-fn table() -> &'static HashMap<&'static str, u32> {
-    static T: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
+fn table() -> &'static crate::val::FastMap<&'static str, u32> {
+    static T: OnceLock<crate::val::FastMap<&'static str, u32>> = OnceLock::new();
     T.get_or_init(|| {
-        let mut m = HashMap::with_capacity(NAMES.len());
+        let mut m = crate::val::FastMap::with_capacity_and_hasher(NAMES.len(), Default::default());
         for (i, n) in NAMES.iter().enumerate() {
             m.entry(*n).or_insert(i as u32);
         }

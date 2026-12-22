@@ -56,6 +56,7 @@ fn deliver(vm: &mut Vm, name: &str, r: Nd, out: &Option<Val>) -> R<Val> {
 }
 
 fn reduction(vm: &mut Vm, a: &[Val], kw: Kw, op: Red, name: &str) -> R<Val> {
+    if matches!((op, a.first()), (Red::Sum, Some(Val::Gen(_)))) { return vm.type_err("Calling np.sum(generator) is deprecated. Use np.sum(np.fromiter(generator)) or the python sum builtin instead.") }
     let names: &[&str] = match op {
         Red::Sum | Red::Prod => &["a", "axis", "dtype", "out", "keepdims", "initial", "where"],
         Red::Mean => &["a", "axis", "dtype", "out", "keepdims", "where"],
@@ -279,7 +280,7 @@ fn shape_op(vm: &mut Vm, a: &[Val], kw: Kw, name: &str) -> R<Val> {
         }
         "squeeze" => shape::squeeze(vm, &x, some(&p[1]))?,
         "expand_dims" => { let ax = req(&p[1]); shape::expand_dims(vm, &x, &ax)? }
-        "broadcast_to" => { let s = req(&p[1]); let s = shape::shape_arg(vm, &s)?; shape::broadcast_to(vm, &x, &s)? }
+        "broadcast_to" => { let s = req(&p[1]); let s = shape::shape_arg(vm, &s)?; shape::broadcast_to(vm, &x, &s)?.locked(1) }
         "repeat" => { let n = req(&p[1]); let ax = match some(&p[2]) { Some(v) => Some(vm.index(v)?), None => None }; shape::repeat(vm, &x, &n, ax)? }
         "tile" => { let n = req(&p[1]); shape::tile(vm, &x, &n)? }
         "roll" => { let n = req(&p[1]); shape::roll(vm, &x, &n, some(&p[2]))? }
@@ -459,7 +460,8 @@ fn frombuffer(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
         }).collect()),
         Dt::Obj => return vm.value_err("itemsize cannot be zero in type"),
     };
-    Ok(Nd::new(d, vec![n], data).val())
+    let r = Nd::new(d, vec![n], data);
+    Ok(if matches!(source.base(), Val::Bytes(_)) { r.locked(3) } else { r }.val())
 }
 fn astype(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     let p = bind(vm, "astype", a, kw, &["a", "dtype", "order", "casting", "subok", "copy"], 2)?;
@@ -476,7 +478,7 @@ fn copy(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     Ok(x.copy(vm)?.val())
 }
 fn nested(vm: &mut Vm, x: &Nd, axis: usize, off: isize) -> R<Val> {
-    if axis == x.ndim() { vm.tick(1)?; return Ok(x.py_at(off.max(0) as usize)) }
+    if axis == x.ndim() { vm.tick(1)?; return element(vm, &x.buf.borrow(), off.max(0) as usize) }
     let n = x.shape[axis];
     vm.tick(n as u64 / 8 + 1)?;
     vm.room(n.saturating_mul(24))?;
@@ -497,7 +499,9 @@ fn item(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
             let n = x.size() as i64;
             let i = if *k < 0 { k.saturating_add(n) } else { *k };
             if i < 0 || i >= n { return vm.err(s::IndexError, format!("index {k} is out of bounds for size {n}")) }
-            x.offsets().nth(i as usize).unwrap_or(x.offset)
+            let (mut left, mut off) = (i as usize, x.offset as isize);
+            for (n, step) in x.shape.iter().zip(&x.strides).rev() { off += (left % n) as isize * step; left /= n }
+            off.max(0) as usize
         }
         many => {
             let many = match many { [Val::Tuple(t)] => t.v.clone(), m => m.to_vec() };
@@ -531,7 +535,39 @@ fn assign(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
     index::assign_all(vm, &t, &y)?;
     Ok(Val::None)
 }
-fn shares(_: &mut Vm, a: &[Val], _: Kw) -> R<Val> { Ok(Val::bool(matches!(a, [x, y] if matches!((as_nd(x), as_nd(y)), (Some(x), Some(y)) if x.shared(y))))) }
+/// Do two arrays use the same memory? `exact`: the elements, else only the ranges they are in.
+fn shares(vm: &mut Vm, a: &[Val], exact: bool) -> R<Val> {
+    let [x, y, ..] = a else { return vm.type_err("shares_memory() takes 2 arguments") };
+    let (Some(x), Some(y)) = (as_nd(x), as_nd(y)) else { return Ok(Val::bool(false)) };
+    if !x.shared(y) || x.size() == 0 || y.size() == 0 { return Ok(Val::bool(false)) }
+    let ends = |n: &Nd| {
+        let (mut lo, mut hi) = (n.offset as isize, n.offset as isize);
+        for (d, s) in n.shape.iter().zip(&n.strides) { let w = (*d as isize - 1) * s; if w < 0 { lo += w } else { hi += w } }
+        (lo, hi)
+    };
+    let ((a0, a1), (b0, b1)) = (ends(x), ends(y));
+    if a1 < b0 || b1 < a0 { return Ok(Val::bool(false)) }
+    if !exact { return Ok(Val::bool(true)) }
+    let (x, y) = (x.clone(), y.clone());
+    vm.tick((x.size() + y.size()) as u64 / 8)?;
+    vm.room(x.size().saturating_mul(16))?;
+    let used: crate::val::FastSet<u64> = x.offsets().map(|o| o as u64).collect();
+    let both = y.offsets().any(|o| used.contains(&(o as u64)));
+    Ok(Val::bool(both))
+}
+/// `writeable` of an array: 1 makes it read-only, 0 lets writes through again.
+fn set_lock(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
+    let [x, on] = a else { return vm.type_err("set_lock() takes 2 arguments") };
+    let on = vm.truth(on)?;
+    let Some(x) = as_nd(x) else { return vm.type_err("not an array") };
+    match (on, x.lock.get()) {
+        (true, 0) => x.lock.set(1),
+        (false, 1) => x.lock.set(0),
+        (false, 2 | 3) => return vm.value_err("cannot set WRITEABLE flag to True of this array"),
+        _ => {}
+    }
+    Ok(Val::None)
+}
 /// A numpy scalar (or array, for sequences) of the dtype with code `a[1]`.
 fn convert(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
     let [x, code] = a else { return vm.type_err("convert() takes 2 arguments") };
@@ -581,11 +617,19 @@ fn promote_types(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
     let y = to_dtype(vm, y)?;
     Ok(dtype_val(promote(x, y)))
 }
-fn can_cast_(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
-    let [x, y] = a else { return vm.type_err("can_cast() takes 2 arguments") };
-    let x = to_dtype(vm, x)?;
-    let y = to_dtype(vm, y)?;
-    Ok(Val::bool(ufunc::can_cast(x, y)))
+fn can_cast_(vm: &mut Vm, a: &[Val], k: Kw) -> R<Val> {
+    let p = bind(vm, "can_cast", a, k, &["from_", "to", "casting"], 2)?;
+    let (x, y) = (req(&p[0]), req(&p[1]));
+    let x = match as_nd(&x) { Some(n) => n.dt, None => to_dtype(vm, &x)? };
+    let y = to_dtype(vm, &y)?;
+    let rule = match &p[2] { Some(v) => vm.want_str(v, "casting")?.s.to_string(), None => "safe".into() };
+    Ok(Val::bool(match rule.as_str() {
+        "no" | "equiv" => x == y,
+        "safe" => x == y || y == Dt::Obj || x != Dt::Obj && promote(x, y) == y,
+        "same_kind" => ufunc::can_cast(x, y),
+        "unsafe" => true,
+        _ => return vm.value_err(format!("casting must be one of 'no', 'equiv', 'safe', 'same_kind', or 'unsafe' (got '{rule}')")),
+    }))
 }
 fn matmul(vm: &mut Vm, a: &[Val], _: Kw) -> R<Val> {
     let [x, y] = a else { return vm.type_err("matmul() takes 2 arguments") };
@@ -710,8 +754,8 @@ const REST: &[(&str, &str, F)] = &[
     ("_np", "transpose", transpose), ("_np", "_mtranspose", mtranspose), ("_np", "concatenate", concatenate), ("_np", "where", where_), ("_np", "round", round),
     ("_np", "cumsum", |vm, a, k| cumulative(vm, a, k, false, "cumsum")), ("_np", "cumprod", |vm, a, k| cumulative(vm, a, k, true, "cumprod")),
     ("_np", "quantile", quantile), ("_np", "sort", sort), ("_np", "_msort", msort), ("_np", "argsort", argsort), ("_np", "searchsorted", searchsorted), ("_np", "unique_raw", unique_raw), ("_np", "bincount", bincount),
-    ("_np", "tobytes", tobytes), ("_np", "frombuffer", frombuffer),
-    ("_np", "astype", astype), ("_np", "copy", copy), ("_np", "tolist", tolist), ("_np", "item", item), ("_np", "fill", fill_), ("_np", "assign", assign), ("_np", "shares_memory", shares),
+    ("_np", "lock", |vm, a, _| { let x = arr(vm, &a.first().cloned())?; Ok(x.locked(2).val()) }),    ("_np", "tobytes", tobytes), ("_np", "frombuffer", frombuffer),
+    ("_np", "astype", astype), ("_np", "copy", copy), ("_np", "tolist", tolist), ("_np", "item", item), ("_np", "fill", fill_), ("_np", "assign", assign), ("_np", "shares_memory", |vm, a, _| shares(vm, a, true)), ("_np", "may_share_memory", |vm, a, _| shares(vm, a, false)), ("_np", "set_lock", set_lock),
     ("_np", "convert", convert), ("_np", "scalar_str", scalar_str), ("_np", "scalar_repr", scalar_repr), ("_np", "array_text", array_text), ("_np", "array_format", array_format),
     ("_np", "dtype", dtype), ("_np", "promote_types", promote_types), ("_np", "can_cast", can_cast_),
     ("_np", "matmul", matmul), ("_np", "dot", dot), ("_np", "solve", solve), ("_np", "inv", inv), ("_np", "slogdet", slogdet), ("_np", "det", det), ("_np", "cholesky", cholesky), ("_np", "qr", qr), ("_np", "eig", eig), ("_np", "eigh", eigh), ("_np", "svd", svd), ("_np", "fft", fft),
@@ -758,12 +802,13 @@ pub fn getattr(vm: &mut Vm, o: &Val, n: Sym) -> R<Option<Val>> {
         "size" => return Ok(Some(Val::Int(a.size() as i64))),
         "dtype" => return Ok(Some(dtype_val(a.dt))),
         "itemsize" => return Ok(Some(Val::Int(a.dt.size() as i64))),
+        "_lock" => return Ok(Some(Val::Int(a.lock.get() as i64))),
         "nbytes" => return Ok(Some(Val::Int(a.size().saturating_mul(a.dt.size()) as i64))),
         "strides" => return Ok(Some(Val::tuple(a.strides.iter().map(|&x| Val::Int((x as i64).saturating_mul(a.dt.size() as i64))).collect()))),
         "T" => return Ok(Some(shape::transpose(vm, &a, None)?.val())),
         "mT" => { if a.ndim() < 2 { return vm.value_err("matrix transpose with ndim < 2 is undefined") } return Ok(Some(shape::swapaxes(&a, a.ndim() - 2, a.ndim() - 1).val())) }
         "flags" => { let f = np_global(vm, "flagsobj")?; return vm.call(&f, std::slice::from_ref(o), NO_KW).map(Some) }
-        "flat" => return Ok(Some(shape::ravel(vm, &a)?.val())),
+        "flat" => { let r = shape::ravel(vm, &a)?; let l = if r.shared(&a) { 0 } else { 2 }; return Ok(Some(r.locked(l).val())) }
         "base" => return Ok(Some(if a.view { a.view_of(a.shape.clone(), a.strides.clone(), a.offset).val() } else { Val::None })),
         "real" | "imag" => {
             let imag = name == "imag";
@@ -772,18 +817,25 @@ pub fn getattr(vm: &mut Vm, o: &Val, n: Sym) -> R<Option<Val>> {
             }
             budget(vm, Dt::F64, a.size())?;
             let v = a.c(vm)?.into_iter().map(|x| if imag { x.1 } else { x.0 }).collect();
-            return Ok(Some(Nd::new(Dt::F64, a.shape.clone(), Data::F64(v)).val()));
+            return Ok(Some(Nd::new(Dt::F64, a.shape.clone(), Data::F64(v)).locked(2).val()));
         }
         "reshape" => "_mreshape",
         "transpose" => "_mtranspose",
         "sort" => "_msort",
         "sum" | "prod" | "mean" | "var" | "std" | "min" | "max" | "argmin" | "argmax" | "any" | "all" | "cumsum" | "cumprod" | "ravel" | "flatten" | "swapaxes" | "squeeze" | "repeat" | "diagonal" | "nonzero" | "round" | "dot"
         | "argsort" | "searchsorted" | "astype" | "copy" | "tolist" | "item" | "fill" | "tobytes" => name.as_str(),
-        "clip" | "trace" | "take" | "put" | "conj" | "conjugate" | "argpartition" | "compress" | "choose" | "view" => {
+        "clip" | "trace" | "take" | "put" | "conj" | "conjugate" | "argpartition" | "compress" | "choose" | "view" | "setflags" => {
             let f = np_global(vm, &name)?;
             return Ok(Some(bound(o, f)));
         }
         "partition" | "resize" => { let f = np_global(vm, &format!("_m{name}"))?; return Ok(Some(bound(o, f))) }
+        // only code that asks for a special method by name comes here: the operators do not
+        n if n.starts_with("__") => {
+            let t = np_global(vm, "_specials")?;
+            let Val::Dict(t) = t else { return Ok(None) };
+            let n = Val::str(n);
+            return Ok(vm.dict_get(&t, &n)?.map(|f| bound(o, f)));
+        }
         _ => return Ok(None),
     };
     Ok(crate::builtins::native_func("_np", method).map(|f| bound(o, f)))

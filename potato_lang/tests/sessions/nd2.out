@@ -1,0 +1,21 @@
+[1 main] exit 0 result null
+True True
+[2 main] exit 0 result null
+True True
+[list([1, 2]) {'k': 1}]
+[4 main] exit 0 result null
+[list([1, 2, 99]) {'k': 1, 'z': 5}] True
+[6 f] exit 0 result null
+fork sees [list([1, 2]) {'k': 1}] False
+[8 main] exit 1 result null
+R217: ValueError: rolled back
+[9 main] exit 0 result null
+after failed turn [list([1, 2, 99]) {'k': 1, 'z': 5}]
+[12 f] exit 0 result null
+fork after drop of main [list([1, 2]) {'k': 1}]
+[13 f] exit 0 result null
+[14 f] exit 0 result null
+[[100, 1, 2], [3, 4, 5]] [100, 1, 2] [[100, 3], [1, 4], [2, 5]]
+[0.14415961 0.94864945]
+[15 f] exit 0 result null
+[[7, 7, 7], [3, 4, 5]]

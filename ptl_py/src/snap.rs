@@ -12,6 +12,10 @@ use std::rc::Rc;
 struct Copy_ {
     /// Old address, new object.
     memo: HashMap<usize, Val>,
+    /// The storage of arrays, which views share: old address, new storage.
+    bufs: HashMap<usize, Rc<RefCell<crate::nd::Data>>>,
+    /// Storage of object arrays that still waits for its elements.
+    cells: Vec<(Rc<RefCell<crate::nd::Data>>, Rc<RefCell<crate::nd::Data>>)>,
     /// Objects whose contents still wait to be copied (so cycles and long chains are safe).
     todo: Vec<(Val, Val)>,
     too_deep: bool,
@@ -28,6 +32,15 @@ impl Copy_ {
     fn other(&mut self, d: &Rc<OtherObj>) -> Rc<OtherObj> { match self.v(&Val::Other(d.clone())) { Val::Other(d) => d, _ => OtherObj::new(Other::Stream(9)) } }
     fn class(&mut self, d: &Rc<ClassObj>) -> Rc<ClassObj> { if d.builtin { return d.clone() } match self.v(&Val::Class(d.clone())) { Val::Class(d) => d, _ => d.clone() } }
     fn cell(&mut self, d: &Rc<CellObj>) -> Rc<CellObj> { match self.v(&Val::Cell(d.clone())) { Val::Cell(d) => d, _ => CellObj::new(Val::Unbound) } }
+    fn buf(&mut self, b: &Rc<RefCell<crate::nd::Data>>) -> Rc<RefCell<crate::nd::Data>> {
+        use crate::nd::Data;
+        if let Some(n) = self.bufs.get(&at(b)) { return n.clone() }
+        let new = match &*b.borrow() { Data::Obj(_) => Data::Obj(vec![]), d => d.clone() };
+        let n = Rc::new(RefCell::new(new));
+        if matches!(&*b.borrow(), Data::Obj(_)) { self.cells.push((b.clone(), n.clone())) }
+        self.bufs.insert(at(b), n.clone());
+        n
+    }
     fn later(&mut self, a: usize, old: &Val, new: Val) -> Val { self.memo.insert(a, new.clone()); self.todo.push((old.clone(), new.clone())); new }
 
     fn v(&mut self, x: &Val) -> Val {
@@ -72,6 +85,7 @@ impl Copy_ {
                 let load = match &i.load { Load::None => Load::None, Load::Val(v) => Load::Val(self.v(v)), Load::Exc(_) => Load::Exc(RefCell::default()) };
                 let mut n = InstObj::new(class, load);
                 if let Some(m) = Rc::get_mut(&mut n) { m.id = i.id }
+                n.fin.set(i.fin.get());
                 return self.later(a, x, Val::Inst(n));
             }
             Val::Tuple(t) => Val::tuple(self.vs(t)),
@@ -104,10 +118,11 @@ impl Copy_ {
                     Other::MethodCaller(n, a, k) => Other::MethodCaller(*n, self.vs(a), self.kw(k)),
                     Other::WeakRef(w) => match w.upgrade() { Some(i) => match self.v(&Val::Inst(i)) { Val::Inst(i) => Other::WeakRef(Rc::downgrade(&i)), _ => Other::WeakRef(Default::default()) }, None => Other::WeakRef(Default::default()) },
                     Other::ANext(v, c) => Other::ANext(self.v(v), c.clone()),
-                    Other::Nd(n) => Other::Nd(crate::nd::copy(n)),
+                    Other::Nd(n) => Other::Nd(crate::nd::Nd { buf: self.buf(&n.buf), ..n.clone() }),
                 };
                 let mut n = OtherObj::new(n);
                 if let Some(m) = Rc::get_mut(&mut n) { m.id = o.id }
+                if matches!(&o.o, Other::Nd(a) if a.dt == crate::nd::Dt::Obj) { n.note(&Val::tuple(vec![])) }
                 if matches!(o.o, Other::Deque(..) | Other::Property { .. }) { return self.later(a, x, Val::Other(n)) }
                 Val::Other(n)
             }
@@ -119,7 +134,11 @@ impl Copy_ {
 
     /// Copy the contents of objects until nothing waits.
     fn fill(&mut self) {
-        while let Some((old, new)) = self.todo.pop() {
+        loop {
+            while let Some((old, new)) = self.cells.pop() {
+                if let crate::nd::Data::Obj(o) = &*old.borrow() { let v = self.vs(o); *new.borrow_mut() = crate::nd::Data::Obj(v) }
+            }
+            let Some((old, new)) = self.todo.pop() else { break };
             match (&old, &new) {
                 (Val::List(o), Val::List(n)) => { let v = self.vs(&o.v.borrow()); if let Some(x) = v.iter().find(|x| x.nests()) { n.note(x) } *n.v.borrow_mut() = v }
                 (Val::Dict(o), Val::Dict(n)) => {
@@ -259,6 +278,8 @@ pub fn copy(st: &State) -> Option<State> {
     n.max_digits = st.max_digits;
     n.sys_modules = st.sys_modules.as_ref().map(|d| c.dict(d));
     n.urandom = st.urandom;
+    n.fin = st.fin;
+    n.prof = st.prof.clone();
     n.extra_ids = st.extra_ids.iter().filter_map(|(a, id)| match c.memo.get(a) { Some(v) => address(v).map(|a| (a, *id)), None => Some((*a, *id)) }).collect();
     swap_ids(ids);
     set_owner(owner);

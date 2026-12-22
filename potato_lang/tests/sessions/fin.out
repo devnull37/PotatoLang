@@ -1,0 +1,18 @@
+[1 main] exit 0 result 1
+[2 main] exit 0 result null
+del local
+after use
+fin g
+after for
+del x
+fin g
+end
+[3 main] exit 0 result null
+fin g
+after h
+open
+in
+close
+[4 main] exit 0 result null
+del local
+flag on: after use

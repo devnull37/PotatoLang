@@ -72,7 +72,7 @@ const OWN: &[Entry3] = &[
         vm.tick(src.s.len() as u64 * 4)?;
         let body = if mode == "eval" { crate::parse::parse_expression(src.s.trim_start(), &mut vm.st.names).map(|e| { let (line, col) = (e.line, e.col); vec![crate::ast::S { k: crate::ast::Sk::Expr(e), line, col }] }) } else { crate::parse::parse_module(&src.s, &mut vm.st.names) };
         // the compiler too: `return` outside a function and the like are syntax errors here
-        let r = body.and_then(|b| crate::comp::compile(&b, &mut vm.st.names, vec![], crate::comp::Opts { capture: false }).map(|_| ()));
+        let r = body.and_then(|b| crate::comp::compile(&b, &mut vm.st.names, vec![], crate::comp::Opts { capture: false, ..Default::default() }).map(|_| ()));
         if let Err(e) = r { return Err(syntax_error(vm, e, &src.s)) }
         Ok(Val::other(Other::Source(src, mode == "eval")))
     }),
@@ -152,6 +152,7 @@ fn dir(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     let mut names = match a.first() {
         Some(o) => {
             if let Some(r) = vm.call_dunder(o, s::__dir__, &[])? { return sorted(vm, &[r], NO_KW) }
+            if let Val::Module(m) = o { if let Some(f) = vm.st.mods[*m as usize].get(s::__dir__).cloned() { let r = vm.call(&f, &[], NO_KW)?; return sorted(vm, &[r], NO_KW) } }
             vm.dir(o)?
         }
         None => { let d = cur_locals(vm); let b = d.d.borrow(); b.iter().filter_map(|e| e.k.as_str().map(|t| t.s.clone())).collect() }
@@ -777,7 +778,7 @@ fn run_text(vm: &mut Vm, a: &[Val], kw: Kw, eval: bool) -> R<Val> {
         let names = &mut vm.st.names;
         let body = if eval { crate::parse::parse_expression(&src, names).map(|e| { let (line, col) = (e.line, e.col); vec![crate::ast::S { k: crate::ast::Sk::Expr(e), line, col }] }) } else { crate::parse::parse_module(&src, names) };
         let globals = vm.st.mods[m as usize].names.clone();
-        body.and_then(|b| crate::comp::compile(&b, &mut vm.st.names, globals, crate::comp::Opts { capture: eval }))
+        body.and_then(|b| crate::comp::compile(&b, &mut vm.st.names, globals, crate::comp::Opts { capture: eval, ..Default::default() }))
     };
     let unit = match unit { Ok(u) => u, Err(e) => return Err(syntax_error(vm, e, &src)) };
     let code = vm.bind_unit(std::sync::Arc::new(unit), m);

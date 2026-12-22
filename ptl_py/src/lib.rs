@@ -78,14 +78,14 @@ fn finish_compile(source: &str, body: &[ast::S], mut names: Interner, inputs: &[
         globals = u.globals.clone();
         unit0 = Some(Arc::new(u));
     }
-    let unit = comp::compile(body, &mut names, globals, comp::Opts { capture: true })?;
+    let unit = comp::compile(body, &mut names, globals, comp::Opts { capture: true, ..Default::default() })?;
     Ok(Program { inputs: unit0, unit: Arc::new(unit), names: Arc::new(names), source: source.into() })
 }
 fn input_unit(inputs: &[(String, String)], names: &mut Interner, globals: Vec<sym::Sym>) -> Result<comp::Unit, CompileError> {
     // literals write infinity as `inf`, which Python does not have
     let text: String = inputs.iter().map(|(n, v)| if v.contains("inf") { format!("inf = 1e999\n{n} = {v}\ndel inf\n") } else { format!("{n} = {v}\n") }).collect();
     let body = parse::parse_module(&text, names)?;
-    Ok(comp::compile(&body, names, globals, comp::Opts { capture: false })?)
+    Ok(comp::compile(&body, names, globals, comp::Opts { capture: false, ..Default::default() })?)
 }
 
 /// Compile unless the typed engine may run the program: then `None`.
@@ -155,7 +155,7 @@ impl Session {
         let st = self.st.get_or_insert_with(|| State::new(Interner::default()));
         let body = parse::parse_module(source, &mut st.names)?;
         let globals = st.mods[0].names.clone();
-        let mut unit = comp::compile(&body, &mut st.names, globals, comp::Opts { capture: true })?;
+        let mut unit = comp::compile(&body, &mut st.names, globals, comp::Opts { capture: true, finals: st.fin })?;
         st.turn += 1;
         unit.turn = st.turn;
         st.sources.push(source.into());
@@ -187,6 +187,7 @@ impl Session {
         st.depth = 0;
         st.nest = 0;
         if st.fuel > 0 { sandbox::refund(st.fuel as u64 / vm::STEPS) }
+        if let Some(p) = &mut st.prof { p.granted -= st.fuel; p.finish(0) }
         st.fuel = 0;
         st.ids = swap_ids(0);
         self.st = Some(st);

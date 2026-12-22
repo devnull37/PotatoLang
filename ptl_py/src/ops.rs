@@ -1193,7 +1193,7 @@ impl Vm<'_> {
     // ------------------------------------------------------------------------------------ items
 
     fn slice_args(&mut self, x: &SliceObj) -> R<(Option<i64>, Option<i64>, i64)> {
-        let mut g = |vm: &mut Self, v: &Val| -> R<Option<i64>> {
+        let g = |vm: &mut Self, v: &Val| -> R<Option<i64>> {
             if v.is_none() { return Ok(None) }
             match v.num() { Some(Num::I(n)) => Ok(Some(n)), Some(Num::B(b)) => Ok(Some(if b.is_negative() { i64::MIN } else { i64::MAX })), _ => { if let Some(r) = vm.call_dunder(v, s::__index__, &[])? { return vm.index(&r).map(Some) } if let Val::Other(_) = v { return vm.index(v).map(Some) } vm.type_err("slice indices must be integers or None or have an __index__ method") } }
         };
@@ -1341,7 +1341,7 @@ impl Vm<'_> {
             (Val::Other(x), _) => match &x.o {
                 Other::Deque(d, _) => { let n = d.borrow().len(); let k = self.seq_index(i, n, "deque", "")?; x.note(&v); let old = std::mem::replace(&mut d.borrow_mut()[k], v); drop(old); return Ok(()) }
                 Other::ByteArray(b) => {
-                    let n = b.borrow().len();
+                    
                     if let Val::Slice(sl) = i {
                         let y = match self.bytes_of(&v) { Some(y) => y, None => if v.num().is_some() { return self.type_err("can assign only bytes, buffers, or iterables of ints in range(0, 256)") } else { self.byte_list(&v)? } };
                         let (a, st, c) = self.span(sl, b.borrow().len())?;

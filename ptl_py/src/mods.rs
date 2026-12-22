@@ -23,7 +23,8 @@ include!(concat!(env!("OUT_DIR"), "/pylib.rs"));
 const LAZY: &[(&str, &str, &[&str])] = &[
     ("time", "_timefmt", &["struct_time", "gmtime", "localtime", "strftime", "strptime", "mktime", "asctime", "ctime", "tzname", "timezone", "altzone", "daylight", "get_clock_info"]),
     ("functools", "_functools_py", &["wraps", "update_wrapper", "total_ordering", "cached_property", "singledispatch", "singledispatchmethod", "partialmethod", "cmp_to_key", "_CacheInfo", "WRAPPER_ASSIGNMENTS", "WRAPPER_UPDATES"]),
-    ("collections", "_collections_py", &["namedtuple", "Counter", "OrderedDict", "ChainMap", "UserDict", "UserList", "UserString"]),
+    ("collections", "_collections_py", &["namedtuple", "Counter", "OrderedDict"]),
+    ("collections", "_collections_user", &["ChainMap", "UserDict", "UserList", "UserString"]),
     ("json", "_json_py", &["JSONEncoder", "JSONDecoder", "JSONDecodeError"]),
     ("re", "_re_py", &["error", "PatternError", "RegexFlag"]),
     ("os", "_os_py", &["walk", "scandir", "fspath", "fsdecode", "fsencode", "PathLike", "makedirs", "getenv", "putenv", "stat", "access", "get_terminal_size", "uname", "error", "removedirs", "DirEntry", "stat_result", "terminal_size", "fdopen", "close", "write", "_new_fd", "strerror", "SEEK_SET", "SEEK_CUR", "SEEK_END"]),
@@ -39,7 +40,7 @@ const LAZY: &[(&str, &str, &[&str])] = &[
     ("io", "_io_py", &["IOBase", "RawIOBase", "BufferedIOBase", "TextIOBase", "TextIOWrapper", "UnsupportedOperation", "SEEK_SET", "SEEK_CUR", "SEEK_END", "DEFAULT_BUFFER_SIZE"]),
 ];
 /// Modules without an embedded file: their functions are in the table below.
-const NATIVE: &[&str] = &["math", "time", "sys", "operator", "functools", "collections", "itertools", "json", "re", "os", "os.path", "heapq", "bisect", "copy", "hashlib", "base64", "binascii", "io", "_random", "_legacy", "_traceback", "gc", "builtins", "_ast", "_csv", "errno", "keyword", "urllib", "xml", "concurrent", "__future__", "importlib", "email", "http", "_thread", "_np"];
+const NATIVE: &[&str] = &["math", "time", "sys", "operator", "functools", "collections", "itertools", "json", "re", "os", "os.path", "heapq", "bisect", "copy", "hashlib", "base64", "binascii", "io", "_random", "_legacy", "_traceback", "gc", "builtins", "_abc", "_ast", "_csv", "_datetime", "errno", "keyword", "urllib", "xml", "concurrent", "__future__", "importlib", "email", "http", "_thread", "_np"];
 /// Modules that would need real authority over the host.
 const DENIED: &[(&str, Capability)] = &[
     ("ctypes", Capability::Native), ("cffi", Capability::Native), ("mmap", Capability::Native), ("_ctypes", Capability::Native), ("socket", Capability::Network), ("ssl", Capability::Network), ("http.client", Capability::Network), ("http.server", Capability::Network),
@@ -66,7 +67,7 @@ fn lib_unit(name: &str, src: &str) -> Result<Arc<LibUnit>, crate::lex::SynErr> {
         if let Some(u) = hit { return Ok(u) }
         let mut names = Interner::default();
         let body = crate::parse::parse_module(src, &mut names)?;
-        let mut unit = crate::comp::compile(&body, &mut names, vec![], crate::comp::Opts { capture: false })?;
+        let mut unit = crate::comp::compile(&body, &mut names, vec![], crate::comp::Opts { capture: false, ..Default::default() })?;
         unit.finalize = false;
         let u = Arc::new(LibUnit { unit, names: names.own_names().to_vec() });
         c.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), u.clone());
@@ -126,7 +127,7 @@ impl Vm<'_> {
         }
         if let Some((path, text)) = self.user_module(name)? {
             self.tick(200 + text.len() as u64 * 4)?;
-            let r = crate::parse::parse_module(&text, &mut self.st.names).and_then(|b| crate::comp::compile(&b, &mut self.st.names, vec![s::__file__, s::__package__], crate::comp::Opts { capture: false }));
+            let r = crate::parse::parse_module(&text, &mut self.st.names).and_then(|b| crate::comp::compile(&b, &mut self.st.names, vec![s::__file__, s::__package__], crate::comp::Opts { capture: false, ..Default::default() }));
             let unit = match r { Ok(u) => u, Err(e) => return Err(crate::builtins::syntax_error(self, e, &text)) };
             let m = self.new_module(name);
             self.st.modmap.insert(name.into(), m);
@@ -212,7 +213,7 @@ impl Vm<'_> {
     }
     /// Constants of a native module.
     fn fill(&mut self, m: u32, name: &str) -> R<()> {
-        let mut put = |vm: &mut Self, n: &str, v: Val| { let n = vm.sym(n); vm.st.mods[m as usize].set(n, v) };
+        let put = |vm: &mut Self, n: &str, v: Val| { let n = vm.sym(n); vm.st.mods[m as usize].set(n, v) };
         match name {
             "math" => for (n, v) in [("pi", std::f64::consts::PI), ("e", std::f64::consts::E), ("tau", std::f64::consts::TAU), ("inf", f64::INFINITY), ("nan", f64::NAN)] { put(self, n, Val::float(v)) },
             "sys" => {
@@ -982,7 +983,7 @@ pub fn io_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, a: &[Val], kw:
     let (len, pos) = match &buf { Buf::Text(t, p) => (t.len(), **p), Buf::Bytes(b, p) => (b.len(), **p) };
     let view = |r: std::ops::Range<usize>| -> Vec<u8> { match &buf { Buf::Text(t, _) => t.as_bytes()[r].to_vec(), Buf::Bytes(b, _) => b[r].to_vec() } };
     let from = pos.min(len);
-    let mut chars_end = |k: usize| -> usize { let b: &[u8] = match &buf { Buf::Text(t, _) => t.as_bytes(), Buf::Bytes(b, _) => b }; if bin { return from.saturating_add(k).min(len) } let (mut i, mut c) = (from, 0); while i < len && c < k { i += 1; while i < len && b[i] & 0xc0 == 0x80 { i += 1 } c += 1 } i };
+    let chars_end = |k: usize| -> usize { let b: &[u8] = match &buf { Buf::Text(t, _) => t.as_bytes(), Buf::Bytes(b, _) => b }; if bin { return from.saturating_add(k).min(len) } let (mut i, mut c) = (from, 0); while i < len && c < k { i += 1; while i < len && b[i] & 0xc0 == 0x80 { i += 1 } c += 1 } i };
     let (out, np) = match act {
         Do::Read(k) => { let e = match k { Some(k) => chars_end(k), None => len }; (Some(view(from..e)), e) }
         Do::Line(k) => { let lim = match k { Some(k) => chars_end(k), None => len }; let b: &[u8] = match &buf { Buf::Text(t, _) => t.as_bytes(), Buf::Bytes(b, _) => b }; let e = b[from..lim].iter().position(|c| *c == b'\n' || any && *c == b'\r').map_or(lim, |i| from + i + 1); let e = if e < lim && b[e - 1] == b'\r' && b[e] == b'\n' { e + 1 } else { e }; (Some(view(from..e)), e) }
@@ -1427,6 +1428,42 @@ pub const FUNCS: &[(&str, &str, F)] = &[
         o.push_str(&end.s);
         Ok(Val::string(o))
     }),
+    ("_abc", "init", |vm, a, _| { let [Val::Class(c)] = a else { return Ok(Val::None) }; vm.abc_init(c)?; Ok(Val::None) }),
+    ("_abc", "names", |vm, a, _| { let [Val::Class(c)] = a else { return Ok(Val::None) }; vm.abstract_names(c) }),
+    ("_abc", "check", |vm, a, _| match a {
+        [Val::Class(c), Val::Class(k)] => Ok(Val::bool(vm.nested(|vm| vm.abc_check(c, k))?)),
+        _ => vm.type_err("issubclass() arg 1 must be a class"),
+    }),
+    // calendar arithmetic of `datetime`; None: the Python code does it (and gives the error)
+    ("_datetime", "ymd2ord", |_, a, _| Ok(match dt_ints::<3>(a) { Some([y, m, d]) if (0..=10_000).contains(&y) && (1..=12).contains(&m) => Val::Int(ymd2ord(y, m, d)), _ => Val::None })),
+    ("_datetime", "ord2ymd", |_, a, _| Ok(match dt_ints::<1>(a) { Some([n]) if (-4_000_000..=8_000_000).contains(&n) => dt_tuple(&ord2ymd(n)), _ => Val::None })),
+    ("_datetime", "valid", |_, a, _| Ok(Val::bool(dt_ints::<7>(a).is_some_and(|f| dt_valid(&f))))),
+    ("_datetime", "delta", |_, a, _| {
+        const F: [i64; 7] = [86_400_000_000, 1_000_000, 1, 1_000, 60_000_000, 3_600_000_000, 604_800_000_000];
+        let Some(v) = dt_ints::<7>(a) else { return Ok(Val::None) };
+        Ok(v.iter().zip(F).try_fold(0i64, |t, (x, f)| t.checked_add(x.checked_mul(f)?)).map_or(Val::None, Val::Int))
+    }),
+    ("_datetime", "micros", |_, a, _| Ok(match dt_ints::<7>(a) { Some(f) if dt_valid(&f) => Val::Int(((ymd2ord(f[0], f[1], f[2]) - 1) * 86_400 + f[3] * 3600 + f[4] * 60 + f[5]) * 1_000_000 + f[6]), _ => Val::None })),
+    ("_datetime", "split", |_, a, _| {
+        let Some([us]) = dt_ints::<1>(a) else { return Ok(Val::None) };
+        let (days, rest) = (us.div_euclid(86_400_000_000), us.rem_euclid(86_400_000_000));
+        if !(0..3_652_059).contains(&days) { return Ok(Val::None) }
+        let [y, m, d] = ord2ymd(days + 1);
+        let s = rest / 1_000_000;
+        Ok(dt_tuple(&[y, m, d, s / 3600, s / 60 % 60, s % 60, rest % 1_000_000]))
+    }),
+    ("_datetime", "text", |_, a, _| {
+        let (Some(f), Some(Val::Str(sep))) = (a.get(..7).and_then(dt_ints::<7>), a.get(7)) else { return Ok(Val::None) };
+        if !dt_valid(&f) { return Ok(Val::None) }
+        let mut o = String::with_capacity(32);
+        for (n, w) in [(f[0], 4), (f[1], 2), (f[2], 2)] { if !o.is_empty() { o.push('-') } dt_digits(&mut o, n, w) }
+        o.push_str(&sep.s);
+        for (i, n) in f[3..6].iter().enumerate() { if i > 0 { o.push(':') } dt_digits(&mut o, *n, 2) }
+        if f[6] != 0 { o.push('.'); dt_digits(&mut o, f[6], 6) }
+        Ok(Val::string(o))
+    }),
+    // the usual forms: YYYY-MM-DD, and one character with HH:MM, HH:MM:SS or HH:MM:SS.ffffff after it
+    ("_datetime", "parse", |_, a, _| Ok(match a { [Val::Str(t)] => dt_parse(t.s.as_bytes()).map_or(Val::None, |f| dt_tuple(&f)), _ => Val::None })),
     ("_ast", "parse_tree", |vm, a, k| {
         vm.arity("parse_tree", a, 2, 2, k, &[])?;
         let (t, mode) = (vm.want_str(&a[0], "parse() source")?, vm.want_str(&a[1], "parse() mode")?);
@@ -1444,3 +1481,54 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("_ast", "literal_eval", |vm, a, k| { vm.arity("literal_eval", a, 1, 1, k, &[])?; let t = vm.want_str(&a[0], "literal_eval() argument")?; vm.tick(t.s.len() as u64 * 4)?; let src = t.s.trim_matches([' ', '\t', '\n']).to_string(); let e = match crate::parse::parse_expression(&src, &mut vm.st.names) { Ok(e) => e, Err(e) => return Err(crate::builtins::syntax_error(vm, e, &src)) }; literal(vm, &e) }),
 ];
 pub const MORE: &[&[(&str, &str, F)]] = &[OPS, crate::nd::FUNCS];
+
+fn dt_ints<const N: usize>(a: &[Val]) -> Option<[i64; N]> {
+    let mut o = [0; N];
+    if a.len() != N { return None }
+    for (o, v) in o.iter_mut().zip(a) { let Val::Int(n) = v else { return None }; *o = *n }
+    Some(o)
+}
+fn dt_tuple(v: &[i64]) -> Val { Val::tuple(v.iter().map(|n| Val::Int(*n)).collect()) }
+fn dt_leap(y: i64) -> bool { y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) }
+/// Days before each month of a year without a leap day.
+const DT_BEFORE: [i64; 13] = [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+fn dt_before_year(y: i64) -> i64 { let y = y - 1; y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) }
+/// Day number of a date; 0001-01-01 is day 1.
+fn ymd2ord(y: i64, m: i64, d: i64) -> i64 { dt_before_year(y) + DT_BEFORE[m as usize] + (m > 2 && dt_leap(y)) as i64 + d }
+fn ord2ymd(n: i64) -> [i64; 3] {
+    let mut y = ((n - 1) * 400).div_euclid(146_097) + 1;
+    while dt_before_year(y + 1) < n { y += 1 }
+    while dt_before_year(y) >= n { y -= 1 }
+    let (rest, leap) = (n - dt_before_year(y), dt_leap(y));
+    let before = |m: usize| DT_BEFORE[m] + (leap && m > 2) as i64;
+    let mut m = 12;
+    while before(m) >= rest { m -= 1 }
+    [y, m as i64, rest - before(m)]
+}
+/// Year, month, day, hour, minute, second and microsecond of a possible time.
+fn dt_valid(&[y, m, d, h, mi, s, us]: &[i64; 7]) -> bool {
+    (1..=9999).contains(&y) && (1..=12).contains(&m)
+        && d >= 1 && d <= match m { 2 => 28 + dt_leap(y) as i64, 4 | 6 | 9 | 11 => 30, _ => 31 }
+        && (0..24).contains(&h) && (0..60).contains(&mi) && (0..60).contains(&s) && (0..1_000_000).contains(&us)
+}
+fn dt_digits(o: &mut String, n: i64, width: u32) {
+    for i in (0..width).rev() { o.push((b'0' + (n / 10i64.pow(i) % 10) as u8) as char) }
+}
+fn dt_parse(t: &[u8]) -> Option<[i64; 7]> {
+    let num = |at: usize, len: usize| t.get(at..at + len)?.iter().try_fold(0i64, |n, c| c.is_ascii_digit().then(|| n * 10 + (c - b'0') as i64));
+    let is = |at: usize, c: u8| t.get(at) == Some(&c);
+    if !is(4, b'-') || !is(7, b'-') { return None }
+    let mut f = [num(0, 4)?, num(5, 2)?, num(8, 2)?, 0, 0, 0, 0];
+    if t.len() > 10 {
+        if !t[10].is_ascii() || !is(13, b':') { return None }
+        f[3] = num(11, 2)?;
+        f[4] = num(14, 2)?;
+        if t.len() > 16 { if !is(16, b':') { return None } f[5] = num(17, 2)?; }
+        if t.len() > 19 {
+            let n = t.len() - 20;
+            if !is(19, b'.') || !(1..=6).contains(&n) { return None }
+            f[6] = num(20, n)? * 10i64.pow(6 - n as u32);
+        }
+    }
+    dt_valid(&f).then_some(f)
+}

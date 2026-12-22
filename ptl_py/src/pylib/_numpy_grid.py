@@ -202,7 +202,12 @@ def astype(x, dtype, copy=True):
 
 
 def may_share_memory(a, b, max_work=None):
-    return _np.shares_memory(a, b)
+    return _np.may_share_memory(a, b)
+
+
+def setflags(a, write=None, align=None, uic=None):
+    if write is not None:
+        _np.set_lock(a, not write)
 
 
 def asarray_chkfinite(a, dtype=None, order=None):
@@ -294,10 +299,23 @@ class flagsobj:
                 f = False
             want *= d
         empty = a.size == 0
-        return {"C_CONTIGUOUS": c or empty, "F_CONTIGUOUS": f or empty, "OWNDATA": a.base is None, "WRITEABLE": True, "ALIGNED": True, "WRITEBACKIFCOPY": False}
+        return {"C_CONTIGUOUS": c or empty, "F_CONTIGUOUS": f or empty, "OWNDATA": a.base is None, "WRITEABLE": a._lock == 0, "ALIGNED": True, "WRITEBACKIFCOPY": False}
 
     def __getitem__(self, key):
         return self._all()[key]
+
+    def __setitem__(self, key, value):
+        if key not in ("WRITEABLE", "W"):
+            raise KeyError("Unknown flag")
+        _np.set_lock(self.a, not value)
+
+    def __setattr__(self, name, value):
+        if name == "writeable":
+            _np.set_lock(self.a, not value)
+        elif name == "a":
+            object.__setattr__(self, name, value)
+        else:
+            raise AttributeError(f"attribute '{name}' of 'numpy._core.multiarray.flagsobj' objects is not writable")
 
     def __getattr__(self, name):
         table = self._all()

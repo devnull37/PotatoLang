@@ -265,7 +265,7 @@ def argpartition(a, kth, axis=-1, kind="introselect", order=None):
 
 
 def _mresize(a, *shape, **kwargs):
-    raise ValueError("cannot resize this array: it does not own its data")
+    raise ValueError("cannot resize an array in place here: use numpy.resize() to get a new array")
 
 
 def resize(a, new_shape):

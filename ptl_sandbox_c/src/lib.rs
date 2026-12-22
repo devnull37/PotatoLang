@@ -678,7 +678,7 @@ fn runner_value(runner: *mut PtlRunner, prog: *const PtlCompiledProgram) -> Resu
     let Some(mut busy) = Busy::take(runner) else { return Err(concurrent()) };
     let r = busy.inner();
     if program.dialect() == r.dialect {
-        return r.runner.run_value(program).map(|v| result_json(&v));
+        return r.runner.run_value_json(program).map(|(v, json)| json.unwrap_or_else(|| result_json(&v)));
     }
     let receipt = runner_receipt(r, program);
     match receipt.error {
@@ -807,7 +807,7 @@ const TAG_ERR_OWNED: u8 = 7;
 const TAG_STR_BUF: u8 = 8;
 
 /// Run a compiled program on a runner and return its raw `Value` or `SandboxError`.
-fn runner_raw_value(runner: *mut PtlRunner, prog: *const PtlCompiledProgram) -> Result<Value, SandboxError> {
+fn runner_raw_value(runner: *mut PtlRunner, prog: *const PtlCompiledProgram) -> Result<(Value, Option<String>), SandboxError> {
     if runner.is_null() || prog.is_null() {
         return Err(bad(if runner.is_null() { "the runner is NULL" } else { "the program is NULL" }));
     }
@@ -816,7 +816,7 @@ fn runner_raw_value(runner: *mut PtlRunner, prog: *const PtlCompiledProgram) -> 
     let Some(mut busy) = Busy::take(runner) else { return Err(concurrent()) };
     let r = busy.inner();
     if program.dialect() == r.dialect {
-        return r.runner.run_value(program);
+        return r.runner.run_value_json(program);
     }
     let receipt = runner_receipt(r, program);
     match receipt.error {
@@ -824,8 +824,54 @@ fn runner_raw_value(runner: *mut PtlRunner, prog: *const PtlCompiledProgram) -> 
         None if receipt.exit_code != 0 => {
             Err(SandboxError::new(potatolang::sandbox::EXIT_CODE, format!("the program exited with code {}", receipt.exit_code)))
         }
-        None => Ok(receipt.result.unwrap_or(Value::None)),
+        None => Ok(receipt.into_value()),
     }
+}
+
+/// Write a result into `slot`: a scalar as it is, a short string as its bytes, all other values as JSON.
+/// `json` is the JSON of the value when the engine made it (see `SandboxRunner::run_value_json`).
+///
+/// # Safety
+/// `buf` is NULL or writable for `cap` bytes.
+unsafe fn scalar_out(slot: &mut PtlScalarOut, v: Value, json: Option<String>, buf: *mut c_char, cap: usize) -> *mut c_char {
+    let bytes_out = |bytes: &[u8]| {
+        let fits = !buf.is_null() && bytes.len() <= cap;
+        if fits {
+            // SAFETY: `buf` has room for `cap` bytes.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast::<u8>(), bytes.len()) };
+        }
+        fits
+    };
+    match v {
+        Value::None => slot.tag = TAG_NONE,
+        Value::Bool(b) => {
+            slot.tag = TAG_BOOL;
+            slot.i64_val = i64::from(b);
+        }
+        Value::Int(n) => {
+            slot.tag = TAG_INT;
+            slot.i64_val = n;
+        }
+        Value::Float(f) if f.is_finite() => {
+            slot.tag = TAG_FLOAT;
+            slot.f64_val = f;
+        }
+        // an integer that does not fit an `i64` is text here and a number in `json`
+        Value::Str(s) if json.as_ref().is_none_or(|j| j.starts_with('"')) && bytes_out(s.as_str().as_bytes()) => {
+            slot.tag = TAG_STR_BUF;
+            slot.i64_val = s.as_str().len() as i64;
+        }
+        v => {
+            let json = json.unwrap_or_else(|| value_json(&v));
+            if !bytes_out(json.as_bytes()) {
+                slot.tag = TAG_JSON_OWNED;
+                return out(json);
+            }
+            slot.tag = TAG_JSON_BUF;
+            slot.i64_val = json.len() as i64;
+        }
+    }
+    std::ptr::null_mut()
 }
 
 /// Run a compiled program on a runner and populate `PtlScalarOut` directly without JSON
@@ -846,7 +892,7 @@ pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_scalar(
         .unwrap_or_else(|_| Err(SandboxError::new("I799", "the sandbox library stopped without a result")));
     let Some(slot) = (unsafe { out_slot.as_mut() }) else {
         return match result {
-            Ok(v) => out(result_json(&v)),
+            Ok((v, json)) => out(json.unwrap_or_else(|| result_json(&v))),
             Err(e) => out(e.to_json()),
         };
     };
@@ -854,48 +900,7 @@ pub unsafe extern "C" fn ptl_sandbox_runner_run_compiled_scalar(
     slot.i64_val = 0;
     slot.f64_val = 0.0;
     match result {
-        Ok(Value::None) => {
-            slot.tag = TAG_NONE;
-            std::ptr::null_mut()
-        }
-        Ok(Value::Bool(b)) => {
-            slot.tag = TAG_BOOL;
-            slot.i64_val = i64::from(b);
-            std::ptr::null_mut()
-        }
-        Ok(Value::Int(n)) => {
-            slot.tag = TAG_INT;
-            slot.i64_val = n;
-            std::ptr::null_mut()
-        }
-        Ok(Value::Float(f)) if f.is_finite() => {
-            slot.tag = TAG_FLOAT;
-            slot.f64_val = f;
-            std::ptr::null_mut()
-        }
-        Ok(Value::Str(s)) if !buf.is_null() && s.as_str().len() <= cap => {
-            let bytes = s.as_str().as_bytes();
-            unsafe {
-                std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast::<u8>(), bytes.len());
-            }
-            slot.tag = TAG_STR_BUF;
-            slot.i64_val = bytes.len() as i64;
-            std::ptr::null_mut()
-        }
-        Ok(v) => {
-            let json = value_json(&v);
-            if !buf.is_null() && json.len() <= cap {
-                unsafe {
-                    std::ptr::copy_nonoverlapping(json.as_ptr(), buf.cast::<u8>(), json.len());
-                }
-                slot.tag = TAG_JSON_BUF;
-                slot.i64_val = json.len() as i64;
-                std::ptr::null_mut()
-            } else {
-                slot.tag = TAG_JSON_OWNED;
-                out(json)
-            }
-        }
+        Ok((v, json)) => unsafe { scalar_out(slot, v, json, buf, cap) },
         Err(e) => {
             let json = e.to_json();
             if !buf.is_null() && json.len() <= cap {
@@ -932,7 +937,8 @@ unsafe fn fill_flat_receipt(
         && run.tool_calls.is_empty()
         && run.capabilities_denied.is_empty()
         && run.files.is_empty()
-        && run.virtual_files_written.is_empty();
+        && run.virtual_files_written.is_empty()
+        && run.stderr.is_empty();
 
     if clean {
         let stdout_bytes = run.stdout.as_bytes();
@@ -941,7 +947,8 @@ unsafe fn fill_flat_receipt(
             Some(Value::Bool(b)) => (TAG_BOOL, i64::from(*b), 0.0, None),
             Some(Value::Int(n)) => (TAG_INT, *n, 0.0, None),
             Some(Value::Float(f)) if f.is_finite() => (TAG_FLOAT, 0, *f, None),
-            Some(Value::Str(s)) => (TAG_STR_BUF, 0, 0.0, Some(s.as_str().as_bytes())),
+            // a number that does not fit an `i64` has digits as its value and as its JSON
+            Some(Value::Str(s)) if run.result_json.starts_with('"') => (TAG_STR_BUF, 0, 0.0, Some(s.as_str().as_bytes())),
             Some(_) => (TAG_JSON_BUF, 0, 0.0, Some(run.result_json.as_bytes())),
         };
         let rlen = rbytes_slice.map_or(0, |b| b.len());
@@ -1114,7 +1121,7 @@ pub unsafe extern "C" fn ptl_sandbox_runner_eval_scalar(
     buf: *mut c_char,
     cap: usize,
 ) -> *mut c_char {
-    let result = catch_unwind(AssertUnwindSafe(|| -> Result<Value, ExecutionReceipt> {
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<(Value, Option<String>), ExecutionReceipt> {
         if runner.is_null() {
             return Err(refused("", bad("the runner is NULL")));
         }
@@ -1134,15 +1141,15 @@ pub unsafe extern "C" fn ptl_sandbox_runner_eval_scalar(
             let mut sb = inner.request.sandbox(wanted);
             register_tools(&mut sb, &inner.request.tools, inner.cb, inner.user_data);
             let receipt = sb.eval(&source);
-            return if receipt.ok { Ok(receipt.result.unwrap_or(Value::None)) } else { Err(receipt) };
+            return if receipt.ok { Ok(receipt.into_value()) } else { Err(receipt) };
         }
-        inner.runner.eval_value_or_receipt(&source)
+        inner.runner.eval_json_or_receipt(&source)
     }))
     .unwrap_or_else(|_| Err(refused("", SandboxError::new("I799", "the sandbox library stopped without a result"))));
 
     let Some(slot) = (unsafe { out_slot.as_mut() }) else {
         return match result {
-            Ok(v) => out(result_json(&v)),
+            Ok((v, json)) => out(json.unwrap_or_else(|| result_json(&v))),
             Err(r) => out(receipt_json(&r)),
         };
     };
@@ -1150,48 +1157,7 @@ pub unsafe extern "C" fn ptl_sandbox_runner_eval_scalar(
     slot.i64_val = 0;
     slot.f64_val = 0.0;
     match result {
-        Ok(Value::None) => {
-            slot.tag = TAG_NONE;
-            std::ptr::null_mut()
-        }
-        Ok(Value::Bool(b)) => {
-            slot.tag = TAG_BOOL;
-            slot.i64_val = i64::from(b);
-            std::ptr::null_mut()
-        }
-        Ok(Value::Int(n)) => {
-            slot.tag = TAG_INT;
-            slot.i64_val = n;
-            std::ptr::null_mut()
-        }
-        Ok(Value::Float(f)) if f.is_finite() => {
-            slot.tag = TAG_FLOAT;
-            slot.f64_val = f;
-            std::ptr::null_mut()
-        }
-        Ok(Value::Str(s)) if !buf.is_null() && s.as_str().len() <= cap => {
-            let bytes = s.as_str().as_bytes();
-            unsafe {
-                std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast::<u8>(), bytes.len());
-            }
-            slot.tag = TAG_STR_BUF;
-            slot.i64_val = bytes.len() as i64;
-            std::ptr::null_mut()
-        }
-        Ok(v) => {
-            let json = value_json(&v);
-            if !buf.is_null() && json.len() <= cap {
-                unsafe {
-                    std::ptr::copy_nonoverlapping(json.as_ptr(), buf.cast::<u8>(), json.len());
-                }
-                slot.tag = TAG_JSON_BUF;
-                slot.i64_val = json.len() as i64;
-                std::ptr::null_mut()
-            } else {
-                slot.tag = TAG_JSON_OWNED;
-                out(json)
-            }
-        }
+        Ok((v, json)) => unsafe { scalar_out(slot, v, json, buf, cap) },
         Err(receipt) => {
             let json = receipt_json(&receipt);
             if !buf.is_null() && json.len() <= cap {

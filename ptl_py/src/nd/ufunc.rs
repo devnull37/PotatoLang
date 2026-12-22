@@ -48,6 +48,8 @@ pub fn operand(vm: &mut Vm, v: &Val) -> R<Option<Opnd>> {
 /// The dtype two operands meet in.
 fn meet(vm: &mut Vm, op: Bin, x: &Opnd, y: &Opnd) -> R<Dt> {
     Ok(match (x, y) {
+        // compared as Python integers: no float dtype holds all values of both
+        (Opnd::Arr(a), Opnd::Arr(b)) if op.is_cmp() && a.dt.is_int() && b.dt.is_int() && promote(a.dt, b.dt) == Dt::F64 => Dt::Obj,
         (Opnd::Arr(a), Opnd::Arr(b)) => promote(a.dt, b.dt),
         (Opnd::Arr(a), Opnd::Weak(k, v)) | (Opnd::Weak(k, v), Opnd::Arr(a)) => {
             let d = a.dt;
@@ -59,7 +61,7 @@ fn meet(vm: &mut Vm, op: Bin, x: &Opnd, y: &Opnd) -> R<Dt> {
                         let n = match v.num() { Some(Num::I(n)) => n as i128, Some(Num::B(b)) => if b.is_negative() { i128::MIN } else { b.to_f64().map_or(i128::MAX, |f| f as i128) }, _ => 0 };
                         let (lo, hi) = d.bounds();
                         if n < lo || n > hi {
-                            if op.is_cmp() || op == Bin::Div || op.floating() || op.is_logical() { Dt::F64 } else { let r = vm.repr(v)?; return vm.err(s::OverflowError, format!("Python integer {r} out of bounds for {}", d.name())) }
+                            if op.is_cmp() { Dt::Obj } else if op == Bin::Div || op.floating() || op.is_logical() { Dt::F64 } else { let r = vm.repr(v)?; return vm.err(s::OverflowError, format!("Python integer {r} out of bounds for {}", d.name())) }
                         } else { d }
                     }
                     _ => d,
@@ -186,7 +188,7 @@ pub fn cdiv(a: C, b: C) -> C {
 fn c_op(op: Bin) -> fn(C, C) -> C {
     match op {
         Bin::Add => |a, b| (a.0 + b.0, a.1 + b.1), Bin::Sub => |a, b| (a.0 - b.0, a.1 - b.1), Bin::Mul => cmul, Bin::Div => cdiv,
-        Bin::Pow | Bin::FloatPow => |a, b| if a == (0.0, 0.0) { if b == (0.0, 0.0) { (1.0, 0.0) } else if b.0 > 0.0 && b.1 == 0.0 { (0.0, 0.0) } else { (f64::NAN, f64::NAN) } } else { crate::cplx::pow(a, b).unwrap_or((f64::INFINITY, f64::NAN)) },
+        Bin::Pow | Bin::FloatPow => |a, b| if a == (0.0, 0.0) { if b == (0.0, 0.0) { (1.0, 0.0) } else if b.0 > 0.0 { (0.0, 0.0) } else { (f64::NAN, f64::NAN) } } else { crate::cplx::pow(a, b).unwrap_or((f64::INFINITY, f64::NAN)) },
         Bin::Max | Bin::Fmax => |a, b| if a.0 > b.0 || (a.0 == b.0 && a.1 >= b.1) { a } else { b },
         Bin::Min | Bin::Fmin => |a, b| if a.0 < b.0 || (a.0 == b.0 && a.1 <= b.1) { a } else { b },
         _ => |_, _| (0.0, 0.0),
@@ -310,12 +312,16 @@ pub fn binary(vm: &mut Vm, op: Bin, x: Opnd, y: Opnd) -> R<Nd> {
         Kind::S => {
             let s = |vm: &mut Vm, a: &Nd| -> R<Vec<Rc<str>>> { Ok(match a.data(vm)? { Data::Str(v) => v, _ => vec![] }) };
             let (p, q) = (s(vm, &a)?, s(vm, &b)?);
+            if op == Bin::Add {
+                let sum = |v: &[Rc<str>]| v.iter().map(|t| t.len()).sum::<usize>().saturating_mul(n / v.len().max(1));
+                vm.room(sum(&p).saturating_add(sum(&q)))?;
+            }
             if op == Bin::Add { Data::Str(zip(&p, &q, n, |a, b| Rc::from(format!("{a}{b}").as_str()))) }
             else if op.is_logical() { let f: fn(bool, bool) -> bool = match op { Bin::LogicalAnd => |a, b| a && b, Bin::LogicalOr => |a, b| a || b, _ => |a, b| a != b }; Data::Bool(zip(&p, &q, n, |a, b| f(!a.is_empty(), !b.is_empty()))) }
             else { let f = cmp_op::<Rc<str>>(op); Data::Bool(zip(&p, &q, n, f)) }
         }
         Kind::O => {
-            let o = |vm: &mut Vm, a: &Nd| -> R<Vec<Val>> { vm.room(a.size().saturating_mul(esize(Dt::Obj)))?; Ok(match a.data(vm)? { Data::Obj(v) => v, d => (0..d.len()).map(|i| data_val(&d, i)).collect() }) };
+            let o = |vm: &mut Vm, a: &Nd| -> R<Vec<Val>> { vm.room(a.size().saturating_mul(esize(Dt::Obj)))?; Ok(match a.data(vm)? { Data::Obj(v) => v, d => elements(vm, &d)? }) };
             let (p, q) = (o(vm, &a)?, o(vm, &b)?);
             let r = vm.nested(|vm| {
             let mut r = Vec::with_capacity(n);
@@ -359,6 +365,7 @@ pub fn cast_error<T>(vm: &mut Vm, name: &str, from: Dt, to: Dt) -> R<T> {
 }
 /// `x op= b`. `false`: `b` is not array-like.
 pub fn inplace(vm: &mut Vm, op: Bin, x: &Nd, b: &Val) -> R<bool> {
+    x.writable(vm)?;
     let Some(y) = operand(vm, b)? else { return Ok(false) };
     let r = binary(vm, op, Opnd::Arr(x.clone()), y)?;
     write_out(vm, op.name(), &r, x, None)?;
@@ -366,6 +373,7 @@ pub fn inplace(vm: &mut Vm, op: Bin, x: &Nd, b: &Val) -> R<bool> {
 }
 /// Store a ufunc result into an `out=` array (where `mask` is true).
 pub fn write_out(vm: &mut Vm, name: &str, r: &Nd, out: &Nd, mask: Option<&Nd>) -> R<()> {
+    out.writable(vm)?;
     let s = broadcast_shapes(vm, &[&r.shape, &out.shape])?;
     if s != out.shape { return vm.value_err(format!("non-broadcastable output operand with shape {} doesn't match the broadcast shape {}", shape_text(&out.shape), shape_text(&s))) }
     if !can_cast(r.dt, out.dt) { return cast_error(vm, name, r.dt, out.dt) }

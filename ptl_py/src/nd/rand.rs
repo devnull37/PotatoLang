@@ -167,6 +167,27 @@ impl Source {
         if self.legacy() { return self.interval(rng) }
         self.lemire(rng)
     }
+    /// `n` values in `0..=rng` for a type of `bits` bits (1, 8 or 16): one 32-bit draw gives several.
+    fn small(&mut self, bits: u32, rng: u32, n: usize) -> Vec<i64> {
+        if rng == 0 { return vec![0; n] }
+        let full = (1u32 << bits) - 1;
+        let (mut word, mut left) = (0u32, 0u32);
+        let mut next = |me: &mut Self| {
+            if left == 0 { word = me.u32(); left = 32 / bits - 1 } else { word >>= bits; left -= 1 }
+            word & full
+        };
+        let mask = u32::MAX >> rng.leading_zeros();
+        (0..n).map(|_| i64::from(
+            if rng == full { next(self) }
+            else if self.legacy() { loop { let v = next(self) & mask; if v <= rng { break v } } }
+            else {
+                let k = rng + 1;
+                let mut m = next(self) * k;
+                if m & full < k { let low = (full - rng) % k; while m & full < low { m = next(self) * k } }
+                m >> bits
+            }
+        )).collect()
+    }
     fn lemire(&mut self, rng: u64) -> u64 {
         if rng == 0 { return 0 }
         if rng == 0xffffffff { return self.u32() as u64 }
@@ -329,6 +350,13 @@ pub fn draw(vm: &mut Vm, state: &Nd, kind: &str, n: usize, a: &Val, b: &Val) -> 
     let ints = |d: Vec<i64>| Nd::new(Dt::I64, vec![d.len()], Data::I64(d));
     Ok(match kind {
         "double" => with(vm, state, |_, d| Ok(floats((0..n).map(|_| d.0.double()).collect())))?,
+        "float" => with(vm, state, |_, d| Ok(floats((0..n).map(|_| f64::from(d.0.u32() >> 8) / 16777216.0).collect())))?,
+        "int1" | "int8" | "int16" => {
+            let bits = kind[3..].parse().unwrap_or(8);
+            let (lo, hi) = (vm.index(a)?, vm.index(b)?);
+            let Some(rng) = hi.checked_sub(lo).filter(|r| (1..=1 << bits).contains(r)) else { return vm.value_err("low >= high") };
+            with(vm, state, |_, d| { let mut v = d.0.small(bits, rng as u32 - 1, n); for x in &mut v { *x += lo } Ok(ints(v)) })?
+        }
         "gauss" => with(vm, state, |_, d| Ok(floats((0..n).map(|_| d.0.gauss()).collect())))?,
         "exp" => with(vm, state, |_, d| Ok(floats((0..n).map(|_| d.0.exponential()).collect())))?,
         "int" => {

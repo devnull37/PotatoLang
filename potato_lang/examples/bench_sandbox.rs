@@ -5,7 +5,8 @@
 //!
 //! BENCH_DIR is `bench/sandbox` (it reads `workloads/*.py`); DATA_DIR holds `sales.csv` and
 //! `events.json`, which are mounted as read-only virtual files. Prints one JSON object: in-process
-//! eval and eval_compiled latency, 2-thread concurrent throughput, the data/numeric/tensor workloads, the
+//! eval and eval_compiled latency, 2-thread concurrent throughput, the workloads (`classes` and `text`
+//! run on the full engine), the
 //! security matrix and SandboxWorkspace snapshot/fork timings. The CPython baselines and the CLI process timings live in `run.py`.
 use potatolang::sandbox::{Dialect, ExecutionReceipt, Sandbox, SandboxPolicy, SandboxWorkspace};
 use std::time::{Duration, Instant};
@@ -526,7 +527,7 @@ fn main() {
     let started = Instant::now();
     let latency = latency();
     let concurrency = concurrency(bench);
-    let workloads = ["csv_json", "kernel", "tensor"]
+    let workloads = ["csv_json", "kernel", "tensor", "classes", "text"]
         .iter()
         .map(|n| workload(n, &read(&format!("{bench}/workloads/{n}.py")), data))
         .collect::<Vec<_>>();

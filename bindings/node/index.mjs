@@ -138,6 +138,12 @@ function serverArgs(o, manifestPath) {
   return args;
 }
 
+/** `JSON.parse` reviver: an integer that a `number` cannot hold becomes a `bigint` (Node.js 21 and later). */
+function exact(_key, value, context) {
+  if (typeof value !== "number" || Number.isSafeInteger(value) || !context?.source) return value;
+  return /^-?\d+$/.test(context.source) ? BigInt(context.source) : value;
+}
+
 /** A client for one persistent `potato code-mode` worker. Use `await CodeModeClient.start()`. */
 export class CodeModeClient {
   /** Start a worker and finish the MCP handshake. */
@@ -211,7 +217,7 @@ export class CodeModeClient {
     if (!line.trim()) return;
     let msg;
     try {
-      msg = JSON.parse(line);
+      msg = /\d{16}/.test(line) ? JSON.parse(line, exact) : JSON.parse(line);
     } catch {
       return;
     }

@@ -160,13 +160,13 @@ pub fn resolve(vm: &mut Vm, a: &Nd, index: &Val) -> R<Picked> {
     budget(vm, Dt::I64, total)?;
     let mut ix = Vec::with_capacity(total);
     if total > 0 {
-        let pre = Nd { buf: a.buf.clone(), shape: shape[..at].to_vec(), strides: strides[..at].to_vec(), offset: off, dt: a.dt, view: true };
+        let pre = Nd { buf: a.buf.clone(), shape: shape[..at].to_vec(), strides: strides[..at].to_vec(), offset: off, dt: a.dt, view: true, lock: a.lock.clone() };
         let post: Vec<usize> = shape[at..].to_vec();
         for p in pre.offsets() {
             for q in &advoff {
                 let base = (p as isize + q).max(0) as usize;
                 if post.is_empty() { ix.push(base) } else {
-                    let v = Nd { buf: a.buf.clone(), shape: post.clone(), strides: strides[at..].to_vec(), offset: base, dt: a.dt, view: true };
+                    let v = Nd { buf: a.buf.clone(), shape: post.clone(), strides: strides[at..].to_vec(), offset: base, dt: a.dt, view: true, lock: a.lock.clone() };
                     ix.extend(v.offsets());
                 }
             }
@@ -197,7 +197,7 @@ pub fn getitem(vm: &mut Vm, a: &Nd, index: &Val) -> R<Val> {
 /// The value to store, converted to the array's dtype.
 fn incoming(vm: &mut Vm, a: &Nd, v: &Val) -> R<Nd> {
     if a.dt == Dt::Obj {
-        if as_nd(v).is_none() && !matches!(v, Val::List(_)) { return Ok(Nd::scalar(Dt::Obj, Data::Obj(vec![v.clone()]))) }
+        if as_nd(v).is_none() && !matches!(v, Val::List(_) | Val::Tuple(_) | Val::Range(_)) { return Ok(Nd::scalar(Dt::Obj, Data::Obj(vec![v.clone()]))) }
         return from_val(vm, v, Some(Dt::Obj));
     }
     if let Some(x) = as_nd(v) { let x = x.clone(); return if x.dt == a.dt { Ok(x) } else { cast(vm, &x, a.dt) } }
@@ -210,12 +210,13 @@ fn incoming(vm: &mut Vm, a: &Nd, v: &Val) -> R<Nd> {
 }
 /// `target[...] = value` with broadcasting.
 pub fn assign_all(vm: &mut Vm, target: &Nd, value: &Nd) -> R<()> {
+    target.writable(vm)?;
     let data = fit(vm, value, &target.shape)?;
     let data = if value.dt == target.dt || target.dt == Dt::Obj { data } else { let n = data.len(); cast(vm, &Nd::new(value.dt, vec![n], data), target.dt)?.data(vm)? };
     target.buf.borrow_mut().scatter(target.offsets(), &data);
     Ok(())
 }
-fn fit(vm: &mut Vm, value: &Nd, shape: &[usize]) -> R<Data> {
+pub fn fit(vm: &mut Vm, value: &Nd, shape: &[usize]) -> R<Data> {
     let mut v = value.clone();
     while v.ndim() > shape.len() && v.shape.first() == Some(&1) { v = v.view_of(v.shape[1..].to_vec(), v.strides[1..].to_vec(), v.offset) }
     let ok = v.ndim() <= shape.len() && v.shape.iter().rev().zip(shape.iter().rev()).all(|(x, y)| *x == 1 || x == y);
@@ -225,6 +226,7 @@ fn fit(vm: &mut Vm, value: &Nd, shape: &[usize]) -> R<Data> {
     Ok(if v.size() == 1 { v.data(vm)? } else { ufunc::broadcast_view(&v, shape).data(vm)? })
 }
 pub fn setitem(vm: &mut Vm, a: &Nd, index: &Val, v: &Val) -> R<()> {
+    a.writable(vm)?;
     if a.dt == Dt::Obj {
         if let Picked::View(t, true) = resolve(vm, a, index)? {
             t.buf.borrow_mut().scatter(std::iter::once(t.offset), &Data::Obj(vec![v.clone()]));

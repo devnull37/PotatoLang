@@ -5,7 +5,7 @@
 use crate::ast::*;
 use crate::lex::SynErr;
 use crate::sym::{s, Interner, Sym};
-use std::collections::{HashMap, HashSet};
+use crate::val::{FastMap as HashMap, FastSet as HashSet};
 
 pub const CONST: u16 = 0x8000;
 pub const GLOBAL: u16 = 0xC000;
@@ -250,8 +250,8 @@ impl Scopes {
     }
     fn push_in(&mut self, id: u32, kind: Kind, parent: u32) -> u32 {
         let sc = Scope {
-            kind, parent, binds: vec![], bound: HashSet::new(), globals: HashSet::new(), nonlocals: HashSet::new(), uses: vec![], used: HashSet::new(),
-            cells: HashSet::new(), frees: vec![], deleted: HashSet::new(), has_yield: false, has_walrus: false, uses_locals: false, protects: false,
+            kind, parent, binds: vec![], bound: HashSet::default(), globals: HashSet::default(), nonlocals: HashSet::default(), uses: vec![], used: HashSet::default(),
+            cells: HashSet::default(), frees: vec![], deleted: HashSet::default(), has_yield: false, has_walrus: false, uses_locals: false, protects: false,
         };
         self.m.insert(id, sc);
         self.order.push(id);
@@ -577,7 +577,7 @@ struct Fun<'a> {
     blocks: Vec<Block<'a>>,
     bound: HashSet<Reg>,
     walrus: bool,
-    kmap: HashMap<KKey, u16>,
+    kmap: std::collections::HashMap<KKey, u16>,
     pos: (u32, u32),
     is_async: bool,
     qual: String,
@@ -586,7 +586,9 @@ struct Fun<'a> {
 #[derive(PartialEq, Eq, Hash)]
 enum KKey { None, Bool(bool), Int(i64), Float(u64), Str(std::sync::Arc<str>), Ellipsis }
 
-pub struct Opts { pub capture: bool }
+/// `finals`: values of earlier turns can have finalizers, so statements look for them.
+#[derive(Default)]
+pub struct Opts { pub capture: bool, pub finals: bool }
 
 struct Gen<'a, 'n> {
     names: &'n mut Interner,
@@ -616,7 +618,7 @@ pub fn compile(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) 
 }
 
 fn compile_inner(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) -> C<Unit> {
-    let mut sc = Scopes { m: HashMap::new(), order: vec![], cur: 0 };
+    let mut sc = Scopes { m: HashMap::default(), order: vec![], cur: 0 };
     sc.push(0, Kind::Module);
     sc.cur = 0;
     sc.body(body)?;
@@ -626,7 +628,7 @@ fn compile_inner(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts
     if docstring(body).is_some() && !globals.contains(&s::__doc__) { globals.push(s::__doc__) }
     let gmap = globals.iter().enumerate().map(|(i, n)| (*n, i as u16)).collect();
     let future_ann = body.iter().any(|x| matches!(&x.k, Sk::From(m, 0, Some(ns)) if m.len() == 1 && names.name(m[0]) == "__future__" && ns.iter().any(|n| names.name(n.0) == "annotations")));
-    let finalize = sc.m.values().any(|x| x.has_yield && x.protects || x.kind == Kind::Class && x.bound.contains(&s::__del__));
+    let finalize = opts.finals || sc.m.values().any(|x| x.has_yield && x.protects || x.kind == Kind::Class && x.bound.contains(&s::__del__));
     // a file closes when the statement that opened it ends
     let files = sc.m.values().any(|x| x.used.contains(&s::open) || x.bound.iter().any(|n| matches!(names.name(*n), "pathlib" | "Path" | "io" | "gzip" | "codecs" | "tempfile")));
     let mut g = Gen { names, sc, codes: vec![], globals, gmap, f: vec![], future_ann, captures: false, clear: finalize || files };
@@ -687,7 +689,7 @@ impl<'a> Gen<'a, '_> {
         let sc = &self.sc.m[&scope];
         let walrus = sc.has_walrus;
         let code = Code { name, qualname: qual.clone(), is_async, line: 0, ..Default::default() };
-        self.f.push(Fun { scope, code, regs: HashMap::new(), comps: vec![], next: 0, labels: vec![], blocks: vec![], bound: HashSet::new(), walrus, kmap: HashMap::new(), pos: (0, 0), is_async, qual });
+        self.f.push(Fun { scope, code, regs: HashMap::default(), comps: vec![], next: 0, labels: vec![], blocks: vec![], bound: HashSet::default(), walrus, kmap: Default::default(), pos: (0, 0), is_async, qual });
     }
     /// Finish the function: resolve labels and store it. Returns its index.
     fn leave(&mut self, doc: Option<std::sync::Arc<str>>) -> C<usize> {
@@ -1232,7 +1234,7 @@ impl<'a> Gen<'a, '_> {
         self.op(match c.kind { CompKind::List => Op::List { d: acc, s: 0, n: 0 }, CompKind::Set => Op::Set { d: acc, s: 0, n: 0 }, _ => Op::Dict { d: acc, s: 0, n: 0 } });
         let binds = self.sc.m[&c.id].binds.clone();
         let cells = self.sc.m[&c.id].cells.clone();
-        let mut map = HashMap::new();
+        let mut map = HashMap::default();
         for n in binds {
             let r = self.tmp()?;
             if cells.contains(&n) { self.op(Op::Unset { r }); self.op(Op::MakeCell { r }) }

@@ -1,0 +1,7 @@
+[1 main] exit 0 result null
+[3 main] exit 0 result null
+[1, 2] 1
+[5 f] exit 0 result null
+[1, 2] 1
+[7 f] exit 0 result null
+{'me': <__main__.N object at 0x7f0000010dd0>, 'data': [1, 2, <__main__.N object at 0x7f0000010dd0>]} {'self': {...}, 'v': 1}

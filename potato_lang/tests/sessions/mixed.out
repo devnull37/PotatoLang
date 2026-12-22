@@ -1,0 +1,17 @@
+[1 main] exit 0 result null
+[2 main] x c dd a b s e
+[3 main] exit 1 result null
+R201: /: division by zero
+[4 main] x c dd a b s e
+[5 main] exit 0 result null
+<class 'int'> <class 'collections.Counter'> <class 'collections.defaultdict'> True <enum 'E'>
+1000000000000000000000000000001
+[6 main] exit 1 result null
+[1, 5]
+R205: list index 7 is out of range (length 2)
+[7 main] exit 0 result null
+[1] True <class 'collections.Counter'> False
+[8 main] exit 0 result null
+[9 main] exit 0 result null
+[1, 6] [1] 3 <class 'collections.Counter'> <class 'collections.defaultdict'> <enum 'E'> True
+[10 main] x c dd a b s e w

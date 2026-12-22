@@ -59,7 +59,7 @@ def _read_npy(f, magic):
     if descr[0] == '>' and dtype.itemsize > 1:
         step = 4 if descr[1] == 'U' else dtype.itemsize
         data = b''.join([data[i:i + step][::-1] for i in range(0, need, step)])
-    flat = np.frombuffer(data, dtype=dtype) if need else np.zeros(count, dtype)
+    flat = np.frombuffer(data, dtype=dtype).copy() if need else np.zeros(count, dtype)
     return flat.reshape(shape[::-1]).T if fortran else flat.reshape(shape)
 
 

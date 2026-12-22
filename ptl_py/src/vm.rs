@@ -559,6 +559,9 @@ impl<'h> Vm<'h> {
             }
             GenState::Suspended => {}
         }
+        // a generator that cannot start its frame stays as it is
+        if self.st.depth >= self.st.limit { return self.recursion() }
+        self.nested(|_| Ok(()))?;
         let Some(mut f) = g.frame.borrow_mut().take() else { return Ok(None) };
         f.gen = Some(g.clone());
         f.ret = Ret::Entry;
@@ -1405,7 +1408,8 @@ impl<'h> Vm<'h> {
                                 _ => None,
                             }
                         }
-                        Val::Gen(g) if g.kind == Bt::Generator && matches!(g.state.get(), GenState::New | GenState::Suspended) => {
+                        // (at the depth limit `next` raises and leaves the generator as it was)
+                        Val::Gen(g) if g.kind == Bt::Generator && matches!(g.state.get(), GenState::New | GenState::Suspended) && self.st.depth < self.st.limit => {
                             let g = g.clone();
                             let fr = g.frame.borrow_mut().take();
                             if let Some(mut nf) = fr {

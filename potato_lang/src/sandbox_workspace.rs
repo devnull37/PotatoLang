@@ -71,6 +71,8 @@ struct State {
     /// What Python turns keep: a whole interpreter state, never changed once it is here (a
     /// turn runs on a copy).
     python: Option<Rc<ptl_py::Session>>,
+    /// The variables as the last Python turn left them, for the PotatoLang turns after it.
+    seen: Rc<Vec<Var>>,
     /// The dialect of the last successful turn: its side has the newest variables.
     last: Option<Dialect>,
 }
@@ -115,6 +117,7 @@ impl Sandbox {
             rng: Philox::new(self.policy.seed),
             turns: 0,
             python: None,
+            seen: Rc::default(),
             last: None,
         };
         let shared = Shared { inputs: self.inputs, input_error: self.input_error, tools: self.tools, initial: initial.clone() };
@@ -257,11 +260,10 @@ impl SandboxWorkspace {
         if dialect == Dialect::Python {
             return self.python_turn(code, &policy);
         }
-        if self.state.last == Some(Dialect::Python) {
-            self.state.vars = Rc::new(self.state.python_vars());
-            self.state.last = Some(Dialect::Yukon);
-        }
         let st = &self.state;
+        // a turn that fails changes nothing, so these wait for the commit
+        let after_python = st.last == Some(Dialect::Python);
+        let kept = if after_python { Rc::new(st.python_vars()) } else { st.vars.clone() };
         let inputs: HashSet<&str> = self.shared.inputs.iter().map(|(n, _)| n.as_str()).collect();
 
         // What the turn declares at top level replaces the kept thing of that name.
@@ -283,7 +285,7 @@ impl SandboxWorkspace {
         }
         let first_var = prelude.matches('\n').count() + 1;
         let mut seeded: Vec<&Var> = Vec::new();
-        for v in st.vars.iter() {
+        for v in kept.iter() {
             if declared.contains(&v.name) || inputs.contains(v.name.as_str()) || (!redefined.is_empty() && holds_record(&v.value, &redefined, 0)) {
                 continue;
             }
@@ -380,6 +382,7 @@ impl SandboxWorkspace {
             rng: runtime.rng.clone(),
             turns,
             python: st.python.clone(),
+            seen: if after_python { kept.clone() } else { st.seen.clone() },
             last: Some(Dialect::Yukon),
         };
         r
@@ -450,7 +453,9 @@ impl SandboxWorkspace {
             // the inputs, and what PotatoLang turns changed since the last Python turn
             let mut given = if st.python.is_none() { self.shared.inputs.clone() } else { vec![] };
             if st.last == Some(Dialect::Yukon) {
-                given.extend(st.vars.iter().filter_map(|v| literal(&v.value).ok().map(|l| (v.name.clone(), l))));
+                // a variable that has the value Python gave it is still the Python object
+                let same = |name: &str, l: &str| st.seen.iter().any(|v| v.name == name && literal(&v.value).is_ok_and(|x| x == l));
+                given.extend(st.vars.iter().filter_map(|v| literal(&v.value).ok().map(|l| (v.name.clone(), l))).filter(|(n, l)| !same(n, l)));
             }
             if let Err(e) = session.set_inputs(&given, &mut runtime.host) {
                 return Run { error: Some(python_syntax_error(&e)), ..Run::failed() };

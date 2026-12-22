@@ -1,0 +1,7 @@
+#% turn
+import numpy as np
+big = np.zeros(10**6); v = [big[i:i+1] for i in range(20)]
+#% turn
+print(1)
+#% turn
+print(1)

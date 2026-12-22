@@ -1,0 +1,10 @@
+#% turn
+import cProfile, pstats
+P = cProfile.Profile(); P.enable()
+def fib(n): return n if n < 2 else fib(n-1) + fib(n-2)
+fib(4)
+#% turn
+fib(5)
+P.disable()
+st = pstats.Stats(P)
+print(sorted((k[2], v[1]) for k, v in st.stats.items() if k[2] == "fib"))

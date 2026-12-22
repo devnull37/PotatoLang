@@ -1,0 +1,88 @@
+1 0001-01-01 True 0
+59 0001-02-28 True 2
+60 0001-03-01 True 3
+365 0001-12-31 True 0
+366 0002-01-01 True 1
+1461 0004-12-31 True 4
+36524 0100-12-31 True 4
+36525 0101-01-01 True 5
+146097 0400-12-31 True 6
+146098 0401-01-01 True 0
+719163 1970-01-01 True 3
+730179 2000-02-29 True 1
+738000 2021-07-29 True 3
+3652059 9999-12-31 True 4
+2024-02-29 00:00:00 9999-12-31 00:00:00
+OverflowError date value out of range
+OverflowError date value out of range
+ValueError ordinal must be >= 1
+ValueError year 10000 is out of range
+ValueError day is out of range for month
+ValueError month must be in 1..12
+ValueError year 0 is out of range
+ValueError year 10000 is out of range
+ValueError day is out of range for month
+ValueError hour must be in 0..23
+ValueError minute must be in 0..59
+ValueError second must be in 0..59
+ValueError microsecond must be in 0..999999
+TypeError 'float' object cannot be interpreted as an integer
+TypeError 'str' object cannot be interpreted as an integer
+datetime.datetime(1, 1, 1, 0, 0)
+ValueError fold must be either 0 or 1
+TypeError tzinfo argument must be None or of a tzinfo subclass, not type 'int'
+2024-01-01 00:00:00
+datetime.timedelta(days=50, seconds=21902, microseconds=4003) -2 days, 23:59:59 1 day, 12:00:02 1 day, 0:00:00 41666 days, 16:00:00
+OverflowError days=1000000000; must have magnitude <= 999999999
+OverflowError Python int too large to convert to C int
+OverflowError Python int too large to convert to C int
+TypeError unsupported type for timedelta days component: str
+115740740 days, 17:46:40
+datetime.datetime(2024, 5, 6, 0, 0)
+datetime.date(2024, 5, 6)
+datetime.datetime(2024, 5, 6, 7, 8)
+ValueError Invalid isoformat string: '2024-05-06T07:08'
+datetime.datetime(2024, 5, 6, 7, 8, 9)
+ValueError Invalid isoformat string: '2024-05-06 07:08:09'
+datetime.datetime(2024, 5, 6, 7, 8, 9, 500000)
+ValueError Invalid isoformat string: '2024-05-06x07:08:09.5'
+datetime.datetime(2024, 5, 6, 7, 8, 9, 123456)
+ValueError Invalid isoformat string: '2024-05-06T07:08:09.123456'
+datetime.datetime(2024, 5, 6, 7, 8, 9, 123456)
+ValueError Invalid isoformat string: '2024-05-06T07:08:09.1234567'
+datetime.datetime(2024, 5, 6, 7, 8, 9, tzinfo=datetime.timezone.utc)
+ValueError Invalid isoformat string: '2024-05-06T07:08:09Z'
+datetime.datetime(2024, 5, 6, 7, 8, 9, tzinfo=datetime.timezone(datetime.timedelta(seconds=19800)))
+ValueError Invalid isoformat string: '2024-05-06T07:08:09+05:30'
+datetime.datetime(2024, 5, 6, 7, 8, 9)
+ValueError Invalid isoformat string: '20240506T070809'
+datetime.datetime(2024, 3, 6, 0, 0)
+datetime.date(2024, 3, 6)
+ValueError Invalid isoformat string: '2024-05-06T'
+ValueError Invalid isoformat string: '2024-05-06T'
+datetime.datetime(2024, 5, 6, 7, 0)
+ValueError Invalid isoformat string: '2024-05-06T07'
+ValueError Invalid isoformat string: '2024-05-06T07:0'
+ValueError Invalid isoformat string: '2024-05-06T07:0'
+ValueError hour must be in 0..23
+ValueError Invalid isoformat string: '2024-05-06T25:00'
+ValueError day is out of range for month
+ValueError day is out of range for month
+ValueError year 0 is out of range
+ValueError year 0 is out of range
+datetime.datetime(2024, 5, 6, 7, 8)
+ValueError Invalid isoformat string: '2024-05-06é07:08'
+ValueError Invalid isoformat string: '2024-05-06T07:08:09.'
+ValueError Invalid isoformat string: '2024-05-06T07:08:09.'
+ValueError Invalid isoformat string: '2024/05/06'
+ValueError Invalid isoformat string: '2024/05/06'
+ValueError Invalid isoformat string: ''
+ValueError Invalid isoformat string: ''
+datetime.datetime(2024, 5, 6, 7, 8, 9, 250000)
+ValueError Invalid isoformat string: '2024-05-06T07:08:09,25'
+0987-06-05T04:03:02.000010 0987-06-05 04:03:02.000010 0987-06-05é04:03:02.000010 0987-06-05 04:03:02.000010 0987-06-05T04:03 0987-06-05T04:03:02.000 0987-06-05 04:03:02.000010
+TypeError isoformat() argument 1 must be a unicode character, not str
+ValueError Unknown timespec value
+2024-01-01 12:00:00-03:30 2024-01-01 15:30:00+00:00 1704123000.0 2024-01-02 08:00:00-03:30 15:30:00
+Sub 2024-03-01 00:00:00 60 days, 0:00:00 True
+1970-01-01 00:00:00+00:00 2001-09-09 01:46:40.250000+00:00 -1.0

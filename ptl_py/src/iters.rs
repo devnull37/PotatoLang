@@ -98,7 +98,7 @@ pub fn step(vm: &mut Vm, i: &Rc<IterObj>) -> R<Option<Val>> {
         It::Chain(src, mut cur) => loop {
             vm.tick(1)?;
             if let Some(it) = &cur {
-                match vm.next(it) { Ok(Some(v)) => { put(i, It::Chain(src, cur)); return Ok(Some(v)) } Ok(None) => cur = None, Err(e) => { put(i, It::Chain(src, cur)); return Err(e) } }
+                match vm.next(it) { Ok(Some(v)) => { put(i, It::Chain(src, cur)); return Ok(Some(v)) } Ok(None) => {} Err(e) => { put(i, It::Chain(src, cur)); return Err(e) } }
             }
             match vm.next(&src)? { Some(x) => cur = Some(vm.iter(&x)?), None => return Ok(None) }
         },

@@ -1,0 +1,10 @@
+[1 main] exit 0 result null
+[2 main] exit 0 result null
+[0.0, 5.0, 0.0, 0.0] [[0.0, 5.0], [0.0, 0.0]] True
+[4 main] exit 0 result null
+[list([1, 99]) list([2, 3])]
+[6 f] exit 0 result null
+fork sees [list([1]) list([2, 3])]
+[8 main] exit 0 result null
+[11 f] exit 0 result null
+fork after drop of main [list([1]) list([2, 3])]

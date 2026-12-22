@@ -42,9 +42,61 @@ pub struct SynErr {
     pub col: u32,
 }
 
-const OPS3: &[&str] = &["**=", "//=", ">>=", "<<=", "..."];
-const OPS2: &[&str] = &["**", "//", ">>", "<<", "<=", ">=", "==", "!=", "->", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "@=", ":="];
-const OPS1: &[&str] = &["+", "-", "*", "/", "%", "@", "&", "|", "^", "~", "<", ">", "(", ")", "[", "]", "{", "}", ",", ":", ".", ";", "=", "!"];
+
+/// The longest operator at the start of `t`.
+fn operator(t: &[u8]) -> Option<&'static str> {
+    Some(match t {
+        [b'*', b'*', b'=', ..] => "**=",
+        [b'/', b'/', b'=', ..] => "//=",
+        [b'>', b'>', b'=', ..] => ">>=",
+        [b'<', b'<', b'=', ..] => "<<=",
+        [b'.', b'.', b'.', ..] => "...",
+        [b'*', b'*', ..] => "**",
+        [b'/', b'/', ..] => "//",
+        [b'>', b'>', ..] => ">>",
+        [b'<', b'<', ..] => "<<",
+        [b'<', b'=', ..] => "<=",
+        [b'>', b'=', ..] => ">=",
+        [b'=', b'=', ..] => "==",
+        [b'!', b'=', ..] => "!=",
+        [b'-', b'>', ..] => "->",
+        [b'+', b'=', ..] => "+=",
+        [b'-', b'=', ..] => "-=",
+        [b'*', b'=', ..] => "*=",
+        [b'/', b'=', ..] => "/=",
+        [b'%', b'=', ..] => "%=",
+        [b'&', b'=', ..] => "&=",
+        [b'|', b'=', ..] => "|=",
+        [b'^', b'=', ..] => "^=",
+        [b'@', b'=', ..] => "@=",
+        [b':', b'=', ..] => ":=",
+        [b'+', ..] => "+",
+        [b'-', ..] => "-",
+        [b'*', ..] => "*",
+        [b'/', ..] => "/",
+        [b'%', ..] => "%",
+        [b'@', ..] => "@",
+        [b'&', ..] => "&",
+        [b'|', ..] => "|",
+        [b'^', ..] => "^",
+        [b'~', ..] => "~",
+        [b'<', ..] => "<",
+        [b'>', ..] => ">",
+        [b'(', ..] => "(",
+        [b')', ..] => ")",
+        [b'[', ..] => "[",
+        [b']', ..] => "]",
+        [b'{', ..] => "{",
+        [b'}', ..] => "}",
+        [b',', ..] => ",",
+        [b':', ..] => ":",
+        [b'.', ..] => ".",
+        [b';', ..] => ";",
+        [b'=', ..] => "=",
+        [b'!', ..] => "!",
+        _ => return None,
+    })
+}
 
 pub struct Lexer<'a> {
     src: &'a str,
@@ -204,32 +256,25 @@ impl<'a> Lexer<'a> {
 
     fn op(&mut self) -> L<Tok> {
         let rest = &self.b[self.i..self.end];
-        for (n, set) in [(3, OPS3), (2, OPS2), (1, OPS1)] {
-            if rest.len() >= n {
-                if let Some(o) = set.iter().find(|o| o.as_bytes() == &rest[..n]) {
-                    let c = rest[0];
-                    if n == 1 {
-                        match c {
-                            b'(' | b'[' | b'{' => {
-                                if self.parens.len() >= 200 { return self.err("too many nested parentheses", self.i) }
-                                self.parens.push((c, self.line, self.col(self.i)));
-                            }
-                            b')' | b']' | b'}' => match self.parens.pop() {
-                                None => return self.err(format!("unmatched '{}'", c as char), self.i),
-                                Some((p, l, _)) => {
-                                    if !matches!((p, c), (b'(', b')') | (b'[', b']') | (b'{', b'}')) {
-                                        let tail = if l != self.line { format!(" on line {l}") } else { String::new() };
-                                        return self.err(format!("closing parenthesis '{}' does not match opening parenthesis '{}'{tail}", c as char, p as char), self.i);
-                                    }
-                                }
-                            },
-                            _ => {}
+        if let Some(o) = operator(rest) {
+            match rest[0] {
+                c @ (b'(' | b'[' | b'{') => {
+                    if self.parens.len() >= 200 { return self.err("too many nested parentheses", self.i) }
+                    self.parens.push((c, self.line, self.col(self.i)));
+                }
+                c @ (b')' | b']' | b'}') => match self.parens.pop() {
+                    None => return self.err(format!("unmatched '{}'", c as char), self.i),
+                    Some((p, l, _)) => {
+                        if !matches!((p, c), (b'(', b')') | (b'[', b']') | (b'{', b'}')) {
+                            let tail = if l != self.line { format!(" on line {l}") } else { String::new() };
+                            return self.err(format!("closing parenthesis '{}' does not match opening parenthesis '{}'{tail}", c as char, p as char), self.i);
                         }
                     }
-                    self.i += n;
-                    return Ok(Tok::Op(o));
-                }
+                },
+                _ => {}
             }
+            self.i += o.len();
+            return Ok(Tok::Op(o));
         }
         let ch = self.src[self.i..].chars().next().unwrap_or('?');
         if ch == '$' || ch == '?' || ch == '`' {
@@ -413,7 +458,7 @@ impl<'a> Lexer<'a> {
         if self.i >= self.end { return Ok(()) }
         let c = self.b[self.i];
         let is_bytes = bytes.is_some();
-        let mut hex = |n: usize, me: &mut Self| -> L<u32> {
+        let hex = |n: usize, me: &mut Self| -> L<u32> {
             let t = me.src.get(me.i + 1..me.i + 1 + n).filter(|t| t.bytes().all(|c| c.is_ascii_hexdigit()));
             match t.and_then(|t| u32::from_str_radix(t, 16).ok()) {
                 Some(v) if me.i + 1 + n <= me.end => { me.i += 1 + n; Ok(v) }

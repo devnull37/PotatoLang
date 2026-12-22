@@ -361,11 +361,11 @@ _LAZY = {
     "_numpy_extra": "ufunc_reduce ufunc_accumulate ufunc_at _reduce_where unique_rows array_split split hsplit vsplit dsplit atleast_3d dstack broadcast_shapes broadcast_arrays result_type indices fromfunction fromiter ix_ argwhere flatnonzero trim_zeros append delete insert",
     "_numpy_index": "unravel_index ravel_multi_index take put take_along_axis put_along_axis compress extract place putmask copyto choose select piecewise fill_diagonal diag_indices diag_indices_from tri tril_indices triu_indices tril_indices_from triu_indices_from",
     "_numpy_func": "rot90 fliplr flipud rollaxis vander apply_along_axis apply_over_axes vectorize frompyfunc iinfo finfo isin in1d intersect1d union1d setdiff1d setxor1d lexsort _mpartition partition argpartition _mresize resize",
-    "_numpy_misc": "view pad array2string array_repr array_str format_float_positional iscomplex isreal iscomplexobj isrealobj iterable nan_to_num fix angle real_if_close sinc nditer ndenumerate ndindex",
+    "_numpy_misc": "_specials view pad array2string array_repr array_str format_float_positional iscomplex isreal iscomplexobj isrealobj iterable nan_to_num fix angle real_if_close sinc nditer ndenumerate ndindex",
     "_numpy_stats": "printoptions average percentile quantile nansum nanprod nancumsum nancumprod nanmean nanvar nanstd nanmin nanmax nanargmin nanargmax nanmedian nanpercentile nanquantile diff ediff1d gradient",
     "_numpy_signal": "interp convolve correlate cov corrcoef histogram_bin_edges histogram histogram2d digitize trapezoid trapz unwrap",
     "_numpy_poly": "polyval polyfit roots poly poly1d polyder polyint polyadd polymul polysub",
-    "_numpy_grid": "mgrid ogrid r_ c_ s_ index_exp diagflat geomspace hanning hamming blackman bartlett unique_all unique_counts unique_inverse unique_values unstack block sort_complex binary_repr base_repr geterr array_equiv astype may_share_memory asarray_chkfinite bitwise_count modf frexp ldexp lib flagsobj",
+    "_numpy_grid": "mgrid ogrid r_ c_ s_ index_exp diagflat geomspace hanning hamming blackman bartlett unique_all unique_counts unique_inverse unique_values unstack block sort_complex binary_repr base_repr geterr array_equiv astype may_share_memory setflags asarray_chkfinite bitwise_count modf frexp ldexp lib flagsobj",
     "_numpy_tensor": "vdot vecdot inner cross trace tensordot kron einsum einsum_path matvec vecmat",
     "_numpy_io": "save load savez savez_compressed savetxt loadtxt genfromtxt",
 }

@@ -1,0 +1,23 @@
+#% turn
+import numpy as np
+a = np.zeros(4)
+b = a[1:]
+c = a.reshape(2,2)
+o = np.array([[1],[2,3]], dtype=object)
+#% turn
+b[0] = 5
+print(a.tolist(), c.tolist(), np.shares_memory(a, b))
+#% fork f
+#% turn
+o[0].append(99)
+print(o)
+#% use f
+#% turn
+print("fork sees", o)
+#% use main
+#% turn
+o[0].append(7)
+#% drop main
+#% use f
+#% turn
+print("fork after drop of main", o)

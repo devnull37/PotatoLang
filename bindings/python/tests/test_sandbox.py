@@ -572,6 +572,83 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(r.result, "A606", r.raw_json)
         holder.clear()
 
+    def test_a_tool_that_calls_its_own_sandbox_gets_a606(self):
+        sb = Sandbox.strict_python()
+        seen = []
+
+        def again():
+            try:
+                return sb.eval("1").result
+            except SandboxError as e:
+                seen.append(e.code)
+                return "busy"
+
+        sb.register_tool("again", again)
+        self.assertEqual(sb.eval("tools.again()").result, "busy")
+        with sb.compile("tools.again()") as program:
+            self.assertEqual(sb.eval_compiled(program).result, "busy")
+        self.assertEqual(seen, ["A606", "A606"])
+        # close() in a tool takes effect after the run
+        sb.register_tool("close", sb.close)
+        self.assertTrue(sb.eval("tools.close()").ok)
+
+    def test_errors_and_receipts_can_be_pickled_and_noted(self):
+        import contextlib
+        import pickle
+
+        @contextlib.contextmanager
+        def scope():
+            yield
+
+        with Sandbox.strict_python() as sb:
+            with sb.compile("1 / 0") as program:
+                with self.assertRaises(SandboxError) as cm:
+                    with scope():
+                        sb.eval_compiled_value(program)
+                cm.exception.add_note("a note")
+            r = pickle.loads(pickle.dumps(sb.eval("1 / 0")))
+            self.assertEqual(r.error.code, "R201")
+            self.assertEqual(pickle.loads(pickle.dumps(cm.exception)).code, "R201")
+
+    def test_stderr_is_in_every_receipt(self):
+        code = "import sys\nprint('e', file=sys.stderr)\nprint('o')\n1"
+        with Sandbox.strict_python() as sb, sb.compile(code) as program, sb.workspace() as ws:
+            for r in (sb.eval(code), sb._eval_json(code), sb.eval_compiled(program), ws.eval(code)):
+                self.assertEqual((r.stdout, r.stderr, r.result), ("o\n", "e\n", 1))
+                self.assertEqual(json.loads(r.raw_json)["stderr"], "e\n")
+
+    def test_every_way_to_run_gives_the_same_result(self):
+        cases = {
+            "10 ** 30": 10**30,
+            "[1, 10 ** 30]": [1, 10**30],
+            "{'a': -10 ** 30}": {"a": -(10**30)},
+            "float('inf')": "inf",
+            "[float('nan')]": "[nan]",
+            "'a\\x00b'": "a\x00b",
+            "'line\\n'": "line\n",
+            "{1: 2, None: 3}": {"1": 2, "null": 3},
+            "(1, 2)": [1, 2],
+            "{1, 2}": "{1, 2}",
+            "b'ab'": "b'ab'",
+            "1 + 2j": "(1+2j)",
+            "import numpy as np\nnp.arange(3)": [0, 1, 2],
+            "import numpy as np\nnp.int64(5)": 5,
+            "import numpy as np\n{'m': np.eye(2), 'n': [np.float32(1.5)]}": {"m": [[1.0, 0.0], [0.0, 1.0]], "n": [1.5]},
+        }
+        with Sandbox.strict_python() as sb, sb.workspace() as ws:
+            for code, expected in cases.items():
+                with sb.compile(code) as program:
+                    got = [
+                        sb.eval(code).result,
+                        sb._eval_json(code).result,
+                        sb.eval_compiled(program).result,
+                        ws.eval(code).result,
+                        sb.eval_value(code),
+                        sb.eval_compiled_value(program),
+                        ws.eval_value(code),
+                    ]
+                self.assertEqual(got, [expected] * len(got), code)
+
     def test_fake_pyobject_does_not_abort_python_host(self):
         src = (
             "class PyObject:\n"

@@ -1,0 +1,17 @@
+typing.List[int] typing.Dict[str, int] typing.Callable[[int], str] typing.Iterable[int] typing.Optional[typing.Callable[..., int]] typing.OrderedDict[str, int] typing.Counter[str] typing.ChainMap[str, int] typing.Deque[int]
+True ([<class 'int'>], <class 'str'>) True
+True typing.Sequence True True True
+module 'typing' has no attribute 'Nope'
+cannot import name 'Nope' from 'typing'
+True True True False
+typing.Awaitable[int] typing.AsyncIterator[int] typing.Generator[int, NoneType, str] typing.Pattern[str] typing.Match[str] typing.Type[int] typing.Tuple[int, ...] typing.ContextManager[int, bool | None] True
+[]
+{'a': 1, 'b': 1} True 1 (<class 'collections.abc.Mapping'>, <class 'collections.abc.Collection'>)
+{'cb': typing.Callable[[int], int], 'xs': typing.Iterable[int], 'return': typing.Iterator[int]}
+3 {'a': 1} [1, 2] abab Counter({'a': 2, 'b': 1}) OrderedDict({'a': 1}) N(x=1, y=2)
+P1.args P1.kwargs True False True typing.NoDefault typing.NoDefault False <class 'int'> True
+['a', 'f'] True False
+<class 'int'> is not a Protocol
+2 3
+[]
+True True False

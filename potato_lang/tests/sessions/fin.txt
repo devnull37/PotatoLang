@@ -1,0 +1,32 @@
+#% turn
+class A:
+    def __init__(self, n): self.n = n
+    def __del__(self): print("del", self.n)
+def g():
+    try: yield 1; yield 2
+    finally: print("fin g")
+def use(): a = A("local"); return 1
+import contextlib
+@contextlib.contextmanager
+def res():
+    print("open")
+    try: yield 1
+    finally: print("close")
+x = A("x")
+i = g(); next(i)
+#% turn
+use(); print("after use")
+for v in g(): break
+print("after for")
+x = 5
+i = None
+print("end")
+#% turn
+def h():
+    for v in g(): return v
+h(); print("after h")
+with res(): print("in")
+#% turn
+class B:
+    def __del__(self): pass
+use(); print("flag on: after use")

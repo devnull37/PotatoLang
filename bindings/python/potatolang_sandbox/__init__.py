@@ -287,7 +287,7 @@ class PotatoError(Exception):
     """Common base class for all PotatoLang sandbox exceptions."""
 
 
-@dataclass(frozen=True)
+@dataclass(unsafe_hash=True)
 class SandboxError(PotatoError):
     """Why a run failed: ``code`` is stable (R222 capability, R223 fuel, R224 memory, R225 time,
     R226 output, E1xx check errors, ``EXIT`` for ``exit(n)`` with ``n != 0`` from
@@ -301,6 +301,9 @@ class SandboxError(PotatoError):
     line: int = 0
     col: int = 0
     symbol: Optional[str] = None
+
+    def __reduce__(self) -> Any:
+        return type(self), (self.code, self.message, self.hint, self.line, self.col, self.symbol)
 
     @property
     def is_limit(self) -> bool:
@@ -337,6 +340,7 @@ class Receipt:
     files: Dict[str, str] = field(default_factory=dict)
     error: Optional[SandboxError] = None
     raw_json: str = field(default_factory=str)
+    stderr: str = ""
 
     @classmethod
     def from_json(cls, text: str) -> "Receipt":
@@ -360,6 +364,7 @@ class Receipt:
             files=dict(d.get("files") or {}),
             error=_error(e) if e else None,
             raw_json=text,
+            stderr=d.get("stderr", ""),
         )
         return r
 
@@ -426,6 +431,9 @@ class SandboxRunError(PotatoError):
         self.receipt = receipt
         super().__init__(str(receipt.error) if receipt.error else f"exit code {receipt.exit_code}")
 
+    def __reduce__(self) -> Any:
+        return type(self), (self.receipt,)
+
     @property
     def error(self) -> Optional[SandboxError]:
         return self.receipt.error
@@ -449,6 +457,9 @@ class CompileError(PotatoError):
     def __init__(self, receipt: Receipt):
         self.receipt = receipt
         super().__init__(str(receipt.error) if receipt.error else "compile failed")
+
+    def __reduce__(self) -> Any:
+        return type(self), (self.receipt,)
 
     @property
     def error(self) -> Optional[SandboxError]:
@@ -558,7 +569,8 @@ class Sandbox:
         self._compiled_req: Optional[tuple] = None
         # The native runner of compiled runs: (key, handle, callback kept alive).
         self._runner: Optional[tuple] = None
-        self._runner_lock = threading.Lock()
+        # Held during a run. A second thread waits; a call from a host tool of the run is refused.
+        self._runner_lock = threading.RLock()
         self._escaped: List[BaseException] = []
         self._ok = ctypes.c_int(0)
         self._ok_ref = ctypes.byref(self._ok)
@@ -647,24 +659,7 @@ class Sandbox:
         """Run ``call(cb)`` with a ctypes callback that dispatches to the registered tools."""
         lib = _load()
         escaped: List[BaseException] = []
-        tools = self._tools
-
-        def dispatch(_user: Any, name: bytes, args_json: bytes, reply: Any, ctx: Any) -> None:
-            try:
-                fn = tools[name.decode()]
-                args = json.loads(args_json.decode())
-                value = fn(*args)
-                text = json.dumps(value)
-            except Exception as e:  # the program sees a failed tool call
-                reply(ctx, f"{type(e).__name__}: {e}".encode(), 1)
-                return
-            except BaseException as e:  # KeyboardInterrupt, SystemExit: re-raised after the run
-                escaped.append(e)
-                reply(ctx, b"the host interrupted the tool call", 1)
-                return
-            reply(ctx, text.encode(), 0)
-
-        cb = _TOOL_CB(dispatch)  # referenced until the call returns
+        cb = _TOOL_CB(_dispatcher(self._tools, escaped))  # referenced until the call returns
         receipt = Receipt.from_json(_take_string(lib, call(cb)))
         if escaped:
             raise escaped[0]
@@ -684,6 +679,8 @@ class Sandbox:
         run_eval_flat = _fn_eval_flat
         if run_eval_flat is not None:
             code_bytes = code.encode("utf-8")
+            if self._runner_lock._is_owned():
+                raise _in_tool()
             with self._runner_lock:
                 runner = self._runner
                 handle = runner[1] if runner is not None and runner[0] == self._version else self._runner_handle(lib)
@@ -734,6 +731,7 @@ class Sandbox:
                                 "capabilities_denied": [],
                                 "files": {},
                                 "error": None,
+                                "stderr": "",
                             },
                         )
                         return r
@@ -752,6 +750,8 @@ class Sandbox:
         run_eval_scalar = _fn_eval_scalar
         if run_eval_scalar is not None:
             code_bytes = code.encode("utf-8")
+            if self._runner_lock._is_owned():
+                raise _in_tool()
             with self._runner_lock:
                 runner = self._runner
                 handle = runner[1] if runner is not None and runner[0] == self._version else self._runner_handle(lib)
@@ -833,24 +833,7 @@ class Sandbox:
         err = ctypes.c_void_p()
         cb = None
         if self._tools:
-            tools = dict(self._tools)
-            escaped = self._escaped
-
-            def dispatch(_user: Any, name: bytes, args_json: bytes, reply: Any, ctx: Any) -> None:
-                try:
-                    fn = tools[name.decode()]
-                    value = fn(*json.loads(args_json.decode()))
-                    text = json.dumps(value)
-                except Exception as e:  # the program sees a failed tool call
-                    reply(ctx, f"{type(e).__name__}: {e}".encode(), 1)
-                    return
-                except BaseException as e:  # KeyboardInterrupt, SystemExit: re-raised after the run
-                    escaped.append(e)
-                    reply(ctx, b"the host interrupted the tool call", 1)
-                    return
-                reply(ctx, text.encode(), 0)
-
-            cb = _TOOL_CB(dispatch)  # kept alive with the runner
+            cb = _TOOL_CB(_dispatcher(dict(self._tools), self._escaped))  # kept alive with the runner
             handle = lib.ptl_sandbox_runner_new_with_tools(data, cb, None, ctypes.byref(err))
         else:
             handle = lib.ptl_sandbox_runner_new(data, ctypes.byref(err))
@@ -878,6 +861,8 @@ class Sandbox:
         ptr = program._handle
         if ptr is None:
             raise ValueError("the compiled program is closed")
+        if self._runner_lock._is_owned():
+            raise _in_tool()
         with self._runner_lock:
             runner = self._runner
             handle = runner[1] if runner is not None and runner[0] == self._version else self._runner_handle(lib)
@@ -926,6 +911,7 @@ class Sandbox:
                                 "capabilities_denied": [],
                                 "files": {},
                                 "error": None,
+                                "stderr": "",
                             },
                         )
                         return r
@@ -950,6 +936,8 @@ class Sandbox:
         ptr = program._handle
         if ptr is None:
             raise ValueError("the compiled program is closed")
+        if self._runner_lock._is_owned():
+            raise _in_tool()
         with self._runner_lock:
             runner = self._runner
             handle = runner[1] if runner is not None and runner[0] == self._version else self._runner_handle(lib)
@@ -1022,6 +1010,9 @@ class Sandbox:
     def close(self) -> None:
         """Free the native runner (the sandbox stays usable; the next compiled run makes a
         new one)."""
+        if self._runner_lock._is_owned():
+            self._version += 1  # called from a host tool: the next run frees the runner
+            return
         with self._runner_lock:
             self._free_runner()
 
@@ -1057,7 +1048,11 @@ def _dispatcher(tools: Dict[str, ToolFn], escaped: List[BaseException]) -> Calla
             value = fn(*json.loads(args_json.decode()))
             text = json.dumps(value)
         except Exception as e:  # the program sees a failed tool call
-            reply(ctx, f"{type(e).__name__}: {e}".encode(), 1)
+            try:
+                text = f"{type(e).__name__}: {e}"
+            except Exception:  # an exception without a usable text
+                text = type(e).__name__
+            reply(ctx, text.encode("utf-8", "backslashreplace"), 1)
             return
         except BaseException as e:  # KeyboardInterrupt, SystemExit: re-raised after the run
             escaped.append(e)
@@ -1083,6 +1078,10 @@ class _Family:
             e = self.escaped[0]
             self.escaped.clear()
             raise e
+
+
+def _in_tool() -> SandboxError:
+    return SandboxError("A606", "the sandbox is busy: one of its own host tools called it; use a second Sandbox there")
 
 
 def _busy() -> SandboxError:

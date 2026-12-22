@@ -464,6 +464,7 @@ def report(res):
     w("  PotatoLang eval_ms = whole Sandbox::eval (parse, type-check, compile, run, receipt).")
     w("  eval_compiled = the same program compiled once, then run (fresh VM, heap and budgets).")
     w("  CPython ms = compile + exec in a warm interpreter (process startup excluded).")
+    w("  csv_json, kernel and tensor run on the typed engine; classes and text need the full engine.")
     for wl in res["workloads"]:
         p, c = wl["potato"], wl["cpython"]
         w(f"  {wl['name']}")

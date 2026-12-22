@@ -2,7 +2,7 @@
 use crate::ast::K;
 use crate::bigint::BigInt;
 use crate::comp::{Op, Unit};
-use crate::sym::{s, Sym};
+use crate::sym::Sym;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -750,8 +750,19 @@ impl std::hash::Hasher for SymHasher {
     fn finish(&self) -> u64 { self.0 }
     fn write(&mut self, b: &[u8]) { for x in b { self.0 = (self.0 ^ u64::from(*x)).wrapping_mul(0x0100_0000_01B3) } }
     #[inline]
-    fn write_u32(&mut self, n: u32) { self.0 = u64::from(n).wrapping_mul(0x9E37_79B9_7F4A_7C15) }
+    fn write_u64(&mut self, n: u64) { self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x9E37_79B9_7F4A_7C15) }
+    #[inline]
+    fn write_u32(&mut self, n: u32) { self.write_u64(u64::from(n)) }
+    #[inline]
+    fn write_u16(&mut self, n: u16) { self.write_u64(u64::from(n)) }
+    #[inline]
+    fn write_usize(&mut self, n: usize) { self.write_u64(n as u64) }
+    #[inline]
+    fn write_isize(&mut self, n: isize) { self.write_u64(n as u64) }
 }
+/// Maps with small number keys that the engine makes itself, never values of the program.
+pub type FastMap<K, V> = std::collections::HashMap<K, V, SymHash>;
+pub type FastSet<K> = std::collections::HashSet<K, SymHash>;
 impl ClassObj {
     pub fn track(self: &Rc<Self>) { if self.slot.get() == 0 { self.slot.set(track(Tracked::Class(Rc::downgrade(self)))) } }
     pub fn is_sub(self: &Rc<Self>, o: &Rc<ClassObj>) -> bool { Rc::ptr_eq(self, o) || self.mro.iter().any(|c| Rc::ptr_eq(c, o)) }
@@ -1114,5 +1125,3 @@ impl ListObj {
 }
 pub fn kw_get<'a>(kw: &'a [(Sym, Val)], n: Sym) -> Option<&'a Val> { kw.iter().find(|x| x.0 == n).map(|x| &x.1) }
 pub const NO_KW: &[(Sym, Val)] = &[];
-pub fn is_dunder(n: &str) -> bool { n.len() > 4 && n.starts_with("__") && n.ends_with("__") }
-pub const OBJECT: Sym = s::object;

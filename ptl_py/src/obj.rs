@@ -1067,17 +1067,96 @@ impl Vm<'_> {
         Ok(cv)
     }
 
+    /// Whether a value of a class body is an abstract method, property, class method or static method.
+    fn is_abstract(&mut self, v: &Val) -> R<bool> {
+        match v {
+            Val::Func(f) if f.attrs.borrow().is_none() => return Ok(false),
+            Val::Func(_) | Val::Inst(_) => {}
+            Val::Other(o) => match &o.o {
+                Other::Property { get, set, del, .. } => { let all = [get.clone(), set.clone(), del.clone()]; for f in &all { if self.is_abstract(f)? { return Ok(true) } } return Ok(false) }
+                Other::Static(f) | Other::ClassM(f) => { let f = f.clone(); return self.is_abstract(&f) }
+                _ => {}
+            },
+            _ => return Ok(false),
+        }
+        let r = self.nested(|vm| vm.getattr(v, s::__isabstractmethod__));
+        match self.catch(r, s::AttributeError)? { Some(r) => self.truth(&r), None => Ok(false) }
+    }
+    /// The abstract names of a class: its own, and those of its bases that it does not replace.
+    pub fn abstract_names(&mut self, c: &Rc<ClassObj>) -> R<Val> {
+        let own: Vec<(Sym, Val)> = { let d = c.dict.borrow(); c.order.borrow().iter().filter_map(|n| Some((*n, d.get(n)?.clone()))).collect() };
+        self.tick(own.len() as u64)?;
+        let mut names: Vec<Sym> = vec![];
+        for (n, v) in &own { if self.is_abstract(v)? { names.push(*n) } }
+        for b in &c.bases {
+            let Some(of) = self.class_get(b, s::__abstractmethods__) else { continue };
+            for n in self.collect(&of)? {
+                let Some(n) = n.as_str().map(|t| self.st.names.sym(&t.s)) else { continue };
+                if names.contains(&n) { continue }
+                if let Some(v) = self.class_get(c, n) { if self.is_abstract(&v)? { names.push(n) } }
+            }
+        }
+        let names: Vec<Val> = names.into_iter().map(|n| self.name_val(n)).collect();
+        self.call(&Val::Class(builtin_class(s::frozenset)), &[Val::list(names)], NO_KW)
+    }
+    /// The last step of `ABCMeta.__new__`.
+    pub fn abc_init(&mut self, c: &Rc<ClassObj>) -> R<()> {
+        let names = self.abstract_names(c)?;
+        let (registry, children) = (self.nm_sym("_abc_registry"), self.nm_sym("_abc_subclasses"));
+        for (n, v) in [(s::__abstractmethods__, names), (registry, Val::list(vec![])), (children, Val::list(vec![]))] {
+            if c.dict.borrow_mut().insert(n, v).is_none() { c.order.borrow_mut().push(n) }
+        }
+        // only this class changed: the other classes keep what they found
+        if c.subs.borrow().is_empty() { c.cache_ver.set(0) } else { self.st.class_ver += 1 }
+        for b in &c.bases {
+            let Some(Val::List(l)) = b.dict.borrow().get(&children).cloned() else { continue };
+            let v = Val::Class(c.clone());
+            l.note(&v);
+            l.v.borrow_mut().push(v);
+        }
+        Ok(())
+    }
+    /// `ABCMeta.__subclasscheck__`: the hook, the MRO, the registered classes, then the subclasses.
+    pub fn abc_check(&mut self, c: &Rc<ClassObj>, k: &Rc<ClassObj>) -> R<bool> {
+        self.tick(2)?;
+        if self.class_get(c, s::__subclasshook__).is_some() {
+            let hook = self.getattr(&Val::Class(c.clone()), s::__subclasshook__)?;
+            if let Val::Bool(b) = self.call(&hook, &[Val::Class(k.clone())], NO_KW)? { return Ok(b.get()) }
+        }
+        if k.is_sub(c) { return Ok(true) }
+        let (registry, children) = (self.nm_sym("_abc_registry"), self.nm_sym("_abc_subclasses"));
+        let list = |n: Sym| match c.dict.borrow().get(&n) { Some(Val::List(l)) => l.v.borrow().clone(), _ => vec![] };
+        for r in list(registry) { if self.is_sub(k, &r, None)? { return Ok(true) } }
+        // a metaclass with its own check is asked; the others are walked here
+        for x in list(children) {
+            let Val::Class(x) = &x else { continue };
+            let same = x.meta.as_ref().is_some_and(|m| self.plain_abc(m));
+            if if same { self.nested(|vm| vm.abc_check(x, k))? } else { self.is_sub(k, &Val::Class(x.clone()), None)? } { return Ok(true) }
+        }
+        Ok(false)
+    }
+    /// Is this `ABCMeta`, or a metaclass that keeps the checks of `ABCMeta`?
+    fn plain_abc(&mut self, m: &Rc<ClassObj>) -> bool {
+        let Some(abc) = self.st.modmap.get("abc").copied() else { return false };
+        let key = self.nm_sym("ABCMeta");
+        let Some(Val::Class(k)) = self.st.mods[abc as usize].get(key).cloned() else { return false };
+        if Rc::ptr_eq(&k, m) { return true }
+        [s::__subclasscheck__, s::__instancecheck__].into_iter().all(|n| matches!((self.class_get(&k, n), self.class_get(m, n)), (Some(a), Some(b)) if a.is(&b)))
+    }
+    fn nm_sym(&mut self, n: &str) -> Sym { self.st.names.sym(n) }
+
     /// `isinstance` / `issubclass` against a class, tuple or union.
     pub fn is_sub(&mut self, c: &Rc<ClassObj>, k: &Val, inst: Option<&Val>) -> R<bool> {
         self.tick(1)?;
         match k {
             Val::Class(k) => {
-                if c.is_sub(k) || k.native == Bt::Object && k.builtin { return Ok(true) }
+                if k.native == Bt::Object && k.builtin || inst.is_some() && Rc::ptr_eq(c, k) { return Ok(true) }
                 if let Some(m) = &k.meta {
+                    if self.plain_abc(m) { return self.nested(|vm| vm.abc_check(k, c)) }
                     let (n, a) = match inst { Some(v) => (s::__instancecheck__, v.clone()), None => (s::__subclasscheck__, Val::Class(c.clone())) };
                     if self.class_get(m, n).is_some() { let r = self.call_dunder(&Val::Class(k.clone()), n, &[a])?.unwrap_or(Val::None); return self.truth(&r) }
                 }
-                Ok(false)
+                Ok(c.is_sub(k))
             }
             Val::Tuple(t) => { let t = t.clone(); self.nested(|vm| { for x in t.iter() { if vm.is_sub(c, x, inst)? { return Ok(true) } } Ok(false) }) }
             Val::Other(o) => match &o.o {

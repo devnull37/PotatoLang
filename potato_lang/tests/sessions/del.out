@@ -1,0 +1,11 @@
+[1 main] exit 0 result null
+[2 main] exit 0 result null
+del 1
+after del x
+[3 main] exit 0 result null
+del 3
+after f
+del 2
+after y
+[4 main] exit 0 result null
+later

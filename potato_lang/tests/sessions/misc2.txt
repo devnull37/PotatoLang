@@ -1,0 +1,80 @@
+#% turn
+open("in.txt","w").write("l1\nl2\nl3\nl4\n")
+#% turn
+import functools, collections, random, os, sys, dataclasses, enum, weakref, itertools, io
+def gen():
+    try:
+        with open("in.txt") as f:
+            for line in f:
+                try:
+                    yield line.strip()
+                except ValueError as e:
+                    yield "caught " + str(e)
+    finally:
+        print("gen closed")
+g = gen(); print(next(g))
+def outer():
+    n = 0
+    def inc():
+        nonlocal n; n += 1; return n
+    def get(): return n
+    return inc, get
+inc, get = outer(); inc()
+@functools.lru_cache(maxsize=2)
+def sq(x): print("calc", x); return x*x
+sq(2); sq(3)
+random.seed(7); r0 = random.random()
+class P:
+    reg = []
+    def m(self): return self
+class Q(P): pass
+q = Q(); bm = q.m
+dd = collections.defaultdict(list); dd["a"].append(1)
+dq = collections.deque([1,2,3], maxlen=3); alias = dq
+class C(enum.Enum):
+    A = 1; B = 2
+@dataclasses.dataclass(frozen=True)
+class DC:
+    a: int; c: C = C.A
+s = {DC(1), DC(2, C.B)}; dk = {DC(1): "one", C.A: "enum", P: "cls", sq: "fn", g: "gen", bm: "bm"}
+l = [1,2,3,4]; it = iter(l); next(it)
+d = {"a":1,"b":2,"c":3}; dit = iter(d.items()); next(dit)
+t1, t2 = itertools.tee(iter(range(5))); next(t1); next(t1)
+w = weakref.ref(q); ws = weakref.WeakSet([q]); wk = weakref.WeakKeyDictionary({q: 5})
+cyc = []; cyc.append(cyc); tp = ([],); tp[0].append(tp)
+sio = io.StringIO("abc\ndef"); sio.readline(); si2 = sio
+ba = bytearray(b"hello"); mv = memoryview(ba)
+ids = (id(q), id(l), id(g), id(ba))
+os.mkdir("dd"); os.chdir("dd")
+out = open("w.txt", "w"); out.write("one\n")
+#% fork f
+#% turn
+print(next(g), g.throw(ValueError("x"))); inc(); print(get()); sq(2); sq(4); print(sq.cache_info())
+P.reg.append(1); dq.append(9); l.append(5); dd["z"].append(3); random.random(); os.chdir("/") if False else None
+print(next(it), next(dit), next(t1), sio.readline())
+out.write("two\n")
+P.extra = 1
+sys.modules["zz"] = 1
+ba[0] = 65; print(bytes(mv))
+#% turn
+out.write("three\n"); out.close()
+print(open("w.txt").read())
+#% use f
+#% turn
+print(next(g)); print(get(), inc(), get()); print(sq.cache_info()); sq(2)
+print(P.reg, q.reg is P.reg, dq, alias is dq, l, dict(dd), hasattr(P, "extra"), "zz" in sys.modules)
+print(next(it), next(it), next(dit), next(t1), next(t2), sio.readline(), si2 is sio)
+print(bm() is q, bm.__self__ is q, w() is q, q in ws, wk[q], isinstance(q, P), Q.__mro__[1] is P, P.__subclasses__())
+print(DC(1) in s, dk[DC(1)], dk[C.A], dk[P], dk[sq], dk[g], dk.get(bm), C(1) is C.A, C["B"] is C.B)
+print(cyc[0] is cyc, tp[0][0] is tp, ids == (id(q), id(l), id(g), id(ba)))
+ba[0] = 66; print(bytes(mv))
+import random as rr
+rr.seed(7); print(rr.random() == r0)
+print(os.getcwd(), os.listdir())
+print(sys.modules["functools"] is functools)
+g.close()
+#% turn
+out.write("fork\n"); out.flush(); print(open("w.txt").read())
+#% use main
+#% turn
+print(get(), l, dq)

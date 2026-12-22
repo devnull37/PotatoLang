@@ -314,6 +314,11 @@ pub fn arange(vm: &mut Vm, start: &Val, stop: &Val, step: &Val, dt: Option<Dt>) 
     let data = if auto.is_int() && dt.is_int() {
         let (x, z) = (vm.index(start).unwrap_or(x as i64), vm.index(step).unwrap_or(z as i64));
         Data::I64((0..n as i64).map(|i| x.wrapping_add(i.wrapping_mul(z))).collect())
+    } else if dt.is_int() {
+        // the first two values, made integers, give the step
+        let (first, second) = (f2i(x), f2i(x + z));
+        let d = second.wrapping_sub(first);
+        Data::I64((0..n as i64).map(|i| first.wrapping_add(i.wrapping_mul(d))).collect())
     } else if dt == Dt::F32 {
         let (first, second) = (x as f32, (x + z) as f32);
         let d = second - first;

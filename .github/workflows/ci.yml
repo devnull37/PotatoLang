@@ -105,6 +105,10 @@ jobs:
         env:
           POTATO_SKIP_BACKENDS: '0'
 
+      - name: Test the Python engine
+        if: matrix.mode == 'test'
+        run: CARGO_TARGET_DIR="$PWD/target" cargo test --release --locked --manifest-path ../ptl_py/Cargo.toml
+
       # The host packages: the C library (sharing this target directory, so nothing is built
       # twice), the Python ctypes binding over it and the Node binding over `potato code-mode`.
       - name: Build the potato binary and the C sandbox library

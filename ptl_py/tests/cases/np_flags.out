@@ -1,0 +1,30 @@
+ValueError assignment destination is read-only
+False False True
+[0 7 2 3 4 5] False
+[5 7 2 3 4 5]
+ValueError assignment destination is read-only
+[1 1 1 1 1 1]
+ValueError assignment destination is read-only
+ValueError cannot set WRITEABLE flag to True of this array
+[3 0] True
+False True
+False False
+False True
+True True
+True True
+False False
+False False
+ValueError The truth value of an empty array is ambiguous. Use `array.s
+TypeError Calling np.sum(generator) is deprecated. Use np.sum(np.fromi
+np.float64(0.0)
+np.float64(0.0)
+np.float64(0.0)
+[1. 0. 2. 0.]
+[[0. 5.]
+ [0. 0.]
+ [5. 0.]]
+[8 1 2]
+True 6 [2 2 2 2 2 2] [2 2 2 2 2 2] True
+[0. 2. 4.] [2. 4.]
+[[9. 6. 0.]
+ [3. 9. 0.]]

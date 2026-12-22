@@ -16,7 +16,7 @@ pub const FUNCS: &[(&str, &str, F)] = &[
 
 // ------------------------------------------------------------------------------------------- write
 
-struct Out<'a> { o: String, ascii: bool, nan: bool, skip: bool, sort: bool, indent: Option<String>, item: String, colon: String, default: Option<&'a Val>, open: Vec<usize>, hooks: usize, paid: usize }
+struct Out<'a> { o: String, ascii: bool, nan: bool, skip: bool, sort: bool, indent: Option<String>, item: String, colon: String, default: Option<&'a Val>, open: Vec<usize>, hooks: usize, paid: usize, host: bool }
 
 pub fn escape(o: &mut String, t: &str, ascii: bool) {
     o.push('"');
@@ -57,7 +57,7 @@ fn dumps(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
         Some(v) => { let p = vm.unpack(v, 2)?; (vm.want_str(&p[0], "separator")?.s.clone(), vm.want_str(&p[1], "separator")?.s.clone()) }
         None => (if indent.is_some() { "," } else { ", " }.into(), ": ".into()),
     };
-    let mut o = Out { o: String::new(), ascii, nan, skip, sort, indent, item, colon, default: has(s::default), open: vec![], hooks: 0, paid: 0 };
+    let mut o = Out { o: String::new(), ascii, nan, skip, sort, indent, item, colon, default: has(s::default), open: vec![], hooks: 0, paid: 0, host: false };
     emit(vm, &mut o, &a[0])?;
     Ok(Val::string(o.o))
 }
@@ -69,7 +69,7 @@ fn enter(vm: &mut Vm, o: &mut Out, p: usize) -> R<()> { if o.open.contains(&p) {
 fn emit(vm: &mut Vm, o: &mut Out, v: &Val) -> R<()> {
     vm.tick(1)?;
     if o.o.len() > o.paid + (1 << 14) { let n = o.o.len() - o.paid; o.paid = o.o.len(); vm.room(n)? }
-    let rejected = matches!(v, Val::Inst(_)) && crate::nd::json_rejects(vm, v);
+    let rejected = !o.host && matches!(v, Val::Inst(_)) && crate::nd::json_rejects(vm, v);
     match if rejected { v } else { v.base() } {
         Val::None => o.o.push_str("null"), Val::Bool(b) => o.o.push_str(if b.get() { "true" } else { "false" }),
         Val::Int(n) => push_int(&mut o.o, *n),
@@ -79,6 +79,7 @@ fn emit(vm: &mut Vm, o: &mut Out, v: &Val) -> R<()> {
         Val::List(l) => { let l = l.clone(); enter(vm, o, Rc::as_ptr(&l) as usize)?; let r = array(vm, o, &mut |i| l.v.borrow().get(i).cloned()); o.open.pop(); return r }
         Val::Tuple(t) => { let t = t.clone(); enter(vm, o, Rc::as_ptr(&t) as usize)?; let r = array(vm, o, &mut |i| t.v.get(i).cloned()); o.open.pop(); return r }
         Val::Dict(d) => { let d = d.clone(); enter(vm, o, Rc::as_ptr(&d) as usize)?; let r = object(vm, o, &d); o.open.pop(); return r }
+        Val::Other(x) if o.host && matches!(x.o, Other::Nd(_)) => { let l = vm.method(v, s::tolist, &[])?; return emit(vm, o, &l) }
         _ => {
             let Some(f) = o.default else { let t = vm.type_name(v); return vm.type_err(format!("Object of type {t} is not JSON serializable")) };
             let p = vm.id_of(v) as usize | 1 << (usize::BITS - 2);
@@ -139,9 +140,9 @@ fn object(vm: &mut Vm, o: &mut Out, d: &Rc<DictObj>) -> R<()> {
     o.o.push('}');
     Ok(())
 }
-/// The value as JSON when it is plain data (no user code runs).
+/// A result as JSON when it is plain data (no user code runs). A NumPy array is its `tolist()`.
 pub fn plain(vm: &mut Vm, v: &Val) -> R<Option<String>> {
-    let mut o = Out { o: String::new(), ascii: false, nan: false, skip: false, sort: false, indent: None, item: ", ".into(), colon: ": ".into(), default: None, open: vec![], hooks: 0, paid: 0 };
+    let mut o = Out { o: String::new(), ascii: false, nan: false, skip: false, sort: false, indent: None, item: ", ".into(), colon: ": ".into(), default: None, open: vec![], hooks: 0, paid: 0, host: true };
     let r = emit(vm, &mut o, v);
     match r { Ok(()) => Ok(Some(o.o)), Err(e) if matches!(*e, Er::Exc(_)) => Ok(None), Err(e) => Err(e) }
 }

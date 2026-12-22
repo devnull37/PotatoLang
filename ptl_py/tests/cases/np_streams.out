@@ -1,0 +1,42 @@
+int8 [65, 89, 71, 66, 92, 66, 7, 80, 95] 14 int8 0.2858013800881416
+[99, 11, 84, 56, 78, 72, 32, 14, 79] 61 0.20671915533942642
+uint8 [65, 89, 71, 66, 92, 66, 7, 80, 95] 14 uint8 0.2858013800881416
+[99, 11, 84, 56, 78, 72, 32, 14, 79] 61 0.20671915533942642
+int16 [89, 67, 67, 80, 60, 2, 20, 80, 67] 37 int16 0.053930702381656426
+[99, 84, 78, 32, 61, 81, 29, 16, 42] 73 0.48841118879482914
+uint16 [89, 67, 67, 80, 60, 2, 20, 80, 67] 37 uint16 0.053930702381656426
+[99, 84, 78, 32, 61, 81, 29, 16, 42] 73 0.48841118879482914
+int32 [67, 80, 2, 80, 46, 51, 63, 28, 97] 5 int32 0.40847320541999865
+[99, 78, 61, 16, 73, 8, 62, 27, 30] 80 0.29680050157622195
+uint32 [67, 80, 2, 80, 46, 51, 63, 28, 97] 5 uint32 0.40847320541999865
+[99, 78, 61, 16, 73, 8, 62, 27, 30] 80 0.29680050157622195
+int64 [67, 80, 2, 80, 46, 51, 63, 28, 97] 5 int64 0.40847320541999865
+[99, 78, 61, 16, 73, 8, 62, 27, 30] 80 0.29680050157622195
+uint64 [67, 80, 2, 80, 46, 51, 63, 28, 97] 5 uint64 0.40847320541999865
+[99, 78, 61, 16, 73, 8, 62, 27, 30] 80 0.29680050157622195
+bool [False, False, False, True, False, True, False, True, True] False bool 0.515325561042142
+[True, True, False, False, False, True, True, False, True] False 0.8707323061773764
+[ 127  100  -94   -7  115   61 -122] [43110 49490 38587 62289  6349] [246 164 231  36 210 111] [3 3 3]
+[0.9486494  0.2492286  0.3118314  0.86902523 0.42332643] 0.2731693387031555 [[0.40919914 0.54959369]
+ [0.02755911 0.75351311]] [0.53814331 0.32973172 0.7884287 ]
+ValueError high is out of bounds for uint8
+ValueError low is out of bounds for uint8
+TypeError Unsupported dtype dtype('float64') for integers
+ValueError high is out of bounds for int8
+ValueError low >= high
+TypeError Unsupported dtype dtype('int64') for random
+[[0. 1. 2.]
+ [3. 4. 5.]] True [1] None
+[[0. 1. 2.]
+ [3. 4. 5.]]
+True True 1.5 float32 float64
+array(['ab', 'c'], dtype='<U2') ndarray <U2 ['ab' 'c']
+array([ True, False]) ndarray bool [ True False]
+array([1.+2.j]) ndarray complex128 [1.+2.j]
+array([], shape=(0, 3), dtype=float64) ndarray float64 []
+np.int8(3) int8 int8 3
+array(5) ndarray int64 5
+array([nan, inf]) ndarray float64 [nan inf]
+np.True_ bool bool True
+np.str_('q') str_ <U1 q
+[1 1 1] int16

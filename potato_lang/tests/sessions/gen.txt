@@ -1,0 +1,88 @@
+#% turn
+import contextlib, asyncio, functools, itertools, collections, heapq, re, random, cProfile, sys, gc, copy, operator, string, types, typing, abc
+def ws():
+    with contextlib.suppress(KeyError):
+        for i in range(5):
+            try: yield i
+            except IndexError: yield "ie"
+            finally: log.append(i)
+    yield "end"
+log = []
+g = ws(); next(g); next(g)
+def deleg(): r = yield from ws(); return r
+dg = deleg(); next(dg)
+z = zip([1,2,3], itertools.count(10)); next(z)
+en = enumerate("abc"); next(en)
+mp = map(lambda v: v + base, [1,2,3]); base = 10; next(mp)
+fl = filter(None, [0,1,0,2]); 
+rv = reversed([1,2,3]); next(rv)
+ch = itertools.chain([1,2],[3]); next(ch)
+gb = itertools.groupby("aabbc"); kk, gg = next(gb); next(gg)
+cy = itertools.cycle([1,2,3]); next(cy); next(cy)
+isl = itertools.islice(itertools.count(), 2, 10, 3); next(isl)
+acc = itertools.accumulate([1,2,3]); next(acc)
+prod = itertools.product([1,2],[3,4]); next(prod)
+perm = itertools.permutations([1,2,3]); next(perm)
+fi = re.finditer("a", "aXaYa"); next(fi)
+si = iter({1,2,3}); next(si)
+stp = iter("héllo"); next(stp)
+R = random.Random(3); R.random()
+st = {3,1,2}; fs = frozenset([1,(2,3)])
+class Meta(type):
+    n = 0
+    def __call__(cls, *a): Meta.n += 1; return super().__call__(*a)
+class M(metaclass=Meta):
+    __slots__ = ("a", "b")
+    cnt = itertools.count()
+    def __init__(self): self.a = next(M.cnt)
+    @property
+    def dbl(self): return self.a * 2
+    @functools.cached_property
+    def nope(self): return 1
+    @staticmethod
+    def sm(): return M
+    @classmethod
+    def cm(cls): return cls
+m = M(); part = functools.partial(M.cm); gt = operator.itemgetter(1); cm_ = m.cm; ss = M.sm
+class Base(abc.ABC):
+    @abc.abstractmethod
+    def f(self): ...
+class Impl(Base):
+    def f(self): return super().f, __class__
+im = Impl()
+@functools.singledispatch
+def sd(x): return "obj"
+@sd.register
+def _(x: int): return "int"
+def dflt(a, l=[]): l.append(a); return l
+dflt(1)
+def fattr(): fattr.n += 1; return fattr.n
+fattr.n = 0; fattr()
+try: 1/0
+except ZeroDivisionError as e: ex = e
+cd = collections.ChainMap({"a":1},{"b":2}); od = collections.OrderedDict(a=1,b=2); od.move_to_end("a")
+NT = collections.namedtuple("NT","x y"); nt = NT(1,[2]); ntl = nt.y
+self_ref = types.SimpleNamespace(); self_ref.me = self_ref
+co = None
+async def cor(): await asyncio.sleep(0); return 5
+co = cor()
+frz = sys.getrecursionlimit()
+#% fork f
+#% turn
+[next(q, None) for q in (g,dg,z,en,mp,fl,rv,ch,gg,cy,isl,acc,prod,perm,fi,si,stp)]; R.random(); m.a = 50; M(); dflt(2); fattr(); base = 1000; ntl.append(3); M.cnt; od["q"] = 1; cd["zz"] = 1; Impl.extra = 1; ex.args = ("changed",)
+@sd.register(str)
+def _(x): return "str"
+g.close(); print(log)
+#% use f
+#% turn
+print([next(q, None) for q in (g,dg,z,en,mp,fl,rv,ch,gg,cy,isl,acc,prod,perm,fi,si,stp)])
+print(g.throw(IndexError), next(g), log, [next(q, None) for q in (g,dg,z,en,mp,fl,rv,ch,gg,cy,isl,acc,prod,perm,fi,si,stp)])
+RR = random.Random(3); RR.random(); print(R.random() == RR.random(), m.a, m.dbl, Meta.n, next(M.cnt), part() is M, gt([1,2]), cm_() is M, ss() is M)
+print(im.f()[1] is Impl, isinstance(im, Base), hasattr(Impl, "extra"), sd(1), sd("a"), dflt(3), fattr(), ex.args, type(ex.__traceback__).__name__)
+print(cd, od, nt, nt.y is ntl, NT.__name__, self_ref.me is self_ref, asyncio.run(co), list(gb) and None)
+g.throw(KeyError)
+#% turn
+try: Base()
+except TypeError as e: print(e)
+class Sub(Impl): pass
+print(Base.__subclasses__(), Impl.__subclasses__(), copy.deepcopy(m).a, Sub().f()[1] is Impl)

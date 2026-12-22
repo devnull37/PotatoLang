@@ -5,9 +5,10 @@ use std::collections::HashMap;
 /// Engine steps in one profiler second.
 pub const PER_SECOND: f64 = 1e8;
 
+#[derive(Clone)]
 pub struct Row { pub module: u32, pub line: u32, pub name: String, pub calls: u64, pub primitive: u64, pub own: i64, pub total: i64, active: u32 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Prof {
     /// Steps granted since the start; less the unspent ones, this is the clock.
     pub granted: i64,

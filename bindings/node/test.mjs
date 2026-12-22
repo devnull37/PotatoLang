@@ -191,6 +191,13 @@ describe("CodeModeClient lifecycle", () => {
     await assert.rejects(client.runCode("1"), CodeModeError);
   });
 
+  test("integers above 2^53 are exact", { skip: Number(process.versions.node.split(".")[0]) < 21 }, async () => {
+    const client = await CodeModeClient.start({});
+    const r = await client.runCode("[2**53 + 1, -10**30, 7, 1e300, '12345678901234567890']");
+    assert.deepEqual(r.result, [9007199254740993n, -(10n ** 30n), 7, 1e300, "12345678901234567890"]);
+    await client.close();
+  });
+
   test("a missing binary fails clearly", () => {
     const old = process.env.PTL_BIN;
     process.env.PTL_BIN = "/nonexistent/potato";

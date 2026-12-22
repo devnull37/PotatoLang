@@ -1,0 +1,4 @@
+#% turn
+s = "a"*1000000; l=[s]*1000; b=[bytes(10**6)]*1000; ba=[bytearray(10**6)]*1000
+#% turn
+print("second turn", l[0] is l[1])

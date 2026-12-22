@@ -1,0 +1,32 @@
+#% turn
+from collections import Counter, OrderedDict, defaultdict
+x = 10**30
+c = Counter("aab")
+dd = defaultdict(list)
+a = [1]; b = a
+s = (1, 2)
+import enum
+class E(enum.IntEnum):
+    A = 1
+e = E.A
+#% vars
+#% yukon
+let zz = 1 / 0
+#% vars
+#% turn
+print(type(x), type(c), type(dd), a is b, type(e))
+print(x + 1)
+
+#% yukon
+let q = [1, 2]
+a.append(5)
+print(a)
+print(q[7])
+#% turn
+print(a, a is b, type(c), "q" in globals())
+#% yukon
+a.append(6)
+let w = 3
+#% turn
+print(a, b, w, type(c), type(dd), type(e), x == 10**30)
+#% vars

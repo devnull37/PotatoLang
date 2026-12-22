@@ -341,7 +341,8 @@ Both packages have zero dependencies.
 - **Node.js / TypeScript** ([`bindings/node`](../../bindings/node)): `Sandbox.strictPython({...})`
   starts one persistent `potato code-mode` worker and multiplexes `eval`, `check` and `info` calls
   to it. `sb.session("s1")` is a stateful session (`eval`, `snapshot`, `restore`, `reset`,
-  `delete`), and `sb.fork("cp1", "s2")` forks a snapshot into a new one. Types are in `index.d.ts`.
+  `delete`), and `sb.fork("cp1", "s2")` forks a snapshot into a new one. An integer above 2^53 comes
+  back as a `bigint` (Node.js 21 and later). Types are in `index.d.ts`.
 - **C and other languages**: [`ptl_sandbox_c/include/ptl_sandbox.h`](../../ptl_sandbox_c/include/ptl_sandbox.h)
   is the C ABI. Requests and receipts are JSON text. Host tools answer through a `reply` function,
   so no memory is freed across the boundary.
@@ -433,7 +434,8 @@ What differs from CPython:
   exception: an own implementation is built in, with NumPy's dtypes, broadcasting, indexing, print
   format and random streams, and with `linalg`, `fft` and `random`. It has no
   `datetime64`, structured arrays or masked arrays, and it stores `float16` as `float32` and
-  `complex64` as `complex128`.
+  `complex64` as `complex128`. `linalg` takes real numbers only, and the shape of an array does not
+  change in place (`a = a.reshape(...)`, not `a.shape = ...`).
 - **Deep recursion.** The typed engine allows more than CPython's 1,000 nested calls.
 
 `potato check --dialect py` reports syntax errors for every program. For a program that the typed

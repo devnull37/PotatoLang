@@ -1,10 +1,32 @@
 """Less common numpy functions: printing and element helpers."""
 import _np
+import operator
 import numpy as np
 
+# the special methods of an array that a program can ask for by name
+_specials = {f"__{n}__": getattr(operator, n) for n in "add sub mul truediv floordiv mod pow matmul eq ne lt le gt ge neg pos abs invert lshift rshift iadd isub imul getitem setitem contains index".split()}
+_specials |= {"__and__": operator.and_, "__or__": operator.or_, "__xor__": operator.xor, "__len__": len, "__iter__": iter, "__bool__": bool, "__int__": int, "__float__": float, "__complex__": complex, "__copy__": np.copy}
+_specials |= {f"__r{n}__": lambda a, b, f=getattr(operator, n): f(b, a) for n in "add sub mul truediv floordiv mod pow matmul".split()}
+_specials["__array__"] = lambda a, dtype=None, copy=None: a.copy() if copy and dtype is None else a if dtype is None else a.astype(dtype)
 
-def view(a, dtype=None):
-    return a[...]
+
+def view(a, dtype=None, type=None):
+    if dtype is None or dtype is np.ndarray:
+        return a[...]
+    dtype = np.dtype(dtype)
+    if dtype == a.dtype:
+        return a[...]
+    if a.dtype.kind in "OU" or dtype.kind in "OU":
+        raise TypeError("Cannot change data-type for array of references.")
+    old, new = a.itemsize, dtype.itemsize
+    shape = a.shape
+    if old != new:
+        if not shape:
+            raise ValueError("Changing the dtype of a 0d array is only supported if the itemsize is unchanged")
+        if shape[-1] * old % new:
+            raise ValueError("When changing to a larger dtype, its size must be a divisor of the total size in bytes of the last axis of the array.")
+        shape = shape[:-1] + (shape[-1] * old // new,)
+    return _np.lock(np.frombuffer(bytearray(a.tobytes()), dtype).reshape(shape))
 
 
 def conj(x):

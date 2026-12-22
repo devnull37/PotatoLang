@@ -38,13 +38,14 @@ impl Lanes {
     pub fn out_shape(&self, keepdims: bool) -> Vec<usize> { if keepdims { self.shape.clone() } else { self.kept.iter().map(|&d| self.shape[d]).collect() } }
 }
 
-pub trait Num1: Copy { const NEG: Self; fn plus(self, o: Self) -> Self; }
-impl Num1 for f64 { const NEG: f64 = -0.0; #[inline] fn plus(self, o: f64) -> f64 { self + o } }
-impl Num1 for f32 { const NEG: f32 = -0.0; #[inline] fn plus(self, o: f32) -> f32 { self + o } }
+pub trait Num1: Copy { const NEG: Self; const ZERO: Self; fn plus(self, o: Self) -> Self; }
+impl Num1 for f64 { const NEG: f64 = -0.0; const ZERO: f64 = 0.0; #[inline] fn plus(self, o: f64) -> f64 { self + o } }
+impl Num1 for f32 { const NEG: f32 = -0.0; const ZERO: f32 = 0.0; #[inline] fn plus(self, o: f32) -> f32 { self + o } }
 
 /// numpy's pairwise summation.
 pub fn pairwise<T: Num1>(v: &[T]) -> T {
     let n = v.len();
+    if n == 0 { return T::ZERO }
     if n < 8 { return v.iter().fold(T::NEG, |s, &x| s.plus(x)) }
     if n <= 128 {
         let mut r = [v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]];
@@ -60,7 +61,7 @@ pub fn pairwise<T: Num1>(v: &[T]) -> T {
 }
 /// Sum a lane the way numpy's iterator feeds it to the inner loop.
 pub fn lane_sum<T: Num1>(v: &[T], chunk: usize) -> T {
-    if v.is_empty() { return T::NEG.plus(T::NEG) }
+    if v.is_empty() { return T::ZERO }
     if chunk >= v.len() { return pairwise(v) }
     let mut it = v.chunks(chunk.max(1));
     let first = it.next().map_or(T::NEG, pairwise);
@@ -409,6 +410,7 @@ fn unlane(a: &Nd, axis: usize, dt: Dt, data: Data) -> Nd {
     t.view_of(s, st, 0)
 }
 pub fn sort(vm: &mut Vm, a: &Nd, axis: usize) -> R<()> {
+    a.writable(vm)?;
     let (l, ix) = lane_orders(vm, a, axis)?;
     let sorted = l.data.gather(ix.into_iter());
     let v = unlane(a, axis, a.dt, sorted);
@@ -431,7 +433,7 @@ pub fn cumulate(vm: &mut Vm, a: &Nd, axis: usize, prod: bool, dtype: Option<Dt>)
     budget(vm, out, total)?;
     let data = if out == Dt::Obj {
         vm.room(total.saturating_mul(2 * esize(Dt::Obj)))?;
-        let Data::Obj(mut v) = (if a.dt == Dt::Obj { l.data } else { Data::Obj((0..total).map(|i| data_val(&l.data, i)).collect()) }) else { return vm.type_err("bad data") };
+        let Data::Obj(mut v) = (if a.dt == Dt::Obj { l.data } else { Data::Obj(elements(vm, &l.data)?) }) else { return vm.type_err("bad data") };
         for k in 1..total { if k % inner != 0 { let p = v[k - 1].clone(); let x = v[k].clone(); v[k] = vm.binop(if prod { BinOp::Mul } else { BinOp::Add }, &p, &x, false)?; } }
         Data::Obj(v)
     } else {

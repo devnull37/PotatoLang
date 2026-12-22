@@ -1,0 +1,40 @@
+#% turn
+import random, sys, os
+random.seed(1); lst = [1]; it = iter([1,2,3])
+def g():
+    try: yield 1; yield 2; yield 3
+    finally: pass
+q = g(); next(q)
+#% turn
+random.random(); lst.append(2); next(it); next(q); os.mkdir("zz"); os.chdir("zz"); open("f","w").write("x"); sys.setrecursionlimit(50); random.seed(99)
+while True: pass
+#% turn
+print(lst, next(it), next(q), os.getcwd(), os.listdir("/work"), sys.getrecursionlimit()); a = random.random(); random.seed(1); print(a == random.random())
+#% turn
+def rec(n): return n and rec(n-1)
+try: rec(10**6)
+except RecursionError: print("RE")
+print(rec(900))
+x = [0]*10**9
+#% turn
+print(rec(900)); sys.exit(0)
+#% turn
+y = 5; sys.exit(2)
+#% turn
+print("y" in globals(), "x" in globals())
+#% turn
+print("a"*5000)
+#% turn
+f = open("log.txt","w"); f.write("part")
+import threading, asyncio, logging, warnings, decimal
+decimal.getcontext().prec = 5
+logging.basicConfig(level=10); warnings.simplefilter("error")
+loop = asyncio.new_event_loop()
+#% turn
+print(open("log.txt").read(), decimal.Decimal(1)/3, logging.getLogger().level)
+logging.debug("dbg")
+f.write("more"); print(loop.run_until_complete(asyncio.sleep(0, 7)))
+try: warnings.warn("w")
+except UserWarning as e: print("uw")
+#% turn
+print(open("log.txt").read()); f.close(); print(open("log.txt").read())

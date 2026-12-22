@@ -1,0 +1,14 @@
+#% turn
+import numpy as np
+class N: pass
+o = np.empty(1, dtype=object); n = N(); n.me = n; n.data = [1,2]; n.data.append(n); o[0] = n
+d = {}; d["self"] = d; d["v"] = 1; p = np.empty(1, dtype=object); p[0] = d
+#% fork f
+#% turn
+print(o[0].data[:2], p[0]["v"])
+#% use f
+#% turn
+print(o[0].data[:2], p[0]["v"])
+#% drop main
+#% turn
+print(vars(o[0]), p[0])

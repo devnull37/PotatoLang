@@ -78,6 +78,7 @@ export interface Receipt {
   schema: "ptl.receipt/1";
   ok: boolean;
   exit_code: number;
+  /** The result value. An integer above 2^53 is a `bigint` (Node.js 21 and later; rounded before). */
   result: unknown;
   stdout: string;
   error: SandboxErrorData | null;

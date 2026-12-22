@@ -172,8 +172,7 @@ fn shown(a: &Nd, axis: usize, off: isize, edge: usize, summary: bool, out: &mut 
     if axis == a.ndim() { out.push(off.max(0) as usize); return }
     let n = a.shape[axis];
     let cut = summary && n > edge.saturating_mul(2);
-    for i in 0..n {
-        if cut && i >= edge && i < n - edge { continue }
+    for i in (0..if cut { edge } else { n }).chain(if cut { n - edge..n } else { 0..0 }) {
         shown(a, axis + 1, off + i as isize * a.strides[axis], edge, summary, out);
     }
 }

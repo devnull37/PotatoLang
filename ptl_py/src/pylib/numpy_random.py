@@ -30,6 +30,24 @@ class _Common(_Dist):
     def _out(self, r, scalar):
         return r.item() if scalar else r
 
+    def _integers(self, size, low, high, dtype):
+        dtype = np.dtype(dtype)
+        kind = "int"
+        if dtype.kind in "iub":
+            if dtype.kind == "b":
+                least, most = 0, 1
+            else:
+                info = np.iinfo(dtype)
+                least, most = info.min, info.max
+            if low < least:
+                raise ValueError(f"low is out of bounds for {dtype.name}")
+            if high > most + 1:
+                raise ValueError(f"high is out of bounds for {dtype.name}")
+            kind = {"bool": "int1", "int8": "int8", "uint8": "int8", "int16": "int16", "uint16": "int16"}.get(dtype.name, "int")
+        elif dtype.kind != "O":
+            raise TypeError(f"Unsupported dtype dtype('{dtype.name}') for " + ("randint" if isinstance(self, RandomState) else "integers"))
+        return self._draw(kind, _shape(size), low, high).astype(dtype)
+
     def _doubles(self, size):
         shape = _shape(size)
         return self._out(self._draw("double", shape), size is None)
@@ -190,10 +208,10 @@ class RandomState(_Common):
             low, high = 0, low
         if low >= high:
             raise ValueError("low >= high")
-        r = self._draw("int", _shape(size), low, high)
-        if dtype is not int:
-            r = r.astype(dtype)
-        return r.item() if size is None else r
+        r = self._integers(size, low, high, dtype)
+        if size is not None:
+            return r
+        return r.item() if dtype is int else r[()]
 
     def choice(self, a, size=None, replace=True, p=None):
         items, pop = self._population(a, size)
@@ -243,11 +261,18 @@ class Generator(_Common):
         return flat
 
     def random(self, size=None, dtype=np.float64, out=None):
+        dtype = np.dtype(dtype if out is None else out.dtype)
+        shape = out.shape if out is not None else _shape(size)
+        if dtype.name == "float32":
+            r = self._draw("float", shape).astype(dtype)
+        elif dtype.name == "float64":
+            r = self._draw("double", shape)
+        else:
+            raise TypeError(f"Unsupported dtype {dtype!r} for random")
         if out is not None:
-            out[...] = self._doubles(out.shape)
+            out[...] = r
             return out
-        r = self._doubles(size)
-        return r if dtype is np.float64 or size is None else r.astype(dtype)
+        return self._out(r, size is None)
 
     def integers(self, low, high=None, size=None, dtype=np.int64, endpoint=False):
         if high is None:
@@ -258,7 +283,7 @@ class Generator(_Common):
             high = high + 1
         if low >= high:
             raise ValueError("low > high" if endpoint else "low >= high")
-        r = self._draw("int", _shape(size), low, high).astype(dtype)
+        r = self._integers(size, low, high, dtype)
         return r[()] if size is None else r
 
     def choice(self, a, size=None, replace=True, p=None, axis=0, shuffle=True):

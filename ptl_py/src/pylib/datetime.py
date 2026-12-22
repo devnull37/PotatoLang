@@ -3,6 +3,7 @@ import math
 import operator
 import re
 import time as _time
+import _datetime as _fast
 
 MINYEAR = 1
 MAXYEAR = 9999
@@ -30,10 +31,14 @@ def _days_before_year(y):
 
 
 def _ymd2ord(y, m, d):
-    return _days_before_year(y) + _DBM[m] + (m > 2 and _isleap(y)) + d
+    n = _fast.ymd2ord(y, m, d)
+    return _days_before_year(y) + _DBM[m] + (m > 2 and _isleap(y)) + d if n is None else n
 
 
 def _ord2ymd(n):
+    found = _fast.ord2ymd(n)
+    if found is not None:
+        return found
     y = (n - 1) * 400 // 146097 + 1
     while _days_before_year(y + 1) < n:
         y += 1
@@ -124,6 +129,9 @@ def _sign(a, b):
 
 class timedelta:
     def __new__(cls, days=0, seconds=0, microseconds=0, milliseconds=0, minutes=0, hours=0, weeks=0):
+        us = _fast.delta(days, seconds, microseconds, milliseconds, minutes, hours, weeks)
+        if us is not None:
+            return cls._from_us(us)
         us = 0
         rest = 0.0
         for value, factor, name in (
@@ -153,6 +161,8 @@ class timedelta:
     def _from_us(cls, us):
         days = us // _US_DAY
         if not -999999999 <= days <= 999999999:
+            if not -2**31 <= days < 2**31:
+                raise OverflowError("Python int too large to convert to C int")
             raise OverflowError(f"days={days}; must have magnitude <= 999999999")
         self = object.__new__(cls)
         self._us = us
@@ -668,7 +678,11 @@ class date:
             name, pos = ("year", 1) if year is _MISSING else (("month", 2) if month is _MISSING else ("day", 3))
             raise TypeError(f"function missing required argument '{name}' (pos {pos})")
         self = object.__new__(cls)
-        self._y, self._m, self._d = _check_date(year, month, day)
+        if not _fast.valid(year, month, day, 0, 0, 0, 0):
+            year, month, day = _check_date(year, month, day)
+        self._y = year
+        self._m = month
+        self._d = day
         return self
 
     year = property(lambda self: self._y)
@@ -699,6 +713,9 @@ class date:
     def fromisoformat(cls, date_string):
         if not isinstance(date_string, str):
             raise TypeError("fromisoformat: argument must be str")
+        fields = _fast.parse(date_string)
+        if fields is not None and len(date_string) == 10:
+            return cls(*fields[:3])
         try:
             fields = _parse_date(date_string)
         except ValueError:
@@ -921,9 +938,18 @@ class datetime(date):
             name, pos = ("year", 1) if year is _MISSING else (("month", 2) if month is _MISSING else ("day", 3))
             raise TypeError(f"function missing required argument '{name}' (pos {pos})")
         self = object.__new__(cls)
-        self._y, self._m, self._d = _check_date(year, month, day)
-        self._H, self._M, self._S, self._f = _check_time(hour, minute, second, microsecond, fold)
-        _check_tz(tzinfo)
+        if fold != 0 or not _fast.valid(year, month, day, hour, minute, second, microsecond):
+            year, month, day = _check_date(year, month, day)
+            hour, minute, second, microsecond = _check_time(hour, minute, second, microsecond, fold)
+        if tzinfo is not None:
+            _check_tz(tzinfo)
+        self._y = year
+        self._m = month
+        self._d = day
+        self._H = hour
+        self._M = minute
+        self._S = second
+        self._f = microsecond
         self._tz = tzinfo
         self._fold = fold
         return self
@@ -938,6 +964,9 @@ class datetime(date):
     @classmethod
     def _from_micros(cls, micros, tz):
         """Build from microseconds since 0001-01-01 00:00."""
+        fields = _fast.split(micros)
+        if fields is not None:
+            return cls(*fields, tz)
         days, rest = divmod(micros, _US_DAY)
         if not 0 <= days < _MAXORD:
             raise OverflowError("date value out of range")
@@ -987,6 +1016,9 @@ class datetime(date):
     def fromisoformat(cls, date_string):
         if not isinstance(date_string, str):
             raise TypeError("fromisoformat: argument must be str")
+        fields = _fast.parse(date_string)
+        if fields is not None:
+            return cls(*fields)
         cut = _date_length(date_string)
         try:
             day = _parse_date(date_string[:cut])
@@ -1037,7 +1069,7 @@ class datetime(date):
     __replace__ = replace
 
     def _micros(self):
-        return ((self.toordinal() - 1) * 86400 + self._H * 3600 + self._M * 60 + self._S) * _US + self._f
+        return _fast.micros(self._y, self._m, self._d, self._H, self._M, self._S, self._f)
 
     def astimezone(self, tz=None):
         _check_tz(tz)
@@ -1073,8 +1105,13 @@ class datetime(date):
     def isoformat(self, sep="T", timespec="auto"):
         if not isinstance(sep, str) or len(sep) != 1:
             raise TypeError(f"isoformat() argument 1 must be a unicode character, not {type(sep).__name__}")
-        text = "%04d-%02d-%02d%s" % (self._y, self._m, self._d, sep)
-        text += _time_text(self._H, self._M, self._S, self._f, timespec)
+        if timespec == "auto":
+            text = _fast.text(self._y, self._m, self._d, self._H, self._M, self._S, self._f, sep)
+        else:
+            text = "%04d-%02d-%02d%s" % (self._y, self._m, self._d, sep)
+            text += _time_text(self._H, self._M, self._S, self._f, timespec)
+        if self._tz is None:
+            return text
         off = self.utcoffset()
         return text if off is None else text + _offset_text(off)
 

@@ -195,6 +195,16 @@ class _Encoder:
             out = ['e', self.ref(cls), self.encode(obj.value), obj.name]
             self.remember(obj)
             return out
+        np = sys.modules.get('numpy')
+        if np is not None:
+            if cls is np.ndarray:
+                slot = len(self.memo)
+                self.remember(obj)
+                items = obj.ravel().tolist()
+                self.keep.append(items)
+                return ['A', obj.dtype.str, list(obj.shape), self.encode(items), slot]
+            if isinstance(obj, np.generic):
+                return ['M', obj.dtype.str, self.encode(obj.item())]
         reducer = copyreg.dispatch_table.get(cls)
         if reducer is None:
             if _defines(cls, '__reduce_ex__'):
@@ -371,6 +381,20 @@ class _Decoder:
             return out
         if tag == 'o':
             return self.instance(node)
+        if tag == 'A' or tag == 'M':
+            import numpy as np
+            if tag == 'M':
+                return np.dtype(node[1]).type(self.decode(node[2]))
+            at = self.slot()
+            items = self.decode(node[3])
+            if node[1] == '|O':
+                out = np.empty(len(items), dtype=object)
+                for i, item in enumerate(items):
+                    out[i] = item
+            else:
+                out = np.array(items, dtype=node[1])
+            out = self.memo[at] = out.reshape(node[2])
+            return out
         if tag == 'C':
             return self.rebuilt(node)
         raise UnpicklingError(f'invalid load key, {tag!r}.')

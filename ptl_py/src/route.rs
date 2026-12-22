@@ -8,7 +8,7 @@
 //! every unknown is a "no".
 use crate::ast::*;
 use crate::sym::{Interner, Sym};
-use std::collections::{HashMap, HashSet};
+use crate::val::{FastMap as HashMap, FastSet as HashSet};
 use std::rc::Rc;
 
 /// What is known about the values an expression can have.
@@ -115,8 +115,8 @@ fn path(e: &E) -> Option<(Sym, Level)> {
 pub fn typed_safe(source: &str, body: &[S], names: &Interner, inputs: &[(Sym, E)]) -> bool {
     if source.len() > 60_000 { return false }
     let mut a = A {
-        names, funs: vec![], by_name: HashMap::new(), kinds: HashMap::new(), math: HashSet::new(), changed: false, endless: false, budget: 400_000, scope: 0, gmut: HashMap::new(), gshared: HashMap::new(),
-        st: Flow::default(), loops: vec![], walking: vec![], comp: vec![], mut_call: false, at: 0, loops_seen: false, lazy: HashSet::new(), chr: false, letters: false,
+        names, funs: vec![], by_name: HashMap::default(), kinds: HashMap::default(), math: HashSet::default(), changed: false, endless: false, budget: 400_000, scope: 0, gmut: HashMap::default(), gshared: HashMap::default(),
+        st: Flow::default(), loops: vec![], walking: vec![], comp: vec![], mut_call: false, at: 0, loops_seen: false, lazy: HashSet::default(), chr: false, letters: false,
     };
     a.program(body, inputs).is_some() && !a.endless && (!a.letters || (source.is_ascii() && !a.chr))
 }
@@ -148,7 +148,7 @@ impl<'a> A<'a> {
                 need(!f.is_async && f.decorators.is_empty() && f.tparams.is_empty() && !is_builtin(self.n(f.name)) && self.by_name.insert(f.name, self.funs.len()).is_none())?;
                 let p = &f.params;
                 need(p.vararg.is_none() && p.kwarg.is_none() && p.kwonly.is_empty() && p.pos_only == 0)?;
-                let mut locals = HashSet::new();
+                let mut locals = HashSet::default();
                 for x in &p.pos {
                     need(locals.insert(x.name))?;
                     if let Some(d) = &x.default { need(matches!(d.k, Ek::Const(_)) || matches!(&d.k, Ek::Un(UnOp::Neg, c) if matches!(c.k, Ek::Const(_))))? }
@@ -156,10 +156,10 @@ impl<'a> A<'a> {
                 }
                 if let Some(t) = &f.returns { self.ann(t)? }
                 self.bound(&f.body, &mut locals)?;
-                self.funs.push(Fun { f, at, ret: Bot, ret_level: FRESH, locals, calls: HashSet::new(), globals: HashSet::new(), mutates: false, prints: false });
+                self.funs.push(Fun { f, at, ret: Bot, ret_level: FRESH, locals, calls: HashSet::default(), globals: HashSet::default(), mutates: false, prints: false });
             }
         }
-        let mut globals = HashSet::new();
+        let mut globals = HashSet::default();
         self.bound(body, &mut globals)?;
         globals.extend(inputs.iter().map(|i| i.0));
         for n in globals.iter().chain(self.funs.iter().flat_map(|f| &f.locals)) { need(!self.by_name.contains_key(n) && !is_builtin(self.n(*n)))? }

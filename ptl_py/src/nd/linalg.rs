@@ -156,7 +156,7 @@ wrap!(i8, i16, i32, i64, u8, u16, u32, u64);
 #[inline] fn wrap_add<T: Wrap>(a: T, b: T) -> T { a.wa(b) }
 #[inline] fn wrap_mul<T: Wrap>(a: T, b: T) -> T { a.wm(b) }
 
-fn converted(vm: &mut Vm, a: &Nd, to: Dt) -> R<Data> { if to == Dt::Obj && a.dt != Dt::Obj { let d = a.data(vm)?; vm.room(d.len().saturating_mul(esize(to)))?; Ok(Data::Obj((0..d.len()).map(|i| data_val(&d, i)).collect())) } else { a.converted(vm, to) } }
+fn converted(vm: &mut Vm, a: &Nd, to: Dt) -> R<Data> { if to == Dt::Obj && a.dt != Dt::Obj { let d = a.data(vm)?; Ok(Data::Obj(elements(vm, &d)?)) } else { a.converted(vm, to) } }
 
 /// `a @ b`.
 pub fn matmul(vm: &mut Vm, a: &Nd, b: &Nd) -> R<Nd> {

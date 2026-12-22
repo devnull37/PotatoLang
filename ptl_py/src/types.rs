@@ -18,7 +18,7 @@ const SEQ_CMP: &[Sym] = &[s::__len__, s::__iter__, s::__getitem__, s::__contains
 const NUM_M: &[Sym] = &[s::__add__, s::__sub__, s::__mul__, s::__truediv__, s::__floordiv__, s::__mod__, s::__pow__, s::__radd__, s::__rsub__, s::__rmul__, s::__rtruediv__, s::__rfloordiv__, s::__rmod__, s::__rpow__, s::__neg__, s::__pos__, s::__abs__, s::__int__, s::__float__, s::__bool__, s::__round__, s::__divmod__, s::__rdivmod__, s::__trunc__, s::__floor__, s::__ceil__, s::conjugate, s::as_integer_ratio, s::is_integer];
 const INT_M: &[Sym] = &[s::bit_length, s::bit_count, s::to_bytes, s::__and__, s::__or__, s::__xor__, s::__lshift__, s::__rshift__, s::__rand__, s::__ror__, s::__rxor__, s::__invert__, s::__index__, s::from_bytes];
 const STR_M: &[Sym] = &[s::upper, s::lower, s::strip, s::lstrip, s::rstrip, s::split, s::rsplit, s::splitlines, s::join, s::replace, s::find, s::rfind, s::index, s::rindex, s::count, s::startswith, s::endswith, s::isdigit, s::isalpha, s::isalnum, s::isspace, s::isupper, s::islower, s::istitle, s::isdecimal, s::isnumeric, s::isidentifier, s::isprintable, s::isascii, s::title, s::capitalize, s::swapcase, s::casefold, s::center, s::ljust, s::rjust, s::zfill, s::encode, s::partition, s::rpartition, s::expandtabs, s::translate, s::maketrans, s::format, s::format_map, s::removeprefix, s::removesuffix, s::__mod__, s::__rmod__];
-const BYTES_M: &[Sym] = &[s::decode, s::hex, s::split, s::strip, s::lstrip, s::rstrip, s::find, s::rfind, s::index, s::rindex, s::count, s::startswith, s::endswith, s::join, s::replace, s::upper, s::lower, s::swapcase, s::isdigit, s::isalpha, s::isalnum, s::isspace, s::istitle, s::isascii, s::ljust, s::rjust, s::center, s::zfill, s::partition, s::rpartition, s::splitlines, s::rsplit, s::expandtabs, s::removeprefix, s::removesuffix, s::title, s::capitalize, s::translate, s::isupper, s::islower, s::maketrans, s::fromhex, s::__mod__];
+const BYTES_M: &[Sym] = &[s::decode, s::__bytes__, s::hex, s::split, s::strip, s::lstrip, s::rstrip, s::find, s::rfind, s::index, s::rindex, s::count, s::startswith, s::endswith, s::join, s::replace, s::upper, s::lower, s::swapcase, s::isdigit, s::isalpha, s::isalnum, s::isspace, s::istitle, s::isascii, s::ljust, s::rjust, s::center, s::zfill, s::partition, s::rpartition, s::splitlines, s::rsplit, s::expandtabs, s::removeprefix, s::removesuffix, s::title, s::capitalize, s::translate, s::isupper, s::islower, s::maketrans, s::fromhex, s::__mod__];
 const BYTEARRAY_M: &[Sym] = &[s::append, s::extend, s::pop, s::insert, s::remove, s::clear, s::reverse, s::copy, s::__setitem__, s::__delitem__, s::__iadd__, s::__imul__];
 const LIST_M: &[Sym] = &[s::append, s::extend, s::insert, s::remove, s::pop, s::clear, s::index, s::count, s::sort, s::reverse, s::copy, s::__setitem__, s::__delitem__, s::__iadd__, s::__imul__, s::__reversed__];
 const TUPLE_M: &[Sym] = &[s::index, s::count];
@@ -141,7 +141,7 @@ fn method_arity(v: &Val, n: Sym) -> Option<(usize, usize)> {
         s::pop if dict => (1, 2), s::pop if matches!(v, Val::List(_)) => (0, 1), s::pop if matches!(v, Val::Set(_)) || matches!(v, Val::Other(o) if matches!(o.o, Other::Deque(..))) => (0, 0), s::pop | s::rotate => (0, 1),
         s::strip | s::lstrip | s::rstrip | s::expandtabs | s::splitlines | s::read | s::readline | s::readlines | s::truncate | s::groups | s::start | s::end | s::span | s::seed => (0, 1), s::encode | s::decode | s::hex => (0, 2),
         s::split | s::rsplit if matches!(v, Val::Str(_) | Val::Bytes(_)) => (0, 2),
-        s::search | s::match_ | s::fullmatch | s::findall | s::finditer => (1, 3), s::sub | s::subn => (2, 3), s::seek => (1, 2), s::throw => (1, 3), s::setter | s::getter | s::deleter => (1, 1), s::__get__ => (1, 2), s::__set__ => (2, 2),
+        s::search | s::match_ | s::fullmatch | s::findall | s::finditer => (1, 3), s::sub | s::subn => (2, 3), s::seek => (1, 2), s::throw => (1, 3), s::setter | s::getter => (1, 1),
         _ => return None,
     })
 }
@@ -698,7 +698,6 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
         _ => return Ok(None),
     }))
 }
-fn repr_char(c: char) -> String { let n = c as u32; if n < 256 { format!("'\\x{n:02x}'") } else if n < 65536 { format!("'\\u{n:04x}'") } else { format!("'\\U{n:08x}'") } }
 
 /// `str.format`.
 fn format_text(vm: &mut Vm, t: &str, args: &[Val], kw: Kw, map: Option<&Val>, auto: &mut i64, depth: u32) -> R<String> {
@@ -1018,7 +1017,7 @@ fn decode_error(vm: &mut Vm, enc: &str, b: &[u8], start: usize, end: usize, why:
 /// A text codec of the `codecs` module.
 pub fn other_codec(vm: &mut Vm, func: &str, v: Val, enc: &str, errs: &str) -> R<Val> {
     let key: String = enc.chars().filter(char::is_ascii_alphanumeric).collect();
-    if matches!(key.as_str(), "rot13" | "hex" | "hexcodec" | "base64" | "base64codec" | "base64" | "zip" | "zlib" | "zlibcodec") {
+    if matches!(key.as_str(), "rot13" | "hex" | "hexcodec" | "base64" | "base64codec" | "zip" | "zlib" | "zlibcodec") {
         return vm.err(s::LookupError, format!("'{enc}' is not a text encoding; use codecs.{func}() to handle arbitrary codecs"));
     }
     let m = vm.load("codecs")?;
@@ -1067,6 +1066,7 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
     Ok(Some(match n {
         s::decode => { let e = match opt(args, kw, 0, s::encoding) { Some(v) => vm.want_str(v, "encoding")?.s.clone(), None => "utf-8".into() }; let r = match opt(args, kw, 1, s::errors) { Some(v) => vm.want_str(v, "errors")?.s.clone(), None => "strict".into() }; decode(vm, b, &e, &r)? }
         s::hex => Val::string(hex_text(vm, b, args)?),
+        s::__bytes__ => Val::bytes(b.to_vec()),
         s::find | s::rfind | s::index | s::rindex | s::count => {
             let p = needle(vm)?;
             let range = byte_range(vm, args, 1, b.len())?;

@@ -1,0 +1,37 @@
+[1 main] exit 0 result 12
+[2 main] exit 0 result 4
+l1
+calc 2
+calc 3
+[4 main] exit 0 result null
+l2 caught x
+2
+calc 4
+CacheInfo(hits=1, misses=3, maxsize=2, currsize=2)
+2 ('b', 2) 2 def
+b'Aello'
+[5 main] exit 0 result null
+one
+two
+three
+
+[7 f] exit 0 result null
+l2
+1 2 2
+CacheInfo(hits=0, misses=2, maxsize=2, currsize=2)
+[] True deque([1, 2, 3], maxlen=3) True [1, 2, 3, 4] {'a': [1]} False False
+2 3 ('b', 2) 2 0 def True
+True True True True 5 True True [<class '__main__.Q'>]
+True one enum cls fn gen bm True True
+True True True
+b'Bello'
+True
+/work/dd ['w.txt']
+True
+gen closed
+[8 f] exit 0 result null
+one
+fork
+
+[10 main] exit 0 result null
+2 [1, 2, 3, 4, 5] deque([2, 3, 9], maxlen=3)

@@ -4,7 +4,7 @@ use crate::numfmt;
 use crate::sym::{s, Sym};
 use crate::val::*;
 use crate::vm::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 mod funcs;
@@ -173,16 +173,16 @@ impl Data {
 }
 
 /// An array: shared storage and a strided view of it.
+/// `lock` 1: read-only, as the result of `broadcast_to` or after `flags.writeable = False`. 2: a copy
+/// where numpy has a view, so a write would be lost: it is refused. 3: made from `bytes`, never writable.
 #[derive(Clone)]
-pub struct Nd { pub buf: Rc<RefCell<Data>>, pub shape: Vec<usize>, pub strides: Vec<isize>, pub offset: usize, pub dt: Dt, pub view: bool }
+pub struct Nd { pub buf: Rc<RefCell<Data>>, pub shape: Vec<usize>, pub strides: Vec<isize>, pub offset: usize, pub dt: Dt, pub view: bool, pub lock: Cell<u8> }
 
-/// A copy with its own storage, for a snapshot of the whole heap.
 /// Drop the objects an object array holds (the cycle collector at the end of a run).
 pub fn clear(n: &Nd) {
     let v = n.buf.try_borrow_mut().map(|mut d| if let Data::Obj(v) = &mut *d { std::mem::take(v) } else { Vec::new() });
     drop(v)
 }
-pub fn copy(n: &Nd) -> Nd { Nd { buf: Rc::new(RefCell::new(n.buf.borrow().clone())), ..n.clone() } }
 
 pub struct Offsets<'a> { shape: &'a [usize], strides: &'a [isize], idx: [usize; MAX_DIMS], cur: isize, left: usize, inner: usize, step: isize }
 impl Iterator for Offsets<'_> {
@@ -260,7 +260,7 @@ fn human(b: usize) -> String {
 impl Nd {
     pub fn new(dt: Dt, shape: Vec<usize>, data: Data) -> Nd {
         let strides = c_strides(&shape);
-        Nd { buf: Rc::new(RefCell::new(data)), shape, strides, offset: 0, dt, view: false }
+        Nd { buf: Rc::new(RefCell::new(data)), shape, strides, offset: 0, dt, view: false, lock: Cell::new(0) }
     }
     pub fn zeros(vm: &mut Vm, dt: Dt, shape: Vec<usize>) -> R<Nd> {
         let n = checked_size(vm, &shape)?;
@@ -294,7 +294,16 @@ impl Nd {
         budget(vm, self.dt, self.size())?;
         Ok(Nd::new(self.dt, self.shape.clone(), self.data(vm)?))
     }
-    pub fn view_of(&self, shape: Vec<usize>, strides: Vec<isize>, offset: usize) -> Nd { Nd { buf: self.buf.clone(), shape, strides, offset, dt: self.dt, view: true } }
+    pub fn view_of(&self, shape: Vec<usize>, strides: Vec<isize>, offset: usize) -> Nd { Nd { buf: self.buf.clone(), shape, strides, offset, dt: self.dt, view: true, lock: self.lock.clone() } }
+    pub fn locked(self, lock: u8) -> Nd { self.lock.set(self.lock.get().max(lock)); self }
+    /// Refuse a write to an array that cannot take one.
+    pub fn writable(&self, vm: &mut Vm) -> R<()> {
+        match self.lock.get() {
+            0 => Ok(()),
+            1 | 3 => vm.value_err("assignment destination is read-only"),
+            _ => vm.value_err("assignment destination is read-only: here it is a copy, so the write would not reach the original array; assign to the array itself"),
+        }
+    }
     pub fn shared(&self, o: &Nd) -> bool { Rc::ptr_eq(&self.buf, &o.buf) }
     pub fn f(&self, vm: &mut Vm) -> R<Vec<f64>> { vm.room(self.size().saturating_mul(8))?; Ok(numbers!(&*self.buf.borrow(), self.offsets(), f64, |x| Cast::f(x), |c: C| c.0, |s: &str| s.trim().parse().unwrap_or(f64::NAN))) }
     pub fn i(&self, vm: &mut Vm) -> R<Vec<i64>> { vm.room(self.size().saturating_mul(8))?; Ok(numbers!(&*self.buf.borrow(), self.offsets(), i64, |x| Cast::i(x), |c: C| f2i(c.0), |s: &str| s.trim().parse().unwrap_or(0))) }
@@ -327,7 +336,7 @@ impl Nd {
     pub fn py_at(&self, i: usize) -> Val { data_val(&self.buf.borrow(), i) }
     /// Element at buffer position `i` as numpy gives it back: a numpy scalar.
     pub fn scalar_at(&self, vm: &mut Vm, i: usize) -> R<Val> {
-        let v = self.py_at(i);
+        let v = element(vm, &self.buf.borrow(), i)?;
         if self.dt == Dt::Obj { return Ok(v) }
         mk_scalar(vm, self.dt, v)
     }
@@ -361,6 +370,27 @@ pub fn data_val(d: &Data, i: usize) -> Val {
         Data::C128(v) => v.get(i).map(|x| crate::cplx::new(x.0, x.1)), Data::Str(v) => v.get(i).map(|x| Val::str(x)), Data::Obj(v) => v.get(i).cloned(),
     };
     r.unwrap_or(Val::None)
+}
+
+/// `data_val` for many elements: what one of them takes counts before the next is made.
+pub fn element(vm: &mut Vm, d: &Data, i: usize) -> R<Val> {
+    match d {
+        Data::Str(v) => text_room(vm, v.get(i).map_or(0, |t| t.len()))?,
+        Data::C128(_) | Data::U64(_) => text_room(vm, 0)?,
+        _ => {}
+    }
+    Ok(data_val(d, i))
+}
+pub fn elements(vm: &mut Vm, d: &Data) -> R<Vec<Val>> {
+    vm.room(d.len().saturating_mul(esize(Dt::Obj)))?;
+    (0..d.len()).map(|i| element(vm, d, i)).collect()
+}
+/// Room for one more text of `len` bytes, among many.
+pub fn text_room(vm: &mut Vm, len: usize) -> R<()> {
+    vm.room(len)?;
+    vm.tick(len as u64 / 64)?;
+    if ptl_rt::sandbox::over_memory() { ptl_rt::sandbox::poll()? }
+    Ok(())
 }
 
 // ------------------------------------------------------------------------------------ the module
@@ -435,25 +465,47 @@ pub fn split_first(vm: &mut Vm, a: &Nd) -> R<Vec<Val>> {
 fn ragged<T>(vm: &mut Vm, shape: &[usize], depth: usize) -> R<T> {
     vm.value_err(format!("setting an array element with a sequence. The requested array has an inhomogeneous shape after {depth} dimensions. The detected shape was {} + inhomogeneous part.", shape_repr(&shape[..depth.min(shape.len())])))
 }
-fn walk(vm: &mut Vm, v: &Val, depth: usize, w: &mut Walk, object: bool) -> R<()> {
+/// The shape an object array gets from nested sequences: `deep` is the number of levels that fit.
+fn levels(vm: &mut Vm, v: &Val, depth: usize, shape: &mut Vec<usize>, deep: &mut usize) -> R<()> {
+    vm.tick(1)?;
+    if depth >= *deep { return Ok(()) }
+    let Some(items) = seq_items(vm, v)? else { *deep = depth; return Ok(()) };
+    if shape.len() == depth { shape.push(items.len()) } else if shape[depth] != items.len() { *deep = depth; return Ok(()) }
+    for x in &items { if depth + 1 >= *deep { break } vm.nested(|vm| levels(vm, x, depth + 1, shape, deep))? }
+    Ok(())
+}
+fn objects(vm: &mut Vm, v: &Val, levels: usize, out: &mut Vec<Val>) -> R<()> {
+    vm.tick(1)?;
+    if levels == 0 {
+        if out.len() % 4096 == 0 { vm.room(4096 * 16)? }
+        out.push(v.clone());
+        return Ok(());
+    }
+    if let Some(a) = as_nd(v) {
+        // the elements of an array go in as Python values
+        if a.ndim() == levels { let a = a.clone(); vm.tick(a.size() as u64)?; vm.room(a.size().saturating_mul(16))?; for o in a.offsets() { out.push(a.py_at(o)) } return Ok(()) }
+    }
+    for x in &seq_items(vm, v)?.unwrap_or_default() { vm.nested(|vm| objects(vm, x, levels - 1, out))? }
+    Ok(())
+}
+fn walk(vm: &mut Vm, v: &Val, depth: usize, w: &mut Walk) -> R<()> {
     vm.tick(1)?;
     if depth >= MAX_DIMS { return vm.value_err("object too deep for desired array") }
     if as_nd(v).is_some_and(|a| !a.shape.is_empty()) { w.arrays = true }
     match seq_items(vm, v)? {
         Some(items) => {
             if w.shape.len() == depth {
-                if w.leaf_depth.is_some() { if object { w.leaves.push(v.clone()); return Ok(()) } return ragged(vm, &w.shape, depth) }
+                if w.leaf_depth.is_some() { return ragged(vm, &w.shape, depth) }
                 w.shape.push(items.len());
             } else if w.shape[depth] != items.len() {
-                if object { w.leaves.push(v.clone()); return Ok(()) }
                 return ragged(vm, &w.shape, depth);
             }
-            for x in &items { vm.nested(|vm| walk(vm, x, depth + 1, w, object))? }
+            for x in &items { vm.nested(|vm| walk(vm, x, depth + 1, w))? }
         }
         None => {
             match w.leaf_depth {
-                None => { if w.shape.len() > depth { if !object { return ragged(vm, &w.shape, depth) } } w.leaf_depth = Some(depth) }
-                Some(d) => if d != depth && !object { return ragged(vm, &w.shape, depth.min(d)) }
+                None => { if w.shape.len() > depth { return ragged(vm, &w.shape, depth) } w.leaf_depth = Some(depth) }
+                Some(d) => if d != depth { return ragged(vm, &w.shape, depth.min(d)) }
             }
             if w.leaves.len() >= MAX_SIZE { return vm.value_err("array is too big") }
             if w.leaves.len() % 4096 == 0 { vm.room(4096 * 16)? }
@@ -488,13 +540,14 @@ pub fn from_val(vm: &mut Vm, v: &Val, dt: Option<Dt>) -> R<Nd> {
     let object = dt == Some(Dt::Obj);
     let mut w = Walk { shape: vec![], leaves: vec![], arrays: false, leaf_depth: None };
     if let Some(n) = fast_list(vm, v, dt)? { return Ok(n) }
-    walk(vm, v, 0, &mut w, object)?;
-    if object { if let Some(d) = w.leaf_depth { if d < w.shape.len() { w.shape.truncate(d) } } if checked_size(vm, &w.shape)? != w.leaves.len() {
-        // ragged: keep the outer level as objects
-        let items = seq_items(vm, v)?.unwrap_or_else(|| vec![v.clone()]);
-        w.shape = vec![items.len()];
-        w.leaves = items;
-    } }
+    if object {
+        // as many levels as all items have, with one length per level: the rest stay objects
+        let mut deep = MAX_DIMS;
+        levels(vm, v, 0, &mut w.shape, &mut deep)?;
+        w.shape.truncate(deep);
+        checked_size(vm, &w.shape)?;
+        objects(vm, v, w.shape.len(), &mut w.leaves)?;
+    } else { walk(vm, v, 0, &mut w)? }
     let shape = w.shape;
     let n = checked_size(vm, &shape)?;
     if n != w.leaves.len() { return ragged(vm, &shape, 1) }
@@ -552,7 +605,7 @@ pub fn fill(vm: &mut Vm, dt: Dt, xs: &[Val]) -> R<Data> {
     let n = xs.len();
     Ok(match dt {
         Dt::Obj => Data::Obj(xs.iter().map(|x| match x { Val::Inst(_) => np_scalar(vm, x).map_or_else(|| x.clone(), |_| x.clone()), _ => x.clone() }).collect()),
-        Dt::Str(w) => { let mut o = Vec::with_capacity(n); for x in xs { let t = vm.str(x)?; o.push(if t.len() > w as usize { Rc::from(t.s.chars().take(w as usize).collect::<String>().as_str()) } else { Rc::from(t.s.as_str()) }) } Data::Str(o) }
+        Dt::Str(w) => { let mut o = Vec::with_capacity(n); for x in xs { let t = vm.str(x)?; text_room(vm, t.s.len().min((w as usize).saturating_mul(4)))?; o.push(if t.len() > w as usize { Rc::from(t.s.chars().take(w as usize).collect::<String>().as_str()) } else { Rc::from(t.s.as_str()) }) } Data::Str(o) }
         Dt::Bool => { let mut o = Vec::with_capacity(n); for x in xs { o.push(vm.truth(x)?) } Data::Bool(o) }
         Dt::F64 | Dt::F32 => {
             let mut o = Vec::with_capacity(n);
@@ -606,7 +659,7 @@ pub fn cast(vm: &mut Vm, a: &Nd, to: Dt) -> R<Nd> {
     };
     budget(vm, to, n)?;
     let data = match (a.dt.kind(), to.kind()) {
-        (Kind::S | Kind::O, _) => { let d = a.data(vm)?; let xs: Vec<Val> = (0..n).map(|i| data_val(&d, i)).collect(); if to.kind() == Kind::I && a.dt.kind() == Kind::S { fill(vm, to, &xs)? } else { fill(vm, to, &xs)? } }
+        (Kind::S | Kind::O, _) => { let d = a.data(vm)?; let xs = elements(vm, &d)?; fill(vm, to, &xs)? }
         (_, Kind::S) => {
             let d = a.data(vm)?;
             let Dt::Str(w) = to else { return vm.type_err("bad string dtype") };
@@ -614,7 +667,7 @@ pub fn cast(vm: &mut Vm, a: &Nd, to: Dt) -> R<Nd> {
             for i in 0..n { let t = print::scalar_str(vm, a.dt, &data_val(&d, i))?; o.push(Rc::from(t.chars().take(w as usize).collect::<String>().as_str())) }
             Data::Str(o)
         }
-        (_, Kind::O) => { let d = a.data(vm)?; Data::Obj((0..n).map(|i| data_val(&d, i)).collect()) }
+        (_, Kind::O) => { let d = a.data(vm)?; Data::Obj(elements(vm, &d)?) }
         _ => a.converted(vm, to)?,
     };
     Ok(Nd::new(to, a.shape.clone(), data))
@@ -684,7 +737,7 @@ pub fn truth(vm: &mut Vm, v: &Val) -> R<bool> {
     let Some(a) = as_nd(v) else { return Ok(true) };
     match a.size() {
         1 => { let x = a.data(vm)?; let x = data_val(&x, 0); vm.nested(|vm| vm.truth(&x)) }
-        0 => Ok(false),
+        0 => vm.value_err("The truth value of an empty array is ambiguous. Use `array.size > 0` to check that an array is not empty."),
         _ => vm.value_err("The truth value of an array with more than one element is ambiguous. Use a.any() or a.all()"),
     }
 }
@@ -816,8 +869,21 @@ pub fn setattr(vm: &mut Vm, o: &Val, n: Sym, v: Val) -> R<()> {
         let a = a.clone();
         let name = vm.nm(n).to_string();
         match name.as_str() {
+            "real" | "imag" if a.dt == Dt::C128 => {
+                a.writable(vm)?;
+                let y = from_val(vm, &v, Some(Dt::F64))?;
+                let y = index::fit(vm, &y, &a.shape)?;
+                let Data::F64(y) = y else { return vm.type_err("the part of a complex array takes real numbers") };
+                let mut z = a.c(vm)?;
+                let k = y.len().max(1);
+                for (i, z) in z.iter_mut().enumerate() { let x = y.get(i % k).copied().unwrap_or(0.0); if name == "real" { z.0 = x } else { z.1 = x } }
+                a.buf.borrow_mut().scatter(a.offsets(), &Data::C128(z));
+                return Ok(());
+            }
             "real" => { let y = from_val(vm, &v, None)?; return index::assign_all(vm, &a, &y) }
-            "flat" => { let y = from_val(vm, &v, Some(a.dt))?; let d = y.data(vm)?; a.buf.borrow_mut().scatter(a.offsets(), &d); return Ok(()) }
+            "imag" => return vm.type_err("cannot set imaginary part of a real array"),
+            "flat" => { a.writable(vm)?; let y = from_val(vm, &v, Some(a.dt))?; let d = y.data(vm)?; a.buf.borrow_mut().scatter(a.offsets(), &d); return Ok(()) }
+            "shape" | "dtype" | "strides" => { let t = format!("the {name} of an array cannot be set here: use {} to get a new array", if name == "dtype" { "astype() or view()" } else { "reshape()" }); return vm.err(s::AttributeError, t) }
             _ => {}
         }
     }

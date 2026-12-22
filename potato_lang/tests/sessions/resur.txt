@@ -1,0 +1,11 @@
+#% turn
+keep = []
+class R:
+    def __del__(self): print("del once"); keep.append(self)
+r = R(); del r
+print(len(keep))
+#% turn
+class Dummy:
+    def __del__(self): pass
+keep.clear()
+print("cleared")

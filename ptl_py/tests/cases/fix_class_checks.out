@@ -1,0 +1,16 @@
+inst A B
+inst A int
+sub A B
+sub A A
+sub A int
+True True False True True False
+inst A B
+True True
+True False False False
+True False
+False False True True False
+True True False
+True True False True
+[True, False, False, True, True, False, True, True, False, False, False, False]
+b'ab' True False
+True KeyError

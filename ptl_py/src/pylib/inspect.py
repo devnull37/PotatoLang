@@ -592,10 +592,9 @@ def _from_class(cls, follow_wrapped):
     meta = type(cls)
     if meta is not type:
         for klass in meta.__mro__:
-            # ABCMeta.__call__ only stands in for the check on abstract methods
             if klass is type:
                 break
-            if '__call__' in klass.__dict__ and klass.__module__ != 'abc':
+            if '__call__' in klass.__dict__:
                 return _skip_first(signature(klass.__dict__['__call__'], follow_wrapped=follow_wrapped))
     for klass in cls.__mro__:
         if klass is object or klass.__module__ == 'builtins':

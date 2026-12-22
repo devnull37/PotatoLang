@@ -1,0 +1,19 @@
+#% turn
+class A:
+    def __del__(self): print("del", self.n)
+def mk(n):
+    a = A(); a.n = n; return a
+x = mk(1); y = mk(2)
+#% turn
+del x
+print("after del x")
+#% turn
+def f():
+    z = mk(3)
+    return 1
+f()
+print("after f")
+y = None
+print("after y")
+#% turn
+print("later")

@@ -308,6 +308,15 @@ pub struct ExecutionReceipt {
 }
 
 impl ExecutionReceipt {
+    /// The result and its JSON, as [`SandboxRunner::run_value_json`] gives them.
+    pub fn into_value(self) -> (Value, Option<String>) {
+        match self.result {
+            None => (Value::None, None),
+            Some(v @ (Value::None | Value::Bool(_) | Value::Int(_))) => (v, None),
+            Some(v) => (v, Some(self.result_json)),
+        }
+    }
+
     fn failed(source: &str, deterministic: bool, error: SandboxError) -> Self {
         let exit_code = if error.is_limit() { 4 } else { 1 };
         ExecutionReceipt {
@@ -1143,12 +1152,11 @@ impl RunCore {
 
     /// Run `self.last_fast` returning only the value on clean success (zero sha256/receipt/clock),
     /// or a full `ExecutionReceipt` on any error or non-zero exit.
-    fn value_or_receipt_last_fast(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs) -> Result<Value, ExecutionReceipt> {
+    fn value_or_receipt_last_fast(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs) -> Result<(Value, Option<String>), ExecutionReceipt> {
         let run = self.run_last_fast(policy, vfs, false);
         if let Some(ref r) = run {
             if r.error.is_none() && r.exit_code == 0 {
-                let res = run.unwrap().result;
-                return Ok(plain_result(res));
+                return Ok(plain_result(run.unwrap()));
             }
         }
         let slot = self.last_fast.as_mut().expect("last_fast populated");
@@ -1166,19 +1174,18 @@ impl RunCore {
     }
 
     /// Value on clean success (zero receipt/JSON/clock), or a full `ExecutionReceipt` on failure.
-    fn value_or_receipt(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs, c: &CompiledInner, local: &Local) -> Result<Value, ExecutionReceipt> {
+    fn value_or_receipt(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs, c: &CompiledInner, local: &Local) -> Result<(Value, Option<String>), ExecutionReceipt> {
         let run = self.run(policy, vfs, c, local, false);
         if let Some(ref r) = run {
             if r.error.is_none() && r.exit_code == 0 {
-                let res = run.unwrap().result;
-                return Ok(plain_result(res));
+                return Ok(plain_result(run.unwrap()));
             }
         }
         Err(self.finish_receipt(policy, run, &c.source_sha256))
     }
 
     /// Only the result value (no receipt, no JSON).
-    fn value(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs, c: &CompiledInner, local: &Local) -> Result<Value, SandboxError> {
+    fn value(&mut self, policy: &SandboxPolicy, vfs: &VirtualFs, c: &CompiledInner, local: &Local) -> Result<(Value, Option<String>), SandboxError> {
         let run = self.run(policy, vfs, c, local, false);
         let Some(run) = run else {
             return Err(SandboxError::new("I799", "the sandbox stopped without a result"));
@@ -1189,18 +1196,19 @@ impl RunCore {
         if run.exit_code != 0 {
             return Err(SandboxError::new(EXIT_CODE, format!("the program exited with code {}", run.exit_code)));
         }
-        Ok(plain_result(run.result))
+        Ok(plain_result(run))
     }
 }
 
 #[inline]
-fn plain_result(result: Option<Value>) -> Value {
-    match result {
+fn plain_result(run: Run) -> (Value, Option<String>) {
+    let v = match run.result {
         None => Value::None,
         // The receipt's result is the value as it leaves the sandbox: plain data, copied.
         Some(v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_))) => v,
         Some(v) => pack(v).map(unpack).unwrap_or(Value::None),
-    }
+    };
+    (v, run.result_json)
 }
 
 /// [`SandboxError::code`] of [`SandboxRunner::run_value`] for a program that called `exit(n)`
@@ -1231,10 +1239,15 @@ impl SandboxRunner {
     /// (skipping receipt, JSON, SHA-256, and wall-clock work), or the full [`ExecutionReceipt`]
     /// on any error or non-zero exit code.
     pub fn eval_value_or_receipt(&mut self, source: &str) -> Result<Value, ExecutionReceipt> {
+        self.eval_json_or_receipt(source).map(|r| r.0)
+    }
+
+    /// [`SandboxRunner::eval_value_or_receipt`] with the JSON [`SandboxRunner::run_value_json`] gives.
+    pub fn eval_json_or_receipt(&mut self, source: &str) -> Result<(Value, Option<String>), ExecutionReceipt> {
         let sb = &mut self.sandbox;
         if !stack::inline_ok() || sb.input_error.is_some() {
             let r = sb.eval(source);
-            return if r.ok { Ok(r.result.unwrap_or(Value::None)) } else { Err(r) };
+            return if r.ok { Ok(r.into_value()) } else { Err(r) };
         }
         let hash = fnv1a64(source.as_bytes());
         if let Some(core) = sb.core.as_mut() {
@@ -1277,6 +1290,12 @@ impl SandboxRunner {
     /// but every capability and budget holds exactly as in [`SandboxRunner::run`]. A program
     /// that calls `exit(n)` with `n != 0` gives an error with code [`EXIT_CODE`].
     pub fn run_value(&mut self, program: &CompiledProgram) -> Result<Value, SandboxError> {
+        self.run_value_json(program).map(|r| r.0)
+    }
+
+    /// [`SandboxRunner::run_value`] with the result as JSON when that says more than the
+    /// value: an integer that does not fit an `i64` is text in a [`Value`] and a number in JSON.
+    pub fn run_value_json(&mut self, program: &CompiledProgram) -> Result<(Value, Option<String>), SandboxError> {
         let sb = &mut self.sandbox;
         let inner = &program.inner;
         if !sb.compatible(inner) || !stack::inline_ok() {
@@ -1284,7 +1303,7 @@ impl SandboxRunner {
             return match r.error {
                 Some(e) => Err(e),
                 None if r.exit_code != 0 => Err(SandboxError::new(EXIT_CODE, format!("the program exited with code {}", r.exit_code))),
-                None => Ok(r.result.unwrap_or(Value::None)),
+                None => Ok(r.into_value()),
             };
         }
         let core = sb.core.get_or_insert_with(|| Box::new(RunCore::new(&sb.policy, &sb.vfs, &sb.tools)));

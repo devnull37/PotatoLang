@@ -155,3 +155,30 @@ fn inputs_and_results_are_plain_data() {
     // `result` is the result when the last statement is not an expression.
     assert_eq!(ok(&mut python(), "class C: pass\nresult = {'a': (1, 2)}").result_json, "{\"a\": [1, 2]}");
 }
+
+/// The value paths give the JSON of the receipt when it says more than the value.
+#[test]
+fn every_way_to_run_gives_the_same_result() {
+    let mut sb = python();
+    let mut runner = python().runner();
+    let mut ws = python().workspace();
+    for (src, expected) in [
+        ("10 ** 30", "1000000000000000000000000000000"),
+        ("[1, 2 ** 63]", "[1, 9223372036854775808]"),
+        ("'10' + '0' * 20", "\"1000000000000000000000\""),
+        ("[float('inf'), 1]", "\"[inf, 1]\""),
+        ("{1: 2, None: 'a'}", "{\"1\": 2, \"null\": \"a\"}"),
+        ("import numpy as np\nnp.arange(3)", "[0, 1, 2]"),
+        ("import numpy as np\n{'a': np.int64(5), 'b': np.zeros((1, 2)), 'c': (np.bool_(True),)}", "{\"a\": 5, \"b\": [[0.0, 0.0]], \"c\": [true]}"),
+        ("1 + 1", "2"),
+        ("x = 5", "null"),
+    ] {
+        let p = sb.compile(src).unwrap();
+        let json = |r: (Value, Option<String>)| r.1.unwrap_or_else(|| value_json(&r.0));
+        assert_eq!(sb.eval(src).result_json, expected, "{src}");
+        assert_eq!(runner.run(&p).result_json, expected, "{src}");
+        assert_eq!(json(runner.run_value_json(&p).unwrap()), expected, "{src}");
+        assert_eq!(json(runner.eval_json_or_receipt(src).unwrap()), expected, "{src}");
+        assert_eq!(ws.eval(src).result_json, expected, "{src}");
+    }
+}

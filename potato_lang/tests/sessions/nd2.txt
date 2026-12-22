@@ -1,0 +1,35 @@
+#% turn
+import numpy as np
+o = np.empty(2, dtype=object); o[0] = [1]; o[1] = {"k": 1}
+r = o[0]
+class K: pass
+k = K(); p = np.array([k, k], dtype=object)
+print(p[0] is k, o[0] is r)
+#% turn
+print(p[0] is k, o[0] is r)
+r.append(2); print(o)
+#% fork f
+#% turn
+o[0].append(99); o[1]["z"] = 5; p[0].hit = 1
+print(o, hasattr(k, "hit"))
+#% use f
+#% turn
+print("fork sees", o, hasattr(p[0], "hit"))
+#% use main
+#% turn
+o[0].append(1000)
+raise ValueError("rolled back")
+#% turn
+print("after failed turn", o)
+#% drop main
+#% use f
+#% turn
+print("fork after drop of main", o)
+#% turn
+import numpy as np
+g = np.random.default_rng(1); a = g.random(2); m = np.arange(6).reshape(2,3); row = m[0]; rows = list(m); s = m.T
+def bump(): row[0] += 100; return m
+#% turn
+bump(); print(m.tolist(), rows[0].tolist(), s.tolist()); print(g.random(2))
+#% turn
+row[:] = 7; print(m.tolist())

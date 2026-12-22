@@ -288,6 +288,8 @@ class _Special(_Base):
                 args = args + (_NoneType,) * (3 - len(args))
             elif name == 'AsyncGenerator' and len(args) == 1:
                 args = args + (_NoneType,)
+            elif name.endswith('ContextManager') and len(args) == 1:
+                args = args + (bool | None,)
             else:
                 raise TypeError('Too %s arguments for %r; actual %d, expected %d'
                                 % ('many' if len(args) > count else 'few', self, len(args), count))
@@ -424,9 +426,25 @@ class Any(metaclass=_AnyMeta):
         return object.__new__(cls)
 
 
+class NoDefaultType:
+    __module__ = 'builtins'
+
+    def __new__(cls):
+        return NoDefault
+
+    def __repr__(self):
+        return 'typing.NoDefault'
+
+    def __reduce__(self):
+        return 'NoDefault'
+
+
+NoDefault = object.__new__(NoDefaultType)
+
+
 class TypeVar(_Base):
     def __init__(self, name, *constraints, bound=None, covariant=False, contravariant=False,
-                 infer_variance=False, default=None):
+                 infer_variance=False, default=NoDefault):
         if len(constraints) == 1:
             raise TypeError('A single constraint is not allowed')
         if constraints and bound is not None:
@@ -438,6 +456,9 @@ class TypeVar(_Base):
         self.__contravariant__ = contravariant
         self.__infer_variance__ = infer_variance
         self.__default__ = default
+
+    def has_default(self):
+        return self.__default__ is not NoDefault
 
     def __repr__(self):
         if self.__infer_variance__:
@@ -479,23 +500,34 @@ def _alias(thunk):
     return alias
 
 
-class _ParamPart:
-    def __init__(self, origin, part):
+class ParamSpecArgs:
+    _part = 'args'
+
+    def __init__(self, origin):
         self.__origin__ = origin
-        self.part = part
+
+    def __eq__(self, other):
+        return type(other) is type(self) and self.__origin__ is other.__origin__
+
+    def __hash__(self):
+        return hash((self._part, self.__origin__))
 
     def __repr__(self):
-        return '%s.%s' % (self.__origin__.__name__, self.part)
+        return '%s.%s' % (self.__origin__.__name__, self._part)
+
+
+class ParamSpecKwargs(ParamSpecArgs):
+    _part = 'kwargs'
 
 
 class ParamSpec(TypeVar):
     @property
     def args(self):
-        return _ParamPart(self, 'args')
+        return ParamSpecArgs(self)
 
     @property
     def kwargs(self):
-        return _ParamPart(self, 'kwargs')
+        return ParamSpecKwargs(self)
 
 
 class TypeVarTuple(_Base):
@@ -615,6 +647,18 @@ class SupportsFloat(Protocol):
 
 
 @runtime_checkable
+class SupportsComplex(Protocol):
+    def __complex__(self):
+        pass
+
+
+@runtime_checkable
+class SupportsBytes(Protocol):
+    def __bytes__(self):
+        pass
+
+
+@runtime_checkable
 class SupportsIndex(Protocol):
     def __index__(self):
         pass
@@ -684,43 +728,76 @@ FrozenSet = _Special('FrozenSet', frozenset)
 Tuple = _Special('Tuple', tuple, -1)
 Type = _Special('Type', type)
 Text = str
-Deque = _Special('Deque', collections.deque, 1, True)
-DefaultDict = _Special('DefaultDict', collections.defaultdict, 2, True)
-OrderedDict = _Special('OrderedDict', getattr(collections, 'OrderedDict', dict), 2, True)
-Counter = _Special('Counter', collections.Counter, 1, True)
-ChainMap = _Special('ChainMap', getattr(collections, 'ChainMap', dict), 2, True)
 
-Callable = _abc('Callable', -1, callable)
-Hashable = _abc('Hashable', 0, lambda obj: type(obj).__hash__ is not None)
-Sized = _abc('Sized', 0, _has('__len__'))
-Iterable = _abc('Iterable', 1, _has('__iter__'))
-Iterator = _abc('Iterator', 1, _has('__next__'))
-Reversible = _abc('Reversible', 1, _has('__reversed__'))
-Container = _abc('Container', 1, _has('__contains__'))
-Collection = _abc('Collection', 1, lambda o: all([hasattr(type(o), n) for n in
-                                                  ('__len__', '__iter__', '__contains__')]))
-Sequence = _abc('Sequence', 1, lambda o: isinstance(o, (list, tuple, str, range, bytes,
-                                                        bytearray)))
-MutableSequence = _abc('MutableSequence', 1, lambda o: isinstance(o, (list, bytearray)))
-AbstractSet = _Special('AbstractSet', _abc_class('Set'), 1, False,
-                       lambda o: isinstance(o, (set, frozenset)))
-MutableSet = _abc('MutableSet', 1, lambda o: isinstance(o, set))
-Mapping = _abc('Mapping', 2, lambda o: isinstance(o, dict) or hasattr(o, 'keys'))
-MutableMapping = _abc('MutableMapping', 2, lambda o: isinstance(o, dict))
-MappingView = _abc('MappingView')
-KeysView = _abc('KeysView')
-ItemsView = _abc('ItemsView', 2)
-ValuesView = _abc('ValuesView')
-Generator = _abc('Generator', 3, _has('send'))
-Awaitable = _abc('Awaitable', 1, _has('__await__'))
-Coroutine = _abc('Coroutine', 3, lambda o: hasattr(o, 'send') and hasattr(o, '__await__'))
-AsyncIterable = _abc('AsyncIterable', 1, _has('__aiter__'))
-AsyncIterator = _abc('AsyncIterator', 1, _has('__anext__'))
-AsyncGenerator = _abc('AsyncGenerator', 2, _has('asend'))
-ContextManager = _abc('ContextManager', 1, _has('__enter__'))
-AsyncContextManager = _abc('AsyncContextManager', 1, _has('__aenter__'))
-Pattern = _Special('Pattern', getattr(re, 'Pattern', str))
-Match = _Special('Match', getattr(re, 'Match', str))
+# made on first use: they need collections.abc
+_LATE = {
+    'Deque': lambda: _Special('Deque', collections.deque, 1, True),
+    'DefaultDict': lambda: _Special('DefaultDict', collections.defaultdict, 2, True),
+    'OrderedDict': lambda: _Special('OrderedDict', getattr(collections, 'OrderedDict', dict), 2, True),
+    'Counter': lambda: _Special('Counter', collections.Counter, 1, True),
+    'ChainMap': lambda: _Special('ChainMap', getattr(collections, 'ChainMap', dict), 2, True),
+    'Callable': lambda: _abc('Callable', -1, callable),
+    'Hashable': lambda: _abc('Hashable', 0, lambda obj: type(obj).__hash__ is not None),
+    'Sized': lambda: _abc('Sized', 0, _has('__len__')),
+    'Iterable': lambda: _abc('Iterable', 1, _has('__iter__')),
+    'Iterator': lambda: _abc('Iterator', 1, _has('__next__')),
+    'Reversible': lambda: _abc('Reversible', 1, _has('__reversed__')),
+    'Container': lambda: _abc('Container', 1, _has('__contains__')),
+    'Collection': lambda: _abc('Collection', 1, lambda o: all([hasattr(type(o), n) for n in
+                                                  ('__len__', '__iter__', '__contains__')])),
+    'Sequence': lambda: _abc('Sequence', 1, lambda o: isinstance(o, (list, tuple, str, range, bytes,
+                                                        bytearray))),
+    'MutableSequence': lambda: _abc('MutableSequence', 1, lambda o: isinstance(o, (list, bytearray))),
+    'AbstractSet': lambda: _Special('AbstractSet', _abc_class('Set'), 1, False,
+                       lambda o: isinstance(o, (set, frozenset))),
+    'MutableSet': lambda: _abc('MutableSet', 1, lambda o: isinstance(o, set)),
+    'Mapping': lambda: _abc('Mapping', 2, lambda o: isinstance(o, dict) or hasattr(o, 'keys')),
+    'MutableMapping': lambda: _abc('MutableMapping', 2, lambda o: isinstance(o, dict)),
+    'MappingView': lambda: _abc('MappingView'),
+    'KeysView': lambda: _abc('KeysView'),
+    'ItemsView': lambda: _abc('ItemsView', 2),
+    'ValuesView': lambda: _abc('ValuesView'),
+    'Generator': lambda: _abc('Generator', 3, _has('send')),
+    'Awaitable': lambda: _abc('Awaitable', 1, _has('__await__')),
+    'Coroutine': lambda: _abc('Coroutine', 3, lambda o: hasattr(o, 'send') and hasattr(o, '__await__')),
+    'AsyncIterable': lambda: _abc('AsyncIterable', 1, _has('__aiter__')),
+    'AsyncIterator': lambda: _abc('AsyncIterator', 1, _has('__anext__')),
+    'AsyncGenerator': lambda: _abc('AsyncGenerator', 2, _has('asend')),
+    'ContextManager': lambda: _abc('ContextManager', 2, _has('__enter__')),
+    'AsyncContextManager': lambda: _abc('AsyncContextManager', 2, _has('__aenter__')),
+    'Pattern': lambda: _Special('Pattern', getattr(re, 'Pattern', str)),
+    'Match': lambda: _Special('Match', getattr(re, 'Match', str)),
+}
+
+
+def __getattr__(name):
+    make = _LATE.get(name)
+    if make is None:
+        raise AttributeError(f"module 'typing' has no attribute {name!r}")
+    value = globals()[name] = make()
+    return value
+
+
+__all__ = '''
+    Annotated Any Callable ClassVar Concatenate Final ForwardRef Generic Literal Optional
+    ParamSpec Protocol Tuple Type TypeVar TypeVarTuple Union AbstractSet Container
+    ContextManager Hashable ItemsView Iterable Iterator KeysView Mapping MappingView
+    MutableMapping MutableSequence MutableSet Sequence Sized ValuesView Awaitable
+    AsyncIterator AsyncIterable Coroutine Collection AsyncGenerator AsyncContextManager
+    Reversible SupportsAbs SupportsBytes SupportsComplex SupportsFloat SupportsIndex
+    SupportsInt SupportsRound ChainMap Counter Deque Dict DefaultDict List OrderedDict Set
+    FrozenSet NamedTuple TypedDict Generator BinaryIO IO Match Pattern TextIO AnyStr
+    assert_type assert_never cast clear_overloads dataclass_transform final get_args
+    get_origin get_overloads get_protocol_members get_type_hints is_protocol is_typeddict
+    LiteralString Never NewType no_type_check no_type_check_decorator NoDefault NoReturn
+    NotRequired overload override ParamSpecArgs ParamSpecKwargs ReadOnly Required
+    reveal_type runtime_checkable Self Text TYPE_CHECKING TypeAlias TypeGuard TypeIs
+    TypeAliasType Unpack
+'''.split()
+
+
+def __dir__():
+    return sorted({*globals(), *_LATE})
 
 
 _NAMEDTUPLE_FORBIDDEN = frozenset(['__new__', '__init__', '__slots__', '__getnewargs__', '_fields',
@@ -881,8 +958,25 @@ def _overload_stub(*args, **kwds):
         '@overload-ed.')
 
 
+_overloads = {}
+
+
+def _overload_key(func):
+    func = getattr(func, '__func__', func)
+    return getattr(func, '__module__', None), getattr(func, '__qualname__', None)
+
+
 def overload(func):
+    _overloads.setdefault(_overload_key(func), []).append(func)
     return _overload_stub
+
+
+def get_overloads(func):
+    return list(_overloads.get(_overload_key(func), ()))
+
+
+def clear_overloads():
+    _overloads.clear()
 
 
 def _mark(obj, name):
@@ -903,6 +997,20 @@ def override(method):
 
 def no_type_check(obj):
     return _mark(obj, '__no_type_check__')
+
+
+def no_type_check_decorator(decorator):
+    return lambda *args, **kwargs: no_type_check(decorator(*args, **kwargs))
+
+
+def is_protocol(tp):
+    return (isinstance(tp, type) and getattr(tp, '_is_protocol', False) and tp is not Protocol)
+
+
+def get_protocol_members(tp):
+    if not is_protocol(tp):
+        raise TypeError('%r is not a Protocol' % (tp,))
+    return frozenset(_protocol_members(tp))
 
 
 def dataclass_transform(**kwargs):
@@ -965,7 +1073,7 @@ def get_type_hints(obj, globalns=None, localns=None, include_extras=False):
 def get_origin(tp):
     if isinstance(tp, _AnnotatedAlias):
         return Annotated
-    if isinstance(tp, (_Alias, _Special, _ParamPart)):
+    if isinstance(tp, (_Alias, _Special, ParamSpecArgs)):
         return tp.__origin__
     if tp is Generic:
         return Generic
