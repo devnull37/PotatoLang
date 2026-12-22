@@ -12,6 +12,7 @@ mod cplx;
 mod conv;
 mod digest;
 mod fast;
+mod timsort;
 mod iters;
 mod json;
 pub mod lex;

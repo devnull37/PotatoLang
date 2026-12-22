@@ -1103,7 +1103,7 @@ fn plain_order(vm: &mut Vm, k: &[Val], reverse: bool) -> R<Option<Vec<u32>>> {
     Ok(None)
 }
 
-/// Sort `items` in place. When it fails they are as they were.
+/// Sort `items` in place. When it fails they are as CPython leaves them.
 pub fn sort_in(vm: &mut Vm, items: &mut Vec<Val>, key: Option<&Val>, reverse: bool) -> R<()> {
     let n = items.len();
     vm.tick(n as u64 * (usize::BITS - n.leading_zeros()) as u64 / 4)?;
@@ -1112,7 +1112,8 @@ pub fn sort_in(vm: &mut Vm, items: &mut Vec<Val>, key: Option<&Val>, reverse: bo
     // plain integers: no index list is needed
     if !keyed && items.iter().all(|v| matches!(v, Val::Int(_))) {
         let mut v: Vec<i64> = items.iter().map(|v| if let Val::Int(n) = v { *n } else { 0 }).collect();
-        v.sort_unstable();
+        // a few long runs: the merge sort sees them. Otherwise pdqsort is faster.
+        if v.windows(2).filter(|w| w[0] > w[1]).nth(8).is_none() { v.sort() } else { v.sort_unstable() }
         if reverse { v.reverse() }
         for (slot, n) in items.iter_mut().zip(v) { *slot = Val::Int(n) }
         return Ok(());
@@ -1123,41 +1124,21 @@ pub fn sort_in(vm: &mut Vm, items: &mut Vec<Val>, key: Option<&Val>, reverse: bo
         let all: usize = k.iter().map(|v| if let Val::Str(t) = v { t.s.len() } else { 0 }).sum();
         vm.tick(all as u64 / 256 * (usize::BITS - n.leading_zeros()) as u64)?;
     }
-    let idx = match plain_order(vm, k, reverse)? {
-        Some(p) => p,
+    let (idx, done) = match plain_order(vm, k, reverse)? {
+        Some(p) => (p, Ok(())),
         None => {
             let mut idx: Vec<u32> = (0..n as u32).collect();
-            // merge sort: stable, never confused by inconsistent user comparisons
-            // (for reverse, equal items keep their order: take the left one unless left < right)
-            let run = 6;
-            let mut a = 0;
-            while a < n {
-                let e = (a + run).min(n);
-                for i in a + 1..e { let x = idx[i]; let mut j = i; while j > a { let y = idx[j - 1]; let less = if reverse { vm.lt(&k[y as usize], &k[x as usize])? } else { vm.lt(&k[x as usize], &k[y as usize])? }; if !less { break } idx[j] = y; j -= 1 } idx[j] = x }
-                a = e;
-            }
-            let mut w = run;
-            let mut tmp = idx.clone();
-            while w < n {
-                let mut a = 0;
-                while a < n {
-                    let (m, e) = ((a + w).min(n), (a + 2 * w).min(n));
-                    let (mut i, mut j) = (a, m);
-                    for t in tmp.iter_mut().take(e).skip(a) {
-                        let right = i >= m || (j < e && { vm.tick(1)?; let (l, r) = (&k[idx[i] as usize], &k[idx[j] as usize]); if reverse { vm.lt(l, r)? } else { vm.lt(r, l)? } });
-                        if right { *t = idx[j]; j += 1 } else { *t = idx[i]; i += 1 }
-                    }
-                    a = e;
-                }
-                std::mem::swap(&mut idx, &mut tmp);
-                w *= 2;
-            }
-            idx
+            // as CPython: a reverse sort is a forward one between two turns,
+            // and a failed sort leaves the items where it got them to
+            if reverse { idx.reverse() }
+            let done = crate::timsort::sort(vm, k, &mut idx);
+            if reverse { idx.reverse() }
+            (idx, done)
         }
     };
     let out: Vec<Val> = idx.iter().map(|i| std::mem::replace(&mut items[*i as usize], Val::None)).collect();
     *items = out;
-    Ok(())
+    done
 }
 
 fn list_method(vm: &mut Vm, l: &Rc<ListObj>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
