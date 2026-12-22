@@ -446,9 +446,19 @@ impl Vm<'_> {
                 self.arity("fromhex", args, 1, 1, kw, &[])?;
                 let t = self.want_str(&args[0], "fromhex() argument")?;
                 if c.native == Bt::Float { return match crate::mods::float_fromhex(&t.s) { Some(f) => Ok(Val::float(f)), None => self.value_err("invalid hexadecimal floating-point string") } }
-                let h: Vec<char> = t.s.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-                let mut b = vec![];
-                for (i, p) in h.chunks(2).enumerate() { match (p[0].to_digit(16), p.get(1).and_then(|c| c.to_digit(16))) { (Some(a), Some(z)) => b.push((a * 16 + z) as u8), _ => return self.value_err(format!("non-hexadecimal number found in fromhex() arg at position {}", i * 2 + p[0].is_ascii_hexdigit() as usize)) } }
+                let h = t.s.as_bytes();
+                self.tick(h.len() as u64 / 32)?;
+                self.room(h.len() / 2)?;
+                let digit = |i: usize| h.get(i).and_then(|c| (*c as char).to_digit(16));
+                let mut b = Vec::with_capacity(h.len() / 2);
+                let mut i = 0;
+                loop {
+                    while h.get(i).is_some_and(byte_space) { i += 1 }
+                    if i >= h.len() { break }
+                    let (Some(hi), Some(lo)) = (digit(i), digit(i + 1)) else { let at = if digit(i).is_none() { i } else { i + 1 }; return self.value_err(format!("non-hexadecimal number found in fromhex() arg at position {at}")) };
+                    b.push((hi * 16 + lo) as u8);
+                    i += 2;
+                }
                 if c.native == Bt::ByteArray { Val::other(Other::ByteArray(b.into())) } else { Val::bytes(b) }
             }
             s::maketrans if matches!(c.native, Bt::Bytes | Bt::ByteArray) => {
@@ -853,7 +863,7 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             o.push_str(rest);
             Val::string(o)
         }
-        s::encode if args.is_empty() && kw.is_empty() => { vm.room(x.len())?; Val::bytes(x.as_bytes().to_vec()) }
+        s::encode if kw.is_empty() && (args.is_empty() || matches!(args, [Val::Str(e)] if e.s == "utf-8" || e.s == "utf8" || (e.s == "ascii" && t.ascii()))) => { vm.room(x.len())?; Val::bytes(x.as_bytes().to_vec()) }
         s::encode => {
             let enc = match opt(args, kw, 0, s::encoding) { Some(v) => vm.want_str(v, "encoding")?.s.to_lowercase().replace('_', "-"), None => "utf-8".into() };
             let errs = match opt(args, kw, 1, s::errors) { Some(v) => vm.want_str(v, "errors")?.s.clone(), None => "strict".into() };
@@ -889,6 +899,10 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             let (mut o, mut col) = (String::new(), 0);
             for c in x.chars() { match c { '\t' => if w > 0 { let k = w - col % w; o.extend(std::iter::repeat_n(' ', k)); col += k }, '\n' | '\r' => { o.push(c); col = 0 } c => { o.push(c); col += 1 } } }
             Val::string(o)
+        }
+        s::translate if matches!(args, [Val::Dict(d)] if !d.isdefault) && kw.is_empty() => {
+            let Some(Val::Dict(d)) = args.first() else { return Ok(None) };
+            vm.translate_dict(t, d)?
         }
         s::translate => {
             let (mut o, mut paid) = (String::with_capacity(x.len()), 0);
@@ -959,6 +973,32 @@ fn format_text(vm: &mut Vm, t: &str, args: &[Val], kw: Kw, map: Option<&Val>, au
         }
     }
     Ok(o)
+}
+
+impl Vm<'_> {
+    /// `str.translate` with a plain dict: the answer for each ASCII character is looked up once.
+    fn translate_dict(&mut self, t: &Rc<PStr>, d: &Rc<DictObj>) -> R<Val> {
+        // `None`: not looked up yet, `Some(None)`: keep the character
+        let mut seen: [Option<Option<Val>>; 128] = std::array::from_fn(|_| None);
+        let (mut o, mut paid) = (String::with_capacity(t.s.len()), 0);
+        for c in t.s.chars() {
+            self.tick(1)?;
+            self.grown(o.len(), &mut paid)?;
+            let get = |vm: &mut Vm| -> R<Option<Val>> { vm.dict_get(d, &Val::Int(c as i64)) };
+            let other;
+            let hit = if (c as u32) < 128 {
+                let slot = &mut seen[c as usize];
+                if slot.is_none() { *slot = Some(get(self)?) }
+                slot.as_ref().and_then(|v| v.as_ref())
+            } else { other = get(self)?; other.as_ref() };
+            match hit {
+                None => o.push(c),
+                Some(Val::None) => {}
+                Some(v) => match v.base() { Val::Int(k) => o.push(char::from_u32(*k as u32).unwrap_or('\u{fffd}')), Val::Str(r) => o.push_str(&r.s), _ => return self.type_err("character mapping must return integer, None or str") },
+            }
+        }
+        Ok(Val::string(o))
+    }
 }
 
 // ------------------------------------------------------------------------------------------ lists
@@ -1278,27 +1318,12 @@ fn num_method(vm: &mut Vm, v: &Val, n: Sym, args: &[Val], kw: Kw) -> R<Option<Va
 // ------------------------------------------------------------------------------------------ bytes
 
 pub fn find_bytes(h: &[u8], n: &[u8], rev: bool) -> Option<usize> {
-    if n.is_empty() { return Some(if rev { h.len() } else { 0 }) }
-    if n.len() > h.len() { return None }
-    if n.len() == 1 { return if rev { h.iter().rposition(|c| *c == n[0]) } else { h.iter().position(|c| *c == n[0]) } }
-    // Knuth-Morris-Pratt from either end: linear for every input
-    let (l, m) = (h.len(), n.len());
-    let at = |s: &[u8], i: usize| if rev { s[s.len() - 1 - i] } else { s[i] };
-    let mut back = vec![0usize; m];
-    let mut k = 0;
-    for i in 1..m { while k > 0 && at(n, i) != at(n, k) { k = back[k - 1] } if at(n, i) == at(n, k) { k += 1 } back[i] = k }
-    k = 0;
-    for i in 0..l {
-        while k > 0 && at(h, i) != at(n, k) { k = back[k - 1] }
-        if at(h, i) == at(n, k) { k += 1 }
-        if k == m { return Some(if rev { l - 1 - i } else { i + 1 - m }) }
-    }
-    None
+    if rev { crate::fast::rfind(h, n) } else { crate::fast::find(h, n) }
 }
 pub fn decode(vm: &mut Vm, b: &[u8], enc: &str, errs: &str) -> R<Val> {
     vm.room(b.len())?;
-    let enc = enc.to_lowercase().replace('_', "-");
-    Ok(Val::string(match enc.as_str() {
+    let enc: std::borrow::Cow<str> = match enc { "utf-8" | "utf8" | "ascii" | "latin-1" => enc.into(), _ => enc.to_lowercase().replace('_', "-").into() };
+    Ok(Val::string(match enc.as_ref() {
         "utf-8" | "utf8" | "utf-8-sig" => {
             let b = if enc == "utf-8-sig" { b.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(b) } else { b };
             match std::str::from_utf8(b) {
@@ -1348,6 +1373,7 @@ fn byte_range(vm: &mut Vm, args: &[Val], i: usize, len: usize) -> R<Option<(usiz
     let (a, e) = (g(i, 0)?, g(i + 1, len)?.min(len));
     Ok(if a > e { None } else { Some((a as usize, e as usize)) })
 }
+const HEX: &[u8; 16] = b"0123456789abcdef";
 pub(crate) fn hex_text(vm: &mut Vm, b: &[u8], args: &[Val]) -> R<String> {
     let sep = match args.first() {
         Some(v) if !v.is_none() => {
@@ -1362,13 +1388,19 @@ pub(crate) fn hex_text(vm: &mut Vm, b: &[u8], args: &[Val]) -> R<String> {
     let (len, k) = (b.len(), per.unsigned_abs() as usize);
     vm.room(len * 3)?;
     vm.tick(len as u64 / 4)?;
-    let mut o = String::with_capacity(len * 3);
-    for (i, x) in b.iter().enumerate() {
-        // a positive group size counts from the right end, a negative one from the left
-        if i > 0 && k > 0 && (if per > 0 { (len - i) % k == 0 } else { i % k == 0 }) { o.push_str(&sep) }
-        for d in [x >> 4, x & 15] { o.push(char::from_digit(d.into(), 16).unwrap_or('0')) }
+    let group = if sep.is_empty() { 0 } else { k };
+    let mut o = vec![0u8; len * 2];
+    for (d, x) in o.chunks_exact_mut(2).zip(b) { d[0] = HEX[(x >> 4) as usize]; d[1] = HEX[(x & 15) as usize] }
+    if group != 0 {
+        let mut t = Vec::with_capacity(len * 3);
+        for (i, d) in o.chunks_exact(2).enumerate() {
+            // a positive group size counts from the right end, a negative one from the left
+            if i > 0 && (if per > 0 { (len - i) % group == 0 } else { i % group == 0 }) { t.extend_from_slice(sep.as_bytes()) }
+            t.extend_from_slice(d);
+        }
+        o = t;
     }
-    Ok(o)
+    Ok(String::from_utf8(o).unwrap_or_default())
 }
 fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
     let make = |v: Vec<u8>| if cell.is_some() { Val::other(Other::ByteArray(v.into())) } else { Val::bytes(v) };
@@ -1377,6 +1409,8 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
     // searches also take one byte as an int
     let needle = |vm: &mut Vm| -> R<Vec<u8>> { match args.first().map(|v| v.base()) { Some(Val::Int(k)) => if (0..256).contains(k) { Ok(vec![*k as u8]) } else { vm.value_err("byte must be in range(0, 256)") }, _ => need(vm, 0) } };
     Ok(Some(match n {
+        // `decode()` and `decode("utf-8")` of valid UTF-8
+        s::decode if kw.is_empty() && (args.is_empty() || matches!(args, [Val::Str(e)] if e.s == "utf-8" || e.s == "utf8")) && std::str::from_utf8(b).is_ok() => { vm.room(b.len())?; Val::str(std::str::from_utf8(b).unwrap_or_default()) }
         s::decode => { let e = match opt(args, kw, 0, s::encoding) { Some(v) => vm.want_str(v, "encoding")?.s.clone(), None => "utf-8".into() }; let r = match opt(args, kw, 1, s::errors) { Some(v) => vm.want_str(v, "errors")?.s.clone(), None => "strict".into() }; decode(vm, b, &e, &r)? }
         s::hex => Val::string(hex_text(vm, b, args)?),
         s::__bytes__ => Val::bytes(b.to_vec()),
@@ -1387,9 +1421,9 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
             if n == s::count {
                 let Some(h) = h else { return Ok(Some(Val::Int(0))) };
                 if p.is_empty() { return Ok(Some(Val::Int(h.len() as i64 + 1))) }
-                let (mut c, mut i) = (0, 0);
-                while let Some(j) = find_bytes(&h[i..], &p, false) { vm.tick(1 + p.len() as u64 / 8)?; c += 1; i += j + p.len() }
-                return Ok(Some(Val::Int(c)));
+                let c = crate::fast::count(h, &p);
+                vm.tick(c as u64 * (1 + p.len() as u64 / 8))?;
+                return Ok(Some(Val::Int(c as i64)));
             }
             match h.and_then(|h| find_bytes(h, &p, matches!(n, s::rfind | s::rindex))) { Some(i) => Val::Int((i + a) as i64), None if matches!(n, s::index | s::rindex) => return vm.value_err("subsection not found"), None => Val::Int(-1) }
         }

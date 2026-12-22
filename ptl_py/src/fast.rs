@@ -3,28 +3,34 @@
 
 const W: usize = 32;
 
+/// Whether a block of 64 bytes holds `b` (the compiler turns this into vector compares).
+#[inline]
+fn block_has(c: &[u8; 64], b: u8) -> bool {
+    let mut acc = [0u8; 16];
+    for part in c.as_chunks::<16>().0 {
+        for j in 0..16 { acc[j] |= (part[j] == b) as u8 }
+    }
+    u128::from_ne_bytes(acc) != 0
+}
+
 /// Position of the first `b` in `h`.
 #[inline]
 pub fn find_byte(h: &[u8], b: u8) -> Option<usize> {
     if h.len() < 2 * W { return h.iter().position(|&x| x == b) }
-    let (chunks, rest) = h.as_chunks::<W>();
-    for (i, c) in chunks.iter().enumerate() {
-        let mut any = 0u8;
-        for &x in c { any |= (x == b) as u8 }
-        if any != 0 { return c.iter().position(|&x| x == b).map(|p| p + i * W) }
+    let (blocks, rest) = h.as_chunks::<64>();
+    for (i, c) in blocks.iter().enumerate() {
+        if block_has(c, b) { return c.iter().position(|&x| x == b).map(|p| p + i * 64) }
     }
-    rest.iter().position(|&x| x == b).map(|p| p + chunks.len() * W)
+    rest.iter().position(|&x| x == b).map(|p| p + blocks.len() * 64)
 }
 
 /// Position of the last `b` in `h`.
 #[inline]
 pub fn rfind_byte(h: &[u8], b: u8) -> Option<usize> {
     if h.len() < 2 * W { return h.iter().rposition(|&x| x == b) }
-    let (rest, chunks) = h.as_rchunks::<W>();
-    for (i, c) in chunks.iter().enumerate().rev() {
-        let mut any = 0u8;
-        for &x in c { any |= (x == b) as u8 }
-        if any != 0 { return c.iter().rposition(|&x| x == b).map(|p| p + rest.len() + i * W) }
+    let (rest, blocks) = h.as_rchunks::<64>();
+    for (i, c) in blocks.iter().enumerate().rev() {
+        if block_has(c, b) { return c.iter().rposition(|&x| x == b).map(|p| p + rest.len() + i * 64) }
     }
     rest.iter().rposition(|&x| x == b)
 }
@@ -51,6 +57,17 @@ const fn rank(b: u8) -> u8 {
     }
 }
 
+/// The two positions of the (at least two byte) needle that filter best.
+#[inline]
+fn filter_pair(n: &[u8]) -> (usize, usize) {
+    let m = n.len();
+    let (mut a, mut b) = (0, m - 1);
+    for i in 0..m { if rank(n[i]) < rank(n[a]) { a = i } }
+    for i in 0..m { if i != a && (b == a || rank(n[i]) < rank(n[b])) { b = i } }
+    if a == b { b = if a == 0 { m - 1 } else { 0 } }
+    (a, b)
+}
+
 /// Position of the first match of `n` in `h`.
 pub fn find(h: &[u8], n: &[u8]) -> Option<usize> { find_from(h, n, 0) }
 
@@ -67,10 +84,7 @@ pub fn find_from(h: &[u8], n: &[u8], from: usize) -> Option<usize> {
     if m > hay.len() { return None }
     if m > 64 { return two_way(hay, n).map(|p| p + from) }
     // filter on the two rarest distinct positions, then compare
-    let (mut a, mut b) = (0, m - 1);
-    for i in 0..m { if rank(n[i]) < rank(n[a]) { a = i } }
-    for i in 0..m { if i != a && (b == a || rank(n[i]) < rank(n[b])) { b = i } }
-    if a == b { b = if a == 0 { m - 1 } else { 0 } }
+    let (a, b) = filter_pair(n);
     let (xa, xb) = (n[a], n[b]);
     let last = hay.len() - m; // last start position
     let mut work = 0usize;
@@ -132,11 +146,72 @@ pub fn rfind(h: &[u8], n: &[u8]) -> Option<usize> {
     }
 }
 
+/// Calls `f` with the position of each non-overlapping match of `n` (not empty), left to right,
+/// until it returns false. One pass over `h`, linear for every input.
+pub fn for_each_match(h: &[u8], n: &[u8], mut f: impl FnMut(usize) -> bool) {
+    let m = n.len();
+    if m == 0 || m > h.len() { return }
+    if m == 1 {
+        let b = n[0];
+        let (blocks, rest) = h.as_chunks::<64>();
+        for (i, c) in blocks.iter().enumerate() {
+            if !block_has(c, b) { continue }
+            for (j, &x) in c.iter().enumerate() { if x == b && !f(i * 64 + j) { return } }
+        }
+        for (j, &x) in rest.iter().enumerate() { if x == b && !f(blocks.len() * 64 + j) { return } }
+        return;
+    }
+    if m > 64 {
+        let mut at = 0;
+        while let Some(p) = two_way(&h[at..], n) { if !f(at + p) { return } at += p + m }
+        return;
+    }
+    let (a, b) = filter_pair(n);
+    let (xa, xb) = (n[a], n[b]);
+    let last = h.len() - m; // last start position
+    let (mut next, mut work) = (0usize, 0usize); // the next start a match may have
+    let budget = 8 * h.len() + 256;
+    let mut i = 0;
+    while i + W <= last + 1 {
+        let ca = &h[i + a..i + a + W];
+        let cb = &h[i + b..i + b + W];
+        let mut any = 0u8;
+        for j in 0..W { any |= ((ca[j] == xa) & (cb[j] == xb)) as u8 }
+        if any != 0 {
+            for j in 0..W {
+                if ca[j] == xa && cb[j] == xb && i + j >= next {
+                    if &h[i + j..i + j + m] == n { if !f(i + j) { return } next = i + j + m } else { work += m }
+                }
+            }
+            if work > budget {
+                // many false starts: the linear search takes over
+                let mut at = next.max(i + W);
+                while at + m <= h.len() { let Some(p) = two_way(&h[at..], n) else { return }; if !f(at + p) { return } at += p + m }
+                return;
+            }
+        }
+        i += W;
+    }
+    i = i.max(next);
+    while i <= last {
+        if h[i + a] == xa && h[i + b] == xb {
+            if &h[i..i + m] == n { if !f(i) { return } i += m; continue }
+            work += m;
+            if work > budget {
+                let mut at = i + 1;
+                while at + m <= h.len() { let Some(p) = two_way(&h[at..], n) else { return }; if !f(at + p) { return } at += p + m }
+                return;
+            }
+        }
+        i += 1;
+    }
+}
+
 /// How many non-overlapping matches of `n` in `h` (`n` is not empty).
 pub fn count(h: &[u8], n: &[u8]) -> usize {
     if n.len() == 1 { return count_byte(h, n[0]) }
-    let (mut c, mut at) = (0, 0);
-    while let Some(p) = find_from(h, n, at) { c += 1; at = p + n.len() }
+    let mut c = 0;
+    for_each_match(h, n, |_| { c += 1; true });
     c
 }
 
@@ -216,9 +291,12 @@ mod tests {
             let want = if from > h.len() { None } else { naive(&h[from..], &n).map(|p| p + from) };
             assert_eq!(find_from(&h, &n, from), want, "find_from {h:?} {n:?} {from}");
             if !n.is_empty() {
-                let mut c = 0; let mut at = 0;
-                while let Some(p) = naive(&h[at..], &n) { c += 1; at += p + n.len() }
-                assert_eq!(count(&h, &n), c);
+                let mut want = vec![]; let mut at = 0;
+                while let Some(p) = naive(&h[at..], &n) { want.push(at + p); at += p + n.len() }
+                assert_eq!(count(&h, &n), want.len());
+                let mut got = vec![];
+                for_each_match(&h, &n, |p| { got.push(p); true });
+                assert_eq!(got, want, "matches {h:?} {n:?}");
             }
         }
     }
@@ -238,6 +316,8 @@ mod tests {
         let mut n = vec![b'b']; n.extend(vec![b'a'; 50]);
         assert_eq!(rfind(&h, &n), None);
         assert_eq!(count(&h, &vec![b'a'; 40]), 5000);
+        let mut n = vec![b'a'; 30]; n.push(b'b'); n.extend(vec![b'a'; 3]);
+        assert_eq!(count(&h, &n), 0);
         let h: Vec<u8> = b"ab".repeat(100_000);
         let mut n = b"ab".repeat(40); n.push(b'b');
         assert_eq!(find(&h, &n), None);

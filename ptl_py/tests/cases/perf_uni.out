@@ -1,0 +1,112 @@
+10 10 'Za\u0107\u0119\u015b' '\u015b' 'Z'
+'' '\u0107 g\u0119\u015b' 'Z\xf3 \u015b' ''
+-1 -1 -1 -1 1 -1 -1 -1
+ValueError substring not found
+IndexError string index out of range
+IndexError string index out of range
+'\u015b!?' 12 11
+63 63 'Za\U0001d526t\U0001d52b\U0001d526' '\U0001d526' 'Z'
+'\U0001d518\U0001d52b\U0001d526' '\u8a9e \U0001d518\U0001d52b\U0001d526' 'Z\u8a9e\u0107' ''
+31 19 56 52 2 -1 52 -1
+ValueError substring not found
+IndexError string index out of range
+IndexError string index out of range
+'\U0001d526!?' 65 64
+64 64 'Za\U0001d526\U0001d520e\U0001d526\U0001d520' '\U0001d520' 'Z'
+'\U0001d518\U0001d52b\U0001d526\U0001d520' ' \U0001d518\U0001d52b\U0001d526\U0001d520' 'Z\u8a9e\u0107\U0001d520' ''
+31 19 56 52 2 -1 52 -1
+ValueError substring not found
+IndexError string index out of range
+IndexError string index out of range
+'\U0001d520!?' 66 65
+65 65 'Za\U0001d526\U0001d520\U0001d52ce\U0001d520\U0001d52c' '\U0001d52c' 'Z'
+'\U0001d518\U0001d52b\U0001d526\U0001d520\U0001d52c' '\U0001d518\U0001d52b\U0001d526\U0001d520\U0001d52c' 'Z\u8a9e\u0107\U0001d520' ''
+31 19 56 52 2 -1 52 -1
+ValueError substring not found
+IndexError string index out of range
+IndexError string index out of range
+'\U0001d52c!?' 67 66
+128 128 'Za\U0001d526\U0001d520\U0001d52c\U0001d521\u0144\U0001d52c\u017a\u0144' '\u0144' 'Z'
+'\U0001d518\U0001d52b\U0001d526\U0001d520\U0001d52c\U0001d521\U0001d522 te' ' ja\u017a\u0144' 'Z\u0107l\u017a' ''
+31 19 93 126 4 89 52 -1
+ValueError substring not found
+IndexError string index out of range
+IndexError string index out of range
+'\u0144!?' 130 129
+200 200 'Za\U0001d526\U0001d520\U0001d52c\U0001d521\u0144,  g\U0001d520ja' 'a' 'Z'
+'\U0001d518\U0001d52b\U0001d526\U0001d520\U0001d52c\U0001d521\U0001d522 te' 'l\u0105 ja' 'Z\U0001d522\u8a9ej' ''
+31 19 167 163 6 89 52 -1
+ValueError substring not found
+IndexError string index out of range
+IndexError string index out of range
+'a!?' 202 201
+1000 1000 'Za\U0001d526\U0001d520\U0001d52c\U0001d521\u0144,  g\u65e5 Z' 'Z' 'Z'
+'\U0001d518\U0001d52b\U0001d526\U0001d520\U0001d52c\U0001d521\U0001d522 te' 'xt. Z' 'ZZZZ' ''
+31 19 981 977 27 89 52 -1
+ValueError substring not found
+IndexError string index out of range
+IndexError string index out of range
+'Z!?' 1002 1001
+5000 5000 'Za\U0001d526\U0001d520\U0001d52c\U0001d521\u0144,  g\u8a9e\xf3\u0142' '\u0142' 'Z'
+'\U0001d518\U0001d52b\U0001d526\U0001d520\U0001d52c\U0001d521\U0001d522 te' 'Za\u017c\xf3\u0142' 'Za\u017c\xf3' ''
+31 19 4977 4973 136 89 52 -1
+ValueError substring not found
+IndexError string index out of range
+IndexError string index out of range
+'\u0142!?' 5002 5001
+0 1 'a' 'a' 0 0
+50 51 '\xe9' '\xe9' 48 3
+100 101 '\xe9' '\xe9' 99 3
+150 151 'a' 'a' 150 2
+200 201 '\xe9' '\xe9' 198 3
+250 251 '\xe9' '\xe9' 249 3
+3001 3000 2999 9000 [', ', ', ']
+2 2 ['', '', '']
+0 512 3 3 97 97
+0 768 769 -1 16 2
+b'}~\x7f' 4 b'--\x01\x02\x03' b'\x00\x01'
+000102030405060708090a0b0c0d0e0f10111213 00:01:02:03:04:05:06:07 00010203-04050607-0 00010203-04050607-0  01
+ValueError sep must be length 1.
+ValueError sep must be ASCII.
+b''
+b'\x00'
+b'\n\xff'
+b'\x00\x11'
+b'\n\x0b'
+ValueError non-hexadecimal number found in fromhex() arg at position 1
+ValueError non-hexadecimal number found in fromhex() arg at position 3
+ValueError non-hexadecimal number found in fromhex() arg at position 1
+ValueError non-hexadecimal number found in fromhex() arg at position 0
+ValueError non-hexadecimal number found in fromhex() arg at position 1
+ValueError non-hexadecimal number found in fromhex() arg at position 3
+ValueError non-hexadecimal number found in fromhex() arg at position 0
+ValueError non-hexadecimal number found in fromhex() arg at position 2
+ValueError non-hexadecimal number found in fromhex() arg at position 4
+ValueError non-hexadecimal number found in fromhex() arg at position 2
+ValueError non-hexadecimal number found in fromhex() arg at position 1
+bytearray(b'\xde\xad\xbe\xef')
+'hello \xe9'
+'hello \xe9'
+'hello \xe9'
+'hello \xe9'
+UnicodeDecodeError 'utf-8' codec can't decode byte 0xff in position 4: invalid start byte
+'bad \ufffd byte'
+'\xe9'
+'abc'
+LookupError unknown encoding: no-such-codec
+b'h\xc3\xa9llo'
+b'h\xc3\xa9llo'
+b'h\xc3\xa9llo'
+UnicodeEncodeError 'ascii' codec can't encode character '\xe9' in position 1: ordinal not in range(128)
+b'hello'
+b'h\xe9llo'
+"TE quick brown fox E'  TE TE"
+'the quick brown fox \xe9 \u65e5 the the'
+'the uizk yrown fox \xe9 \u65e5 the the'
+'the quick brwn fx \xe9 \u65e5 the the'
+TypeError character mapping must return integer, None or str
+TypeError character mapping must return integer, None or str
+'T***********************T***T**'
+'THE QUICK BROWN FOX \xc9 \u65e5 THE THE'
+'uie!rvjdl!cspxo!gpy!\xea!\u65e6!uie!uie'
+'the quick brown fox \xe9 \u65e5 the the'

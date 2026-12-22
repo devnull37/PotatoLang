@@ -16,6 +16,8 @@ const OTHER: &[(&str, &[&str])] = &[
     ("abort_isinstance_nested", &[""]),
     ("abort_except_nested", &[""]),
     ("oom_mkdir", &["R218"]),
+    // the search is linear and needs no table, so it ends inside both budgets
+    ("hang_bytes_find", &["", "R223", "R224"]),
     ("hang_product", &[""]),
     ("hang_strip", &["", "R223"]),
     ("hang_fromhex", &["R217"]),

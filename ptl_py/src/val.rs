@@ -272,10 +272,15 @@ pub struct PStr {
     pub s: String,
     hash: Cell<i64>,
     chars: Cell<u32>,
+    /// Byte offset of every `MARK`th character of a long non-ASCII text, made when first asked
+    /// (boxed twice: one word, so that a string object stays small).
+    #[allow(clippy::box_collection)]
+    marks: std::cell::OnceCell<Box<Vec<u32>>>,
 }
 const UNKNOWN: u32 = u32::MAX;
+const MARK: usize = 64;
 impl PStr {
-    pub fn new(s: String) -> Self { PStr { s, hash: Cell::new(0), chars: Cell::new(UNKNOWN) } }
+    pub fn new(s: String) -> Self { PStr { s, hash: Cell::new(0), chars: Cell::new(UNKNOWN), marks: Default::default() } }
     #[inline]
     pub fn hash(&self) -> i64 {
         let h = self.hash.get();
@@ -298,16 +303,35 @@ impl PStr {
     /// Byte offset of character `i` (or the end).
     pub fn offset(&self, i: usize) -> usize {
         if self.ascii() { return i.min(self.s.len()) }
-        self.s.char_indices().nth(i).map_or(self.s.len(), |x| x.0)
+        let (mut from, mut skip) = (0, i);
+        if let Some(marks) = self.marks() {
+            if i >= self.len() { return self.s.len() }
+            from = marks[i / MARK] as usize;
+            skip = i % MARK;
+        }
+        self.s[from..].char_indices().nth(skip).map_or(self.s.len(), |x| from + x.0)
     }
     /// Character index of byte offset `b`.
     pub fn char_at_byte(&self, b: usize) -> usize {
-        if self.ascii() { b } else { self.s[..b].chars().count() }
+        if self.ascii() { return b }
+        let (mut from, mut before) = (0, 0);
+        if let Some(marks) = self.marks() {
+            let k = marks.partition_point(|&o| o as usize <= b) - 1;
+            from = marks[k] as usize;
+            before = k * MARK;
+        }
+        before + self.s[from..b].chars().count()
+    }
+    /// The index of a long text (`None`: walk it).
+    fn marks(&self) -> Option<&[u32]> {
+        if self.s.len() <= 4 * MARK || self.s.len() >= UNKNOWN as usize { return None }
+        Some(self.marks.get_or_init(|| Box::new(self.s.char_indices().step_by(MARK).map(|(b, _)| b as u32).collect())))
     }
     pub fn append(&mut self, t: &PStr) {
         let (a, b) = (self.chars.get(), t.chars.get());
         self.chars.set(if a != UNKNOWN && b != UNKNOWN { a.saturating_add(b) } else { UNKNOWN });
         self.hash.set(0);
+        self.marks.take();
         self.s.push_str(&t.s);
     }
 }
