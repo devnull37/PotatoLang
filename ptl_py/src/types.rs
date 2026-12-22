@@ -687,11 +687,13 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
                 Some(p) if n == s::split => {
                     let (hb, pb) = (x.as_bytes(), p.s.as_bytes());
                     let (mut at, mut left) = (0, max);
-                    while left > 0 {
-                        let Some(i) = crate::fast::find_from(hb, pb, at) else { break };
-                        out.push(piece(vm, &x[at..i]));
-                        at = i + pb.len();
-                        left -= 1;
+                    if left > 0 {
+                        crate::fast::for_each_match(hb, pb, |i| {
+                            out.push(piece(vm, &x[at..i]));
+                            at = i + pb.len();
+                            left -= 1;
+                            left > 0
+                        });
                     }
                     out.push(piece(vm, &x[at..]));
                 }
@@ -796,17 +798,18 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
                 vm.room(x.len().saturating_add(hits.saturating_mul(b.s.len())))?;
                 cap = (x.len() + hits * b.s.len()).saturating_sub(hits * ab.len());
             }
-            let Some(mut i) = crate::fast::find_from(xb, ab, 0) else { return Ok(Some(Val::Str(t.clone()))) };
-            let mut o = String::with_capacity(cap);
+            // one pass over the text; the result exists from the first match on
+            let mut o: Option<String> = None;
             let (mut at, mut done) = (0, 0);
-            loop {
+            crate::fast::for_each_match(xb, ab, |i| {
+                let o = o.get_or_insert_with(|| String::with_capacity(cap));
                 o.push_str(&x[at..i]);
                 o.push_str(&b.s);
                 at = i + ab.len();
                 done += 1;
-                if done == limit { break }
-                match crate::fast::find_from(xb, ab, at) { Some(j) => i = j, None => break }
-            }
+                done < limit
+            });
+            let Some(mut o) = o else { return Ok(Some(Val::Str(t.clone()))) };
             o.push_str(&x[at..]);
             Val::string(o)
         }

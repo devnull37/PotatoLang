@@ -72,6 +72,28 @@ fn filter_pair(n: &[u8], n_hay: usize) -> (usize, usize) {
     (a, b)
 }
 
+/// Whether some position of the block of `W` starts at `at` can start a match: its bytes at `a`
+/// and `b` are the two filter bytes (a plain loop, so it becomes vector compares).
+#[inline(always)]
+fn block_candidates(h: &[u8], at: usize, (a, b): (usize, usize), (xa, xb): (u8, u8)) -> bool {
+    let (ca, cb) = (&h[at + a..at + a + W], &h[at + b..at + b + W]);
+    let mut any = 0u8;
+    for j in 0..W { any |= ((ca[j] == xa) & (cb[j] == xb)) as u8 }
+    any != 0
+}
+
+/// The same for the 8 starts at `at`, one by one: the high bit of byte `j` of the result is set
+/// when `at + j` can start a match. A caller visits the set bits only, the lowest one first.
+#[inline(always)]
+fn word_candidates(h: &[u8], at: usize, (a, b): (usize, usize), (xa, xb): (u8, u8)) -> u64 {
+    const ONE: u64 = 0x0101_0101_0101_0101;
+    const LOW: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    let word = |p: usize| { let mut w = [0u8; 8]; w.copy_from_slice(&h[p..p + 8]); u64::from_le_bytes(w) };
+    let z = (word(at + a) ^ (xa as u64 * ONE)) | (word(at + b) ^ (xb as u64 * ONE));
+    // exactly the zero bytes of z: no sum carries from one byte into the next
+    !(((z & LOW) + LOW) | z | LOW)
+}
+
 /// Position of the first match of `n` in `h`.
 pub fn find(h: &[u8], n: &[u8]) -> Option<usize> { find_from(h, n, 0) }
 
@@ -95,14 +117,13 @@ pub fn find_from(h: &[u8], n: &[u8], from: usize) -> Option<usize> {
     let budget = 8 * hay.len() + 256;
     let mut i = 0;
     while i + W <= last + 1 {
-        let ca = &hay[i + a..i + a + W];
-        let cb = &hay[i + b..i + b + W];
-        let mut any = 0u8;
-        for j in 0..W { any |= ((ca[j] == xa) & (cb[j] == xb)) as u8 }
-        if any != 0 {
-            for j in 0..W {
-                if ca[j] == xa && cb[j] == xb {
-                    if &hay[i + j..i + j + m] == n { return Some(i + j + from) }
+        if block_candidates(hay, i, (a, b), (xa, xb)) {
+            for k in (i..i + W).step_by(8) {
+                let mut w = word_candidates(hay, k, (a, b), (xa, xb));
+                while w != 0 {
+                    let at = k + (w.trailing_zeros() / 8) as usize;
+                    w &= w - 1;
+                    if &hay[at..at + m] == n { return Some(at + from) }
                     work += m;
                 }
             }
@@ -130,24 +151,46 @@ pub fn rfind(h: &[u8], n: &[u8]) -> Option<usize> {
         _ => {}
     }
     if m > h.len() { return None }
-    let (xa, xb) = (n[0], n[m - 1]);
-    let mut i = h.len() - m; // start position
+    let (a, b) = filter_pair(n, h.len());
+    let (xa, xb) = (n[a], n[b]);
+    let mut end = h.len() - m + 1; // the starts below `end` are still to be tried
     let mut work = 0usize;
     let budget = 8 * h.len() + 256;
-    loop {
-        if h[i] == xa && h[i + m - 1] == xb {
+    while end >= W {
+        let i = end - W;
+        if block_candidates(h, i, (a, b), (xa, xb)) {
+            for k in (i..end).step_by(8).rev() {
+                let mut w = word_candidates(h, k, (a, b), (xa, xb));
+                while w != 0 {
+                    let top = 63 - w.leading_zeros();
+                    let at = k + (top / 8) as usize;
+                    w ^= 1 << top;
+                    if &h[at..at + m] == n { return Some(at) }
+                    work += m;
+                }
+            }
+            if work > budget { return rfind_two_way(&h[..i + m - 1], n) }
+        }
+        end = i;
+    }
+    while end > 0 {
+        let i = end - 1;
+        if h[i + a] == xa && h[i + b] == xb {
             if &h[i..i + m] == n { return Some(i) }
             work += m;
-            if work > budget {
-                // the pathological case: search the reversed texts in linear time
-                let rh: Vec<u8> = h[..i + m].iter().rev().copied().collect();
-                let rn: Vec<u8> = n.iter().rev().copied().collect();
-                return two_way(&rh, &rn).map(|p| i + m - p - m);
-            }
+            if work > budget { return rfind_two_way(&h[..i + m - 1], n) }
         }
-        if i == 0 { return None }
-        i -= 1;
+        end = i;
     }
+    None
+}
+
+/// The pathological case of `rfind`: the reversed texts searched in linear time.
+fn rfind_two_way(h: &[u8], n: &[u8]) -> Option<usize> {
+    if n.len() > h.len() { return None }
+    let rh: Vec<u8> = h.iter().rev().copied().collect();
+    let rn: Vec<u8> = n.iter().rev().copied().collect();
+    two_way(&rh, &rn).map(|p| h.len() - p - n.len())
 }
 
 /// Calls `f` with the position of each non-overlapping match of `n` (not empty), left to right,
@@ -179,14 +222,14 @@ pub fn for_each_match(h: &[u8], n: &[u8], mut f: impl FnMut(usize) -> bool) {
     let budget = 8 * h.len() + 256;
     let mut i = 0;
     while i + W <= last + 1 {
-        let ca = &h[i + a..i + a + W];
-        let cb = &h[i + b..i + b + W];
-        let mut any = 0u8;
-        for j in 0..W { any |= ((ca[j] == xa) & (cb[j] == xb)) as u8 }
-        if any != 0 {
-            for j in 0..W {
-                if ca[j] == xa && cb[j] == xb && i + j >= next {
-                    if &h[i + j..i + j + m] == n { if !f(i + j) { return } next = i + j + m } else { work += m }
+        if block_candidates(h, i, (a, b), (xa, xb)) {
+            for k in (i..i + W).step_by(8) {
+                let mut w = word_candidates(h, k, (a, b), (xa, xb));
+                while w != 0 {
+                    let at = k + (w.trailing_zeros() / 8) as usize;
+                    w &= w - 1;
+                    if at < next { continue }
+                    if &h[at..at + m] == n { if !f(at) { return } next = at + m } else { work += m }
                 }
             }
             if work > budget {
@@ -330,6 +373,17 @@ mod tests {
             let mut h = vec![b'a'; len]; h[at] = b'z';
             assert_eq!(find_byte(&h, b'z'), Some(at)); assert_eq!(rfind_byte(&h, b'z'), Some(at)); assert_eq!(count_byte(&h, b'z'), 1);
         } }
+    }
+    #[test]
+    fn matches_at_every_place() {
+        for len in [31, 32, 33, 64, 95, 96, 600] {
+            for at in 0..=len - 3 {
+                let mut h = vec![b'.'; len]; h[at..at + 3].copy_from_slice(b"abc");
+                assert_eq!(find(&h, b"abc"), Some(at)); assert_eq!(rfind(&h, b"abc"), Some(at)); assert_eq!(count(&h, b"abc"), 1);
+                h[0..3].copy_from_slice(b"abc");
+                assert_eq!(rfind(&h, b"abc"), rnaive(&h, b"abc")); assert_eq!(count(&h, b"abc"), if at >= 3 { 2 } else { 1 });
+            }
+        }
     }
     #[test]
     fn hostile_inputs_stay_linear() {
