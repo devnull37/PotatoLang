@@ -68,3 +68,17 @@ TypeError P.__new__() takes 4 positional arguments but 5 were given
 [100, 250, 400]
 []
 [200, 201, 202, 203, 204] 205
+[1, 2, -3, 4000] ['1', '2.5', 'None', 'x', '(1,)'] [1.0, 2.0, 3.0]
+1
+ValueError invalid literal for int() with base 10: 'x'
+3 end
+[1, 'a', True, -1, 2.5, [0], '0']
+[] [] 10
+7 8 end end
+1
+[2, 3]
+[]
+bool False
+bool True
+bool True
+[1, B(True), B(True)]

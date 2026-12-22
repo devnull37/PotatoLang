@@ -614,7 +614,8 @@ impl Vm<'_> {
     pub fn construct(&mut self, c: &Rc<ClassObj>, a: &[Val], kw: Kw) -> R<Val> {
         let empty = a.is_empty() && kw.is_empty();
         let name_rc = c.name.borrow().clone();
-        let name: &str = name_rc.s.rsplit('.').next().unwrap_or(&name_rc.s);
+        // (a loop in place: `rsplit` calls `memrchr`, a large part of `int(x)`)
+        let name: &str = name_rc.s.bytes().rposition(|b| b == b'.').map_or(&name_rc.s, |i| &name_rc.s[i + 1..]);
         let one = |vm: &mut Self| vm.arity(name, a, 0, 1, kw, &[]);
         Ok(match c.native {
             Bt::Object => { if !empty { return self.type_err("object() takes no arguments") } Val::Inst(InstObj::new(c.clone(), Load::None)) }

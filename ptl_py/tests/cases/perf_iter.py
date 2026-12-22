@@ -120,3 +120,32 @@ print(list(itertools.islice(range(1000), 100, 500, 150)))
 print(list(itertools.islice(iter([1, 2, 3]), 100, None)))
 it = iter(range(500))
 print(list(itertools.islice(it, 200, 205)), next(it))
+
+# map with one source and filter(None) over a list
+print(list(map(int, ["1", " 2", "-3", "4_000"])), list(map(str, [1, 2.5, None, "x", (1,)])), list(map(float, "123")))
+m = map(int, ["1", "x", "3"])
+print(next(m))
+try:
+    next(m)
+except ValueError as e:
+    print("ValueError", e)
+print(next(m), next(m, "end"))
+vals = [0, 1, "", "a", None, True, False, -1, 0.0, 2.5, [], [0], {}, (), "0"]
+print(list(filter(None, vals)))
+print(list(filter(None, [0, 0, 0])), list(filter(None, [])), sum(filter(None, range(5))))
+it = filter(None, [0, 7, 0, 8])
+print(next(it), next(it), next(it, "end"), next(it, "end"))
+src = [1, 0, 2]
+f = filter(None, src)
+print(next(f))
+src.extend([0, 3])
+print(list(f))
+src.append(4)
+print(list(f))
+
+class B:
+    def __init__(self, v): self.v = v
+    def __bool__(self): print("bool", self.v); return self.v
+    def __repr__(self): return f"B({self.v})"
+
+print(list(filter(None, [1, B(False), B(True), 0, B(True)])))

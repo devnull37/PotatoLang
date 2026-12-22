@@ -1740,6 +1740,22 @@ impl Vm<'_> {
                 It::Vals(v) => Go::V(v.next()),
                 It::Enumerate(..) | It::Zip(..) => { drop(k); match self.pair(i) { Pair::Two(a, b) => return Ok(Some(Val::tuple(vec![a, b]))), Pair::End => Go::V(None), Pair::Slow => Go::Slow } }
                 It::Repeat(v, n) => if *n == 0 { Go::V(None) } else { if *n > 0 { *n -= 1 } Go::V(Some(v.clone())) },
+                // `filter(None, list)`: the truth of plain items needs no user code
+                It::Filter(f, Val::Iter(src)) if f.is_none() => {
+                    let mut found = None;
+                    if let Ok(mut inner) = src.k.try_borrow_mut() {
+                        if let It::List(l, p) = &mut *inner {
+                            let items = l.v.borrow();
+                            while let Some(x) = items.get(*p) {
+                                let keep = match x { Val::Int(n) => *n != 0, Val::Str(t) => !t.s.is_empty(), Val::None => false, Val::Bool(b) => b.get(), _ => break };
+                                *p += 1;
+                                self.tick(1)?;
+                                if keep { self.tick(1)?; found = Some(x.clone()); break }
+                            }
+                        }
+                    }
+                    match found { Some(v) => Go::V(Some(v)), None => Go::Slow }
+                }
                 It::Tee(t, p) => { let j = *p - t.base.get(); if let Some(v) = t.buf.borrow().get(j).cloned() { *p += 1; Go::V(Some(v)) } else { Go::Slow } }
                 // itertools whose sources run no user code: stepped in place
                 It::Count(c, st) => match (&*c, &*st) {
