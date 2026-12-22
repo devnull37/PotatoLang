@@ -1232,7 +1232,7 @@ fn csv_parse(vm: &mut Vm, a: &[Val]) -> R<Val> {
     // the text of a field: what was gathered plus the plain run `text[fs..j]`
     macro_rules! field { ($j:expr) => {{
         let plain = &text[fs..$j];
-        let t = if acc.is_empty() { Val::str(plain)
+        let t = if acc.is_empty() { match plain.as_bytes() { [c] => vm.chr(*c as char), _ => Val::str(plain) }
         } else { acc.push_str(plain); Val::string(std::mem::take(&mut acc)) };
         if let Val::Str(x) = &t { if x.s.len() > limit { return Ok(Val::None) } }
         row.push(t);

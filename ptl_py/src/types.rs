@@ -635,6 +635,10 @@ pub fn split_lines(t: &str, keep: bool) -> Vec<&str> {
     out
 }
 
+/// A piece of a text: the shared object for one ASCII character (as CPython has), else a new one.
+#[inline]
+fn piece(vm: &mut Vm, x: &str) -> Val { match x.as_bytes() { [c] => vm.chr(*c as char), _ => Val::str(x) } }
+
 fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
     let x = &t.s;
     vm.tick(if matches!(n, s::startswith | s::endswith) { 1 } else { x.len() as u64 / 32 })?;
@@ -667,22 +671,22 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
                     let (mut at, mut left) = (0, max);
                     while left > 0 {
                         let Some(i) = crate::fast::find_from(hb, pb, at) else { break };
-                        out.push(Val::str(&x[at..i]));
+                        out.push(piece(vm, &x[at..i]));
                         at = i + pb.len();
                         left -= 1;
                     }
-                    out.push(Val::str(&x[at..]));
+                    out.push(piece(vm, &x[at..]));
                 }
                 Some(p) => {
                     let (hb, pb) = (x.as_bytes(), p.s.as_bytes());
                     let (mut end, mut left) = (hb.len(), max);
                     while left > 0 {
                         let Some(i) = crate::fast::rfind(&hb[..end], pb) else { break };
-                        out.push(Val::str(&x[i + pb.len()..end]));
+                        out.push(piece(vm, &x[i + pb.len()..end]));
                         end = i;
                         left -= 1;
                     }
-                    out.push(Val::str(&x[..end]));
+                    out.push(piece(vm, &x[..end]));
                     out.reverse();
                 }
                 None if n == s::split && t.ascii() => {
@@ -691,17 +695,17 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
                     loop {
                         while i < b.len() && ascii_space(b[i]) { i += 1 }
                         if i >= b.len() { break }
-                        if out.len() == max { out.push(Val::str(&x[i..])); break }
+                        if out.len() == max { out.push(piece(vm, &x[i..])); break }
                         let st = i;
                         while i < b.len() && !ascii_space(b[i]) { i += 1 }
-                        out.push(Val::str(&x[st..i]));
+                        out.push(piece(vm, &x[st..i]));
                     }
                 }
                 None if n == s::split => {
                     let mut r = x.trim_start_matches(is_space);
                     while !r.is_empty() {
-                        if out.len() == max { out.push(Val::str(r)); break }
-                        match r.find(is_space) { Some(p) => { out.push(Val::str(&r[..p])); r = r[p..].trim_start_matches(is_space) } None => { out.push(Val::str(r)); break } }
+                        if out.len() == max { out.push(piece(vm, r)); break }
+                        match r.find(is_space) { Some(p) => { out.push(piece(vm, &r[..p])); r = r[p..].trim_start_matches(is_space) } None => { out.push(piece(vm, r)); break } }
                     }
                 }
                 None if t.ascii() => {
@@ -710,18 +714,18 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
                     loop {
                         while e > 0 && ascii_space(b[e - 1]) { e -= 1 }
                         if e == 0 { break }
-                        if out.len() == max { out.push(Val::str(&x[..e])); break }
+                        if out.len() == max { out.push(piece(vm, &x[..e])); break }
                         let en = e;
                         while e > 0 && !ascii_space(b[e - 1]) { e -= 1 }
-                        out.push(Val::str(&x[e..en]));
+                        out.push(piece(vm, &x[e..en]));
                     }
                     out.reverse();
                 }
                 None => {
                     let mut r = x.trim_end_matches(is_space);
                     while !r.is_empty() {
-                        if out.len() == max { out.push(Val::str(r)); break }
-                        match r.char_indices().rev().find(|c| is_space(c.1)) { Some((p, c)) => { out.push(Val::str(&r[p + c.len_utf8()..])); r = r[..p].trim_end_matches(is_space) } None => { out.push(Val::str(r)); break } }
+                        if out.len() == max { out.push(piece(vm, r)); break }
+                        match r.char_indices().rev().find(|c| is_space(c.1)) { Some((p, c)) => { out.push(piece(vm, &r[p + c.len_utf8()..])); r = r[..p].trim_end_matches(is_space) } None => { out.push(piece(vm, r)); break } }
                     }
                     out.reverse();
                 }

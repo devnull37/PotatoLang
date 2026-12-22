@@ -1753,6 +1753,7 @@ impl Vm<'_> {
         match v {
             Val::List(l) => { let n = l.v.borrow().len(); self.room(n * 16)?; return Ok(l.v.borrow().clone()) }
             Val::Tuple(t) => { self.room(t.len() * 16)?; return Ok(t.v.clone()) }
+            Val::Str(t) => { let n = t.len(); self.room(n * 16)?; self.tick(n as u64)?; return Ok(t.s.chars().map(|c| self.chr(c)).collect()) }
             Val::Range(r) => { let n = r.len(); self.room(crate::val::us(n).saturating_mul(16))?; self.tick(n as u64 / 4)?; return Ok((0..n).map(|i| Val::Int(r.at(i))).collect()) }
             _ => {}
         }
