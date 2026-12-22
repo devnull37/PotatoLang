@@ -110,3 +110,30 @@ TypeError character mapping must return integer, None or str
 'THE QUICK BROWN FOX \xc9 \u65e5 THE THE'
 'uie!rvjdl!cspxo!gpy!\xea!\u65e6!uie!uie'
 'the quick brown fox \xe9 \u65e5 the the'
+'Οδος Οδος' 'Οδος οδος' 'οδος οδος' 'οδος οδος' 'οδοσ οδοσ'
+'Ας' 'Ας' 'ας' 'ας' 'ασ'
+'Σ' 'Σ' 'σ' 'σ' 'σ'
+'Σς X' 'Σς x' 'σς X' 'σς x' 'σσ x'
+"Aσ'B Σ. Xς̇ Yσ̇Z" "Aσ'b σ. xς̇ yσ̇z" "Aσ'B σ. Xς̇ Yσ̇Z" "aσ'b σ. xς̇ yσ̇z" "aσ'b σ. xσ̇ yσ̇z"
+'İς İ ǅς' 'İς i̇ ǆς' 'i̇ς i̇ ǅς' 'i̇ς i̇ ǆς' 'i̇σ i̇ ǆσ'
+'Ασα Ας1 Ας_' 'Ασα ας1 ας_' 'ασα ας1 ας_' 'ασα ας1 ας_' 'ασα ασ1 ασ_'
+'Ab Aς\t' 'Ab aς\t' 'aB Aς\t' 'ab aς\t' 'ab aσ\t'
+non-hexadecimal number found in fromhex() arg at position 4
+non-hexadecimal number found in fromhex() arg at position 4
+non-hexadecimal number found in fromhex() arg at position 5
+non-hexadecimal number found in fromhex() arg at position 5
+non-hexadecimal number found in fromhex() arg at position 0
+non-hexadecimal number found in fromhex() arg at position 0
+non-hexadecimal number found in fromhex() arg at position 1
+non-hexadecimal number found in fromhex() arg at position 1
+non-hexadecimal number found in fromhex() arg at position 3
+non-hexadecimal number found in fromhex() arg at position 3
+non-hexadecimal number found in fromhex() arg at position 0
+non-hexadecimal number found in fromhex() arg at position 0
+ValueError Unknown format code 's' for object of type 'bool'
+ValueError Unknown format code 's' for object of type 'N'
+ValueError Unknown format code 'd' for object of type 'T'
+ValueError Unknown format code 'd' for object of type 'F'
+ValueError Unknown format code 's' for object of type 'int'
+ValueError Unknown format code 's' for object of type 'bool'
+ValueError Unknown format code 'x' for object of type 'float'

@@ -134,3 +134,20 @@ None None excel ,
 [('c0', '1'), ('c1', '2'), ('c10', None), ('c11', None), ('c12', None), ('c13', None)] 40 None
 [('c0', 'x'), ('c1', 'x'), ('c10', 'x'), ('c11', 'x'), ('c12', 'x'), ('c13', 'x')] 41 ['x', 'x', 'x']
 30 30 39 29
+{'delimiter': '|', 'quotechar': '|'} ValueError bad delimiter or quotechar value
+{'delimiter': ',', 'escapechar': ','} ValueError bad delimiter or escapechar value
+{'quotechar': '\\', 'escapechar': '\\'} ValueError bad escapechar or quotechar value
+{'delimiter': '\n'} ValueError bad delimiter value
+{'delimiter': '\r'} ValueError bad delimiter value
+{'escapechar': '\n'} ValueError bad escapechar value
+{'quotechar': '\r'} ValueError bad quotechar value
+{'delimiter': ' '} [['a,"b', 'c"|d']]
+{'delimiter': ' ', 'skipinitialspace': True} [['a,"b', 'c"|d']]
+{'escapechar': ' '} [['a', 'bc|d']]
+{'escapechar': ' ', 'skipinitialspace': True} ValueError bad escapechar value
+{'quotechar': ' ', 'skipinitialspace': True} ValueError bad quotechar value
+{'lineterminator': ','} ValueError bad delimiter or lineterminator value
+{'lineterminator': '"'} ValueError bad quotechar or lineterminator value
+{'quoting': True} TypeError "quoting" must be an integer
+{'lineterminator': None} TypeError lineterminator must be set
+{'quotechar': None, 'delimiter': '"'} [['a,', 'b c', '|d']]

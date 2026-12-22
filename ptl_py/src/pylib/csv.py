@@ -56,10 +56,13 @@ class _Options:
         _check_char('delimiter', values['delimiter'], False)
         _check_char('escapechar', values['escapechar'], True)
         _check_char('quotechar', values['quotechar'], True)
-        if not isinstance(values['lineterminator'], str):
+        lineterminator = values['lineterminator']
+        if lineterminator is None:
+            raise TypeError('lineterminator must be set')
+        if not isinstance(lineterminator, str):
             raise TypeError('"lineterminator" must be a string')
         quoting = values['quoting']
-        if not isinstance(quoting, int):
+        if type(quoting) is not int:
             raise TypeError('"quoting" must be an integer')
         if quoting < 0 or quoting > 5:
             raise TypeError('bad "quoting" value')
@@ -68,6 +71,19 @@ class _Options:
                 quoting = values['quoting'] = QUOTE_NONE
             if quoting != QUOTE_NONE:
                 raise TypeError('quotechar must be set if quoting enabled')
+        # characters that mean something else cannot do a job of their own
+        spaces = not values['skipinitialspace']
+        for name, space_ok in (('delimiter', True), ('escapechar', spaces), ('quotechar', spaces)):
+            c = values[name]
+            if c is None:
+                continue
+            if c in '\r\n' or (c == ' ' and not space_ok):
+                raise ValueError('bad %s value' % name)
+            if c in lineterminator:
+                raise ValueError('bad %s or lineterminator value' % name)
+        for one, two in (('delimiter', 'escapechar'), ('delimiter', 'quotechar'), ('escapechar', 'quotechar')):
+            if values[one] is not None and values[one] == values[two]:
+                raise ValueError('bad %s or %s value' % (one, two))
         self.delimiter = values['delimiter']
         self.doublequote = bool(values['doublequote'])
         self.escapechar = values['escapechar']

@@ -1158,7 +1158,14 @@ impl Vm<'_> {
             }
             _ => Err("bad format".into()),
         };
-        match r { Ok(t) => Ok(Val::string(t)), Err(m) => self.err(crate::obj::class_sym(numfmt::error_kind(&m)).unwrap_or(s::ValueError), m) }
+        match r {
+            Ok(t) => Ok(Val::string(t)),
+            Err(mut m) => {
+                // the message names the type of the value: `bool`, or a subclass
+                if m.starts_with("Unknown format code") { if let Some(i) = m.rfind(" type '") { m.truncate(i + 7); m += &self.type_name(own); m.push('\'') } }
+                self.err(crate::obj::class_sym(numfmt::error_kind(&m)).unwrap_or(s::ValueError), m)
+            }
+        }
     }
     /// `fmt % args`; for `bytes` the text and the result hold one byte in each char.
     pub fn percent(&mut self, fmt: &str, args: &Val, bytes: bool) -> R<String> {

@@ -201,3 +201,15 @@ for d in csv.DictReader([",".join(names), ",".join(str(i) for i in range(40)), "
 dup = [f"c{i % 30}" for i in range(40)]
 for d in csv.DictReader([",".join(dup), ",".join(str(i) for i in range(40))]):
     print(len(d), d["c0"], d["c9"], d["c29"])
+
+# characters that cannot do two jobs in a dialect
+import itertools as _it
+for kw in [dict(delimiter="|", quotechar="|"), dict(delimiter=",", escapechar=","), dict(quotechar="\\", escapechar="\\"),
+           dict(delimiter="\n"), dict(delimiter="\r"), dict(escapechar="\n"), dict(quotechar="\r"), dict(delimiter=" "),
+           dict(delimiter=" ", skipinitialspace=True), dict(escapechar=" "), dict(escapechar=" ", skipinitialspace=True),
+           dict(quotechar=" ", skipinitialspace=True), dict(lineterminator=","), dict(lineterminator='"'),
+           dict(quoting=True), dict(lineterminator=None), dict(quotechar=None, delimiter='"')]:
+    try:
+        print(kw, list(csv.reader(['a,"b c"|d'], **kw)))
+    except (TypeError, ValueError) as e:
+        print(kw, type(e).__name__, e)

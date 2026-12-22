@@ -448,6 +448,8 @@ impl Vm<'_> {
                 if c.native == Bt::Float { return match crate::mods::float_fromhex(&t.s) { Some(f) => Ok(Val::float(f)), None => self.value_err("invalid hexadecimal floating-point string") } }
                 let h = t.s.as_bytes();
                 self.tick(h.len() as u64 / 32)?;
+                // CPython looks for a character outside ASCII first
+                if !t.s.is_ascii() { let at = t.s.chars().take_while(char::is_ascii).count(); return self.value_err(format!("non-hexadecimal number found in fromhex() arg at position {at}")) }
                 self.room(h.len() / 2)?;
                 let digit = |i: usize| h.get(i).and_then(|c| (*c as char).to_digit(16));
                 let mut b = Vec::with_capacity(h.len() / 2);
@@ -559,10 +561,26 @@ fn id_continue(c: char) -> bool {
     // letters, digits, combining marks and connectors (not superscripts or fractions)
     id_start(c) || numfmt::decimal_digit(c).is_some() || c.is_ascii_digit() || matches!(c, '·' | '\u{387}' | '\u{1369}'..='\u{1371}' | '\u{19da}' | '\u{300}'..='\u{36f}' | '\u{483}'..='\u{489}' | '\u{591}'..='\u{5c7}' | '\u{610}'..='\u{61a}' | '\u{64b}'..='\u{65f}' | '\u{900}'..='\u{903}' | '\u{93a}'..='\u{94f}' | '\u{951}'..='\u{957}' | '\u{981}'..='\u{983}' | '\u{9bc}'..='\u{9d7}' | '\u{e31}' | '\u{e34}'..='\u{e3a}' | '\u{e47}'..='\u{e4e}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{203f}' | '\u{2040}' | '\u{2054}' | '\u{20d0}'..='\u{20f0}' | '\u{3099}' | '\u{309a}' | '\u{fe20}'..='\u{fe2f}' | '\u{fe33}' | '\u{fe34}' | '\u{fe4d}'..='\u{fe4f}' | '\u{ff3f}')
 }
+/// What each `Σ` of `t` lowers to, in order: `ς` at the end of a word. The case
+/// of one char does not show that; `str::to_lowercase` does.
+fn sigmas(t: &str) -> std::vec::IntoIter<char> {
+    let mut out = vec![];
+    if t.contains('Σ') {
+        let low = t.to_lowercase();
+        let mut at = low.chars();
+        for c in t.chars() { if c == 'Σ' { out.extend(at.next()) } else { for _ in c.to_lowercase() { at.next(); } } }
+    }
+    out.into_iter()
+}
 pub fn title_case(t: &str) -> String {
     let mut o = String::with_capacity(t.len());
     let mut prev = false;
-    for c in t.chars() { if prev { o.extend(c.to_lowercase()) } else { upper_first(c, &mut o) } prev = is_cased(c) }
+    let mut ends = sigmas(t);
+    for c in t.chars() {
+        let sigma = if c == 'Σ' { ends.next() } else { None };
+        if !prev { upper_first(c, &mut o) } else if let Some(s) = sigma { o.push(s) } else { o.extend(c.to_lowercase()) }
+        prev = is_cased(c)
+    }
     o
 }
 /// The titlecase form of `c`.
@@ -852,8 +870,22 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             let o: Vec<u8> = x.bytes().map(|b| if b.is_ascii_uppercase() { b.to_ascii_lowercase() } else { b.to_ascii_uppercase() }).collect();
             Val::string(String::from_utf8(o).unwrap_or_default())
         }
-        s::capitalize => { let mut o = String::with_capacity(x.len()); let mut c = x.chars(); if let Some(f) = c.next() { upper_first(f, &mut o) } o.push_str(&c.as_str().to_lowercase()); Val::string(o) }
-        s::swapcase => { vm.tick(x.len() as u64 / 8)?; Val::string(x.chars().flat_map(|c| if c.is_uppercase() { c.to_lowercase().collect::<Vec<_>>() } else if c.is_lowercase() { c.to_uppercase().collect() } else { vec![c] }).collect()) }
+        s::capitalize => {
+            let mut o = String::with_capacity(x.len());
+            // lowered as one text (the sigma sees the first char), then the first char is replaced
+            if let Some(f) = x.chars().next() { upper_first(f, &mut o); let skip = f.to_lowercase().map(char::len_utf8).sum(); o.push_str(x.to_lowercase().get(skip..).unwrap_or("")) }
+            Val::string(o)
+        }
+        s::swapcase => {
+            vm.tick(x.len() as u64 / 8)?;
+            let mut o = String::with_capacity(x.len());
+            let mut ends = sigmas(x);
+            for c in x.chars() {
+                let sigma = if c == 'Σ' { ends.next() } else { None };
+                if let Some(s) = sigma { o.push(s) } else if c.is_uppercase() { o.extend(c.to_lowercase()) } else if c.is_lowercase() { o.extend(c.to_uppercase()) } else { o.push(c) }
+            }
+            Val::string(o)
+        }
         s::center | s::ljust | s::rjust => { vm.arity_sym(n, args, 1, 2, kw, &[])?; return pad(vm, t, args, n).map(Some) }
         s::zfill => {
             let w = crate::val::us(vm.index(&args[0])?.max(0));

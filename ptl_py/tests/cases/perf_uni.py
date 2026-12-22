@@ -76,3 +76,22 @@ class M:
         return k + 1
 show(text.translate, M())
 show(text.translate, "not a table")
+
+# the final sigma in title, capitalize and swapcase; errors that name their type
+for t in ["ΟΔΟΣ ΟΔΟΣ", "ΑΣ", "Σ", "ΣΣ x", "aΣ'b Σ. xΣ̇ yΣ\u0307z", "İΣ İ ǅΣ", "ΑΣΑ ΑΣ1 ΑΣ_", "Ab aΣ\t"]:
+    print(repr(t.title()), repr(t.capitalize()), repr(t.swapcase()), repr(t.lower()), repr(t.casefold()))
+for text in ["F\tF1é", "g\n \naégg", "é", "0é", "01 é", "😀00"]:
+    for kind in (bytes, bytearray):
+        try:
+            print(kind.fromhex(text))
+        except ValueError as e:
+            print(e)
+
+class N(int): pass
+class T(str): pass
+class F(float): pass
+for v, spec in [(True, "s"), (N(3), "s"), (T("a"), "d"), (F(1.5), "d"), (1, "s"), (False, "^#.1s"), (2.5, "x")]:
+    try:
+        print(format(v, spec))
+    except (ValueError, TypeError) as e:
+        print(type(e).__name__, e)
