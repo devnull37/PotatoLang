@@ -52,6 +52,8 @@ pub mod leaf {
     pub const TRUTH: usize = 20;
     /// (a, b), word: the comparison -> 0, 1, or 2: ask.
     pub const ORDER: usize = 21;
+    /// (list, x), word 1: the list may take part in cycles from now on -> 1: done; 0: ask.
+    pub const PUSH: usize = 22;
 }
 /// Kinds of native calls: the high byte of the word.
 pub mod nat {
@@ -84,6 +86,8 @@ pub mod nat {
     pub const SET_SPAN: u64 = 17 << 56;
     /// The next value of a generator (3: it ended).
     pub const GEN: u64 = 18 << 56;
+    /// A bound native method: itself, then the arguments.
+    pub const BOUND: u64 = 19 << 56;
 }
 pub const BINOPS: [BinOp; 13] = [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::FloorDiv, BinOp::Mod, BinOp::Pow, BinOp::Shl, BinOp::Shr, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::MatMul];
 
@@ -118,9 +122,9 @@ fn is_list_of_plain(v: &Val) -> bool { matches!(v, Val::List(l) if l.v.try_borro
 /// Methods that do nothing but read and make values, by the tag of their receiver.
 pub fn method_ok(t: u8, n: Sym) -> bool {
     match t {
-        tag::STR => !matches!(n, s::format | s::format_map | s::join | s::translate),
-        tag::DICT => matches!(n, s::get | s::keys | s::values | s::items | s::copy),
-        tag::LIST => matches!(n, s::copy | s::extend),
+        tag::STR => !matches!(n, s::format_map | s::translate),
+        tag::DICT => matches!(n, s::get | s::keys | s::values | s::items | s::copy | s::setdefault | s::pop),
+        tag::LIST => matches!(n, s::copy | s::extend | s::insert | s::reverse | s::pop | s::sort | s::index | s::count),
         tag::SET => matches!(n, s::copy | s::union | s::intersection | s::difference | s::issubset | s::issuperset | s::isdisjoint),
         tag::INT | tag::FLOAT | tag::BYTES | tag::BIG | tag::BOOL => true,
         tag::OTHER => matches!(n, s::random | s::getrandbits | s::group | s::groups | s::groupdict | s::start | s::end | s::span | s::match_ | s::search | s::fullmatch | s::findall | s::sub | s::split | s::write | s::getvalue),
@@ -131,8 +135,30 @@ pub fn method_ok(t: u8, n: Sym) -> bool {
 pub fn func_ok(module: &str, name: &str) -> bool {
     match module {
         "builtins" => matches!(name, "abs" | "round" | "divmod" | "pow" | "len" | "chr" | "ord" | "bin" | "oct" | "hex" | "repr" | "min" | "max" | "sum" | "sorted" | "any" | "all" | "isinstance" | "print" | "hash" | "format" | "ascii" | "callable"),
+        "itertools" => true,
         "math" | "random" | "time" | "operator" | "bisect" | "heapq" | "_heapq" | "_bisect" => true,
         _ => false,
+    }
+}
+
+/// A builtin container, or an iterator: making an iterator over it runs no Python code.
+fn tame(v: &Val) -> bool { matches!(v, Val::List(_) | Val::Tuple(_) | Val::Dict(_) | Val::Set(_) | Val::Iter(_) | Val::Gen(_)) || matches!(v, Val::Other(o) if matches!(o.o, Other::Deque(..) | Other::View(..))) || flat(v, 0) }
+/// Whether method `n` of `a[0]` runs no Python code for these arguments.
+fn quiet(a: &[Val], n: Sym) -> bool {
+    let texts = |v: &Val| match v { Val::List(l) => l.v.try_borrow().is_ok_and(|l| l.iter().all(|x| matches!(x, Val::Str(_)))), Val::Tuple(t) => t.iter().all(|x| matches!(x, Val::Str(_))), Val::Str(_) => true, _ => false };
+    match &a[0] {
+        Val::Dict(_) => a[1..].iter().enumerate().all(|(i, x)| i > 0 || flat(x, 2)),
+        Val::List(_) if n == s::insert => a.len() == 3 && matches!(a[1], Val::Int(_)),
+        Val::List(_) if n == s::pop => a[1..].iter().all(|x| matches!(x, Val::Int(_))),
+        Val::List(l) if n == s::sort => a.len() == 1 && l.v.try_borrow().is_ok_and(|l| l.iter().all(|x| flat(x, 2))),
+        Val::List(l) if matches!(n, s::index | s::count) => a[1..].iter().all(|x| flat(x, 2)) && l.v.try_borrow().is_ok_and(|l| l.iter().all(|x| flat(x, 2))),
+        Val::List(_) => a[1..].iter().all(|x| matches!(x, Val::List(_) | Val::Tuple(_) | Val::Range(_) | Val::Str(_))),
+        Val::Set(_) => a[1..].iter().all(|x| matches!(x, Val::Set(_))),
+        Val::Other(o) => matches!(o.o, Other::Rng(_) | Other::Regex(..) | Other::Match(_) | Other::StringIO(_)) && a[1..].iter().all(|x| flat(x, 2)),
+        // (an instance of a class with a native base: only the random number generator)
+        Val::Inst(_) => matches!(n, s::random | s::getrandbits) && matches!(a[0].base(), Val::Other(o) if matches!(o.o, Other::Rng(_))) && a[1..].iter().all(|x| flat(x, 0)),
+        Val::Str(_) if n == s::join => a.len() == 2 && texts(&a[1]),
+        _ => a.iter().all(|x| flat(x, 2)),
     }
 }
 
@@ -250,6 +276,7 @@ impl Bridge<'_, '_> {
                     0
                 };
                 match a {
+                    Val::Str(_) if matches!(b, Val::Str(_)) => { vm.st.fuel = ctx.fuel; let r = vm.contains(a, b); let Ok(r) = r else { return 2 }; ctx.fuel = vm.st.fuel; r as u64 }
                     Val::List(l) => l.v.try_borrow().map_or(2, |l| look(&l)),
                     Val::Tuple(t) => { let n = t.iter().position(|y| key_eq(y, b) != Some(false)).map_or(t.len(), |i| i + 1); let r = look(t); if r < 2 { ctx.fuel -= n as i64 } r }
                     _ => 2,
@@ -268,7 +295,21 @@ impl Bridge<'_, '_> {
                 let v = q.try_borrow_mut().ok().and_then(|mut q| if w == 2 { q.pop_back() } else { q.pop_front() });
                 match v { Some(v) => { ctx.give(0, v); 1 } None => 0 }
             }
-            leaf::ORDER => crate::ops::plain_order(w, a, b),
+            leaf::ORDER => {
+                let r = crate::ops::plain_order(w, a, b);
+                if r < 2 || !flat(a, 2) || !flat(b, 2) { return r }
+                let op = match w { 0 => CmpOp::Lt, 1 => CmpOp::Le, 2 => CmpOp::Gt, 3 => CmpOp::Ge, 4 => CmpOp::Eq, 5 => CmpOp::Ne, _ => return 2 };
+                vm.st.fuel = ctx.fuel;
+                // (an error: the interpreter compares again and raises it)
+                let Ok(Val::Bool(r)) = vm.compare(op, a, b) else { return 2 };
+                ctx.fuel = vm.st.fuel;
+                r.get() as u64
+            }
+            leaf::PUSH => {
+                let Val::List(l) = a else { return 0 };
+                if w == 1 { l.note(b) }
+                match l.v.try_borrow_mut() { Ok(mut l) => { l.push(b.clone()); 1 } Err(_) => 0 }
+            }
             leaf::TRUTH => match a {
                 Val::Int(n) => (*n != 0) as u64,
                 Val::Bool(b) => b.get() as u64,
@@ -300,6 +341,7 @@ impl Bridge<'_, '_> {
                     "isinstance" => plain_class(&a[1], &a[0]),
                     "min" | "max" | "sum" | "sorted" | "any" | "all" if a.len() == 1 => flat(&a[0], 2) || is_list_of_plain(&a[0]),
                     _ if f.0.ends_with("heapq") || f.0.ends_with("bisect") => a.iter().enumerate().all(|(i, x)| if i == 0 && !matches!(x, Val::List(l) if l.v.try_borrow().is_ok_and(|l| l.first().is_none_or(|x| flat(x, 2)))) { flat(x, 2) } else { i == 0 || flat(x, 2) }) && a.first().is_some_and(|l| heap_ok(l)),
+                    _ if f.0 == "itertools" => a.iter().all(|x| tame(x) && !matches!(x, Val::Gen(_)) && (!matches!(x, Val::Iter(_)) || crate::ops::calm(x, 0))),
                     _ => a.iter().all(|x| flat(x, 2)),
                 };
                 if !fine { return 1 }
@@ -308,9 +350,17 @@ impl Bridge<'_, '_> {
             }
             nat::METHOD => {
                 let n = low as Sym;
-                let fine = match &a[0] { Val::Dict(_) => a[1..].iter().enumerate().all(|(i, x)| i > 0 || flat(x, 2)), Val::List(_) => a[1..].iter().all(|x| matches!(x, Val::List(_) | Val::Tuple(_) | Val::Range(_) | Val::Str(_))), Val::Set(_) => a[1..].iter().all(|x| matches!(x, Val::Set(_))), Val::Other(o) => matches!(o.o, Other::Rng(_) | Other::Regex(..) | Other::Match(_) | Other::StringIO(_)) && a[1..].iter().all(|x| flat(x, 2)), _ => a.iter().all(|x| flat(x, 2)) };
-                if !fine { return 1 }
+                if !quiet(a, n) { return 1 }
                 vm.call_native_method(&a[0], n, &a[1..], NO_KW)
+            }
+            nat::BOUND => {
+                let Val::Bound(b) = &a[0] else { return 1 };
+                let Val::NMethod(m) = &b.f else { return 1 };
+                let mut all = Vec::with_capacity(a.len());
+                all.push(b.me.clone());
+                all.extend_from_slice(&a[1..]);
+                if !method_ok(b.me.tag(), m.name()) || !quiet(&all, m.name()) { return 1 }
+                vm.call_native_method(&all[0], m.name(), &all[1..], NO_KW)
             }
             nat::LIST => Ok(Val::list(a.to_vec())),
             nat::TUPLE => Ok(Val::tuple(a.to_vec())),
@@ -350,6 +400,7 @@ impl Bridge<'_, '_> {
             nat::FORMAT => { if !flat(&a[0], 2) { return 1 } let r = vm.format_conv(&a[0], &a[1], low as u8); r }
             nat::CONCAT => { let len: usize = a.iter().map(|v| v.as_str().map_or(0, |t| t.s.len())).sum(); if a.iter().all(|v| v.as_str().is_some()) { vm.st.fuel -= len as i64 / 64 } let mut t = String::with_capacity(len); for v in a { let Some(x) = v.as_str() else { return 1 }; t.push_str(&x.s) } Ok(Val::string(t)) }
             nat::HAS => { if !matches!(a[0], Val::Str(_) | Val::Range(_) | Val::Bytes(_)) || !flat(&a[1], 0) { return 1 } vm.contains(&a[0], &a[1]).map(Val::bool) }
+            nat::CLASS if matches!(low as Sym, s::reversed | s::enumerate | s::zip) => { if !a.iter().all(tame) { return 1 } let c = crate::obj::builtin_class(low as Sym); vm.call(&Val::Class(c), a, NO_KW) }
             nat::CLASS => { if !a.iter().all(|x| flat(x, 2) || matches!(x, Val::Dict(_) | Val::Set(_) | Val::List(_) | Val::Tuple(_)) && low != s::str_ as u64 && low != s::set as u64 && low != s::frozenset as u64 && low != s::dict as u64 && low != s::bool_ as u64) { return 1 } let c = crate::obj::builtin_class(low as Sym); vm.call(&Val::Class(c), a, NO_KW) }
             nat::GEN => {
                 let r = vm.next(&a[0]);

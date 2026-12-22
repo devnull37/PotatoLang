@@ -265,6 +265,7 @@ pub struct Compiler {
     pending: Option<Pending>,
     /// (trace) What the interpreter did for machine code.
     slows: HashMap<(u32, u32), u32>,
+    why: HashMap<(u32, u32), String>,
 }
 /// One unit (and what it calls) that is compiled while the program goes on. `entry`: how the
 /// engine enters a function.
@@ -276,7 +277,7 @@ impl Compiler {
         let at = At::find()?;
         let mut stack = Vec::with_capacity(STACK);
         stack.resize_with(STACK, || Val::Unbound);
-        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], young: vec![], pending: None, failed: false })
+        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), why: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], young: vec![], pending: None, failed: false })
     }
     fn extern_word(&mut self, key: (u8, usize, u32), word: u64) -> u32 {
         if let Some(i) = self.named.get(&key) { return *i }
@@ -515,10 +516,10 @@ impl Drop for Compiler {
         if !trace() { return }
         let mut v: Vec<_> = self.slows.iter().collect();
         v.sort_by_key(|x| std::cmp::Reverse(*x.1));
-        for ((u, pc), n) in v.into_iter().take(12) { let c = self.units[*u as usize].code.clone(); let c = c.code(); eprintln!("[slow] {n} times {} {pc} {:?} line {}", c.qualname, c.ops[*pc as usize], c.lines[*pc as usize].0) }
+        for ((u, pc), n) in v.into_iter().take(12) { let c = self.units[*u as usize].code.clone(); let c = c.code(); eprintln!("[slow] {n} times {} {pc} {:?} line {} [{}]", c.qualname, c.ops[*pc as usize], c.lines[*pc as usize].0, self.why.get(&(*u, *pc)).map_or("", |s| s)) }
     }
 }
-fn trace() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *T.get_or_init(|| std::env::var_os("PTL_PYJIT_TRACE").is_some()) }
+pub fn trace() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *T.get_or_init(|| std::env::var_os("PTL_PYJIT_TRACE").is_some()) }
 /// `PTL_PYJIT_MAX=n`: compile only the first `n` units (to find a fault).
 fn over() -> bool {
     static T: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();

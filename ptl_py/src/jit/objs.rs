@@ -481,6 +481,11 @@ impl Gen<'_, '_, '_> {
             return self.slow(op, None);
         }
         if let (tag::BOUND, Known::Bound(k), true) = (f.t, f.known, kws.is_empty()) { return self.call_bound(op, d, sr, n, k) }
+        if f.t == tag::BOUND && kws.is_empty() {
+            let Some(mut a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
+            a.insert(0, f);
+            return self.native(op, Some(d), nat::BOUND, &a, true, (sr, n + 1));
+        }
         if f.t == tag::CLASS {
             let k = match f.known { Known::User(k) => k, Known::No => match site.class { Some(k) => { self.is_class(f.v, k); k } None => return self.slow(op, None) }, _ => return self.slow(op, None) };
             return self.instance(op, d, sr, n, kws, k);
@@ -750,7 +755,16 @@ impl Gen<'_, '_, '_> {
                 if self.vm.st.shapes.find(k, name).is_some() { return self.slow(op, None) }
                 let f = self.c.fact(self.vm, &class, name);
                 if f.getattribute { return self.slow(op, None) }
-                let g = match &f.val { Some(Val::Func(g)) => g.clone(), _ => return self.slow(op, None) };
+                let g = match &f.val {
+                    Some(Val::Func(g)) => g.clone(),
+                    Some(Val::NMethod(m)) if matches!(m.name(), s::random | s::getrandbits) => {
+                        let Some(mut a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
+                        a.insert(0, x);
+                        self.trust();
+                        return self.native(op, Some(d), nat::METHOD | name as u64, &a, true, (sr, n + 1));
+                    }
+                    _ => return self.slow(op, None),
+                };
                 let Some(mut a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
                 a.insert(0, V { known: Known::Shape(k), ..x });
                 self.trust();
@@ -847,7 +861,7 @@ impl Gen<'_, '_, '_> {
             t if super::host::method_ok(t, name) => {
                 let Some(mut a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
                 a.insert(0, x);
-                self.native(op, Some(d), nat::METHOD | name as u64, &a, t == tag::LIST || t == tag::OTHER, (sr, n + 1))
+                self.native(op, Some(d), nat::METHOD | name as u64, &a, matches!(t, tag::LIST | tag::OTHER | tag::DICT), (sr, n + 1))
             }
             _ => self.slow(op, None),
         }
@@ -1047,9 +1061,9 @@ impl Gen<'_, '_, '_> {
     pub fn contains(&mut self, a: V, b: V) -> Option<Value> {
         let simple = matches!(a.t, tag::STR | tag::INT | tag::BOOL | tag::NONE);
         if a.t == tag::POLY && !matches!(b.t, tag::DICT | tag::SET) { return None }
-        let i = match b.t { tag::DICT => leaf::DICT_HAS, tag::SET => leaf::SET_HAS, tag::LIST | tag::TUPLE if simple => leaf::SEQ_HAS, _ => return None };
+        let i = match b.t { tag::DICT => leaf::DICT_HAS, tag::SET => leaf::SET_HAS, tag::STR if a.t == tag::STR => leaf::SEQ_HAS, tag::LIST | tag::TUPLE if simple => leaf::SEQ_HAS, _ => return None };
         if !simple && !matches!(a.t, tag::TUPLE | tag::FLOAT | tag::POLY) { return None }
-        let sync = !simple || b.t == tag::TUPLE;
+        let sync = !simple || matches!(b.t, tag::TUPLE | tag::STR);
         if sync { self.fuel_out() }
         let r = self.leaf(i, 0, &[b, a]);
         if sync { self.fuel_in() }

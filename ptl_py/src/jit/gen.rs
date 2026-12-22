@@ -474,6 +474,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         ls.extend((0..self.st.len()).filter(|l| self.borrowed(*l) || *l >= self.n));
         ls.sort_unstable();
         ls.dedup();
+        if super::trace() { let t = reads.iter().map(|r| format!("{r}:{:?}/{}/{:?}", self.st[self.loc(*r)].t, self.st[self.loc(*r)].pred, self.st[self.loc(*r)].known)).collect::<Vec<_>>().join(" "); self.c.why.insert((self.p.unit, self.pc as u32), format!("{t} fb {:?}", self.p.fb[self.pc])); }
         ls.retain(|l| { let r = &self.st[*l]; matches!(r.t, T::Range | T::Count | T::Walk(_)) || r.dirty && matches!(r.t, T::Tag(_)) });
         let away: Away = ls.iter().map(|l| (*l as u16, self.st[*l].t)).collect();
         let mut home = 0;
@@ -1155,6 +1156,13 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         // no room: the interpreter appends. Values are at home then too, so the state of the
         // fast path still holds.
         self.go(grow);
+        let r = self.leaf(leaf::PUSH, !matches!(op, Op::ListAppend { .. }) as u64, &[l, v]);
+        let (done, ask) = (self.b.create_block(), self.cold());
+        self.b.ins().brif(r, done, &[], ask, &[]);
+        self.go(done);
+        if matches!(op, Op::CallMethod { .. }) { self.spend(2) }
+        self.b.ins().jump(end, &[]);
+        self.go(ask);
         let keep = self.st.clone();
         self.slow(op, None)?;
         self.b.ins().jump(end, &[]);
@@ -1241,12 +1249,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 self.need(t);
                 return Ok(Some(self.b.ins().icmp_imm_u(if op == CmpOp::Is { IntCC::Equal } else { IntCC::NotEqual }, t, tag::NONE as i64)));
             }
-            let fine = |t: u8| matches!(t, tag::NONE | tag::BOOL | tag::INT | tag::FLOAT | tag::STR | tag::BIG | tag::POLY);
-            if !fine(x.t) || !fine(y.t) { return Ok(None) }
-            let r = self.leaf(leaf::ORDER, op as u64, &[x, y]);
-            let ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, r, 2);
-            self.need(ok);
-            return Ok(Some(self.b.ins().icmp_imm_u(IntCC::NotEqual, r, 0)));
+            return self.order(op, x, y);
         }
         if is && (x.t == tag::NONE || y.t == tag::NONE) { return Ok(Some(self.b.ins().iconst(types::I8, ((x.t == y.t) == (op == CmpOp::Is)) as i64))) }
         if num(x.t) && num(y.t) && (!is || x.t == y.t) {
@@ -1278,7 +1281,18 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             // two types that are never equal
             return Ok(Some(self.b.ins().iconst(types::I8, ((x.t == y.t) == (op == CmpOp::Eq)) as i64)));
         }
-        Ok(None)
+        self.order(op, x, y)
+    }
+    /// A comparison that the engine does.
+    fn order(&mut self, op: CmpOp, x: V, y: V) -> G<Option<Value>> {
+        let fine = |t: u8| matches!(t, tag::NONE | tag::BOOL | tag::INT | tag::FLOAT | tag::STR | tag::BIG | tag::POLY | tag::BYTES | tag::TUPLE | tag::LIST);
+        if !fine(x.t) || !fine(y.t) || op as u64 > 5 { return Ok(None) }
+        self.fuel_out();
+        let r = self.leaf(leaf::ORDER, op as u64, &[x, y]);
+        self.fuel_in();
+        let ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, r, 2);
+        self.need(ok);
+        Ok(Some(self.b.ins().icmp_imm_u(IntCC::NotEqual, r, 0)))
     }
     fn arith(&mut self, op: Op, o: BinOp, d: Reg, a: Reg, b: Reg, fb: [u8; 4]) -> G<()> {
         let (x, y) = (self.read(a, fb[2])?, self.read(b, fb[3])?);
@@ -1428,6 +1442,10 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 }
             }
             Known::Class(c) if matches!(c, s::str_ | s::int | s::float | s::list | s::tuple | s::set | s::dict | s::bool_ | s::frozenset) && n <= 1 => {
+                let Some(a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
+                return self.native(op, Some(d), nat::CLASS | c as u64, &a, false, (sr, n + 1));
+            }
+            Known::Class(c) if matches!(c, s::reversed | s::enumerate) && (n == 1 || n == 2 && c == s::enumerate) || c == s::zip && n <= 8 || c == s::int && n == 2 => {
                 let Some(a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
                 return self.native(op, Some(d), nat::CLASS | c as u64, &a, false, (sr, n + 1));
             }

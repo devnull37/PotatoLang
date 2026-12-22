@@ -1750,7 +1750,7 @@ pub fn calm(v: &Val, deep: u32) -> bool {
         It::Cycle(x, ..) => x.unbound() || on(x),
         It::Chain(x, now) => {
             let whole = |v: &Val| matches!(v, Val::List(_) | Val::Tuple(_) | Val::Str(_) | Val::Range(_) | Val::Set(_) | Val::Bytes(_)) || on(v);
-            now.as_ref().is_none_or(on) && matches!(x, Val::Iter(s) if matches!(s.k.try_borrow().as_deref(), Ok(It::Tuple(t, p)) if t.len() <= p + 8 && t.iter().skip(*p).all(whole)))
+            now.as_ref().is_none_or(on) && matches!(x, Val::Iter(s) if match s.k.try_borrow().as_deref() { Ok(It::Tuple(t, p)) => t.len() <= p + 8 && t.iter().skip(*p).all(whole), Ok(It::Vals(v)) => v.len() <= 8 && v.as_slice().iter().all(whole), _ => false })
         }
         _ => false,
     }
