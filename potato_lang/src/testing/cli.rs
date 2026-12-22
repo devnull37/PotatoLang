@@ -24,48 +24,6 @@ fn usage(msg:&str,json:bool)->i32 {
     if json{println!("{}",u.to_json());}else{eprintln!("{}",u.to_text());}2
 }
 
-/// Prepare a `.py` file for Yukon's test runner: lower Python to Yukon and synthesize
-/// `test "name"` blocks for every top-level `fn test_*()` (or a module test if none exist).
-fn lower_py_test(file: &str, src: &str) -> String {
-    let mut loader = |p: &std::path::Path| std::fs::read_to_string(p).map_err(|e| e.to_string());
-    let mut check = |text: &str| crate::yukon::check_typed_unverified(text, file, &mut loader);
-    let Ok((lowering, checked)) = crate::py_dialect::lower_checked(src, file, 0, &mut check) else {
-        return src.to_string();
-    };
-    let mut test_fns: Vec<String> = Vec::new();
-    for stmt in &checked.hir.program.body {
-        if let crate::yukon::ast::StmtKind::Fn { name, params, .. } = &stmt.kind {
-            if name.starts_with("test_") && params.is_empty() {
-                test_fns.push(name.clone());
-            }
-        }
-    }
-    let mut out = lowering.text;
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    if !test_fns.is_empty() {
-        for name in test_fns {
-            out.push_str(&format!("\ntest \"{name}\"\n    {name}()\nend\n"));
-        }
-    } else {
-        // Wrap top-level statements in a single test block so `assert ...` scripts work.
-        let mut wrapped = String::from("test \"module\"\n");
-        for line in out.lines() {
-            if line.trim().is_empty() {
-                wrapped.push('\n');
-            } else {
-                wrapped.push_str("    ");
-                wrapped.push_str(line);
-                wrapped.push('\n');
-            }
-        }
-        wrapped.push_str("end\n");
-        return wrapped;
-    }
-    out
-}
-
 pub fn dispatch(args:&[String])->Option<i32> {
     let command=args.first()?.as_str();
     if !matches!(command,"run"|"test"|"__r4-worker"){return None;}
@@ -134,12 +92,7 @@ pub fn dispatch(args:&[String])->Option<i32> {
     for file in files {
         match std::fs::read_to_string(&file){
             Ok(s)=>{
-                let text = if crate::py_dialect::Dialect::for_path(&file) == crate::py_dialect::Dialect::Python {
-                    lower_py_test(&file, &s)
-                } else {
-                    s
-                };
-                sources.push((file, text));
+                sources.push((file, s));
             }
             Err(e)=>return Some(usage(&e.to_string(),json))
         }

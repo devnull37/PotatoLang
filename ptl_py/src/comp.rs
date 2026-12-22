@@ -1,0 +1,2163 @@
+//! Scope analysis and code generation: syntax tree to register bytecode.
+//!
+//! Operands (`u16`): `0..0x8000` a register of the frame, `0x8000..0xC000` a constant,
+//! `0xC000..` a module global. Destinations are registers or globals.
+use crate::ast::*;
+use crate::lex::SynErr;
+use crate::sym::{s, Interner, Sym};
+use std::collections::{HashMap, HashSet};
+
+pub const CONST: u16 = 0x8000;
+pub const GLOBAL: u16 = 0xC000;
+pub type Reg = u16;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Op {
+    Mov { d: Reg, a: Reg },
+    LoadK { d: Reg, k: u32 },
+    LoadDeref { d: Reg, c: Reg },
+    StoreDeref { c: Reg, a: Reg },
+    MakeCell { r: Reg },
+    LoadName { d: Reg, n: Sym },
+    StoreName { a: Reg, n: Sym },
+    DelName { n: Sym },
+    Check { r: Reg, n: Sym },
+    Unset { r: Reg },
+    DelGlobal { g: u16 },
+    DelDeref { c: Reg, n: Sym },
+    Add { d: Reg, a: Reg, b: Reg },
+    Sub { d: Reg, a: Reg, b: Reg },
+    Mul { d: Reg, a: Reg, b: Reg },
+    IAdd { d: Reg, a: Reg, b: Reg },
+    Bin { op: BinOp, d: Reg, a: Reg, b: Reg },
+    IBin { op: BinOp, d: Reg, a: Reg, b: Reg },
+    Cmp { op: CmpOp, d: Reg, a: Reg, b: Reg },
+    /// Jump to `t` when the comparison is `want`.
+    JCmp { op: CmpOp, want: bool, a: Reg, b: Reg, t: u32 },
+    Not { d: Reg, a: Reg },
+    Un { op: UnOp, d: Reg, a: Reg },
+    Jmp { t: u32 },
+    /// A backward jump (polls the budgets).
+    Loop { t: u32 },
+    JT { a: Reg, t: u32 },
+    JF { a: Reg, t: u32 },
+    GetAttr { d: Reg, a: Reg, n: Sym },
+    SetAttr { a: Reg, v: Reg, n: Sym },
+    DelAttr { a: Reg, n: Sym },
+    GetItem { d: Reg, a: Reg, i: Reg },
+    SetItem { a: Reg, i: Reg, v: Reg },
+    DelItem { a: Reg, i: Reg },
+    MkSlice { d: Reg, s: Reg },
+    List { d: Reg, s: Reg, n: u32 },
+    Tuple { d: Reg, s: Reg, n: u32 },
+    Set { d: Reg, s: Reg, n: u32 },
+    /// `n` key/value pairs from register `s`.
+    Dict { d: Reg, s: Reg, n: u32 },
+    ListAppend { l: Reg, a: Reg },
+    SetAdd { l: Reg, a: Reg },
+    DictPut { d: Reg, k: Reg, v: Reg },
+    ListExtend { l: Reg, a: Reg },
+    SetUpdate { l: Reg, a: Reg },
+    /// `call`: duplicate keys are an error (`f(**a, **b)`).
+    DictMerge { d: Reg, a: Reg, call: bool },
+    ListToTuple { d: Reg, a: Reg },
+    /// Callee in `s`, arguments after it.
+    Call { d: Reg, s: Reg, n: u16 },
+    CallKw { d: Reg, s: Reg, n: u16, kw: u32 },
+    CallMethod { d: Reg, s: Reg, n: u16, name: Sym },
+    /// Callee `f`, positional list `a`, keyword dict `k`.
+    CallEx { d: Reg, f: Reg, a: Reg, k: Reg },
+    Ret { a: Reg },
+    Yield { d: Reg, a: Reg },
+    /// Delegate to the iterator in `a` until it returns.
+    YieldFrom { d: Reg, a: Reg },
+    GetAwaitable { d: Reg, a: Reg },
+    GetIter { d: Reg, a: Reg },
+    GetYieldFromIter { d: Reg, a: Reg },
+    GetAiter { d: Reg, a: Reg },
+    GetAnext { d: Reg, a: Reg },
+    ForIter { d: Reg, it: Reg, t: u32 },
+    Unpack { s: Reg, n: u16, a: Reg },
+    UnpackEx { s: Reg, before: u16, after: u16, a: Reg },
+    /// Registers `s..s+3`: defaults tuple, keyword defaults dict, closure tuple (or unset).
+    MakeFunc { d: Reg, s: Reg, code: u32 },
+    /// Registers `s..s+3`: body function, bases list, keyword dict (or unset).
+    MakeClass { d: Reg, s: Reg, n: Sym },
+    SetAnnot { a: Reg, n: Sym },
+    Raise { a: Reg, c: Reg },
+    RaiseFrom { a: Reg, c: Reg },
+    RaiseBare,
+    Reraise { a: Reg },
+    AssertFail { a: Reg },
+    ExcMatch { d: Reg, e: Reg, t: Reg },
+    /// `except*`: `d` gets the matching group (or None) and `e` keeps the rest.
+    ExcStar { d: Reg, e: Reg, t: Reg },
+    PushExc { a: Reg },
+    PopExc,
+    WithEnter { d: Reg, m: Reg },
+    /// `e`: the exception, or the constant None. `d`: whether it is suppressed.
+    WithExit { d: Reg, m: Reg, e: Reg },
+    ExcInfo { s: Reg, e: Reg },
+    Format { d: Reg, a: Reg, spec: Reg, conv: u8 },
+    Concat { d: Reg, s: Reg, n: u16 },
+    Import { d: Reg, k: u32, level: u16, top: bool },
+    ImportFrom { d: Reg, m: Reg, n: Sym },
+    ImportStar { m: Reg },
+    MatchSeq { d: Reg, a: Reg, min: u16, exact: bool },
+    MatchItem { d: Reg, a: Reg, i: i32 },
+    MatchStar { d: Reg, a: Reg, before: u16, after: u16 },
+    MatchMapping { d: Reg, a: Reg },
+    MatchKey { d: Reg, a: Reg, k: Reg },
+    MatchRest { d: Reg, a: Reg, s: Reg, n: u16 },
+    MatchClass { d: Reg, a: Reg, c: Reg, n: u16 },
+    MatchAttr { d: Reg, a: Reg, n: Sym },
+    IsUnset { d: Reg, a: Reg },
+    TypeVar { d: Reg, n: Sym },
+    SetResult { a: Reg },
+    LoadLocals { d: Reg },
+    /// Lay the set in `d` out again, as a copy of itself.
+    SetCopy { d: Reg },
+    /// End of a statement in a unit that finalizes: clear the registers from `from` on.
+    Final { from: Reg },
+}
+
+/// One protected range: an exception at `start..end` jumps to `target` with the exception in
+/// `reg`. The deepest range that covers a position wins.
+#[derive(Clone, Copy, Debug)]
+pub struct Handler {
+    pub start: u32,
+    pub end: u32,
+    pub target: u32,
+    pub reg: Reg,
+    pub depth: u16,
+    /// Exceptions being handled at that point (`except` bodies around it).
+    pub handling: u16,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Code {
+    pub name: Sym,
+    pub qualname: String,
+    pub ops: Vec<Op>,
+    pub lines: Vec<(u32, u32)>,
+    pub consts: Vec<K>,
+    pub kwnames: Vec<Vec<Sym>>,
+    pub nregs: u16,
+    pub npos: u16,
+    pub npos_only: u16,
+    pub nkwonly: u16,
+    pub vararg: bool,
+    pub kwarg: bool,
+    /// Parameter names: positional, keyword-only, `*args`, `**kwargs` (registers 0..).
+    pub params: Vec<Sym>,
+    pub free_base: u16,
+    pub nfree: u16,
+    pub is_gen: bool,
+    pub is_async: bool,
+    pub is_class: bool,
+    pub handlers: Vec<Handler>,
+    /// Named registers, for messages and `locals()`: (register, name, is cell).
+    pub locals: Vec<(Reg, Sym, bool)>,
+    pub doc: Option<std::sync::Arc<str>>,
+    /// A code that builds the annotations dict (run on demand).
+    pub ann: Option<u32>,
+    /// No cells, no varargs, not a generator: the plain fast call path applies.
+    pub simple: bool,
+    pub line: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Unit {
+    pub codes: Vec<Code>,
+    pub main: usize,
+    /// The module's global slots, by name.
+    pub globals: Vec<Sym>,
+    /// Whether the last statement was an expression whose value the unit keeps.
+    pub captures: bool,
+    /// The session turn whose text this is (0: a program that runs once).
+    pub turn: u32,
+    /// Has `__del__` methods or generators with `try` / `with`.
+    pub finalize: bool,
+}
+
+impl Op {
+    fn sym_mut(&mut self) -> Option<&mut Sym> {
+        Some(match self {
+            Op::LoadName { n, .. } | Op::StoreName { n, .. } | Op::DelName { n } | Op::Check { n, .. } | Op::DelDeref { n, .. } | Op::GetAttr { n, .. } | Op::SetAttr { n, .. } | Op::DelAttr { n, .. } | Op::MakeClass { n, .. } | Op::SetAnnot { n, .. }
+            | Op::ImportFrom { n, .. } | Op::MatchAttr { n, .. } | Op::TypeVar { n, .. } | Op::CallMethod { name: n, .. } => n,
+            _ => return None,
+        })
+    }
+}
+impl Unit {
+    /// Renumber every name (library units are compiled once, with names of their own).
+    pub fn rename(&mut self, f: &dyn Fn(Sym) -> Sym) {
+        for n in &mut self.globals { *n = f(*n) }
+        for c in &mut self.codes {
+            c.name = f(c.name);
+            for o in &mut c.ops { if let Some(n) = o.sym_mut() { *n = f(*n) } }
+            for n in c.params.iter_mut().chain(c.kwnames.iter_mut().flatten()) { *n = f(*n) }
+            for l in &mut c.locals { l.1 = f(l.1) }
+        }
+    }
+}
+
+type C<T> = Result<T, SynErr>;
+fn err<T>(line: u32, col: u32, msg: impl Into<String>) -> C<T> {
+    Err(SynErr { kind: "SyntaxError", msg: msg.into(), line, col })
+}
+
+// ------------------------------------------------------------------------------------------- scopes
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind { Module, Func, Class, Comp }
+
+#[derive(Debug)]
+struct Scope {
+    kind: Kind,
+    parent: u32,
+    binds: Vec<Sym>,
+    bound: HashSet<Sym>,
+    globals: HashSet<Sym>,
+    nonlocals: HashSet<Sym>,
+    uses: Vec<Sym>,
+    used: HashSet<Sym>,
+    cells: HashSet<Sym>,
+    frees: Vec<Sym>,
+    deleted: HashSet<Sym>,
+    has_yield: bool,
+    has_walrus: bool,
+    uses_locals: bool,
+    /// Has `try` or `with`.
+    protects: bool,
+}
+
+struct Scopes {
+    m: HashMap<u32, Scope>,
+    order: Vec<u32>,
+    cur: u32,
+}
+
+const ANN: u32 = 0x8000_0000;
+
+impl Scopes {
+    fn push(&mut self, id: u32, kind: Kind) -> u32 {
+        let parent = self.cur;
+        self.push_in(id, kind, parent)
+    }
+    fn push_in(&mut self, id: u32, kind: Kind, parent: u32) -> u32 {
+        let sc = Scope {
+            kind, parent, binds: vec![], bound: HashSet::new(), globals: HashSet::new(), nonlocals: HashSet::new(), uses: vec![], used: HashSet::new(),
+            cells: HashSet::new(), frees: vec![], deleted: HashSet::new(), has_yield: false, has_walrus: false, uses_locals: false, protects: false,
+        };
+        self.m.insert(id, sc);
+        self.order.push(id);
+        std::mem::replace(&mut self.cur, id)
+    }
+    fn sc(&mut self) -> &mut Scope { self.m.get_mut(&self.cur).expect("scope") }
+    fn bind(&mut self, n: Sym) {
+        let c = self.sc();
+        if c.globals.contains(&n) || c.nonlocals.contains(&n) { return }
+        if c.bound.insert(n) { c.binds.push(n) }
+    }
+    fn usef(&mut self, n: Sym) {
+        let c = self.sc();
+        if c.used.insert(n) { c.uses.push(n) }
+    }
+
+    fn body(&mut self, b: &[S]) -> C<()> {
+        for x in b { self.stmt(x)? }
+        Ok(())
+    }
+    fn stmt(&mut self, x: &S) -> C<()> {
+        match &x.k {
+            Sk::Expr(e) => self.expr(e)?,
+            Sk::Assign(ts, v) => { self.expr(v)?; for t in ts { self.target(t)? } }
+            Sk::Aug(t, _, v) => { self.expr(t)?; self.expr(v)?; self.target(t)? }
+            Sk::Ann(t, a, v) => {
+                if self.sc().kind == Kind::Class { self.expr(a)? }
+                if let Some(v) = v { self.expr(v)? }
+                if v.is_some() || matches!(t.k, Ek::Name(_)) { self.target(t)? }
+            }
+            Sk::If(arms, o) => { for (c, b) in arms { self.expr(c)?; self.body(b)? } self.body(o)? }
+            Sk::While(c, b, o) => { self.expr(c)?; self.body(b)?; self.body(o)? }
+            Sk::For { target, iter, body, orelse, .. } => { self.expr(iter)?; self.target(target)?; self.body(body)?; self.body(orelse)? }
+            Sk::Def(f) => {
+                for t in &f.tparams { self.bind(*t) }
+                self.func(f)?;
+                self.bind(f.name);
+            }
+            Sk::Class(c) => {
+                for t in &c.tparams { self.bind(*t) }
+                for d in &c.decorators { self.expr(d)? }
+                for a in &c.args { self.arg(a)? }
+                let old = self.push(c.id, Kind::Class);
+                self.body(&c.body)?;
+                self.cur = old;
+                self.bind(c.name);
+            }
+            Sk::Return(e) => {
+                let k = self.sc().kind;
+                if k != Kind::Func { return err(x.line, x.col, "'return' outside function") }
+                if let Some(e) = e { self.expr(e)? }
+            }
+            Sk::Raise(a, b) => { for e in [a, b].into_iter().flatten() { self.expr(e)? } }
+            Sk::Try { body, handlers, orelse, fin, .. } => {
+                self.sc().protects = true;
+                self.body(body)?;
+                for h in handlers {
+                    if let Some(t) = &h.ty { self.expr(t)? }
+                    if let Some(n) = h.name { self.bind(n); self.sc().deleted.insert(n); }
+                    self.body(&h.body)?;
+                }
+                self.body(orelse)?;
+                self.body(fin)?;
+            }
+            Sk::With(items, b, _) => {
+                self.sc().protects = true;
+                for (e, t) in items { self.expr(e)?; if let Some(t) = t { self.target(t)? } }
+                self.body(b)?;
+            }
+            Sk::Import(xs) => for (m, a) in xs { self.bind(a.unwrap_or(m[0])) },
+            Sk::From(_, _, names) => if let Some(ns) = names { for (n, a) in ns { self.bind(a.unwrap_or(*n)) } },
+            Sk::Global(ns) => for n in ns {
+                if self.sc().bound.contains(n) && self.sc().kind != Kind::Module { return err(x.line, x.col, format!("name '\u{1}{n}\u{2}' is assigned to before global declaration")) }
+                if self.sc().used.contains(n) && self.sc().kind != Kind::Module { return err(x.line, x.col, format!("name '\u{1}{n}\u{2}' is used prior to global declaration")) }
+                self.sc().globals.insert(*n);
+            },
+            Sk::Nonlocal(ns) => for n in ns {
+                if self.sc().kind == Kind::Module { return err(x.line, x.col, "nonlocal declaration not allowed at module level") }
+                if self.sc().bound.contains(n) { return err(x.line, x.col, format!("name '\u{1}{n}\u{2}' is assigned to before nonlocal declaration")) }
+                // the name must exist in an enclosing function
+                let mut p = self.sc().parent;
+                let mut found = false;
+                while let Some(sc) = self.m.get(&p) {
+                    if sc.kind == Kind::Module { break }
+                    if sc.kind != Kind::Class && (sc.bound.contains(n) || sc.nonlocals.contains(n)) { found = true; break }
+                    p = sc.parent;
+                }
+                if !found {
+                    // it may be bound later in the enclosing function: checked again when resolving
+                    self.sc().uses.push(*n);
+                }
+                self.sc().nonlocals.insert(*n);
+                self.usef(*n);
+            },
+            Sk::Del(xs) => for t in xs { self.del(t)? },
+            Sk::Assert(a, b) => { self.expr(a)?; if let Some(b) = b { self.expr(b)? } }
+            Sk::Match(e, cases) => {
+                self.expr(e)?;
+                for c in cases { self.pat(&c.pat)?; if let Some(g) = &c.guard { self.expr(g)? } self.body(&c.body)? }
+            }
+            Sk::TypeAlias(n, _) => self.bind(*n),
+            Sk::Pass | Sk::Break | Sk::Continue => {}
+        }
+        Ok(())
+    }
+    fn del(&mut self, t: &E) -> C<()> {
+        match &t.k {
+            Ek::Name(n) => { self.bind(*n); self.sc().deleted.insert(*n); self.usef(*n); Ok(()) }
+            Ek::Tuple(xs) | Ek::List(xs) => xs.iter().try_for_each(|x| self.del(x)),
+            _ => self.expr(t),
+        }
+    }
+    fn target(&mut self, t: &E) -> C<()> {
+        match &t.k {
+            Ek::Name(n) => { self.bind(*n); Ok(()) }
+            Ek::Tuple(xs) | Ek::List(xs) => xs.iter().try_for_each(|x| self.target(x)),
+            Ek::Star(x) => self.target(x),
+            _ => self.expr(t),
+        }
+    }
+    fn pat(&mut self, p: &Pat) -> C<()> {
+        match p {
+            Pat::Wild | Pat::Star(None) => {}
+            Pat::Capture(n) | Pat::Star(Some(n)) => self.bind(*n),
+            Pat::Value(e) => self.expr(e)?,
+            Pat::Seq(xs) | Pat::Or(xs) => for x in xs { self.pat(x)? },
+            Pat::Map(xs, r) => { for (k, x) in xs { self.expr(k)?; self.pat(x)? } if let Some(r) = r { self.bind(*r) } }
+            Pat::Class(c, a, k) => { self.expr(c)?; for x in a { self.pat(x)? } for (_, x) in k { self.pat(x)? } }
+            Pat::As(x, n) => { self.pat(x)?; self.bind(*n) }
+        }
+        Ok(())
+    }
+    fn arg(&mut self, a: &Arg) -> C<()> { match a { Arg::Pos(e) | Arg::Star(e) | Arg::Kw(_, e) | Arg::DStar(e) => self.expr(e) } }
+
+    fn func(&mut self, f: &Func) -> C<()> {
+        for d in &f.decorators { self.expr(d)? }
+        for p in f.params.pos.iter().chain(&f.params.kwonly) { if let Some(d) = &p.default { self.expr(d)? } }
+        let old = self.push(f.id, Kind::Func);
+        for p in f.params.pos.iter().chain(&f.params.kwonly).chain(&f.params.vararg).chain(&f.params.kwarg) { self.bind(p.name) }
+        self.body(&f.body)?;
+        self.cur = old;
+        if annotated(f) {
+            // annotations resolve against the module only, in their own thunk
+            let old = self.push_in(f.id | ANN, Kind::Func, 0);
+            for a in ann_list(f) { self.expr(a.1)? }
+            self.cur = old;
+        }
+        Ok(())
+    }
+
+    fn expr(&mut self, e: &E) -> C<()> {
+        match &e.k {
+            Ek::Const(_) => {}
+            Ek::Name(n) => {
+                self.usef(*n);
+                if *n == s::super_ { self.usef(s::__class__) }
+                if *n == s::locals || *n == s::vars || *n == s::dir || *n == s::eval || *n == s::exec { self.sc().uses_locals = true }
+            }
+            Ek::FStr(ps) => self.fparts(ps)?,
+            Ek::Bin(_, a, b) => { self.expr(a)?; self.expr(b)? }
+            Ek::Un(_, a) | Ek::Star(a) | Ek::Attr(a, _) => self.expr(a)?,
+            Ek::Bool(_, xs) | Ek::List(xs) | Ek::Tuple(xs) | Ek::Set(xs) => for x in xs { self.expr(x)? },
+            Ek::Cmp(a, xs) => { self.expr(a)?; for (_, x) in xs { self.expr(x)? } }
+            Ek::Call(f, args) => { self.expr(f)?; for a in args { self.arg(a)? } }
+            Ek::Index(a, b) => { self.expr(a)?; self.expr(b)? }
+            Ek::Slice(a, b, c) => for x in [a, b, c].into_iter().flatten() { self.expr(x)? },
+            Ek::Dict(xs) => for (k, v) in xs { if let Some(k) = k { self.expr(k)? } self.expr(v)? },
+            Ek::Lambda(f) => self.func(f)?,
+            Ek::IfExp(t) => { self.expr(&t.0)?; self.expr(&t.1)?; self.expr(&t.2)? }
+            Ek::Comp(c) => {
+                self.expr(&c.gens[0].iter)?;
+                let old = self.push(c.id, if c.kind == CompKind::Gen { Kind::Func } else { Kind::Comp });
+                if c.kind == CompKind::Gen { self.bind(s::dot0) }
+                for (i, g) in c.gens.iter().enumerate() {
+                    if i > 0 { self.expr(&g.iter)? }
+                    self.target(&g.target)?;
+                    for x in &g.ifs { self.expr(x)? }
+                }
+                self.expr(&c.elt)?;
+                if let Some(v) = &c.val { self.expr(v)? }
+                self.cur = old;
+            }
+            Ek::Yield(x) => {
+                if !self.in_func() { return err(e.line, e.col, "'yield' outside function") }
+                self.mark_yield();
+                if let Some(x) = x { self.expr(x)? }
+            }
+            Ek::YieldFrom(x) => {
+                if !self.in_func() { return err(e.line, e.col, "'yield from' outside function") }
+                self.mark_yield();
+                self.expr(x)?;
+            }
+            Ek::Await(x) => {
+                if !self.in_func() { return err(e.line, e.col, "'await' outside function") }
+                self.expr(x)?;
+            }
+            Ek::Walrus(n, v) => {
+                self.expr(v)?;
+                // binds in the nearest scope that is not a comprehension
+                let cur = self.cur;
+                let mut p = cur;
+                while let Some(sc) = self.m.get(&p) {
+                    let comp = sc.kind == Kind::Comp || (sc.kind == Kind::Func && sc.bound.contains(&s::dot0));
+                    if !comp { break }
+                    p = sc.parent;
+                }
+                self.cur = p;
+                self.bind(*n);
+                self.sc().has_walrus = true;
+                self.cur = cur;
+                self.sc().has_walrus = true;
+                if p != cur { self.usef(*n) }
+            }
+        }
+        Ok(())
+    }
+    fn in_func(&self) -> bool {
+        let mut p = self.cur;
+        while let Some(sc) = self.m.get(&p) {
+            match sc.kind { Kind::Func => return true, Kind::Comp => p = sc.parent, _ => return false }
+        }
+        false
+    }
+    fn mark_yield(&mut self) {
+        let mut p = self.cur;
+        while let Some(sc) = self.m.get_mut(&p) {
+            if sc.kind != Kind::Comp { sc.has_yield = true; return }
+            p = sc.parent;
+        }
+    }
+    fn fparts(&mut self, ps: &[FPart]) -> C<()> {
+        for p in ps { if let FPart::Expr { e, spec, .. } = p { self.expr(e)?; self.fparts(spec)? } }
+        Ok(())
+    }
+
+    /// The real frame a scope runs in (list/set/dict comprehensions run inline).
+    fn frame(&self, mut id: u32) -> u32 {
+        while let Some(sc) = self.m.get(&id) {
+            if sc.kind != Kind::Comp { break }
+            id = sc.parent;
+        }
+        id
+    }
+
+    /// Find which names are captured (cells) and which each function takes from outside.
+    fn resolve(&mut self) -> C<()> {
+        for id in self.order.clone() {
+            let sc = &self.m[&id];
+            let uses = sc.uses.clone();
+            for n in uses {
+                let sc = &self.m[&id];
+                if sc.globals.contains(&n) || (sc.bound.contains(&n) && !sc.nonlocals.contains(&n)) { continue }
+                if sc.kind == Kind::Module { continue }
+                let nl = sc.nonlocals.contains(&n);
+                let me = self.frame(id);
+                let mut p = sc.parent;
+                let mut def = None;
+                while let Some(x) = self.m.get(&p) {
+                    if x.kind == Kind::Module { break }
+                    if x.kind == Kind::Class {
+                        // a comprehension directly in a class body does not see class names
+                        if n == s::__class__ { def = Some(p); break }
+                    } else {
+                        if x.globals.contains(&n) { break }
+                        if x.bound.contains(&n) { def = Some(p); break }
+                    }
+                    p = x.parent;
+                }
+                let Some(d) = def else {
+                    if nl { return err(0, 0, format!("no binding for nonlocal '\u{1}{n}\u{2}' found")) }
+                    continue;
+                };
+                let df = self.frame(d);
+                if df == me { continue }
+                self.m.get_mut(&d).unwrap().cells.insert(n);
+                let mut f = me;
+                while f != df {
+                    let sc = self.m.get_mut(&f).unwrap();
+                    if !sc.frees.contains(&n) { sc.frees.push(n) }
+                    let p = sc.parent;
+                    f = self.frame(p);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn annotated(f: &Func) -> bool { !f.is_lambda && !ann_list(f).is_empty() }
+fn ann_list(f: &Func) -> Vec<(Sym, &E)> {
+    let mut v: Vec<(Sym, &E)> = vec![];
+    for p in f.params.pos.iter().chain(&f.params.vararg).chain(&f.params.kwonly).chain(&f.params.kwarg) {
+        if let Some(a) = &p.ann { v.push((p.name, a)) }
+    }
+    if let Some(r) = &f.returns { v.push((s::kw_return, r)) }
+    v
+}
+
+// ------------------------------------------------------------------------------------------ codegen
+
+#[derive(Clone, Copy, Debug)]
+enum Var { Reg(Reg), Cell(Reg), Global(u16), Name }
+
+enum Block<'a> {
+    Loop { brk: u32, cont: u32 },
+    /// A `try` whose handlers cover the code (nothing to run when leaving).
+    Except { seg: Seg },
+    Finally { body: &'a [S], seg: Seg },
+    With { m: Reg, is_async: bool, seg: Seg },
+    /// An `except` body: leaving pops the handled exception (and unbinds its name).
+    Handling { name: Option<Sym> },
+}
+#[derive(Clone, Copy)]
+struct Seg { start: Option<u32>, target: u32, reg: Reg, depth: u16, handling: u16 }
+
+struct Fun<'a> {
+    scope: u32,
+    code: Code,
+    regs: HashMap<Sym, Reg>,
+    comps: Vec<(u32, HashMap<Sym, Reg>)>,
+    next: Reg,
+    labels: Vec<u32>,
+    blocks: Vec<Block<'a>>,
+    bound: HashSet<Reg>,
+    walrus: bool,
+    kmap: HashMap<KKey, u16>,
+    pos: (u32, u32),
+    is_async: bool,
+    qual: String,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum KKey { None, Bool(bool), Int(i64), Float(u64), Str(std::sync::Arc<str>), Ellipsis }
+
+pub struct Opts { pub capture: bool }
+
+struct Gen<'a, 'n> {
+    names: &'n mut Interner,
+    sc: Scopes,
+    codes: Vec<Code>,
+    globals: Vec<Sym>,
+    gmap: HashMap<Sym, u16>,
+    f: Vec<Fun<'a>>,
+    future_ann: bool,
+    captures: bool,
+    finalize: bool,
+}
+
+/// Compile a module body. `globals`: slots an earlier unit of the same module already uses.
+pub fn compile(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) -> C<Unit> {
+    let r = compile_inner(body, names, globals, opts);
+    r.map_err(|mut e| {
+        // names in messages were written as marked ids
+        while let (Some(a), Some(b)) = (e.msg.find('\u{1}'), e.msg.find('\u{2}')) {
+            let id: u32 = e.msg[a + 1..b].parse().unwrap_or(0);
+            let n = names.name(id).to_string();
+            e.msg.replace_range(a..=b, &n);
+        }
+        e
+    })
+}
+
+fn compile_inner(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) -> C<Unit> {
+    let mut sc = Scopes { m: HashMap::new(), order: vec![], cur: 0 };
+    sc.push(0, Kind::Module);
+    sc.cur = 0;
+    sc.body(body)?;
+    sc.resolve()?;
+    let gmap = globals.iter().enumerate().map(|(i, n)| (*n, i as u16)).collect();
+    let future_ann = body.iter().any(|x| matches!(&x.k, Sk::From(m, 0, Some(ns)) if m.len() == 1 && names.name(m[0]) == "__future__" && ns.iter().any(|n| names.name(n.0) == "annotations")));
+    let finalize = sc.m.values().any(|x| x.has_yield && x.protects || x.kind == Kind::Class && x.bound.contains(&s::__del__));
+    let mut g = Gen { names, sc, codes: vec![], globals, gmap, f: vec![], future_ann, captures: false, finalize };
+    g.enter(0, s::module_name, String::new(), false);
+    let n = body.len();
+    for (i, x) in body.iter().enumerate() {
+        if opts.capture && i + 1 == n {
+            if let Sk::Expr(e) = &x.k {
+                g.at(x.line, x.col);
+                let r = g.expr(e)?;
+                g.op(Op::SetResult { a: r });
+                g.captures = true;
+                continue;
+            }
+        }
+        g.stmt(x)?;
+    }
+    let k = g.konst(K::None)?;
+    g.op(Op::Ret { a: k });
+    let doc = docstring(body);
+    let main = g.leave(doc)?;
+    Ok(Unit { codes: g.codes, main, globals: g.globals, captures: g.captures, turn: 0, finalize })
+}
+
+fn docstring(b: &[S]) -> Option<std::sync::Arc<str>> {
+    match b.first() { Some(S { k: Sk::Expr(E { k: Ek::Const(K::Str(t)), .. }), .. }) => Some(t.clone()), _ => None }
+}
+
+impl<'a> Gen<'a, '_> {
+    fn fun(&mut self) -> &mut Fun<'a> { self.f.last_mut().expect("function") }
+    fn fr(&self) -> &Fun<'a> { self.f.last().expect("function") }
+    fn at(&mut self, line: u32, col: u32) { self.fun().pos = (line, col) }
+    fn op(&mut self, o: Op) { let f = self.fun(); f.code.ops.push(o); let p = f.pos; f.code.lines.push(p) }
+    fn pc(&self) -> u32 { self.fr().code.ops.len() as u32 }
+    fn fail<T>(&self, msg: impl Into<String>) -> C<T> { let p = self.fr().pos; err(p.0, p.1, msg) }
+
+    fn enter(&mut self, scope: u32, name: Sym, qual: String, is_async: bool) {
+        let sc = &self.sc.m[&scope];
+        let walrus = sc.has_walrus;
+        let code = Code { name, qualname: qual.clone(), is_async, line: 0, ..Default::default() };
+        self.f.push(Fun { scope, code, regs: HashMap::new(), comps: vec![], next: 0, labels: vec![], blocks: vec![], bound: HashSet::new(), walrus, kmap: HashMap::new(), pos: (0, 0), is_async, qual });
+    }
+    /// Finish the function: resolve labels and store it. Returns its index.
+    fn leave(&mut self, doc: Option<std::sync::Arc<str>>) -> C<usize> {
+        let f = self.f.pop().expect("function");
+        let mut c = f.code;
+        let l = &f.labels;
+        for o in &mut c.ops {
+            match o {
+                Op::Jmp { t } | Op::Loop { t } | Op::JT { t, .. } | Op::JF { t, .. } | Op::JCmp { t, .. } | Op::ForIter { t, .. } => *t = l[*t as usize],
+                _ => {}
+            }
+        }
+        for h in &mut c.handlers { h.target = l[h.target as usize] }
+        c.handlers.retain(|h| h.start < h.end);
+        c.doc = doc;
+        c.nregs = c.nregs.max(f.next);
+        self.codes.push(c);
+        if self.codes.len() > 60_000 { return err(0, 0, "too many functions") }
+        Ok(self.codes.len() - 1)
+    }
+
+    fn tmp(&mut self) -> C<Reg> { self.tmps(1) }
+    fn tmps(&mut self, n: usize) -> C<Reg> {
+        let f = self.fun();
+        let r = f.next;
+        let e = r as usize + n;
+        if e >= CONST as usize - 1 { return self.fail("too many values in one function") }
+        f.next = e as u16;
+        f.code.nregs = f.code.nregs.max(f.next);
+        Ok(r)
+    }
+    fn mark(&self) -> Reg { self.fr().next }
+    fn release(&mut self, m: Reg) { self.fun().next = m }
+
+    fn label(&mut self) -> u32 { let f = self.fun(); f.labels.push(u32::MAX); f.labels.len() as u32 - 1 }
+    fn here(&mut self, l: u32) { let pc = self.pc(); self.fun().labels[l as usize] = pc }
+
+    fn konst(&mut self, k: K) -> C<Reg> {
+        let key = match &k {
+            K::None => Some(KKey::None), K::Bool(b) => Some(KKey::Bool(*b)), K::Int(n) => Some(KKey::Int(*n)), K::Float(f) => Some(KKey::Float(f.to_bits())),
+            K::Str(t) => Some(KKey::Str(t.clone())), K::Ellipsis => Some(KKey::Ellipsis), _ => None,
+        };
+        if let Some(k) = &key { if let Some(i) = self.fr().kmap.get(k) { return Ok(CONST + i) } }
+        let i = self.fr().code.consts.len();
+        self.fun().code.consts.push(k);
+        if i >= 0x4000 {
+            let d = self.tmp()?;
+            self.op(Op::LoadK { d, k: i as u32 });
+            return Ok(d);
+        }
+        if let Some(k) = key { self.fun().kmap.insert(k, i as u16); }
+        Ok(CONST + i as u16)
+    }
+    fn const_index(&mut self, k: K) -> u32 { let c = &mut self.fun().code.consts; c.push(k); c.len() as u32 - 1 }
+
+    fn global(&mut self, n: Sym) -> C<u16> {
+        if let Some(g) = self.gmap.get(&n) { return Ok(GLOBAL + g) }
+        let i = self.globals.len();
+        if i >= 0x3fff { return self.fail("too many global names") }
+        self.globals.push(n);
+        self.gmap.insert(n, i as u16);
+        Ok(GLOBAL + i as u16)
+    }
+
+    fn var(&mut self, n: Sym) -> C<Var> {
+        let f = self.fr();
+        let in_comp = !f.comps.is_empty();
+        for (id, m) in f.comps.iter().rev() {
+            if let Some(r) = m.get(&n) {
+                return Ok(if self.sc.m[id].cells.contains(&n) { Var::Cell(*r) } else { Var::Reg(*r) });
+            }
+        }
+        let sc = &self.sc.m[&f.scope];
+        if sc.kind == Kind::Module || sc.globals.contains(&n) { return Ok(Var::Global(self.global(n)?)) }
+        if sc.kind == Kind::Class {
+            if sc.frees.contains(&n) { return Ok(Var::Cell(f.regs[&n])) }
+            if sc.bound.contains(&n) && !in_comp { return Ok(Var::Name) }
+            return Ok(Var::Global(self.global(n)?));
+        }
+        if let Some(r) = f.regs.get(&n) {
+            return Ok(if sc.cells.contains(&n) || sc.frees.contains(&n) { Var::Cell(*r) } else { Var::Reg(*r) });
+        }
+        Ok(Var::Global(self.global(n)?))
+    }
+
+    /// Read a name as an operand. `later`: other operands run before it is used.
+    fn read(&mut self, n: Sym, later: bool) -> C<Reg> {
+        match self.var(n)? {
+            Var::Reg(r) => {
+                let deleted = { let f = self.fr(); self.sc.m[&f.scope].deleted.contains(&n) };
+                if deleted || !self.fr().bound.contains(&r) {
+                    self.op(Op::Check { r, n });
+                    if !deleted { self.fun().bound.insert(r); }
+                }
+                if later && self.fr().walrus {
+                    let d = self.tmp()?;
+                    self.op(Op::Mov { d, a: r });
+                    return Ok(d);
+                }
+                Ok(r)
+            }
+            Var::Cell(c) => { let d = self.tmp()?; self.op(Op::LoadDeref { d, c }); Ok(d) }
+            Var::Global(g) => {
+                if later { let d = self.tmp()?; self.op(Op::Mov { d, a: g }); return Ok(d) }
+                Ok(g)
+            }
+            Var::Name => { let d = self.tmp()?; self.op(Op::LoadName { d, n }); Ok(d) }
+        }
+    }
+    fn store(&mut self, n: Sym, a: Reg) -> C<()> {
+        match self.var(n)? {
+            Var::Reg(r) => { if r != a { self.op(Op::Mov { d: r, a }) } self.fun().bound.insert(r); }
+            Var::Cell(c) => self.op(Op::StoreDeref { c, a }),
+            Var::Global(g) => self.op(Op::Mov { d: g, a }),
+            Var::Name => self.op(Op::StoreName { a, n }),
+        }
+        Ok(())
+    }
+    fn unbind(&mut self, n: Sym) -> C<()> {
+        match self.var(n)? {
+            Var::Reg(r) => { self.op(Op::Unset { r }); self.fun().bound.remove(&r); }
+            Var::Cell(c) => self.op(Op::DelDeref { c, n: 0 }),
+            Var::Global(g) => self.op(Op::Unset { r: g }),
+            Var::Name => self.op(Op::Unset { r: GLOBAL - 1 }),
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------- expressions
+
+    /// Evaluate into any operand: a local, constant, global, or a fresh temporary.
+    fn expr(&mut self, e: &'a E) -> C<Reg> { self.operand(e, false) }
+
+    fn operand(&mut self, e: &'a E, later: bool) -> C<Reg> {
+        match &e.k {
+            Ek::Const(k) => self.konst(k.clone()),
+            Ek::Name(n) => { self.at(e.line, e.col); self.read(*n, later) }
+            _ => {
+                if let Some(k) = fold(e) { return self.konst(k) }
+                let d = self.tmp()?;
+                self.expr_to(e, d)?;
+                Ok(d)
+            }
+        }
+    }
+    fn simple(e: &E) -> bool { matches!(e.k, Ek::Const(_) | Ek::Name(_)) }
+
+    /// Evaluate into register (or global) `d`.
+    fn expr_to(&mut self, e: &'a E, d: Reg) -> C<()> {
+        let m = self.mark();
+        self.at(e.line, e.col);
+        match &e.k {
+            // a global that names itself still needs the copy: the value may come from the builtins, or be missing
+            Ek::Const(_) | Ek::Name(_) => { let a = self.expr(e)?; if a != d || (matches!(e.k, Ek::Name(_)) && a >= CONST) { self.op(Op::Mov { d, a }) } }
+            Ek::Bin(op, a, b) => {
+                if let Some(k) = fold(e) { let a = self.konst(k)?; self.op(Op::Mov { d, a }); return Ok(()) }
+                let ra = self.operand(a, !Self::simple(b))?;
+                let rb = self.expr(b)?;
+                self.at(e.line, e.col);
+                self.op(match op {
+                    BinOp::Add => Op::Add { d, a: ra, b: rb },
+                    BinOp::Sub => Op::Sub { d, a: ra, b: rb },
+                    BinOp::Mul => Op::Mul { d, a: ra, b: rb },
+                    op => Op::Bin { op: *op, d, a: ra, b: rb },
+                });
+            }
+            Ek::Un(UnOp::Not, a) => { let a = self.expr(a)?; self.op(Op::Not { d, a }) }
+            Ek::Un(op, a) => { let a = self.expr(a)?; self.at(e.line, e.col); self.op(Op::Un { op: *op, d, a }) }
+            Ek::Bool(and, xs) => {
+                // evaluate into a temporary: `d` may be read by a later operand (`x = x and y`)
+                let t = self.tmp()?;
+                let end = self.label();
+                for (i, x) in xs.iter().enumerate() {
+                    let before = self.fr().bound.clone();
+                    self.expr_to(x, t)?;
+                    if i > 0 { self.fun().bound = before }
+                    if i + 1 < xs.len() { self.op(if *and { Op::JF { a: t, t: end } } else { Op::JT { a: t, t: end } }) }
+                }
+                self.here(end);
+                self.op(Op::Mov { d, a: t });
+            }
+            Ek::Cmp(a, ops) if ops.len() == 1 => {
+                let (op, b) = &ops[0];
+                let ra = self.operand(a, !Self::simple(b))?;
+                let rb = self.expr(b)?;
+                self.at(e.line, e.col);
+                self.op(Op::Cmp { op: *op, d, a: ra, b: rb });
+            }
+            Ek::Cmp(a, ops) => {
+                let end = self.label();
+                let t = self.tmp()?;
+                let mut l = self.operand(a, true)?;
+                for (i, (op, b)) in ops.iter().enumerate() {
+                    let r = self.operand(b, true)?;
+                    self.at(e.line, e.col);
+                    self.op(Op::Cmp { op: *op, d: t, a: l, b: r });
+                    if i + 1 < ops.len() { self.op(Op::JF { a: t, t: end }) }
+                    l = r;
+                }
+                self.here(end);
+                self.op(Op::Mov { d, a: t });
+            }
+            Ek::IfExp(t) => {
+                let (els, end) = (self.label(), self.label());
+                let r = self.tmp()?;
+                self.cond(&t.0, false, els)?;
+                let before = self.fr().bound.clone();
+                self.expr_to(&t.1, r)?;
+                self.op(Op::Jmp { t: end });
+                self.here(els);
+                self.fun().bound = before.clone();
+                self.expr_to(&t.2, r)?;
+                self.here(end);
+                self.fun().bound = before;
+                self.op(Op::Mov { d, a: r });
+            }
+            Ek::Attr(a, n) => { let a = self.expr(a)?; self.at(e.line, e.col); let n = self.mangle(*n); self.op(Op::GetAttr { d, a, n }) }
+            Ek::Index(a, i) => {
+                let ra = self.operand(a, !Self::simple(i))?;
+                let ri = self.expr(i)?;
+                self.at(e.line, e.col);
+                self.op(Op::GetItem { d, a: ra, i: ri });
+            }
+            Ek::Slice(a, b, c) => {
+                let r = self.tmps(3)?;
+                for (i, x) in [a, b, c].into_iter().enumerate() {
+                    match x {
+                        Some(x) => self.expr_to(x, r + i as u16)?,
+                        None => { let k = self.konst(K::None)?; self.op(Op::Mov { d: r + i as u16, a: k }) }
+                    }
+                }
+                self.op(Op::MkSlice { d, s: r });
+            }
+            Ek::List(xs) => self.seq(xs, d, 0)?,
+            Ek::Tuple(xs) => {
+                if let Some(k) = fold(e) { let a = self.konst(k)?; self.op(Op::Mov { d, a }); return Ok(()) }
+                self.seq(xs, d, 1)?
+            }
+            Ek::Set(xs) => {
+                self.seq(xs, d, 2)?;
+                // CPython builds a display of 3 or more constants as a copy of a constant set,
+                // which gives another order when keys collide
+                fn constant(x: &E) -> bool { match &x.k { Ek::Const(_) => true, Ek::Un(_, x) => matches!(x.k, Ek::Const(_)), Ek::Tuple(xs) => xs.iter().all(constant), _ => false } }
+                if xs.len() > 2 && xs.iter().all(constant) { self.op(Op::SetCopy { d }) }
+            }
+            Ek::Dict(xs) => self.dict(xs, d)?,
+            Ek::FStr(ps) => self.fstr(ps, d)?,
+            Ek::Call(f, args) => self.call(e, f, args, d)?,
+            Ek::Lambda(f) => self.func(f, d)?,
+            Ek::Comp(c) => self.comp(c, d)?,
+            Ek::Walrus(n, v) => {
+                let t = self.tmp()?;
+                self.expr_to(v, t)?;
+                self.store_outer(*n, t)?;
+                self.op(Op::Mov { d, a: t });
+            }
+            Ek::Yield(x) => {
+                let a = match x { Some(x) => self.expr(x)?, None => self.konst(K::None)? };
+                self.at(e.line, e.col);
+                self.op(Op::Yield { d, a });
+            }
+            Ek::YieldFrom(x) => {
+                if self.fr().is_async { return err(e.line, e.col, "'yield from' inside async function") }
+                let t = self.tmp()?;
+                let a = self.expr(x)?;
+                self.at(e.line, e.col);
+                self.op(Op::GetYieldFromIter { d: t, a });
+                self.op(Op::YieldFrom { d, a: t });
+            }
+            Ek::Await(x) => {
+                if !self.fr().is_async { return err(e.line, e.col, "'await' outside async function") }
+                let a = self.expr(x)?;
+                self.at(e.line, e.col);
+                self.await_(d, a)?;
+            }
+            Ek::Star(_) => return err(e.line, e.col, "can't use starred expression here"),
+        }
+        self.release(m);
+        Ok(())
+    }
+
+    fn await_(&mut self, d: Reg, a: Reg) -> C<()> {
+        let t = self.tmp()?;
+        self.op(Op::GetAwaitable { d: t, a });
+        self.op(Op::YieldFrom { d, a: t });
+        Ok(())
+    }
+
+    /// A walrus target: past the comprehensions around it.
+    fn store_outer(&mut self, n: Sym, a: Reg) -> C<()> {
+        let comps = std::mem::take(&mut self.fun().comps);
+        let r = self.store(n, a);
+        // the comprehension may run zero times
+        if !comps.is_empty() { if let Ok(Var::Reg(r)) = self.var(n) { self.fun().bound.remove(&r); } }
+        self.fun().comps = comps;
+        r
+    }
+
+    fn mangle(&mut self, n: Sym) -> Sym {
+        let t = self.names.name(n);
+        if !t.starts_with("__") || t.ends_with("__") || t.contains('.') { return n }
+        // the innermost enclosing class
+        let cls = self.f.iter().rev().find(|f| self.sc.m[&f.scope].kind == Kind::Class).map(|f| f.code.name);
+        match cls {
+            Some(c) => {
+                let c = self.names.name(c).trim_start_matches('_').to_string();
+                if c.is_empty() { return n }
+                let m = format!("_{c}{}", self.names.name(n));
+                self.names.sym(&m)
+            }
+            None => n,
+        }
+    }
+
+    fn seq(&mut self, xs: &'a [E], d: Reg, kind: u8) -> C<()> {
+        let star = xs.iter().any(|x| matches!(x.k, Ek::Star(_)));
+        if !star && xs.len() <= 64 {
+            let r = self.tmps(xs.len())?;
+            for (i, x) in xs.iter().enumerate() { self.expr_to(x, r + i as u16)? }
+            let n = xs.len() as u32;
+            self.op(match kind { 0 => Op::List { d, s: r, n }, 1 => Op::Tuple { d, s: r, n }, _ => Op::Set { d, s: r, n } });
+            return Ok(());
+        }
+        let l = self.tmp()?;
+        self.op(if kind == 2 { Op::Set { d: l, s: 0, n: 0 } } else { Op::List { d: l, s: 0, n: 0 } });
+        for x in xs {
+            let m = self.mark();
+            if let Ek::Star(x) = &x.k {
+                let a = self.expr(x)?;
+                self.op(if kind == 2 { Op::SetUpdate { l, a } } else { Op::ListExtend { l, a } });
+            } else {
+                let a = self.expr(x)?;
+                self.op(if kind == 2 { Op::SetAdd { l, a } } else { Op::ListAppend { l, a } });
+            }
+            self.release(m);
+        }
+        self.op(if kind == 1 { Op::ListToTuple { d, a: l } } else { Op::Mov { d, a: l } });
+        Ok(())
+    }
+    fn dict(&mut self, xs: &'a [(Option<E>, E)], d: Reg) -> C<()> {
+        if xs.len() <= 32 && xs.iter().all(|x| x.0.is_some()) {
+            let r = self.tmps(xs.len() * 2)?;
+            for (i, (k, v)) in xs.iter().enumerate() {
+                self.expr_to(k.as_ref().unwrap(), r + 2 * i as u16)?;
+                self.expr_to(v, r + 2 * i as u16 + 1)?;
+            }
+            self.op(Op::Dict { d, s: r, n: xs.len() as u32 });
+            return Ok(());
+        }
+        let l = self.tmp()?;
+        self.op(Op::Dict { d: l, s: 0, n: 0 });
+        for (k, v) in xs {
+            let m = self.mark();
+            match k {
+                Some(k) => {
+                    let k = self.operand(k, !Self::simple(v))?;
+                    let v = self.expr(v)?;
+                    self.op(Op::DictPut { d: l, k, v });
+                }
+                None => { let a = self.expr(v)?; self.op(Op::DictMerge { d: l, a, call: false }) }
+            }
+            self.release(m);
+        }
+        self.op(Op::Mov { d, a: l });
+        Ok(())
+    }
+
+    fn fstr(&mut self, ps: &'a [FPart], d: Reg) -> C<()> {
+        if ps.len() > 1000 { return self.fail("f-string has too many parts") }
+        let r = self.tmps(ps.len())?;
+        for (i, p) in ps.iter().enumerate() {
+            let t = r + i as u16;
+            match p {
+                FPart::Lit(l) => { let a = self.konst(K::Str(l.as_str().into()))?; self.op(Op::Mov { d: t, a }) }
+                FPart::Expr { e, conv, spec, .. } => {
+                    let m = self.mark();
+                    let a = self.operand(e, !spec.is_empty())?;
+                    let sp = match spec.as_slice() {
+                        [] => self.konst(K::Str("".into()))?,
+                        [FPart::Lit(l)] => self.konst(K::Str(l.as_str().into()))?,
+                        sp => { let x = self.tmp()?; self.fstr(sp, x)?; x }
+                    };
+                    self.at(e.line, e.col);
+                    self.op(Op::Format { d: t, a, spec: sp, conv: conv.map_or(0, |c| c as u8) });
+                    self.release(m);
+                }
+            }
+        }
+        if ps.len() == 1 { self.op(Op::Mov { d, a: r }) } else { self.op(Op::Concat { d, s: r, n: ps.len() as u16 }) }
+        Ok(())
+    }
+
+    fn call(&mut self, e: &'a E, f: &'a E, args: &'a [Arg], d: Reg) -> C<()> {
+        let plain = args.len() < 200 && args.iter().all(|a| matches!(a, Arg::Pos(_) | Arg::Kw(..)));
+        let nkw = args.iter().filter(|a| matches!(a, Arg::Kw(..))).count();
+        if plain {
+            // zero-argument super()
+            if let (Ek::Name(s::super_), true) = (&f.k, args.is_empty()) {
+                let has_class = matches!(self.var(s::__class__), Ok(Var::Cell(_)));
+                let first = self.fr().code.params.first().copied();
+                if let (true, Some(p)) = (has_class, first) {
+                    let r = self.tmps(3)?;
+                    let a = self.read(s::super_, false)?;
+                    self.op(Op::Mov { d: r, a });
+                    let a = self.read(s::__class__, false)?;
+                    self.op(Op::Mov { d: r + 1, a });
+                    let a = self.read(p, false)?;
+                    self.op(Op::Mov { d: r + 2, a });
+                    self.at(e.line, e.col);
+                    self.op(Op::Call { d, s: r, n: 2 });
+                    return Ok(());
+                }
+            }
+            if let Ek::Attr(o, name) = &f.k {
+                if nkw == 0 && *name != s::__class__ {
+                    let r = self.tmps(args.len() + 1)?;
+                    self.expr_to(o, r)?;
+                    for (i, a) in args.iter().enumerate() { if let Arg::Pos(x) = a { self.expr_to(x, r + 1 + i as u16)? } }
+                    self.at(f.line, f.col);
+                    let name = self.mangle(*name);
+                    self.op(Op::CallMethod { d, s: r, n: args.len() as u16, name });
+                    return Ok(());
+                }
+            }
+            let r = self.tmps(args.len() + 1)?;
+            self.expr_to(f, r)?;
+            let mut kws = vec![];
+            // evaluation order is source order; keywords always follow positionals here
+            for (i, a) in args.iter().enumerate() {
+                match a {
+                    Arg::Pos(x) => self.expr_to(x, r + 1 + i as u16)?,
+                    Arg::Kw(k, x) => { kws.push(*k); self.expr_to(x, r + 1 + i as u16)? }
+                    _ => {}
+                }
+            }
+            self.at(e.line, e.col);
+            let n = args.len() as u16;
+            if nkw == 0 { self.op(Op::Call { d, s: r, n }) } else {
+                let k = &mut self.fun().code.kwnames;
+                k.push(kws);
+                let kw = k.len() as u32 - 1;
+                self.op(Op::CallKw { d, s: r, n, kw });
+            }
+            return Ok(());
+        }
+        let r = self.tmps(3)?;
+        self.expr_to(f, r)?;
+        self.args_ex(args, r + 1)?;
+        self.at(e.line, e.col);
+        self.op(Op::CallEx { d, f: r, a: r + 1, k: r + 2 });
+        Ok(())
+    }
+    /// Build a positional list in `r` and a keyword dict in `r + 1`.
+    fn args_ex(&mut self, args: &'a [Arg], r: Reg) -> C<()> {
+        self.op(Op::List { d: r, s: 0, n: 0 });
+        self.op(Op::Dict { d: r + 1, s: 0, n: 0 });
+        for a in args {
+            let m = self.mark();
+            match a {
+                Arg::Pos(x) => { let a = self.expr(x)?; self.op(Op::ListAppend { l: r, a }) }
+                Arg::Star(x) => { let a = self.expr(x)?; self.at(x.line, x.col); self.op(Op::ListExtend { l: r, a }) }
+                Arg::Kw(k, x) => {
+                    let name: std::sync::Arc<str> = self.names.name(*k).into();
+                    let v = self.expr(x)?;
+                    let k = self.konst(K::Str(name))?;
+                    self.op(Op::DictPut { d: r + 1, k, v });
+                }
+                Arg::DStar(x) => { let a = self.expr(x)?; self.at(x.line, x.col); self.op(Op::DictMerge { d: r + 1, a, call: true }) }
+            }
+            self.release(m);
+        }
+        Ok(())
+    }
+
+    /// Jump to `l` when the truth of `e` is `want`; fall through otherwise.
+    fn cond(&mut self, e: &'a E, want: bool, l: u32) -> C<()> {
+        let m = self.mark();
+        self.at(e.line, e.col);
+        match &e.k {
+            Ek::Un(UnOp::Not, x) => self.cond(x, !want, l)?,
+            Ek::Const(k) => {
+                let t = match k { K::None => false, K::Bool(b) => *b, K::Int(n) => *n != 0, K::Float(f) | K::Imag(f) => *f != 0.0, K::Str(t) => !t.is_empty(), _ => true };
+                if t == want { self.op(Op::Jmp { t: l }) }
+            }
+            Ek::Bool(and, xs) => {
+                if *and != want {
+                    // `and` jumping on false (or `or` jumping on true): any operand decides
+                    for (i, x) in xs.iter().enumerate() {
+                        let before = self.fr().bound.clone();
+                        self.cond(x, want, l)?;
+                        if i > 0 { self.fun().bound = before }
+                    }
+                } else {
+                    let skip = self.label();
+                    for (i, x) in xs.iter().enumerate() {
+                        let before = self.fr().bound.clone();
+                        if i + 1 < xs.len() { self.cond(x, !want, skip)? } else { self.cond(x, want, l)? }
+                        if i > 0 { self.fun().bound = before }
+                    }
+                    self.here(skip);
+                }
+            }
+            Ek::Cmp(a, ops) if ops.len() == 1 => {
+                let (op, b) = &ops[0];
+                let ra = self.operand(a, !Self::simple(b))?;
+                let rb = self.expr(b)?;
+                self.at(e.line, e.col);
+                self.op(Op::JCmp { op: *op, want, a: ra, b: rb, t: l });
+            }
+            _ => { let a = self.expr(e)?; self.op(if want { Op::JT { a, t: l } } else { Op::JF { a, t: l } }) }
+        }
+        self.release(m);
+        Ok(())
+    }
+
+    fn comp(&mut self, c: &'a Comp, d: Reg) -> C<()> {
+        if c.kind == CompKind::Gen {
+            // a real generator function over the already evaluated first iterable
+            let r = self.tmps(2)?;
+            let first = self.tmp()?;
+            let it = self.expr(&c.gens[0].iter)?;
+            self.at(c.gens[0].iter.line, c.gens[0].iter.col);
+            self.op(if c.gens[0].is_async { Op::GetAiter { d: first, a: it } } else { Op::GetIter { d: first, a: it } });
+            let is_async = c.gens.iter().any(|g| g.is_async) || (self.fr().is_async && comp_awaits(c));
+            let pos = self.fr().pos;
+            let outer = self.fr().qual.clone();
+            let qual = if outer.is_empty() { "<genexpr>".to_string() } else { format!("{outer}.<locals>.<genexpr>") };
+            self.enter(c.id, s::genexpr, qual, is_async);
+            self.at(pos.0, pos.1);
+            self.fun().code.params = vec![s::dot0];
+            self.fun().code.npos = 1;
+            self.fun().code.is_gen = true;
+            self.frame_vars(&[s::dot0])?;
+            self.gens(c, 0, None)?;
+            let k = self.konst(K::None)?;
+            self.op(Op::Ret { a: k });
+            let code = self.leave(None)?;
+            self.closure(c.id, code, r, None)?;
+            self.op(Op::Mov { d: r + 1, a: first });
+            self.op(Op::Call { d, s: r, n: 1 });
+            return Ok(());
+        }
+        let acc = self.tmp()?;
+        let it = self.tmp()?;
+        // the first iterable is evaluated outside the comprehension's scope
+        let a = self.expr(&c.gens[0].iter)?;
+        self.at(c.gens[0].iter.line, c.gens[0].iter.col);
+        self.op(if c.gens[0].is_async { Op::GetAiter { d: it, a } } else { Op::GetIter { d: it, a } });
+        self.op(match c.kind { CompKind::List => Op::List { d: acc, s: 0, n: 0 }, CompKind::Set => Op::Set { d: acc, s: 0, n: 0 }, _ => Op::Dict { d: acc, s: 0, n: 0 } });
+        let binds = self.sc.m[&c.id].binds.clone();
+        let cells = self.sc.m[&c.id].cells.clone();
+        let mut map = HashMap::new();
+        for n in binds {
+            let r = self.tmp()?;
+            if cells.contains(&n) { self.op(Op::Unset { r }); self.op(Op::MakeCell { r }) }
+            self.fun().bound.remove(&r);
+            map.insert(n, r);
+        }
+        self.fun().comps.push((c.id, map));
+        let bound = self.fr().bound.clone();
+        self.gens(c, 0, Some((acc, it)))?;
+        self.fun().bound = bound;
+        self.fun().comps.pop();
+        self.op(Op::Mov { d, a: acc });
+        Ok(())
+    }
+
+    /// The nested loops of a comprehension from `i` on. `acc`: (accumulator, first iterator).
+    fn gens(&mut self, c: &'a Comp, i: usize, acc: Option<(Reg, Reg)>) -> C<()> {
+        let Some(g) = c.gens.get(i) else {
+            let m = self.mark();
+            match (c.kind, acc) {
+                (CompKind::Gen, _) => { let t = self.tmp()?; let a = self.expr(&c.elt)?; self.op(Op::Yield { d: t, a }) }
+                (CompKind::Dict, Some((l, _))) => {
+                    let v = c.val.as_ref().unwrap();
+                    let k = self.operand(&c.elt, !Self::simple(v))?;
+                    let v = self.expr(v)?;
+                    self.op(Op::DictPut { d: l, k, v });
+                }
+                (CompKind::Set, Some((l, _))) => { let a = self.expr(&c.elt)?; self.op(Op::SetAdd { l, a }) }
+                (_, Some((l, _))) => { let a = self.expr(&c.elt)?; self.op(Op::ListAppend { l, a }) }
+                _ => {}
+            }
+            self.release(m);
+            return Ok(());
+        };
+        let m = self.mark();
+        let it = if i == 0 {
+            match acc { Some((_, it)) => it, None => self.fr().regs[&s::dot0] }
+        } else {
+            let it = self.tmp()?;
+            let a = self.expr(&g.iter)?;
+            self.at(g.iter.line, g.iter.col);
+            self.op(if g.is_async { Op::GetAiter { d: it, a } } else { Op::GetIter { d: it, a } });
+            it
+        };
+        // `.0` can be captured only by nested code that never names it, so it is a plain register
+        let (top, end) = (self.label(), self.label());
+        self.here(top);
+        self.at(g.iter.line, g.iter.col);
+        if g.is_async { self.async_next(it, &g.target, end)? } else { self.for_target(&g.target, it, end)? }
+        for x in &g.ifs { self.cond(x, false, top)? }
+        self.gens(c, i + 1, acc)?;
+        self.op(Op::Loop { t: top });
+        self.here(end);
+        self.release(m);
+        Ok(())
+    }
+
+    /// `ForIter` straight into a local or global target, else through a temporary.
+    fn for_target(&mut self, t: &'a E, it: Reg, end: u32) -> C<()> {
+        if let Ek::Name(n) = t.k {
+            match self.var(n)? {
+                Var::Reg(d) => { self.op(Op::ForIter { d, it, t: end }); self.fun().bound.insert(d); return Ok(()) }
+                Var::Global(d) => { self.op(Op::ForIter { d, it, t: end }); return Ok(()) }
+                _ => {}
+            }
+        }
+        let m = self.mark();
+        let d = self.tmp()?;
+        self.op(Op::ForIter { d, it, t: end });
+        self.assign(t, d)?;
+        self.release(m);
+        Ok(())
+    }
+
+    /// `async for`: await `__anext__()`, leave at StopAsyncIteration.
+    fn async_next(&mut self, it: Reg, target: &'a E, end: u32) -> C<()> {
+        if !self.fr().is_async { return self.fail("'async for' outside async function") }
+        let m = self.mark();
+        let v = self.tmp()?;
+        let ex = self.tmp()?;
+        let seg = self.open(ex);
+        self.op(Op::GetAnext { d: v, a: it });
+        self.await_(v, v)?;
+        self.close(seg);
+        let ok = self.label();
+        self.op(Op::Jmp { t: ok });
+        self.here(seg.target);
+        let t = self.tmp()?;
+        let k = self.builtin_name(s::StopAsyncIteration)?;
+        self.op(Op::ExcMatch { d: t, e: ex, t: k });
+        self.op(Op::JT { a: t, t: end });
+        self.op(Op::Reraise { a: ex });
+        self.here(ok);
+        self.assign(target, v)?;
+        self.release(m);
+        Ok(())
+    }
+    fn builtin_name(&mut self, n: Sym) -> C<Reg> { self.global(n) }
+
+    // --------------------------------------------------------------------------------- functions
+
+    /// Allocate registers for a function frame: parameters first, then other locals, then frees.
+    fn frame_vars(&mut self, params: &[Sym]) -> C<()> {
+        let id = self.fr().scope;
+        for p in params {
+            let r = self.tmp()?;
+            self.fun().regs.insert(*p, r);
+            self.fun().bound.insert(r);
+        }
+        let (binds, cells, frees, gen, kind) = {
+            let sc = &self.sc.m[&id];
+            (sc.binds.clone(), sc.cells.clone(), sc.frees.clone(), sc.has_yield, sc.kind)
+        };
+        if kind != Kind::Class {
+            for n in &binds {
+                if self.fr().regs.contains_key(n) { continue }
+                let r = self.tmp()?;
+                self.fun().regs.insert(*n, r);
+            }
+        }
+        let fb = self.tmps(frees.len())?;
+        self.fun().code.free_base = fb;
+        self.fun().code.nfree = frees.len() as u16;
+        for (i, n) in frees.iter().enumerate() { self.fun().regs.insert(*n, fb + i as u16); }
+        if gen { self.fun().code.is_gen = true }
+        if kind == Kind::Class && cells.contains(&s::__class__) {
+            let r = self.tmp()?;
+            self.fun().regs.insert(s::__class__, r);
+            self.op(Op::MakeCell { r });
+        }
+        let mut cells: Vec<Sym> = binds.iter().copied().filter(|n| cells.contains(n)).collect();
+        if kind == Kind::Class { cells.clear() }
+        for n in &cells { let r = self.fr().regs[n]; self.op(Op::MakeCell { r }) }
+        let regs: Vec<(Reg, Sym, bool)> = {
+            let f = self.fr();
+            let sc = &self.sc.m[&id];
+            let mut v: Vec<_> = f.regs.iter().map(|(n, r)| (*r, *n, sc.cells.contains(n) || sc.frees.contains(n))).collect();
+            v.sort();
+            v
+        };
+        let f = self.fun();
+        f.code.simple = cells.is_empty() && !f.code.vararg && !f.code.kwarg && !f.code.is_gen && !f.code.is_async && f.code.nkwonly == 0;
+        f.code.locals = regs;
+        Ok(())
+    }
+
+    /// Build the function object of code `code` (scope `id`) in `d`; `defs`: registers of the
+    /// defaults tuple and keyword defaults dict.
+    fn closure(&mut self, id: u32, code: usize, d: Reg, defs: Option<Reg>) -> C<()> {
+        let frees = self.sc.m[&id].frees.clone();
+        let m = self.mark();
+        let r = self.tmps(3)?;
+        match defs {
+            Some(x) => { self.op(Op::Mov { d: r, a: x }); self.op(Op::Mov { d: r + 1, a: x + 1 }) }
+            None => { self.op(Op::Unset { r }); self.op(Op::Unset { r: r + 1 }) }
+        }
+        if frees.is_empty() { self.op(Op::Unset { r: r + 2 }) } else {
+            let t = self.tmps(frees.len())?;
+            for (i, n) in frees.iter().enumerate() {
+                match self.var(*n)? {
+                    Var::Cell(c) => self.op(Op::Mov { d: t + i as u16, a: c }),
+                    _ => {
+                        // the class body's own `__class__` cell
+                        let c = self.fr().regs.get(n).copied();
+                        match c { Some(c) => self.op(Op::Mov { d: t + i as u16, a: c }), None => return self.fail("internal: unresolved closure variable") }
+                    }
+                }
+            }
+            self.op(Op::Tuple { d: r + 2, s: t, n: frees.len() as u32 });
+        }
+        self.op(Op::MakeFunc { d, s: r, code: code as u32 });
+        self.release(m);
+        Ok(())
+    }
+
+    fn func(&mut self, f: &'a Func, d: Reg) -> C<()> {
+        let m = self.mark();
+        // decorators first, then defaults
+        let nd = f.decorators.len();
+        let decs = self.tmps(nd * 2)?;
+        for (i, x) in f.decorators.iter().enumerate() { self.expr_to(x, decs + 2 * i as u16)? }
+        let defs = self.tmps(2)?;
+        let ds: Vec<&'a E> = f.params.pos.iter().filter_map(|p| p.default.as_ref()).collect();
+        if ds.is_empty() { self.op(Op::Unset { r: defs }) } else {
+            let t = self.tmps(ds.len())?;
+            for (i, x) in ds.iter().enumerate() { self.expr_to(x, t + i as u16)? }
+            self.op(Op::Tuple { d: defs, s: t, n: ds.len() as u32 });
+        }
+        if f.params.kwonly.iter().all(|p| p.default.is_none()) { self.op(Op::Unset { r: defs + 1 }) } else {
+            self.op(Op::Dict { d: defs + 1, s: 0, n: 0 });
+            for p in &f.params.kwonly {
+                if let Some(x) = &p.default {
+                    let name: std::sync::Arc<str> = self.names.name(p.name).into();
+                    let v = self.expr(x)?;
+                    let k = self.konst(K::Str(name))?;
+                    self.op(Op::DictPut { d: defs + 1, k, v });
+                }
+            }
+        }
+        let pos = self.fr().pos;
+        // annotations thunk
+        let ann = if annotated(f) {
+            self.enter(f.id | ANN, s::__annotations__, "__annotations__".into(), false);
+            self.at(pos.0, pos.1);
+            self.frame_vars(&[])?;
+            let l = self.tmp()?;
+            self.op(Op::Dict { d: l, s: 0, n: 0 });
+            for (n, x) in ann_list(f) {
+                let m = self.mark();
+                let name: std::sync::Arc<str> = self.names.name(n).into();
+                let v = if self.future_ann { let t = unparse(x, self.names); self.konst(K::Str(t.into()))? } else { self.expr(x)? };
+                let k = self.konst(K::Str(name))?;
+                self.op(Op::DictPut { d: l, k, v });
+                self.release(m);
+            }
+            self.op(Op::Ret { a: l });
+            Some(self.leave(None)? as u32)
+        } else { None };
+        let outer = self.fr().qual.clone();
+        let in_class = self.sc.m[&self.fr().scope].kind == Kind::Class;
+        let nm = self.names.name(f.name).to_string();
+        let qual = if outer.is_empty() { nm } else if in_class { format!("{outer}.{nm}") } else { format!("{outer}.<locals>.{nm}") };
+        self.enter(f.id, f.name, qual, f.is_async);
+        self.at(pos.0, pos.1);
+        {
+            let p = &f.params;
+            let mut names: Vec<Sym> = p.pos.iter().chain(&p.kwonly).map(|x| x.name).collect();
+            names.extend(p.vararg.iter().chain(&p.kwarg).map(|x| x.name));
+            let c = &mut self.fun().code;
+            c.npos = p.pos.len() as u16;
+            c.npos_only = p.pos_only as u16;
+            c.nkwonly = p.kwonly.len() as u16;
+            c.vararg = p.vararg.is_some();
+            c.kwarg = p.kwarg.is_some();
+            c.params = names.clone();
+            c.ann = ann;
+            c.line = pos.0;
+            self.frame_vars(&names)?;
+        }
+        for x in &f.body { self.stmt(x)? }
+        let k = self.konst(K::None)?;
+        self.op(Op::Ret { a: k });
+        let code = self.leave(if f.is_lambda { None } else { docstring(&f.body) })?;
+        if nd == 0 { self.closure(f.id, code, d, Some(defs))? } else {
+            let t = decs + 2 * nd as u16 - 1;
+            self.closure(f.id, code, t, Some(defs))?;
+            self.decorate(&f.decorators, decs, d)?;
+        }
+        self.release(m);
+        Ok(())
+    }
+    /// Call decorators (callee at `decs + 2i`, argument after it) from the last to the first.
+    fn decorate(&mut self, ds: &[E], decs: Reg, d: Reg) -> C<()> {
+        for i in (0..ds.len()).rev() {
+            self.at(ds[i].line, ds[i].col);
+            let to = if i == 0 { d } else { decs + 2 * (i as u16 - 1) + 1 };
+            self.op(Op::Call { d: to, s: decs + 2 * i as u16, n: 1 });
+        }
+        Ok(())
+    }
+
+    fn class(&mut self, c: &'a Class) -> C<()> {
+        let m = self.mark();
+        let pos = self.fr().pos;
+        for t in &c.tparams { let r = self.tmp()?; self.op(Op::TypeVar { d: r, n: *t }); self.store(*t, r)? }
+        let nd = c.decorators.len();
+        let decs = self.tmps(nd * 2)?;
+        for (i, x) in c.decorators.iter().enumerate() { self.expr_to(x, decs + 2 * i as u16)? }
+        let r = self.tmps(3)?;
+        self.args_ex(&c.args, r + 1)?;
+        self.at(pos.0, pos.1);
+        let outer = self.fr().qual.clone();
+        let in_class = self.sc.m[&self.fr().scope].kind == Kind::Class;
+        let nm = self.names.name(c.name).to_string();
+        let qual = if outer.is_empty() { nm } else if in_class { format!("{outer}.{nm}") } else { format!("{outer}.<locals>.{nm}") };
+        self.enter(c.id, c.name, qual, false);
+        self.at(pos.0, pos.1);
+        self.fun().code.is_class = true;
+        self.frame_vars(&[])?;
+        if !c.tparams.is_empty() { let k = self.konst(K::Bool(true))?; self.op(Op::StoreName { a: k, n: s::__type_params__ }) }
+        for x in &c.body { self.stmt(x)? }
+        let k = match self.fr().regs.get(&s::__class__) {
+            Some(r) if self.sc.m[&c.id].cells.contains(&s::__class__) => *r,
+            _ => self.konst(K::None)?,
+        };
+        self.op(Op::Ret { a: k });
+        let code = self.leave(docstring(&c.body))?;
+        self.closure(c.id, code, r, None)?;
+        self.at(pos.0, pos.1);
+        let d = if nd == 0 { self.tmp()? } else { decs + 2 * nd as u16 - 1 };
+        self.op(Op::MakeClass { d, s: r, n: c.name });
+        let mut res = d;
+        if nd > 0 { res = self.tmp()?; self.decorate(&c.decorators, decs, res)? }
+        self.store(c.name, res)?;
+        self.release(m);
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------------- statements
+
+    fn assign(&mut self, t: &'a E, a: Reg) -> C<()> {
+        let m = self.mark();
+        match &t.k {
+            Ek::Name(n) => { self.at(t.line, t.col); let n = self.mangle(*n); self.store(n, a)? }
+            Ek::Attr(o, n) => { let o = self.expr(o)?; self.at(t.line, t.col); let n = self.mangle(*n); self.op(Op::SetAttr { a: o, v: a, n }) }
+            Ek::Index(o, i) => { let o = self.operand(o, !Self::simple(i))?; let i = self.expr(i)?; self.at(t.line, t.col); self.op(Op::SetItem { a: o, i, v: a }) }
+            Ek::Tuple(xs) | Ek::List(xs) => {
+                let r = self.tmps(xs.len())?;
+                self.at(t.line, t.col);
+                match xs.iter().position(|x| matches!(x.k, Ek::Star(_))) {
+                    None => self.op(Op::Unpack { s: r, n: xs.len() as u16, a }),
+                    Some(p) => self.op(Op::UnpackEx { s: r, before: p as u16, after: (xs.len() - p - 1) as u16, a }),
+                }
+                for (i, x) in xs.iter().enumerate() {
+                    let x = if let Ek::Star(x) = &x.k { x } else { x };
+                    self.assign(x, r + i as u16)?;
+                }
+            }
+            _ => return err(t.line, t.col, "cannot assign to expression"),
+        }
+        self.release(m);
+        Ok(())
+    }
+
+    fn stmts(&mut self, b: &'a [S]) -> C<()> { for x in b { self.stmt(x)? } Ok(()) }
+
+    /// The destination register when a plain name can take a value directly.
+    fn direct(&mut self, t: &E) -> C<Option<Reg>> {
+        if let Ek::Name(n) = t.k {
+            return Ok(match self.var(n)? { Var::Reg(r) => Some(r), Var::Global(g) => Some(g), _ => None });
+        }
+        Ok(None)
+    }
+
+    fn stmt(&mut self, x: &'a S) -> C<()> {
+        let m = self.mark();
+        self.at(x.line, x.col);
+        match &x.k {
+            Sk::Expr(e) => {
+                if !matches!(e.k, Ek::Const(_)) { let t = self.tmp()?; self.expr_to(e, t)?; }
+            }
+            Sk::Assign(ts, v) => {
+                if let ([t], Some(d)) = (ts.as_slice(), if ts.len() == 1 { self.direct(&ts[0])? } else { None }) {
+                    // calls may raise after partial work, but a register write happens last
+                    self.expr_to(v, d)?;
+                    if d < CONST { self.fun().bound.insert(d); }
+                    let _ = t;
+                } else if let ([E { k: Ek::Tuple(a), .. }], Ek::Tuple(b)) = (ts.as_slice(), &v.k) {
+                    if a.len() == b.len() && !a.iter().chain(b).any(|e| matches!(e.k, Ek::Star(_))) {
+                        // `a, b = b, a` without building a tuple
+                        let r = self.tmps(b.len())?;
+                        for (i, e) in b.iter().enumerate() { self.expr_to(e, r + i as u16)? }
+                        for (i, t) in a.iter().enumerate() { self.assign(t, r + i as u16)? }
+                    } else { let r = self.expr(v)?; self.assign(&ts[0], r)? }
+                } else {
+                    let r = self.operand(v, true)?;
+                    for t in ts { self.assign(t, r)? }
+                }
+            }
+            Sk::Aug(t, op, v) => match &t.k {
+                Ek::Name(n) => {
+                    let n = *n;
+                    match self.var(n)? {
+                        Var::Reg(r) => { self.read(n, false)?; let b = self.expr(v)?; self.at(x.line, x.col); self.iop(*op, r, r, b) }
+                        Var::Global(g) => { let b = self.expr(v)?; self.at(x.line, x.col); self.iop(*op, g, g, b) }
+                        _ => { let a = self.read(n, true)?; let b = self.expr(v)?; let d = self.tmp()?; self.at(x.line, x.col); self.iop(*op, d, a, b); self.store(n, d)? }
+                    }
+                }
+                Ek::Attr(o, n) => {
+                    let o = self.operand(o, true)?;
+                    let n = self.mangle(*n);
+                    let d = self.tmp()?;
+                    self.at(t.line, t.col);
+                    self.op(Op::GetAttr { d, a: o, n });
+                    let b = self.expr(v)?;
+                    self.at(x.line, x.col);
+                    self.iop(*op, d, d, b);
+                    self.op(Op::SetAttr { a: o, v: d, n });
+                }
+                Ek::Index(o, i) => {
+                    let o = self.operand(o, true)?;
+                    let i = self.operand(i, true)?;
+                    let d = self.tmp()?;
+                    self.at(t.line, t.col);
+                    self.op(Op::GetItem { d, a: o, i });
+                    let b = self.expr(v)?;
+                    self.at(x.line, x.col);
+                    self.iop(*op, d, d, b);
+                    self.op(Op::SetItem { a: o, i, v: d });
+                }
+                _ => return self.fail("illegal expression for augmented assignment"),
+            },
+            Sk::Ann(t, a, v) => {
+                if let Some(v) = v {
+                    if let Some(d) = self.direct(t)? { self.expr_to(v, d)?; if d < CONST { self.fun().bound.insert(d); } }
+                    else { let r = self.expr(v)?; self.assign(t, r)? }
+                }
+                if self.sc.m[&self.fr().scope].kind == Kind::Class {
+                    if let Ek::Name(n) = t.k {
+                        let r = if self.future_ann { let t = unparse(a, self.names); self.konst(K::Str(t.into()))? } else { self.expr(a)? };
+                        self.op(Op::SetAnnot { a: r, n });
+                    }
+                }
+            }
+            Sk::If(arms, orelse) => {
+                let end = self.label();
+                let start = self.fr().bound.clone();
+                let mut out: Option<HashSet<Reg>> = None;
+                let mut merge = |b: &HashSet<Reg>| out = Some(match out.take() { None => b.clone(), Some(o) => o.intersection(b).copied().collect() });
+                let mut cur = start;
+                for (i, (c, b)) in arms.iter().enumerate() {
+                    let next = self.label();
+                    self.fun().bound = cur;
+                    self.cond(c, false, next)?;
+                    // facts from the first condition hold on both paths; later operands may not
+                    cur = self.fr().bound.clone();
+                    self.stmts(b)?;
+                    if !ends(b) { merge(&self.f.last().unwrap().bound); if i + 1 < arms.len() || !orelse.is_empty() { self.op(Op::Jmp { t: end }) } }
+                    self.here(next);
+                }
+                self.fun().bound = cur;
+                self.stmts(orelse)?;
+                if !ends(orelse) || orelse.is_empty() { merge(&self.f.last().unwrap().bound) }
+                if let Some(b) = out { self.fun().bound = b }
+                self.here(end);
+            }
+            Sk::While(c, b, orelse) => {
+                let (top, cont, els, end) = (self.label(), self.label(), self.label(), self.label());
+                // test at the bottom: one jump per iteration
+                self.cond(c, false, els)?;
+                let start = self.fr().bound.clone();
+                self.here(top);
+                self.fun().blocks.push(Block::Loop { brk: end, cont });
+                self.stmts(b)?;
+                self.fun().blocks.pop();
+                self.here(cont);
+                self.fun().bound = start.clone();
+                let body_top = self.label();
+                // poll on the back edge
+                let exit = self.label();
+                self.cond(c, false, exit)?;
+                self.op(Op::Loop { t: top });
+                self.here(exit);
+                self.here(els);
+                let _ = body_top;
+                self.fun().bound = start.clone();
+                self.stmts(orelse)?;
+                self.here(end);
+                self.fun().bound = start;
+            }
+            Sk::For { target, iter, body, orelse, is_async } => {
+                let it = self.tmp()?;
+                let a = self.expr(iter)?;
+                self.at(iter.line, iter.col);
+                self.op(if *is_async { Op::GetAiter { d: it, a } } else { Op::GetIter { d: it, a } });
+                let (top, els, end) = (self.label(), self.label(), self.label());
+                let start = self.fr().bound.clone();
+                self.here(top);
+                self.at(x.line, x.col);
+                if *is_async { self.async_next(it, target, els)? } else { self.for_target(target, it, els)? }
+                self.fun().blocks.push(Block::Loop { brk: end, cont: top });
+                self.stmts(body)?;
+                self.fun().blocks.pop();
+                self.op(Op::Loop { t: top });
+                self.here(els);
+                self.fun().bound = start.clone();
+                self.stmts(orelse)?;
+                self.here(end);
+                self.fun().bound = start;
+                self.op(Op::Unset { r: it });
+            }
+            Sk::Def(f) => {
+                for t in &f.tparams { let r = self.tmp()?; self.op(Op::TypeVar { d: r, n: *t }); self.store(*t, r)? }
+                let d = self.tmp()?;
+                self.func(f, d)?;
+                let n = self.mangle(f.name);
+                self.store(n, d)?;
+            }
+            Sk::Class(c) => self.class(c)?,
+            Sk::Return(e) => {
+                let r = match e {
+                    Some(e) => {
+                        if self.fr().is_async && self.fr().code.is_gen { return self.fail("'return' with value in async generator") }
+                        let r = self.operand(e, !self.fr().blocks.is_empty())?;
+                        // leaving a block can rebind or unbind the name
+                        if matches!(e.k, Ek::Name(_)) && self.fr().blocks.iter().any(|b| !matches!(b, Block::Loop { .. } | Block::Except { .. })) { let d = self.tmp()?; self.op(Op::Mov { d, a: r }); d } else { r }
+                    }
+                    None => self.konst(K::None)?,
+                };
+                self.unwind(0)?;
+                self.op(Op::Ret { a: r });
+            }
+            Sk::Raise(None, _) => self.op(Op::RaiseBare),
+            Sk::Raise(Some(e), c) => {
+                let a = self.operand(e, c.is_some())?;
+                match c {
+                    None => { self.at(x.line, x.col); self.op(Op::Raise { a, c: 0 }) }
+                    Some(c) => { let c = self.expr(c)?; self.at(x.line, x.col); self.op(Op::RaiseFrom { a, c }) }
+                }
+            }
+            Sk::Try { body, handlers, orelse, fin, star } => self.try_(body, handlers, orelse, fin, *star)?,
+            Sk::With(items, body, is_async) => self.with(items, body, *is_async)?,
+            Sk::Import(xs) => for (path, a) in xs {
+                let r = self.tmp()?;
+                let dotted = path.iter().map(|p| self.names.name(*p)).collect::<Vec<_>>().join(".");
+                let k = self.const_index(K::Str(dotted.into()));
+                self.op(Op::Import { d: r, k, level: 0, top: a.is_none() });
+                self.store(a.unwrap_or(path[0]), r)?;
+            },
+            Sk::From(path, level, names) => {
+                let r = self.tmp()?;
+                let dotted = path.iter().map(|p| self.names.name(*p)).collect::<Vec<_>>().join(".");
+                if dotted == "__future__" { return Ok(()) }
+                let k = self.const_index(K::Str(dotted.into()));
+                self.op(Op::Import { d: r, k, level: *level as u16, top: false });
+                match names {
+                    None => {
+                        if self.sc.m[&self.fr().scope].kind != Kind::Module { return self.fail("import * only allowed at module level") }
+                        self.op(Op::ImportStar { m: r })
+                    }
+                    Some(ns) => for (n, a) in ns {
+                        let t = self.tmp()?;
+                        self.op(Op::ImportFrom { d: t, m: r, n: *n });
+                        self.store(a.unwrap_or(*n), t)?;
+                    },
+                }
+            }
+            Sk::Global(_) | Sk::Nonlocal(_) | Sk::Pass => {}
+            Sk::Del(xs) => for t in xs { self.del(t)? },
+            Sk::Assert(e, msg) => {
+                let ok = self.label();
+                self.cond(e, true, ok)?;
+                let a = match msg { Some(m) => self.expr(m)?, None => { let t = self.tmp()?; self.op(Op::Unset { r: t }); t } };
+                self.at(x.line, x.col);
+                self.op(Op::AssertFail { a });
+                self.here(ok);
+            }
+            Sk::Match(e, cases) => self.match_(e, cases)?,
+            Sk::TypeAlias(n, _) => { let r = self.tmp()?; self.op(Op::TypeVar { d: r, n: *n }); self.store(*n, r)? }
+            Sk::Break | Sk::Continue => {
+                let f = self.fr();
+                let Some(i) = f.blocks.iter().rposition(|b| matches!(b, Block::Loop { .. })) else {
+                    return self.fail(if matches!(x.k, Sk::Break) { "'break' outside loop" } else { "'continue' not properly in loop" });
+                };
+                let Block::Loop { brk, cont } = f.blocks[i] else { unreachable!() };
+                self.unwind(i + 1)?;
+                if matches!(x.k, Sk::Break) { self.op(Op::Jmp { t: brk }) } else { self.op(Op::Loop { t: cont }) }
+            }
+        }
+        self.release(m);
+        if self.finalize { self.op(Op::Final { from: m }) }
+        Ok(())
+    }
+
+    fn iop(&mut self, op: BinOp, d: Reg, a: Reg, b: Reg) {
+        self.op(if op == BinOp::Add { Op::IAdd { d, a, b } } else { Op::IBin { op, d, a, b } })
+    }
+
+    fn del(&mut self, t: &'a E) -> C<()> {
+        self.at(t.line, t.col);
+        match &t.k {
+            Ek::Name(n) => match self.var(*n)? {
+                Var::Reg(r) => { self.op(Op::Check { r, n: *n }); self.op(Op::Unset { r }); self.fun().bound.remove(&r); }
+                Var::Cell(c) => self.op(Op::DelDeref { c, n: *n }),
+                Var::Global(g) => self.op(Op::DelGlobal { g }),
+                Var::Name => self.op(Op::DelName { n: *n }),
+            },
+            Ek::Attr(o, n) => { let o = self.expr(o)?; let n = self.mangle(*n); self.op(Op::DelAttr { a: o, n }) }
+            Ek::Index(o, i) => { let o = self.operand(o, true)?; let i = self.expr(i)?; self.op(Op::DelItem { a: o, i }) }
+            Ek::Tuple(xs) | Ek::List(xs) => for x in xs { self.del(x)? },
+            _ => return self.fail("cannot delete expression"),
+        }
+        Ok(())
+    }
+
+    // ----------------------------------------------------------------------- protected regions
+
+    fn handling(&self) -> u16 { self.fr().blocks.iter().filter(|b| matches!(b, Block::Handling { .. })).count() as u16 }
+    /// Start a protected range whose handler gets the exception in `reg`.
+    fn open(&mut self, reg: Reg) -> Seg {
+        let target = self.label();
+        let depth = self.fr().blocks.len() as u16 + 1;
+        Seg { start: Some(self.pc()), target, reg, depth, handling: self.handling() }
+    }
+    fn close(&mut self, s: Seg) {
+        if let Some(start) = s.start {
+            let end = self.pc();
+            self.fun().code.handlers.push(Handler { start, end, target: s.target, reg: s.reg, depth: s.depth, handling: s.handling });
+        }
+    }
+
+    /// Run the exits of every block from the innermost down to index `to` (for return, break
+    /// and continue). The exit code of a block is not covered by that block's own handler.
+    fn unwind(&mut self, to: usize) -> C<()> {
+        let n = self.fr().blocks.len();
+        if n == to { return Ok(()) }
+        let mut saved: Vec<Block<'a>> = vec![];
+        let bound = self.fr().bound.clone();
+        while self.fr().blocks.len() > to {
+            let mut b = self.fun().blocks.pop().unwrap();
+            if let Block::Except { seg } | Block::Finally { seg, .. } | Block::With { seg, .. } = &mut b {
+                let s = *seg;
+                self.close(s);
+                seg.start = None;
+            }
+            match &b {
+                Block::Finally { body, .. } => { let body: &'a [S] = body; let m = self.mark(); self.stmts(body)?; self.release(m) }
+                Block::With { m, is_async, .. } => { let (m, a) = (*m, *is_async); self.with_exit(m, None, a)?; }
+                Block::Handling { name } => { let name = *name; self.op(Op::PopExc); if let Some(n) = name { self.unbind(n)? } }
+                _ => {}
+            }
+            saved.push(b);
+        }
+        // the code after the jump is protected again
+        let pc = self.pc() + 1;
+        while let Some(mut b) = saved.pop() {
+            if let Block::Except { seg } | Block::Finally { seg, .. } | Block::With { seg, .. } = &mut b { seg.start = Some(pc) }
+            self.fun().blocks.push(b);
+        }
+        self.fun().bound = bound;
+        Ok(())
+    }
+    fn pop_seg(&mut self) {
+        if let Some(Block::Except { seg } | Block::Finally { seg, .. } | Block::With { seg, .. }) = self.fun().blocks.pop() { self.close(seg) }
+    }
+
+    fn try_(&mut self, body: &'a [S], handlers: &'a [crate::ast::Handler], orelse: &'a [S], fin: &'a [S], star: bool) -> C<()> {
+        if !fin.is_empty() {
+            let r = self.tmp()?;
+            let start = self.fr().bound.clone();
+            let seg = self.open(r);
+            self.fun().blocks.push(Block::Finally { body: fin, seg });
+            if handlers.is_empty() { self.stmts(body)?; self.stmts(orelse)? } else { self.try_(body, handlers, orelse, &[], star)? }
+            self.pop_seg();
+            let end = self.label();
+            let normal = self.fr().bound.clone();
+            self.stmts(fin)?;
+            let after = self.fr().bound.clone();
+            self.op(Op::Jmp { t: end });
+            self.here(seg.target);
+            self.fun().bound = start;
+            self.op(Op::PushExc { a: r });
+            self.fun().blocks.push(Block::Handling { name: None });
+            self.stmts(fin)?;
+            self.fun().blocks.pop();
+            self.op(Op::PopExc);
+            self.op(Op::Reraise { a: r });
+            self.here(end);
+            let _ = normal;
+            self.fun().bound = after;
+            return Ok(());
+        }
+        let r = self.tmp()?;
+        let start = self.fr().bound.clone();
+        let seg = self.open(r);
+        self.fun().blocks.push(Block::Except { seg });
+        self.stmts(body)?;
+        self.pop_seg();
+        self.stmts(orelse)?;
+        let end = self.label();
+        let mut out = if ends(body) || (!orelse.is_empty() && ends(orelse)) { None } else { Some(self.fr().bound.clone()) };
+        self.op(Op::Jmp { t: end });
+        self.here(seg.target);
+        self.fun().bound = start.clone();
+        self.op(Op::PushExc { a: r });
+        for h in handlers {
+            let next = self.label();
+            self.fun().bound = start.clone();
+            self.at(h.line, h.col);
+            self.fun().blocks.push(Block::Handling { name: h.name });
+            let m = self.mark();
+            let mut val = r;
+            if let Some(t) = &h.ty {
+                let ty = self.expr(t)?;
+                let d = self.tmp()?;
+                self.at(h.line, h.col);
+                if star {
+                    self.op(Op::ExcStar { d, e: r, t: ty });
+                    self.op(Op::JF { a: d, t: next });
+                    val = d;
+                } else {
+                    self.op(Op::ExcMatch { d, e: r, t: ty });
+                    self.op(Op::JF { a: d, t: next });
+                }
+            }
+            if let Some(n) = h.name { self.store(n, val)? }
+            self.stmts(&h.body)?;
+            self.release(m);
+            self.fun().blocks.pop();
+            if let Some(n) = h.name { self.unbind(n)? }
+            if !ends(&h.body) {
+                let b = self.fr().bound.clone();
+                out = Some(match out.take() { None => b, Some(o) => o.intersection(&b).copied().collect() });
+            }
+            if star {
+                // go on with what is left of the group
+                self.here(next);
+                continue;
+            }
+            self.op(Op::PopExc);
+            self.op(Op::Jmp { t: end });
+            self.here(next);
+        }
+        self.op(Op::PopExc);
+        if star {
+            let d = self.tmp()?;
+            self.op(Op::IsUnset { d, a: r });
+            self.op(Op::JT { a: d, t: end });
+        }
+        self.op(Op::Reraise { a: r });
+        self.here(end);
+        self.fun().bound = out.unwrap_or(start);
+        Ok(())
+    }
+
+    fn with(&mut self, items: &'a [(E, Option<E>)], body: &'a [S], is_async: bool) -> C<()> {
+        let Some(((e, target), rest)) = items.split_first() else { return self.stmts(body) };
+        if is_async && !self.fr().is_async { return self.fail("'async with' outside async function") }
+        let m = self.tmp()?;
+        let r = self.tmp()?;
+        self.expr_to(e, m)?;
+        let v = self.tmp()?;
+        self.at(e.line, e.col);
+        if is_async {
+            let s0 = self.tmp()?;
+            self.op(Op::Mov { d: s0, a: m });
+            self.op(Op::CallMethod { d: v, s: s0, n: 0, name: s::__aenter__ });
+            self.await_(v, v)?;
+        } else { self.op(Op::WithEnter { d: v, m }) }
+        let start = self.fr().bound.clone();
+        let seg = self.open(r);
+        self.fun().blocks.push(Block::With { m, is_async, seg });
+        if let Some(t) = target { self.assign(t, v)? }
+        self.with(rest, body, is_async)?;
+        self.pop_seg();
+        let end = self.label();
+        let after = self.fr().bound.clone();
+        self.at(e.line, e.col);
+        self.with_exit(m, None, is_async)?;
+        self.op(Op::Jmp { t: end });
+        self.here(seg.target);
+        self.fun().bound = start.clone();
+        self.op(Op::PushExc { a: r });
+        self.fun().blocks.push(Block::Handling { name: None });
+        let t = self.with_exit(m, Some(r), is_async)?;
+        self.fun().blocks.pop();
+        self.op(Op::PopExc);
+        self.op(Op::JT { a: t, t: end });
+        self.op(Op::Reraise { a: r });
+        self.here(end);
+        // the body may have stopped early with its exception suppressed
+        self.fun().bound = if after.len() == start.len() { after } else { start };
+        Ok(())
+    }
+    fn with_exit(&mut self, m: Reg, e: Option<Reg>, is_async: bool) -> C<Reg> {
+        let t = self.tmp()?;
+        let none = self.konst(K::None)?;
+        if is_async {
+            let r = self.tmps(4)?;
+            self.op(Op::Mov { d: r, a: m });
+            self.op(Op::ExcInfo { s: r + 1, e: e.unwrap_or(none) });
+            self.op(Op::CallMethod { d: t, s: r, n: 3, name: s::__aexit__ });
+            self.await_(t, t)?;
+        } else { self.op(Op::WithExit { d: t, m, e: e.unwrap_or(none) }) }
+        Ok(t)
+    }
+
+    // ------------------------------------------------------------------------------------ match
+
+    fn match_(&mut self, e: &'a E, cases: &'a [Case]) -> C<()> {
+        let subj = self.tmp()?;
+        self.expr_to(e, subj)?;
+        let end = self.label();
+        let start = self.fr().bound.clone();
+        for c in cases {
+            let next = self.label();
+            self.at(c.line, c.col);
+            self.fun().bound = start.clone();
+            let m = self.mark();
+            self.pattern(&c.pat, subj, next)?;
+            if let Some(g) = &c.guard { self.cond(g, false, next)? }
+            self.release(m);
+            self.stmts(&c.body)?;
+            self.op(Op::Jmp { t: end });
+            self.here(next);
+        }
+        self.fun().bound = start;
+        self.here(end);
+        Ok(())
+    }
+
+    /// Match `p` against register `v`; jump to `fail` when it does not match.
+    fn pattern(&mut self, p: &'a Pat, v: Reg, fail: u32) -> C<()> {
+        match p {
+            Pat::Wild | Pat::Star(None) => {}
+            Pat::Capture(n) | Pat::Star(Some(n)) => self.store(*n, v)?,
+            Pat::Value(e) => {
+                let is = matches!(e.k, Ek::Const(K::None | K::Bool(_)));
+                let b = self.expr(e)?;
+                self.op(Op::JCmp { op: if is { CmpOp::Is } else { CmpOp::Eq }, want: false, a: v, b, t: fail });
+            }
+            Pat::As(x, n) => { self.pattern(x, v, fail)?; self.store(*n, v)? }
+            Pat::Or(xs) => {
+                let ok = self.label();
+                for (i, x) in xs.iter().enumerate() {
+                    if i + 1 == xs.len() { self.pattern(x, v, fail)? } else {
+                        let next = self.label();
+                        self.pattern(x, v, next)?;
+                        self.op(Op::Jmp { t: ok });
+                        self.here(next);
+                    }
+                }
+                self.here(ok);
+            }
+            Pat::Seq(xs) => {
+                let star = xs.iter().position(|x| matches!(x, Pat::Star(_)));
+                let t = self.tmp()?;
+                let min = xs.len() as u16 - star.is_some() as u16;
+                self.op(Op::MatchSeq { d: t, a: v, min, exact: star.is_none() });
+                self.op(Op::JF { a: t, t: fail });
+                for (i, x) in xs.iter().enumerate() {
+                    if matches!(x, Pat::Wild | Pat::Star(None)) { continue }
+                    let r = self.tmp()?;
+                    match star {
+                        Some(k) if i == k => self.op(Op::MatchStar { d: r, a: v, before: k as u16, after: (xs.len() - k - 1) as u16 }),
+                        Some(k) if i > k => self.op(Op::MatchItem { d: r, a: v, i: i as i32 - xs.len() as i32 }),
+                        _ => self.op(Op::MatchItem { d: r, a: v, i: i as i32 }),
+                    }
+                    self.pattern(x, r, fail)?;
+                }
+            }
+            Pat::Map(xs, rest) => {
+                let t = self.tmp()?;
+                self.op(Op::MatchMapping { d: t, a: v });
+                self.op(Op::JF { a: t, t: fail });
+                let keys = self.tmps(xs.len())?;
+                for (i, (k, x)) in xs.iter().enumerate() {
+                    self.expr_to(k, keys + i as u16)?;
+                    let r = self.tmp()?;
+                    self.op(Op::MatchKey { d: r, a: v, k: keys + i as u16 });
+                    let t = self.tmp()?;
+                    self.op(Op::IsUnset { d: t, a: r });
+                    self.op(Op::JT { a: t, t: fail });
+                    self.pattern(x, r, fail)?;
+                }
+                if let Some(n) = rest {
+                    let r = self.tmp()?;
+                    self.op(Op::MatchRest { d: r, a: v, s: keys, n: xs.len() as u16 });
+                    self.store(*n, r)?;
+                }
+            }
+            Pat::Class(c, pos, kw) => {
+                let cr = self.expr(c)?;
+                let t = self.tmp()?;
+                self.at(c.line, c.col);
+                self.op(Op::MatchClass { d: t, a: v, c: cr, n: pos.len() as u16 });
+                let u = self.tmp()?;
+                self.op(Op::IsUnset { d: u, a: t });
+                self.op(Op::JT { a: u, t: fail });
+                for (i, x) in pos.iter().enumerate() {
+                    if matches!(x, Pat::Wild) { continue }
+                    let r = self.tmp()?;
+                    self.op(Op::MatchItem { d: r, a: t, i: i as i32 });
+                    self.pattern(x, r, fail)?;
+                }
+                for (n, x) in kw {
+                    let r = self.tmp()?;
+                    self.op(Op::MatchAttr { d: r, a: v, n: *n });
+                    self.op(Op::IsUnset { d: u, a: r });
+                    self.op(Op::JT { a: u, t: fail });
+                    self.pattern(x, r, fail)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether a block never falls through.
+fn ends(b: &[S]) -> bool {
+    match b.last().map(|x| &x.k) {
+        Some(Sk::Return(_) | Sk::Raise(..) | Sk::Break | Sk::Continue) => true,
+        Some(Sk::If(arms, o)) => !o.is_empty() && ends(o) && arms.iter().all(|a| ends(&a.1)),
+        _ => false,
+    }
+}
+
+fn comp_awaits(c: &Comp) -> bool {
+    fn w(e: &E) -> bool {
+        match &e.k {
+            Ek::Await(_) => true,
+            Ek::Bin(_, a, b) | Ek::Index(a, b) => w(a) || w(b),
+            Ek::Un(_, a) | Ek::Attr(a, _) | Ek::Star(a) | Ek::Walrus(_, a) => w(a),
+            Ek::Bool(_, xs) | Ek::List(xs) | Ek::Tuple(xs) | Ek::Set(xs) => xs.iter().any(w),
+            Ek::Cmp(a, xs) => w(a) || xs.iter().any(|x| w(&x.1)),
+            Ek::Call(f, args) => w(f) || args.iter().any(|a| match a { Arg::Pos(e) | Arg::Star(e) | Arg::Kw(_, e) | Arg::DStar(e) => w(e) }),
+            Ek::IfExp(t) => w(&t.0) || w(&t.1) || w(&t.2),
+            Ek::Dict(xs) => xs.iter().any(|(k, v)| k.as_ref().is_some_and(w) || w(v)),
+            _ => false,
+        }
+    }
+    w(&c.elt) || c.val.as_ref().is_some_and(w) || c.gens.iter().any(|g| g.ifs.iter().any(w))
+}
+
+/// Constant folding: small arithmetic on literals and tuples of constants.
+fn fold(e: &E) -> Option<K> {
+    match &e.k {
+        Ek::Const(k) => Some(k.clone()),
+        Ek::Tuple(xs) if xs.len() <= 256 => xs.iter().map(fold).collect::<Option<Vec<_>>>().map(K::Tuple),
+        Ek::Bin(op, a, b) if a.h < 20 && b.h < 20 => match (fold(a)?, fold(b)?) {
+            (K::Int(a), K::Int(b)) => match op {
+                BinOp::Add => a.checked_add(b).map(K::Int),
+                BinOp::Sub => a.checked_sub(b).map(K::Int),
+                BinOp::Mul => a.checked_mul(b).map(K::Int),
+                BinOp::Pow if (0..64).contains(&b) => a.checked_pow(b as u32).map(K::Int),
+                _ => None,
+            },
+            (K::Float(a), K::Float(b)) => match op {
+                BinOp::Add => Some(K::Float(a + b)),
+                BinOp::Sub => Some(K::Float(a - b)),
+                BinOp::Mul => Some(K::Float(a * b)),
+                BinOp::Div if b != 0.0 => Some(K::Float(a / b)),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Source text of an annotation (for `from __future__ import annotations`).
+fn unparse(e: &E, n: &Interner) -> String {
+    match &e.k {
+        Ek::Name(s) => n.name(*s).into(),
+        Ek::Attr(a, s) => format!("{}.{}", unparse(a, n), n.name(*s)),
+        Ek::Index(a, b) => {
+            let i = match &b.k { Ek::Tuple(xs) if !xs.is_empty() => xs.iter().map(|x| unparse(x, n)).collect::<Vec<_>>().join(", "), _ => unparse(b, n) };
+            format!("{}[{}]", unparse(a, n), i)
+        }
+        Ek::Bin(BinOp::Or, a, b) => format!("{} | {}", unparse(a, n), unparse(b, n)),
+        Ek::List(xs) => format!("[{}]", xs.iter().map(|x| unparse(x, n)).collect::<Vec<_>>().join(", ")),
+        Ek::Tuple(xs) => format!("({})", xs.iter().map(|x| unparse(x, n)).collect::<Vec<_>>().join(", ")),
+        Ek::Const(K::None) => "None".into(),
+        Ek::Const(K::Str(t)) => format!("'{t}'"),
+        Ek::Const(K::Int(i)) => i.to_string(),
+        Ek::Const(K::Ellipsis) => "...".into(),
+        Ek::Const(K::Bool(b)) => if *b { "True".into() } else { "False".into() },
+        _ => "...".into(),
+    }
+}

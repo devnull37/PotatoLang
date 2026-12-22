@@ -315,7 +315,7 @@ fn optional_values_and_widening() {
 def find_num(s: str):
     m = re.search(r"[0-9]+", s)
     if m is not None:
-        return int(m)
+        return int(m.group())
     return -1
 
 def first_word(s):
@@ -366,7 +366,7 @@ random.seed(1)
 b = random.randint(1, 100)
 rows = csv.loads("x,y\n1,2\n")
 print(findall(r"\d+", "a1b22"), re.sub(r"\s+", " ", "a   b"), a == b, rows[1])
-print(hashlib.sha256("spud")[:8], base64.b64encode("hi"), time.time() > 0)
+print(hashlib.sha256(b"spud").hexdigest()[:8], base64.b64encode(b"hi"), time.time() > 0)
 "#);
     assert!(r.stdout.starts_with("['1', '22'] a b True ['1', '2']\n"), "{}", r.stdout);
 }
@@ -555,7 +555,7 @@ print(pick([1], 5)[:9])
 try:
     x = 1 / 0
 except Exception as e:
-    print("caught", len(e) > 0)
+    print("caught", len(str(e)) > 0)
 "#,
         "3 -1 1 0\n12 None\nbad index\ncaught True\n",
     )
@@ -620,7 +620,7 @@ def nested():
         return -2
 print(nested())
 "#,
-        "['1', 'done', 'negative: -2', 'done', '3', 'done']\nattempts 3\nkey handler missing\n2 -1\n-2\n",
+        "['1', 'done', 'negative: -2', 'done', '3', 'done']\nattempts 3\nkey handler 'missing'\n2 -1\n-2\n",
     );
 }
 
@@ -681,7 +681,8 @@ fn static_errors_report_python_lines_and_json() {
     let src = "def add(a: int, b: int) -> int:\n    return a + b\n\n\nprint(add(1, \"two\"))\n";
     let r = py(src);
     assert!(!r.ok);
-    assert_eq!(r.error.as_ref().unwrap().line, 5, "{}", r.to_json());
+    // the run stops where the operation fails; the check already flags the call
+    assert_eq!(r.error.as_ref().unwrap().line, 2, "{}", r.to_json());
     let diags = check_source_with_dialect(src, "agent.py", Dialect::Python);
     let e = diags.iter().find(|d| d.is_error()).expect("an error");
     let at = e.at.as_ref().unwrap();
@@ -703,22 +704,25 @@ fn static_errors_report_python_lines_and_json() {
 }
 
 #[test]
-fn unsupported_python_gets_a_clear_error() {
-    for (src, line) in [
-        ("x = 1\nclass A(dict):\n    def f(self):\n        return 1\n", 2),
-        ("lock = 1\nwith lock:\n    pass\n", 2),
-        ("with open('f', 'rb') as fh:\n    pass\n", 1),
-        ("if True:\n    def g():\n        return 1\n", 2),
-        ("import socket\n", 1),
-        ("x = 0\ndef f():\n    global x\n    x = 1\n", 3),
-        // A nested def that changes an outer list cannot run inside a comprehension.
-        ("def f(xs):\n    out = []\n    def add(x):\n        out.append(x)\n        return x\n    return [add(x) for x in xs]\n", 6),
+fn any_python_construct_runs() {
+    for (src, stdout) in [
+        ("class A(dict):\n    def f(self):\n        return len(self)\nprint(A(x=1).f())\n", "1\n"),
+        ("import contextlib\n@contextlib.contextmanager\ndef lock():\n    print('in')\n    yield 5\n    print('out')\nwith lock() as v:\n    print(v)\n", "in\n5\nout\n"),
+        ("if True:\n    def g():\n        return 1\nprint(g())\n", "1\n"),
+        ("x = 0\ndef f():\n    global x\n    x = 1\nf()\nprint(x)\n", "1\n"),
+        ("def f(xs):\n    out = []\n    def add(x):\n        out.append(x)\n        return x\n    return [add(x) for x in xs], out\nprint(f([1, 2]))\n", "([1, 2], [1, 2])\n"),
+        ("def g(n):\n    for i in range(n):\n        r = yield i\n        if r: print('got', r)\nit = g(3)\nprint(next(it), it.send('x'), list(it))\n", "got x\n0 1 [2]\n"),
+        ("import asyncio\nasync def f(x):\n    await asyncio.sleep(0)\n    return x * 2\nasync def main():\n    print(await asyncio.gather(f(1), f(2)))\nasyncio.run(main())\n", "[2, 4]\n"),
+        ("match {'k': [1, 2, 3]}:\n    case {'k': [a, *rest]}:\n        print(a, rest)\n", "1 [2, 3]\n"),
+        ("print(2 ** 100, (-7) // 2, 1j * 1j)\n", "1267650600228229401496703205376 -4 (-1+0j)\n"),
     ] {
-        let r = py(src);
-        assert!(!r.ok, "{src}");
-        let e = r.error.as_ref().unwrap();
-        assert_eq!(e.line, line, "{src}: {}", r.to_json());
+        out(src, stdout);
     }
+    // What needs the host is still refused, on its own line.
+    let r = fault("x = 1\nimport socket\n", "R222");
+    assert_eq!(r.error.as_ref().unwrap().line, 2, "{}", r.to_json());
+    let r = fault("lock = 1\nwith lock:\n    pass\n", "R206");
+    assert_eq!(r.error.as_ref().unwrap().line, 2, "{}", r.to_json());
 }
 
 #[test]
@@ -1067,7 +1071,7 @@ nested = defaultdict(dict)
 nested["a"]["b"] = 1
 print(c["dog"], groups["t"], groups["q"], counts["and"], counts["zzz"], nested, Counter("abca").most_common(1))
 "#,
-        "3 0 1 [('the', 3), ('and', 2)]\n2 ['the', 'the', 'the'] [] 2 0 {'a': {'b': 1}} [('a', 2)]\n",
+        "3 0 1 [('the', 3), ('and', 2)]\n2 ['the', 'the', 'the'] [] 2 0 defaultdict(<class 'dict'>, {'a': {'b': 1}}) [('a', 2)]\n",
     );
 }
 
@@ -1088,10 +1092,10 @@ print(string.ascii_lowercase, string.ascii_uppercase[:3], len(string.ascii_lette
 "#,
         "[1, 2, 3, 4, 5] [0, 1, 2] [2, 4, 6]\n[(1, 'a'), (1, 'b'), (2, 'a'), (2, 'b')] [(1, 2), (1, 3), (2, 3)] [('a', 'b'), ('a', 'c'), ('b', 'a')]\n[1, 3, 6, 10] ['a', 'b', 'c']\n5 4.5 2.0 1.290994\n4.571428571428571 4 4 1.5 2\n10 60\nabcdefghijklmnopqrstuvwxyz ABC 52 0123456789 32 ' \\t\\n\\r\\x0b\\x0c'\n",
     );
-    // Combinatorial results are reserved against the memory budget before they are built.
-    let r = Sandbox::new(SandboxPolicy::strict_python().with_memory(Some(8 << 20))).eval("import itertools\nx = itertools.product(range(100), range(100), range(100), range(100))\nprint(len(x))\n");
-    assert_eq!(code(&r), "R224", "{}", r.to_json());
-    fault("import statistics\nprint(statistics.mean([]))\n", "R212");
+    // Combinatorial results count against the memory budget while they are built.
+    let r = Sandbox::new(SandboxPolicy::strict_python().with_memory(Some(8 << 20))).eval("import itertools\nx = list(itertools.product(range(100), range(100), range(100), range(100)))\nprint(len(x))\n");
+    assert!(matches!(code(&r), "R223" | "R224"), "{}", r.to_json());
+    fault("import statistics\nprint(statistics.mean([]))\n", "R217");
 }
 
 #[test]
@@ -1220,8 +1224,8 @@ print(total, a.count)
 }
 
 #[test]
-fn class_instances_are_values_copied_on_assignment() {
-    // `b = a` is a copy (ptl values), and each object changes only through its own calls.
+fn class_instances_are_shared_references() {
+    // `b = a` names the same object, as in Python.
     out(
         &format!(
             "{COUNTER}
@@ -1239,7 +1243,7 @@ def bump(c: Counter) -> int:
 print(bump(a), a.value())
 "
         ),
-        "1 101 0 6 7\n1001 1\n",
+        "101 101 7 6 7\n1101 1101\n",
     );
 }
 
@@ -1334,21 +1338,17 @@ print(n, ok, bad, acct.balance, acct.log)
 }
 
 #[test]
-fn unsupported_class_features_are_e126_at_the_python_line() {
-    for (src, line, what) in [
-        ("class A:\n    pass\nclass B(A):\n    def f(self):\n        return 1\n", 3, "inheritance"),
-        ("class C(metaclass=type):\n    x = 1\n", 1, "metaclass"),
-        ("class P:\n    def __init__(self):\n        self.v = 1\n    @property\n    def double(self):\n        return self.v * 2\n", 4, "properties"),
-        ("x = 0\nclass G:\n    def __getattr__(self, n):\n        return 1\n", 3, "__getattr__"),
-        ("class R:\n    def __repr__(self):\n        return \"r\"\n", 2, "special method"),
-        ("class S:\n    @classmethod\n    def make(cls):\n        return 1\n", 2, "classmethod"),
-        // A method that changes its object cannot run inside a comprehension.
-        (&format!("{COUNTER}\nc = Counter()\nxs = [c.inc() for _ in range(3)]\n"), 18, "changes `c`"),
+fn classes_have_the_whole_object_model() {
+    for (src, stdout) in [
+        ("class A:\n    def hi(self): return 'A'\nclass B(A):\n    def hi(self): return super().hi() + 'B'\nprint(B().hi(), isinstance(B(), A))\n", "AB True\n"),
+        ("class M(type):\n    def __call__(cls, *a): return ('made', a)\nclass C(metaclass=M):\n    x = 1\nprint(C(1), C.x)\n", "('made', (1,)) 1\n"),
+        ("class P:\n    def __init__(self):\n        self.v = 1\n    @property\n    def double(self):\n        return self.v * 2\n    @double.setter\n    def double(self, n): self.v = n // 2\np = P()\np.double = 10\nprint(p.double, p.v)\n", "10 5\n"),
+        ("class G:\n    def __getattr__(self, n):\n        return n.upper()\nprint(G().abc)\n", "ABC\n"),
+        ("class R:\n    def __repr__(self):\n        return \"r\"\n    def __add__(self, o): return 'sum'\nprint(R(), [R()], R() + 1)\n", "r [r] sum\n"),
+        ("class S:\n    n = 0\n    @classmethod\n    def make(cls):\n        cls.n += 1\n        return cls()\nS.make(); S.make()\nprint(S.n)\n", "2\n"),
+        (&format!("{COUNTER}\nc = Counter()\nxs = [c.inc() for _ in range(3)]\nprint(xs)\n"), "[1, 2, 3]\n"),
     ] {
-        let r = fault(src, "E126");
-        let e = r.error.as_ref().unwrap();
-        assert_eq!(e.line, line, "{src}: {}", r.to_json());
-        assert!(e.message.contains(what), "{src}: {}", r.to_json());
+        out(src, stdout);
     }
 }
 
@@ -1467,8 +1467,8 @@ print(date(2024, 2, 28) + timedelta(days=1), date(2023, 12, 31) + timedelta(days
          due 2024-01-30 (15 days, 2024)\n\
          2024-02-29 2024-01-01 366\n",
     );
-    // An impossible date is ValueError (R213).
-    let r = fault("from datetime import date\nd = date(2024, 2, 30)\n", "R213");
+    // An impossible date is ValueError (R217).
+    let r = fault("from datetime import date\nd = date(2024, 2, 30)\n", "R217");
     assert_eq!(r.error.as_ref().unwrap().line, 2);
 }
 
@@ -1476,16 +1476,14 @@ print(date(2024, 2, 28) + timedelta(days=1), date(2023, 12, 31) + timedelta(days
 // Phase-2 frontend-turbo: Python idioms, strict str+int, diagnostics & eval cache
 
 #[test]
-fn python_str_plus_int_is_rejected() {
-    let r = fault("x = 'a' + 1\n", "T300");
-    assert!(r.error.as_ref().unwrap().message.contains("concatenate str"), "{}", r.to_json());
-    let r2 = fault("x = 1 + 'a'\n", "T300");
-    assert!(r2.error.as_ref().unwrap().message.contains("unsupported operand"), "{}", r2.to_json());
-    // Trailing expression error is NOT masked by E124.
-    let r3 = fault("'a' + 1", "T300");
-    assert_eq!(r3.error.as_ref().unwrap().code, "T300", "{}", r3.to_json());
-    let r4 = fault("1 | 'x'", "T300");
-    assert_eq!(r4.error.as_ref().unwrap().code, "T300", "{}", r4.to_json());
+fn python_str_plus_int_is_a_type_error() {
+    let r = fault("x = 'a' + 1\n", "R206");
+    assert_eq!(r.error.as_ref().unwrap().message, "TypeError: can only concatenate str (not \"int\") to str", "{}", r.to_json());
+    for (src, op) in [("x = 1 + 'a'\n", "+: 'int' and 'str'"), ("1 | 'x'", "|: 'int' and 'str'")] {
+        let r = fault(src, "R206");
+        assert_eq!(r.error.as_ref().unwrap().message, format!("TypeError: unsupported operand type(s) for {op}"), "{}", r.to_json());
+    }
+    out("try:\n    'a' + 1\nexcept TypeError as e:\n    print(e)\n", "can only concatenate str (not \"int\") to str\n");
 }
 
 #[test]
@@ -1625,13 +1623,13 @@ print(make_list(), make_list([9]))
 
 #[test]
 fn diagnostics_did_you_mean_and_arity_details() {
-    let r = fault("s = 'abc'\ns.uper()\n", "T302");
+    let r = fault("s = 'abc'\ns.uper()\n", "R206");
     assert_eq!(r.error.as_ref().unwrap().hint.as_deref(), Some("did you mean `upper`?"), "{}", r.to_json());
 
-    let r2 = fault("nums = [1, 2]\nnums.apend(3)\n", "T302");
+    let r2 = fault("nums = [1, 2]\nnums.apend(3)\n", "R206");
     assert_eq!(r2.error.as_ref().unwrap().hint.as_deref(), Some("did you mean `append`?"), "{}", r2.to_json());
 
-    let r3 = fault("import jsn\n", "E126");
+    let r3 = fault("import jsn\n", "R200");
     assert!(r3.error.as_ref().unwrap().hint.as_deref().unwrap_or("").contains("did you mean `json`?"), "{}", r3.to_json());
 
     let diags = check_source_with_dialect("def add(a, b):\n    return a + b\nadd(1)\n", "t.py", Dialect::Python);

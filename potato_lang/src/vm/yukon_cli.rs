@@ -240,7 +240,8 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
     };
     let dialect = dialect_override.unwrap_or_else(|| crate::py_dialect::Dialect::for_path(&file));
     let start = Instant::now();
-    ptl_rt::builtins::set_program_args(std::iter::once(file.clone()).chain(program_args).collect());
+    let argv: Vec<String> = std::iter::once(file.clone()).chain(program_args).collect();
+    ptl_rt::builtins::set_program_args(argv.clone());
     let mut runtime = Runtime::new(
         CliHost {
             system: SystemHost::default(),
@@ -250,8 +251,12 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         },
         seed_value,
     );
+    // Python runs on the typed engine only when that gives Python's own results.
+    let python = dialect == crate::py_dialect::Dialect::Python;
+    let mut full = python && !matches!(ptl_py::compile_unless_typed(&source, &[]), Ok(None));
     let prepared: Result<(crate::yukon::TypedProgram, String, Option<crate::py_dialect::Lowering>), crate::error::Diag> =
         match dialect {
+            _ if full => Err(crate::error::Diag::new("E126", "")),
             crate::py_dialect::Dialect::Yukon => {
                 let checked = crate::yukon::check_typed_program(&source, &file);
                 if let Some(d) = checked.diags.iter().find(|d| d.is_error()) {
@@ -280,7 +285,9 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
             }
         };
     let compile_elapsed = start.elapsed();
-    let result = prepared.and_then(|(checked, run_source, lowering)| {
+    full |= python && prepared.is_err();
+    let tier = if full { "python" } else { tier };
+    let result = if full { crate::py_dialect::run_python(&source, &file, &argv, &mut runtime.host, seed_value) } else { prepared.and_then(|(checked, run_source, lowering)| {
         let map_err = |d: crate::error::Diag| match &lowering {
             Some(l) => l.python_diag(&d, 0),
             None => d,
@@ -307,7 +314,7 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
                         .map_err(|error| map_err(yukon::diagnostic(error, &run_source)))
                 })
         }
-    });
+    })};
     let total_elapsed = start.elapsed();
     let elapsed = total_elapsed.as_millis() as u64;
     let (exit, error) = match result {

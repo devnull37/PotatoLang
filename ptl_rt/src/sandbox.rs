@@ -752,6 +752,17 @@ pub fn refund(n: u64) {
     }
 }
 
+/// Start the counts of fuel, heap and output again: the work so far was a first attempt that
+/// another engine now repeats. The wall clock goes on.
+pub fn again() {
+    with(|s| {
+        s.fuel_used.store(0, Ordering::SeqCst);
+        s.output_bytes.store(0, Ordering::SeqCst);
+        s.memory_peak.store(0, Ordering::SeqCst);
+    });
+    reset_memory();
+}
+
 /// Refuse an allocation of `bytes` that would pass the memory budget (R224).
 #[inline]
 pub fn reserve(bytes: usize) -> RtResult<()> {
@@ -969,6 +980,7 @@ pub struct VirtualFs {
     files: BTreeMap<String, Arc<[u8]>>,
     read_only: BTreeSet<String>,
     written: BTreeSet<String>,
+    removed: bool,
 }
 
 /// Lexical path normalization shared by every virtual file operation.
@@ -1026,13 +1038,27 @@ impl VirtualFs {
         self.written.insert(p);
         Ok(())
     }
+    /// Remove a file. Returns R222 for read-only files and R218 for missing ones.
+    pub fn remove(&mut self, path: &str) -> RtResult<()> {
+        let p = normalize_path(path);
+        if self.read_only.contains(&p) {
+            return Err(deny(Capability::Filesystem, &format!("remove read-only virtual file {p}")));
+        }
+        if self.files.remove(&p).is_none() {
+            return Err(Fault::new("R218", format!("no such file: {path}")));
+        }
+        self.written.remove(&p);
+        self.removed = true;
+        Ok(())
+    }
     /// Whether a program wrote any file (so the files differ from how they started).
     pub fn is_dirty(&self) -> bool {
-        !self.written.is_empty()
+        self.removed || !self.written.is_empty()
     }
     /// Forget which files were written (the current contents become the new starting point,
     /// as a stateful workspace does after a turn it keeps).
     pub fn mark_clean(&mut self) {
+        self.removed = false;
         self.written.clear();
     }
     /// Paths written during the execution, sorted.
@@ -1215,6 +1241,12 @@ impl Host for SandboxHost {
             return Err(deny(Capability::Filesystem, &format!("write {path} (outside the virtual filesystem)")));
         }
         self.vfs.write(path, bytes)
+    }
+    fn virtual_files(&mut self) -> Option<Vec<String>> {
+        Some(self.vfs.files().map(|(p, _)| p.to_string()).collect())
+    }
+    fn remove_virtual(&mut self, path: &str) -> RtResult<()> {
+        self.vfs.remove(path)
     }
     fn time(&mut self) -> RtResult<f64> {
         if self.deterministic {

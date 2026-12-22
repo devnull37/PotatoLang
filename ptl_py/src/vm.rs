@@ -1,0 +1,1507 @@
+//! The virtual machine: frames, the dispatch loop, calls, generators, exceptions.
+use crate::ast::{BinOp, CmpOp, UnOp};
+use crate::comp::{Code, Op, Unit, CONST, GLOBAL};
+use crate::sym::{s, Interner, Sym};
+use crate::val::*;
+use ptl_rt::builtins::host::Host;
+use ptl_rt::{sandbox, Fault};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Why evaluation stopped: a Python exception, or a fault no program can catch.
+#[derive(Clone)]
+pub enum Er { Exc(Val), Fatal(Fault) }
+pub type R<T> = Result<T, Box<Er>>;
+impl From<Fault> for Box<Er> { fn from(f: Fault) -> Self { Box::new(Er::Fatal(f)) } }
+pub type Kw<'a> = &'a [(Sym, Val)];
+
+#[derive(Default)]
+pub struct Module {
+    pub name: String,
+    pub names: Vec<Sym>,
+    pub map: HashMap<Sym, u32, SymHash>,
+    pub g: Vec<Val>,
+    /// Builtins under the same slots.
+    pub b: Vec<Val>,
+    pub native: bool,
+    /// The dict `globals()` returned.
+    pub dict: Option<Rc<DictObj>>,
+}
+impl Module {
+    pub fn slot(&mut self, n: Sym) -> usize {
+        if let Some(i) = self.map.get(&n) { return *i as usize }
+        let i = self.names.len();
+        self.names.push(n);
+        self.map.insert(n, i as u32);
+        self.g.push(Val::Unbound);
+        self.b.push(crate::builtins::builtin(n));
+        i
+    }
+    pub fn get(&self, n: Sym) -> Option<&Val> { self.map.get(&n).map(|i| &self.g[*i as usize]).filter(|v| !v.unbound()) }
+    pub fn set(&mut self, n: Sym, v: Val) { let i = self.slot(n); self.g[i] = v }
+}
+
+/// Everything a program leaves behind; it outlives one run in a workspace.
+pub struct State {
+    pub names: Interner,
+    pub name_vals: Vec<Option<Rc<PStr>>>,
+    pub mods: Vec<Module>,
+    pub modmap: HashMap<String, u32>,
+    pub frames: Vec<Frame>,
+    pub pool: Vec<Vec<Val>>,
+    pub depth: usize,
+    pub limit: usize,
+    pub nest: usize,
+    pub fuel: i64,
+    pub class_ver: u32,
+    pub chars: Vec<Val>,
+    pub busy: Vec<usize>,
+    pub retval: Val,
+    pub yielded: bool,
+    pub agen_item: bool,
+    pub err_text: String,
+    pub sys_mod: Option<u32>,
+    /// Empty directories the program made in the virtual workspace.
+    pub dirs: Vec<String>,
+    pub regexes: Vec<(i64, Rc<PStr>, Rc<OtherObj>)>,
+    pub source: String,
+    pub cur_locals: Option<Rc<DictObj>>,
+    pub cur_mod: u32,
+    pub cur_exc: Vec<Val>,
+    pub result: Val,
+    pub id: u32,
+    pub ids: u32,
+    pub extra_ids: HashMap<usize, u32>,
+    pub trace: Vec<(u32, u32)>,
+    /// Where a fault that nothing can catch happened: the innermost line of the program.
+    pub fatal_at: Option<(u32, u32)>,
+    pub files: Vec<Rc<OtherObj>>,
+    pub stdin_done: bool,
+    pub tool_calls: u64,
+    pub writes: u64,
+    pub globals_taken: bool,
+    pub argv: Vec<String>,
+    pub cwd: String,
+    /// Turns of a session so far, and the text of each.
+    pub turn: u32,
+    pub sources: Vec<Arc<str>>,
+    /// What `random` starts from in deterministic mode.
+    pub seed: u64,
+    /// The program has `__del__` methods or generators with exits: look for garbage that has
+    /// code to run. `finalizing`: that code runs now.
+    pub fin: bool,
+    pub finalizing: bool,
+    /// A global `result` counts as the result of this run.
+    pub named_result: bool,
+}
+pub struct Vm<'h> { pub st: State, pub host: &'h mut dyn Host }
+impl std::ops::Deref for Vm<'_> { type Target = State; #[inline] fn deref(&self) -> &State { &self.st } }
+impl std::ops::DerefMut for Vm<'_> { #[inline] fn deref_mut(&mut self) -> &mut State { &mut self.st } }
+
+const CHUNK: u64 = 20_000;
+
+/// Marks a traceback entry whose text is that of a session turn (the low bits).
+const OLD_TEXT: u32 = 1 << 31;
+
+impl State {
+    /// The file a traceback entry names, and the text of a line in it.
+    pub fn file_of(&self, m: u32) -> String {
+        if m == 0 || m == OLD_TEXT | self.turn { "main.py".into() } else if m & OLD_TEXT != 0 { format!("turn{}.py", m & !OLD_TEXT) } else { self.mods.get(m as usize).map_or("?".into(), |m| format!("{}.py", m.name)) }
+    }
+    pub fn line_of(&self, file: &str, line: usize) -> &str {
+        let text = if file == "main.py" { &self.source[..] } else { file.strip_prefix("turn").and_then(|t| t.strip_suffix(".py")).and_then(|t| t.parse::<usize>().ok()).and_then(|t| self.sources.get(t.wrapping_sub(1))).map_or("", |s| s) };
+        text.lines().nth(line.saturating_sub(1)).unwrap_or("").trim()
+    }
+    pub fn new(names: Interner) -> State {
+        static VMS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        let id = VMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        State {
+            names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
+            class_ver: 1, chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], result: Val::Unbound,
+            id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, argv: vec!["main.py".into()], cwd: "/".into(), turn: 0, sources: vec![], seed: 42, named_result: true, fin: false, finalizing: false,
+        }
+    }
+}
+impl Drop for State {
+    fn drop(&mut self) {
+        let mods = std::mem::take(&mut self.mods);
+        self.frames.clear();
+        self.cur_exc.clear();
+        self.result = Val::None;
+        self.retval = Val::None;
+        drop(mods);
+        clear_cycles(self.id);
+        let owner = set_owner(self.id);
+        clear_final(self.id);
+        set_owner(owner);
+    }
+}
+
+enum Flow {
+    /// A new frame starts; the current one waits.
+    Push(Box<Frame>),
+    Return(Val),
+    Yield(Val),
+    /// Run the same instruction again: a global it needs has a value now.
+    Again,
+}
+
+pub fn name_list(xs: &[String]) -> String {
+    match xs {
+        [] => String::new(),
+        [a] => format!("'{a}'"),
+        [a, b] => format!("'{a}' and '{b}'"),
+        _ => { let n = xs.len(); format!("{}, and '{}'", xs[..n - 1].iter().map(|x| format!("'{x}'")).collect::<Vec<_>>().join(", "), xs[n - 1]) }
+    }
+}
+
+impl<'h> Vm<'h> {
+    pub fn new(st: State, host: &'h mut dyn Host) -> Vm<'h> { Vm { st, host } }
+
+    // ------------------------------------------------------------------------------------ budget
+
+    /// Spend `n` units of fuel.
+    #[inline]
+    pub fn tick(&mut self, n: u64) -> R<()> {
+        self.st.fuel -= n as i64;
+        if self.st.fuel < 0 { self.refill() } else { Ok(()) }
+    }
+    #[cold]
+    #[inline(never)]
+    pub fn refill(&mut self) -> R<()> {
+        while self.st.fuel < 0 {
+            let want = CHUNK.max((-self.st.fuel) as u64);
+            self.st.fuel += sandbox::grant(want)? as i64;
+        }
+        Ok(())
+    }
+    /// Refuse an allocation of `bytes` that cannot fit, and pay for the work to fill it.
+    pub fn room(&mut self, bytes: usize) -> R<()> {
+        if bytes > 1 << 12 {
+            sandbox::reserve(bytes)?;
+            self.tick(bytes as u64 / 64)?;
+        }
+        if bytes > isize::MAX as usize / 4 { return self.err(s::MemoryError, "") }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------------- names
+
+    pub fn nm(&self, n: Sym) -> &str { self.st.names.name(n) }
+    pub fn sym(&mut self, t: &str) -> Sym { self.st.names.sym(t) }
+    /// The name as a shared string object.
+    pub fn name_str(&mut self, n: Sym) -> Rc<PStr> {
+        let i = n as usize;
+        if let Some(Some(v)) = self.st.name_vals.get(i) { return v.clone() }
+        if self.st.name_vals.len() <= i { self.st.name_vals.resize(i + 1, None) }
+        let v = Rc::new(PStr::new(self.st.names.name(n).to_string()));
+        self.st.name_vals[i] = Some(v.clone());
+        v
+    }
+    pub fn name_val(&mut self, n: Sym) -> Val { Val::Str(self.name_str(n)) }
+    /// A one-character string (shared for ASCII).
+    pub fn chr(&mut self, c: char) -> Val {
+        if (c as u32) < 128 {
+            if self.st.chars.is_empty() { self.st.chars = (0..128u8).map(|b| Val::string((b as char).to_string())).collect() }
+            return self.st.chars[c as usize].clone();
+        }
+        Val::string(c.to_string())
+    }
+
+    // ------------------------------------------------------------------------------------ errors
+
+    #[cold]
+    pub fn exc(&mut self, t: Sym, args: Vec<Val>) -> Val {
+        let c = crate::obj::builtin_class(t);
+        Val::Inst(InstObj::new(c, Load::Exc(RefCell::new(ExcData { args, ..Default::default() }))))
+    }
+    #[cold]
+    #[inline(never)]
+    pub fn error(&mut self, t: Sym, msg: &str) -> Box<Er> {
+        let args = if msg.is_empty() { vec![] } else { vec![Val::str(msg)] };
+        Box::new(Er::Exc(self.exc(t, args)))
+    }
+    #[cold]
+    pub fn err<T>(&mut self, t: Sym, msg: impl AsRef<str>) -> R<T> { Err(self.error(t, msg.as_ref())) }
+    #[cold]
+    pub fn type_err<T>(&mut self, msg: impl AsRef<str>) -> R<T> { self.err(s::TypeError, msg) }
+    #[cold]
+    pub fn value_err<T>(&mut self, msg: impl AsRef<str>) -> R<T> { self.err(s::ValueError, msg) }
+    #[cold]
+    pub fn key_err<T>(&mut self, k: &Val) -> R<T> { let e = self.exc(s::KeyError, vec![k.clone()]); Err(Box::new(Er::Exc(e))) }
+    /// A host or runtime fault as a Python exception when Python has one for it.
+    pub fn fault<T>(&mut self, f: Fault, path: Option<&str>) -> R<T> {
+        // no handler may hide a budget or capability fault
+        if f.code == "R222" || sandbox::is_limit_code(f.code) || sandbox::tripped().is_some() { return Err(Box::new(Er::Fatal(f))) }
+        if let Some(p) = path { return Err(self.os_error(s::FileNotFoundError, 2, "No such file or directory", p)) }
+        self.err(s::RuntimeError, f.msg)
+    }
+    pub fn os_error(&mut self, t: Sym, no: i64, text: &str, path: &str) -> Box<Er> {
+        let e = self.exc(t, vec![Val::Int(no), Val::str(text)]);
+        if let Val::Inst(i) = &e {
+            self.set_own(i, s::filename, Val::str(path));
+        }
+        Box::new(Er::Exc(e))
+    }
+    pub fn stop_iteration(&mut self, v: Val) -> Box<Er> {
+        let args = if v.is_none() { vec![] } else { vec![v] };
+        Box::new(Er::Exc(self.exc(s::StopIteration, args)))
+    }
+    /// Whether `e` is an exception of builtin class `t`.
+    pub fn is_exc(&self, e: &Er, t: Sym) -> bool {
+        match e { Er::Exc(Val::Inst(i)) => { let c = i.cls(); c.sym == t || c.mro.iter().any(|m| m.sym == t) } _ => false }
+    }
+    /// `Ok(None)` when `r` failed with `t`.
+    pub fn catch<T>(&mut self, r: R<T>, t: Sym) -> R<Option<T>> {
+        match r { Ok(v) => Ok(Some(v)), Err(e) if self.is_exc(&e, t) => Ok(None), Err(e) => Err(e) }
+    }
+    pub fn stop_value(&self, e: &Er) -> Val {
+        if let Er::Exc(Val::Inst(i)) = e { if let Load::Exc(d) = &i.load { if let Some(v) = d.borrow().args.first() { return v.clone() } } }
+        Val::None
+    }
+
+    // ----------------------------------------------------------------------------------- modules
+
+    /// Bind the code of `unit` to module `m`.
+    pub fn bind_unit(&mut self, unit: Arc<Unit>, m: u32) -> Rc<CodeRt> {
+        if m == 0 && unit.finalize { self.st.fin = true }
+        let md = &mut self.st.mods[m as usize];
+        // globals of a unit are the module's slots, in order
+        for (i, n) in unit.globals.iter().enumerate() {
+            if i < md.names.len() { debug_assert_eq!(md.names[i], *n) } else { md.slot(*n); }
+        }
+        if let Some(i) = md.map.get(&s::__name__).map(|i| *i as usize) { if md.g[i].unbound() { md.g[i] = Val::str(&md.name) } }
+        let main = unit.main;
+        let sib = Rc::new(RefCell::new(vec![None; unit.codes.len()]));
+        Self::code_rt(&unit, main, m, &sib)
+    }
+    fn code_rt(unit: &Arc<Unit>, idx: usize, module: u32, siblings: &Rc<RefCell<Vec<Option<Rc<CodeRt>>>>>) -> Rc<CodeRt> {
+        if let Some(c) = &siblings.borrow()[idx] { return c.clone() }
+        let c = &unit.codes[idx];
+        let rt = Rc::new(CodeRt { unit: unit.clone(), idx, module, consts: c.consts.iter().map(const_val).collect(), hints: vec![std::cell::Cell::new(0); c.ops.len()], siblings: siblings.clone() });
+        siblings.borrow_mut()[idx] = Some(rt.clone());
+        rt
+    }
+    pub fn sibling(&self, co: &CodeRt, idx: usize) -> Rc<CodeRt> { Self::code_rt(&co.unit, idx, co.module, &co.siblings) }
+
+    /// Run a unit's main code in its module.
+    pub fn exec_unit(&mut self, code: Rc<CodeRt>, ns: Option<Rc<DictObj>>) -> R<Val> {
+        let regs = self.regs(code.code().nregs as usize);
+        self.run(Frame { code, regs, pc: 0, excs: vec![], ret: Ret::Entry, gen: None, ns, sent: Val::Unbound, throw: None })
+    }
+    fn regs(&mut self, n: usize) -> Vec<Val> {
+        let mut r = self.st.pool.pop().unwrap_or_default();
+        r.resize(n, Val::Unbound);
+        r
+    }
+    #[inline]
+    fn recycle(&mut self, mut r: Vec<Val>) {
+        r.clear();
+        if self.st.pool.len() < 64 && r.capacity() < 512 { self.st.pool.push(r) }
+    }
+
+    // ------------------------------------------------------------------------------------- calls
+
+    /// Call any callable from native code.
+    pub fn call(&mut self, f: &Val, args: &[Val], kw: Kw) -> R<Val> {
+        match f {
+            Val::Func(func) => {
+                let regs = self.bind(func, None, args, kw)?;
+                self.start(func, regs)
+            }
+            Val::Bound(b) => match &b.f {
+                Val::Func(func) => {
+                    let regs = self.bind(func, Some(&b.me), args, kw)?;
+                    self.start(func, regs)
+                }
+                Val::NMethod(_, n) => { let (me, n) = (b.me.clone(), *n); self.call_native_method(&me, n, args, kw) }
+                g => { let mut v = vec![b.me.clone()]; v.extend_from_slice(args); let g = g.clone(); self.call(&g, &v, kw) }
+            },
+            Val::NFunc(i) => { self.tick(4)?; (crate::builtins::FUNCS[*i as usize].2)(self, args, kw) }
+            Val::NMethod(bt, n) => {
+                let Some((me, rest)) = args.split_first() else { let t = format!("unbound method {}.{}() needs an argument", crate::obj::bt_name(*bt), self.nm(*n)); return self.type_err(t) };
+                self.call_unbound(*bt, *n, me, rest, kw)
+            }
+            Val::Class(c) => self.instantiate(c, args, kw),
+            Val::Other(o) => self.call_other(o, f, args, kw),
+            Val::Inst(i) => {
+                let c = i.cls();
+                match self.class_get(&c, s::__call__) {
+                    Some(m) => { let m = self.bind_attr(m, f, &c)?; self.nested(|vm| vm.call(&m, args, kw)) }
+                    None => { let t = self.type_name(f); self.type_err(format!("'{t}' object is not callable")) }
+                }
+            }
+            _ => { let t = self.type_name(f); self.type_err(format!("'{t}' object is not callable")) }
+        }
+    }
+    pub fn call1(&mut self, f: &Val, a: &Val) -> R<Val> { self.call(f, std::slice::from_ref(a), NO_KW) }
+    /// Call method `n` of `o` when its class defines it in Python (or natively).
+    pub fn method(&mut self, o: &Val, n: Sym, args: &[Val]) -> R<Val> { self.call_method(o, n, args, NO_KW) }
+
+    /// Run `f` one level deeper; a RecursionError when the native stack runs low.
+    #[inline]
+    pub fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if ptl_rt::stack::low(200 << 10) || self.st.nest > if cfg!(target_arch = "wasm32") { 120 } else { 20_000 } { return self.recursion() }
+        self.st.nest += 1;
+        let r = f(self);
+        self.st.nest -= 1;
+        r
+    }
+    #[cold]
+    pub fn recursion<T>(&mut self) -> R<T> { self.err(s::RecursionError, "maximum recursion depth exceeded") }
+
+    /// Start a bound call: run it, or make the generator object.
+    fn start(&mut self, func: &Rc<FuncObj>, regs: Vec<Val>) -> R<Val> {
+        let f = self.frame(func, regs, Ret::Entry);
+        let c = f.code.code();
+        if c.is_gen || c.is_async { return Ok(Self::make_gen(f)) }
+        self.run(f)
+    }
+    fn make_gen(f: Frame) -> Val {
+        let c = f.code.code();
+        let kind = match (c.is_gen, c.is_async) { (true, true) => Bt::AsyncGen, (true, false) => Bt::Generator, _ => Bt::Coroutine };
+        Val::Gen(GenObj::new(f, kind))
+    }
+    #[inline]
+    fn frame(&mut self, func: &Rc<FuncObj>, mut regs: Vec<Val>, ret: Ret) -> Frame {
+        let c = func.code.code();
+        if c.nfree > 0 { for (i, x) in func.closure.iter().enumerate() { regs[c.free_base as usize + i] = Val::Cell(x.clone()) } }
+        Frame { code: func.code.clone(), regs, pc: 0, excs: Vec::new(), ret, gen: None, ns: None, sent: Val::Unbound, throw: None }
+    }
+
+    /// Lay out the arguments of a call in fresh registers.
+    fn bind(&mut self, func: &Rc<FuncObj>, me: Option<&Val>, args: &[Val], kw: Kw) -> R<Vec<Val>> {
+        let co = func.code.clone();
+        let c = co.code();
+        let np = c.npos as usize;
+        let given = args.len() + me.is_some() as usize;
+        let mut regs = self.regs(c.nregs as usize);
+        let mut it = me.into_iter().chain(args);
+        for r in regs.iter_mut().take(np.min(given)) { if let Some(v) = it.next() { *r = v.clone() } }
+        let nk = c.nkwonly as usize;
+        if given > np {
+            if !c.vararg { return self.too_many(func, given, kw) }
+            regs[np + nk] = Val::tuple(it.cloned().collect());
+        } else if c.vararg { regs[np + nk] = Val::tuple(vec![]) }
+        let mut extra = if c.kwarg { Some(Table::default()) } else { None };
+        for (k, v) in kw {
+            match c.params[c.npos_only as usize..np + nk].iter().position(|p| p == k) {
+                Some(i) => {
+                    let i = i + c.npos_only as usize;
+                    if !regs[i].unbound() { let t = format!("{}() got multiple values for argument '{}'", self.func_qualname(func), self.nm(*k)); return self.type_err(t) }
+                    regs[i] = v.clone();
+                }
+                None => match &mut extra {
+                    Some(t) => { let n = self.name_str(*k); t.push(n.hash(), Val::Str(n), v.clone()) }
+                    None => {
+                        if c.params[..c.npos_only as usize].contains(k) { let t = format!("{}() got some positional-only arguments passed as keyword arguments: '{}'", self.func_qualname(func), self.nm(*k)); return self.type_err(t) }
+                        let t = format!("{}() got an unexpected keyword argument '{}'", self.func_qualname(func), self.nm(*k));
+                        return self.type_err(t);
+                    }
+                },
+            }
+        }
+        if let Some(t) = extra { regs[np + nk + c.vararg as usize] = Val::dict(t) }
+        if given < np {
+            let defs = func.defaults.borrow();
+            let first = np - defs.len().min(np);
+            let skip = defs.len().saturating_sub(np);
+            for i in first..np { if regs[i].unbound() { regs[i] = defs[i - first + skip].clone() } }
+            drop(defs);
+            if regs[..np].iter().any(Val::unbound) {
+                let miss: Vec<String> = (0..np).filter(|i| regs[*i].unbound()).map(|i| self.nm(c.params[i]).to_string()).collect();
+                let t = format!("{}() missing {} required positional argument{}: {}", self.func_qualname(func), miss.len(), if miss.len() == 1 { "" } else { "s" }, name_list(&miss));
+                return self.type_err(t);
+            }
+        }
+        if nk > 0 {
+            let mut miss = vec![];
+            for i in np..np + nk {
+                if regs[i].unbound() {
+                    let n = self.nm(c.params[i]).to_string();
+                    match func.kwdefaults.borrow().as_ref().and_then(|d| d.d.borrow().get_str(&n).cloned()) { Some(v) => regs[i] = v, None => miss.push(n) }
+                }
+            }
+            if !miss.is_empty() {
+                let t = format!("{}() missing {} required keyword-only argument{}: {}", self.func_qualname(func), miss.len(), if miss.len() == 1 { "" } else { "s" }, name_list(&miss));
+                return self.type_err(t);
+            }
+        }
+        Ok(regs)
+    }
+    #[cold]
+    fn too_many<T>(&mut self, func: &Rc<FuncObj>, given: usize, kw: Kw) -> R<T> {
+        let co = func.code.clone();
+        let c = co.code();
+        let nd = func.defaults.borrow().len();
+        let np = c.npos as usize;
+        let takes = if nd > 0 { format!("from {} to {np} positional arguments", np - nd) } else { format!("{np} positional argument{}", if np == 1 { "" } else { "s" }) };
+        let nk = kw.iter().filter(|k| c.params[np..np + c.nkwonly as usize].contains(&k.0)).count();
+        let got = if nk > 0 {
+            format!("{given} positional argument{} (and {nk} keyword-only argument{}) were given", if given == 1 { "" } else { "s" }, if nk == 1 { "" } else { "s" })
+        } else { format!("{given} {} given", if given == 1 { "was" } else { "were" }) };
+        self.type_err(format!("{}() takes {takes} but {got}", self.func_qualname(func)))
+    }
+
+    // -------------------------------------------------------------------------------- generators
+
+    /// Resume a generator. `Some(v)`: it yielded; `None`: it finished with `self.retval`.
+    pub fn resume(&mut self, g: &Rc<GenObj>, send: Result<Val, Val>) -> R<Option<Val>> {
+        match g.state.get() {
+            GenState::Running => { let k = gen_word(g.kind); return self.value_err(format!("{k} already executing")) }
+            GenState::Done => {
+                if let Err(e) = send { return Err(Box::new(Er::Exc(e))) }
+                if g.kind == Bt::Coroutine { return self.err(s::RuntimeError, "cannot reuse already awaited coroutine") }
+                self.st.retval = Val::None;
+                return Ok(None);
+            }
+            GenState::New => {
+                match &send {
+                    Ok(v) if !v.is_none() => { let k = gen_word(g.kind); return self.type_err(format!("can't send non-None value to a just-started {k}")) }
+                    Err(e) => { g.state.set(GenState::Done); g.frame.borrow_mut().take(); return Err(Box::new(Er::Exc(e.clone()))) }
+                    _ => {}
+                }
+            }
+            GenState::Suspended => {}
+        }
+        let Some(mut f) = g.frame.borrow_mut().take() else { return Ok(None) };
+        f.gen = Some(g.clone());
+        f.ret = Ret::Entry;
+        let fresh = g.state.get() == GenState::New;
+        match send {
+            Ok(v) => if g.sub.get() { f.sent = v } else if !fresh { Self::put_sent(&mut f, v) },
+            Err(e) => f.throw = Some(e),
+        }
+        g.state.set(GenState::Running);
+        self.st.yielded = false;
+        let r = self.nested(|vm| vm.run(*f));
+        match r {
+            Ok(v) => if std::mem::take(&mut self.st.yielded) { Ok(Some(v)) } else { self.st.retval = v; Ok(None) },
+            Err(e) => { g.state.set(GenState::Done); Err(e) }
+        }
+    }
+    fn put_sent(f: &mut Frame, v: Val) {
+        let co = f.code.clone();
+        if let Some(Op::Yield { d, .. }) = co.ops().get(f.pc.wrapping_sub(1)) { if (*d as usize) < f.regs.len() { f.regs[*d as usize] = v } }
+    }
+    /// `close()`: run the pending `finally` blocks.
+    pub fn gen_close(&mut self, g: &Rc<GenObj>) -> R<()> {
+        match g.state.get() {
+            GenState::New | GenState::Done => { g.state.set(GenState::Done); g.frame.borrow_mut().take(); Ok(()) }
+            _ => {
+                let e = self.exc(s::GeneratorExit, vec![]);
+                match self.resume(g, Err(e)) {
+                    Ok(Some(_)) => { let k = gen_word(g.kind); self.err(s::RuntimeError, format!("{k} ignored GeneratorExit")) }
+                    Ok(None) => Ok(()),
+                    Err(e) if self.is_exc(&e, s::GeneratorExit) || self.is_exc(&e, s::StopIteration) => Ok(()),
+                    Err(e) => Err(e),
+                }
+            }
+        }
+    }
+    /// Run `__del__` and the pending exits of objects that became garbage.
+    pub fn finalize(&mut self) -> R<()> {
+        if self.st.finalizing { return Ok(()) }
+        self.st.finalizing = true;
+        let mut r = Ok(());
+        while r.is_ok() { let Some(v) = next_final() else { break }; r = self.finalize_one(v); }
+        self.st.finalizing = false;
+        r
+    }
+    /// Finalize one object; what it raises is reported and ignored.
+    pub fn finalize_one(&mut self, v: Val) -> R<()> {
+        self.tick(8)?;
+        let (r, what) = match &v {
+            Val::Gen(g) => (self.gen_close(g), v.clone()),
+            _ => match self.getattr(&v, s::__del__) { Ok(f) => (self.call(&f, &[], NO_KW).map(drop), f), Err(e) => (Err(e), v.clone()) },
+        };
+        let Err(e) = r else { return Ok(()) };
+        match *e {
+            Er::Exc(x) => {
+                let who = self.repr(&what)?;
+                let tb = self.traceback(&x, 0)?;
+                self.write_err(&format!("Exception ignored in: {who}\n{tb}"))
+            }
+            e => Err(Box::new(e)),
+        }
+    }
+
+    /// One step of a delegation. `Ok(Some)`: pass the value up; `Ok(None)`: done, `self.retval`.
+    pub fn await_step(&mut self, it: &Val, sent: Val, throw: Option<Val>) -> R<Option<Val>> { self.step_sub(it, sent, throw) }
+    fn step_sub(&mut self, it: &Val, sent: Val, throw: Option<Val>) -> R<Option<Val>> {
+        match it {
+            Val::Gen(g) if g.kind != Bt::AsyncGen => {
+                if let Some(e) = throw {
+                    if self.is_exc(&Er::Exc(e.clone()), s::GeneratorExit) { self.gen_close(g)?; return Err(Box::new(Er::Exc(e))) }
+                    return self.resume(g, Err(e));
+                }
+                self.resume(g, Ok(if sent.unbound() { Val::None } else { sent }))
+            }
+            Val::Other(o) if matches!(o.o, Other::ANext(..)) => {
+                let Other::ANext(inner, started) = &o.o else { return Ok(None) };
+                let begun = started.replace(true);
+                let g = match inner { Val::Tuple(t) => t[0].clone(), v => v.clone() };
+                let Val::Gen(g) = &g else { return Ok(None) };
+                // (generator, value) is asend, (generator, exception, closing) is athrow and aclose
+                let (send, closing) = match inner {
+                    Val::Tuple(t) if t.len() == 3 => {
+                        let closing = matches!(t[2], Val::Bool(true));
+                        if closing && !begun && matches!(g.state.get(), GenState::New | GenState::Done) { self.gen_close(g)?; self.st.retval = Val::None; return Ok(None) }
+                        (if begun { Ok(sent) } else { Err(t[1].clone()) }, closing)
+                    }
+                    Val::Tuple(t) => (Ok(if begun { sent } else { t[1].clone() }), false),
+                    _ => (Ok(sent), false),
+                };
+                let send = match (throw, send) { (Some(e), _) => Err(e), (None, Ok(v)) => Ok(if v.unbound() || g.state.get() == GenState::New && v.is_none() { Val::None } else { v }), (None, e) => e };
+                if let (GenState::New, Ok(v)) = (g.state.get(), &send) { if !v.is_none() { return self.type_err("can't send non-None value to a just-started async generator") } }
+                self.st.agen_item = false;
+                let r = self.resume(g, send);
+                if closing {
+                    return match r {
+                        Ok(Some(_)) if std::mem::take(&mut self.st.agen_item) => self.err(s::RuntimeError, "async generator ignored GeneratorExit"),
+                        Ok(None) => { self.st.retval = Val::None; Ok(None) }
+                        Err(e) if self.is_exc(&e, s::GeneratorExit) || self.is_exc(&e, s::StopAsyncIteration) => { self.st.retval = Val::None; Ok(None) }
+                        r => r,
+                    };
+                }
+                match r? {
+                    Some(v) if std::mem::take(&mut self.st.agen_item) => { self.st.retval = v; Ok(None) }
+                    Some(v) => Ok(Some(v)),
+                    None => self.err(s::StopAsyncIteration, ""),
+                }
+            }
+            _ => {
+                let r = if let Some(e) = throw {
+                    if self.has_method(it, s::throw) { self.method(it, s::throw, &[e]) } else { return Err(Box::new(Er::Exc(e))) }
+                } else if sent.unbound() || sent.is_none() {
+                    match self.next_raw(it) { Ok(Some(v)) => Ok(v), Ok(None) => { return Ok(None) } Err(e) => Err(e) }
+                } else { self.method(it, s::send, &[sent]) };
+                match r {
+                    Ok(v) => Ok(Some(v)),
+                    Err(e) if self.is_exc(&e, s::StopIteration) => { self.st.retval = self.stop_value(&e); Ok(None) }
+                    Err(e) => Err(e),
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------------- exceptions
+
+    /// Turn the operand of `raise` into an exception instance.
+    pub fn make_exc(&mut self, v: &Val) -> R<Val> {
+        match v {
+            Val::Class(c) if c.is_exc() => {
+                let e = self.call(v, &[], NO_KW)?;
+                if matches!(&e, Val::Inst(i) if matches!(i.load, Load::Exc(_))) { Ok(e) } else { self.type_err("exceptions must derive from BaseException") }
+            }
+            Val::Inst(i) if matches!(i.load, Load::Exc(_)) => Ok(v.clone()),
+            _ => self.type_err("exceptions must derive from BaseException"),
+        }
+    }
+    pub fn exc_match(&mut self, e: &Val, t: &Val) -> R<bool> {
+        let Val::Inst(i) = e else { return Ok(false) };
+        let c = i.cls();
+        match t {
+            Val::Class(k) if k.is_exc() => Ok(c.is_sub(k)),
+            Val::Tuple(ts) => { for x in ts.iter() { if self.exc_match(e, x)? { return Ok(true) } } Ok(false) }
+            _ => self.type_err("catching classes that do not inherit from BaseException is not allowed"),
+        }
+    }
+    /// The exception being handled now, looking outwards.
+    fn handled(&self, f: &Frame) -> Option<Val> {
+        f.excs.last().or_else(|| self.st.frames.iter().rev().find_map(|f| f.excs.last())).cloned()
+    }
+    fn set_context(&self, e: &Val, f: &Frame) {
+        let Some(c) = self.handled(f) else { return };
+        if c.is(e) { return }
+        if let Val::Inst(i) = e { if let Load::Exc(d) = &i.load { let mut d = d.borrow_mut(); if d.context.is_none() { d.context = Some(c.clone()); drop(d); i.note(&c) } } }
+    }
+    /// Split an exception for `except*`: (matching group, rest).
+    fn exc_star(&mut self, e: &Val, t: &Val) -> R<(Val, Val)> {
+        let group = crate::obj::builtin_class(s::BaseExceptionGroup);
+        let Val::Inst(i) = e else { return Ok((Val::None, Val::Unbound)) };
+        if !i.cls().is_sub(&group) {
+            if self.exc_match(e, t)? {
+                let c = crate::obj::builtin_class(s::ExceptionGroup);
+                let g = self.call(&Val::Class(c), &[Val::str(""), Val::list(vec![e.clone()])], NO_KW)?;
+                return Ok((g, Val::Unbound));
+            }
+            return Ok((Val::None, e.clone()));
+        }
+        let r = self.method(e, s::split, &[t.clone()])?;
+        let Val::Tuple(p) = &r else { return Ok((Val::None, e.clone())) };
+        Ok((p[0].clone(), if p[1].is_none() { Val::Unbound } else { p[1].clone() }))
+    }
+
+    fn name_error<T>(&mut self, n: Sym) -> R<T> { let t = format!("name '{}' is not defined", self.nm(n)); self.err(s::NameError, t) }
+    #[cold]
+    fn unbound_local<T>(&mut self, co: &CodeRt, r: u16, n: Sym) -> R<T> {
+        let _ = (co, r);
+        let t = format!("cannot access local variable '{}' where it is not associated with a value", self.nm(n));
+        self.err(s::UnboundLocalError, t)
+    }
+    #[cold]
+    fn unbound_free<T>(&mut self, co: &CodeRt, r: u16) -> R<T> {
+        let c = co.code();
+        let n = c.locals.iter().find(|l| l.0 == r).map_or(s::underscore, |l| l.1);
+        if r >= c.free_base && r < c.free_base + c.nfree {
+            let t = format!("cannot access free variable '{}' where it is not associated with a value in enclosing scope", self.nm(n));
+            return self.err(s::NameError, t);
+        }
+        self.unbound_local(co, r, n)
+    }
+
+    /// A dict of the frame's local names.
+    fn locals(&mut self, f: &Frame) -> Rc<DictObj> {
+        if let Some(ns) = &f.ns { return ns.clone() }
+        let co = f.code.clone();
+        if co.idx == co.unit.main { return self.globals_dict(co.module) }
+        let mut t = Table::default();
+        let mut ls = co.code().locals.clone();
+        ls.sort_by_key(|l| l.0);
+        for (r, n, _) in ls {
+            let v = match &f.regs[r as usize] { Val::Cell(c) => c.v.borrow().clone(), v => v.clone() };
+            if !v.unbound() && n != s::dot0 { let k = self.name_str(n); t.push(k.hash(), Val::Str(k), v) }
+        }
+        DictObj::new(t)
+    }
+    /// The module's globals as a dict that stays the same object.
+    pub fn globals_dict(&mut self, m: u32) -> Rc<DictObj> {
+        self.st.globals_taken = true;
+        let d = self.st.mods[m as usize].dict.get_or_insert_with(|| DictObj::new(Table::default())).clone();
+        let list: Vec<(Sym, Val)> = { let md = &self.st.mods[m as usize]; md.names.iter().copied().zip(md.g.iter().cloned()).collect() };
+        let name = Val::string(self.st.mods[m as usize].name.clone());
+        d.d.borrow_mut().set_str("__name__", name);
+        for (n, v) in list {
+            let k = self.name_str(n);
+            if v.unbound() { d.d.borrow_mut().del_str(&k.s); } else { d.note(&v); d.d.borrow_mut().set_str(&k.s, v) }
+        }
+        d
+    }
+
+    // ------------------------------------------------------------------------------ dispatch loop
+
+    /// Run a frame (and every frame it calls) until it returns or yields to native code.
+    pub fn run(&mut self, first: Frame) -> R<Val> {
+        let floor = self.st.frames.len();
+        if self.st.depth >= self.st.limit { return self.recursion() }
+        self.st.depth += 1;
+        let mut f = first;
+        loop {
+            let co = f.code.clone();
+            let r = if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { Err(Box::new(Er::Exc(e))) } else { self.step(&mut f, &co) };
+            match r {
+                Ok(Flow::Push(new)) => {
+                    if self.st.depth >= self.st.limit {
+                        let e = self.error(s::RecursionError, "maximum recursion depth exceeded");
+                        if self.unwind(&mut f, e, floor)? { continue }
+                    }
+                    self.st.depth += 1;
+                    let old = std::mem::replace(&mut f, *new);
+                    self.st.frames.push(old);
+                }
+                Ok(Flow::Return(v)) => {
+                    self.st.depth -= 1;
+                    let regs = std::mem::take(&mut f.regs);
+                    self.recycle(regs);
+                    if let Some(g) = &f.gen { g.state.set(GenState::Done) }
+                    match std::mem::replace(&mut f.ret, Ret::Entry) {
+                        Ret::Entry => return Ok(v),
+                        Ret::Reg(d) => { self.pop_frame(&mut f); self.put(&mut f, d, v) }
+                        Ret::Init(d, inst) => {
+                            self.pop_frame(&mut f);
+                            if !v.is_none() {
+                                let t = self.type_name(&v);
+                                let e = self.error(s::TypeError, &format!("__init__() should return None, not '{t}'"));
+                                self.unwind(&mut f, e, floor)?;
+                                continue;
+                            }
+                            self.put(&mut f, d, inst);
+                        }
+                        Ret::For(_, t) => { self.pop_frame(&mut f); f.pc = t as usize }
+                    }
+                    // the locals of the frame that left may have been the last references
+                    if self.st.fin && has_final() { if let Err(e) = self.finalize() { self.unwind(&mut f, e, floor)?; } }
+                }
+                Ok(Flow::Yield(v)) => {
+                    self.st.depth -= 1;
+                    let ret = std::mem::replace(&mut f.ret, Ret::Entry);
+                    let Some(g) = f.gen.take() else { return Ok(v) };
+                    g.state.set(GenState::Suspended);
+                    match ret {
+                        Ret::For(d, _) => {
+                            let Some(up) = self.st.frames.pop() else { return Ok(v) };
+                            let old = std::mem::replace(&mut f, up);
+                            *g.frame.borrow_mut() = Some(Box::new(old));
+                            self.put(&mut f, d, v);
+                        }
+                        _ => {
+                            *g.frame.borrow_mut() = Some(Box::new(f));
+                            self.st.yielded = true;
+                            return Ok(v);
+                        }
+                    }
+                }
+                Ok(Flow::Again) => {}
+                Err(e) => { self.unwind(&mut f, e, floor)?; }
+            }
+        }
+    }
+    #[inline]
+    fn pop_frame(&mut self, f: &mut Frame) { if let Some(up) = self.st.frames.pop() { *f = up } }
+    #[inline]
+    fn put(&mut self, f: &mut Frame, d: u16, v: Val) {
+        if d < CONST { f.regs[d as usize] = v } else { self.st.mods[f.code.module as usize].g[(d - GLOBAL) as usize] = v }
+    }
+
+    /// Find a handler for `e`, leaving frames until one has it (then `Ok`). Frames at `floor`
+    /// and below belong to the native caller: `Err` gives the exception to it.
+    #[cold]
+    #[inline(never)]
+    fn unwind(&mut self, f: &mut Frame, mut e: Box<Er>, floor: usize) -> R<bool> {
+        loop {
+            let co = f.code.clone();
+            let c = co.code();
+            let at = f.pc.saturating_sub(1);
+            if let Er::Exc(x) = &*e {
+                if let Val::Inst(i) = x { if let Load::Exc(d) = &i.load {
+                    let fresh = d.borrow().tb.is_empty();
+                    if fresh { self.set_context(x, f) }
+                    let q = Rc::new(PStr::new(if co.idx == co.unit.main { "<module>".into() } else { c.name_text(&self.st.names) }));
+                    let (l, col) = c.lines.get(at).copied().unwrap_or((0, 0));
+                    if fresh { self.st.trace.clear() }
+                    if co.module == 0 && co.unit.turn == self.st.turn { self.st.trace.push((l, col)) }
+                    let mut d = d.borrow_mut();
+                    if d.tb.len() < 2000 { d.tb.push((q, l, if co.module == 0 && co.unit.turn != 0 { OLD_TEXT | co.unit.turn } else { co.module })) }
+                } }
+                let h = c.handlers.iter().filter(|h| (h.start as usize) <= at && at < h.end as usize).max_by_key(|h| h.depth);
+                if let Some(h) = h {
+                    f.excs.truncate(h.handling as usize);
+                    f.regs[h.reg as usize] = x.clone();
+                    f.pc = h.target as usize;
+                    return Ok(true);
+                }
+            } else if co.module == 0 && co.unit.turn == self.st.turn && self.st.fatal_at.is_none() { self.st.fatal_at = c.lines.get(at).copied() }
+            // leave this frame
+            self.st.depth -= 1;
+            if let Some(g) = &f.gen {
+                g.state.set(GenState::Done);
+                let bad = if self.is_exc(&e, s::StopIteration) { Some("StopIteration") } else if g.kind == Bt::AsyncGen && self.is_exc(&e, s::StopAsyncIteration) { Some("StopAsyncIteration") } else { None };
+                if let (Some(b), Er::Exc(x)) = (bad, &*e) {
+                    let x = x.clone();
+                    let k = gen_word(g.kind);
+                    e = self.error(s::RuntimeError, &format!("{k} raised {b}"));
+                    if let Er::Exc(Val::Inst(i)) = &*e { if let Load::Exc(d) = &i.load { let mut d = d.borrow_mut(); d.cause = Some(x.clone()); d.context = Some(x); d.suppress = true } }
+                }
+            }
+            let entry = matches!(f.ret, Ret::Entry);
+            let regs = std::mem::take(&mut f.regs);
+            self.recycle(regs);
+            if entry || self.st.frames.len() <= floor { return Err(e) }
+            self.pop_frame(f);
+        }
+    }
+
+    /// Execute instructions of `f` until it calls, returns, yields or fails.
+    fn step(&mut self, f: &mut Frame, co: &Rc<CodeRt>) -> R<Flow> {
+        let code: &Code = co.code();
+        let ops: &[Op] = &code.ops;
+        let consts: &[Val] = &co.consts;
+        let module = co.module as usize;
+        let mut pc = f.pc;
+        macro_rules! bail { ($e:expr) => {{ f.pc = pc; return Err($e) }}; }
+        macro_rules! tri { ($e:expr) => { match $e { Ok(v) => v, Err(e) => bail!(e) } }; }
+        // operands: a register, a constant or a global
+        macro_rules! get {
+            ($x:expr) => {{
+                let x = $x;
+                if x < CONST { &f.regs[x as usize] } else if x < GLOBAL { &consts[(x - CONST) as usize] } else {
+                    let m = &self.st.mods[module];
+                    let i = (x - GLOBAL) as usize;
+                    let v = &m.g[i];
+                    if !v.unbound() { v } else {
+                        let v = &m.b[i];
+                        if v.unbound() { let n = m.names[i]; f.pc = pc; self.missing_global(module, n)?; f.pc = pc - 1; return Ok(Flow::Again) }
+                        v
+                    }
+                }
+            }};
+        }
+        macro_rules! set {
+            ($d:expr, $v:expr) => {{ let d = $d; let v = $v; if d < CONST { f.regs[d as usize] = v } else { self.st.mods[module].g[(d - GLOBAL) as usize] = v } }};
+        }
+        macro_rules! arith {
+            ($d:expr, $a:expr, $b:expr, $chk:ident, $op:tt, $bop:expr, $inp:expr) => {{
+                let v = match (get!($a), get!($b)) {
+                    (Val::Int(x), Val::Int(y)) => match x.$chk(*y) { Some(z) => Val::Int(z), None => { let (x, y) = (Val::Int(*x), Val::Int(*y)); tri!(self.binop($bop, &x, &y, $inp)) } },
+                    (Val::Float(x), Val::Float(y)) => Val::Float(x $op y),
+                    (Val::Float(x), Val::Int(y)) => Val::Float(x $op *y as f64),
+                    (Val::Int(x), Val::Float(y)) => Val::Float(*x as f64 $op y),
+                    (x, y) => { let (x, y) = (x.clone(), y.clone()); f.pc = pc; tri!(self.binop($bop, &x, &y, $inp)) }
+                };
+                set!($d, v);
+            }};
+        }
+        loop {
+            let op = ops[pc];
+            pc += 1;
+            self.st.fuel -= 1;
+            match op {
+                Op::Final { from } => {
+                    // temporaries of the statement hold no reference past it
+                    for r in f.regs.iter_mut().skip(from as usize) { if r.nests() { *r = Val::Unbound } }
+                    if has_final() { f.pc = pc; tri!(self.finalize()) }
+                }
+                Op::Mov { d, a } => { let v = get!(a).clone(); set!(d, v) }
+                Op::LoadK { d, k } => set!(d, consts[k as usize].clone()),
+                Op::LoadDeref { d, c } => {
+                    let Val::Cell(x) = &f.regs[c as usize] else { bail!(self.unbound_free::<()>(co, c).unwrap_err()) };
+                    let v = x.v.borrow().clone();
+                    if v.unbound() { bail!(self.unbound_free::<()>(co, c).unwrap_err()) }
+                    set!(d, v);
+                }
+                Op::StoreDeref { c, a } => { let v = get!(a).clone(); if let Val::Cell(x) = &f.regs[c as usize] { x.set(v) } }
+                Op::MakeCell { r } => { let v = std::mem::take(&mut f.regs[r as usize]); let c = CellObj::new(Val::Unbound); if !v.unbound() { c.set(v) } f.regs[r as usize] = Val::Cell(c) }
+                Op::LoadName { d, n } => {
+                    let k = self.name_str(n);
+                    let v = f.ns.as_ref().and_then(|ns| ns.d.borrow().find_str(k.hash(), &k.s).map(|i| ns.d.borrow().e[i].v.clone()));
+                    let v = match v { Some(v) => v, None => {
+                        let i = self.st.mods[module].slot(n);
+                        let m = &self.st.mods[module];
+                        let v = if m.g[i].unbound() { m.b[i].clone() } else { m.g[i].clone() };
+                        if v.unbound() { tri!(self.missing_global(module, n)); f.pc = pc - 1; return Ok(Flow::Again) }
+                        v
+                    } };
+                    set!(d, v);
+                }
+                Op::StoreName { a, n } => { let v = get!(a).clone(); let k = self.name_str(n); if let Some(ns) = &f.ns { ns.note(&v); let mut t = ns.d.borrow_mut(); let h = k.hash(); match t.find_str(h, &k.s) { Some(i) => t.e[i].v = v, None => t.push(h, Val::Str(k), v) } } }
+                Op::DelName { n } => { let k = self.name_str(n); let gone = f.ns.as_ref().and_then(|ns| ns.d.borrow_mut().del_str(&k.s)); if gone.is_none() { bail!(self.name_error::<()>(n).unwrap_err()) } }
+                Op::Check { r, n } => if f.regs[r as usize].unbound() { bail!(self.unbound_local::<()>(co, r, n).unwrap_err()) },
+                Op::Unset { r } => if r < CONST { f.regs[r as usize] = Val::Unbound } else if r >= GLOBAL { self.st.mods[module].g[(r - GLOBAL) as usize] = Val::Unbound },
+                Op::DelGlobal { g } => {
+                    let i = (g - GLOBAL) as usize;
+                    if self.st.mods[module].g[i].unbound() { let n = self.st.mods[module].names[i]; bail!(self.name_error::<()>(n).unwrap_err()) }
+                    let old = std::mem::take(&mut self.st.mods[module].g[i]);
+                    drop(old);
+                }
+                Op::DelDeref { c, n } => {
+                    let gone = if let Val::Cell(x) = &f.regs[c as usize] { std::mem::take(&mut *x.v.borrow_mut()) } else { Val::Unbound };
+                    if gone.unbound() && n != 0 { bail!(self.unbound_free::<()>(co, c).unwrap_err()) }
+                }
+                Op::Add { d, a, b } => arith!(d, a, b, checked_add, +, BinOp::Add, false),
+                Op::Sub { d, a, b } => arith!(d, a, b, checked_sub, -, BinOp::Sub, false),
+                Op::Mul { d, a, b } => arith!(d, a, b, checked_mul, *, BinOp::Mul, false),
+                Op::IAdd { d, a, b } => {
+                    // `s += t` on a string nobody else holds grows it in place
+                    if d == a && matches!(get!(a), Val::Str(_)) {
+                        if let Val::Str(t) = get!(b).clone() {
+                            let slot = if d < CONST { &mut f.regs[d as usize] } else { &mut self.st.mods[module].g[(d - GLOBAL) as usize] };
+                            if let Val::Str(x) = slot { if let Some(x) = Rc::get_mut(x) {
+                                let grow = x.s.len() + t.s.len() > x.s.capacity();
+                                let n = x.s.len();
+                                x.append(&t);
+                                if grow && n > 1 << 16 { f.pc = pc; tri!(sandbox::reserve(0).map_err(Box::<Er>::from)); tri!(self.tick(n as u64 / 64)) }
+                                continue;
+                            } }
+                        }
+                    }
+                    arith!(d, a, b, checked_add, +, BinOp::Add, true)
+                }
+                Op::Bin { op, d, a, b } | Op::IBin { op, d, a, b } => {
+                    let v = match (op, get!(a), get!(b)) {
+                        (BinOp::Sub, Val::Int(x), Val::Int(y)) if x.checked_sub(*y).is_some() => Val::Int(x - y),
+                        (BinOp::Mul, Val::Int(x), Val::Int(y)) if x.checked_mul(*y).is_some() => Val::Int(x * y),
+                        (BinOp::Mul, Val::Float(x), Val::Float(y)) => Val::Float(x * y),
+                        (BinOp::Sub, Val::Float(x), Val::Float(y)) => Val::Float(x - y),
+                        (BinOp::Div, Val::Float(x), Val::Float(y)) if *y != 0.0 => Val::Float(x / y),
+                        (BinOp::Div, Val::Int(x), Val::Int(y)) if *y != 0 && x.unsigned_abs() < 1 << 53 && y.unsigned_abs() < 1 << 53 => Val::Float(*x as f64 / *y as f64),
+                        (BinOp::FloorDiv, Val::Int(x), Val::Int(y)) if *y > 0 => Val::Int(x.div_euclid(*y)),
+                        (BinOp::Mod, Val::Int(x), Val::Int(y)) if *y > 0 => Val::Int(x.rem_euclid(*y)),
+                        (BinOp::And, Val::Int(x), Val::Int(y)) => Val::Int(x & y),
+                        (BinOp::Or, Val::Int(x), Val::Int(y)) => Val::Int(x | y),
+                        (BinOp::Xor, Val::Int(x), Val::Int(y)) => Val::Int(x ^ y),
+                        (BinOp::Shr, Val::Int(x), Val::Int(y)) if *y >= 0 => Val::Int(x >> (*y).min(63)),
+                        (op, x, y) => { let (x, y) = (x.clone(), y.clone()); f.pc = pc; tri!(self.binop(op, &x, &y, matches!(ops[pc - 1], Op::IBin { .. }))) }
+                    };
+                    set!(d, v);
+                }
+                Op::Cmp { op, d, a, b } => {
+                    let v = match (get!(a), get!(b)) {
+                        (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => Val::Bool(int_cmp(op, *x, *y)),
+                        (x, y) => { let (x, y) = (x.clone(), y.clone()); f.pc = pc; tri!(self.compare(op, &x, &y)) }
+                    };
+                    set!(d, v);
+                }
+                Op::JCmp { op, want, a, b, t } => {
+                    let r = match (get!(a), get!(b)) {
+                        (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => int_cmp(op, *x, *y),
+                        (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => float_cmp(op, *x, *y),
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => x.s == y.s,
+                        (Val::None, y) if op == CmpOp::Is => y.is_none(),
+                        (x, Val::None) if op == CmpOp::Is => x.is_none(),
+                        (x, Val::None) if op == CmpOp::IsNot => !x.is_none(),
+                        (x, y) => { let (x, y) = (x.clone(), y.clone()); f.pc = pc; let v = tri!(self.compare(op, &x, &y)); tri!(self.truth(&v)) }
+                    };
+                    if r == want { pc = t as usize }
+                }
+                Op::Not { d, a } => {
+                    let v = match get!(a) { Val::Bool(b) => !b, v => { let v = v.clone(); f.pc = pc; !tri!(self.truth(&v)) } };
+                    set!(d, Val::Bool(v));
+                }
+                Op::Un { op, d, a } => {
+                    let v = match (op, get!(a)) {
+                        (UnOp::Neg, Val::Int(n)) if *n != i64::MIN => Val::Int(-n),
+                        (UnOp::Neg, Val::Float(x)) => Val::Float(-x),
+                        (op, v) => { let v = v.clone(); f.pc = pc; tri!(self.unary(op, &v)) }
+                    };
+                    set!(d, v);
+                }
+                Op::Jmp { t } => pc = t as usize,
+                Op::Loop { t } => { pc = t as usize; if self.st.fuel < 0 { tri!(self.refill()) } }
+                Op::JT { a, t } => {
+                    let v = match get!(a) { Val::Bool(b) => *b, v => { let v = v.clone(); f.pc = pc; tri!(self.truth(&v)) } };
+                    if v { pc = t as usize }
+                }
+                Op::JF { a, t } => {
+                    let v = match get!(a) { Val::Bool(b) => *b, v => { let v = v.clone(); f.pc = pc; tri!(self.truth(&v)) } };
+                    if !v { pc = t as usize }
+                }
+                Op::GetAttr { d, a, n } => {
+                    let o = get!(a);
+                    // the attribute was at the hinted place last time
+                    let hit = if let Val::Inst(i) = o {
+                        let at = i.attrs.borrow();
+                        if let Attrs::Vec(v) = &*at {
+                            let h = co.hints[pc - 1].get() as usize;
+                            match v.get(h) {
+                                Some((k, x)) if *k == n => { let c = i.class.borrow(); if c.cache_ver.get() == self.st.class_ver && !c.flags.get().data_desc { Some(x.clone()) } else { None } }
+                                _ => { if let Some(p) = v.iter().position(|x| x.0 == n) { if p < 256 { co.hints[pc - 1].set(p as u8) } } None }
+                            }
+                        } else { None }
+                    } else { None };
+                    if let Some(x) = hit { set!(d, x); continue }
+                    let o = o.clone();
+                    f.pc = pc;
+                    let v = tri!(self.getattr(&o, n));
+                    set!(d, v);
+                }
+                Op::SetAttr { a, v, n } => {
+                    let mut v = Some(get!(v).clone());
+                    let mut old = None;
+                    if let Val::Inst(i) = get!(a) {
+                        if let Attrs::Vec(xs) = &mut *i.attrs.borrow_mut() {
+                            let hint = &co.hints[pc - 1];
+                            let at = match xs.get(hint.get() as usize) {
+                                Some(x) if x.0 == n => Some(hint.get() as usize),
+                                _ => { let p = xs.iter().position(|x| x.0 == n).filter(|p| *p < 256); if let Some(p) = p { hint.set(p as u8) } p }
+                            };
+                            let c = i.class.borrow();
+                            let fl = c.flags.get();
+                            if let (Some(p), true) = (at, c.cache_ver.get() == self.st.class_ver && !fl.data_desc && !fl.setattr) {
+                                if let Some(x) = v.take() { i.note(&x); old = Some(std::mem::replace(&mut xs[p].1, x)) }
+                            }
+                        }
+                    }
+                    drop(old);
+                    if let Some(v) = v { let o = get!(a).clone(); f.pc = pc; tri!(self.setattr(&o, n, v)) }
+                }
+                Op::DelAttr { a, n } => { let o = get!(a).clone(); f.pc = pc; tri!(self.delattr(&o, n)) }
+                Op::GetItem { d, a, i } => {
+                    let v = match (get!(a), get!(i)) {
+                        (Val::List(l), Val::Int(i)) => { let l = l.v.borrow(); let k = if *i < 0 { *i + l.len() as i64 } else { *i }; l.get(k as usize).cloned() }
+                        (Val::Tuple(l), Val::Int(i)) => { let k = if *i < 0 { *i + l.len() as i64 } else { *i }; l.get(k as usize).cloned() }
+                        (Val::Dict(t), Val::Str(k)) => { let t = t.d.borrow(); t.find_str(k.hash(), &k.s).map(|i| t.e[i].v.clone()) }
+                        _ => None,
+                    };
+                    let v = match v { Some(v) => v, None => { let (x, y) = (get!(a).clone(), get!(i).clone()); f.pc = pc; tri!(self.getitem(&x, &y)) } };
+                    set!(d, v);
+                }
+                Op::SetItem { a, i, v } => {
+                    let v = get!(v).clone();
+                    if let (Val::List(l), Val::Int(i)) = (get!(a), get!(i)) {
+                        l.note(&v);
+                        let mut b = l.v.borrow_mut();
+                        let k = if *i < 0 { *i + b.len() as i64 } else { *i };
+                        if let Some(x) = b.get_mut(k as usize) { let old = std::mem::replace(x, v); drop(b); drop(old); continue }
+                        drop(b);
+                    }
+                    let (x, y) = (get!(a).clone(), get!(i).clone());
+                    f.pc = pc;
+                    tri!(self.setitem(&x, &y, v));
+                }
+                Op::DelItem { a, i } => { let (x, y) = (get!(a).clone(), get!(i).clone()); f.pc = pc; tri!(self.delitem(&x, &y)) }
+                Op::MkSlice { d, s } => { let s = s as usize; let v = Val::Slice(Rc::new(SliceObj { a: std::mem::take(&mut f.regs[s]), b: std::mem::take(&mut f.regs[s + 1]), c: std::mem::take(&mut f.regs[s + 2]) })); set!(d, v) }
+                Op::List { d, s, n } => { let v = take_n(&mut f.regs, s, n); set!(d, Val::list(v)) }
+                Op::Tuple { d, s, n } => { let v = take_n(&mut f.regs, s, n); set!(d, Val::tuple(v)) }
+                Op::Set { d, s, n } => {
+                    let v = take_n(&mut f.regs, s, n);
+                    f.pc = pc;
+                    let o = SetObj::new(SetTable::default(), false);
+                    for x in v { tri!(self.set_add(&o, x)); }
+                    set!(d, Val::Set(o));
+                }
+                Op::SetCopy { d } => if let Val::Set(x) = get!(d) {
+                    // the constant set is made twice before it is copied
+                    let mut b = SetTable::default();
+                    for (h, k) in x.t.borrow().iter() { b.push(*h, k.clone()) }
+                    let t = SetTable::copy_of(&b);
+                    let old = std::mem::replace(&mut *x.t.borrow_mut(), t);
+                    drop(old)
+                },
+                Op::Dict { d, s, n } => {
+                    let v = take_n(&mut f.regs, s, n * 2);
+                    f.pc = pc;
+                    let o = DictObj::new(Table::default());
+                    let mut it = v.into_iter();
+                    while let (Some(k), Some(v)) = (it.next(), it.next()) { tri!(self.dict_set(&o, k, v)) }
+                    set!(d, Val::Dict(o));
+                }
+                Op::ListAppend { l, a } => { let v = get!(a).clone(); if let Val::List(l) = &f.regs[l as usize] { l.v.borrow_mut().push(v) } }
+                Op::SetAdd { l, a } => { let v = get!(a).clone(); if let Val::Set(o) = f.regs[l as usize].clone() { f.pc = pc; tri!(self.set_add(&o, v)); } }
+                Op::DictPut { d, k, v } => { let (k, v) = (get!(k).clone(), get!(v).clone()); if let Val::Dict(o) = f.regs[d as usize].clone() { f.pc = pc; tri!(self.dict_set(&o, k, v)) } }
+                Op::ListExtend { l, a } => {
+                    let v = get!(a).clone();
+                    f.pc = pc;
+                    let xs = match self.collect(&v) {
+                        Ok(xs) => xs,
+                        Err(e) if self.is_exc(&e, s::TypeError) && !self.is_iterable(&v) => { let t = self.type_name(&v); bail!(self.error(s::TypeError, &format!("Value after * must be an iterable, not {t}"))) }
+                        Err(e) => bail!(e),
+                    };
+                    if let Val::List(l) = &f.regs[l as usize] { l.v.borrow_mut().extend(xs) }
+                }
+                Op::SetUpdate { l, a } => { let v = get!(a).clone(); if let Val::Set(o) = f.regs[l as usize].clone() { f.pc = pc; tri!(self.set_update(&o, &v)) } }
+                Op::DictMerge { d, a, call } => {
+                    let v = get!(a).clone();
+                    if let Val::Dict(o) = f.regs[d as usize].clone() {
+                        f.pc = pc;
+                        if call {
+                            let Some(t) = tri!(self.mapping_items(&v)) else { let t = self.type_name(&v); bail!(self.error(s::TypeError, &format!("argument after ** must be a mapping, not {t}"))) };
+                            for (k, v) in t {
+                                let Some(ks) = k.as_str().cloned() else { bail!(self.error(s::TypeError, "keywords must be strings")) };
+                                if o.d.borrow().get_str(&ks.s).is_some() { bail!(self.error(s::TypeError, &format!("got multiple values for keyword argument '{}'", ks.s))) }
+                                tri!(self.dict_set(&o, k, v));
+                            }
+                        } else {
+                            let Some(t) = tri!(self.mapping_items(&v)) else { let t = self.type_name(&v); bail!(self.error(s::TypeError, &format!("'{t}' object is not a mapping"))) };
+                            for (k, v) in t { tri!(self.dict_set(&o, k, v)) }
+                        }
+                    }
+                }
+                Op::ListToTuple { d, a } => { let v = if let Val::List(l) = &f.regs[a as usize] { std::mem::take(&mut *l.v.borrow_mut()) } else { vec![] }; set!(d, Val::tuple(v)) }
+
+                Op::Call { d, s, n } => {
+                    f.pc = pc;
+                    if self.st.fuel < 0 { tri!(self.refill()) }
+                    if let Some(fl) = tri!(self.op_call(f, co, d, s, n as usize, 1, NO_KW)) { return Ok(fl) }
+                }
+                Op::CallKw { d, s, n, kw } => {
+                    f.pc = pc;
+                    if self.st.fuel < 0 { tri!(self.refill()) }
+                    let names = &code.kwnames[kw as usize];
+                    let np = n as usize - names.len();
+                    let base = s as usize + 1 + np;
+                    let kws: Vec<(Sym, Val)> = names.iter().enumerate().map(|(i, k)| (*k, std::mem::take(&mut f.regs[base + i]))).collect();
+                    for (i, k) in names.iter().enumerate() { if names[..i].contains(k) { bail!(self.error(s::SyntaxError, "keyword argument repeated")) } }
+                    if let Some(fl) = tri!(self.op_call(f, co, d, s, np, 1, &kws)) { return Ok(fl) }
+                }
+                Op::CallMethod { d, s, n, name } => {
+                    f.pc = pc;
+                    if self.st.fuel < 0 { tri!(self.refill()) }
+                    let si = s as usize;
+                    // a plain method of the class: call it with the receiver already in place
+                    let mut me = None;
+                    match &f.regs[si] {
+                        Val::Inst(i) => {
+                            let c = i.cls();
+                            let own = match &*i.attrs.borrow() { Attrs::Vec(v) => v.iter().any(|x| x.0 == name), Attrs::Dict(_) => true };
+                            if !own { me = self.class_get(&c, name).filter(|m| matches!(m, Val::Func(_))) }
+                        }
+                        Val::Other(o) => if let Other::Super { cls, me: m, ty } = &o.o {
+                            if !matches!(m, Val::Class(_)) { if let Some(x @ Val::Func(_)) = self.super_get(ty, cls, name) { me = Some(x); let m = m.clone(); f.regs[si] = m } }
+                        },
+                        _ => {}
+                    }
+                    if let Some(Val::Func(func)) = me {
+                        if let Some(fl) = tri!(self.push_func(f, d, si, n as usize + 1, &func, NO_KW)) { return Ok(fl) }
+                        continue;
+                    }
+                    if let Val::Module(_) | Val::Class(_) = &f.regs[si] {
+                        let o = f.regs[si].clone();
+                        let c = tri!(self.getattr(&o, name));
+                        f.regs[si] = c;
+                        if let Some(fl) = tri!(self.op_call(f, co, d, s, n as usize, 1, NO_KW)) { return Ok(fl) }
+                        continue;
+                    }
+                    let o = std::mem::take(&mut f.regs[si]);
+                    let v = tri!(self.call_method(&o, name, &f.regs[si + 1..si + 1 + n as usize], NO_KW));
+                    drop(o);
+                    set!(d, v);
+                }
+                Op::CallEx { d, f: fr, a, k } => {
+                    f.pc = pc;
+                    if self.st.fuel < 0 { tri!(self.refill()) }
+                    let args = if let Val::List(l) = &f.regs[a as usize] { std::mem::take(&mut *l.v.borrow_mut()) } else { vec![] };
+                    let mut kws = vec![];
+                    if let Val::Dict(t) = std::mem::take(&mut f.regs[k as usize]) { for e in t.d.borrow().iter() { if let Some(n) = e.k.as_str() { kws.push((self.st.names.sym(&n.s), e.v.clone())) } } }
+                    let callee = f.regs[fr as usize].clone();
+                    if let Val::NFunc(i) = &callee { if *i < crate::builtins::FRAME_FUNCS { self.st.cur_locals = Some(self.locals(f)); self.st.cur_mod = co.module } }
+                    let v = match &callee {
+                        Val::Func(func) => {
+                            let regs = tri!(self.bind(func, None, &args, &kws));
+                            let nf = self.frame(func, regs, Ret::Reg(d));
+                            let c = nf.code.code();
+                            if !(c.is_gen || c.is_async) { return Ok(Flow::Push(Box::new(nf))) }
+                            Self::make_gen(nf)
+                        }
+                        c => tri!(self.call(c, &args, &kws)),
+                    };
+                    set!(d, v);
+                }
+                Op::Ret { a } => { let v = if a < CONST { std::mem::take(&mut f.regs[a as usize]) } else { get!(a).clone() }; f.pc = pc; return Ok(Flow::Return(v)) }
+                Op::Yield { a, .. } => {
+                    let v = get!(a).clone();
+                    f.pc = pc;
+                    if self.st.fuel < 0 { tri!(self.refill()) }
+                    if let Some(g) = &f.gen { g.sub.set(false); if g.kind == Bt::AsyncGen { self.st.agen_item = true } }
+                    return Ok(Flow::Yield(v));
+                }
+                Op::YieldFrom { d, a } => {
+                    let it = f.regs[a as usize].clone();
+                    let sent = std::mem::take(&mut f.sent);
+                    let throw = f.throw.take();
+                    f.pc = pc;
+                    if let Some(g) = &f.gen { g.sub.set(false) }
+                    self.st.agen_item = false;
+                    match tri!(self.step_sub(&it, sent, throw)) {
+                        Some(v) => { f.pc = pc - 1; if let Some(g) = &f.gen { g.sub.set(true) } self.st.agen_item = false; return Ok(Flow::Yield(v)) }
+                        None => { let v = std::mem::take(&mut self.st.retval); set!(d, v) }
+                    }
+                }
+                Op::GetAwaitable { d, a } => {
+                    let o = get!(a).clone();
+                    f.pc = pc;
+                    let v = match &o {
+                        Val::Gen(g) if g.kind == Bt::Coroutine => o,
+                        Val::Other(x) if matches!(x.o, Other::ANext(..)) => o,
+                        _ if self.has_method(&o, s::__await__) => { let i = tri!(self.method(&o, s::__await__, &[])); tri!(self.iter(&i)) }
+                        _ => { let t = self.type_name(&o); bail!(self.error(s::TypeError, &format!("object {t} can't be used in 'await' expression"))) }
+                    };
+                    set!(d, v);
+                }
+                Op::GetIter { d, a } => {
+                    let v = match get!(a) {
+                        Val::List(l) => Val::iter(It::List(l.clone(), 0)),
+                        Val::Range(r) => Val::iter(It::Range(r.start, r.step, r.len())),
+                        v => { let v = v.clone(); f.pc = pc; tri!(self.iter(&v)) }
+                    };
+                    set!(d, v);
+                }
+                Op::GetYieldFromIter { d, a } => { let o = get!(a).clone(); f.pc = pc; let v = match &o { Val::Gen(_) => o, _ => tri!(self.iter(&o)) }; set!(d, v) }
+                Op::GetAiter { d, a } => {
+                    let o = get!(a).clone();
+                    f.pc = pc;
+                    if !self.has_method(&o, s::__aiter__) { let t = self.type_name(&o); bail!(self.error(s::TypeError, &format!("'async for' requires an object with __aiter__ method, got {t}"))) }
+                    let v = tri!(self.method(&o, s::__aiter__, &[]));
+                    set!(d, v);
+                }
+                Op::GetAnext { d, a } => { let o = f.regs[a as usize].clone(); f.pc = pc; let v = tri!(self.method(&o, s::__anext__, &[])); set!(d, v) }
+                Op::ForIter { d, it, t } => {
+                    let v = match &f.regs[it as usize] {
+                        Val::Iter(i) => {
+                            let mut k = i.k.borrow_mut();
+                            match &mut *k {
+                                It::Range(cur, step, left) => {
+                                    if *left <= 0 { drop(k); pc = t as usize; continue }
+                                    let v = *cur;
+                                    *left -= 1;
+                                    *cur = cur.wrapping_add(*step);
+                                    Some(Val::Int(v))
+                                }
+                                It::List(l, p) => { let v = l.v.borrow().get(*p).cloned(); match v { Some(v) => { *p += 1; Some(v) } None => { *k = It::Done; drop(k); pc = t as usize; continue } } }
+                                _ => None,
+                            }
+                        }
+                        Val::Gen(g) if g.kind == Bt::Generator && matches!(g.state.get(), GenState::New | GenState::Suspended) => {
+                            let g = g.clone();
+                            let fr = g.frame.borrow_mut().take();
+                            if let Some(mut nf) = fr {
+                                if g.sub.get() { nf.sent = Val::None } else if g.state.get() == GenState::Suspended { Self::put_sent(&mut nf, Val::None) }
+                                g.state.set(GenState::Running);
+                                nf.gen = Some(g);
+                                nf.ret = Ret::For(d, t);
+                                f.pc = pc;
+                                if self.st.fuel < 0 { tri!(self.refill()) }
+                                return Ok(Flow::Push(nf));
+                            }
+                            None
+                        }
+                        _ => None,
+                    };
+                    let v = match v { Some(v) => v, None => { let i = f.regs[it as usize].clone(); f.pc = pc; match tri!(self.next(&i)) { Some(v) => v, None => { pc = t as usize; continue } } } };
+                    set!(d, v);
+                }
+                Op::Unpack { s, n, a } => {
+                    let (s, n) = (s as usize, n as usize);
+                    let v = get!(a).clone();
+                    let fast = match &v {
+                        Val::Tuple(t) if t.len() == n => { let t = t.clone(); for i in 0..n { f.regs[s + i] = t[i].clone() } true }
+                        Val::List(l) if l.v.borrow().len() == n => { let l = l.clone(); let l = l.v.borrow(); for i in 0..n { f.regs[s + i] = l[i].clone() } true }
+                        _ => false,
+                    };
+                    if !fast { f.pc = pc; let xs = tri!(self.unpack(&v, n)); for (i, x) in xs.into_iter().enumerate() { f.regs[s + i] = x } }
+                }
+                Op::UnpackEx { s, before, after, a } => {
+                    let v = get!(a).clone();
+                    f.pc = pc;
+                    let mut xs = tri!(self.collect_unpack(&v));
+                    let (s, b, a) = (s as usize, before as usize, after as usize);
+                    if xs.len() < a + b { let m = format!("not enough values to unpack (expected at least {}, got {})", a + b, xs.len()); bail!(self.error(s::ValueError, &m)) }
+                    let tail = xs.split_off(xs.len() - a);
+                    let mid = xs.split_off(b);
+                    for (i, x) in xs.into_iter().enumerate() { f.regs[s + i] = x }
+                    f.regs[s + b] = Val::list(mid);
+                    for (i, x) in tail.into_iter().enumerate() { f.regs[s + b + 1 + i] = x }
+                }
+                Op::MakeFunc { d, s, code: c } => {
+                    let s = s as usize;
+                    let defaults = match std::mem::take(&mut f.regs[s]) { Val::Tuple(t) => t.v.clone(), _ => vec![] };
+                    let kwd = match std::mem::take(&mut f.regs[s + 1]) { Val::Dict(t) => Some(t), _ => None };
+                    let closure = match std::mem::take(&mut f.regs[s + 2]) { Val::Tuple(t) => t.iter().filter_map(|c| if let Val::Cell(c) = c { Some(c.clone()) } else { None }).collect(), _ => vec![] };
+                    let code = self.sibling(co, c as usize);
+                    let v = Val::Func(FuncObj::new(code, defaults, kwd, closure));
+                    set!(d, v);
+                }
+                Op::MakeClass { d, s, n } => {
+                    let s = s as usize;
+                    f.pc = pc;
+                    let body = std::mem::take(&mut f.regs[s]);
+                    let bases = if let Val::List(l) = std::mem::take(&mut f.regs[s + 1]) { std::mem::take(&mut *l.v.borrow_mut()) } else { vec![] };
+                    let kw = std::mem::take(&mut f.regs[s + 2]);
+                    let v = tri!(self.make_class(n, &body, bases, &kw));
+                    set!(d, v);
+                }
+                Op::SetAnnot { a, n } => {
+                    let v = get!(a).clone();
+                    let k = self.name_str(n);
+                    if let Some(ns) = &f.ns {
+                        let cur = ns.d.borrow().get_str("__annotations__").cloned();
+                        let t = match cur { Some(Val::Dict(t)) => t, _ => { let t = DictObj::new(Table::default()); ns.d.borrow_mut().set_str("__annotations__", Val::Dict(t.clone())); t } };
+                        t.d.borrow_mut().set_str(&k.s, v);
+                    }
+                }
+                Op::Raise { a, .. } => { let v = get!(a).clone(); f.pc = pc; let e = tri!(self.make_exc(&v)); self.set_context(&e, f); return Err(Box::new(Er::Exc(e))) }
+                Op::RaiseFrom { a, c } => {
+                    let (v, c) = (get!(a).clone(), get!(c).clone());
+                    f.pc = pc;
+                    let e = tri!(self.make_exc(&v));
+                    let c = if c.is_none() { None } else { match self.make_exc(&c) { Ok(c) => Some(c), Err(_) => bail!(self.error(s::TypeError, "exception causes must derive from BaseException")) } };
+                    self.set_context(&e, f);
+                    if let Val::Inst(i) = &e { if let Load::Exc(d) = &i.load { if let Some(c) = &c { i.note(c) } let mut d = d.borrow_mut(); d.cause = c; d.suppress = true } }
+                    return Err(Box::new(Er::Exc(e)));
+                }
+                Op::RaiseBare => {
+                    f.pc = pc;
+                    match self.handled(f) { Some(e) => return Err(Box::new(Er::Exc(e))), None => bail!(self.error(s::RuntimeError, "No active exception to reraise")) }
+                }
+                Op::Reraise { a } => { f.pc = pc; let e = f.regs[a as usize].clone(); return Err(Box::new(Er::Exc(e))) }
+                Op::AssertFail { a } => { let v = get!(a).clone(); f.pc = pc; let args = if v.unbound() { vec![] } else { vec![v] }; let e = self.exc(s::AssertionError, args); return Err(Box::new(Er::Exc(e))) }
+                Op::ExcMatch { d, e, t } => { let (e, t) = (get!(e).clone(), get!(t).clone()); f.pc = pc; let r = tri!(self.exc_match(&e, &t)); set!(d, Val::Bool(r)) }
+                Op::ExcStar { d, e, t } => {
+                    let (x, t) = (f.regs[e as usize].clone(), get!(t).clone());
+                    f.pc = pc;
+                    let (m, rest) = if x.unbound() { (Val::None, Val::Unbound) } else { tri!(self.exc_star(&x, &t)) };
+                    f.regs[e as usize] = rest;
+                    set!(d, m);
+                }
+                Op::PushExc { a } => { let e = f.regs[a as usize].clone(); f.excs.push(e) }
+                Op::PopExc => { f.excs.pop(); }
+                Op::WithEnter { d, m } => {
+                    let o = f.regs[m as usize].clone();
+                    f.pc = pc;
+                    for n in [s::__enter__, s::__exit__] {
+                        if !self.has_method(&o, n) {
+                            let t = self.type_name(&o);
+                            let miss = if n == s::__exit__ { " (missed __exit__ method)" } else { "" };
+                            bail!(self.error(s::TypeError, &format!("'{t}' object does not support the context manager protocol{miss}")))
+                        }
+                    }
+                    let v = tri!(self.method(&o, s::__enter__, &[]));
+                    set!(d, v);
+                }
+                Op::WithExit { d, m, e } => {
+                    let o = f.regs[m as usize].clone();
+                    let e = get!(e).clone();
+                    f.pc = pc;
+                    let args = self.exc_info(&e);
+                    self.st.cur_exc.push(e.clone());
+                    let r = self.method(&o, s::__exit__, &args);
+                    self.st.cur_exc.pop();
+                    let r = tri!(r);
+                    let r = if e.is_none() { false } else { tri!(self.truth(&r)) };
+                    set!(d, Val::Bool(r));
+                }
+                Op::ExcInfo { s, e } => { let e = get!(e).clone(); let v = self.exc_info(&e); for (i, x) in v.into_iter().enumerate() { f.regs[s as usize + i] = x } }
+                Op::Format { d, a, spec, conv } => {
+                    let v = match (get!(a), get!(spec), conv) {
+                        (Val::Str(x), Val::Str(p), 0) if p.s.is_empty() => Val::Str(x.clone()),
+                        (Val::Int(n), Val::Str(p), 0) if p.s.is_empty() => { let mut b = String::with_capacity(20); push_int(&mut b, *n); Val::string(b) }
+                        (v, p, _) => { let (v, p) = (v.clone(), p.clone()); f.pc = pc; tri!(self.format_conv(&v, &p, conv)) }
+                    };
+                    set!(d, v);
+                }
+                Op::Concat { d, s, n } => {
+                    let r = &f.regs[s as usize..s as usize + n as usize];
+                    let len: usize = r.iter().map(|x| if let Val::Str(x) = x { x.s.len() } else { 0 }).sum();
+                    let mut b = String::with_capacity(len);
+                    for x in r { if let Val::Str(x) = x { b.push_str(&x.s) } }
+                    self.st.fuel -= len as i64 / 64;
+                    set!(d, Val::string(b));
+                }
+                Op::Import { d, k, level, top } => {
+                    f.pc = pc;
+                    let name = match &consts[k as usize] { Val::Str(t) => t.s.clone(), _ => String::new() };
+                    let v = tri!(self.import(&name, level as u32, top, co.module));
+                    set!(d, v);
+                }
+                Op::ImportFrom { d, m, n } => { let o = f.regs[m as usize].clone(); f.pc = pc; let v = tri!(self.import_from(&o, n)); set!(d, v) }
+                Op::ImportStar { m } => {
+                    let o = f.regs[m as usize].clone();
+                    f.pc = pc;
+                    if let Val::Module(i) = o {
+                        tri!(self.force_lazy(i));
+                        let all = self.st.mods[i as usize].get(s::__all__).cloned();
+                        let list: Vec<(Sym, Val)> = match all {
+                            Some(a) => { let xs = tri!(self.collect(&a)); let mut v = vec![]; for x in xs { if let Some(t) = x.as_str() { let n = self.sym(&t.s); let x = tri!(self.getattr(&o, n)); v.push((n, x)) } } v }
+                            None => { let md = &self.st.mods[i as usize]; md.names.iter().copied().zip(md.g.iter().cloned()).filter(|(n, v)| !v.unbound() && !self.nm(*n).starts_with('_')).collect() }
+                        };
+                        for (n, v) in list { self.st.mods[module].set(n, v) }
+                    }
+                }
+                Op::MatchSeq { d, a, min, exact } => {
+                    let v = get!(a).clone();
+                    f.pc = pc;
+                    let ok = match v.base() { Val::List(_) | Val::Tuple(_) | Val::Range(_) => true, Val::Other(o) => matches!(o.o, Other::Deque(..)), _ => false };
+                    let ok = ok && { let n = tri!(self.len(&v)); if exact { n == min as usize } else { n >= min as usize } };
+                    set!(d, Val::Bool(ok));
+                }
+                Op::MatchItem { d, a, i } => { let v = get!(a).clone(); f.pc = pc; let v = tri!(self.getitem(&v, &Val::Int(i as i64))); set!(d, v) }
+                Op::MatchStar { d, a, before, after } => {
+                    let v = get!(a).clone();
+                    f.pc = pc;
+                    let xs = tri!(self.collect(&v));
+                    let v = xs[before as usize..xs.len() - after as usize].to_vec();
+                    set!(d, Val::list(v));
+                }
+                Op::MatchMapping { d, a } => { let ok = matches!(get!(a).base(), Val::Dict(_)); set!(d, Val::Bool(ok)) }
+                Op::MatchKey { d, a, k } => { let (o, k) = (get!(a).clone(), get!(k).clone()); f.pc = pc; let v = if let Val::Dict(t) = o.base() { tri!(self.dict_get(t, &k)) } else { None }; set!(d, v.unwrap_or_default()) }
+                Op::MatchRest { d, a, s, n } => {
+                    let o = get!(a).clone();
+                    f.pc = pc;
+                    let t = DictObj::new(if let Val::Dict(t) = o.base() { t.d.borrow().clone() } else { Table::default() });
+                    for i in 0..n as usize { let k = f.regs[s as usize + i].clone(); tri!(self.dict_del(&t, &k)); }
+                    set!(d, Val::Dict(t));
+                }
+                Op::MatchClass { d, a, c, n } => { let (o, c) = (get!(a).clone(), get!(c).clone()); f.pc = pc; let v = tri!(self.match_class(&o, &c, n as usize)); set!(d, v) }
+                Op::MatchAttr { d, a, n } => { let o = get!(a).clone(); f.pc = pc; let r = self.getattr(&o, n); let v = tri!(self.catch(r, s::AttributeError)); set!(d, v.unwrap_or_default()) }
+                Op::IsUnset { d, a } => { let v = f.regs[a as usize].unbound(); set!(d, Val::Bool(v)) }
+                Op::TypeVar { d, n } => set!(d, Val::other(Other::TypeVar(n))),
+                Op::SetResult { a } => { let v = get!(a).clone(); self.st.result = v }
+                Op::LoadLocals { d } => { let v = self.locals(f); set!(d, Val::Dict(v)) }
+            }
+        }
+    }
+
+    #[cold]
+    /// Bind a global that has no value yet, or fail with NameError.
+    fn missing_global(&mut self, m: usize, n: Sym) -> R<()> {
+        if self.st.globals_taken {
+            // a name that only `globals()[...] = ...` made
+            let k = self.nm(n).to_string();
+            let v = self.st.mods[m].dict.as_ref().and_then(|d| d.d.borrow().get_str(&k).cloned());
+            if let Some(v) = v { self.st.mods[m].set(n, v); return Ok(()) }
+        }
+        if let Some(v) = crate::mods::provided(self, m as u32, n)? { self.st.mods[m].set(n, v); return Ok(()) }
+        self.name_error(n)
+    }
+
+    /// `(type, value, traceback)` of an exception, or three Nones.
+    pub fn exc_info(&mut self, e: &Val) -> [Val; 3] {
+        match e { Val::Inst(i) => [Val::Class(i.cls()), e.clone(), Val::other(Other::Traceback(e.clone()))], _ => [Val::None, Val::None, Val::None] }
+    }
+
+    /// A call instruction: callee in register `s`, `n` arguments from `s + off`.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn op_call(&mut self, f: &mut Frame, co: &Rc<CodeRt>, d: u16, sr: u16, n: usize, off: usize, kw: Kw) -> R<Option<Flow>> {
+        let si = sr as usize;
+        let a0 = si + off;
+        let v = match &f.regs[si] {
+            Val::Func(func) => { let func = func.clone(); return self.push_func(f, d, a0, n, &func, kw) }
+            Val::NFunc(i) => {
+                let i = *i;
+                self.st.fuel -= 4;
+                if i < crate::builtins::FRAME_FUNCS { self.st.cur_locals = Some(self.locals(f)); self.st.cur_mod = co.module; self.st.cur_exc.clear(); if let Some(e) = self.handled(f) { self.st.cur_exc.push(e) } }
+                (crate::builtins::FUNCS[i as usize].2)(self, &f.regs[a0..a0 + n], kw)?
+            }
+            Val::Bound(b) if matches!(b.f, Val::Func(_)) => {
+                let b = b.clone();
+                let Val::Func(func) = &b.f else { return Ok(None) };
+                f.regs[si] = b.me.clone();
+                return self.push_func(f, d, si, n + 1, func, kw);
+            }
+            Val::Class(c) if !c.builtin && c.native == Bt::Object => {
+                let c = c.clone();
+                self.refresh(&c);
+                let fl = c.flags.get();
+                if !fl.new && fl.init && !fl.abstract_ && !self.meta_call(&c) {
+                    if let Some(Val::Func(init)) = self.class_get(&c, s::__init__) {
+                        let inst = Val::Inst(InstObj::new(c, Load::None));
+                        f.regs[si] = inst.clone();
+                        let mut fl = self.push_func(f, d, si, n + 1, &init, kw)?;
+                        if let Some(Flow::Push(nf)) = &mut fl { nf.ret = Ret::Init(d, inst) }
+                        return Ok(fl);
+                    }
+                }
+                self.instantiate(&c, &f.regs[a0..a0 + n], kw)?
+            }
+            c => { let c = c.clone(); self.call(&c, &f.regs[a0..a0 + n], kw)? }
+        };
+        self.put(f, d, v);
+        Ok(None)
+    }
+
+    /// Start a Python function with `n` arguments from register `a` on (they are moved out).
+    #[inline]
+    fn push_func(&mut self, f: &mut Frame, d: u16, a: usize, n: usize, func: &Rc<FuncObj>, kw: Kw) -> R<Option<Flow>> {
+        let c = func.code.code();
+        let np = c.npos as usize;
+        let regs = if c.simple && kw.is_empty() && n == np {
+            let mut r = self.st.pool.pop().unwrap_or_default();
+            r.reserve(c.nregs as usize);
+            for x in &mut f.regs[a..a + n] { r.push(std::mem::take(x)) }
+            r.resize(c.nregs as usize, Val::Unbound);
+            r
+        } else { self.bind(func, None, &f.regs[a..a + n], kw)? };
+        let nf = self.frame(func, regs, Ret::Reg(d));
+        if c.is_gen || c.is_async { let g = Self::make_gen(nf); self.put(f, d, g); return Ok(None) }
+        Ok(Some(Flow::Push(Box::new(nf))))
+    }
+}
+
+pub fn gen_word(k: Bt) -> &'static str { match k { Bt::Coroutine => "coroutine", Bt::AsyncGen => "async generator", _ => "generator" } }
+pub fn push_int(b: &mut String, n: i64) { use std::fmt::Write; let _ = write!(b, "{n}"); }
+#[inline]
+fn take_n(r: &mut [Val], s: u16, n: u32) -> Vec<Val> { r[s as usize..s as usize + n as usize].iter_mut().map(std::mem::take).collect() }
+#[inline]
+pub fn int_cmp(op: CmpOp, a: i64, b: i64) -> bool {
+    match op { CmpOp::Lt => a < b, CmpOp::Le => a <= b, CmpOp::Gt => a > b, CmpOp::Ge => a >= b, CmpOp::Eq | CmpOp::Is => a == b, _ => a != b }
+}
+#[inline]
+pub fn float_cmp(op: CmpOp, a: f64, b: f64) -> bool {
+    match op { CmpOp::Lt => a < b, CmpOp::Le => a <= b, CmpOp::Gt => a > b, CmpOp::Ge => a >= b, CmpOp::Eq => a == b, _ => a != b }
+}
+impl Code {
+    pub fn name_text(&self, n: &Interner) -> String { n.name(self.name).to_string() }
+}

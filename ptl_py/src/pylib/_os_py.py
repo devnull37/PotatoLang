@@ -1,0 +1,136 @@
+"""Directory and environment helpers."""
+import os
+from collections import namedtuple
+from abc import ABC, abstractmethod
+
+error = OSError
+stat_result = namedtuple('stat_result', ['st_mode', 'st_size', 'st_mtime', 'st_atime', 'st_ctime'])
+terminal_size = namedtuple('terminal_size', ['columns', 'lines'])
+
+
+class PathLike(ABC):
+    @abstractmethod
+    def __fspath__(self):
+        raise NotImplementedError
+
+    @classmethod
+    def __subclasshook__(cls, subclass):
+        if cls is PathLike:
+            return hasattr(subclass, '__fspath__')
+        return NotImplemented
+
+
+def fspath(path):
+    if isinstance(path, (str, bytes)):
+        return path
+    if hasattr(type(path), '__fspath__'):
+        return type(path).__fspath__(path)
+    raise TypeError(f'expected str, bytes or os.PathLike object, not {type(path).__name__}')
+
+
+def getenv(key, default=None):
+    return os.environ.get(key, default)
+
+
+def putenv(key, value):
+    os.environ[key] = value
+
+
+def makedirs(name, mode=0o777, exist_ok=False):
+    file, folder, _ = os._stat('os.path.exists', name)
+    if file or folder:
+        if exist_ok and folder:
+            return
+        raise FileExistsError(17, 'File exists', fspath(name))
+    os._mkdir(name)
+
+
+def removedirs(name):
+    os.rmdir(name)
+
+
+def stat(path, **kwargs):
+    file, folder, size = os._stat('os.path.getsize', path)
+    if not file and not folder:
+        raise FileNotFoundError(2, 'No such file or directory', fspath(path))
+    return stat_result(0o040755 if folder else 0o100644, size, 0.0, 0.0, 0.0)
+
+
+def access(path, mode, **kwargs):
+    file, folder, _ = os._stat('os.path.exists', path)
+    return file or folder
+
+
+def get_terminal_size(fallback=(80, 24)):
+    return terminal_size(*fallback)
+
+
+def uname():
+    return namedtuple('uname_result', 'sysname nodename release version machine')('Linux', 'sandbox', '', '', 'x86_64')
+
+
+class DirEntry:
+    def __init__(self, folder, name):
+        self.name = name
+        self.path = os.path.join(folder, name)
+
+    def __repr__(self):
+        return f'<DirEntry {self.name!r}>'
+
+    def __fspath__(self):
+        return self.path
+
+    def is_file(self, **kwargs):
+        return os.path.isfile(self.path)
+
+    def is_dir(self, **kwargs):
+        return os.path.isdir(self.path)
+
+    def is_symlink(self):
+        return False
+
+    def stat(self, **kwargs):
+        return stat(self.path)
+
+
+class _Scan:
+    def __init__(self, entries):
+        self._it = iter(entries)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._it)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+    def close(self):
+        pass
+
+
+def scandir(path='.'):
+    path = fspath(path)
+    return _Scan([DirEntry(path, name) for name in os.listdir(path)])
+
+
+def walk(top, topdown=True, onerror=None, followlinks=False):
+    top = fspath(top)
+    try:
+        names = os.listdir(top)
+    except OSError as e:
+        if onerror is not None:
+            onerror(e)
+        return
+    dirs = [n for n in names if os.path.isdir(os.path.join(top, n))]
+    files = [n for n in names if n not in dirs]
+    if topdown:
+        yield top, dirs, files
+    for name in dirs:
+        yield from walk(os.path.join(top, name), topdown, onerror, followlinks)
+    if not topdown:
+        yield top, dirs, files

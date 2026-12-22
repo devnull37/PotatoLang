@@ -43,7 +43,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub use crate::py_dialect::Dialect;
@@ -185,21 +186,23 @@ pub struct SandboxError {
     pub col: usize,
     /// The enclosing symbol (`fn spin`), when known.
     pub symbol: Option<String>,
+    /// Python's traceback text, for an exception that a Python program did not catch.
+    pub traceback: Option<String>,
 }
 
 impl SandboxError {
     pub fn new(code: &str, message: impl Into<String>) -> Self {
-        SandboxError { code: code.into(), message: message.into(), hint: None, line: 0, col: 0, symbol: None }
+        SandboxError { code: code.into(), message: message.into(), hint: None, line: 0, col: 0, symbol: None, traceback: None }
     }
     fn from_diag(d: &Diag, line_offset: usize) -> Self {
         let (line, col) = match &d.at {
             Some(s) if s.line > line_offset => (s.line - line_offset, s.col),
             _ => (0, 0),
         };
-        SandboxError { code: d.code.clone(), message: d.msg.clone(), hint: d.hint.clone(), line, col, symbol: d.sym.clone() }
+        SandboxError { code: d.code.clone(), message: d.msg.clone(), hint: d.hint.clone(), line, col, symbol: d.sym.clone(), traceback: None }
     }
     fn from_fault(f: &Fault) -> Self {
-        SandboxError { code: f.code.into(), message: f.msg.clone(), hint: f.hint.clone(), line: 0, col: 0, symbol: None }
+        SandboxError { code: f.code.into(), message: f.msg.clone(), hint: f.hint.clone(), line: 0, col: 0, symbol: None, traceback: None }
     }
     /// True for the capability fault (R222).
     pub fn is_capability_denied(&self) -> bool {
@@ -209,17 +212,32 @@ impl SandboxError {
     pub fn is_limit(&self) -> bool {
         rt_sandbox::is_limit_code(&self.code)
     }
-    /// The error as one JSON object (`code`, `message`, `hint`, `line`, `col`, `symbol`).
+    /// The error as one JSON object (`code`, `message`, `hint`, `line`, `col`, `symbol`, and
+    /// `traceback` when Python has one).
     pub fn to_json(&self) -> String {
-        format!(
-            "{{\"code\":{},\"message\":{},\"hint\":{},\"line\":{},\"col\":{},\"symbol\":{}}}",
-            jstr(&self.code),
-            jstr(&self.message),
-            self.hint.as_deref().map_or("null".into(), jstr),
-            self.line,
-            self.col,
-            self.symbol.as_deref().map_or("null".into(), jstr)
-        )
+        let mut o = String::new();
+        self.push_json(&mut o);
+        o
+    }
+    fn push_json(&self, o: &mut String) {
+        use std::fmt::Write;
+        let text = |o: &mut String, t: Option<&str>| match t {
+            Some(t) => push_jstr(o, t),
+            None => o.push_str("null"),
+        };
+        o.push_str("{\"code\":");
+        push_jstr(o, &self.code);
+        o.push_str(",\"message\":");
+        push_jstr(o, &self.message);
+        o.push_str(",\"hint\":");
+        text(o, self.hint.as_deref());
+        let _ = write!(o, ",\"line\":{},\"col\":{},\"symbol\":", self.line, self.col);
+        text(o, self.symbol.as_deref());
+        if let Some(t) = &self.traceback {
+            o.push_str(",\"traceback\":");
+            push_jstr(o, t);
+        }
+        o.push('}');
     }
 }
 
@@ -241,7 +259,8 @@ impl std::fmt::Display for SandboxError {
 pub struct ToolCallRecord {
     pub call_id: u64,
     pub name: String,
-    /// SHA-256 of the JSON array of the arguments (repr for non-JSON values).
+    /// SHA-256 of the JSON array of the arguments (repr for non-JSON values; keyword
+    /// arguments are one object at the end).
     pub args_sha256: String,
     /// SHA-256 of the JSON result, or of the error message when `ok` is false.
     pub result_sha256: String,
@@ -262,6 +281,8 @@ pub struct ExecutionReceipt {
     /// `result` as JSON (`null` when absent; a JSON string of its repr when not JSON data).
     pub result_json: String,
     pub stdout: String,
+    /// What a Python program wrote to `sys.stderr` (in `to_json` only when not empty).
+    pub stderr: String,
     pub error: Option<SandboxError>,
     pub fuel_used: u64,
     pub memory_peak_bytes: usize,
@@ -289,6 +310,7 @@ impl ExecutionReceipt {
             result: None,
             result_json: "null".into(),
             stdout: String::new(),
+            stderr: String::new(),
             error: Some(error),
             fuel_used: 0,
             memory_peak_bytes: 0,
@@ -317,23 +339,11 @@ impl ExecutionReceipt {
         o.push_str(",\"error\":");
         match &self.error {
             None => o.push_str("null"),
-            Some(e) => {
-                o.push_str("{\"code\":");
-                push_jstr(&mut o, &e.code);
-                o.push_str(",\"message\":");
-                push_jstr(&mut o, &e.message);
-                o.push_str(",\"hint\":");
-                match &e.hint {
-                    Some(h) => push_jstr(&mut o, h),
-                    None => o.push_str("null"),
-                }
-                let _ = write!(o, ",\"line\":{},\"col\":{},\"symbol\":", e.line, e.col);
-                match &e.symbol {
-                    Some(s) => push_jstr(&mut o, s),
-                    None => o.push_str("null"),
-                }
-                o.push('}');
-            }
+            Some(e) => e.push_json(&mut o),
+        }
+        if !self.stderr.is_empty() {
+            o.push_str(",\"stderr\":");
+            push_jstr(&mut o, &self.stderr);
         }
         let _ = write!(
             o,
@@ -430,6 +440,22 @@ pub fn value_json(v: &Value) -> String {
         Value::Str(s) => jstr(s.as_str()),
         _ => json::dumps_default(v).unwrap_or_else(|_| jstr(&ptl_rt::fmt::repr(v))),
     }
+}
+
+/// A tool call's arguments as one list: keyword arguments become a dict at the end.
+pub fn with_keywords(mut args: Vec<Value>, kwargs: &[(String, Value)]) -> Vec<Value> {
+    if !kwargs.is_empty() {
+        let pairs: Vec<_> = kwargs.iter().map(|(k, v)| (Value::str(k), v.clone())).collect();
+        args.push(ptl_rt::dict::Dict::from_pairs(pairs).map_or(Value::None, Value::Dict));
+    }
+    args
+}
+
+fn tool_args_sha256(args: &[Value], kwargs: &[(String, Value)]) -> String {
+    if kwargs.is_empty() {
+        return values_sha256(args);
+    }
+    values_sha256(&with_keywords(args.to_vec(), kwargs))
 }
 
 fn values_sha256(values: &[Value]) -> String {
@@ -736,6 +762,7 @@ impl Sandbox {
                 fast: true,
                 lift_jit: false,
                 jit_checked: true,
+                py: (self.policy.dialect == Dialect::Python).then(PyPlan::typed),
             });
             return Ok((inner, Local::from_fast(fast)));
         }
@@ -795,23 +822,21 @@ impl Sandbox {
 /// (a registered handler, or R222 for unknown and suspending tools).
 fn inline_tool(tools: Tools, suspend: Vec<String>, records: Rc<RefCell<Vec<ToolCallRecord>>>, next_id: Rc<Cell<u64>>) -> ToolHandler {
     Box::new(move |name, args, kwargs| {
-        if !kwargs.is_empty() {
-            return Err(Fault::wrong_type("tool_call takes positional arguments only"));
-        }
-        let args = args
-            .iter()
-            .cloned()
-            .map(|v| pack(v).map(unpack))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|f| Fault::new("R221", format!("tool `{name}`: {}", f.msg)).with_hint("pass plain data (numbers, text, lists, dicts) to host tools"))?;
+        let plain = |v: &Value| {
+            pack(v.clone())
+                .map(unpack)
+                .map_err(|f| Fault::new("R221", format!("tool `{name}`: {}", f.msg)).with_hint("pass plain data (numbers, text, lists, dicts) to host tools"))
+        };
+        let args = args.iter().map(plain).collect::<Result<Vec<_>, _>>()?;
+        let kwargs = kwargs.iter().map(|(k, v)| Ok((k.clone(), plain(v)?))).collect::<Result<Vec<_>, Fault>>()?;
         let call_id = next_id.get();
         next_id.set(call_id + 1);
         // The host's own work is neither metered nor sandboxed.
         let (args_sha256, reply) = rt_sandbox::outside(|| {
-            let args_sha256 = values_sha256(&args);
+            let args_sha256 = tool_args_sha256(&args, &kwargs);
             let mut tools = tools.borrow_mut();
             let reply = match tools.get_mut(name) {
-                Some(f) if !suspend.iter().any(|s| s == name) => f(&args, &[]).map_err(|m| ("R218", m)),
+                Some(f) if !suspend.iter().any(|s| s == name) => f(&args, &kwargs).map_err(|m| ("R218", m)),
                 _ => Err((rt_sandbox::CAPABILITY_DENIED, format!("capability denied: no host tool `{name}` is registered"))),
             };
             (args_sha256, reply)
@@ -860,6 +885,8 @@ struct FastSlot {
     inputs: Vec<(String, String)>,
     fast: crate::fast_expr::FastProgram,
     source_sha256: String,
+    /// Python: the program for the full engine, once the typed one met a fault.
+    full: OnceLock<Result<ptl_py::Program, SandboxError>>,
 }
 
 /// The reusable parts of an inline run: the sandbox state, the host (with its tool handler)
@@ -939,6 +966,7 @@ impl RunCore {
             slot.inputs.extend_from_slice(inputs);
             slot.fast = fast;
             slot.source_sha256.clear();
+            slot.full = OnceLock::new();
         } else {
             self.last_fast = Some(FastSlot {
                 dialect,
@@ -947,6 +975,7 @@ impl RunCore {
                 inputs: inputs.to_vec(),
                 fast,
                 source_sha256: String::new(),
+                full: OnceLock::new(),
             });
         }
     }
@@ -979,7 +1008,7 @@ impl RunCore {
         let run = catch_unwind(AssertUnwindSafe(|| {
             let _guard = rt_sandbox::attach_ref(state);
             if let Err(error) = c.facts.check(&policy.capabilities, c.offset, c.map.as_deref()) {
-                return Run { exit_code: 1, error: Some(error), result: None, elapsed: Duration::ZERO, native_calls: 0 };
+                return Run { error: Some(error), ..Run::failed() };
             }
             run_program(policy, c, local, state, runtime, Some(buffers), true, timed, None)
         }))
@@ -1037,11 +1066,20 @@ impl RunCore {
                 }
                 (e, _) => e,
             };
+            if truthy && error.as_ref().is_some_and(python_decides) {
+                let full = slot.full.get_or_init(|| rt_sandbox::outside(|| ptl_py::compile_with(source, &slot.inputs)).map_err(|e| python_syntax_error(&e)));
+                drop(result);
+                runtime.host.again();
+                return match full {
+                    Ok(p) => run_python(p, policy, state, &mut runtime.host, timed),
+                    Err(e) => Run { error: Some(e.clone()), ..Run::failed() },
+                };
+            }
             let result = match (&error, result) {
                 (None, Some(v)) if !v.is_none() => Some(v),
                 _ => None,
             };
-            Run { exit_code, error, result, elapsed, native_calls: 0 }
+            Run { exit_code, error, result, result_json: None, stderr: String::new(), elapsed, native_calls: 0 }
         }))
         .ok()?;
         self.poisoned = false;
@@ -1265,7 +1303,7 @@ fn receipt_inline(
         Some(v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_))) => Some(v),
         Some(v) => pack(v).ok().map(unpack),
     };
-    let result_json = result.as_ref().map_or_else(|| "null".into(), value_json);
+    let result_json = run.result_json.unwrap_or_else(|| result.as_ref().map_or_else(|| "null".into(), value_json));
     let error = run.error;
     let exit_code = match &error {
         Some(e) if e.is_limit() => 4,
@@ -1278,6 +1316,7 @@ fn receipt_inline(
         result,
         result_json,
         stdout,
+        stderr: run.stderr,
         error,
         fuel_used: u.fuel_used,
         memory_peak_bytes: u.memory_peak_bytes,
@@ -1296,7 +1335,7 @@ fn receipt_inline(
 fn receipt(state: &SandboxState, o: Outcome, tool_calls: Vec<ToolCallRecord>, source_sha256: &str, deterministic: bool) -> ExecutionReceipt {
     let u = state.counters();
     let result = o.result.map(unpack);
-    let result_json = result.as_ref().map_or("null".into(), value_json);
+    let result_json = o.result_json.unwrap_or_else(|| result.as_ref().map_or("null".into(), value_json));
     let error = o.error;
     let exit_code = match &error {
         Some(e) if e.is_limit() => 4,
@@ -1309,6 +1348,7 @@ fn receipt(state: &SandboxState, o: Outcome, tool_calls: Vec<ToolCallRecord>, so
         result,
         result_json,
         stdout: o.stdout,
+        stderr: o.stderr,
         error,
         fuel_used: u.fuel_used,
         memory_peak_bytes: u.memory_peak_bytes,
@@ -1380,6 +1420,8 @@ struct CompiledInner {
     lift_jit: bool,
     /// Policy `jit` value used when compiling this entry.
     jit_checked: bool,
+    /// Python dialect: which engine runs it.
+    py: Option<PyPlan>,
 }
 
 impl Drop for CompiledInner {
@@ -1420,6 +1462,12 @@ impl Local {
         }
     }
 
+    /// Nothing to run on the typed engine.
+    fn empty() -> Self {
+        let program = ptl_vm::Program { functions: vec![], globals: vec![], entry: 0, tests: vec![] };
+        Self::from_fast(crate::fast_expr::FastProgram { program, capture: false, result_slot: None })
+    }
+
     fn from_fast(fast: crate::fast_expr::FastProgram) -> Self {
         let empty_hir = crate::yukon::hir::Hir {
             program: crate::yukon::ast::Program { body: Vec::new() },
@@ -1443,6 +1491,9 @@ impl Local {
 
 /// Check and compile the stored text again on this thread (no repair rounds).
 fn rebuild(c: &CompiledInner) -> Result<Local, SandboxError> {
+    if c.py.as_ref().is_some_and(|p| !p.typed.load(Ordering::Relaxed)) {
+        return Ok(Local::empty());
+    }
     if c.fast {
         if let Some(fast) = crate::fast_expr::try_compile(&c.source, c.dialect, &c.inputs) {
             return Ok(Local::from_fast(fast));
@@ -1704,6 +1755,7 @@ pub const INLINE_STACK_BYTES: usize = if cfg!(debug_assertions) { 4 << 20 } else
 /// What a session did since the last call.
 pub enum SessionStep {
     /// The program called a tool the host must answer with `resume` or `resume_error`.
+    /// Keyword arguments, if any, are one dict at the end of `args`.
     Suspended { call_id: u64, tool_name: String, args: Vec<Value>, receipt_so_far: ExecutionReceipt },
     /// The program finished (or faulted). Later steps return the same receipt.
     Completed(ExecutionReceipt),
@@ -1817,24 +1869,26 @@ impl SandboxSession {
                     let r = self.finish(*outcome);
                     return SessionStep::Completed(r);
                 }
-                Event::Tool { name, args, stdout } => {
+                Event::Tool { name, args, kwargs, stdout } => {
                     let call_id = self.next_id;
                     self.next_id += 1;
                     self.stdout_so_far = stdout;
                     let args: Vec<Value> = args.into_iter().map(unpack).collect();
-                    let args_sha256 = values_sha256(&args);
+                    let kwargs: Vec<(String, Value)> = kwargs.into_iter().map(|(k, v)| (k, unpack(v))).collect();
+                    let args_sha256 = tool_args_sha256(&args, &kwargs);
                     self.pending = Some((call_id, name.clone(), args_sha256));
                     let has_handler = self.tools.borrow().contains_key(&name);
                     let reply = if has_handler && !self.suspend.contains(&name) {
                         let r = {
                             let mut tools = self.tools.borrow_mut();
                             let f = tools.get_mut(&name).unwrap();
-                            f(&args, &[])
+                            f(&args, &kwargs)
                         };
                         r.map_err(|m| ("R218", m))
                     } else if self.answer_unknown {
                         Err((rt_sandbox::CAPABILITY_DENIED, format!("capability denied: no host tool `{name}` is registered")))
                     } else {
+                        let args = with_keywords(args, &kwargs);
                         return SessionStep::Suspended { call_id, tool_name: name, args, receipt_so_far: self.so_far() };
                     };
                     if !self.reply(reply, false) {
@@ -1853,6 +1907,7 @@ impl SandboxSession {
             result: None,
             result_json: "null".into(),
             stdout: self.stdout_so_far.clone(),
+            stderr: String::new(),
             error: None,
             fuel_used: u.fuel_used,
             memory_peak_bytes: u.memory_peak_bytes,
@@ -1916,7 +1971,7 @@ struct Job {
 
 enum Event {
     Ready,
-    Tool { name: String, args: Vec<Packet>, stdout: String },
+    Tool { name: String, args: Vec<Packet>, kwargs: Vec<(String, Packet)>, stdout: String },
     Done(Box<Outcome>),
 }
 
@@ -1929,7 +1984,9 @@ enum Command {
 struct Outcome {
     exit_code: i32,
     result: Option<Packet>,
+    result_json: Option<String>,
     stdout: String,
+    stderr: String,
     error: Option<SandboxError>,
     elapsed: Duration,
     written: Vec<String>,
@@ -1964,17 +2021,13 @@ fn worker(job: Job, state: Arc<SandboxState>, events: Sender<Event>, commands: R
 /// The tool handler of a session: park this thread until the session answers.
 fn channel_tool(events: Sender<Event>, commands: Receiver<Command>, view: Rc<RefCell<String>>) -> ToolHandler {
     Box::new(move |name, args, kwargs| {
-        if !kwargs.is_empty() {
-            return Err(Fault::wrong_type("tool_call takes positional arguments only"));
-        }
-        let args = args
-            .iter()
-            .cloned()
-            .map(pack)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|f| Fault::new("R221", format!("tool `{name}`: {}", f.msg)).with_hint("pass plain data (numbers, text, lists, dicts) to host tools"))?;
+        let plain = |v: &Value| {
+            pack(v.clone()).map_err(|f| Fault::new("R221", format!("tool `{name}`: {}", f.msg)).with_hint("pass plain data (numbers, text, lists, dicts) to host tools"))
+        };
+        let args = args.iter().map(plain).collect::<Result<Vec<_>, _>>()?;
+        let kwargs = kwargs.iter().map(|(k, v)| Ok((k.clone(), plain(v)?))).collect::<Result<Vec<_>, Fault>>()?;
         let stdout = view.borrow().clone();
-        if events.send(Event::Tool { name: name.into(), args, stdout }).is_err() {
+        if events.send(Event::Tool { name: name.into(), args, kwargs, stdout }).is_err() {
             return Err(Fault::new(rt_sandbox::TIME_EXCEEDED, "the sandbox session was dropped"));
         }
         match commands.recv() {
@@ -2049,6 +2102,7 @@ fn compile_job_or_fast(job: &Job) -> Result<(Arc<CompiledInner>, Local), Sandbox
                 fast: true,
                 lift_jit: false,
                 jit_checked: true,
+                py: (job.policy.dialect == Dialect::Python).then(PyPlan::typed),
             });
             return Ok((inner, Local::from_fast(fast)));
         }
@@ -2058,6 +2112,54 @@ fn compile_job_or_fast(job: &Job) -> Result<(Arc<CompiledInner>, Local), Sandbox
 
 #[allow(clippy::too_many_arguments)]
 fn compile_borrowed(
+    source: &str,
+    prelude: &str,
+    prelude_lines: usize,
+    inputs: &[(String, String)],
+    policy: &SandboxPolicy,
+    vfs: &VirtualFs,
+    known: Option<&crate::py_dialect::Known>,
+    skip: Option<(usize, usize)>,
+) -> Result<(Arc<CompiledInner>, Local), SandboxError> {
+    if policy.dialect == Dialect::Python && known.is_none() && skip.is_none() {
+        let full = ptl_py::compile_unless_typed(source, inputs).map_err(|e| python_syntax_error(&e))?;
+        if let Some(p) = full {
+            return Ok(full_python(source, inputs, policy, p));
+        }
+        // The checker knows less than Python: what it refuses runs on the full engine.
+        return compile_typed(source, prelude, prelude_lines, inputs, policy, vfs, known, skip).or_else(|_| {
+            let p = ptl_py::compile_with(source, inputs).map_err(|e| python_syntax_error(&e))?;
+            Ok(full_python(source, inputs, policy, p))
+        });
+    }
+    compile_typed(source, prelude, prelude_lines, inputs, policy, vfs, known, skip)
+}
+
+/// A program that only the full Python engine runs.
+fn full_python(source: &str, inputs: &[(String, String)], policy: &SandboxPolicy, p: ptl_py::Program) -> (Arc<CompiledInner>, Local) {
+    let inner = Arc::new(CompiledInner {
+        id: cache::next_id(),
+        source: source.into(),
+        source_sha256: rt_sandbox::sha256_hex(source.as_bytes()),
+        dialect: Dialect::Python,
+        inputs: inputs.to_vec(),
+        text: String::new(),
+        offset: 0,
+        capture: false,
+        map: None,
+        imports: Vec::new(),
+        real_imports: false,
+        facts: StaticFacts::default(),
+        fast: false,
+        lift_jit: false,
+        jit_checked: policy.jit,
+        py: Some(PyPlan::full(p)),
+    });
+    (inner, Local::empty())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_typed(
     source: &str,
     prelude: &str,
     prelude_lines: usize,
@@ -2110,6 +2212,7 @@ fn compile_borrowed(
         fast: false,
         lift_jit,
         jit_checked: policy.jit,
+        py: (policy.dialect == Dialect::Python && known.is_none() && skip.is_none()).then(PyPlan::typed),
     });
     let capture = inner.capture;
     Ok((inner, Local::new(hir, program, capture)))
@@ -2237,7 +2340,7 @@ fn execute(
     let host = runtime.host.inner;
     let written = host.vfs.written();
     let files = written.iter().filter_map(|n| host.vfs.get(n).map(|b| (n.clone(), b.to_vec()))).collect();
-    Outcome { exit_code: run.exit_code, result, stdout: host.stdout, error: run.error, elapsed: run.elapsed, written, files, native_calls: run.native_calls }
+    Outcome { exit_code: run.exit_code, result, result_json: run.result_json, stdout: host.stdout, stderr: run.stderr, error: run.error, elapsed: run.elapsed, written, files, native_calls: run.native_calls }
 }
 
 /// What the VM decided in one run; the host keeps the output and files.
@@ -2246,8 +2349,76 @@ struct Run {
     error: Option<SandboxError>,
     /// The result value (`None` after an error, or when it is `None`).
     result: Option<Value>,
+    /// `result` as JSON when the engine that made it wrote it (the full Python engine).
+    result_json: Option<String>,
+    stderr: String,
     elapsed: Duration,
     native_calls: u64,
+}
+
+impl Run {
+    fn failed() -> Run {
+        Run { exit_code: 1, error: None, result: None, result_json: None, stderr: String::new(), elapsed: Duration::ZERO, native_calls: 0 }
+    }
+}
+
+/// How a program in the Python dialect runs. The typed engine runs the programs for which it
+/// gives exactly Python's result (`ptl_py::route`); the full engine runs all others, and also
+/// every program that ended with a fault on the typed engine, so faults, messages and big
+/// integers are always Python's.
+struct PyPlan {
+    typed: AtomicBool,
+    /// Compiled when first needed, shared between threads.
+    full: OnceLock<Result<ptl_py::Program, SandboxError>>,
+}
+
+impl PyPlan {
+    fn typed() -> Self {
+        PyPlan { typed: AtomicBool::new(true), full: OnceLock::new() }
+    }
+    fn full(p: ptl_py::Program) -> Self {
+        PyPlan { typed: AtomicBool::new(false), full: OnceLock::from(Ok(p)) }
+    }
+    fn program(&self, source: &str, inputs: &[(String, String)]) -> Result<&ptl_py::Program, SandboxError> {
+        self.full.get_or_init(|| rt_sandbox::outside(|| ptl_py::compile_with(source, inputs)).map_err(|e| python_syntax_error(&e))).as_ref().map_err(Clone::clone)
+    }
+}
+
+fn python_syntax_error(e: &ptl_py::CompileError) -> SandboxError {
+    let mut x = SandboxError::new("E100", format!("{}: {}", e.kind, e.message));
+    x.line = e.line as usize;
+    x.col = e.col as usize;
+    x
+}
+
+/// True when the full engine must decide what a fault of the typed engine means in Python.
+fn python_decides(e: &SandboxError) -> bool {
+    !e.is_limit() && !e.is_capability_denied()
+}
+
+/// Run a Python program on the full engine. The sandbox is installed on this thread.
+fn run_python(p: &ptl_py::Program, policy: &SandboxPolicy, state: &SandboxState, host: &mut ObservedHost, timed: bool) -> Run {
+    if timed {
+        state.start_clock();
+    }
+    let before = if timed { state.elapsed() } else { Duration::ZERO };
+    let o = ptl_py::run(p, host, &[], policy.seed);
+    python_run(o, if timed { state.elapsed().saturating_sub(before) } else { Duration::ZERO })
+}
+
+/// What the full engine reports, as a run.
+fn python_run(o: ptl_py::Outcome, elapsed: Duration) -> Run {
+    let error = o.failure.map(|f| SandboxError {
+        code: f.code.into(),
+        message: f.message,
+        hint: f.hint,
+        line: f.line as usize,
+        col: f.col as usize,
+        symbol: None,
+        traceback: (!f.traceback.is_empty()).then_some(f.traceback),
+    });
+    let result_json = o.result.is_some().then_some(o.result_json);
+    Run { exit_code: o.exit, error, result: o.result, result_json, stderr: o.stderr, elapsed, native_calls: 0 }
 }
 
 /// Globals a workspace turn hands to the VM before the run and takes back after it.
@@ -2277,6 +2448,15 @@ fn run_program(
     timed: bool,
     mut io: Option<&mut GlobalIo>,
 ) -> Run {
+    if let Some(plan) = c.py.as_ref().filter(|p| !p.typed.load(Ordering::Relaxed)) {
+        if !fresh {
+            rt_sandbox::reset_memory();
+        }
+        return match plan.program(&c.source, &c.inputs) {
+            Ok(p) => run_python(p, policy, state, &mut runtime.host, timed),
+            Err(e) => Run { error: Some(e), ..Run::failed() },
+        };
+    }
     let offset = c.offset;
     let program: &ptl_vm::Program = &local.program;
     if policy.capabilities.threads && c.facts.uses_threads {
@@ -2388,11 +2568,25 @@ fn run_program(
         }
         (e, _) => e,
     };
+    if let (Some(plan), Some(e)) = (&c.py, &error) {
+        if python_decides(e) {
+            // The next runs start on the full engine at once and report the same numbers.
+            plan.typed.store(false, Ordering::Relaxed);
+            return match plan.program(&c.source, &c.inputs) {
+                Ok(p) => {
+                    drop(result);
+                    runtime.host.again();
+                    run_python(p, policy, state, &mut runtime.host, timed)
+                }
+                Err(e) => Run { error: Some(e), ..Run::failed() },
+            };
+        }
+    }
     let result = match (&error, result) {
         (None, Some(v)) if !v.is_none() => Some(v),
         _ => None,
     };
-    Run { exit_code, error, result, elapsed, native_calls }
+    Run { exit_code, error, result, result_json: None, stderr: String::new(), elapsed, native_calls }
 }
 
 /// The sandbox host plus (in sessions) a view of its output for suspended receipts.
@@ -2401,7 +2595,25 @@ struct ObservedHost {
     view: Option<Rc<RefCell<String>>>,
 }
 
+impl ObservedHost {
+    /// Forget the output and the counted work of a first attempt; the clock goes on. The typed
+    /// engine runs only Python programs without other effects, so nothing else remains.
+    fn again(&mut self) {
+        self.inner.stdout = String::new();
+        if let Some(v) = &self.view {
+            v.borrow_mut().clear();
+        }
+        rt_sandbox::again();
+    }
+}
+
 impl Host for ObservedHost {
+    fn virtual_files(&mut self) -> Option<Vec<String>> {
+        self.inner.virtual_files()
+    }
+    fn remove_virtual(&mut self, path: &str) -> ptl_rt::RtResult<()> {
+        self.inner.remove_virtual(path)
+    }
     fn write(&mut self, text: &str) -> ptl_rt::RtResult<()> {
         let before = self.inner.stdout.len();
         let r = self.inner.write(text);

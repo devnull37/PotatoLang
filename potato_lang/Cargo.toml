@@ -33,6 +33,7 @@ ptl_jit = { path = "../ptl_jit", optional = true }
 ptl_vm = { path = "../ptl_vm" }
 ptl_rt = { path = "../ptl_rt" }
 ptl_tensor = { path = "../ptl_tensor" }
+ptl_py = { path = "../ptl_py" }
 
 [profile.release]
 opt-level = 3

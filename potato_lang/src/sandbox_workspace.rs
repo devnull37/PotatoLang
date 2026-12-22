@@ -68,6 +68,11 @@ struct State {
     classes: Rc<Vec<PyClass>>,
     rng: Philox,
     turns: u64,
+    /// What Python turns keep: a whole interpreter state, never changed once it is here (a
+    /// turn runs on a copy).
+    python: Option<Rc<ptl_py::Session>>,
+    /// The dialect of the last successful turn: its side has the newest variables.
+    last: Option<Dialect>,
 }
 
 /// What every workspace forked from one sandbox shares: inputs, host tools, the initial state.
@@ -109,6 +114,8 @@ impl Sandbox {
             classes: Rc::default(),
             rng: Philox::new(self.policy.seed),
             turns: 0,
+            python: None,
+            last: None,
         };
         let shared = Shared { inputs: self.inputs, input_error: self.input_error, tools: self.tools, initial: initial.clone() };
         SandboxWorkspace { shared: Rc::new(shared), policy: Rc::new(self.policy), state: initial }
@@ -141,15 +148,19 @@ impl SandboxWorkspace {
         // SAFETY: see above; the owner thread is blocked in `join` while the worker runs.
         unsafe impl<T> Send for Unsync<T> {}
         let me = Unsync(self as *mut SandboxWorkspace);
+        // Python values belong to registries of this thread: they move to the worker and back.
+        let registry = Unsync(ptl_py::swap_thread(None));
         let deterministic = self.policy.deterministic;
         std::thread::scope(|s| {
             let spawned = std::thread::Builder::new().name("potato-sandbox".into()).stack_size(stack::WORKER_BYTES).spawn_scoped(s, move || {
-                let me = me;
+                let (me, registry) = (me, registry);
+                let own = ptl_py::swap_thread(Some(registry.0));
                 // SAFETY: `self` is borrowed mutably for the whole scope and used by this thread only.
-                Unsync(unsafe { (*me.0).turn(code, dialect) })
+                let r = unsafe { (*me.0).turn(code, dialect) };
+                Unsync((r, ptl_py::swap_thread(Some(own))))
             });
             match spawned {
-                Ok(h) => h.join().map(|r| r.0).unwrap_or_else(|_| {
+                Ok(h) => h.join().map(|r| { let (r, registry) = r.0; ptl_py::swap_thread(Some(registry)); r }).unwrap_or_else(|_| {
                     ExecutionReceipt::failed(code, deterministic, SandboxError::new("I799", "the sandbox stopped without a result"))
                 }),
                 Err(e) => ExecutionReceipt::failed(code, deterministic, SandboxError::new("R221", format!("cannot start the sandbox thread: {e}"))),
@@ -180,6 +191,9 @@ impl SandboxWorkspace {
 
     /// The names of the kept functions, record types and imports, in definition order.
     pub fn definitions(&self) -> Vec<String> {
+        if let (Some(Dialect::Python), Some(p)) = (self.state.last, &self.state.python) {
+            return p.definitions();
+        }
         self.state.defs.iter().filter(|d| !d.name.starts_with("__")).map(|d| d.name.clone()).collect()
     }
 
@@ -232,29 +246,18 @@ impl SandboxWorkspace {
         if let Some(e) = &self.shared.input_error {
             return fail(e.clone());
         }
+        if dialect == Dialect::Python {
+            return self.python_turn(code, &policy);
+        }
+        if self.state.last == Some(Dialect::Python) {
+            self.state.vars = Rc::new(self.state.python_vars());
+            self.state.last = Some(Dialect::Yukon);
+        }
         let st = &self.state;
         let inputs: HashSet<&str> = self.shared.inputs.iter().map(|(n, _)| n.as_str()).collect();
 
         // What the turn declares at top level replaces the kept thing of that name.
-        let mut known = None;
-        let declared: HashSet<String> = match dialect {
-            Dialect::Yukon => top_level_names(code),
-            Dialect::Python => {
-                let names: Vec<String> = st.vars.iter().map(|v| v.name.clone()).collect();
-                let (k, declared) = crate::py_dialect::workspace_turn_plan(
-                    code,
-                    SANDBOX_FILE,
-                    &names,
-                    &inputs,
-                    st.defs.iter().map(|d| d.name.clone()).collect(),
-                    (*st.aliases).clone(),
-                    (*st.imported).clone(),
-                    (*st.classes).clone(),
-                );
-                known = Some(Arc::new(k));
-                declared
-            }
-        };
+        let declared: HashSet<String> = top_level_names(code);
         // A redefined record (or Python class) replaces its old methods and constructor too.
         let mut declared = declared;
         let records: Vec<String> = st.defs.iter().filter(|d| d.record && declared.contains(&d.name)).map(|d| d.name.clone()).collect();
@@ -287,7 +290,7 @@ impl SandboxWorkspace {
             inputs: self.shared.inputs.clone(),
             policy: policy.clone(),
             vfs: (*st.vfs).clone(),
-            known,
+            known: None,
             skip: (first_var <= prelude_lines).then_some((first_var, prelude_lines)),
         };
         let (inner, mut local) = match compile_job(&job) {
@@ -324,44 +327,12 @@ impl SandboxWorkspace {
             local.result_slot = None;
         }
 
-        // Run, as a fresh sandbox would, from the kept files and RNG.
-        let state = SandboxState::new(policy.config());
-        let records: Rc<RefCell<Vec<ToolCallRecord>>> = Rc::default();
-        let mut vfs = (*st.vfs).clone();
-        vfs.mark_clean();
-        let mut host = SandboxHost::new(&state.config, vfs).with_stdin(&policy.stdin);
-        host.tools = Some(inline_tool(self.shared.tools.clone(), policy.suspend_tools.clone(), records.clone(), Rc::new(Cell::new(1))));
-        let mut runtime = Runtime::new(ObservedHost { inner: host, view: None }, policy.seed);
-        runtime.rng = st.rng.clone();
-        let run = catch_unwind(AssertUnwindSafe(|| {
-            let _guard = rt_sandbox::attach(state.clone());
+        let (r, mut runtime) = self.run_turn(&policy, &inner.source_sha256, |state, runtime| {
             if let Err(error) = inner.facts.check(&policy.capabilities, inner.offset, inner.map.as_deref()) {
-                return Run { exit_code: 1, error: Some(error), result: None, elapsed: Duration::ZERO, native_calls: 0 };
+                return Run { error: Some(error), ..Run::failed() };
             }
-            run_program(&policy, &inner, &local, &state, &mut runtime, None, true, true, Some(&mut io))
-        }));
-        let records = std::mem::take(&mut *records.borrow_mut());
-        let Ok(run) = run else {
-            let mut r = receipt(&state, Outcome::default(), records, &inner.source_sha256, deterministic);
-            r.ok = false;
-            r.exit_code = 70;
-            r.error = Some(SandboxError::new("I799", "the sandbox stopped without a result"));
-            return r;
-        };
-        let host = &mut runtime.host.inner;
-        let written = host.vfs.written();
-        let files = written.iter().filter_map(|n| host.vfs.get(n).map(|b| (n.clone(), b.to_vec()))).collect();
-        let outcome = Outcome {
-            exit_code: run.exit_code,
-            result: run.result.and_then(|v| pack(v).ok()),
-            stdout: std::mem::take(&mut host.stdout),
-            error: run.error,
-            elapsed: run.elapsed,
-            written,
-            files,
-            native_calls: run.native_calls,
-        };
-        let r = receipt(&state, outcome, records, &inner.source_sha256, deterministic);
+            run_program(&policy, &inner, &local, state, runtime, None, true, true, Some(&mut io))
+        });
         if !r.ok {
             return r;
         }
@@ -400,7 +371,100 @@ impl SandboxWorkspace {
             classes,
             rng: runtime.rng.clone(),
             turns,
+            python: st.python.clone(),
+            last: Some(Dialect::Yukon),
         };
+        r
+    }
+
+    /// Run `f` as a fresh sandbox would, from the kept files and RNG, and make its receipt.
+    fn run_turn(
+        &self,
+        policy: &SandboxPolicy,
+        source_sha256: &str,
+        f: impl FnOnce(&Arc<SandboxState>, &mut Runtime<ObservedHost>) -> Run,
+    ) -> (ExecutionReceipt, Runtime<ObservedHost>) {
+        let state = SandboxState::new(policy.config());
+        let records: Rc<RefCell<Vec<ToolCallRecord>>> = Rc::default();
+        let mut vfs = (*self.state.vfs).clone();
+        vfs.mark_clean();
+        let mut host = SandboxHost::new(&state.config, vfs).with_stdin(&policy.stdin);
+        host.tools = Some(inline_tool(self.shared.tools.clone(), policy.suspend_tools.clone(), records.clone(), Rc::new(Cell::new(1))));
+        let mut runtime = Runtime::new(ObservedHost { inner: host, view: None }, policy.seed);
+        runtime.rng = self.state.rng.clone();
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = rt_sandbox::attach(state.clone());
+            f(&state, &mut runtime)
+        }));
+        let records = std::mem::take(&mut *records.borrow_mut());
+        let Ok(run) = run else {
+            let mut r = receipt(&state, Outcome::default(), records, source_sha256, policy.deterministic);
+            r.ok = false;
+            r.exit_code = 70;
+            r.error = Some(SandboxError::new("I799", "the sandbox stopped without a result"));
+            return (r, runtime);
+        };
+        let host = &mut runtime.host.inner;
+        let written = host.vfs.written();
+        let files = written.iter().filter_map(|n| host.vfs.get(n).map(|b| (n.clone(), b.to_vec()))).collect();
+        let outcome = Outcome {
+            exit_code: run.exit_code,
+            result: run.result.and_then(|v| pack(v).ok()),
+            result_json: run.result_json,
+            stdout: std::mem::take(&mut host.stdout),
+            stderr: run.stderr,
+            error: run.error,
+            elapsed: run.elapsed,
+            written,
+            files,
+            native_calls: run.native_calls,
+        };
+        (receipt(&state, outcome, records, source_sha256, policy.deterministic), runtime)
+    }
+
+    /// One Python turn: on a copy of the kept interpreter state, which replaces it on success.
+    fn python_turn(&mut self, code: &str, policy: &SandboxPolicy) -> ExecutionReceipt {
+        let st = &self.state;
+        let sha = rt_sandbox::sha256_hex(code.as_bytes());
+        let mut kept = None;
+        let (r, mut runtime) = self.run_turn(policy, &sha, |state, runtime| {
+            let copied = match &st.python {
+                Some(s) => s.copy(),
+                None => {
+                    let mut s = ptl_py::Session::new();
+                    s.set_seed(policy.seed);
+                    Some(s)
+                }
+            };
+            let Some(mut session) = copied else {
+                return Run { error: Some(SandboxError::new("R221", "the workspace holds values that are nested too deeply to keep")), ..Run::failed() };
+            };
+            // the inputs, and what PotatoLang turns changed since the last Python turn
+            let mut given = if st.python.is_none() { self.shared.inputs.clone() } else { vec![] };
+            if st.last == Some(Dialect::Yukon) {
+                given.extend(st.vars.iter().filter_map(|v| literal(&v.value).ok().map(|l| (v.name.clone(), l))));
+            }
+            if let Err(e) = session.set_inputs(&given, &mut runtime.host) {
+                return Run { error: Some(python_syntax_error(&e)), ..Run::failed() };
+            }
+            rt_sandbox::again();
+            state.start_clock();
+            let run = match session.eval(code, &mut runtime.host) {
+                Ok(o) => python_run(o, state.elapsed()),
+                Err(e) => Run { error: Some(python_syntax_error(&e)), ..Run::failed() },
+            };
+            kept = Some(session);
+            run
+        });
+        if !r.ok {
+            return r;
+        }
+        let mut vfs = std::mem::take(&mut runtime.host.inner.vfs);
+        vfs.mark_clean();
+        self.state.vfs = Rc::new(vfs);
+        self.state.python = kept.map(Rc::new);
+        self.state.last = Some(Dialect::Python);
+        self.state.turns += 1;
         r
     }
 }
@@ -439,10 +503,21 @@ impl std::fmt::Debug for WorkspaceSnapshot {
 }
 
 impl State {
+    /// The plain data that Python turns left, as variables for a PotatoLang turn.
+    fn python_vars(&self) -> Vec<Var> {
+        let Some(p) = &self.python else { return vec![] };
+        p.variables().into_iter().filter_map(|name| p.get(&name).map(|value| Var { ann: value_annotation(&value), name, value })).collect()
+    }
     fn variables(&self) -> Vec<String> {
+        if let (Some(Dialect::Python), Some(p)) = (self.last, &self.python) {
+            return p.variables();
+        }
         self.vars.iter().filter(|v| !v.name.starts_with("__")).map(|v| v.name.clone()).collect()
     }
     fn get(&self, name: &str) -> Option<Value> {
+        if let (Some(Dialect::Python), Some(p)) = (self.last, &self.python) {
+            return p.get(name);
+        }
         self.vars.iter().find(|v| v.name == name).map(|v| v.value.clone())
     }
 }
@@ -525,6 +600,26 @@ fn annotation(t: &Ty) -> Option<String> {
         Ty::Tensor { .. } => "tensor".into(),
         Ty::Function(_) | Ty::Builtin { .. } | Ty::Module(_) | Ty::Dtype | Ty::Type => return None,
     })
+}
+
+/// The annotation that fits a plain value.
+fn value_annotation(v: &Value) -> String {
+    let all = |xs: &mut dyn Iterator<Item = &Value>| {
+        let mut kinds: Vec<String> = xs.map(value_annotation).collect();
+        kinds.sort();
+        kinds.dedup();
+        if kinds.len() == 1 { kinds.remove(0) } else { "Any".into() }
+    };
+    match v {
+        Value::Int(_) => "int".into(),
+        Value::Float(_) => "float".into(),
+        Value::Bool(_) => "bool".into(),
+        Value::Str(_) => "str".into(),
+        Value::List(xs) => format!("list[{}]", all(&mut xs.iter())),
+        Value::Dict(d) => format!("dict[{}, {}]", all(&mut d.iter().map(|(k, _)| k)), all(&mut d.iter().map(|(_, v)| v))),
+        Value::Tuple(_) => "tuple".into(),
+        _ => "Any".into(),
+    }
 }
 
 /// Whether a value of this type could hold a function value somewhere inside.

@@ -47,7 +47,11 @@ pub fn worker(file:&str, options:&RunOptions)->i32 {
     }};
     let host=RunHost {system:SystemHost::default(),input:options.input.as_deref().map(MemoryHost::new),no_sleep:options.no_sleep};
     let start=Instant::now();
-    let (result,sources)=if options.tier=="interp" {
+    let (result,sources)=if crate::py_dialect::Dialect::for_path(file)==crate::py_dialect::Dialect::Python {
+        let mut host=host;
+        let r=crate::py_dialect::run_python(&source,file,&[file.to_string()],&mut host,options.seed);
+        let mut s=SourceMap::new();s.add(file,&source);(r,s)
+    }else if options.tier=="interp" {
         let mut it=crate::interp::yukon::Interpreter::new(host,crate::interp::yukon::Options {seed:options.seed,allow_nonfinite:options.allow_nonfinite,..Default::default()});
         let r=it.run(&source,file);(r,it.sources().clone())
     }else{

@@ -40,6 +40,7 @@ impl TestOptions {
 }
 #[derive(Debug)]
 pub struct Report { pub events: Vec<TestEvent>, pub warnings: Vec<Diag>, pub sources: SourceMap }
+fn is_python(file: &str) -> bool { crate::py_dialect::Dialect::for_path(file) == crate::py_dialect::Dialect::Python }
 fn elapsed(start: Instant) -> u64 { start.elapsed().as_millis() as u64 }
 fn shell(s: &str) -> String { format!("'{}'", s.replace('\'', "'\\''")) }
 
@@ -62,6 +63,13 @@ fn run_tests_here(files: &[(String, String)], options: &TestOptions) -> Report {
     let mut warnings = Vec::new();
     for (file, source) in files {
         sources.add(file, source);
+        if is_python(file) {
+            // every top-level `test_*` function, or the whole file when there is none
+            let mut names: Vec<String> = ptl_py::plain_functions(source).unwrap_or_default().into_iter().filter(|n| n.starts_with("test_")).collect();
+            if names.is_empty() { names.push("module".into()) }
+            parsed.push((file, source, names));
+            continue;
+        }
         let checked = crate::yukon::check_typed_program(source, file);
         warnings.extend(checked.diags.iter().filter(|d| !d.is_error()).cloned());
         let names = checked.hir.program.body.iter().filter_map(|s| if let StmtKind::Test {name, ..} = &s.kind {Some(name.clone())} else {None}).collect::<Vec<_>>();
@@ -74,6 +82,26 @@ fn run_tests_here(files: &[(String, String)], options: &TestOptions) -> Report {
     let mut stop = false;
     for (file, source, names) in parsed {
         if stop { skipped += names.len(); continue; }
+        if is_python(file) {
+            for name in names {
+                if stop || !options.selects(file, &name) { skipped += 1; continue; }
+                let mut host = TestHost::new(&options.input);
+                let test_start = Instant::now();
+                let program = if name == "module" { source.clone() } else { format!("{source}\n\n{name}()\n") };
+                let result = crate::py_dialect::run_python(&program, file, &[file.clone()], &mut host, options.seed)
+                    .and_then(|code| if code == 0 { Ok(()) } else { Err(Diag::new("R200", format!("the test called sys.exit({code})"))) });
+                match result {
+                    Ok(()) => { passed += 1; events.push(TestEvent::Pass { test: name, file: file.clone(), ms: elapsed(test_start) }); }
+                    Err(failure) => {
+                        failed += 1;
+                        failures.push((file.clone(), name.clone()));
+                        events.push(TestEvent::Fail { test: name, file: file.clone(), ms: elapsed(test_start), failure, output: host.memory.output });
+                        if options.fail_fast { stop = true; }
+                    }
+                }
+            }
+            continue;
+        }
         let mut setup = Interpreter::new(TestHost::new(&options.input), Options {seed: options.seed, ..Options::default()});
         let setup_start = Instant::now();
         let result = setup.run(source, file).and_then(|code| if code == 0 {Ok(())} else {Err(Diag::new("R200",format!("setup called exit({code})")))});

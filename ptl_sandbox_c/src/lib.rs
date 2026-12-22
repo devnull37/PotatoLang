@@ -15,7 +15,7 @@
 //! No Rust panic crosses the boundary: each entry point catches unwinds and turns them into an
 //! error receipt (code `I799`).
 
-use potatolang::sandbox::{value_json, CompiledProgram, Dialect, ExecutionReceipt, Sandbox, SandboxError, SandboxRunner, SandboxWorkspace, WorkspaceSnapshot};
+use potatolang::sandbox::{value_json, with_keywords, CompiledProgram, Dialect, ExecutionReceipt, Sandbox, SandboxError, SandboxRunner, SandboxWorkspace, WorkspaceSnapshot};
 use potatolang::sandbox_cli::PolicyArgs;
 use ptl_rt::builtins::json::loads;
 use ptl_rt::Value;
@@ -279,7 +279,7 @@ fn call_tool(cb: PtlToolCallback, user_data: *mut c_void, name: &str, args: &[Va
 fn register_tools(sb: &mut Sandbox, names: &[String], cb: PtlToolCallback, user_data: *mut c_void) {
     for name in names {
         let n = name.clone();
-        sb.register_tool(name, move |args, _kwargs| call_tool(cb, user_data, &n, args));
+        sb.register_tool(name, move |args, kwargs| call_tool(cb, user_data, &n, &with_keywords(args.to_vec(), kwargs)));
     }
 }
 

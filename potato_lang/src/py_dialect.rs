@@ -81,6 +81,10 @@ pub fn check_with_loader(
     match dialect {
         Dialect::Yukon => crate::yukon::check_typed_with_loader(src, file, loader).diags,
         Dialect::Python => {
+            // Python's own grammar and scope rules decide what is valid.
+            if let Err(e) = ptl_py::compile(src) {
+                return vec![python_syntax_diag(&e, src, file)];
+            }
             let opts = crate::yukon::SandboxCheckOpts {
                 canonical: true,
                 python: true,
@@ -88,11 +92,49 @@ pub fn check_with_loader(
                 skip_warnings: false,
             };
             let mut check = |text: &str| crate::yukon::check_typed_sandbox(text, file, opts, loader).0;
-            match lower_checked(src, file, 0, &mut check) {
+            // The typed checker knows a subset of Python: what it does not support is fine, and
+            // it finds mistakes only in programs that it understands completely.
+            let diags = match lower_checked(src, file, 0, &mut check) {
                 Ok((lowering, checked)) => lowering.python_diags(&checked.diags, 0),
                 Err(diags) => diags,
-            }
+            };
+            if diags.iter().any(|d| d.is_error() && !is_python_mistake(d)) { Vec::new() } else { diags }
         }
+    }
+}
+
+/// A finding that also holds for Python: wrong argument counts and types, and unknown
+/// attributes. (Other codes are rules of the typed language.)
+fn is_python_mistake(d: &Diag) -> bool {
+    matches!(d.code.as_str(), "E106" | "T300" | "T302")
+}
+
+/// A syntax error of the full Python engine as a diagnostic.
+pub fn python_syntax_diag(e: &ptl_py::CompileError, src: &str, file: &str) -> Diag {
+    let mut d = Diag::new("E100", format!("{}: {}", e.kind, e.message)).at(crate::error::Span::point(file, e.line as usize, e.col.max(1) as usize));
+    d.src = src.lines().nth((e.line as usize).saturating_sub(1)).map(str::to_string);
+    d
+}
+
+/// Why a program on the full Python engine failed, as a diagnostic.
+pub fn python_failure_diag(f: &ptl_py::Failure, src: &str, file: &str) -> Diag {
+    let mut d = Diag::new(f.code, f.message.clone()).at(crate::error::Span::point(file, f.line.max(1) as usize, f.col.max(1) as usize));
+    d.hint = f.hint.clone();
+    d.src = src.lines().nth((f.line as usize).saturating_sub(1)).map(str::to_string);
+    d
+}
+
+/// Run a Python file on the full engine with `host`'s authority (no sandbox unless one is
+/// active). `argv` starts with the file. Text for `sys.stderr` goes to the process's stderr.
+pub fn run_python(src: &str, file: &str, argv: &[String], host: &mut dyn ptl_rt::builtins::host::Host, seed: u64) -> Result<i32, Diag> {
+    let program = ptl_py::compile(src).map_err(|e| python_syntax_diag(&e, src, file))?;
+    let o = ptl_py::run(&program, host, argv, seed);
+    if !o.stderr.is_empty() {
+        eprint!("{}", o.stderr);
+    }
+    match &o.failure {
+        Some(f) => Err(python_failure_diag(f, src, file)),
+        None => Ok(o.exit),
     }
 }
 

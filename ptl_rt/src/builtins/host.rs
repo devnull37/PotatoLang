@@ -35,6 +35,14 @@ pub trait Host {
     fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> RtResult<()> {
         std::fs::write(path, bytes).map_err(io_fault)
     }
+    /// Paths of the host's in-memory files, sorted; `None` when it has no virtual filesystem.
+    fn virtual_files(&mut self) -> Option<Vec<String>> {
+        None
+    }
+    /// Remove one in-memory file (a normalized path from [`Host::virtual_files`]).
+    fn remove_virtual(&mut self, path: &str) -> RtResult<()> {
+        Err(Fault::new("R218", format!("no such file: {path}")))
+    }
     fn time(&mut self) -> RtResult<f64> {
         Ok(SystemTime::now()
             .duration_since(UNIX_EPOCH)

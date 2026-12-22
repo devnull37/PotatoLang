@@ -557,6 +557,7 @@ name = "potatolang"
 version = "2.0.0"
 dependencies = [
  "ptl_jit",
+ "ptl_py",
  "ptl_rt",
  "ptl_tensor",
  "ptl_vm",
@@ -599,6 +600,15 @@ dependencies = [
  "cranelift-jit",
  "cranelift-module",
  "cranelift-native",
+]
+
+[[package]]
+name = "ptl_py"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "ptl_rt",
+ "ptl_tensor",
 ]
 
 [[package]]
