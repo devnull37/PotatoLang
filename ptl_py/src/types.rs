@@ -262,7 +262,7 @@ impl Vm<'_> {
             Val::List(l) => list_method(self, &l.clone(), n, args, kw)?,
             Val::Dict(d) => dict_method(self, me, &d.clone(), n, args, kw)?,
             Val::Set(x) => set_method(self, me, &x.clone(), n, args, kw)?,
-            Val::Tuple(t) => { let t = t.clone(); match n { s::index => return self.find_in(&t, args, "tuple.index(x): x not in tuple"), s::count => { self.arity("count", args, 1, 1, kw, &[])?; self.tick(t.len() as u64)?; let mut c = 0; for x in t.iter() { if self.eq(x, &args[0])? { c += 1 } } Some(Val::Int(c)) } _ => None } }
+            Val::Tuple(t) => { let t = t.clone(); match n { s::index => return self.find_in(Seq::T(&t), args, ""), s::count => { self.arity("count", args, 1, 1, kw, &[])?; Some(Val::Int(self.scan_eq(Seq::T(&t), &args[0], 0, usize::MAX, false)?.0)) } _ => None } }
             Val::Int(_) | Val::Bool(_) | Val::Big(_) | Val::Float(_) => num_method(self, v, n, args, kw)?,
             Val::Bytes(b) => { let b = b.clone(); bytes_method(self, &b, None, n, args, kw)? }
             Val::Range(r) => match n {
@@ -283,13 +283,42 @@ impl Vm<'_> {
         self.object_method(me, n, args, kw)
     }
 
-    fn find_in(&mut self, xs: &[Val], args: &[Val], miss: &str) -> R<Val> {
+    /// `index` of a list or tuple (`list` is `Some` for the message of a list).
+    fn find_in(&mut self, seq: Seq, args: &[Val], kind: &str) -> R<Val> {
         self.arity("index", args, 1, 3, NO_KW, &[])?;
-        let n = xs.len() as i64;
+        let n = seq.len() as i64;
         let b = |vm: &mut Self, i: usize, d: i64| -> R<i64> { match args.get(i) { Some(v) => { let k = vm.index(v)?; Ok(if k < 0 { (k + n).max(0) } else { k.min(n) }) } None => Ok(d) } };
         let (a, e) = (b(self, 1, 0)?, b(self, 2, n)?);
-        for i in a..e { self.tick(1)?; if self.eq(&xs[i as usize], &args[0])? { return Ok(Val::Int(i)) } }
-        self.value_err(miss)
+        if a < e { if let (_, Some(i)) = self.scan_eq(seq, &args[0], a as usize, e as usize, true)? { return Ok(Val::Int(i as i64)) } }
+        if kind.is_empty() { self.value_err("tuple.index(x): x not in tuple") } else { let t = self.repr(&args[0])?; self.value_err(format!("{t} is not in {kind}")) }
+    }
+    /// Count the items of `seq[from..to]` equal to `x`, or find the first one. A list may change
+    /// while user code runs, so it is looked at again after each such call.
+    fn scan_eq(&mut self, seq: Seq, x: &Val, from: usize, to: usize, first: bool) -> R<(i64, Option<usize>)> {
+        let simple = matches!(x, Val::Int(_) | Val::Float(_) | Val::Bool(_) | Val::Str(_) | Val::None | Val::Bytes(_));
+        let (mut i, mut count) = (from, 0i64);
+        loop {
+            let guard = match &seq { Seq::L(l) => Some(l.v.borrow()), Seq::T(_) => None };
+            let xs: &[Val] = match (&guard, &seq) { (Some(g), _) => g, (None, Seq::T(t)) => t, _ => &[] };
+            let end = to.min(xs.len());
+            let lim = end.min(i.saturating_add(4096));
+            let mut j = i;
+            let mut slow = None;
+            while j < lim {
+                match if simple { fast_eq(&xs[j], x) } else { None } {
+                    Some(true) => { count += 1; if first { self.tick((j - i + 1) as u64)?; return Ok((count, Some(j))) } }
+                    Some(false) => {}
+                    None => { slow = Some(xs[j].clone()); break }
+                }
+                j += 1;
+            }
+            self.tick((j - i) as u64 + 1)?;
+            if let Some(y) = slow {
+                drop(guard);
+                if self.eq(&y, x)? { count += 1; if first { return Ok((count, Some(j))) } }
+                i = j + 1;
+            } else if j >= end { return Ok((count, None)) } else { i = j }
+        }
     }
 
     /// Dunder methods every object has.
@@ -930,50 +959,148 @@ fn format_text(vm: &mut Vm, t: &str, args: &[Val], kw: Kw, map: Option<&Val>, au
 
 // ------------------------------------------------------------------------------------------ lists
 
+/// A list or tuple looked at without a copy.
+enum Seq<'a> { L(&'a Rc<ListObj>), T(&'a [Val]) }
+impl Seq<'_> { fn len(&self) -> usize { match self { Seq::L(l) => l.v.borrow().len(), Seq::T(t) => t.len() } } }
+/// Equality of two plain values; `None` when user code could run.
+#[inline]
+fn fast_eq(a: &Val, b: &Val) -> Option<bool> {
+    match (a, b) {
+        (Val::Int(x), Val::Int(y)) => Some(x == y),
+        (Val::Str(x), Val::Str(y)) => Some(Rc::ptr_eq(x, y) || x.s == y.s),
+        (Val::Int(_) | Val::Float(_) | Val::Bool(_) | Val::Str(_) | Val::None | Val::Bytes(_), Val::Int(_) | Val::Float(_) | Val::Bool(_) | Val::Str(_) | Val::None | Val::Bytes(_)) => crate::val::key_eq(a, b),
+        _ => None,
+    }
+}
+
 /// Stable sort with Python comparisons. `keys` and `items` move together.
-pub fn sort(vm: &mut Vm, items: Vec<Val>, key: Option<&Val>, reverse: bool) -> R<Vec<Val>> {
+pub fn sort(vm: &mut Vm, mut items: Vec<Val>, key: Option<&Val>, reverse: bool) -> R<Vec<Val>> { sort_in(vm, &mut items, key, reverse)?; Ok(items) }
+
+/// What the items of one tuple position are, when the sort can compare them without the VM.
+#[derive(Clone, Copy, PartialEq)]
+enum Slot { Int, Str, Num }
+/// The kinds of the positions of tuple keys (`None`: some key needs the VM).
+fn tuple_slots(k: &[Val]) -> Option<Vec<Slot>> {
+    // bit 0: small int, 1: big int, 2: float, 3: string
+    let mut seen: Vec<u8> = vec![];
+    for v in k {
+        let Val::Tuple(t) = v else { return None };
+        if t.len() > seen.len() { seen.resize(t.len(), 0) }
+        for (p, x) in t.iter().enumerate() {
+            seen[p] |= match x {
+                Val::Int(n) => if n.unsigned_abs() < 1 << 53 { 1 } else { 2 },
+                Val::Float(f) => if f.get().is_nan() { return None } else { 4 },
+                Val::Str(_) => 8,
+                _ => return None,
+            };
+        }
+    }
+    seen.iter().map(|m| match m { 0 | 1 | 2 | 3 => Some(Slot::Int), 8 => Some(Slot::Str), 4 | 5 => Some(Slot::Num), _ => None }).collect()
+}
+fn by_head(o: std::cmp::Ordering, reverse: bool) -> std::cmp::Ordering { if reverse { o.reverse() } else { o } }
+fn slot_num(v: &Val) -> f64 { match v { Val::Float(f) => f.get(), Val::Int(n) => *n as f64, _ => 0.0 } }
+fn slot_cmp(a: &Val, b: &Val, s: Slot) -> std::cmp::Ordering {
+    match (a, b, s) {
+        (Val::Int(x), Val::Int(y), _) => x.cmp(y),
+        (Val::Str(x), Val::Str(y), _) => x.s.as_bytes().cmp(y.s.as_bytes()),
+        _ => slot_num(a).partial_cmp(&slot_num(b)).unwrap_or(std::cmp::Ordering::Equal),
+    }
+}
+/// The stable order of keys that the VM does not need to compare (`None`: use the VM).
+fn plain_order(k: &[Val], reverse: bool) -> Option<Vec<u32>> {
+    use std::cmp::Ordering::Equal;
+    let n = k.len();
+    let by = |o: std::cmp::Ordering| if reverse { o.reverse() } else { o };
+    if k.iter().all(|v| matches!(v, Val::Int(_))) {
+        let mut v: Vec<(i64, u32)> = k.iter().enumerate().map(|(i, x)| (if let Val::Int(n) = x { *n } else { 0 }, i as u32)).collect();
+        v.sort_unstable_by(|a, b| by(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+        return Some(v.into_iter().map(|x| x.1).collect());
+    }
+    if k.iter().all(|v| matches!(v, Val::Str(_))) {
+        let strs: Vec<&str> = k.iter().map(|v| if let Val::Str(t) = v { t.s.as_str() } else { "" }).collect();
+        // the first sixteen bytes decide most pairs without touching the strings
+        let head = |t: &str| { let b = t.as_bytes(); let mut w = [0u8; 16]; let m = b.len().min(16); w[..m].copy_from_slice(&b[..m]); u128::from_be_bytes(w) };
+        let mut v: Vec<(u128, u32)> = strs.iter().enumerate().map(|(i, t)| (head(t), i as u32)).collect();
+        // a total order (the position breaks ties), so the sort need not be stable
+        v.sort_unstable_by(|a, b| by_head(a.0.cmp(&b.0), reverse).then_with(|| by_head(strs[a.1 as usize].as_bytes().cmp(strs[b.1 as usize].as_bytes()), reverse)).then(a.1.cmp(&b.1)));
+        return Some(v.into_iter().map(|x| x.1).collect());
+    }
+    if k.iter().all(|v| match v { Val::Float(f) => !f.get().is_nan(), Val::Int(n) => n.unsigned_abs() < 1 << 53, _ => false }) {
+        // the bits of a float, turned so that they order as the numbers do (-0.0 is 0.0)
+        let ord = |x: f64| { let b = if x == 0.0 { 0 } else { x.to_bits() }; if b >> 63 == 1 { !b } else { b | 1 << 63 } };
+        let mut v: Vec<(u64, u32)> = k.iter().enumerate().map(|(i, x)| (ord(slot_num(x)), i as u32)).collect();
+        v.sort_unstable_by(|a, b| by(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+        return Some(v.into_iter().map(|x| x.1).collect());
+    }
+    if n > 1 {
+        if let Some(slots) = tuple_slots(k) {
+            let mut idx: Vec<u32> = (0..n as u32).collect();
+            idx.sort_by(|a, b| {
+                let (Val::Tuple(x), Val::Tuple(y)) = (&k[*a as usize], &k[*b as usize]) else { return Equal };
+                for p in 0..x.len().min(y.len()) { let o = slot_cmp(&x[p], &y[p], slots[p]); if o != Equal { return by(o) } }
+                by(x.len().cmp(&y.len()))
+            });
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// Sort `items` in place. When it fails they are as they were.
+pub fn sort_in(vm: &mut Vm, items: &mut Vec<Val>, key: Option<&Val>, reverse: bool) -> R<()> {
     let n = items.len();
     vm.tick(n as u64 * (usize::BITS - n.leading_zeros()) as u64 / 4)?;
     vm.room(n * 24)?;
-    let keys: Option<Vec<Val>> = match key { Some(f) if !f.is_none() => { let mut k = Vec::with_capacity(n); for x in &items { k.push(vm.call1(f, x)?) } Some(k) } _ => None };
-    let k = keys.as_ref().unwrap_or(&items);
-    // plain keys sort without the VM
-    let mut idx: Vec<u32> = (0..n as u32).collect();
-    let ints = k.iter().all(|v| matches!(v, Val::Int(_)));
-    let strs = !ints && k.iter().all(|v| matches!(v, Val::Str(_)));
-    let floats = !ints && !strs && k.iter().all(|v| match v { Val::Float(f) => !f.get().is_nan(), Val::Int(n) => n.unsigned_abs() < 1 << 53, _ => false });
-    let ord = |o: std::cmp::Ordering| if reverse { o.reverse() } else { o };
-    if ints { let v: Vec<i64> = k.iter().map(|v| if let Val::Int(n) = v { *n } else { 0 }).collect(); idx.sort_by(|a, b| ord(v[*a as usize].cmp(&v[*b as usize]))) }
-    else if strs { let v: Vec<&str> = k.iter().map(|v| if let Val::Str(t) = v { t.s.as_str() } else { "" }).collect(); let all: usize = v.iter().map(|t| t.len()).sum(); vm.tick(all as u64 / 256 * (usize::BITS - n.leading_zeros()) as u64)?; idx.sort_by(|a, b| ord(v[*a as usize].cmp(v[*b as usize]))) }
-    else if floats { let v: Vec<f64> = k.iter().map(|v| match v { Val::Float(f) => f.get(), Val::Int(n) => *n as f64, _ => 0.0 }).collect(); idx.sort_by(|a, b| ord(v[*a as usize].partial_cmp(&v[*b as usize]).unwrap_or(std::cmp::Ordering::Equal))) }
-    else {
-        // merge sort: stable, never confused by inconsistent user comparisons
-        // (for reverse, equal items keep their order: take the left one unless left < right)
-        let run = 6;
-        let mut a = 0;
-        while a < n {
-            let e = (a + run).min(n);
-            for i in a + 1..e { let x = idx[i]; let mut j = i; while j > a { let y = idx[j - 1]; let less = if reverse { vm.lt(&k[y as usize], &k[x as usize])? } else { vm.lt(&k[x as usize], &k[y as usize])? }; if !less { break } idx[j] = y; j -= 1 } idx[j] = x }
-            a = e;
-        }
-        let mut w = run;
-        let mut tmp = idx.clone();
-        while w < n {
+    let keyed = matches!(key, Some(f) if !f.is_none());
+    // plain integers: no index list is needed
+    if !keyed && items.iter().all(|v| matches!(v, Val::Int(_))) {
+        let mut v: Vec<i64> = items.iter().map(|v| if let Val::Int(n) = v { *n } else { 0 }).collect();
+        v.sort_unstable();
+        if reverse { v.reverse() }
+        for (slot, n) in items.iter_mut().zip(v) { *slot = Val::Int(n) }
+        return Ok(());
+    }
+    let keys: Option<Vec<Val>> = match key { Some(f) if keyed => { let mut k = Vec::with_capacity(n); for x in items.iter() { k.push(vm.call1(f, x)?) } Some(k) } _ => None };
+    let k: &[Val] = keys.as_deref().unwrap_or(items);
+    if k.len() >= 2 && k.iter().all(|v| matches!(v, Val::Str(_))) {
+        let all: usize = k.iter().map(|v| if let Val::Str(t) = v { t.s.len() } else { 0 }).sum();
+        vm.tick(all as u64 / 256 * (usize::BITS - n.leading_zeros()) as u64)?;
+    }
+    let idx = match plain_order(k, reverse) {
+        Some(p) => p,
+        None => {
+            let mut idx: Vec<u32> = (0..n as u32).collect();
+            // merge sort: stable, never confused by inconsistent user comparisons
+            // (for reverse, equal items keep their order: take the left one unless left < right)
+            let run = 6;
             let mut a = 0;
             while a < n {
-                let (m, e) = ((a + w).min(n), (a + 2 * w).min(n));
-                let (mut i, mut j) = (a, m);
-                for t in tmp.iter_mut().take(e).skip(a) {
-                    let right = i >= m || (j < e && { vm.tick(1)?; let (l, r) = (&k[idx[i] as usize], &k[idx[j] as usize]); if reverse { vm.lt(l, r)? } else { vm.lt(r, l)? } });
-                    if right { *t = idx[j]; j += 1 } else { *t = idx[i]; i += 1 }
-                }
+                let e = (a + run).min(n);
+                for i in a + 1..e { let x = idx[i]; let mut j = i; while j > a { let y = idx[j - 1]; let less = if reverse { vm.lt(&k[y as usize], &k[x as usize])? } else { vm.lt(&k[x as usize], &k[y as usize])? }; if !less { break } idx[j] = y; j -= 1 } idx[j] = x }
                 a = e;
             }
-            std::mem::swap(&mut idx, &mut tmp);
-            w *= 2;
+            let mut w = run;
+            let mut tmp = idx.clone();
+            while w < n {
+                let mut a = 0;
+                while a < n {
+                    let (m, e) = ((a + w).min(n), (a + 2 * w).min(n));
+                    let (mut i, mut j) = (a, m);
+                    for t in tmp.iter_mut().take(e).skip(a) {
+                        let right = i >= m || (j < e && { vm.tick(1)?; let (l, r) = (&k[idx[i] as usize], &k[idx[j] as usize]); if reverse { vm.lt(l, r)? } else { vm.lt(r, l)? } });
+                        if right { *t = idx[j]; j += 1 } else { *t = idx[i]; i += 1 }
+                    }
+                    a = e;
+                }
+                std::mem::swap(&mut idx, &mut tmp);
+                w *= 2;
+            }
+            idx
         }
-    }
-    Ok(idx.iter().map(|i| items[*i as usize].clone()).collect())
+    };
+    let out: Vec<Val> = idx.iter().map(|i| std::mem::replace(&mut items[*i as usize], Val::None)).collect();
+    *items = out;
+    Ok(())
 }
 
 fn list_method(vm: &mut Vm, l: &Rc<ListObj>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
@@ -994,23 +1121,20 @@ fn list_method(vm: &mut Vm, l: &Rc<ListObj>, n: Sym, args: &[Val], kw: Kw) -> R<
         }
         s::remove => {
             vm.arity("list.remove", args, 1, 1, kw, &[])?;
-            let mut i = 0;
-            loop {
-                let Some(x) = l.v.borrow().get(i).cloned() else { return vm.value_err("list.remove(x): x not in list") };
-                vm.tick(1)?;
-                if vm.eq(&x, &args[0])? { let mut b = l.v.borrow_mut(); if i < b.len() { let old = b.remove(i); drop(b); drop(old) } return Ok(Some(Val::None)) }
-                i += 1;
+            match vm.scan_eq(Seq::L(l), &args[0], 0, usize::MAX, true)?.1 {
+                Some(i) => { let mut b = l.v.borrow_mut(); if i < b.len() { vm.tick((b.len() - i) as u64 / 64)?; let old = b.remove(i); drop(b); drop(old) } Val::None }
+                None => return vm.value_err("list.remove(x): x not in list"),
             }
         }
         s::clear => { let v = std::mem::take(&mut *l.v.borrow_mut()); drop(v); Val::None }
-        s::index => { let xs = l.v.borrow().clone(); let t = match args.first() { Some(x) => vm.repr(x)?, None => String::new() }; return vm.find_in(&xs, args, &format!("{t} is not in list")).map(Some) }
-        s::count => { let xs = l.v.borrow().clone(); vm.arity("list.count", args, 1, 1, kw, &[])?; let mut c = 0; for x in &xs { vm.tick(1)?; if vm.eq(x, &args[0])? { c += 1 } } Val::Int(c) }
+        s::index => return vm.find_in(Seq::L(l), args, "list").map(Some),
+        s::count => { vm.arity("list.count", args, 1, 1, kw, &[])?; Val::Int(vm.scan_eq(Seq::L(l), &args[0], 0, usize::MAX, false)?.0) }
         s::sort => {
             vm.arity("sort", args, 0, 0, kw, &[s::key, s::reverse])?;
             let rev = match kw_get(kw, s::reverse) { Some(v) => vm.truth(v)?, None => false };
-            let items = std::mem::take(&mut *l.v.borrow_mut());
-            let r = sort(vm, items.clone(), kw_get(kw, s::key), rev);
-            match r { Ok(v) => { let changed = !l.v.borrow().is_empty(); *l.v.borrow_mut() = v; if changed { return vm.value_err("list modified during sort") } } Err(e) => { *l.v.borrow_mut() = items; return Err(e) } }
+            let mut items = std::mem::take(&mut *l.v.borrow_mut());
+            let r = sort_in(vm, &mut items, kw_get(kw, s::key), rev);
+            match r { Ok(()) => { let changed = !l.v.borrow().is_empty(); *l.v.borrow_mut() = items; if changed { return vm.value_err("list modified during sort") } } Err(e) => { *l.v.borrow_mut() = items; return Err(e) } }
             Val::None
         }
         s::reverse => { let n = l.v.borrow().len(); vm.tick(n as u64 / 32)?; l.v.borrow_mut().reverse(); Val::None }
@@ -1481,7 +1605,7 @@ fn deque_method(vm: &mut Vm, o: &Rc<OtherObj>, d: &std::cell::RefCell<VecDeque<V
         s::copy => Val::other(Other::Deque(d.borrow().clone().into(), max)),
         s::reverse => { d.borrow_mut().make_contiguous().reverse(); Val::None }
         s::count => { let mut c = 0; for x in items() { vm.tick(1)?; if vm.eq(&x, &args[0])? { c += 1 } } Val::Int(c) }
-        s::index => { let t = vm.repr(&args[0])?; return vm.find_in(&items(), args, &format!("{t} is not in deque")).map(Some) }
+        s::index => return vm.find_in(Seq::T(&items()), args, "deque").map(Some),
         s::insert => { if max.is_some_and(|m| d.borrow().len() >= m) { return vm.err(s::IndexError, "deque already at its maximum size") } let i = vm.index(&args[0])?; let len = d.borrow().len() as i64; let i = if i < 0 { (i + len).max(0) } else { i.min(len) }; o.note(&args[1]); d.borrow_mut().insert(i as usize, args[1].clone()); Val::None }
         s::remove => { for (i, x) in items().iter().enumerate() { if vm.eq(x, &args[0])? { d.borrow_mut().remove(i); return Ok(Some(Val::None)) } } let t = format!("{} is not in deque", vm.repr(&args[0])?); return vm.value_err(t) }
         s::__reversed__ => Val::iter(It::DequeRev(o.clone(), d.borrow().len())),

@@ -122,7 +122,16 @@ impl Vm<'_> {
     }
 
     /// Equality of container items: an item is equal to itself (also a NaN).
+    #[inline]
     pub fn eq(&mut self, a: &Val, b: &Val) -> R<bool> {
+        match (a, b) {
+            (Val::Int(x), Val::Int(y)) => return Ok(x == y),
+            (Val::Str(x), Val::Str(y)) => return Ok(Rc::ptr_eq(x, y) || x.s == y.s),
+            _ => {}
+        }
+        self.eq_any(a, b)
+    }
+    fn eq_any(&mut self, a: &Val, b: &Val) -> R<bool> {
         if a.is(b) { return Ok(true) }
         let r = self.rich_eq(a, b)?;
         if let Val::Bool(b) = r { return Ok(b.get()) }
@@ -282,6 +291,17 @@ impl Vm<'_> {
             (Val::Float(x), Val::Float(y)) => Ok(x.get() < y.get()),
             (Val::Str(x), Val::Str(y)) => Ok(x.s < y.s),
             _ => { let r = self.compare(CmpOp::Lt, a, b)?; if let Val::Bool(b) = r { Ok(b.get()) } else { self.truth(&r) } }
+        }
+    }
+
+    /// `a > b` as a bool (`max`).
+    #[inline]
+    pub fn gt(&mut self, a: &Val, b: &Val) -> R<bool> {
+        match (a, b) {
+            (Val::Int(x), Val::Int(y)) => Ok(x > y),
+            (Val::Float(x), Val::Float(y)) => Ok(x.get() > y.get()),
+            (Val::Str(x), Val::Str(y)) => Ok(x.s > y.s),
+            _ => { let r = self.compare(CmpOp::Gt, a, b)?; if let Val::Bool(b) = r { Ok(b.get()) } else { self.truth(&r) } }
         }
     }
 
