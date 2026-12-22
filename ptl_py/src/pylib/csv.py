@@ -1,7 +1,6 @@
 """Comma separated values."""
 
 import _csv
-from functools import partial
 
 __all__ = ['QUOTE_MINIMAL', 'QUOTE_ALL', 'QUOTE_NONNUMERIC', 'QUOTE_NONE', 'QUOTE_STRINGS',
            'QUOTE_NOTNULL', 'Error', 'Dialect', 'excel', 'excel_tab', 'unix_dialect', 'reader',
@@ -183,17 +182,20 @@ class _Reader:
                     options.skipinitialspace)
         self._quote = None if options.quoting == QUOTE_NONE else options.quotechar
         self._state = [self._lines, spec, _field_limit, self._cnt, self._slow]
-        self._it = iter(partial(_csv.next_row, self._state), None)
 
     @property
     def line_num(self):
         return self._cnt[0]
 
     def __iter__(self):
-        return self._it
+        return self
 
     def __next__(self):
-        return next(self._it)
+        # one native call: the whole record (None at the end of the lines)
+        row = _csv.next_row(self._state)
+        if row is None:
+            raise StopIteration
+        return row
 
     def _line(self):
         line = next(self._lines)
@@ -458,10 +460,9 @@ class DictReader:
         self.dialect = dialect
         # names, restkey, restval, line_num: what _csv.next_dict reads and writes
         self._d = [fieldnames, restkey, restval, 0, self.reader._state, self._first, self._rest]
-        self._it = iter(partial(_csv.next_dict, self._d), None)
 
     def __iter__(self):
-        return self._it
+        return self
 
     @property
     def fieldnames(self):
@@ -503,7 +504,14 @@ class DictReader:
         self._d[3] = value
 
     def __next__(self):
-        return next(self._it)
+        # a method of the class, so that a subclass can take over the iteration;
+        # a subclass may also replace `fieldnames`, which the native step does not read
+        if type(self) is not DictReader:
+            return self._first()
+        row = _csv.next_dict(self._d)
+        if row is None:
+            raise StopIteration
+        return row
 
     def _first(self):
         if self.line_num == 0:
