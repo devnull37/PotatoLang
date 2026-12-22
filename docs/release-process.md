@@ -40,6 +40,6 @@ The workflow runs from the tag; never create a release by changing the tag to po
 
 ## Security reporting
 
-**Owner action required before public launch:** replace this placeholder with a monitored private security contact or GitHub Security Advisories configuration: **[SECURITY CONTACT TO BE FILLED IN]**.
+Private vulnerability reporting is on for the GitHub repository. `SECURITY.md` has the link, the scope and the supported versions. Before each release, confirm that the setting is still on (repository Settings, Security) and that no private report is open.
 
-Until that contact is configured, do not put vulnerability details, exploit code, or sensitive user data in a public issue. The owner should add a response-time target and supported-version scope alongside the private contact.
+Do not put vulnerability details, exploit code, or sensitive user data in a public issue.
