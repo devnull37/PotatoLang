@@ -1,0 +1,153 @@
+Module()
+Module(body=[Expr(value=Constant(value=None))])
+Module(body=[FunctionDef(name='f', args=arguments(), body=[Pass()])])
+Module(body=[Assign(targets=[Name(id='return_', ctx=Store())], value=Constant(value=None)), AnnAssign(target=Name(id='x', ctx=Store()), annotation=Name(id='int', ctx=Load()), simple=1), ImportFrom(names=[alias(name='a')], level=1), Raise(), Assign(targets=[Name(id='y', ctx=Store())], value=Call(func=Name(id='f', ctx=Load()), args=[Starred(value=Name(id='a', ctx=Load()), ctx=Load())], keywords=[keyword(value=Name(id='b', ctx=Load()))])), Expr(value=Dict(keys=[None, Constant(value=1)], values=[Name(id='a', ctx=Load()), Constant(value=2)]))])
+Module(body=[ClassDef(name='A', body=[Pass()]), If(test=Name(id='a', ctx=Load()), body=[Pass()], orelse=[If(test=Name(id='b', ctx=Load()), body=[Pass()])]), For(target=Tuple(elts=[Name(id='x', ctx=Store()), Name(id='y', ctx=Store())], ctx=Store()), iter=Name(id='z', ctx=Load()), body=[Break()]), With(items=[withitem(context_expr=Name(id='a', ctx=Load()), optional_vars=Tuple(elts=[Name(id='b', ctx=Store()), Name(id='c', ctx=Store())], ctx=Store()))], body=[Pass()]), Try(body=[Pass()], handlers=[ExceptHandler(type=Name(id='E', ctx=Load()), name='e', body=[Pass()])])])
+Module(body=[Expr(value=JoinedStr(values=[FormattedValue(value=Name(id='x', ctx=Load()), conversion=114, format_spec=JoinedStr(values=[Constant(value='>'), FormattedValue(value=Name(id='w', ctx=Load()), conversion=-1)])), Constant(value=' y='), FormattedValue(value=Name(id='y', ctx=Load()), conversion=114)]))])
+Module(body=[Match(subject=Name(id='p', ctx=Load()), cases=[match_case(pattern=MatchOr(patterns=[MatchSequence(patterns=[MatchValue(value=Constant(value=1)), MatchStar(name='r')]), MatchMapping(keys=[Constant(value='a')], patterns=[MatchSingleton(value=None)], rest='k')]), body=[Pass()]), match_case(pattern=MatchClass(cls=Name(id='C', ctx=Load()), kwd_attrs=['x'], kwd_patterns=[MatchAs()]), guard=Constant(value=1), body=[Pass()])])])
+Expression(body=BinOp(left=Name(id='a', ctx=Load()), op=Add(), right=Name(id='b', ctx=Load())))
+Module(
+  body=[
+    FunctionDef(
+      name='f',
+      args=arguments(
+        posonlyargs=[
+          arg(arg='a')],
+        args=[
+          arg(arg='b')],
+        vararg=arg(arg='c'),
+        kwonlyargs=[
+          arg(arg='d')],
+        kw_defaults=[
+          None],
+        kwarg=arg(arg='e'),
+        defaults=[
+          Constant(value=1)]),
+      body=[
+        Return(
+          value=Name(id='a', ctx=Load()))],
+      returns=Name(id='int', ctx=Load())),
+    Assign(
+      targets=[
+        Subscript(
+          value=Name(id='x', ctx=Load()),
+          slice=Slice(
+            lower=Constant(value=1),
+            upper=Constant(value=2)),
+          ctx=Store())],
+      value=UnaryOp(
+        op=USub(),
+        operand=Name(id='y', ctx=Load()))),
+    Expr(
+      value=Call(
+        func=Name(id='print', ctx=Load()),
+        args=[
+          Call(
+            func=Name(id='f', ctx=Load()),
+            args=[
+              Constant(value=1)],
+            keywords=[
+              keyword(
+                arg='k',
+                value=Constant(value=2))])]))])
+1 0 4 2 3 6 ('id', 'ctx') operator True Assign
+def f(a, /, b=1, *c, d, **e) -> int:
+    """Doc."""
+    if a and (not b) or c:
+        return -a ** 2
+    elif d:
+        x = (1, 2)[0]
+        y = lambda q=1: q
+    else:
+        for i in range(3):
+            print(f'{i}!', end='')
+    return (a + b) * (c - d) / 2
+import os
+
+class A(B, metaclass=M):
+    x: int = 0
+
+    @property
+    def p(self) -> str:
+        return self._p
+
+    async def q(self, *, k=2):
+        async with self.lock as l, other():
+            await l.go((x for x in range(3)))
+        try:
+            yield
+        except* ValueError:
+            raise KeyError('x') from None
+        finally:
+            del self.a, self.b[1:, ::2]
+while True:
+    a, *b = c = (1, 2)
+    a += b[0] if a else {1, 2}
+    assert a, 'm'
+    print(*b, sep='', **{})
+    global_ = not a in b and a is not None
+    z = -1 ** (-2)
+    w = (-1) ** 2
+    v = 2 ** (-x) ** 2
+    u = (a or b) and (c or d)
+    t = a < b <= c
+    s = [(y := 1), {k: v for k, v in d.items() if k if v}]
+    r = 1 .real + ...
+    match t:
+        case Point(0, y=0) as o if o:
+            pass
+        case {'a': 1, **rest} | [1, 2, *_]:
+            pass
+        case -1 | 2 + 3j | a.b:
+            pass
+        case _:
+            break
+True
+2+3*4 = 14
+-(2**8)/4 = -64.0
+1/0 ! ZeroDivisionError division by zero
+x+1 ! NameError x
+__import__("os") ! ValueError unsupported Call
+1 if 1 else 2 ! ValueError unsupported IfExp
+((((1)))) = 1
+(1, ! SyntaxError 
+['other', 'l.go', 'range', 'KeyError', 'print', 'd.items'] ['B', 'KeyError', 'M', 'Point', 'ValueError', 'a', 'b', 'c', 'd', 'global_', 'int', 'k', 'l', 'o', 'other', 'print', 'property', 'r', 'range', 's', 'self', 'str', 't', 'u', 'v', 'w', 'x', 'y', 'z']
+['Add', 'And', 'AnnAssign', 'Assert', 'Assign', 'AsyncFunctionDef', 'AsyncWith', 'Attribute', 'AugAssign', 'Await', 'BinOp', 'BoolOp', 'Break', 'Call', 'ClassDef', 'Compare', 'Constant', 'Del', 'Delete', 'Dict', 'DictComp', 'ExceptHandler', 'Expr', 'FunctionDef', 'GeneratorExp', 'IfExp', 'Import', 'In', 'IsNot', 'List', 'Load', 'Lt', 'LtE', 'Match', 'MatchAs', 'MatchClass', 'MatchMapping', 'MatchOr', 'MatchSequence', 'MatchStar', 'MatchValue', 'Module', 'Name', 'NamedExpr', 'Not', 'Or', 'Pass', 'Pow', 'Raise', 'Return', 'Set', 'Slice', 'Starred', 'Store', 'Subscript', 'TryStar', 'Tuple', 'USub', 'UnaryOp', 'While', 'Yield', 'alias', 'arg', 'arguments', 'comprehension', 'keyword', 'match_case', 'withitem']
+['A', 'p', 'q']
+A = B + 10
+C = F(A, 20)
+(11, 20)
+Hello
+there [1, {2: 3}] ['names']
+q = 3 Call(func=Name(id='f', ctx=Load()))
+'return (a, b)'
+'for x in (a, b):\n    pass'
+'x = (yield (a, b))'
+'del (a, b)'
+'x[a, b] = (1,)'
+'x[()] = x[*a,]'
+'for a, b in c:\n    pass'
+'with (yield):\n    pass'
+'lambda: (yield)'
+'x = a if b else c if d else e'
+SE f(a for a in b, )
+'f(*(a or b), **c or d)'
+'print((a, b))'
+'x = -1.5'
+'x = 1j - -2'
+'(a := 1)'
+'if (n := 10) > 5:\n    pass'
+'a ** (-b ** c)'
+'(-a) ** b'
+'not (a or b)'
+'await a ** b'
+'(await a)()'
+'x = \'a\\nbc"d\''
+"x = b'\\x00'"
+'x: int = 1'
+42
+42
+1024
+Expression(body=BinOp(left=Name(id='a', ctx=Load()), op=Add(), right=Constant(value=1)))
+3
+compile() arg 1 must be a string, bytes or AST object

@@ -1,0 +1,18 @@
+',' '"' False False [['a', 'b', 'c'], ['1', '2', '3']] True
+';' '"' False False [['name', 'age'], ['x;y', '3']] True
+'|' '"' False False [['a', 'b', 'c'], ['1', '2', '3']] True
+'\t' '"' False False [['a', 'b'], ['1', '2']] True
+',' '"' False True [['id', 'name', 'score'], ['1', 'ann', '3.5']] True
+',' "'" False False [['a', 'b'], ['c', 'd']] False
+':' '"' False False [['x', 'y', 'z'], ['1', '2', '3']] True
+',' '"' True False [['he said "hi"', '2'], ['b', '3']] False
+,
+None None None 1 meta doc None None
+None () () ()
+[(3+4j), (-1-2j), (1.5+0j)]
+up () True None
+GEN_CREATED 1 GEN_SUSPENDED [2] GEN_CLOSED False False
+CORO_CREATED
+1 CORO_CLOSED
+True True ['rel', 'sub'] ['rel', 'sub']
+False True

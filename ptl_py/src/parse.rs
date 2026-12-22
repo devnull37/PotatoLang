@@ -75,6 +75,22 @@ pub fn parse_module(src: &str, names: &mut Interner) -> P<Vec<S>> {
     Ok(out)
 }
 
+/// The statements as written, private names not rewritten (for the `ast` module).
+pub fn parse_tree(src: &str, names: &mut Interner) -> P<Vec<S>> {
+    let t = Lexer::new(src, names).run()?;
+    let mut p = Parser { t, i: 0, next_id: 1, depth: 0, blocks: 0 };
+    let mut out = vec![];
+    while !matches!(p.cur(), Tok::End) {
+        if matches!(p.cur(), Tok::Newline) { p.i += 1; continue }
+        if matches!(p.cur(), Tok::Indent) { return p.fail_kind("IndentationError", "unexpected indent") }
+        p.stmt(&mut out)?;
+    }
+    Ok(out)
+}
+
+#[path = "pyast.rs"]
+pub mod pyast;
+
 /// One expression (for `eval`).
 pub fn parse_expression(src: &str, names: &mut Interner) -> P<E> {
     let t = Lexer::new(src.trim_start_matches([' ', '\t']), names).run()?;

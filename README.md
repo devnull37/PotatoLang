@@ -14,7 +14,7 @@ and evaluation harnesses.** Write plain Python 3 (`--dialect py`, the default fo
 or classic PotatoLang (`.ptl`). There is no CPython inside, no containers and no `pip install`.
 
 - **Real Python.** Classes, inheritance, generators, `async`, `match`, exceptions, big integers and
-  more than 80 standard library modules work as in CPython 3.13. Programs that an analysis proves
+  more than 110 standard library modules work as in CPython 3.13. Programs that an analysis proves
   equal run on a typed bytecode VM with a fuel-metered JIT; everything else runs on a complete
   dynamic engine in the same sandbox ([what differs](docs/guides/sandbox.md#python-support)).
 - **Fast.** A strict in-process sandbox eval takes a median of 38.9 us, and 0.95 us for a program
@@ -33,7 +33,7 @@ or classic PotatoLang (`.ptl`). There is no CPython inside, no containers and no
   catch those faults. 28 of 28 escape and exhaustion attacks are blocked in the
   [security matrix](bench/sandbox/measurements.txt).
 - **Batteries included.** `json`, `csv`, `re`, `datetime`, `collections`, `dataclasses`, `decimal`,
-  `pathlib`, `unittest`, a part of NumPy and many more modules are built in.
+  `pathlib`, `unittest`, NumPy arrays and many more modules are built in.
 - **Receipts.** Every run returns a `ptl.receipt/1` JSON receipt with the result, output, error position,
   fuel, peak memory, denied capabilities and SHA-256 hashes of the source and every tool call.
 

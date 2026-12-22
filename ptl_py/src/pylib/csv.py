@@ -3,7 +3,7 @@
 __all__ = ['QUOTE_MINIMAL', 'QUOTE_ALL', 'QUOTE_NONNUMERIC', 'QUOTE_NONE', 'QUOTE_STRINGS',
            'QUOTE_NOTNULL', 'Error', 'Dialect', 'excel', 'excel_tab', 'unix_dialect', 'reader',
            'writer', 'register_dialect', 'unregister_dialect', 'get_dialect', 'list_dialects',
-           'DictReader', 'DictWriter', 'field_size_limit']
+           'DictReader', 'DictWriter', 'field_size_limit', 'Sniffer']
 
 QUOTE_MINIMAL = 0
 QUOTE_ALL = 1
@@ -499,6 +499,122 @@ class DictWriter:
     def writerows(self, rowdicts):
         for row in rowdicts:
             self.writerow(row)
+
+
+class Sniffer:
+    """Guesses the dialect of a sample of CSV text."""
+
+    preferred = [',', '\t', ';', ' ', ':']
+
+    def sniff(self, sample, delimiters=None):
+        quote, double, delimiter, space = self._quoted(sample, delimiters)
+        if delimiter is None:
+            delimiter, space = self._frequent(sample, delimiters)
+        if delimiter is None:
+            raise Error('Could not determine delimiter')
+
+        class dialect(Dialect):
+            _name = 'sniffed'
+            lineterminator = '\r\n'
+            quoting = QUOTE_MINIMAL
+
+        dialect.delimiter = delimiter
+        dialect.quotechar = quote or '"'
+        dialect.doublequote = double
+        dialect.skipinitialspace = space
+        return dialect
+
+    def _quoted(self, sample, delimiters):
+        import re
+        matches = []
+        for pattern in (r'(?P<d>[^\w\n"\'])(?P<s> ?)(?P<q>["\'])(?:[^\n]|\n)*?(?P=q)(?P=d)',
+                        r'(?:^|\n)(?P<q>["\'])(?:[^\n]|\n)*?(?P=q)(?P<d>[^\w\n"\'])(?P<s> ?)',
+                        r'(?P<d>[^\w\n"\'])(?P<s> ?)(?P<q>["\'])(?:[^\n]|\n)*?(?P=q)(?:$|\n)',
+                        r'(?:^|\n)(?P<q>["\'])[^\n]*?(?P=q)(?:$|\n)'):
+            matches = list(re.finditer(pattern, sample, re.MULTILINE))
+            if matches:
+                break
+        if not matches:
+            return '', False, None, False
+        quotes, delims, spaces = {}, {}, 0
+        for m in matches:
+            found = m.groupdict()
+            quotes[found['q']] = quotes.get(found['q'], 0) + 1
+            d = found.get('d')
+            if d and (delimiters is None or d in delimiters):
+                delims[d] = delims.get(d, 0) + 1
+                spaces += bool(found.get('s'))
+        quote = max(quotes, key=quotes.get)
+        if not delims:
+            return quote, False, '', False
+        delimiter = max(delims, key=delims.get)
+        d = re.escape(delimiter)
+        double = re.search(f'(?:{d}|^)\\W*{quote}[^{d}\\n]*{quote}{quote}[^{d}\\n]*{quote}\\W*(?:{d}|$)', sample, re.MULTILINE)
+        return quote, bool(double), delimiter, delims[delimiter] == spaces
+
+    def _frequent(self, sample, delimiters):
+        lines = [x for x in sample.split('\n') if x]
+        if not lines:
+            return None, False
+        lines = lines[:50]
+        best = {}
+        for c in sorted(set(''.join(lines))):
+            if ord(c) > 127 or c == '\r' or (delimiters is None and (c.isalnum() or c in '"\'')):
+                continue
+            if delimiters is not None and c not in delimiters:
+                continue
+            counts = {}
+            for line in lines:
+                n = line.count(c)
+                counts[n] = counts.get(n, 0) + 1
+            mode = max(counts, key=counts.get)
+            if mode:
+                score = (counts[mode] - (len(lines) - counts[mode])) / len(lines)
+                if score >= 0.8:
+                    best[c] = (score, mode)
+        if not best:
+            return None, False
+        for c in self.preferred:
+            if c in best:
+                break
+        else:
+            c = max(best, key=best.get)
+        return c, lines[0].count(c) == lines[0].count(c + ' ')
+
+    def has_header(self, sample):
+        rows = reader(sample.splitlines(True), self.sniff(sample))
+        header = next(rows)
+        columns = len(header)
+        kinds = dict.fromkeys(range(columns))
+        checked = 0
+        for row in rows:
+            if checked > 20:
+                break
+            checked += 1
+            if len(row) != columns:
+                continue
+            for col in list(kinds):
+                try:
+                    complex(row[col])
+                    kind = complex
+                except (ValueError, OverflowError):
+                    kind = len(row[col])
+                if kind != kinds[col]:
+                    if kinds[col] is None:
+                        kinds[col] = kind
+                    else:
+                        del kinds[col]
+        score = 0
+        for col, kind in kinds.items():
+            if isinstance(kind, int):
+                score += 1 if len(header[col]) != kind else -1
+            elif kind is not None:
+                try:
+                    kind(header[col])
+                    score -= 1
+                except (ValueError, TypeError):
+                    score += 1
+        return score > 0
 
 
 def __getattr__(name):

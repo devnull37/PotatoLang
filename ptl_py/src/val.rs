@@ -851,7 +851,8 @@ impl Drop for IterObj { fn drop(&mut self) { bury(std::mem::replace(self.k.get_m
 // ---------------------------------------------------------------------------------------- the rest
 
 pub struct MatchObj { pub re: Rc<OtherObj>, pub text: Rc<PStr>, pub caps: Vec<usize>, pub last: usize, pub pos: usize, pub end: usize }
-pub struct FileObj { pub path: String, pub mode: String, pub binary: bool, pub data: Vec<u8>, pub pos: usize, pub writable: bool, pub readable: bool, pub append: bool, pub closed: bool, pub dirty: bool, pub any_newline: bool,
+pub struct FileObj { pub path: String, /// The path from the virtual files on (see `mods::local`).
+    pub at: String, pub mode: String, pub binary: bool, pub data: Vec<u8>, pub pos: usize, pub writable: bool, pub readable: bool, pub append: bool, pub closed: bool, pub dirty: bool, pub any_newline: bool,
     /// Name and error handler of a text file that is not UTF-8 on disk (`data` is UTF-8).
     pub encoding: Option<Rc<(String, String)>> }
 

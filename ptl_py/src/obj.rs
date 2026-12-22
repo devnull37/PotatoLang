@@ -1040,6 +1040,8 @@ impl Vm<'_> {
             dict.insert(k, v);
         }
         let names: Vec<(Sym, Val)> = order.iter().map(|k| (*k, dict[k].clone())).collect();
+        // a class without a docstring has `__doc__ = None`, not the one of its bases
+        if let std::collections::hash_map::Entry::Vacant(e) = dict.entry(s::__doc__) { e.insert(Val::None); order.push(s::__doc__) }
         let c = Rc::new(ClassObj {
             name: RefCell::new(name), sym: 0, native, builtin: false, bases: bs, mro, dict: RefCell::new(dict), order: RefCell::new(order), meta: meta.clone(), flags: Cell::default(), subs: Default::default(),
             cache: Default::default(), cache_ver: Cell::new(0), id: next_id(), slot: Cell::new(0), del: Cell::new(false),

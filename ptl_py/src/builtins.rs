@@ -62,9 +62,13 @@ const OWN: &[Entry3] = &[
         let (a, k) = vm.lead("compile", a, k, &[s::source, s::filename, s::mode])?;
         let (a, k) = (&a[..], &k[..]);
         vm.arity("compile", a, 1, 6, k, &[])?;
-        let Some(src) = a[0].as_str().cloned() else { return vm.type_err("compile() arg 1 must be a string, bytes or AST object") };
+        // a syntax tree is compiled from its source text
+        let tree = if matches!(a[0], Val::Inst(_)) { let f = crate::mods::import_name(vm, "ast", "unparse")?; Some(vm.call(&f, &[a[0].clone()], NO_KW)?) } else { None };
+        let Some(src) = tree.as_ref().unwrap_or(&a[0]).as_str().cloned() else { return vm.type_err("compile() arg 1 must be a string, bytes or AST object") };
         let mode = match a.get(2).or_else(|| kw_get(k, s::mode)) { Some(m) => vm.want_str(m, "compile() argument 'mode'")?.s.clone(), None => return vm.type_err("compile() missing required argument 'mode' (pos 3)") };
         if !matches!(mode.as_str(), "exec" | "eval" | "single") { return vm.value_err("compile() mode must be 'exec', 'eval' or 'single'") }
+        // PyCF_ONLY_AST: the tree, not code
+        if a.get(3).or_else(|| kw_get(k, s::flags)).is_some_and(|f| matches!(f, Val::Int(n) if n & 1024 != 0)) { let f = crate::mods::import_name(vm, "ast", "parse")?; return vm.call(&f, &[a[0].clone(), Val::str("<unknown>"), Val::str(mode.as_str())], NO_KW) }
         vm.tick(src.s.len() as u64 * 4)?;
         let body = if mode == "eval" { crate::parse::parse_expression(src.s.trim_start(), &mut vm.st.names).map(|e| { let (line, col) = (e.line, e.col); vec![crate::ast::S { k: crate::ast::Sk::Expr(e), line, col }] }) } else { crate::parse::parse_module(&src.s, &mut vm.st.names) };
         // the compiler too: `return` outside a function and the like are syntax errors here

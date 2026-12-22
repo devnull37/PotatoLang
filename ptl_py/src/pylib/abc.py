@@ -52,7 +52,7 @@ def _abstract_names(cls):
 class ABCMeta(type):
     """Metaclass of abstract base classes."""
 
-    def __new__(mcls, name, bases, ns, **kwargs):
+    def __new__(mcls, name, bases, ns, /, **kwargs):
         cls = super().__new__(mcls, name, bases, ns, **kwargs)
         cls.__abstractmethods__ = _abstract_names(cls)
         cls._abc_registry = []

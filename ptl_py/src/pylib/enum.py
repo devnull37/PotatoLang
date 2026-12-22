@@ -137,7 +137,7 @@ def _enum_method(enum_base, name):
 class EnumType(type):
     """Metaclass of Enum."""
 
-    def __new__(mcls, name, bases, ns, boundary=None):
+    def __new__(mcls, name, bases, ns, /, boundary=None):
         if Enum is None:
             return super().__new__(mcls, name, bases, ns)
         first_enum = None

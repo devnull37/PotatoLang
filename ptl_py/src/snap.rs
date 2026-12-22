@@ -91,7 +91,7 @@ impl Copy_ {
                     Other::View(t, d) => Other::View(*t, self.dict(d)),
                     Other::StringIO(s) => Other::StringIO(s.clone()),
                     Other::BytesIO(s) => Other::BytesIO(s.clone()),
-                    Other::File(f) => { let f = f.borrow(); Other::File(RefCell::new(FileObj { path: f.path.clone(), mode: f.mode.clone(), data: f.data.clone(), encoding: f.encoding.clone(), ..*f })) }
+                    Other::File(f) => { let f = f.borrow(); Other::File(RefCell::new(FileObj { path: f.path.clone(), at: f.at.clone(), mode: f.mode.clone(), data: f.data.clone(), encoding: f.encoding.clone(), ..*f })) }
                     Other::Partial { f, args, kw, attrs } => Other::Partial { f: self.v(f), args: self.vs(args), kw: self.kw(kw), attrs: RefCell::new(attrs.borrow().as_ref().map(|d| self.dict(d))) },
                     Other::Lru { f, max, typed, map, hits, misses, attrs } => Other::Lru { f: self.v(f), max: *max, typed: *typed, map: self.dict(map), hits: hits.clone(), misses: misses.clone(), attrs: self.dict(attrs) },
                     Other::Hash { alg, data } => Other::Hash { alg: alg.clone(), data: data.clone() },

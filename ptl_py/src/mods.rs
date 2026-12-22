@@ -39,7 +39,7 @@ const LAZY: &[(&str, &str, &[&str])] = &[
     ("io", "_io_py", &["IOBase", "RawIOBase", "BufferedIOBase", "TextIOBase", "TextIOWrapper", "UnsupportedOperation", "SEEK_SET", "SEEK_CUR", "SEEK_END", "DEFAULT_BUFFER_SIZE"]),
 ];
 /// Modules without an embedded file: their functions are in the table below.
-const NATIVE: &[&str] = &["math", "time", "sys", "operator", "functools", "collections", "itertools", "json", "re", "os", "os.path", "heapq", "bisect", "copy", "hashlib", "base64", "binascii", "io", "_random", "_legacy", "_traceback", "gc", "builtins", "ast", "errno", "keyword", "urllib", "xml", "concurrent", "__future__", "importlib", "email", "http", "_thread", "_np"];
+const NATIVE: &[&str] = &["math", "time", "sys", "operator", "functools", "collections", "itertools", "json", "re", "os", "os.path", "heapq", "bisect", "copy", "hashlib", "base64", "binascii", "io", "_random", "_legacy", "_traceback", "gc", "builtins", "_ast", "errno", "keyword", "urllib", "xml", "concurrent", "__future__", "importlib", "email", "http", "_thread", "_np"];
 /// Modules that would need real authority over the host.
 const DENIED: &[(&str, Capability)] = &[
     ("ctypes", Capability::Native), ("cffi", Capability::Native), ("mmap", Capability::Native), ("_ctypes", Capability::Native), ("socket", Capability::Network), ("ssl", Capability::Network), ("http.client", Capability::Network), ("http.server", Capability::Network),
@@ -152,7 +152,15 @@ impl Vm<'_> {
         let open = sandbox::policy().is_none_or(|p| p.filesystem);
         // a program on disk imports the files next to it
         let base = if files.is_none() { self.st.argv.first().and_then(|p| p.rsplit_once('/')).map_or(String::new(), |p| format!("{}/", p.0)) } else { String::new() };
-        for path in [format!("{base}{stem}.py"), format!("{base}{stem}/__init__.py")] {
+        let mut dirs = vec![];
+        if let Some(m) = self.st.modmap.get("sys").copied() { if let Some(Val::List(l)) = self.st.mods[m as usize].get(s::path) { dirs.extend(l.v.borrow().iter().take(64).filter_map(|d| d.as_str().map(|t| t.s.clone()))) } }
+        if dirs.is_empty() { dirs.push(String::new()) }
+        let mut places = vec![];
+        for d in dirs {
+            let d = if d.is_empty() { base.clone() } else { let d = local(self, &d); if d.is_empty() { d } else { format!("{}/", d.trim_end_matches('/')) } };
+            places.extend([format!("{d}{stem}.py"), format!("{d}{stem}/__init__.py")]);
+        }
+        for path in places {
             let known = files.as_ref().is_some_and(|f| f.contains(&path));
             if !known && !open { continue }
             match self.host.read_file(&path) { Ok(t) => return Ok(Some((path, t))), Err(f) if known || sandbox::is_limit_code(f.code) => return self.fault(f, None), Err(_) => {} }
@@ -729,7 +737,30 @@ fn path_of(vm: &mut Vm, v: &Val) -> R<String> {
     let t = vm.type_name(v);
     vm.type_err(format!("expected str, bytes or os.PathLike object, not {t}"))
 }
-/// A relative path of a sandbox that has virtual files only.
+/// The directory that holds the virtual files, as `os.getcwd()` shows it.
+pub const ROOT: &str = "/work";
+/// Where `path` is: relative to the virtual files when it is in `ROOT` (also as an absolute path,
+/// or after `os.chdir`), else as it is. A program with the real file system keeps its own paths.
+fn local(vm: &mut Vm, path: &str) -> String {
+    if path.is_empty() || vm.host.virtual_files().is_none() || sandbox::policy().is_none_or(|p| p.filesystem) { return path.to_string() }
+    let relative = !path.starts_with('/');
+    if relative && vm.st.cwd == ROOT { return sandbox::normalize_path(path) }
+    let full = sandbox::normalize_path(&if relative { format!("{}/{path}", vm.st.cwd) } else { path.to_string() });
+    match full.strip_prefix(ROOT) { Some("") => String::new(), Some(r) if r.starts_with('/') => r[1..].to_string(), _ => full }
+}
+/// `os.chdir`: only inside the virtual files.
+fn chdir(vm: &mut Vm, a: &[Val]) -> R<Val> {
+    need(vm, a, 1, "chdir")?;
+    let path = path_of(vm, &a[0])?;
+    if vm.host.virtual_files().is_none() || sandbox::policy().is_none_or(|p| p.filesystem) { return Err(vm.os_error(s::PermissionError, 1, "Operation not permitted", &path)) }
+    let (file, dir, _) = stat(vm, "os.chdir", &path)?;
+    if file { return Err(vm.os_error(s::NotADirectoryError, 20, "Not a directory", &path)) }
+    if !dir { return Err(vm.os_error(s::FileNotFoundError, 2, "No such file or directory", &path)) }
+    let p = local(vm, &path);
+    vm.st.cwd = if p.is_empty() { ROOT.into() } else { format!("{ROOT}/{p}") };
+    Ok(Val::None)
+}
+/// A relative path (see `local`) of a sandbox that has virtual files only.
 fn in_workspace(vm: &mut Vm, path: &str) -> bool {
     let p = sandbox::normalize_path(path);
     vm.host.virtual_files().is_some() && sandbox::policy().is_some_and(|x| !x.filesystem) && !p.starts_with('/') && !p.starts_with("..") && path.as_bytes().get(1) != Some(&b':')
@@ -747,17 +778,18 @@ pub fn open(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     if binary && has('t') { return vm.value_err("can't have text and binary mode at once") }
     if binary && (kw_get(kw, s::encoding).is_some_and(|v| !v.is_none())) { return vm.value_err("binary mode doesn't take an encoding argument") }
     settle_files(vm)?;
-    let exists = |vm: &mut Vm| vm.host.virtual_files().is_some_and(|f| f.iter().any(|x| *x == sandbox::normalize_path(&path)));
+    let at = local(vm, &path);
+    let exists = |vm: &mut Vm| vm.host.virtual_files().is_some_and(|f| f.iter().any(|x| *x == sandbox::normalize_path(&at)));
     if has('x') && exists(vm) { return Err(vm.os_error(s::FileExistsError, 17, "File exists", &path)) }
-    if !exists(vm) && in_workspace(vm, &path) {
-        let q = sandbox::normalize_path(&path);
+    if !path.is_empty() && !exists(vm) && in_workspace(vm, &at) {
+        let q = sandbox::normalize_path(&at);
         let dir = format!("{q}/");
         if matches!(q.as_str(), "" | ".") || vm.st.dirs.contains(&q) || vm.host.virtual_files().is_some_and(|f| f.iter().any(|x| x.starts_with(&dir))) { return Err(vm.os_error(s::IsADirectoryError, 21, "Is a directory", &path)) }
     }
-    if has('r') && !exists(vm) && in_workspace(vm, &path) { return Err(vm.os_error(s::FileNotFoundError, 2, "No such file or directory", &path)) }
+    if (has('r') || path.is_empty()) && !exists(vm) && in_workspace(vm, &at) { return Err(vm.os_error(s::FileNotFoundError, 2, "No such file or directory", &path)) }
     let data = if has('w') || has('x') { vec![] } else {
         let present = !has('a') || exists(vm) || sandbox::policy().is_none_or(|p| p.filesystem);
-        if !present { vec![] } else { match vm.host.read_bytes(&path) { Ok(b) => b, Err(f) if has('a') && !sandbox::is_limit_code(f.code) => { if f.code == "R222" { return vm.fault(f, Some(&path)) } vec![] } Err(f) => return vm.fault(f, Some(&path)) } }
+        if !present { vec![] } else { match vm.host.read_bytes(&at) { Ok(b) => b, Err(f) if has('a') && !sandbox::is_limit_code(f.code) => { if f.code == "R222" { return vm.fault(f, Some(&path)) } vec![] } Err(f) => return vm.fault(f, Some(&path)) } }
     };
     vm.room(data.len())?;
     let mut data = data;
@@ -782,7 +814,7 @@ pub fn open(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     let data = if translate { String::from_utf8(data).map_or_else(|e| e.into_bytes(), |t| t.replace("\r\n", "\n").replace('\r', "\n").into_bytes()) } else { data };
     let pos = if has('a') { data.len() } else { 0 };
     let (readable, append, dirty) = (has('r') || has('+'), has('a'), writable && !has('r'));
-    let f = FileObj { path, mode, binary, data, pos, writable, readable, append, closed: false, dirty, any_newline, encoding };
+    let f = FileObj { path, at, mode, binary, data, pos, writable, readable, append, closed: false, dirty, any_newline, encoding };
     let o = OtherObj::new(Other::File(RefCell::new(f)));
     if writable { flush_file(vm, &o)?; vm.st.files.push(o.clone()) }
     Ok(Val::Other(o))
@@ -791,7 +823,7 @@ fn flush_file(vm: &mut Vm, o: &Rc<OtherObj>) -> R<()> {
     let Other::File(f) = &o.o else { return Ok(()) };
     if !std::mem::take(&mut f.borrow_mut().dirty) { return Ok(()) }
     vm.st.writes += 1;
-    let (path, mut data, encoding) = { let f = f.borrow(); (f.path.clone(), f.data.clone(), f.encoding.clone()) };
+    let (path, mut data, encoding) = { let f = f.borrow(); (f.at.clone(), f.data.clone(), f.encoding.clone()) };
     vm.tick(data.len() as u64 / 64)?;
     if let Some(e) = encoding {
         let text = Val::string(String::from_utf8_lossy(&data).into_owned());
@@ -999,9 +1031,10 @@ fn profile(vm: &mut Vm, on: bool) -> R<Val> {
 }
 fn stat(vm: &mut Vm, name: &'static str, path: &str) -> R<(bool, bool, u64)> {
     settle_files(vm)?;
-    let p = sandbox::normalize_path(path);
+    let at = local(vm, path);
+    let p = sandbox::normalize_path(&at);
     if let Some(files) = vm.host.virtual_files() {
-        if files.contains(&p) { let n = match vm.host.read_bytes(path) { Ok(b) => b.len() as u64, Err(f) => return vm.fault(f, Some(path)) }; return Ok((true, false, n)) }
+        if files.contains(&p) { let n = match vm.host.read_bytes(&at) { Ok(b) => b.len() as u64, Err(f) => return vm.fault(f, Some(path)) }; return Ok((true, false, n)) }
         let dir = if p.is_empty() || p == "." { String::new() } else { format!("{p}/") };
         if dir.is_empty() || files.iter().any(|f| f.starts_with(&dir)) || vm.st.dirs.contains(&p) { return Ok((false, true, 0)) }
         if sandbox::policy().is_some_and(|x| !x.filesystem) && !p.starts_with('/') && !p.starts_with("..") { return Ok((false, false, 0)) }
@@ -1031,6 +1064,9 @@ impl Host for SameHost<'_> {
 const BRIDGE: &[&str] = &["csv.loads", "csv.loads_dicts", "csv.read", "csv.read_dicts", "subprocess.run", "requests.get", "requests.head", "requests.delete", "requests.post", "requests.put", "requests.patch", "os.listdir", "os.getcwd", "os.remove", "os.rename", "os.makedirs"];
 fn legacy(vm: &mut Vm, name: &str, args: &[Value], kw: &[(String, Value)]) -> R<Val> {
     if !BRIDGE.contains(&name) { return vm.value_err(format!("no runtime function '{name}'")) }
+    let mut args = args.to_vec();
+    if matches!(name, "csv.read" | "csv.read_dicts") { if let Some(Value::Str(p)) = args.first() { let p = local(vm, &p.to_string()); args[0] = Value::str(&p) } }
+    let args = &args[..];
     settle_files(vm)?;
     let mut rt = ptl_rt::builtins::Runtime::new(SameHost(&mut *vm.host), 0);
     vm.st.writes += 1;
@@ -1040,28 +1076,30 @@ fn fs_change(vm: &mut Vm, name: &str, a: &[Val]) -> R<Val> {
     let mut v = vec![];
     for x in a { v.push(path_of(vm, x)?) }
     settle_files(vm)?;
+    let shown = v.clone();
+    for x in &mut v { *x = local(vm, x) }
     let p = sandbox::normalize_path(&v[0]);
     let files = vm.host.virtual_files();
     if let Some(files) = files {
         match name {
-            "os.remove" if files.contains(&p) => { vm.st.writes += 1; return match vm.host.remove_virtual(&p) { Ok(()) => Ok(Val::None), Err(f) => vm.fault(f, Some(&v[0])) } }
+            "os.remove" if files.contains(&p) => { vm.st.writes += 1; return match vm.host.remove_virtual(&p) { Ok(()) => Ok(Val::None), Err(f) => vm.fault(f, Some(&shown[0])) } }
             "os.rename" if files.contains(&p) && sandbox::normalize_path(&v[1]) == p => return Ok(Val::None),
-            "os.rmdir" if { let q = format!("{p}/"); files.iter().chain(&vm.st.dirs).any(|f| f.starts_with(&q)) } => return Err(vm.os_error(s::OSError, 39, "Directory not empty", &v[0])),
-            "os.rename" if files.contains(&p) => { vm.st.writes += 1; let r = vm.host.read_bytes(&p).and_then(|b| vm.host.write_bytes(&v[1], &b)).and_then(|()| vm.host.remove_virtual(&p)); return match r { Ok(()) => Ok(Val::None), Err(f) => vm.fault(f, Some(&v[0])) } }
-            "os.makedirs" if sandbox::policy().is_some_and(|x| !x.filesystem) && !p.starts_with('/') && !p.starts_with("..") => { let parts = p.split('/').count(); if vm.st.dirs.len() + parts > 10_000 || p.len() > 4096 { return Err(vm.os_error(s::OSError, 36, "File name too long", &v[0])) } vm.tick((parts * (vm.st.dirs.len() + parts) / 4) as u64)?; let mut q = String::new(); for part in p.split('/') { if !q.is_empty() { q.push('/') } q.push_str(part); if !vm.st.dirs.contains(&q) { vm.st.dirs.push(q.clone()) } } return Ok(Val::None) }
+            "os.rmdir" if { let q = format!("{p}/"); files.iter().chain(&vm.st.dirs).any(|f| f.starts_with(&q)) } => return Err(vm.os_error(s::OSError, 39, "Directory not empty", &shown[0])),
+            "os.rename" if files.contains(&p) => { vm.st.writes += 1; let r = vm.host.read_bytes(&p).and_then(|b| vm.host.write_bytes(&v[1], &b)).and_then(|()| vm.host.remove_virtual(&p)); return match r { Ok(()) => Ok(Val::None), Err(f) => vm.fault(f, Some(&shown[0])) } }
+            "os.makedirs" if sandbox::policy().is_some_and(|x| !x.filesystem) && !p.starts_with('/') && !p.starts_with("..") => { let parts = p.split('/').count(); if vm.st.dirs.len() + parts > 10_000 || p.len() > 4096 { return Err(vm.os_error(s::OSError, 36, "File name too long", &shown[0])) } vm.tick((parts * (vm.st.dirs.len() + parts) / 4) as u64)?; let mut q = String::new(); for part in p.split('/') { if !q.is_empty() { q.push('/') } q.push_str(part); if !vm.st.dirs.contains(&q) { vm.st.dirs.push(q.clone()) } } return Ok(Val::None) }
             "os.rmdir" if vm.st.dirs.contains(&p) => { vm.st.dirs.retain(|d| *d != p); return Ok(Val::None) }
-            "os.remove" | "os.rename" | "os.rmdir" if sandbox::policy().is_some_and(|x| !x.filesystem) && !p.starts_with('/') && !p.starts_with("..") => return Err(vm.os_error(s::FileNotFoundError, 2, "No such file or directory", &v[0])),
+            "os.remove" | "os.rename" | "os.rmdir" if sandbox::policy().is_some_and(|x| !x.filesystem) && !p.starts_with('/') && !p.starts_with("..") => return Err(vm.os_error(s::FileNotFoundError, 2, "No such file or directory", &shown[0])),
             _ => {}
         }
     }
     let args: Vec<Value> = v.iter().map(|t| Value::str(t)).collect();
-    if name == "os.rmdir" { if let Err(f) = sandbox::check_builtin("os.remove", &args) { return vm.fault(f, None) } return match std::fs::remove_dir(&v[0]) { Ok(()) => Ok(Val::None), Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => Err(vm.os_error(s::OSError, 39, "Directory not empty", &v[0])), Err(e) => vm.err(s::OSError, e.to_string()) } }
+    if name == "os.rmdir" { if let Err(f) = sandbox::check_builtin("os.remove", &args) { return vm.fault(f, None) } return match std::fs::remove_dir(&v[0]) { Ok(()) => Ok(Val::None), Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => Err(vm.os_error(s::OSError, 39, "Directory not empty", &shown[0])), Err(e) => vm.err(s::OSError, e.to_string()) } }
     legacy(vm, name, &args, &[])
 }
 fn listdir(vm: &mut Vm, a: &[Val]) -> R<Val> {
     let path = match a.first() { Some(v) if !v.is_none() => path_of(vm, v)?, _ => ".".into() };
     settle_files(vm)?;
-    let p = sandbox::normalize_path(&path);
+    let p = sandbox::normalize_path(&local(vm, &path));
     if let Some(files) = vm.host.virtual_files() {
         let dir = if p.is_empty() || p == "." { String::new() } else { format!("{p}/") };
         let mut out: Vec<String> = files.iter().chain(&vm.st.dirs).filter_map(|f| f.strip_prefix(&dir).filter(|r| !r.is_empty()).map(|r| r.split('/').next().unwrap_or(r).to_string())).collect();
@@ -1163,6 +1201,8 @@ fn literal(vm: &mut Vm, e: &crate::ast::E) -> R<Val> {
         Ek::Const(k) => const_val(k),
         Ek::Tuple(xs) | Ek::List(xs) | Ek::Set(xs) => { let mut v = vec![]; for x in xs { v.push(literal(vm, x)?) } match &e.k { Ek::Tuple(_) => Val::tuple(v), Ek::List(_) => Val::list(v), _ => { let c = crate::obj::builtin_class(s::set); return vm.construct(&c, &[Val::list(v)], NO_KW) } } }
         Ek::Dict(ps) => { let d = DictObj::new(Table::default()); for (k, v) in ps { let Some(k) = k else { return bad(vm, e.line) }; let (k, v) = (literal(vm, k)?, literal(vm, v)?); vm.dict_set(&d, k, v)? } Val::Dict(d) }
+        // a real and an imaginary constant make a complex one
+        Ek::Bin(op @ (crate::ast::BinOp::Add | crate::ast::BinOp::Sub), a, b) if matches!(b.k, Ek::Const(crate::ast::K::Imag(_))) && matches!(&a.k, Ek::Const(crate::ast::K::Int(_) | crate::ast::K::Big(_) | crate::ast::K::Float(_)) | Ek::Un(UnOp::Neg | UnOp::Pos, _)) => { let (a, b) = (literal(vm, a)?, literal(vm, b)?); return vm.binop(*op, &a, &b, false) }
         Ek::Un(op @ (UnOp::Neg | UnOp::Pos), x) => { let v = literal(vm, x)?; if v.num().is_none() { return bad(vm, e.line) } return vm.unary(*op, &v) }
         _ => return bad(vm, e.line),
     }))
@@ -1312,7 +1352,7 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("sys", "setrecursionlimit", |vm, a, _| { need(vm, a, 1, "setrecursionlimit")?; { let n = vm.index(&a[0])?; if n < 1 { return vm.value_err("recursion limit must be greater or equal than 1") } vm.st.limit = n.min(1_000_000) as usize; Ok(Val::None) } }), ("sys", "getsizeof", |vm, a, _| { need(vm, a, 1, "getsizeof")?; Ok(Val::Int(getsizeof(vm, &a[0])?)) }),
     ("sys", "intern", |vm, a, _| { need(vm, a, 1, "intern")?; Ok(a[0].clone()) }), ("sys", "getdefaultencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getfilesystemencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getrefcount", |_, _, _| Ok(Val::Int(2))), ("sys", "set_int_max_str_digits", |vm, a, k| { let v = match a.first().or_else(|| kw_get(k, s::maxdigits)) { Some(v) => vm.index(v)?, None => return vm.type_err("set_int_max_str_digits() missing required argument 'maxdigits'") }; if v != 0 && !(640..=i32::MAX as i64).contains(&v) { return vm.value_err("maxdigits must be 0 or larger than 640") } vm.st.max_digits = v as usize; Ok(Val::None) }), ("sys", "get_int_max_str_digits", |vm, _, _| Ok(Val::Int(vm.st.max_digits as i64))),
     ("sys", "settrace", |_, _, _| Ok(Val::None)), ("sys", "gettrace", |_, _, _| Ok(Val::None)), ("sys", "is_finalizing", |_, _, _| Ok(Val::Bool(false))), ("sys", "getswitchinterval", |_, _, _| Ok(Val::Float(0.005))),
-    ("os", "getcwd", |vm, _, _| if sandbox::policy().is_some_and(|p| !p.filesystem) { Ok(Val::str(&vm.st.cwd.clone())) } else { legacy(vm, "os.getcwd", &[], &[]) }), ("os", "listdir", |vm, a, _| listdir(vm, a)), ("os", "getpid", |_, _, _| Ok(Val::Int(1))), ("os", "cpu_count", |_, _, _| Ok(Val::Int(1))),
+    ("os", "getcwd", |vm, _, _| if sandbox::policy().is_some_and(|p| !p.filesystem) { Ok(Val::str(&vm.st.cwd.clone())) } else { legacy(vm, "os.getcwd", &[], &[]) }), ("os", "listdir", |vm, a, _| listdir(vm, a)), ("os", "chdir", |vm, a, _| chdir(vm, a)), ("os", "getpid", |_, _, _| Ok(Val::Int(1))), ("os", "cpu_count", |_, _, _| Ok(Val::Int(1))),
     ("os", "urandom", |vm, a, _| { need(vm, a, 1, "urandom")?; { let n = crate::val::us(vm.index(&a[0])?.max(0)); vm.room(n)?; vm.st.urandom = vm.st.urandom.wrapping_add(1); let mut m = if sandbox::deterministic() { crate::mt::Mt::seed_int(&BigInt::from_u64(vm.st.seed ^ vm.st.urandom.wrapping_mul(0x9e37_79b9_7f4a_7c15))) } else { rng_seed(vm, None)? }; Ok(Val::bytes((0..n).map(|_| m.next_u32() as u8).collect())) } }),
     ("os", "remove", |vm, a, _| { need(vm, a, 1, "remove")?; fs_change(vm, "os.remove", &a[..1]) }), ("os", "unlink", |vm, a, _| { need(vm, a, 1, "unlink")?; fs_change(vm, "os.remove", &a[..1]) }), ("os", "rename", |vm, a, _| { need(vm, a, 2, "rename")?; fs_change(vm, "os.rename", &a[..2]) }), ("os", "replace", |vm, a, _| { need(vm, a, 2, "replace")?; fs_change(vm, "os.rename", &a[..2]) }), ("os", "_mkdir", |vm, a, _| { need(vm, a, 1, "_mkdir")?; fs_change(vm, "os.makedirs", &a[..1]) }), ("os", "rmdir", |vm, a, _| { need(vm, a, 1, "rmdir")?; fs_change(vm, "os.rmdir", &a[..1]) }),
     ("os", "mkdir", |vm, a, _| { need(vm, a, 1, "mkdir")?; { let p = path_of(vm, &a[0])?; let (f, d, _) = stat(vm, "os.path.exists", &p)?; if f || d { return Err(vm.os_error(s::FileExistsError, 17, "File exists", &p)) } fs_change(vm, "os.makedirs", &a[..1]) } }),
@@ -1345,6 +1385,20 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("keyword", "issoftkeyword", |_, a, _| Ok(Val::Bool(a.first().and_then(|v| v.as_str()).is_some_and(|t| matches!(t.s.as_str(), "_" | "case" | "match" | "type"))))),
     ("keyword", "iskeyword", |_, a, _| Ok(Val::Bool(a.first().and_then(|v| v.as_str()).and_then(|t| crate::sym::known(&t.s)).is_some_and(crate::sym::is_keyword)))),
     ("importlib", "import_module", |vm, a, _| { need(vm, a, 1, "import_module")?; { let n = vm.want_str(&a[0], "name")?; vm.import(&n.s, 0, false, 0) } }), ("importlib", "reload", |vm, a, _| { need(vm, a, 1, "reload")?; Ok(a[0].clone()) }),
-    ("ast", "literal_eval", |vm, a, k| { vm.arity("literal_eval", a, 1, 1, k, &[])?; let t = vm.want_str(&a[0], "literal_eval() argument")?; vm.tick(t.s.len() as u64 * 4)?; let src = t.s.trim_matches([' ', '\t', '\n']).to_string(); let e = match crate::parse::parse_expression(&src, &mut vm.st.names) { Ok(e) => e, Err(e) => return Err(crate::builtins::syntax_error(vm, e, &src)) }; literal(vm, &e) }),
+    ("_ast", "parse_tree", |vm, a, k| {
+        vm.arity("parse_tree", a, 2, 2, k, &[])?;
+        let (t, mode) = (vm.want_str(&a[0], "parse() source")?, vm.want_str(&a[1], "parse() mode")?);
+        vm.tick(t.s.len() as u64 * 8)?; vm.room(crate::val::us(t.s.len().saturating_mul(200) as u64))?;
+        let src = t.s.to_string();
+        let expression = &*mode.s == "eval";
+        let parsed = if expression { crate::parse::parse_expression(&src, &mut vm.st.names).map(Err) } else { crate::parse::parse_tree(&src, &mut vm.st.names).map(Ok) };
+        let parsed = match parsed { Ok(p) => p, Err(e) => return Err(crate::builtins::syntax_error(vm, e, &src)) };
+        let mut tree = crate::parse::pyast::Tree { names: &vm.st.names, nodes: 0 };
+        let out = match &parsed { Ok(body) => tree.body(body), Err(e) => tree.expr(e) };
+        let nodes = tree.nodes;
+        vm.tick(nodes * 4)?;
+        Ok(out)
+    }),
+    ("_ast", "literal_eval", |vm, a, k| { vm.arity("literal_eval", a, 1, 1, k, &[])?; let t = vm.want_str(&a[0], "literal_eval() argument")?; vm.tick(t.s.len() as u64 * 4)?; let src = t.s.trim_matches([' ', '\t', '\n']).to_string(); let e = match crate::parse::parse_expression(&src, &mut vm.st.names) { Ok(e) => e, Err(e) => return Err(crate::builtins::syntax_error(vm, e, &src)) }; literal(vm, &e) }),
 ];
 pub const MORE: &[&[(&str, &str, F)]] = &[OPS, crate::nd::FUNCS];

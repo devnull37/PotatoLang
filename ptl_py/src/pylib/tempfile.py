@@ -11,8 +11,16 @@ _count = [0]
 _LETTERS = 'abcdefghijklmnopqrstuvwxyz0123456789_'
 
 
+_default = []
+
+
 def gettempdir():
-    return tempdir if tempdir is not None else 'tmp'
+    # absolute, so that the names stay valid after os.chdir
+    if tempdir is not None:
+        return tempdir
+    if not _default:
+        _default.append(os.path.abspath('tmp'))
+    return _default[0]
 
 
 def gettempdirb():

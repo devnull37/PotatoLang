@@ -21,7 +21,7 @@ reproducible, metered runs.
 - **Real Python.** Classes, generators, `async`, `match`, exceptions, big integers and shared
   objects work as in CPython 3.13. Programs that an analysis proves equal run on a typed bytecode VM
   with a Cranelift JIT, and the JIT is fuel-metered too ([Python support](#python-support)).
-- **Batteries included.** More than 80 standard library modules (`json`, `csv`, `re`, `datetime`,
+- **Batteries included.** More than 110 standard library modules (`json`, `csv`, `re`, `datetime`,
   `collections`, `itertools`, `dataclasses`, `decimal`, `pathlib`, `asyncio`, `unittest` and more)
   and a part of NumPy are built in. Nothing is downloaded.
 - **Try it in the browser.** The [playground](https://devnull37.github.io/PotatoLang/) has a
@@ -399,16 +399,19 @@ manager; exception groups; f-strings with every format; type hints, `type` state
 
 The standard library is written for the sandbox. These modules import:
 
-`abc`, `argparse`, `array`, `ast`, `asyncio`, `atexit`, `base64`, `binascii`, `bisect`, `calendar`,
-`cmath`, `cmd`, `codecs`, `collections`, `colorsys`, `concurrent.futures`, `configparser`,
-`contextlib`, `copy`, `copyreg`, `csv`, `dataclasses`, `datetime`, `decimal`, `difflib`, `enum`,
-`errno`, `fnmatch`, `fractions`, `functools`, `gc`, `getpass`, `glob`, `graphlib`, `gzip`,
-`hashlib`, `heapq`, `hmac`, `html`, `inspect`, `io`, `itertools`, `json`, `keyword`, `locale`,
-`logging`, `math`, `numbers`, `operator`, `os`, `pathlib`, `pickle`, `platform`, `pprint`, `queue`,
-`random`, `re`, `reprlib`, `requests`, `sched`, `secrets`, `shlex`, `shutil`, `signal`,
-`statistics`, `string`, `struct`, `subprocess`, `sys`, `tempfile`, `textwrap`, `threading`, `time`,
-`timeit`, `tomllib`, `traceback`, `types`, `typing`, `unicodedata`, `unittest`, `urllib`, `uuid`,
-`warnings`, `weakref`, `xml.etree.ElementTree`, `zipfile`, `zlib` and `numpy`.
+`abc`, `argparse`, `array`, `ast`, `asyncio`, `atexit`, `base64`, `binascii`, `bisect`, `builtins`,
+`bz2`, `calendar`, `cmath`, `cmd`, `codecs`, `collections`, `colorsys`, `concurrent.futures`,
+`configparser`, `contextlib`, `contextvars`, `copy`, `copyreg`, `cProfile`, `csv`, `dataclasses`,
+`datetime`, `decimal`, `difflib`, `doctest`, `enum`, `errno`, `filecmp`, `fnmatch`, `fractions`,
+`functools`, `gc`, `getopt`, `getpass`, `gettext`, `glob`, `graphlib`, `gzip`, `hashlib`, `heapq`,
+`hmac`, `html`, `importlib`, `inspect`, `io`, `ipaddress`, `itertools`, `json`, `keyword`,
+`linecache`, `locale`, `logging`, `lzma`, `math`, `mimetypes`, `numbers`, `operator`, `optparse`,
+`os`, `pathlib`, `pickle`, `pkgutil`, `platform`, `plistlib`, `posixpath`, `pprint`, `profile`,
+`pstats`, `queue`, `random`, `re`, `reprlib`, `requests`, `runpy`, `sched`, `secrets`, `select`,
+`selectors`, `shlex`, `shutil`, `signal`, `stat`, `statistics`, `string`, `struct`, `subprocess`,
+`sys`, `tempfile`, `textwrap`, `threading`, `time`, `timeit`, `tomllib`, `traceback`, `tracemalloc`,
+`types`, `typing`, `unicodedata`, `unittest`, `urllib`, `uuid`, `warnings`, `weakref`,
+`xml.etree.ElementTree`, `zipfile`, `zlib`, `zoneinfo` and `numpy`.
 
 A module may leave out rare functions. Call `sandbox_info` in Code Mode for the list of your build.
 
@@ -420,12 +423,18 @@ What differs from CPython:
   nothing. All memory is free again when the run ends.
 - **`pickle` has its own format.** It cannot read files from CPython, and loading never imports a
   module or calls an arbitrary function.
-- **Files are virtual.** Text, binary, append and `r+` modes work on the virtual filesystem. A
-  missing relative file is `FileNotFoundError`; a host path is `R222`, which nothing catches.
+- **Files are virtual.** Text, binary, append and `r+` modes work on the virtual filesystem. The
+  current directory is `/work`: `data.csv` and `/work/data.csv` are the same file, and `os.chdir`
+  works below it. A missing file there is `FileNotFoundError`; a path anywhere else is a host path,
+  so it is `R222`, which nothing catches.
 - **Modules that need the host are denied.** `socket`, `ssl`, `sqlite3`, `ctypes`,
   `multiprocessing` and similar modules stop the program with `R222` at the import.
 - **No `pip` packages.** `pandas`, `yaml` and other packages are `ModuleNotFoundError`. NumPy is the
-  exception: a part of its API is built in.
+  exception: an own implementation is built in, with NumPy's dtypes, broadcasting, indexing, print
+  format and random streams, and with `linalg`, `fft` and `random`. It has no
+  `datetime64`, structured arrays or masked arrays, and it stores `float16` as `float32` and
+  `complex64` as `complex128`.
+- **Deep recursion.** The typed engine allows more than CPython's 1,000 nested calls.
 
 `potato check --dialect py` reports syntax errors for every program. For a program that the typed
 engine can run, it also reports undefined names and wrong argument types before the run.

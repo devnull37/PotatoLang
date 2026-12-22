@@ -10,7 +10,7 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
 
 - **Complete Python 3.13 in the sandbox.** A new crate, `ptl_py` (no `unsafe` code), is a full
   dynamic Python engine: inheritance, descriptors, metaclasses, special methods, generators,
-  `async`, `match`, closures, big integers, exception groups, tracebacks and more than 80 standard
+  `async`, `match`, closures, big integers, exception groups, tracebacks and more than 110 standard
   library modules, all under the same policy, budgets, receipts, workspaces, snapshots and forks.
   Objects are shared by reference, as in Python. The typed engine still runs a program when an
   analysis proves that both give the same result, so typed loops keep their JIT speed. Earlier
