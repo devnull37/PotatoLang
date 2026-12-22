@@ -130,3 +130,7 @@ Error iterator should return strings, not int (the file should be opened in text
 [['a'], ['b']] [(['a'], ['c']), (['b'], ['d'])]
 {'a': '1', 'b': '2'} [['a'], ['b']] [['x'], ['y']]
 None None excel ,
+[('c0', '0'), ('c1', '1'), ('c10', '10'), ('c11', '11'), ('c12', '12'), ('c13', '13')] 40 None
+[('c0', '1'), ('c1', '2'), ('c10', None), ('c11', None), ('c12', None), ('c13', None)] 40 None
+[('c0', 'x'), ('c1', 'x'), ('c10', 'x'), ('c11', 'x'), ('c12', 'x'), ('c13', 'x')] 41 ['x', 'x', 'x']
+30 30 39 29

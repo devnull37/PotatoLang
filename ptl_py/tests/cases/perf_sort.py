@@ -69,3 +69,10 @@ for n in (0, 1, 2, 3, 5, 6, 7, 12, 13, 100, 1000, 5000):
     sr = sorted(enumerate(a), key=lambda p: p[1], reverse=True); assert all(sr[i][1] > sr[i + 1][1] or (sr[i][1] == sr[i + 1][1] and sr[i][0] < sr[i + 1][0]) for i in range(n - 1))
     print(n, sum(b), sum(d) > 0 or n == 0, len(t), len(u))
     print(hash(tuple(b)) % 1000 if False else sum(i * x for i, x in enumerate(b)), sum(i * len(x) for i, x in enumerate(t)), "".join(t[:3]), u[:1] if n else None)
+# tuple keys too big for the typed path
+big = [tuple([i % 3] * 500) + (i,) for i in (5, 2, 8, 1, 9, 4, 0, 7, 3, 6)]
+print([t[-1] for t in sorted(big)])
+print([t[-1] for t in sorted(big, reverse=True)])
+shared = ("x",) * 3000
+keys = [(shared, 3), (shared, 1), (shared, 2)]
+print([k[1] for k in sorted(keys)])

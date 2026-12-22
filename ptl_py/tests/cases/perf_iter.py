@@ -113,3 +113,10 @@ print(E(3).a, E._make([4]).a)
 for bad in (lambda: p.w, lambda: P(1, 2), lambda: P(1, 2, 3, 4)):
     try: bad()
     except (AttributeError, TypeError) as e: print(type(e).__name__, e)
+# skips longer than the in-place step takes
+import itertools
+print(list(itertools.islice(itertools.count(), 1000, 1003)))
+print(list(itertools.islice(range(1000), 100, 500, 150)))
+print(list(itertools.islice(iter([1, 2, 3]), 100, None)))
+it = iter(range(500))
+print(list(itertools.islice(it, 200, 205)), next(it))

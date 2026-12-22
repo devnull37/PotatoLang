@@ -193,3 +193,11 @@ print(list(itertools.islice(csv.reader(["a", "b", "c"]), 2)), list(zip(csv.reade
 print(dict(csv.reader(["a,1", "b,2"])), sorted(csv.reader(["b", "a"])), [r for r in csv.reader(io.StringIO("x\ny\n"))])
 d = csv.DictReader(io.StringIO("a,b\n1,2\n"))
 print(d.restkey, d.restval, d.dialect, d.reader.dialect.delimiter)
+# many columns: distinct and repeated names
+import csv
+names = [f"c{i}" for i in range(40)]
+for d in csv.DictReader([",".join(names), ",".join(str(i) for i in range(40)), "1,2", ",".join("x" * 1 for _ in range(43))]):
+    print(sorted(d.items(), key=str)[:6], len(d), d.get(None))
+dup = [f"c{i % 30}" for i in range(40)]
+for d in csv.DictReader([",".join(dup), ",".join(str(i) for i in range(40))]):
+    print(len(d), d["c0"], d["c9"], d["c29"])

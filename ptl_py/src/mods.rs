@@ -1339,7 +1339,7 @@ fn csv_dict_row(vm: &mut Vm, a: &[Val]) -> R<Val> {
     if row.is_empty() { return Ok(Val::None) }
     // names that are different strings go in without a lookup
     let hs: Vec<i64> = names.iter().filter_map(|k| if let Val::Str(s) = k { Some(s.hash()) } else { None }).collect();
-    let distinct = hs.len() == names.len() && hs.iter().enumerate().all(|(i, h)| !hs[..i].contains(h));
+    let distinct = hs.len() == names.len() && if hs.len() <= 16 { hs.iter().enumerate().all(|(i, h)| !hs[..i].contains(h)) } else { let mut seen = std::collections::HashSet::with_capacity(hs.len()); hs.iter().all(|h| seen.insert(*h)) };
     let d = Val::dict(Table::default());
     let Val::Dict(dd) = &d else { return Ok(Val::None) };
     if distinct {
@@ -1351,7 +1351,7 @@ fn csv_dict_row(vm: &mut Vm, a: &[Val]) -> R<Val> {
     }
     if names.len() < row.len() { vm.dict_set(dd, restkey.clone(), Val::list(row[names.len()..].to_vec()))? }
     else { for k in &names[row.len()..] { vm.dict_set(dd, k.clone(), restval.clone())? } }
-    vm.tick(row.len() as u64 + 2)?;
+    vm.tick((names.len() + row.len()) as u64 + 2)?;
     Ok(d)
 }
 fn need(vm: &mut Vm, a: &[Val], n: usize, name: &str) -> R<()> { if a.len() >= n { return Ok(()) } vm.type_err(if n == 1 { format!("{name}() takes exactly one argument ({} given)", a.len()) } else { format!("{name} expected {n} arguments, got {}", a.len()) }) }

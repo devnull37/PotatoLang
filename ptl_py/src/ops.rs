@@ -1077,9 +1077,8 @@ impl Vm<'_> {
         let own = v;
         let v = if matches!(v, Val::Inst(i) if matches!(i.load, Load::Val(Val::Str(_)))) && self.dunder(v, s::__str__).is_some() { Val::Str(self.str(v)?) } else { v.base().clone() };
         if let Some(c) = crate::cplx::is(&v) { return crate::cplx::format(self, c, spec) }
-        let t = self.type_name(own);
-        if !matches!(v, Val::Int(_) | Val::Bool(_) | Val::Float(_) | Val::Big(_) | Val::Str(_)) { return self.type_err(format!("unsupported format string passed to {t}.__format__")) }
-        let sp = match numfmt::parse_spec_for(spec, &t) { Ok(p) => p, Err(m) => return self.err(crate::obj::class_sym(numfmt::error_kind(&m)).unwrap_or(s::ValueError), m) };
+        if !matches!(v, Val::Int(_) | Val::Bool(_) | Val::Float(_) | Val::Big(_) | Val::Str(_)) { let t = self.type_name(own); return self.type_err(format!("unsupported format string passed to {t}.__format__")) }
+        let sp = match numfmt::parse_spec_with(spec, &|| self.type_name(own)) { Ok(p) => p, Err(m) => return self.err(crate::obj::class_sym(numfmt::error_kind(&m)).unwrap_or(s::ValueError), m) };
         self.room(sp.width.saturating_add(sp.precision.unwrap_or(0)))?;
         let float_ty = matches!(sp.ty, Some('e' | 'E' | 'f' | 'F' | 'g' | 'G' | '%'));
         let r = match &v {
@@ -1674,18 +1673,19 @@ impl Vm<'_> {
                 It::Tee(t, p) => { let j = *p - t.base.get(); if let Some(v) = t.buf.borrow().get(j).cloned() { *p += 1; Go::V(Some(v)) } else { Go::Slow } }
                 // itertools whose sources run no user code: stepped in place
                 It::Count(c, st) => match (&*c, &*st) {
-                    (Val::Int(a), Val::Int(b)) => match a.checked_add(*b) { Some(n) => { let v = Val::Int(*a); *c = Val::Int(n); self.st.fuel -= 1; Go::V(Some(v)) } None => Go::Slow },
+                    (Val::Int(a), Val::Int(b)) => match a.checked_add(*b) { Some(n) => { let v = Val::Int(*a); *c = Val::Int(n); self.tick(1)?; Go::V(Some(v)) } None => Go::Slow },
                     _ => Go::Slow,
                 },
-                It::Chain(_, Some(cur)) => match self.quick(cur) { Some(Some(v)) => { self.st.fuel -= 1; Go::V(Some(v)) } _ => Go::Slow },
-                It::ISlice(src, at, next, stop, step) if *stop < 0 || *next < *stop => {
+                It::Chain(_, Some(cur)) => match self.quick(cur) { Some(Some(v)) => { self.tick(1)?; Go::V(Some(v)) } _ => Go::Slow },
+                // (a long skip takes the slow path, which looks at the budget for each item)
+                It::ISlice(src, at, next, stop, step) if (*stop < 0 || *next < *stop) && *next - *at <= 64 => {
                     let mut ok = true;
-                    while *at < *next { if let Some(Some(_)) = self.quick(src) { *at += 1; self.st.fuel -= 1 } else { ok = false; break } }
-                    if !ok { Go::Slow } else { match self.quick(src) { Some(Some(v)) => { *at += 1; *next = next.saturating_add(*step); self.st.fuel -= 1; Go::V(Some(v)) } _ => Go::Slow } }
+                    while *at < *next { if let Some(Some(_)) = self.quick(src) { *at += 1; self.tick(1)? } else { ok = false; break } }
+                    if !ok { Go::Slow } else { match self.quick(src) { Some(Some(v)) => { *at += 1; *next = next.saturating_add(*step); self.tick(1)?; Go::V(Some(v)) } _ => Go::Slow } }
                 }
                 It::Cycle(src, seen, at) => if src.unbound() {
-                    if seen.is_empty() { Go::V(None) } else { let v = seen[*at % seen.len()].clone(); *at = (*at + 1) % seen.len(); self.st.fuel -= 1; Go::V(Some(v)) }
-                } else { match self.quick(src) { Some(Some(v)) => { seen.push(v.clone()); self.st.fuel -= 1; Go::V(Some(v)) } _ => Go::Slow } },
+                    if seen.is_empty() { Go::V(None) } else { let v = seen[*at % seen.len()].clone(); *at = (*at + 1) % seen.len(); self.tick(1)?; Go::V(Some(v)) }
+                } else { match self.quick(src) { Some(Some(v)) => { seen.push(v.clone()); self.tick(1)?; Go::V(Some(v)) } _ => Go::Slow } },
                 It::Product(pools, idx, st) => {
                     let mut go = true;
                     if *st == 0 { if pools.iter().any(|p| p.is_empty()) { go = false } } else {
@@ -1694,7 +1694,7 @@ impl Vm<'_> {
                     }
                     if !go { Go::V(None) } else {
                         self.room(pools.len() * 16)?;
-                        self.st.fuel -= 1 + pools.len() as i64;
+                        self.tick(1 + pools.len() as u64)?;
                         *st = 1;
                         Go::V(Some(Val::tuple(pools.iter().zip(idx.iter()).map(|(p, k)| p[*k].clone()).collect())))
                     }
@@ -1708,12 +1708,12 @@ impl Vm<'_> {
                             if j == 0 { go = false; break }
                             j -= 1;
                             cyc[j] -= 1;
-                            if cyc[j] == 0 { self.st.fuel -= ((n - j) / 8) as i64; let x = idx.remove(j); idx.push(x); cyc[j] = n - j } else { let k = cyc[j]; idx.swap(j, n - k); break }
+                            if cyc[j] == 0 { self.tick(((n - j) / 8) as u64)?; let x = idx.remove(j); idx.push(x); cyc[j] = n - j } else { let k = cyc[j]; idx.swap(j, n - k); break }
                         }
                     }
                     if !go { Go::V(None) } else {
                         self.room(r * 16)?;
-                        self.st.fuel -= 1 + r as i64;
+                        self.tick(1 + r as u64)?;
                         *st = 1;
                         Go::V(Some(Val::tuple(idx[..r].iter().map(|k| pool[*k].clone()).collect())))
                     }
@@ -1732,7 +1732,7 @@ impl Vm<'_> {
                     }
                     if !go { Go::V(None) } else {
                         self.room(r * 16)?;
-                        self.st.fuel -= 1 + r as i64;
+                        self.tick(1 + r as u64)?;
                         *st = 1;
                         Go::V(Some(Val::tuple(idx.iter().map(|k| pool[*k].clone()).collect())))
                     }

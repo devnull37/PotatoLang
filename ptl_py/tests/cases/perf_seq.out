@@ -42,3 +42,6 @@ bool
 bool
 True False
 True False False True
+2 1 1 2 True True True
+2 1
+5 0

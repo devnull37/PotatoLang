@@ -64,3 +64,7 @@ KeyError 3
 AttributeError 'P' object has no attribute 'w'
 TypeError P.__new__() missing 1 required positional argument: 'z'
 TypeError P.__new__() takes 4 positional arguments but 5 were given
+[1000, 1001, 1002]
+[100, 250, 400]
+[]
+[200, 201, 202, 203, 204] 205

@@ -70,3 +70,12 @@ class T:
     def __bool__(s): print("bool"); return True
 print(any([0, T(), T()]), all([1, T(), 0, T()]))
 print(any([0.0] * 5000 + [1]), all([1] * 5000 + [0]), any([0] * 10000), all([1] * 10000))
+# long equal-length strings in the searches
+a = "ab" * 400
+b = "ab" * 399 + "ac"
+xs = [a, b, "".join(["ab"] * 400), a.upper(), 1, None]
+print(xs.count(a), xs.count(b), xs.index(b), xs.index(a, 1), a in xs, max([a, b, a]) == b, min([b, a, b]) == a)
+ys = [a.encode(), b.encode(), a.encode()]
+print(ys.count(a.encode()), ys.index(b.encode()))
+xs.remove(b)
+print(len(xs), xs.count(b))
