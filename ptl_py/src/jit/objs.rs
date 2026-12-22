@@ -133,7 +133,10 @@ impl Gen<'_, '_, '_> {
         let f = self.load(types::I64, self.ctx, off::FUEL);
         let x = self.exit(self.pc + 1, Why::Other, 0, Some(f));
         let e = self.b.ins().icmp_imm_u(IntCC::Equal, r, 1);
-        self.b.ins().brif(e, cold, &[], x, &[]);
+        let bad = self.b.create_block();
+        self.b.ins().brif(e, cold, &[], bad, &[]);
+        self.go(bad);
+        self.failed(r, x, Some(f))?;
         self.go(fine);
         self.fuel_in();
         self.used(temps.0, temps.1);
@@ -1110,7 +1113,10 @@ impl Gen<'_, '_, '_> {
         self.go(odd);
         let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
         let e = self.b.ins().icmp_imm_u(IntCC::Equal, r, 3);
-        self.b.ins().brif(e, end, &[], x, &[]);
+        let bad = self.b.create_block();
+        self.b.ins().brif(e, end, &[], bad, &[]);
+        self.go(bad);
+        self.failed(r, x, None)?;
         self.go(end);
         let keep = self.st.clone();
         self.goto(t)?;
@@ -1162,7 +1168,10 @@ impl Gen<'_, '_, '_> {
         self.go(odd);
         let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
         let e = self.b.ins().icmp_imm_u(IntCC::Equal, r, 3);
-        self.b.ins().brif(e, end, &[], x, &[]);
+        let bad = self.b.create_block();
+        self.b.ins().brif(e, end, &[], bad, &[]);
+        self.go(bad);
+        self.failed(r, x, None)?;
         self.go(end);
         self.goto(t)?;
         self.go(fine);

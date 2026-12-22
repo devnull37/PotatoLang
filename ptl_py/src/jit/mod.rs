@@ -61,6 +61,8 @@ pub const W_REFILL: u64 = W | 1 << 62;
 pub const W_MAT: u64 = W;
 /// `__init__` returned the value in `tmp`, which is not None.
 pub const W_BADINIT: u64 = W | 1 << 61;
+/// The error at instruction `arg` - 1 of the frame goes to its handler. 0: it is there.
+pub const W_CATCH: u64 = W | 3 << 60;
 /// The truth of the value in `tmp`: 0, 1, or 2: an error.
 pub const W_TRUTH: u64 = W | 1 << 60;
 
@@ -558,6 +560,14 @@ impl Back for Bridge<'_, '_> {
             self.err = Some(self.vm.error(crate::sym::s::TypeError, &format!("__init__() should return None, not '{t}'")));
             self.pc = usize::MAX;
             2
+        } else if what == W_CATCH {
+            match (self.err.take(), &mut self.f) {
+                (Some(e), Some(f)) if matches!(*e, Er::Exc(_)) => {
+                    f.pc = if self.pc == usize::MAX { arg as usize } else { self.pc };
+                    match self.vm.unwind(f, e, 0) { Ok(_) => 0, Err(e) => { self.err = Some(e); 2 } }
+                }
+                (e, _) => { self.err = e; 2 }
+            }
         } else if what & W != 0 { self.make(what & !W, arg >> 32, base, arg & 0xffff_ffff, ctx.tmp); 0 } else { if arg != 0 { self.send_home(what >> 32, arg as usize - 1, base, ctx.dump) } self.one(what as u32 as usize, (what >> 32) as usize, base) };
         self.leave(ctx, saved);
         r

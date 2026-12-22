@@ -54,6 +54,9 @@ pub mod leaf {
     pub const ORDER: usize = 21;
     /// (list, x), word 1: the list may take part in cycles from now on -> 1: done; 0: ask.
     pub const PUSH: usize = 22;
+    /// Exceptions being handled in this frame. Word 0 (exception): one more; 1: one less;
+    /// 2 (exception, class): does it match? 0, 1, or 2: ask.
+    pub const EXC: usize = 23;
 }
 /// Kinds of native calls: the high byte of the word.
 pub mod nat {
@@ -305,6 +308,11 @@ impl Bridge<'_, '_> {
                 ctx.fuel = vm.st.fuel;
                 r.get() as u64
             }
+            leaf::EXC => match w {
+                0 => { if let Some(f) = &mut self.f { f.excs.push(a.clone()) } 0 }
+                1 => { if let Some(f) = &mut self.f { f.excs.pop(); } 0 }
+                _ => { vm.st.fuel = ctx.fuel; let Ok(r) = vm.exc_match(a, b) else { return 2 }; ctx.fuel = vm.st.fuel; r as u64 }
+            },
             leaf::PUSH => {
                 let Val::List(l) = a else { return 0 };
                 if w == 1 { l.note(b) }

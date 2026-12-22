@@ -7,7 +7,7 @@
 //! again and carries the values that are not at home: the interpreter goes on from there.
 use super::flow::{self, Live, Use};
 use super::host::{leaf, nat};
-use super::{tag, At, Compiler, Exit, Item, Known, Site, Why, W_MAT, W_REFILL};
+use super::{tag, At, Compiler, Exit, Item, Known, Site, Why, W_CATCH, W_MAT, W_REFILL};
 use crate::vm::Vm;
 use crate::ast::{BinOp, CmpOp, UnOp};
 use crate::comp::{Op, Reg, CONST, GLOBAL};
@@ -465,7 +465,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     }
     /// Let the interpreter do this one instruction. `jump`: where it may go besides on.
     pub fn slow(&mut self, op: Op, jump: Option<usize>) -> G<()> {
-        if !flow::single(&op) { return self.leave(Why::Cold) }
+        if !flow::single(&op) && (self.p.func || !flow::framed(&op)) { return self.leave(Why::Cold) }
         let (mut reads, mut writes, mut takes) = (vec![], vec![], vec![]);
         let _ = flow::operands(&op, &mut |r, u| if !(CONST..GLOBAL).contains(&r) { match u { Use::Read => reads.push(r), Use::Write => writes.push(r), Use::Take => { reads.push(r); takes.push(r) } } });
         // what the instruction reads, what something borrows, and globals: the engine puts them home.
@@ -508,12 +508,42 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         self.go(more);
         if let Some(t) = jump {
             let taken = self.b.create_block();
+            let odd = self.b.create_block();
             let c = self.b.ins().icmp_imm_u(IntCC::Equal, r, 1);
-            self.b.ins().brif(c, taken, &[], x, &[]);
+            self.b.ins().brif(c, taken, &[], odd, &[]);
+            self.go(odd);
+            self.failed(r, x, None)?;
             self.go(taken);
             self.goto(t)?;
-        } else { self.b.ins().jump(x, &[]); }
+        } else { self.failed(r, x, None)? }
         self.go(cont);
+        Ok(())
+    }
+    /// The engine answered `r`, not 0: go to the `except` part of this unit when that is an error
+    /// it catches; else leave at `x`. `fuel`: the count before the rest of the block is paid for.
+    pub fn failed(&mut self, r: Value, x: Block, fuel: Option<Value>) -> G<()> {
+        let c = self.p.code.clone();
+        let h = c.code().handlers.iter().filter(|h| (h.start as usize) <= self.pc && self.pc < h.end as usize).max_by_key(|h| h.depth).copied();
+        let Some(h) = h.filter(|h| { let t = h.target as usize; !self.p.func && t >= self.p.lo && t < self.p.hi && self.p.fb[t][0] != 0 }) else { self.b.ins().jump(x, &[]); return Ok(()) };
+        let keep = self.st.clone();
+        let mine = self.cold();
+        let e = self.b.ins().icmp_imm_u(IntCC::Equal, r, 2);
+        self.b.ins().brif(e, mine, &[], x, &[]);
+        self.go(mine);
+        match fuel { Some(f) => self.b.def_var(self.fuel, f), None => self.spend(-self.rest) }
+        for l in 0..self.st.len() { self.send_home(l)? }
+        let rest = std::mem::take(&mut self.rest);
+        self.fuel_out();
+        let r = self.call_host(W_CATCH, self.pc as u64 + 1);
+        let ok = self.b.create_block();
+        self.b.ins().brif(r, x, &[], ok, &[]);
+        self.go(ok);
+        self.forget_globals();
+        let l = self.loc(h.reg);
+        self.st[l] = Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: tag::INST, known: Known::No };
+        self.goto(h.target as usize)?;
+        self.rest = rest;
+        self.st = keep;
         Ok(())
     }
     /// Leave before this instruction, always.
@@ -1010,6 +1040,24 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                         return self.next(op, x, &[d], t as usize, &[hr]);
                     }
                 }
+            }
+            Op::Raise { .. } | Op::RaiseFrom { .. } | Op::RaiseBare | Op::Reraise { .. } | Op::AssertFail { .. } => {
+                if !self.p.func { self.slow(op, None)? }
+                return self.leave(Why::Cold);
+            }
+            Op::PushExc { a } if !self.p.func => {
+                let x = self.read(a, tag::INST)?;
+                self.leaf(leaf::EXC, 0, &[x]);
+            }
+            Op::PopExc if !self.p.func => { self.leaf(leaf::EXC, 1, &[]); }
+            Op::ExcMatch { d, e, t } => {
+                let (x, y) = (self.read(e, tag::INST)?, self.read(t, tag::CLASS)?);
+                self.fuel_out();
+                let r = self.leaf(leaf::EXC, 2, &[x, y]);
+                self.fuel_in();
+                let ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, r, 2);
+                self.need(ok);
+                self.def(d, tag::BOOL, r, Known::No);
             }
             Op::Yield { a, .. } if !self.p.yields.is_empty() => return self.give(a),
             Op::Call { d, s, n } => return self.call(op, d, s, n as usize),

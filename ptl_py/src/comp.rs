@@ -232,6 +232,8 @@ pub struct Code {
     pub ann: Option<u32>,
     /// No cells, no varargs, not a generator: the plain fast call path applies.
     pub simple: bool,
+    /// It names `locals`, `eval` and the like: every variable may be looked at.
+    pub open: bool,
     pub line: u32,
 }
 
@@ -777,7 +779,7 @@ impl<'a> Gen<'a, '_> {
     fn fun(&mut self) -> &mut Fun<'a> { self.f.last_mut().expect("function") }
     fn fr(&self) -> &Fun<'a> { self.f.last().expect("function") }
     fn at(&mut self, line: u32, col: u32) { self.fun().pos = (line, col) }
-    fn op(&mut self, o: Op) { let f = self.fun(); f.code.ops.push(o); let p = f.pos; f.code.lines.push(p) }
+    fn op(&mut self, o: Op) { let f = self.fun(); if let Op::CallMethod { name: s::locals | s::vars | s::dir | s::eval | s::exec, .. } = o { f.code.open = true } f.code.ops.push(o); let p = f.pos; f.code.lines.push(p) }
     fn pc(&self) -> u32 { self.fr().code.ops.len() as u32 }
     fn fail<T>(&self, msg: impl Into<String>) -> C<T> { let p = self.fr().pos; err(p.0, p.1, msg) }
 
@@ -849,6 +851,7 @@ impl<'a> Gen<'a, '_> {
     fn const_index(&mut self, k: K) -> u32 { let c = &mut self.fun().code.consts; c.push(k); c.len() as u32 - 1 }
 
     fn global(&mut self, n: Sym) -> C<u16> {
+        if matches!(n, s::locals | s::vars | s::dir | s::eval | s::exec) { self.fun().code.open = true }
         if let Some(g) = self.gmap.get(&n) { return Ok(GLOBAL + g) }
         let i = self.globals.len();
         if i >= 0x3fff { return self.fail("too many global names") }

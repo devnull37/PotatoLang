@@ -953,6 +953,7 @@ impl<'h> Vm<'h> {
     /// Find a handler for `e`, leaving frames until one has it (then `Ok`). Frames at `floor`
     /// and below belong to the native caller: `Err` gives the exception to it.
     /// Add a line to the traceback of `e`.
+    fn untraced(&self, x: &Val) -> bool { matches!(x, Val::Inst(i) if matches!(&i.load, Load::Exc(d) if d.borrow().tb.is_empty())) }
     fn trace_note(&mut self, e: &Er, co: &CodeRt, name: String, (l, col): (u32, u32)) {
         let Er::Exc(Val::Inst(i)) = e else { return };
         let Load::Exc(d) = &i.load else { return };
@@ -975,7 +976,7 @@ impl<'h> Vm<'h> {
     }
     #[cold]
     #[inline(never)]
-    fn unwind(&mut self, f: &mut Box<Frame>, mut e: Box<Er>, floor: usize) -> R<bool> {
+    pub fn unwind(&mut self, f: &mut Box<Frame>, mut e: Box<Er>, floor: usize) -> R<bool> {
         loop {
             let co = f.code.clone();
             let c = co.code();
@@ -988,7 +989,8 @@ impl<'h> Vm<'h> {
                 } }
                 let pos = c.lines.get(at).copied().unwrap_or((0, 0));
                 let pos = if c.inner.is_empty() { pos } else { self.leave_inner(&co, at, pos, &mut e) };
-                self.trace_note(&e, &co, if co.idx == co.unit.main { "<module>".into() } else { c.name_text(&self.st.names) }, pos);
+                // (a bare `raise` adds no entry)
+                if !matches!(c.ops.get(at), Some(Op::RaiseBare | Op::Reraise { .. })) || matches!(&*e, Er::Exc(x) if self.untraced(x)) { self.trace_note(&e, &co, if co.idx == co.unit.main { "<module>".into() } else { c.name_text(&self.st.names) }, pos) }
             }
             if let Er::Exc(x) = &*e {
                 let h = c.handlers.iter().filter(|h| (h.start as usize) <= at && at < h.end as usize).max_by_key(|h| h.depth);

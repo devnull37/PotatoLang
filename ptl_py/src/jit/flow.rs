@@ -51,6 +51,9 @@ pub fn operands(op: &Op, f: &mut dyn FnMut(Reg, Use)) -> Option<()> {
         Op::Unpack { s, n, a } => { f(a, Read); many(f, s, n as u32, Write) }
         Op::UnpackEx { s, before, after, a } => { f(a, Read); many(f, s, before as u32 + after as u32 + 1, Write) }
         Op::MakeFunc { d, s, .. } => { many(f, s, 3, Take); f(d, Write) }
+        Op::Raise { a, .. } | Op::Reraise { a } | Op::AssertFail { a } | Op::PushExc { a } => f(a, Read),
+        Op::RaiseFrom { a, c } => { f(a, Read); f(c, Read) }
+        Op::RaiseBare | Op::PopExc => {}
         Op::ExcMatch { d, e, t } => { f(e, Read); f(t, Read); f(d, Write) }
         Op::Format { d, a, spec, .. } => { f(a, Read); f(spec, Read); f(d, Write) }
         Op::Concat { d, s, n } => { many(f, s, n as u32, Read); f(d, Write) }
@@ -70,9 +73,11 @@ pub fn operands(op: &Op, f: &mut dyn FnMut(Reg, Use)) -> Option<()> {
     }
     Some(())
 }
+/// Instructions about exceptions: they need the real frame.
+pub fn framed(op: &Op) -> bool { matches!(op, Op::Raise { .. } | Op::RaiseFrom { .. } | Op::RaiseBare | Op::Reraise { .. } | Op::AssertFail { .. } | Op::PushExc { .. } | Op::PopExc | Op::ExcMatch { .. }) }
 /// Whether the interpreter can do this one instruction for machine code and come back.
 pub fn single(op: &Op) -> bool {
-    !matches!(op, Op::Ret { .. } | Op::Yield { .. } | Op::CallEx { .. } | Op::GetAwaitable { .. } | Op::GetAiter { .. } | Op::GetAnext { .. } | Op::ExcMatch { .. } | Op::Jmp { .. } | Op::Loop { .. })
+    !matches!(op, Op::Ret { .. } | Op::Yield { .. } | Op::CallEx { .. } | Op::GetAwaitable { .. } | Op::GetAiter { .. } | Op::GetAnext { .. } | Op::Jmp { .. } | Op::Loop { .. }) && !framed(op)
         && operands(op, &mut |_, _| {}).is_some()
 }
 /// Where `op` can jump to.
@@ -102,6 +107,7 @@ impl Live {
                 // (a loop that ends writes nothing: the old values live on there)
                 if let Some(t) = target(op) { l.or(&mut cur, t as usize) }
                 for h in &c.handlers { if (h.start as usize) <= pc && pc < h.end as usize { l.or(&mut cur, h.target as usize) } }
+                if c.open { for (r, ..) in &c.locals { cur[*r as usize / 64] |= 1 << (r % 64) } }
                 let at = &mut l.bits[pc * words..(pc + 1) * words];
                 if at != &cur[..] { at.copy_from_slice(&cur); changed = true }
             }
