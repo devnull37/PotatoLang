@@ -422,14 +422,14 @@ impl<'h> Vm<'h> {
                 #[cfg(feature = "jit")]
                 if kw.is_empty() { if let Some(r) = self.hot_native(func, None, args) { return r } }
                 let f = self.bind(func, None, args, kw)?;
-                self.start(f)
+                self.start(f, Some(func))
             }
             Val::Bound(b) => match &b.f {
                 Val::Func(func) => {
                     #[cfg(feature = "jit")]
                     if kw.is_empty() { if let Some(r) = self.hot_native(func, Some(&b.me), args) { return r } }
                     let f = self.bind(func, Some(&b.me), args, kw)?;
-                    self.start(f)
+                    self.start(f, Some(func))
                 }
                 Val::NMethod(m) => { let (me, n) = (b.me.clone(), m.name()); self.call_native_method(&me, n, args, kw) }
                 g => { self.room((args.len() + 1) * 16)?; let mut v = vec![b.me.clone()]; v.extend_from_slice(args); let g = g.clone(); self.nested(|vm| vm.call(&g, &v, kw)) }
@@ -479,9 +479,11 @@ impl<'h> Vm<'h> {
     }
 
     /// Start a bound call: run it, or make the generator object.
-    fn start(&mut self, f: Box<Frame>) -> R<Val> {
+    fn start(&mut self, f: Box<Frame>, #[allow(unused)] func: Option<&Rc<FuncObj>>) -> R<Val> {
         let c = f.code.code();
         if c.is_gen || c.is_async { return Ok(Self::make_gen(f)) }
+        #[cfg(feature = "jit")]
+        let f = if c.simple { f } else { match self.hot_frame(f, func) { Ok(r) => return r, Err(f) => f } };
         self.run(f)
     }
     fn make_gen(f: Box<Frame>) -> Val {

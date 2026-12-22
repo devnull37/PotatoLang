@@ -727,7 +727,7 @@ impl Bridge<'_, '_> {
     /// everything in place.
     fn frame_func(&mut self, pc: usize, unit: usize, base: u64) -> bool {
         let Some(c) = self.vm.st.jit.as_ref() else { return false };
-        let Some(Op::Call { s, .. } | Op::CallKw { s, .. }) = c.units[unit].code.ops().get(pc).copied() else { return false };
+        let Some(Op::Call { s, .. } | Op::CallKw { s, .. } | Op::CallEx { f: s, .. }) = c.units[unit].code.ops().get(pc).copied() else { return false };
         let v = Self::slot(self.vm, &mut self.f, self.base, base, unit as u64, s as usize);
         matches!(v, Some(Val::NFunc(i)) if *i < crate::builtins::FRAME_FUNCS as u64)
     }
@@ -739,7 +739,11 @@ impl Bridge<'_, '_> {
         let shows = nf.gen.is_some() || !matches!(nf.ret, Ret::Reg(_) | Ret::Init(..)) || self.f.as_deref().is_some_and(|f| handles(f)) || self.up.is_some_and(handles);
         if shows || self.vm.names_callers() || self.vm.st.nest > 5000 || ptl_rt::stack::low(900 << 10) { self.push = Some(nf); return 3 }
         let ret = std::mem::replace(&mut nf.ret, Ret::Entry);
-        let mut r = self.vm.nested(|vm| vm.run(nf));
+        let callee = self.vm.st.jit.as_ref().and_then(|c| match c.units[unit].code.ops().get(self.pc.wrapping_sub(1)) { Some(Op::CallEx { f: r, .. } | Op::Call { s: r, .. } | Op::CallKw { s: r, .. }) => Some(*r), _ => None }).and_then(|r| {
+            let l = if r < CONST { r as usize } else { let c = self.vm.st.jit.as_ref()?; let u = &c.units[unit]; u.code.code().nregs as usize + u.gl.iter().position(|g| r >= GLOBAL && *g == r - GLOBAL)? };
+            match Self::slot(self.vm, &mut self.f, self.base, base, unit as u64, l) { Some(Val::Func(f)) => Some(f.clone()), _ => None }
+        });
+        let mut r = self.vm.nested(|vm| match vm.hot_frame(nf, callee.as_ref()) { Ok(r) => r, Err(nf) => vm.run(nf) });
         if self.vm.st.fin && has_final() && r.is_ok() { if let Err(e) = self.vm.finalize() { r = Err(e) } }
         let r = match (r, ret) {
             (Ok(v), Ret::Reg(d)) => Ok((d, v)),
@@ -1097,15 +1101,37 @@ impl<'h> Vm<'h> {
         let u = self.func_unit(co, all.clone())?;
         let (unit, at) = { let c = self.st.jit.as_ref()?; (c.units[u as usize].clone(), c.entries.get(&u).copied().unwrap_or(0)) };
         if at == 0 || unit.tags.len() != n || self.st.depth >= self.st.limit { return None }
-        let mut words = [0u64; 16];
-        let own = co.code().nfree > 0;
-        if own { words[0] = Rc::as_ptr(func) as u64 }
-        for (i, v) in all.enumerate() {
-            if v.tag() != unit.tags[i].0 || matches!(v, Val::Inst(x) if unit.tags[i].1 != 0 && self.st.shapes.of(x) != unit.tags[i].1) { unit.refused.set(unit.refused.get() + 1); if unit.refused.get() > 20 { self.drop_unit(&unit, FUNC, "argument types") } return None }
-            words[i + own as usize] = ptl_pyjit::words(v)[1];
+        self.hot_run(Some(func), &unit, at, all)
+    }
+    /// The same for a frame of `func` that is ready to run. `Err`: the interpreter runs it.
+    pub fn hot_frame(&mut self, nf: Box<Frame>, func: Option<&Rc<FuncObj>>) -> Result<R<Val>, Box<Frame>> {
+        let co = nf.code.clone();
+        let h = co.heat.get().saturating_add(12);
+        co.heat.set(h);
+        let c = co.code();
+        let n = (c.npos + c.nkwonly + c.vararg as u16 + c.kwarg as u16) as usize;
+        // (machine code finds free variables in the function object)
+        let func = func.filter(|f| Rc::ptr_eq(&f.code, &co));
+        if h <= HOT || c.nfree > 0 && func.is_none() || nf.pc != 0 || nf.ns.is_some() || nf.gen.is_some() || nf.throw.is_some() || co.idx == co.unit.main || n > 15 || self.st.fuel < 0 { return Err(nf) }
+        let Some(u) = self.func_unit(&co, nf.regs[..n].iter()) else { return Err(nf) };
+        let Some((unit, at)) = self.st.jit.as_ref().map(|c| (c.units[u as usize].clone(), c.entries.get(&u).copied().unwrap_or(0))) else { return Err(nf) };
+        if at == 0 || unit.tags.len() != n || self.st.depth >= self.st.limit { return Err(nf) }
+        match self.hot_run(func, &unit, at, nf.regs[..n].iter()) { Some(r) => { self.recycle(nf); Ok(r) } None => Err(nf) }
+    }
+    /// Run a compiled function on borrowed arguments.
+    fn hot_run<'v>(&mut self, func: Option<&Rc<FuncObj>>, unit: &Rc<Unit>, at: u64, all: impl Iterator<Item = &'v Val>) -> Option<R<Val>> {
+        let co = &unit.code;
+        let mut words = [0u64; 32];
+        let mut n = 0;
+        let fv = func.filter(|_| co.code().nfree > 0).map(|f| Val::Func(f.clone()));
+        if let Some(f) = &fv { words[0] = ptl_pyjit::words(f)[1]; n = 1 }
+        for (v, t) in all.zip(&unit.tags) {
+            if t.0 != tag::POLY && v.tag() != t.0 || matches!(v, Val::Inst(x) if t.1 != 0 && self.st.shapes.of(x) != t.1) || t.0 == tag::CLASS && t.1 != 0 { unit.refused.set(unit.refused.get() + 1); if unit.refused.get() > 20 { self.drop_unit(unit, FUNC, "argument types") } return None }
+            let w = ptl_pyjit::words(v);
+            if t.0 == tag::POLY { words[n] = w[0]; n += 1 }
+            words[n] = w[1];
+            n += 1;
         }
-        let fv = Val::Func(func.clone());
-        if own { words[0] = ptl_pyjit::words(&fv)[1] }
         let mut ctx = self.context()?;
         ctx.depth += 1;
         // (nobody handles an exception as far as this call can tell: an empty frame says so)
@@ -1124,7 +1150,7 @@ impl<'h> Vm<'h> {
         let spent = (self.st.fuel - ctx.fuel).max(0) as u64;
         let floor = self.st.frames.len();
         self.came_back(&mut f, &ctx, Outer::Entry, pc);
-        self.judge(&unit, FUNC, spent);
+        self.judge(unit, FUNC, spent);
         let first = match (err, push) { (Some(e), _) => Some(Err(e)), (_, Some(nf)) => Some(Ok(Flow::Push(nf))), _ => None };
         Some(self.run_from(f, floor, first))
     }
@@ -1184,7 +1210,7 @@ impl<'h> Vm<'h> {
             _ if !self.arrived() => { cool(WAIT); return None }
             Some(Stage::Wait) => return None,
             Some(Stage::Off) => { cool(4000); return None }
-            None if !fits(co) || !co.code().simple || !self.jit_ready() => { cool(1 << 30); return None }
+            None if !fits(co) || !self.jit_ready() => { cool(1 << 30); return None }
             _ => {
                 if ptl_rt::stack::low(1 << 20) { cool(WAIT); return None }
                 if self.st.looking == 0 { self.look(co) }

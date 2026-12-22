@@ -79,7 +79,7 @@ pub fn operands(op: &Op, f: &mut dyn FnMut(Reg, Use)) -> Option<()> {
 pub fn framed(op: &Op) -> bool { matches!(op, Op::Raise { .. } | Op::RaiseFrom { .. } | Op::RaiseBare | Op::Reraise { .. } | Op::AssertFail { .. } | Op::PushExc { .. } | Op::PopExc | Op::ExcMatch { .. }) }
 /// Whether the interpreter can do this one instruction for machine code and come back.
 pub fn single(op: &Op) -> bool {
-    !matches!(op, Op::Ret { .. } | Op::Yield { .. } | Op::CallEx { .. } | Op::GetAwaitable { .. } | Op::GetAiter { .. } | Op::GetAnext { .. } | Op::Jmp { .. } | Op::Loop { .. }) && !framed(op)
+    !matches!(op, Op::Ret { .. } | Op::Yield { .. } | Op::GetAwaitable { .. } | Op::GetAiter { .. } | Op::GetAnext { .. } | Op::Jmp { .. } | Op::Loop { .. }) && !framed(op)
         && operands(op, &mut |_, _| {}).is_some()
 }
 /// Where `op` can jump to.
