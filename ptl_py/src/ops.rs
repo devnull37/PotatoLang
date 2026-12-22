@@ -1672,6 +1672,71 @@ impl Vm<'_> {
                 It::Enumerate(..) | It::Zip(..) => { drop(k); match self.pair(i) { Pair::Two(a, b) => return Ok(Some(Val::tuple(vec![a, b]))), Pair::End => Go::V(None), Pair::Slow => Go::Slow } }
                 It::Repeat(v, n) => if *n == 0 { Go::V(None) } else { if *n > 0 { *n -= 1 } Go::V(Some(v.clone())) },
                 It::Tee(t, p) => { let j = *p - t.base.get(); if let Some(v) = t.buf.borrow().get(j).cloned() { *p += 1; Go::V(Some(v)) } else { Go::Slow } }
+                // itertools whose sources run no user code: stepped in place
+                It::Count(c, st) => match (&*c, &*st) {
+                    (Val::Int(a), Val::Int(b)) => match a.checked_add(*b) { Some(n) => { let v = Val::Int(*a); *c = Val::Int(n); self.st.fuel -= 1; Go::V(Some(v)) } None => Go::Slow },
+                    _ => Go::Slow,
+                },
+                It::Chain(_, Some(cur)) => match self.quick(cur) { Some(Some(v)) => { self.st.fuel -= 1; Go::V(Some(v)) } _ => Go::Slow },
+                It::ISlice(src, at, next, stop, step) if *stop < 0 || *next < *stop => {
+                    let mut ok = true;
+                    while *at < *next { if let Some(Some(_)) = self.quick(src) { *at += 1; self.st.fuel -= 1 } else { ok = false; break } }
+                    if !ok { Go::Slow } else { match self.quick(src) { Some(Some(v)) => { *at += 1; *next = next.saturating_add(*step); self.st.fuel -= 1; Go::V(Some(v)) } _ => Go::Slow } }
+                }
+                It::Cycle(src, seen, at) => if src.unbound() {
+                    if seen.is_empty() { Go::V(None) } else { let v = seen[*at % seen.len()].clone(); *at = (*at + 1) % seen.len(); self.st.fuel -= 1; Go::V(Some(v)) }
+                } else { match self.quick(src) { Some(Some(v)) => { seen.push(v.clone()); self.st.fuel -= 1; Go::V(Some(v)) } _ => Go::Slow } },
+                It::Product(pools, idx, st) => {
+                    let mut go = true;
+                    if *st == 0 { if pools.iter().any(|p| p.is_empty()) { go = false } } else {
+                        let mut j = pools.len();
+                        loop { if j == 0 { go = false; break } j -= 1; idx[j] += 1; if idx[j] < pools[j].len() { break } idx[j] = 0 }
+                    }
+                    if !go { Go::V(None) } else {
+                        self.room(pools.len() * 16)?;
+                        self.st.fuel -= 1 + pools.len() as i64;
+                        *st = 1;
+                        Go::V(Some(Val::tuple(pools.iter().zip(idx.iter()).map(|(p, k)| p[*k].clone()).collect())))
+                    }
+                }
+                It::Perms(pool, idx, cyc, r, st) => {
+                    let (n, r) = (pool.len(), *r);
+                    let mut go = true;
+                    if *st == 0 { if r > n { go = false } } else {
+                        let mut j = r;
+                        loop {
+                            if j == 0 { go = false; break }
+                            j -= 1;
+                            cyc[j] -= 1;
+                            if cyc[j] == 0 { self.st.fuel -= ((n - j) / 8) as i64; let x = idx.remove(j); idx.push(x); cyc[j] = n - j } else { let k = cyc[j]; idx.swap(j, n - k); break }
+                        }
+                    }
+                    if !go { Go::V(None) } else {
+                        self.room(r * 16)?;
+                        self.st.fuel -= 1 + r as i64;
+                        *st = 1;
+                        Go::V(Some(Val::tuple(idx[..r].iter().map(|k| pool[*k].clone()).collect())))
+                    }
+                }
+                It::Combs(pool, idx, st, rep) => {
+                    let (n, r, rep) = (pool.len(), idx.len(), *rep);
+                    let mut go = true;
+                    if *st == 0 { if if rep { n == 0 && r > 0 } else { r > n } { go = false } } else {
+                        let mut j = r;
+                        loop {
+                            if j == 0 { go = false; break }
+                            j -= 1;
+                            if rep { if idx[j] != n - 1 { let k = idx[j] + 1; for x in &mut idx[j..] { *x = k } break } }
+                            else if idx[j] != j + n - r { idx[j] += 1; for k in j + 1..r { idx[k] = idx[k - 1] + 1 } break }
+                        }
+                    }
+                    if !go { Go::V(None) } else {
+                        self.room(r * 16)?;
+                        self.st.fuel -= 1 + r as i64;
+                        *st = 1;
+                        Go::V(Some(Val::tuple(idx.iter().map(|k| pool[*k].clone()).collect())))
+                    }
+                }
                 _ => Go::Slow,
             }
         };
