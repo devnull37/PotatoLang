@@ -58,10 +58,11 @@ pub struct Rec {
     /// The unit, and the exit inside it.
     pub unit: u32,
     pub exit: u32,
-    /// Address of its registers, and of its words in the dump area.
+    /// Address of its registers, and of the end of its words in the dump area.
     pub base: u64,
     pub dump: u64,
 }
+const _: () = assert!(std::mem::offset_of!(Rec, exit) == std::mem::offset_of!(Rec, unit) + 4);
 
 pub mod off {
     use super::{Ctx, Rec};
@@ -153,7 +154,7 @@ impl Engine {
     /// `None` when this machine or process cannot run generated code.
     pub fn new<H: Host>() -> Option<Engine> {
         let mut f = settings::builder();
-        for (k, v) in [("opt_level", "speed"), ("enable_verifier", if cfg!(debug_assertions) { "true" } else { "false" }), ("use_colocated_libcalls", "false"), ("is_pic", "false"), ("unwind_info", "false"), ("enable_multi_ret_implicit_sret", "true")] { f.set(k, v).ok()? }
+        for (k, v) in [("opt_level", if std::env::var_os("PJ_O2").is_some() { "speed" } else { "none" }), ("regalloc_algorithm", if std::env::var_os("PJ_SP").is_some() { "single_pass" } else { "backtracking" }), ("enable_verifier", if cfg!(debug_assertions) { "true" } else { "false" }), ("use_colocated_libcalls", "false"), ("is_pic", "false"), ("unwind_info", "false"), ("enable_multi_ret_implicit_sret", "true")] { f.set(k, v).ok()? }
         let isa = cranelift_native::builder().ok()?.finish(settings::Flags::new(f)).ok()?;
         if isa.pointer_bits() != 64 { return None }
         let mut b = JITBuilder::with_isa(isa, default_libcall_names());
@@ -262,6 +263,14 @@ impl Default for Ctx { fn default() -> Self { Ctx::new() } }
 pub fn words<V>(v: &V) -> [u64; 2] {
     const { assert!(std::mem::size_of::<V>() == 16 && std::mem::align_of::<V>() == 8) }
     unsafe { std::ptr::read((v as *const V).cast()) }
+}
+/// A value from its tag and payload; machine code holds the reference behind the payload, and
+/// this makes another one.
+#[inline]
+pub fn copy_of<V: Clone>(tag: u8, word: u64) -> V {
+    const { assert!(std::mem::size_of::<V>() == 16 && std::mem::align_of::<V>() == 8) }
+    let w = [tag as u64, word];
+    unsafe { (*(&raw const w).cast::<V>()).clone() }
 }
 /// The first four words of a value of at least that size.
 pub fn four_words<V>(v: &V) -> [u64; 4] {

@@ -514,7 +514,7 @@ impl Gen<'_, '_, '_> {
         let mine = self.st[dl];
         if !init { self.st[dl] = Rs { heapy: mine.heapy, ..DEAD } }
         let x = self.exit(self.pc + 1, Why::Wait, self.rest, Some(f));
-        if init { if let Some(e) = self.exits.last_mut() { e.init = true } }
+        if init { let id = self.pending_id(x); self.exits[id].init = true }
         let cont = self.b.create_block();
         let gone = self.b.ins().icmp_imm_u(IntCC::Equal, t, tag::EXIT as i64);
         self.b.ins().brif(gone, x, &[], cont, &[]);

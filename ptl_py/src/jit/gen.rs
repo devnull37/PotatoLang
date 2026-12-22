@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// What is known about a register.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum T {
     /// Nobody reads it again.
     Dead,
@@ -85,7 +85,10 @@ pub struct Plan {
     pub unit: u32,
     pub leaders: Vec<bool>,
 }
-struct Pending { blk: Block, id: u32, items: Vec<(usize, Rs, [Option<Value>; 4])>, refund: i64, fuel: Option<Value> }
+/// Values that are not at home: register and kind.
+type Away = Vec<(u16, T)>;
+type Place = (usize, Why, i64, Option<Value>, Away);
+struct Pending { blk: Block, id: u32, away: Away, refund: i64, fuel: Option<Value> }
 
 pub struct Gen<'a, 'c, 'h> {
     pub b: FunctionBuilder<'a>,
@@ -109,6 +112,8 @@ pub struct Gen<'a, 'c, 'h> {
     done: BTreeSet<(usize, usize)>,
     pub exits: Vec<Exit>,
     pending: Vec<Pending>,
+    /// Exits with the same place and state are one.
+    places: HashMap<Place, Block>,
     /// Where the entry goes when the types are others.
     no: Option<Block>,
     changed: bool,
@@ -144,7 +149,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let total = n + p.gl.len();
         let v = b.ins().load(types::I64, mf(), ctx, off::FUEL);
         b.def_var(fuel, v);
-        Ok(Gen { b, c, vm, at, fresh: false, leafs: [None; ptl_pyjit::LEAFS], nativef: None, todo: BTreeSet::new(), done: BTreeSet::new(), st: vec![DEAD; total], vi: vec![None; total], vf: vec![None; total], va: vec![None; total], ctx, base, gp, ext, fuel, blocks: BTreeMap::new(), exits: vec![], pending: vec![], no: None, changed: false, pc: 0, rest: 0, n, host, dropf, p })
+        Ok(Gen { b, c, vm, at, fresh: false, leafs: [None; ptl_pyjit::LEAFS], nativef: None, todo: BTreeSet::new(), done: BTreeSet::new(), st: vec![DEAD; total], vi: vec![None; total], vf: vec![None; total], va: vec![None; total], ctx, base, gp, ext, fuel, blocks: BTreeMap::new(), exits: vec![], pending: vec![], places: HashMap::new(), no: None, changed: false, pc: 0, rest: 0, n, host, dropf, p })
     }
 
     // ---------------------------------------------------------------------------------- small parts
@@ -247,22 +252,34 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
 
     /// A block that leaves the unit before instruction `pc` (or after, with `refund` of the rest).
     pub fn exit(&mut self, pc: usize, why: Why, refund: i64, fuel: Option<Value>) -> Block {
+        let away: Away = self.st.iter().enumerate().filter(|(_, r)| matches!(r.t, T::Range | T::Count) || r.dirty && matches!(r.t, T::Tag(_) | T::Walk)).map(|(l, r)| (l as u16, r.t)).collect();
+        let place = (pc, why, refund, fuel, away);
+        if let Some(b) = self.places.get(&place) { return *b }
         let blk = self.cold();
-        let mut items = vec![];
-        for l in 0..self.st.len() {
-            let r = self.st[l];
-            let v = match r.t {
-                T::Tag(t) if r.dirty => [Some(if t <= tag::NONE { self.k(0) } else { self.get(l, t) }), None, None, None],
-                T::Range | T::Count => { let a = self.aux(l); [None, Some(a[0]), Some(a[1]), Some(a[2])] }
-                T::Walk if r.dirty => { let a = self.aux(l); [Some(self.get(l, 0)), Some(a[0]), Some(a[1]), None] }
-                _ => continue,
-            };
-            items.push((l, r, v));
-        }
-        let id = self.exits.len() as u32;
-        self.exits.push(Exit { pc: pc as u32, why, items: vec![], count: Default::default(), init: false });
-        self.pending.push(Pending { blk, id, items, refund, fuel });
+        let id = self.note_exit(pc, why, &place.4);
+        self.pending.push(Pending { blk, id, away: place.4.clone(), refund, fuel });
+        self.places.insert(place, blk);
         blk
+    }
+    /// The number of the exit at block `x`.
+    pub fn pending_id(&self, x: Block) -> usize { self.pending.iter().rev().find(|p| p.blk == x).map_or(0, |p| p.id as usize) }
+    fn note_exit(&mut self, pc: usize, why: Why, away: &Away) -> u32 {
+        let items = away.iter().map(|(l, t)| (*l, match t { T::Tag(t) => Item::Tag(*t), T::Range => Item::Range, T::Count => Item::Count, _ => Item::Walk })).collect();
+        self.exits.push(Exit { pc: pc as u32, why, items, count: Default::default(), init: false });
+        self.exits.len() as u32 - 1
+    }
+    /// Store the values that are away from `dump` on, for the engine to put them in their places.
+    fn spill(&mut self, dump: Value, away: &Away) -> i32 {
+        let mut n = 0;
+        for (l, t) in away {
+            let l = *l as usize;
+            match t {
+                T::Tag(t) => if *t > tag::NONE { let v = self.get(l, *t); let v = self.bits(*t, v); self.store(v, dump, n * 8); n += 1 },
+                T::Walk => { let a = self.aux(l); self.store(a[1], dump, n * 8); n += 1 }
+                _ => for v in self.aux(l) { self.store(v, dump, n * 8); n += 1 },
+            }
+        }
+        n
     }
     /// Leave before this instruction unless `ok`.
     pub fn need(&mut self, ok: Value) {
@@ -279,45 +296,31 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     }
     fn flush_exits(&mut self) {
         if let Some(no) = self.no { self.go(no); let e = self.k(tag::REFUSED as i64); self.b.ins().return_(&[e]); }
+        if self.pending.is_empty() { return }
+        let tail = self.cold();
+        for _ in 0..3 { self.b.append_block_param(tail, types::I64); }
         for p in std::mem::take(&mut self.pending) {
             self.go(p.blk);
             let f = match p.fuel { Some(f) => f, None => self.b.use_var(self.fuel) };
-            let f = self.b.ins().iadd_imm_s(f, p.refund);
-            self.store(f, self.ctx, off::FUEL);
-            // references first: what a home releases may be what another register borrows
-            for (_, r, v) in &p.items { if let (T::Tag(t), Some(v)) = (r.t, v[0]) { if heap(t) { self.inc(v) } } }
+            let f = if p.refund != 0 { self.b.ins().iadd_imm_s(f, p.refund) } else { f };
             let dump = self.load(types::I64, self.ctx, off::DUMP);
-            let mut n = 0;
-            let mut list = vec![];
-            for (l, r, v) in &p.items {
-                match r.t {
-                    T::Tag(t) if heap(t) => if let Some(v) = v[0] { let k = self.k(t as i64); self.put_home(*l, k, v, r.heapy) },
-                    T::Tag(t) => {
-                        if t > tag::NONE { if let Some(v) = v[0] { let v = self.bits(t, v); self.store(v, dump, n * 8); n += 1 } }
-                        list.push((*l as u16, Item::Tag(t)));
-                    }
-                    T::Walk => if let (Some(a), Some(x)) = (v[0], v[2]) { self.store(x, a, 16) },
-                    _ => {
-                        for v in v[1..].iter().flatten() { self.store(*v, dump, n * 8); n += 1 }
-                        list.push((*l as u16, if r.t == T::Count { Item::Count } else { Item::Range }));
-                    }
-                }
-            }
-            self.exits[p.id as usize].items = list;
-            let rec = self.load(types::I64, self.ctx, off::REC);
-            let u = self.b.ins().iconst(types::I32, self.p.unit as i64);
-            self.store(u, rec, off::REC_UNIT);
-            let e = self.b.ins().iconst(types::I32, p.id as i64);
-            self.store(e, rec, off::REC_EXIT);
-            self.store(self.base, rec, off::REC_BASE);
-            self.store(dump, rec, off::REC_DUMP);
-            let rec = self.b.ins().iadd_imm_u(rec, off::REC_SIZE);
-            self.store(rec, self.ctx, off::REC);
-            let dump = self.b.ins().iadd_imm_u(dump, n as i64 * 8);
-            self.store(dump, self.ctx, off::DUMP);
-            let e = self.k(tag::EXIT as i64);
-            if self.p.func { let z = self.k(0); self.b.ins().return_(&[e, z]); } else { self.b.ins().return_(&[e]); }
+            let n = self.spill(dump, &p.away);
+            let id = self.k(self.p.unit as i64 | (p.id as i64) << 32);
+            let end = if n > 0 { self.b.ins().iadd_imm_u(dump, n as i64 * 8) } else { dump };
+            self.b.ins().jump(tail, &[f.into(), id.into(), end.into()]);
         }
+        self.go(tail);
+        let ps: Vec<Value> = self.b.block_params(tail).to_vec();
+        self.store(ps[0], self.ctx, off::FUEL);
+        let rec = self.load(types::I64, self.ctx, off::REC);
+        self.store(ps[1], rec, off::REC_UNIT);
+        self.store(self.base, rec, off::REC_BASE);
+        self.store(ps[2], rec, off::REC_DUMP);
+        let rec = self.b.ins().iadd_imm_u(rec, off::REC_SIZE);
+        self.store(rec, self.ctx, off::REC);
+        self.store(ps[2], self.ctx, off::DUMP);
+        let e = self.k(tag::EXIT as i64);
+        if self.p.func { let z = self.k(0); self.b.ins().return_(&[e, z]); } else { self.b.ins().return_(&[e]); }
     }
 
     // ------------------------------------------------------------------------------------- operands
@@ -455,15 +458,32 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         if !flow::single(&op) { return self.leave(Why::Cold) }
         let (mut reads, mut writes, mut takes) = (vec![], vec![], vec![]);
         let _ = flow::operands(&op, &mut |r, u| if !(CONST..GLOBAL).contains(&r) { match u { Use::Read => reads.push(r), Use::Write => writes.push(r), Use::Take => { reads.push(r); takes.push(r) } } });
-        for r in &reads { let l = self.loc(*r); if self.st[l].t != T::Dead { self.send_home(l)? } }
-        // (an exception handler may look at what they were)
-        for r in &writes { let l = self.loc(*r); if l < self.n && self.p.live.at(self.pc, l) { self.send_home(l)? } }
-        self.publish()?;
-        for r in &reads { let l = self.loc(*r); if self.st[l].dirty || matches!(self.st[l].t, T::Range | T::Count) { self.send_home(l)? } }
+        // what the instruction reads, what something borrows, and globals: the engine puts them home.
+        // (And what it writes, where an exception handler may look at the old value.)
+        let mut ls: Vec<usize> = reads.iter().chain(writes.iter().filter(|r| **r >= GLOBAL || self.p.live.at(self.pc, **r as usize))).map(|r| self.loc(*r)).collect();
+        ls.extend((0..self.st.len()).filter(|l| self.borrowed(*l) || *l >= self.n));
+        ls.sort_unstable();
+        ls.dedup();
+        ls.retain(|l| { let r = &self.st[*l]; matches!(r.t, T::Range | T::Count) || r.dirty && matches!(r.t, T::Tag(_) | T::Walk) });
+        let away: Away = ls.iter().map(|l| (*l as u16, self.st[*l].t)).collect();
+        let mut home = 0;
+        if !away.is_empty() {
+            home = self.note_exit(self.pc, Why::Other, &away) as u64 + 1;
+            let dump = self.load(types::I64, self.ctx, off::DUMP);
+            self.spill(dump, &away);
+        }
+        for l in ls {
+            let x = &mut self.st[l];
+            match x.t {
+                T::Range | T::Count => *x = Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: if x.t == T::Count { tag::ITER } else { tag::RANGE }, known: Known::No },
+                T::Tag(t) => { x.dirty = false; x.pinned = false; x.heapy = heap(t) }
+                _ => x.dirty = false,
+            }
+        }
         let f = self.b.use_var(self.fuel);
         let f = self.b.ins().iadd_imm_u(f, 1);
         self.store(f, self.ctx, off::FUEL);
-        let r = self.call_host(self.pc as u64 | (self.p.unit as u64) << 32, 0);
+        let r = self.call_host(self.pc as u64 | (self.p.unit as u64) << 32, home);
         let f = self.load(types::I64, self.ctx, off::FUEL);
         self.b.def_var(self.fuel, f);
         self.reload_globals();

@@ -137,7 +137,7 @@ impl At {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Why {
     /// A check failed: another type, an index out of range, a number too large.
     Guard,
@@ -153,30 +153,47 @@ pub enum Why {
     Stale,
 }
 #[derive(Clone, Copy, Debug)]
-pub enum Item { Tag(u8), Range, Count }
+pub enum Item { Tag(u8), Range, Count, /// Position of an iterator over a list, whose object is at home.
+    Walk }
+impl Item { fn words(self) -> usize { match self { Item::Tag(t) => (t > tag::NONE) as usize, Item::Range | Item::Count => 3, Item::Walk => 1 } } }
 pub struct Exit { pub pc: u32, pub why: Why, pub items: Vec<(u16, Item)>, pub count: Cell<u32>, /// The callee that left is an `__init__`.
     pub init: bool }
 
 type Key = Vec<(u8, u32)>;
 struct Unit { code: Rc<CodeRt>, gl: Vec<u16>, /// Types of the arguments, and shapes of instances.
-    tags: Key, id: Option<FuncId>, at: u64, exits: Vec<Exit>, runs: Cell<u32>, fuel: Cell<u64>, fails: Cell<u32>, refused: Cell<u32>, stub: bool }
+    tags: Key, id: Option<FuncId>, at: u64, exits: Vec<Exit>, runs: Cell<u32>, fuel: Cell<u64>, fails: Cell<u32>, refused: Cell<u32>, stub: bool,
+    /// Work the interpreter did after code left too early, and the size of the code.
+    lost: Cell<i64>, size: i64 }
 
 /// The state of one loop (by the instruction it starts at) or of the function (`FUNC`).
 #[derive(Clone, Copy)]
-enum Stage { /// Turns to look at before it is compiled.
-    Look(u8), Code(u32), Off }
+enum Stage { /// Turns (or calls) seen since it got hot or was thrown away.
+    Look(u32), Code(u32), Off }
 const FUNC: u32 = u32::MAX;
-pub struct Prof { fb: Vec<[u8; 4]>, bad: Vec<bool>, stage: Vec<(u32, Stage)>, tries: Vec<(u32, u8)> }
+pub struct Prof { fb: Vec<[u8; 4]>, bad: Vec<bool>, stage: Vec<(u32, Stage)>, tries: Vec<(u32, u8)>, /// Loops: first instruction, and the one after the last.
+    loops: Vec<(u32, u32)> }
 pub type ProfCell = RefCell<Option<Box<Prof>>>;
 impl Prof {
     fn stage(&self, at: u32) -> Option<Stage> { self.stage.iter().find(|x| x.0 == at).map(|x| x.1) }
     fn set(&mut self, at: u32, s: Stage) { match self.stage.iter_mut().find(|x| x.0 == at) { Some(x) => x.1 = s, None => self.stage.push((at, s)) } }
     /// Another version of the code at `at` may be made.
     fn again(&mut self, at: u32) -> bool { match self.tries.iter_mut().find(|x| x.0 == at) { Some(x) => { x.1 += 1; x.1 < 8 } None => { self.tries.push((at, 1)); true } } }
+    /// Count a turn of the loop at `at` (or a call); whether it is time to compile it.
+    fn turn(&mut self, at: u32) -> bool {
+        let n = match self.stage(at) { Some(Stage::Look(n)) => n + 1, _ => 1 };
+        self.set(at, Stage::Look(n));
+        let tries = self.tries.iter().find(|x| x.0 == at).map_or(0, |x| x.1);
+        if n < (if warm() > 0 { 2 } else { 6 }) << (2 * tries.min(4)) { return false }
+        // a loop inside another one that turns, or in a function that is called: the larger unit is
+        // better, unless this one goes on for very long
+        if at == FUNC || n > 3000 { return true }
+        let turns = |x: u32| match self.stage(x) { Some(Stage::Look(n)) => n > 1, _ => false };
+        let end = self.loops.iter().find(|l| l.0 == at).map_or(0, |l| l.1);
+        !(turns(FUNC) || self.loops.iter().any(|l| l.0 < at && l.1 >= end && turns(l.0)))
+    }
 }
 /// Work in a code object (about one per instruction) before it counts as hot.
 pub const HOT: i32 = 6000;
-const LOOKS: u8 = 3;
 /// Native frames below one entry.
 const DEEP: i64 = 500;
 const STACK: usize = 1 << 14;
@@ -208,6 +225,8 @@ pub struct Compiler {
     sp: usize,
     dump: Vec<u64>,
     recs: Vec<Rec>,
+    /// The unit that was left too early, and the fuel then.
+    left: Option<(Rc<Unit>, u32, i64)>,
     mods: Vec<u64>,
     used: Vec<u32>,
     todo: Vec<(u32, Key)>,
@@ -220,7 +239,7 @@ impl Compiler {
         let at = At::find()?;
         let mut stack = Vec::with_capacity(STACK);
         stack.resize_with(STACK, || Val::Unbound);
-        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), keep: vec![], vals: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], mods: vec![], used: vec![], todo: vec![], failed: false })
+        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), keep: vec![], vals: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: HashMap::new(), stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], failed: false })
     }
     fn extern_word(&mut self, key: (u8, usize, u32), word: u64) -> u32 {
         if let Some(i) = self.named.get(&key) { return *i }
@@ -265,7 +284,7 @@ impl Compiler {
         self.facts.clear();
         self.funcs.clear();
         self.entries.clear();
-        for k in &self.keep { if let Some(p) = &mut *k.prof.borrow_mut() { for s in &mut p.stage { if matches!(s.1, Stage::Code(_)) { s.1 = Stage::Look(1) } } } }
+        for k in &self.keep { if let Some(p) = &mut *k.prof.borrow_mut() { for s in &mut p.stage { if matches!(s.1, Stage::Code(_)) { s.1 = Stage::Look(3) } } } }
     }
     /// The compiled function for `co` and arguments of these types.
     pub fn callee_of(&mut self, co: &Rc<CodeRt>, tags: &[(u8, u32)]) -> Option<objs::Callee> {
@@ -291,7 +310,7 @@ impl Compiler {
         let id = self.eng.declare(&s)?;
         self.hold(co);
         let u = self.units.len() as u32;
-        self.units.push(Rc::new(Unit { code: co.clone(), gl: vec![], tags: tags.to_vec(), id: Some(id), at: 0, exits: vec![], runs: Cell::new(0), fuel: Cell::new(0), fails: Cell::new(0), refused: Cell::new(0), stub: false }));
+        self.units.push(Rc::new(Unit { code: co.clone(), gl: vec![], tags: tags.to_vec(), id: Some(id), at: 0, exits: vec![], runs: Cell::new(0), fuel: Cell::new(0), fails: Cell::new(0), refused: Cell::new(0), stub: false, lost: Cell::new(0), size: 0 }));
         self.funcs.insert(key, u);
         self.todo.push((u, tags.to_vec()));
         Some(u)
@@ -359,19 +378,24 @@ impl Compiler {
         let free = (id.is_some() && c.nfree > 0).then_some((c.free_base, c.nfree));
         let sig = match id { Some(_) => { let tags = self.units[unit as usize].tags.clone(); self.eng.signature(&Self::params(co, &tags), &[types::I64; 2]) } None => self.eng.entry_signature().ok_or("closed")? };
         let mut plan = Plan { code: co.clone(), live: flow::Live::new(c), func: id.is_some(), lo, hi, gl, gnow: now, gword: words, fb, bad, start, assume: Default::default(), unit, leaders, sites, free };
-        for _ in 0..24 {
+        let t0 = std::time::Instant::now();
+        for turn in 0..24 {
             let mut f = self.eng.function(sig.clone());
             let mut fcx = FunctionBuilderContext::new();
             let r = Gen::new(FunctionBuilder::new(&mut f, &mut fcx), self, vm, &mut plan).and_then(Gen::unit);
             let exits = match r { Ok(Some(x)) => x, Ok(None) => continue, Err(Bail(m)) => return Err(m.into()) };
             if std::env::var_os("PTL_PYJIT_IR").is_some() { eprintln!("{}", f.display()) }
             let id = match id { Some(i) => i, None => self.eng.declare(&sig).ok_or("declare")? };
+            let t1 = t0.elapsed();
+            let (ni, nb) = (f.dfg.num_insts(), f.dfg.num_blocks());
             self.eng.define(id, f)?;
+            if trace() { eprintln!("[jit]   {} {}..{}: {} turns, {ni} insts, {nb} blocks, {} exits, {} versions of {} blocks, build {t1:?}, compile {:?}", c.qualname, lo, hi, turn + 1, exits.len(), plan.assume.values().map(Vec::len).sum::<usize>(), plan.assume.len(), t0.elapsed() - t1) }
             let u = self.units.get_mut(unit as usize).and_then(Rc::get_mut).ok_or("unit in use")?;
             u.exits = exits;
             u.id = Some(id);
             u.gl = plan.gl;
             u.stub = stub;
+            u.size = ni as i64;
             return Ok(());
         }
         Err("types do not settle".into())
@@ -427,7 +451,7 @@ fn compilable(co: &CodeRt) -> bool {
 fn fits(co: &CodeRt) -> bool { let c = co.code(); compilable(co) && !(c.vararg || c.kwarg || c.is_gen || c.is_async) }
 
 /// What machine code can ask while it runs in a frame.
-struct Bridge<'a, 'h> { epoch: u64, vm: &'a mut Vm<'h>, f: Option<&'a mut Box<Frame>>, base: u64, err: Option<Box<Er>>, push: Option<Box<Frame>>, pc: usize }
+struct Bridge<'a, 'h> { vals: Vec<(u16, Away)>, epoch: u64, vm: &'a mut Vm<'h>, f: Option<&'a mut Box<Frame>>, base: u64, err: Option<Box<Er>>, push: Option<Box<Frame>>, pc: usize }
 
 impl Back for Bridge<'_, '_> {
     type Val = Val;
@@ -442,7 +466,7 @@ impl Back for Bridge<'_, '_> {
             self.err = Some(self.vm.error(crate::sym::s::TypeError, &format!("__init__() should return None, not '{t}'")));
             self.pc = usize::MAX;
             2
-        } else if what & W != 0 { self.make((what & !W) >> 1, what & 1 != 0, base, arg, ctx.tmp); 0 } else { self.one(what as u32 as usize, (what >> 32) as usize, base) };
+        } else if what & W != 0 { self.make((what & !W) >> 1, what & 1 != 0, base, arg, ctx.tmp); 0 } else { if arg != 0 { self.send_home(what >> 32, arg as usize - 1, base, ctx.dump) } self.one(what as u32 as usize, (what >> 32) as usize, base) };
         if let Some(c) = &mut self.vm.st.jit { c.sp = sp }
         self.vm.st.depth = depth;
         ctx.fuel = self.vm.st.fuel;
@@ -468,6 +492,17 @@ impl Bridge<'_, '_> {
         let c = vm.st.jit.as_mut()?;
         let at = (base - c.stack.as_ptr() as u64) as usize / 16;
         c.stack.get_mut(at + l)
+    }
+    /// Put the values machine code left in the dump area where they belong.
+    fn send_home(&mut self, unit: u64, exit: usize, base: u64, dump: u64) {
+        let Some(c) = self.vm.st.jit.as_ref() else { return };
+        let u = c.units[unit as usize].clone();
+        let at = (dump - c.dump.as_ptr() as u64) as usize / 8;
+        // references first: what a home releases may be what another value borrows
+        let mut vals = std::mem::take(&mut self.vals);
+        values(&u.exits[exit].items, &c.dump[at..], &mut vals);
+        for (l, v) in vals.drain(..) { if let Some(s) = Self::slot(self.vm, &mut self.f, self.base, base, unit, l as usize) { place(s, v) } }
+        self.vals = vals;
     }
     /// Make the object of a range or a range iterator.
     fn make(&mut self, l: u64, count: bool, base: u64, unit: u64, w: [u64; 4]) {
@@ -518,6 +553,32 @@ impl Bridge<'_, '_> {
     }
 }
 
+/// A value on its way home.
+enum Away { Val(Val), Walk(usize) }
+/// The values of `items`, from the words in `dump`.
+fn values(items: &[(u16, Item)], dump: &[u64], out: &mut Vec<(u16, Away)>) {
+    let mut at = 0;
+    let mut word = || { at += 1; dump[at - 1] };
+    for (l, k) in items {
+        let v = match k {
+            Item::Tag(t) => match *t {
+                tag::UNB => Val::Unbound, tag::NONE => Val::None, tag::BOOL => Val::bool(word() != 0), tag::INT => Val::Int(word() as i64), tag::FLOAT => Val::Float(Real::from_bits(word())),
+                t => ptl_pyjit::copy_of(t, word()),
+            },
+            Item::Range => { let (a, b, s) = (word() as i64, word() as i64, word() as i64); Val::Range(Rc::new(RangeObj { start: a, stop: b, step: s })) }
+            Item::Count => { let (a, n, s) = (word() as i64, word() as i64, word() as i64); Val::iter(It::Range(a, s, n)) }
+            Item::Walk => { out.push((*l, Away::Walk(word() as usize))); continue }
+        };
+        out.push((*l, Away::Val(v)));
+    }
+}
+fn place(s: &mut Val, v: Away) {
+    match v {
+        Away::Val(v) => *s = v,
+        Away::Walk(n) => if let Val::Iter(i) = s { if let It::List(_, at) = &mut *i.k.borrow_mut() { *at = n as _ } }
+    }
+}
+
 /// What a look at hot code led to.
 pub enum Hot { /// Go on in the interpreter.
     On, /// The frame changed (or the mode of the interpreter): start again from it.
@@ -549,7 +610,7 @@ impl<'h> Vm<'h> {
         self.st.jit.is_some()
     }
     fn look(&mut self, co: &CodeRt) {
-        if co.prof.borrow().is_none() { let n = co.ops().len(); *co.prof.borrow_mut() = Some(ptl_rt::sandbox::outside(|| Box::new(Prof { fb: vec![[0; 4]; n], bad: vec![false; n], stage: vec![], tries: vec![] }))) }
+        if co.prof.borrow().is_none() { let n = co.ops().len(); let mut loops: Vec<(u32, u32)> = vec![]; for (i, o) in co.ops().iter().enumerate() { if let Op::Loop { t } = o { match loops.iter_mut().find(|l| l.0 == *t) { Some(l) => l.1 = i as u32 + 1, None => loops.push((*t, i as u32 + 1)) } } } *co.prof.borrow_mut() = Some(ptl_rt::sandbox::outside(|| Box::new(Prof { fb: vec![[0; 4]; n], bad: vec![false; n], stage: vec![], tries: vec![], loops }))) }
         self.st.looking = 30_000;
     }
     /// A backward jump to `t` in hot code.
@@ -562,20 +623,11 @@ impl<'h> Vm<'h> {
         match stage {
             Some(Stage::Code(u)) => return self.run_loop(f, t, u),
             Some(Stage::Off) => { if self.st.looking == 0 { cool(4000) } return Ok(Hot::On) }
-            Some(Stage::Look(n)) if n > 0 => {
-                if let Some(p) = &mut *co.prof.borrow_mut() { p.set(t as u32, Stage::Look(n - 1)) }
-                if self.st.looking > 0 { return Ok(Hot::On) }
-                self.look(&co);
-                return Ok(Hot::Moved);
-            }
-            None => {
-                if !compilable(&co) || !self.jit_ready() { cool(1 << 30); return Ok(Hot::On) }
-                self.look(&co);
-                if let Some(p) = &mut *co.prof.borrow_mut() { p.set(t as u32, Stage::Look(LOOKS)) }
-                return Ok(Hot::Moved);
-            }
+            None if !compilable(&co) || !self.jit_ready() => { cool(1 << 30); return Ok(Hot::On) }
             _ => {}
         }
+        if self.st.looking == 0 { self.look(&co); }
+        if !co.prof.borrow_mut().as_mut().is_some_and(|p| p.turn(t as u32)) { return Ok(Hot::On) }
         let u = self.compile_loop(f, &co, t);
         if let Some(p) = &mut *co.prof.borrow_mut() { p.set(t as u32, u.map_or(Stage::Off, Stage::Code)) }
         self.st.looking = 0;
@@ -597,7 +649,7 @@ impl<'h> Vm<'h> {
             let start: Vec<Rs> = start.into_iter().enumerate().map(|(r, s)| if live.at(t, r) { s } else { Rs { heapy: true, ..DEAD } }).collect();
             let u = c.units.len() as u32;
             c.hold(co);
-            c.units.push(Rc::new(Unit { code: co.clone(), gl: vec![], tags: vec![], id: None, at: 0, exits: vec![], runs: Cell::new(0), fuel: Cell::new(0), fails: Cell::new(0), refused: Cell::new(0), stub: false }));
+            c.units.push(Rc::new(Unit { code: co.clone(), gl: vec![], tags: vec![], id: None, at: 0, exits: vec![], runs: Cell::new(0), fuel: Cell::new(0), fails: Cell::new(0), refused: Cell::new(0), stub: false, lost: Cell::new(0), size: 0 }));
             let r = if over() { Err("over the limit".into()) } else { c.generate(self, co, u, None, t, end, start, false) };
             let r2 = c.finish(self);
             if trace() { eprintln!("[jit] {} loop at {t} (line {}): {:?} {:?} {} bytes in {:?}", code.qualname, code.lines.get(t).map_or(0, |l| l.0), r, r2, c.eng.code_bytes, t0.elapsed()) }
@@ -607,7 +659,13 @@ impl<'h> Vm<'h> {
         self.st.jit = Some(c);
         r
     }
+    /// Count what the interpreter did since the unit was left.
+    fn since(&mut self) {
+        let fuel = self.st.fuel;
+        if let Some((u, _, at)) = self.st.jit.as_mut().and_then(|c| c.left.take()) { u.lost.set(u.lost.get() + (at - fuel).clamp(0, 20_000)) }
+    }
     fn context(&mut self) -> Option<Ctx> {
+        self.since();
         if ptl_rt::stack::low(700 << 10) { return None }
         self.st.jit.as_mut()?.mods.resize(self.st.mods.len(), 0);
         self.jit_globals();
@@ -631,7 +689,7 @@ impl<'h> Vm<'h> {
         let Some(unit) = self.st.jit.as_ref().and_then(|c| c.units.get(u as usize).cloned()) else { return Ok(Hot::On) };
         let base = f.regs.as_mut_ptr() as u64;
         let epoch = self.st.jit.as_ref().map_or(0, |c| c.epoch);
-        let mut b = Bridge { epoch, vm: self, f: Some(f), base, err: None, push: None, pc: usize::MAX };
+        let mut b = Bridge { vals: vec![], epoch, vm: self, f: Some(f), base, err: None, push: None, pc: usize::MAX };
         let r = Engine::run(unit.at, &mut ctx, &mut b, base);
         let (err, push, pc) = (b.err, b.push, b.pc);
         if r == tag::REFUSED as u64 {
@@ -651,6 +709,16 @@ impl<'h> Vm<'h> {
         let Some(mut c) = self.st.jit.take() else { return };
         let n = (ctx.rec - c.recs.as_ptr() as u64) as usize / std::mem::size_of::<Rec>();
         let mut init = false;
+        // references first: what a register lets go may be what another activation borrows
+        let mut all: Vec<Vec<(u16, Away)>> = (0..n).map(|i| {
+            let r = c.recs[i];
+            let mut out = vec![];
+            // (the record says where its words end)
+            let items = &c.units[r.unit as usize].exits[r.exit as usize].items;
+            let end = (r.dump - c.dump.as_ptr() as u64) as usize / 8;
+            values(items, &c.dump[end - items.iter().map(|x| x.1.words()).sum::<usize>()..end], &mut out);
+            out
+        }).collect();
         for i in (0..n).rev() {
             let r = c.recs[i];
             let u = c.units[r.unit as usize].clone();
@@ -667,16 +735,9 @@ impl<'h> Vm<'h> {
                 self.st.frames.push(old);
                 self.st.depth += 1;
             }
-            let mut at = (r.dump - c.dump.as_ptr() as u64) as usize / 8;
-            let mut word = || { at += 1; c.dump[at - 1] };
-            for (l, k) in &x.items {
-                let v = match k {
-                    Item::Tag(t) => match *t { tag::UNB => Val::Unbound, tag::NONE => Val::None, 2 => { word(); Val::NotImpl } 3 => { word(); Val::Ellipsis } tag::BOOL => Val::bool(word() != 0), tag::INT => Val::Int(word() as i64), tag::FLOAT => Val::Float(Real::from_bits(word())), tag::NFUNC => Val::NFunc(word()), 8 => Val::NMethod(Meth::from_bits(word())), _ => Val::Module(word()) },
-                    Item::Range => { let (a, b, s) = (word() as i64, word() as i64, word() as i64); Val::Range(Rc::new(RangeObj { start: a, stop: b, step: s })) }
-                    Item::Count => { let (a, n, s) = (word() as i64, word() as i64, word() as i64); Val::iter(It::Range(a, s, n)) }
-                };
-                let l = *l as usize;
-                if l < nregs { f.regs[l] = v } else { let old = std::mem::replace(&mut self.st.mods[u.code.module as usize].g[u.gl[l - nregs] as usize], v); drop(old) }
+            for (l, v) in std::mem::take(&mut all[i]) {
+                let l = l as usize;
+                place(if l < nregs { &mut f.regs[l] } else { &mut self.st.mods[u.code.module as usize].g[u.gl[l - nregs] as usize] }, v);
             }
             init = x.init;
             f.pc = if x.why == Why::Other && i == 0 && pc != usize::MAX { pc } else { x.pc as usize };
@@ -694,15 +755,21 @@ impl<'h> Vm<'h> {
         root.fuel.set(root.fuel.get() + spent);
         if trace() && matches!(x.why, Why::Guard | Why::Cold) && x.count.get() < 3 { eprintln!("[jit] {} leaves at {} {:?} ({:?}, line {})", u.code.code().qualname, x.pc, u.code.ops().get(x.pc as usize), x.why, u.code.code().lines.get(x.pc as usize).map_or(0, |l| l.0)) }
         if matches!(x.why, Why::Guard | Why::Cold) {
-            x.count.set(x.count.get() + 1);
+            let k = x.count.get() + 1;
+            x.count.set(k);
             root.fails.set(root.fails.get() + 1);
-            if x.count.get() > 12 {
+            // learn what comes next here
+            if k <= 6 { self.st.looking = self.st.looking.max(300) }
+            let (lost, fuel) = (root.lost.get() + 40, self.st.fuel);
+            root.lost.set(lost);
+            if let Some(c) = &mut self.st.jit { c.left = Some((root.clone(), at, fuel)) }
+            if k > 4 && lost > root.size * 100 {
                 let op = u.code.ops()[x.pc as usize];
                 if let Some(p) = &mut *u.code.prof.borrow_mut() { if x.why == Why::Guard { p.bad[x.pc as usize] = true } else if !flow::single(&op) && !matches!(op, Op::Jmp { .. } | Op::Loop { .. } | Op::Ret { .. }) { p.set(at, Stage::Off) } }
                 if !Rc::ptr_eq(&u, root) { self.drop_unit(&u, FUNC, "exits") }
                 return self.drop_unit(root, at, "exits");
             }
-            if root.fails.get() > 60 { return self.drop_unit(root, at, "many exits") }
+            if lost > root.size * 400 { return self.drop_unit(root, at, "many exits") }
         }
         if n == 100 && root.fuel.get() < 100 * 40 {
             if let Some(p) = &mut *root.code.prof.borrow_mut() { if trace() { eprintln!("[jit] {} at {at}: too short to pay", root.code.code().qualname) } p.set(at, Stage::Off) }
@@ -713,7 +780,7 @@ impl<'h> Vm<'h> {
         if at == FUNC || !u.tags.is_empty() { if let Some(c) = self.st.jit.as_mut() { c.funcs.retain(|_, x| !Rc::ptr_eq(&c.units[*x as usize], u)) } }
         if let Some(p) = &mut *u.code.prof.borrow_mut() {
             if matches!(p.stage(at), Some(Stage::Off)) { return }
-            let s = if p.again(at) { Stage::Look(LOOKS) } else { Stage::Off };
+            let s = if p.again(at) { Stage::Look(0) } else { Stage::Off };
             p.set(at, s);
         }
     }
@@ -728,19 +795,10 @@ impl<'h> Vm<'h> {
         let u = match stage {
             Some(Stage::Code(u)) => u,
             Some(Stage::Off) => { cool(4000); return Ok(Hot::On) }
-            Some(Stage::Look(k)) if k > 0 => {
-                if let Some(p) = &mut *co.prof.borrow_mut() { p.set(FUNC, Stage::Look(k - 1)) }
-                if self.st.looking == 0 { self.look(&co) }
-                return Ok(Hot::On);
-            }
-            None => {
-                let c = co.code();
-                if !fits(&co) || !c.simple || !self.jit_ready() { cool(1 << 30); return Ok(Hot::On) }
-                self.look(&co);
-                if let Some(p) = &mut *co.prof.borrow_mut() { p.set(FUNC, Stage::Look(LOOKS)) }
-                return Ok(Hot::On);
-            }
+            None if !fits(&co) || !co.code().simple || !self.jit_ready() => { cool(1 << 30); return Ok(Hot::On) }
             _ => {
+                if self.st.looking == 0 { self.look(&co) }
+                if !co.prof.borrow_mut().as_mut().is_some_and(|p| p.turn(FUNC)) { return Ok(Hot::On) }
                 let tags: Key = f.regs[a..a + n].iter().map(|v| (v.tag(), if let Val::Inst(i) = v { self.st.shapes.of(i) } else { 0 })).collect();
                 let Some(mut c) = self.st.jit.take() else { return Ok(Hot::On) };
                 let r = ptl_rt::sandbox::outside(|| {
@@ -774,7 +832,7 @@ impl<'h> Vm<'h> {
         let Some(mut ctx) = self.context() else { return Ok(Hot::On) };
         ctx.depth += 1;
         let epoch = self.st.jit.as_ref().map_or(0, |c| c.epoch);
-        let mut b = Bridge { epoch, vm: self, f: None, base: 0, err: None, push: None, pc: usize::MAX };
+        let mut b = Bridge { vals: vec![], epoch, vm: self, f: None, base: 0, err: None, push: None, pc: usize::MAX };
         let r = Engine::run(at, &mut ctx, &mut b, words.as_ptr() as u64);
         let (err, push, pc) = (b.err, b.push, b.pc);
         let spent = (self.st.fuel - ctx.fuel).max(0) as u64;
