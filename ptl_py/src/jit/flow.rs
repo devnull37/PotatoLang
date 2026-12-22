@@ -44,6 +44,7 @@ pub fn operands(op: &Op, f: &mut dyn FnMut(Reg, Use)) -> Option<()> {
         Op::Call { d, s, n } | Op::CallMethod { d, s, n, .. } | Op::CallKw { d, s, n, .. } => { many(f, s, n as u32 + 1, Take); f(d, Write) }
         Op::CallEx { d, f: g, a, k } => { f(g, Read); f(a, Read); f(k, Take); f(d, Write) }
         Op::Ret { a } => f(a, Read),
+        Op::Yield { d, a } => { f(a, Read); f(d, Write) }
         Op::GetIter { d, a } | Op::GetAwaitable { d, a } | Op::GetYieldFromIter { d, a } | Op::GetAiter { d, a } | Op::GetAnext { d, a } => { f(a, Read); f(d, Write) }
         Op::ForIter { d, it, .. } => { f(it, Read); f(d, Write) }
         Op::ForPair { a, b, it, .. } => { f(it, Read); f(a, Write); f(b, Write) }
@@ -71,7 +72,7 @@ pub fn operands(op: &Op, f: &mut dyn FnMut(Reg, Use)) -> Option<()> {
 }
 /// Whether the interpreter can do this one instruction for machine code and come back.
 pub fn single(op: &Op) -> bool {
-    !matches!(op, Op::Ret { .. } | Op::CallEx { .. } | Op::GetAwaitable { .. } | Op::GetAiter { .. } | Op::GetAnext { .. } | Op::ExcMatch { .. } | Op::Jmp { .. } | Op::Loop { .. })
+    !matches!(op, Op::Ret { .. } | Op::Yield { .. } | Op::CallEx { .. } | Op::GetAwaitable { .. } | Op::GetAiter { .. } | Op::GetAnext { .. } | Op::ExcMatch { .. } | Op::Jmp { .. } | Op::Loop { .. })
         && operands(op, &mut |_, _| {}).is_some()
 }
 /// Where `op` can jump to.

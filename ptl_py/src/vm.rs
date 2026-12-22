@@ -370,7 +370,7 @@ impl<'h> Vm<'h> {
     fn code_rt(unit: &Arc<Unit>, idx: usize, module: u32, siblings: &crate::val::CodeSet) -> Rc<CodeRt> {
         if let Some(Some(c)) = siblings.borrow().get(idx) { return c.clone() }
         let c = &unit.codes[idx];
-        let rt = Rc::new(CodeRt { unit: unit.clone(), idx, module, consts: c.consts.iter().map(const_val).collect(), hints: vec![std::cell::Cell::new(0); c.ops.len()], siblings: siblings.clone(), heat: std::cell::Cell::new(crate::jit::warm()), prof: Default::default() });
+        let rt = Rc::new(CodeRt { unit: unit.clone(), idx, module, consts: c.consts.iter().map(const_val).collect(), hints: vec![std::cell::Cell::new(0); c.ops.len()], siblings: siblings.clone(), gen_unit: Default::default(), heat: std::cell::Cell::new(crate::jit::warm()), prof: Default::default() });
         let mut all = siblings.borrow_mut();
         // (empty again when another copy of the session ended)
         if all.is_empty() { all.resize(unit.codes.len(), None) }
@@ -590,6 +590,8 @@ impl<'h> Vm<'h> {
             }
             GenState::Suspended => {}
         }
+        #[cfg(feature = "jit")]
+        if let (Ok(Val::None), true) = (&send, g.code.gen_unit.get() != 0) { if let Some(r) = self.gen_run(g) { return r } }
         // a generator that cannot start its frame stays as it is
         if self.st.depth >= self.st.limit { return self.recursion() }
         self.nested(|_| Ok(()))?;
@@ -820,11 +822,16 @@ impl<'h> Vm<'h> {
     pub fn run(&mut self, first: Box<Frame>) -> R<Val> {
         let floor = self.st.frames.len();
         if self.st.depth >= self.st.limit { return self.recursion() }
+        self.run_from(first, floor, None)
+    }
+    /// The same, down to `floor` frames, for a frame in the middle of something: `start` is what
+    /// just happened there.
+    pub fn run_from(&mut self, first: Box<Frame>, floor: usize, mut start: Option<R<Flow>>) -> R<Val> {
         self.st.depth += 1;
         let mut f = first;
         if self.st.prof.is_some() { self.profile_call(&f.code) }
         loop {
-            let r = if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { Err(Box::new(Er::Exc(e))) } else if self.st.looking > 0 { self.step::<NOTE>(&mut f) } else { self.step::<RUN>(&mut f) };
+            let r = if let Some(r) = start.take() { r } else if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { Err(Box::new(Er::Exc(e))) } else if self.st.looking > 0 { self.step::<NOTE>(&mut f) } else { self.step::<RUN>(&mut f) };
             match r {
                 Ok(Flow::Push(new)) => {
                     if self.st.depth >= self.st.limit {
@@ -1594,6 +1601,12 @@ impl<'h> Vm<'h> {
                             }
                         }
                         // (at the depth limit `next` raises and leaves the generator as it was)
+                        #[cfg(feature = "jit")]
+                        Val::Gen(g) if g.code.gen_unit.get() != 0 && g.state.get() == GenState::Suspended && g.kind == Bt::Generator => {
+                            let g = g.clone();
+                            f.pc = pc;
+                            match tri!(self.next(&Val::Gen(g))) { Some(v) => Some(v), None => { pc = t as usize; continue } }
+                        }
                         Val::Gen(g) if g.kind == Bt::Generator && matches!(g.state.get(), GenState::New | GenState::Suspended) && self.st.depth < self.st.limit => {
                             let g = g.clone();
                             let fr = g.frame.borrow_mut().take();

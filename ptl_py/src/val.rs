@@ -691,6 +691,8 @@ pub struct CodeRt {
     pub siblings: CodeSet,
     /// Work done in loops and calls of this code, about in instructions.
     pub heat: Cell<i32>,
+    /// Machine code for a generator: its unit, plus one (0: none).
+    pub gen_unit: Cell<u32>,
     /// What the compiler knows about it, once it is hot.
     pub prof: crate::jit::ProfCell,
 }
@@ -989,7 +991,7 @@ pub enum It {
 }
 pub struct TeeObj { pub it: Val, pub buf: RefCell<VecDeque<Val>>, pub base: Cell<usize> }
 pub struct IterObj { pub k: RefCell<It>, pub t: Bt, pub name: &'static str }
-impl It { pub const LIST: u64 = 1; pub const RANGE: u64 = 7; }
+impl It { pub const LIST: u64 = 1; pub const TUPLE: u64 = 3; pub const RANGE: u64 = 7; }
 impl Drop for IterObj { fn drop(&mut self) { bury(std::mem::replace(self.k.get_mut(), It::Done)) } }
 
 // ---------------------------------------------------------------------------------------- the rest

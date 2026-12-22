@@ -80,6 +80,8 @@ pub mod nat {
     pub const SLICE: u64 = 16 << 56;
     /// `a[b:c:d] = e`: list, slice, value.
     pub const SET_SPAN: u64 = 17 << 56;
+    /// The next value of a generator (3: it ended).
+    pub const GEN: u64 = 18 << 56;
 }
 pub const BINOPS: [BinOp; 13] = [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::FloorDiv, BinOp::Mod, BinOp::Pow, BinOp::Shl, BinOp::Shr, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::MatMul];
 
@@ -323,6 +325,11 @@ impl Bridge<'_, '_> {
             nat::CONCAT => { let len: usize = a.iter().map(|v| v.as_str().map_or(0, |t| t.s.len())).sum(); if a.iter().all(|v| v.as_str().is_some()) { vm.st.fuel -= len as i64 / 64 } let mut t = String::with_capacity(len); for v in a { let Some(x) = v.as_str() else { return 1 }; t.push_str(&x.s) } Ok(Val::string(t)) }
             nat::HAS => { if !matches!(a[0], Val::Str(_) | Val::Range(_) | Val::Bytes(_)) || !flat(&a[1], 0) { return 1 } vm.contains(&a[0], &a[1]).map(Val::bool) }
             nat::CLASS => { if !a.iter().all(|x| flat(x, 2) || matches!(x, Val::Dict(_) | Val::Set(_) | Val::List(_) | Val::Tuple(_)) && low != s::str_ as u64 && low != s::set as u64 && low != s::frozenset as u64 && low != s::dict as u64 && low != s::bool_ as u64) { return 1 } let c = crate::obj::builtin_class(low as Sym); vm.call(&Val::Class(c), a, NO_KW) }
+            nat::GEN => {
+                let r = vm.next(&a[0]);
+                ctx.fuel = vm.st.fuel;
+                return match r { Ok(Some(v)) => { ctx.give(0, v); 0 } Ok(None) => 3, Err(e) => self.outcome(ctx, Err(e)) };
+            }
             nat::SLICE => Ok(Val::Slice(Rc::new(SliceObj { a: a[0].clone(), b: a[1].clone(), c: a[2].clone() }))),
             nat::SET_SPAN => {
                 let part = |v: &Val| matches!(v, Val::Int(_) | Val::None);

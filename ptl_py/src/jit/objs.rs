@@ -1099,6 +1099,26 @@ impl Gen<'_, '_, '_> {
         self.go(end);
         Ok(())
     }
+    /// The next value of a generator.
+    pub fn next_yield(&mut self, _op: Op, d: Reg, x: V, t: usize, want: u8) -> G<()> {
+        self.publish()?;
+        let r = self.send(nat::GEN, &[x])?;
+        self.reload_globals();
+        self.forget_globals();
+        self.fuel_in();
+        let (odd, fine, end) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(r, odd, &[], fine, &[]);
+        self.go(odd);
+        let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
+        let e = self.b.ins().icmp_imm_u(IntCC::Equal, r, 3);
+        self.b.ins().brif(e, end, &[], x, &[]);
+        self.go(end);
+        self.goto(t)?;
+        self.go(fine);
+        let (t, v) = (self.load(types::I64, self.ctx, off::TMP), self.load(types::I64, self.ctx, off::TMP + 8));
+        self.result(d, t, v, want);
+        Ok(())
+    }
     /// A new list, tuple, dict or set of registers.
     pub fn build(&mut self, op: Op, d: Reg, sr: Reg, n: usize) -> G<()> {
         let kind = match op { Op::List { .. } => nat::LIST, Op::Tuple { .. } => nat::TUPLE, Op::Dict { .. } => nat::DICT, Op::Set { .. } => nat::SET, _ => return self.slow(op, None) };
