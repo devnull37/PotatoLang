@@ -361,6 +361,8 @@ impl Bridge<'_, '_> {
                 if !quiet(a, n) { return 1 }
                 vm.call_native_method(&a[0], n, &a[1..], NO_KW)
             }
+            // (an exception: the compiler looked at what its class does)
+            nat::BOUND if matches!(a[0], Val::Class(_)) => vm.call(&a[0], &a[1..], NO_KW),
             nat::BOUND => {
                 let Val::Bound(b) = &a[0] else { return 1 };
                 let Val::NMethod(m) = &b.f else { return 1 };

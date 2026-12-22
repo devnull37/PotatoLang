@@ -742,7 +742,7 @@ impl<'h> Vm<'h> {
     fn handled(&self, f: &Frame) -> Option<Val> {
         f.excs.last().or_else(|| self.st.frames.iter().rev().find_map(|f| f.excs.last())).cloned()
     }
-    fn set_context(&self, e: &Val, f: &Frame) {
+    pub fn set_context(&self, e: &Val, f: &Frame) {
         let Some(c) = self.handled(f) else { return };
         if c.is(e) { return }
         if let Val::Inst(i) = e { if let Load::Exc(d) = &i.load { let mut d = d.borrow_mut(); if d.context.is_none() { d.context = Some(c.clone()); drop(d); i.note(&c) } } }
@@ -974,6 +974,21 @@ impl<'h> Vm<'h> {
         }
         pos
     }
+    /// `e` was raised at instruction `at` of `co`: note that place. `f`: the frame that knows which
+    /// exceptions are handled now.
+    pub fn mark(&mut self, e: &mut Box<Er>, co: &Rc<CodeRt>, at: usize, f: &Frame) {
+        let c = co.code();
+        let Er::Exc(x) = &**e else { return };
+        if let Val::Inst(i) = x { if let Load::Exc(d) = &i.load {
+            let fresh = d.borrow().tb.is_empty();
+            if fresh { self.set_context(x, f) }
+            if fresh { self.st.trace.clear() }
+        } }
+        let pos = c.lines.get(at).copied().unwrap_or((0, 0));
+        let pos = if c.inner.is_empty() { pos } else { self.leave_inner(co, at, pos, e) };
+        // (a bare `raise` adds no entry)
+        if !matches!(c.ops.get(at), Some(Op::RaiseBare | Op::Reraise { .. })) || matches!(&**e, Er::Exc(x) if self.untraced(x)) { self.trace_note(e, co, if co.idx == co.unit.main { "<module>".into() } else { c.name_text(&self.st.names) }, pos) }
+    }
     #[cold]
     #[inline(never)]
     pub fn unwind(&mut self, f: &mut Box<Frame>, mut e: Box<Er>, floor: usize) -> R<bool> {
@@ -981,17 +996,7 @@ impl<'h> Vm<'h> {
             let co = f.code.clone();
             let c = co.code();
             let at = f.pc.saturating_sub(1);
-            if let Er::Exc(x) = &*e {
-                if let Val::Inst(i) = x { if let Load::Exc(d) = &i.load {
-                    let fresh = d.borrow().tb.is_empty();
-                    if fresh { self.set_context(x, f) }
-                    if fresh { self.st.trace.clear() }
-                } }
-                let pos = c.lines.get(at).copied().unwrap_or((0, 0));
-                let pos = if c.inner.is_empty() { pos } else { self.leave_inner(&co, at, pos, &mut e) };
-                // (a bare `raise` adds no entry)
-                if !matches!(c.ops.get(at), Some(Op::RaiseBare | Op::Reraise { .. })) || matches!(&*e, Er::Exc(x) if self.untraced(x)) { self.trace_note(&e, &co, if co.idx == co.unit.main { "<module>".into() } else { c.name_text(&self.st.names) }, pos) }
-            }
+            self.mark(&mut e, &co, at, f);
             if let Er::Exc(x) = &*e {
                 let h = c.handlers.iter().filter(|h| (h.start as usize) <= at && at < h.end as usize).max_by_key(|h| h.depth);
                 if let Some(h) = h {

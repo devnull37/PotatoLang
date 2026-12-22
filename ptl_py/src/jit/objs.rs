@@ -499,6 +499,12 @@ impl Gen<'_, '_, '_> {
     fn instance(&mut self, op: Op, d: Reg, sr: Reg, n: usize, kws: &[Sym], root: u32) -> G<()> {
         let Some(class) = self.vm.st.shapes.get(root).map(|s| s.class.clone()) else { return self.slow(op, None) };
         let f = self.c.fact(self.vm, &class, s::__init__);
+        if class.native == Bt::Exc && !(f.new || f.abstract_ || f.meta) && kws.is_empty() && !matches!(f.val, Some(Val::Func(_))) {
+            let Some(mut a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
+            let c = self.read(sr, tag::CLASS)?;
+            a.insert(0, c);
+            return self.native(op, Some(d), nat::BOUND, &a, true, (sr, n + 1));
+        }
         if class.native != Bt::Object || f.new || f.abstract_ || f.meta || class.del.get() { return self.slow(op, None) }
         let Some(a) = self.args(sr + 1, n)? else { return self.slow(op, None) };
         let me = V { t: tag::INST, v: self.ctx, known: Known::Shape(root), loc: self.loc(sr), lit: None };
@@ -582,8 +588,19 @@ impl Gen<'_, '_, '_> {
         let x = self.exit(self.pc + 1, Why::Wait, self.rest, None);
         if init { let id = self.pending_id(x); self.exits[id].init = true }
         let cont = self.b.create_block();
+        let odd = self.cold();
+        let gone = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, t, tag::EXIT as i64);
+        self.b.ins().brif(gone, odd, &[], cont, &[]);
+        self.go(odd);
+        // (or an exception left it)
+        let threw = self.b.create_block();
         let gone = self.b.ins().icmp_imm_u(IntCC::Equal, t, tag::EXIT as i64);
-        self.b.ins().brif(gone, x, &[], cont, &[]);
+        self.b.ins().brif(gone, x, &[], threw, &[]);
+        self.go(threw);
+        self.store(depth, self.ctx, off::DEPTH);
+        let y = self.exit(self.pc + 1, Why::Other, self.rest, None);
+        let two = self.k(2);
+        self.failed(two, y, None)?;
         self.go(cont);
         self.store(depth, self.ctx, off::DEPTH);
         let (t, v) = if let Post::Rest(w, x, y) = post { self.rest(t, v, w, x, y)? } else { (t, v) };

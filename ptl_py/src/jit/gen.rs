@@ -7,7 +7,7 @@
 //! again and carries the values that are not at home: the interpreter goes on from there.
 use super::flow::{self, Live, Use};
 use super::host::{leaf, nat};
-use super::{tag, At, Compiler, Exit, Item, Known, Site, Why, W_CATCH, W_MAT, W_REFILL};
+use super::{tag, At, Compiler, Exit, Item, Known, Site, Why, W_CATCH, W_MAT, W_RAISE, W_REFILL, W_THROW};
 use crate::vm::Vm;
 use crate::ast::{BinOp, CmpOp, UnOp};
 use crate::comp::{Op, Reg, CONST, GLOBAL};
@@ -524,6 +524,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     pub fn failed(&mut self, r: Value, x: Block, fuel: Option<Value>) -> G<()> {
         let c = self.p.code.clone();
         let h = c.code().handlers.iter().filter(|h| (h.start as usize) <= self.pc && self.pc < h.end as usize).max_by_key(|h| h.depth).copied();
+        if h.is_none() && self.p.func { return self.throw(r, x, fuel) }
         let Some(h) = h.filter(|h| { let t = h.target as usize; !self.p.func && t >= self.p.lo && t < self.p.hi && self.p.fb[t][0] != 0 }) else { self.b.ins().jump(x, &[]); return Ok(()) };
         let keep = self.st.clone();
         let mine = self.cold();
@@ -544,6 +545,57 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         self.goto(h.target as usize)?;
         self.rest = rest;
         self.st = keep;
+        Ok(())
+    }
+    /// The engine answered `r`, not 0, in a function without a handler for it: an exception leaves the
+    /// function.
+    fn throw(&mut self, r: Value, x: Block, fuel: Option<Value>) -> G<()> {
+        let keep = self.st.clone();
+        let mine = self.cold();
+        let e = self.b.ins().icmp_imm_u(IntCC::Equal, r, 2);
+        self.b.ins().brif(e, mine, &[], x, &[]);
+        self.go(mine);
+        let was = self.b.use_var(self.fuel);
+        match fuel { Some(f) => self.b.def_var(self.fuel, f), None => self.spend(-self.rest) }
+        self.fuel_out();
+        let r = self.call_host(W_THROW, self.p.unit as u64 | (self.pc as u64 + 1) << 32);
+        self.b.def_var(self.fuel, was);
+        let ok = self.b.create_block();
+        self.b.ins().brif(r, x, &[], ok, &[]);
+        self.go(ok);
+        self.empty()?;
+        let (t, z) = (self.k(tag::THREW as i64), self.k(0));
+        self.b.ins().return_(&[t, z]);
+        self.st = keep;
+        Ok(())
+    }
+    /// The activation ends: borrowed values just end; globals go home; the homes let go.
+    fn empty(&mut self) -> G<()> {
+        for l in 0..self.n { let h = self.st[l].heapy; self.st[l] = Rs { heapy: h, ..DEAD } }
+        self.publish()?;
+        for l in 0..self.n { if self.st[l].heapy { let z = self.k(0); self.put_home(l, z, z, true) } }
+        self.store(self.base, self.ctx, off::SP);
+        Ok(())
+    }
+    /// Raise the value in register `a`.
+    fn raise(&mut self, a: Reg) -> G<()> {
+        let x = self.read(a, self.p.fb[self.pc][1])?;
+        let (t, v) = if x.t == tag::VIRT { return self.leave(Why::Cold) } else { self.open(x) };
+        let (own, end) = (self.b.create_block(), self.b.create_block());
+        let c = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, t, tag::STR as i64);
+        self.b.ins().brif(c, own, &[], end, &[]);
+        self.go(own);
+        self.inc(v);
+        self.b.ins().jump(end, &[]);
+        self.go(end);
+        self.store(t, self.ctx, off::TMP);
+        self.store(v, self.ctx, off::TMP + 8);
+        self.fuel_out();
+        let r = self.call_host(W_RAISE, 0);
+        self.fuel_in();
+        let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
+        self.failed(r, x, None)?;
+        self.pc = usize::MAX;
         Ok(())
     }
     /// Leave before this instruction, always.
@@ -1042,6 +1094,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 }
             }
             Op::Raise { .. } | Op::RaiseFrom { .. } | Op::RaiseBare | Op::Reraise { .. } | Op::AssertFail { .. } => {
+                if let (Op::Raise { a, .. }, true) = (op, self.p.func) { return self.raise(a) }
                 if !self.p.func { self.slow(op, None)? }
                 return self.leave(Why::Cold);
             }
@@ -1497,6 +1550,11 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 let Some(a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
                 return self.native(op, Some(d), nat::CLASS | c as u64, &a, false, (sr, n + 1));
             }
+            Known::Class(c) if n <= 3 && !matches!(c, s::BaseExceptionGroup | s::ExceptionGroup) && crate::obj::builtin_class(c).is_exc() => {
+                let Some(mut a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
+                a.insert(0, f);
+                return self.native(op, Some(d), nat::BOUND, &a, true, (sr, n + 1));
+            }
             _ => {}
         }
         self.call_object(op, d, sr, n, &[])
@@ -1522,11 +1580,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             let v = self.bits(x.t, x.v);
             (self.k(x.t as i64), v)
         };
-        // borrowed values just end; globals go home; the homes let go
-        for l in 0..self.n { let h = self.st[l].heapy; self.st[l] = Rs { heapy: h, ..DEAD } }
-        self.publish()?;
-        for l in 0..self.n { if self.st[l].heapy { let z = self.k(0); self.put_home(l, z, z, true) } }
-        self.store(self.base, self.ctx, off::SP);
+        self.empty()?;
         let f = self.b.use_var(self.fuel);
         self.store(f, self.ctx, off::FUEL);
         self.b.ins().return_(&[t, v]);

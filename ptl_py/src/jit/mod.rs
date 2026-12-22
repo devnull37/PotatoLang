@@ -55,6 +55,8 @@ pub mod tag {
     pub const EXIT: u8 = 200;
     pub const REFUSED: u8 = 201;
     pub const YIELDED: u8 = 202;
+    /// An exception left the activation; its registers are empty.
+    pub const THREW: u8 = 203;
 }
 const W: u64 = 1 << 63;
 pub const W_REFILL: u64 = W | 1 << 62;
@@ -63,6 +65,11 @@ pub const W_MAT: u64 = W;
 pub const W_BADINIT: u64 = W | 1 << 61;
 /// The error at instruction `arg` - 1 of the frame goes to its handler. 0: it is there.
 pub const W_CATCH: u64 = W | 3 << 60;
+/// The value in `tmp` is raised.
+pub const W_RAISE: u64 = W | 5 << 60;
+/// The error at instruction `arg` >> 32 (- 1) of the function in unit `arg` leaves it. 0: noted; else it is
+/// no exception.
+pub const W_THROW: u64 = W | 6 << 60;
 /// The truth of the value in `tmp`: 0, 1, or 2: an error.
 pub const W_TRUTH: u64 = W | 1 << 60;
 
@@ -545,7 +552,7 @@ fn compilable(co: &CodeRt) -> bool {
 fn fits(co: &CodeRt) -> bool { let c = co.code(); compilable(co) && !(c.vararg || c.kwarg || c.is_gen || c.is_async) }
 
 /// What machine code can ask while it runs in a frame.
-struct Bridge<'a, 'h> { vals: Vec<(u16, Away)>, epoch: u64, vm: &'a mut Vm<'h>, f: Option<&'a mut Box<Frame>>, base: u64, err: Option<Box<Er>>, push: Option<Box<Frame>>, pc: usize }
+struct Bridge<'a, 'h> { vals: Vec<(u16, Away)>, epoch: u64, vm: &'a mut Vm<'h>, f: Option<&'a mut Box<Frame>>, base: u64, err: Option<Box<Er>>, push: Option<Box<Frame>>, pc: usize, up: Option<&'a Frame> }
 
 impl Back for Bridge<'_, '_> {
     type Val = Val;
@@ -567,6 +574,23 @@ impl Back for Bridge<'_, '_> {
                     match self.vm.unwind(f, e, 0) { Ok(_) => 0, Err(e) => { self.err = Some(e); 2 } }
                 }
                 (e, _) => { self.err = e; 2 }
+            }
+        } else if what == W_RAISE {
+            let v: Val = ctx.take();
+            self.pc = usize::MAX;
+            self.err = Some(match self.vm.make_exc(&v) { Ok(e) => { if let Some(f) = self.f.as_deref().map(|f| &**f).or(self.up) { self.vm.set_context(&e, f) } Box::new(Er::Exc(e)) } Err(e) => e });
+            2
+        } else if what == W_THROW {
+            let code = self.vm.st.jit.as_ref().map(|c| c.units[arg as u32 as usize].code.clone());
+            match (self.err.take(), code, self.f.as_deref().map(|f| &**f).or(self.up)) {
+                (Some(mut e), Some(co), Some(f)) if matches!(*e, Er::Exc(_)) => {
+                    let pc = if self.pc == usize::MAX { (arg >> 32) as usize } else { self.pc };
+                    self.pc = usize::MAX;
+                    self.vm.mark(&mut e, &co, pc.saturating_sub(1), f);
+                    self.err = Some(e);
+                    0
+                }
+                (e, _, _) => { self.err = e; 2 }
             }
         } else if what & W != 0 { self.make(what & !W, arg >> 32, base, arg & 0xffff_ffff, ctx.tmp); 0 } else { if arg != 0 { self.send_home(what >> 32, arg as usize - 1, base, ctx.dump) } self.one(what as u32 as usize, (what >> 32) as usize, base) };
         self.leave(ctx, saved);
@@ -598,7 +622,7 @@ impl Bridge<'_, '_> {
         ctx.depth += 1;
         ctx.tmp[0] = f.pc as u64;
         let (base, fuel, sp) = (f.regs.as_mut_ptr() as u64, ctx.fuel, ctx.sp);
-        let mut b = Bridge { vals: vec![], epoch: self.epoch, vm: self.vm, f: Some(&mut f), base, err: None, push: None, pc: usize::MAX };
+        let mut b = Bridge { vals: vec![], epoch: self.epoch, vm: self.vm, f: Some(&mut f), base, err: None, push: None, pc: usize::MAX, up: None };
         let r = Engine::run(at, ctx, &mut b, base);
         let out = (b.err, b.push, b.pc);
         ctx.depth -= 1;
@@ -866,7 +890,7 @@ impl<'h> Vm<'h> {
         let base = f.regs.as_mut_ptr() as u64;
         let epoch = self.st.jit.as_ref().map_or(0, |c| c.epoch);
         let apart = self.take_apart(f, &unit.walks);
-        let mut b = Bridge { vals: vec![], epoch, vm: self, f: Some(f), base, err: None, push: None, pc: usize::MAX };
+        let mut b = Bridge { vals: vec![], epoch, vm: self, f: Some(f), base, err: None, push: None, pc: usize::MAX, up: None };
         let r = if apart == unit.walks.len() { Engine::run(unit.at, &mut ctx, &mut b, base) } else { tag::REFUSED as u64 };
         let (err, push, pc) = (b.err, b.push, b.pc);
         if r == tag::REFUSED as u64 {
@@ -896,7 +920,7 @@ impl<'h> Vm<'h> {
         ctx.tmp[0] = f.pc as u64;
         let base = f.regs.as_mut_ptr() as u64;
         let epoch = self.st.jit.as_ref().map_or(0, |c| c.epoch);
-        let mut b = Bridge { vals: vec![], epoch, vm: self, f: Some(&mut f), base, err: None, push: None, pc: usize::MAX };
+        let mut b = Bridge { vals: vec![], epoch, vm: self, f: Some(&mut f), base, err: None, push: None, pc: usize::MAX, up: None };
         let r = Engine::run(unit.at, &mut ctx, &mut b, base);
         let (err, push, pc) = (b.err, b.push, b.pc);
         if r == tag::YIELDED as u64 {
@@ -1082,10 +1106,17 @@ impl<'h> Vm<'h> {
         let Some(mut ctx) = self.context() else { return Ok(Hot::On) };
         ctx.depth += 1;
         let epoch = self.st.jit.as_ref().map_or(0, |c| c.epoch);
-        let mut b = Bridge { vals: vec![], epoch, vm: self, f: None, base: 0, err: None, push: None, pc: usize::MAX };
+        let mut b = Bridge { vals: vec![], epoch, vm: self, f: None, base: 0, err: None, push: None, pc: usize::MAX, up: Some(f) };
         let r = Engine::run(at, &mut ctx, &mut b, words.as_ptr() as u64);
         let (err, push, pc) = (b.err, b.push, b.pc);
         let spent = (self.st.fuel - ctx.fuel).max(0) as u64;
+        if r == tag::THREW as u64 {
+            self.st.fuel = ctx.fuel;
+            for r in &mut f.regs[a..a + n] { *r = Val::Unbound }
+            unit.runs.set(unit.runs.get().saturating_add(1));
+            if let Some(e) = err { return Err(e) }
+            return Ok(Hot::Moved);
+        }
         if r != tag::EXIT as u64 {
             self.st.fuel = ctx.fuel;
             let v: Val = ctx.take();
