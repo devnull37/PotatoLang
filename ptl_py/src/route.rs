@@ -163,6 +163,11 @@ impl<'a> A<'a> {
         self.bound(body, &mut globals)?;
         globals.extend(inputs.iter().map(|i| i.0));
         for n in globals.iter().chain(self.funs.iter().flat_map(|f| &f.locals)) { need(!self.by_name.contains_key(n) && !is_builtin(self.n(*n)))? }
+        // the last expression is the result, but None leaves that to a global `result`
+        if let Some(S { k: Sk::Expr(e), .. }) = body.last() {
+            need(!matches!(e.k, Ek::Const(K::Str(_))))?;
+            if globals.iter().any(|n| self.n(*n) == "result") { need(!matches!(e.k, Ek::Call(..) | Ek::IfExp(_) | Ek::Bool(..)) || self.is_call(e, &["print", "len", "sum", "str", "sorted", "round"]))? }
+        }
         for (n, e) in inputs { let k = self.kind(e)?; self.kinds.insert((0, *n), k); }
         // what every name can hold
         for round in 0.. {

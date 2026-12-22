@@ -444,7 +444,24 @@ pub fn value_json(v: &Value) -> String {
         Value::Int(n) => n.to_string(),
         Value::Float(f) if f.is_finite() => ptl_rt::fmt::float_repr(*f),
         Value::Str(s) => jstr(s.as_str()),
-        _ => json::dumps_default(v).unwrap_or_else(|_| jstr(&ptl_rt::fmt::repr(v))),
+        _ => {
+            let t = json::dumps_default(v);
+            // JSON has no infinity or NaN: such a value goes out as text
+            match t { Ok(t) if !(t.contains("Infinity") || t.contains("NaN")) || finite(v) => t, _ => jstr(&ptl_rt::fmt::repr(v)) }
+        }
+    }
+}
+
+/// Every float in plain data is finite.
+fn finite(v: &Value) -> bool {
+    match v {
+        Value::Float(f) => f.is_finite(),
+        Value::List(l) => l.iter().all(|v| finite(&v)),
+        Value::Tuple(t) => t.iter().all(finite),
+        Value::Dict(d) => d.iter().all(|(k, v)| finite(&k) && finite(&v)),
+        Value::Record(r) => r.fields().all(|(_, v)| finite(v)),
+        Value::Tensor(_) => false,
+        _ => true,
     }
 }
 

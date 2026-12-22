@@ -3004,8 +3004,9 @@ impl<'a> Emitter<'a> {
     fn simple(&mut self, s: &Stmt, toks: &[Tok]) {
         let at = Self::at(&s.head);
         let w = toks[0].name().unwrap_or("");
-        // Docstrings and bare string statements.
-        if toks.iter().all(|t| t.k == K::Str) {
+        // Docstrings and bare string statements. An f-string runs code, and can be the result.
+        let formats = |t: &Tok| t.text.split(['"', '\'']).next().is_some_and(|p| p.contains(['f', 'F']));
+        if toks.iter().all(|t| t.k == K::Str && !formats(t)) {
             return; // a docstring (Yukon blocks may be empty)
         }
         match w {

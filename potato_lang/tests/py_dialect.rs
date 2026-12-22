@@ -734,6 +734,21 @@ fn result_capture_and_inputs_work_in_python() {
     let r = sb.eval("xs = [i for i in ids]\nresult = {\"n\": len(xs)}\n");
     assert!(r.ok, "{}", r.to_json());
     assert_eq!(r.result_json, "{\"n\": 2}");
+    // both engines give the same result
+    for (code, want) in [
+        ("result = {\"mean\": 2.5}\nlog = []\nlog.append(\"done\")\n", "{\"mean\": 2.5}"),
+        ("result = 4\nprint(result)\n", "4"),
+        ("result = 4\nlen([1, 2])\n", "2"),
+        ("[1.5, float(\"inf\")]\n", "\"[1.5, inf]\""),
+        ("class A: pass\n[1.5, float(\"inf\")]\n", "\"[1.5, inf]\""),
+        ("[\"Infinity\", 1.0]\n", "[\"Infinity\", 1.0]"),
+        ("x = 1\nf\"got {x}\"\n", "\"got 1\""),
+        ("x = 1\nx + 1\n\"text\"\n", "\"text\""),
+    ] {
+        let r = sb.eval(code);
+        assert!(r.ok, "{}", r.to_json());
+        assert_eq!(r.result_json, want, "{code}");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -337,29 +337,61 @@ impl Vm<'_> {
         (best.0 > 0 && best.0 <= 1 + word.len() / 4).then(|| format!("did you mean `{}`?", best.1))
     }
     /// The text CPython prints for an uncaught exception.
-    pub fn traceback(&mut self, e: &Val) -> R<String> { self.traceback_of(e, &mut vec![]) }
-    fn traceback_of(&mut self, e: &Val, seen: &mut Vec<u32>) -> R<String> {
-        let Val::Inst(i) = e else { return Ok(String::new()) };
-        seen.push(i.id);
-        let new = |c: &Val, seen: &[u32]| matches!(c, Val::Inst(i) if !seen.contains(&i.id) && seen.len() < 60);
-        let Load::Exc(d) = &i.load else { return Ok(String::new()) };
+    pub fn traceback(&mut self, e: &Val) -> R<String> {
+        let mut t = Trace { out: String::new(), seen: vec![], depth: 0, close: false };
+        self.trace(e, &mut t)?;
+        Ok(t.out)
+    }
+    fn trace(&mut self, e: &Val, t: &mut Trace) -> R<()> {
+        let Val::Inst(i) = e else { return Ok(()) };
+        t.seen.push(i.id);
+        let new = |c: &Val, t: &Trace| matches!(c, Val::Inst(i) if !t.seen.contains(&i.id) && t.seen.len() < 60);
+        let Load::Exc(d) = &i.load else { return Ok(()) };
         let (cause, ctx, suppress, tb) = { let d = d.borrow(); (d.cause.clone(), d.context.clone(), d.suppress, d.tb.clone()) };
-        let mut o = String::new();
-        {
-            if let Some(c) = cause.filter(|c| !c.is_none()) { if new(&c, seen) { o += &self.traceback_of(&c, seen)?; o += "\nThe above exception was the direct cause of the following exception:\n\n" } }
-            else if let Some(c) = ctx.filter(|c| !suppress && new(c, seen)) { o += &self.traceback_of(&c, seen)?; o += "\nDuring handling of the above exception, another exception occurred:\n\n" }
-        }
-        if !tb.is_empty() { o += "Traceback (most recent call last):\n" }
+        if let Some(c) = cause.filter(|c| !c.is_none()) { if new(&c, t) { self.trace(&c, t)?; t.put("\nThe above exception was the direct cause of the following exception:\n\n", '|') } }
+        else if let Some(c) = ctx.filter(|c| !suppress && new(c, t)) { self.trace(&c, t)?; t.put("\nDuring handling of the above exception, another exception occurred:\n\n", '|') }
+        let cls = i.cls();
+        let group = std::iter::once(&cls).chain(&cls.mro).any(|k| k.sym == s::BaseExceptionGroup);
+        let top = group && t.depth == 0;
+        if top { t.depth = 1 }
+        if !tb.is_empty() { t.put(if group { "Exception Group Traceback (most recent call last):\n" } else { "Traceback (most recent call last):\n" }, if top { '+' } else { '|' }) }
         for (n, line, m) in tb.iter().rev().take(50) {
             let file = self.st.file_of(*m);
-            o += &format!("  File \"{file}\", line {line}, in {}\n", n.s);
+            t.put(&format!("  File \"{file}\", line {line}, in {}\n", n.s), '|');
             let text = self.st.line_of(&file, *line as usize);
-            if !text.is_empty() { o += &format!("    {text}\n") }
+            if !text.is_empty() { t.put(&format!("    {text}\n"), '|') }
         }
-        let (name, text) = (self.full_name(&i.cls()), self.exc_text(e)?);
+        let (name, text) = (self.full_name(&cls), self.exc_text(e)?);
         let name = name.strip_prefix("__main__.").unwrap_or(&name);
-        o += &if text.is_empty() { format!("{name}\n") } else { format!("{name}: {text}\n") };
-        Ok(o)
+        t.put(&if text.is_empty() { format!("{name}\n") } else { format!("{name}: {text}\n") }, '|');
+        if !group { return Ok(()) }
+        // the members, one numbered block each
+        let v = self.getattr(e, s::exceptions)?;
+        let xs = self.collect(&v)?;
+        let n = xs.len().min(16);
+        for (k, x) in xs.iter().take(n).enumerate() {
+            let last = k + 1 == n;
+            t.close = last;
+            let title = if k < 15 { (k + 1).to_string() } else { "...".into() };
+            t.out += &format!("{}{}+---------------- {title} ----------------\n", "  ".repeat(t.depth), if k == 0 { "+-" } else { "  " });
+            t.depth += 1;
+            if k < 15 { if t.depth < 12 { self.nested(|vm| vm.trace(x, t))? } }
+            else { let m = xs.len() - 15; t.put(&format!("and {m} more exception{}\n", if m == 1 { "" } else { "s" }), '|') }
+            if last && t.close { t.out += &format!("{}+------------------------------------\n", "  ".repeat(t.depth)); t.close = false }
+            t.depth -= 1;
+            self.room(t.out.len())?;
+        }
+        if top { t.depth = 0 }
+        Ok(())
+    }
+}
+/// The text of a traceback so far. Members of exception groups stand behind a margin.
+struct Trace { out: String, seen: Vec<u32>, depth: usize, close: bool }
+impl Trace {
+    fn put(&mut self, text: &str, margin: char) {
+        if self.depth == 0 { return self.out.push_str(text) }
+        let pad = "  ".repeat(self.depth);
+        for l in text.split_inclusive('\n') { self.out.push_str(&pad); self.out.push(margin); self.out.push(' '); self.out.push_str(l) }
     }
 }
 #[allow(dead_code)]

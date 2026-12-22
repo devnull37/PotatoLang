@@ -864,11 +864,11 @@ impl Vm<'_> {
             }
             Bt::Exc => {
                 let group = std::iter::once(c).chain(&c.mro).any(|k| k.sym == s::BaseExceptionGroup);
-                if group && !has_init { self.check_group(c, args)? }
+                let plain = group && !has_init && self.check_group(c, args)?;
                 // `OSError(errno, message, filename)` picks the subclass of the number; with an
                 // `__init__` of its own, the subclass leaves the arguments to it
                 let os = std::iter::once(c).chain(&c.mro).any(|k| k.sym == s::OSError);
-                let mut cls = c.clone();
+                let mut cls = if plain { builtin_class(s::ExceptionGroup) } else { c.clone() };
                 if c.builtin && c.sym == s::OSError && (2..=5).contains(&args.len()) { if let Val::Int(no) = args[0] { if let Some(t) = errno_class(no) { cls = builtin_class(t) } } }
                 let o = InstObj::new(cls, Load::Exc(RefCell::new(ExcData::default())));
                 if !(os && has_init) {
@@ -911,14 +911,17 @@ impl Vm<'_> {
             _ => args.to_vec(),
         }
     }
-    fn check_group(&mut self, c: &Rc<ClassObj>, args: &[Val]) -> R<()> {
+    /// Check the arguments of an exception group. True: a `BaseExceptionGroup` that is an `ExceptionGroup`.
+    fn check_group(&mut self, c: &Rc<ClassObj>, args: &[Val]) -> R<bool> {
         if args.len() != 2 { let t = format!("BaseExceptionGroup.__new__() takes exactly 2 arguments ({} given)", args.len()); return self.type_err(t) }
         if args[0].as_str().is_none() { return self.type_err("argument 1 must be str, not int") }
         let xs = self.collect(&args[1])?;
         if xs.is_empty() { return self.value_err("second argument (exceptions) must be a non-empty sequence") }
-        let _ = c;
         for (i, x) in xs.iter().enumerate() { if !matches!(x, Val::Inst(i) if matches!(i.load, Load::Exc(_))) { return self.value_err(format!("Item {i} of second argument (exceptions) is not an exception")) } }
-        Ok(())
+        let exc = builtin_class(s::Exception);
+        let plain = xs.iter().all(|x| matches!(x, Val::Inst(i) if i.cls().is_sub(&exc)));
+        if !plain && c.is_sub(&exc) { return self.type_err(if c.sym == s::ExceptionGroup { "Cannot nest BaseExceptions in an ExceptionGroup".into() } else { format!("Cannot nest BaseExceptions in '{}'", self.class_name(c)) }) }
+        Ok(plain && c.sym == s::BaseExceptionGroup)
     }
 
     /// C3 linearisation of the bases (without the class itself).
