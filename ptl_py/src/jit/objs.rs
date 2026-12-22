@@ -935,27 +935,53 @@ impl Gen<'_, '_, '_> {
         if x.t == tag::LIST && k.t == tag::SLICE && matches!(v.t, tag::LIST | tag::TUPLE | tag::STR | tag::RANGE) { return self.native(op, None, nat::SET_SPAN, &[x, k, v], true, (0, 0)) }
         self.slow(op, None)
     }
+    /// `a[b:c:d]`, or a store to it, that comes right after its slice is made: without the slice
+    /// object. `false`: not here.
+    pub fn span(&mut self, d: Reg, s: Reg) -> G<bool> {
+        let next = self.p.code.ops()[self.pc + 1];
+        let (a, i, v) = match next { Op::GetItem { a, i, .. } => (a, i, None), Op::SetItem { a, i, v } => (a, i, Some(v)), _ => return Ok(false) };
+        let fb = self.p.fb[self.pc + 1];
+        if i != d || d >= CONST || a == d || v == Some(d) || fb[0] == 0 || self.p.live.at(self.pc + 2, d as usize) && !matches!(next, Op::GetItem { d: e, .. } if e == d) { return Ok(false) }
+        let Some(parts) = self.args(s, 3)? else { return Ok(false) };
+        if parts.iter().any(|p| !matches!(p.t, tag::NONE | tag::INT)) { return Ok(false) }
+        let x = self.read(a, fb[2])?;
+        let mut all = vec![x];
+        all.extend(parts);
+        let (what, out) = match (next, v) {
+            (Op::GetItem { d, .. }, _) if matches!(x.t, tag::LIST | tag::TUPLE | tag::STR | tag::BYTES) => (nat::SPAN, Some(d)),
+            (_, Some(v)) if x.t == tag::LIST => { let y = self.read(v, fb[1])?; if !matches!(y.t, tag::LIST | tag::TUPLE) { return Ok(false) } all.push(y); (nat::SET_SPAN, None) }
+            _ => return Ok(false),
+        };
+        // declined: the interpreter makes the slice
+        let no = self.exit(self.pc, Why::Guard, self.rest + 1, None);
+        self.pc += 1;
+        self.rest -= 1;
+        if out.is_none() { self.own_all() }
+        let r = self.send(what, &all)?;
+        let (odd, fine) = (self.cold(), self.b.create_block());
+        self.b.ins().brif(r, odd, &[], fine, &[]);
+        self.go(odd);
+        let f = self.load(types::I64, self.ctx, off::FUEL);
+        let x = self.exit(self.pc + 1, Why::Other, 0, Some(f));
+        let e = self.b.ins().icmp_imm_u(IntCC::Equal, r, 1);
+        self.b.ins().brif(e, no, &[], x, &[]);
+        self.go(fine);
+        self.fuel_in();
+        self.used(s, 3);
+        if let Some(d) = out {
+            let (t, v) = (self.load(types::I64, self.ctx, off::TMP), self.load(types::I64, self.ctx, off::TMP + 8));
+            self.result(d, t, v, fb[1]);
+        }
+        Ok(true)
+    }
     /// `for a, b in` a list that only the loop walks.
     pub fn walk_pairs(&mut self, op: Op, a: Reg, b: Reg, it: Reg, t: usize) -> G<()> {
         let l = self.loc(it);
         let outs = self.p.sites.get(&(self.pc as u32)).map(|s| s.outs.clone()).unwrap_or_default();
         let w = |i: usize| match outs.get(i).copied() { Some(t) if t != tag::UNB => t, _ => tag::POLY };
         let wants = [w(0), w(1)];
-        let [list, pos, _] = self.aux(l);
-        let (p, n) = self.vec(list, self.at.list);
-        let more = self.b.ins().icmp(IntCC::UnsignedLessThan, pos, n);
-        let (yes, no) = (self.b.create_block(), self.b.create_block());
-        self.b.ins().brif(more, yes, &[], no, &[]);
-        self.go(no);
-        let keep = self.st.clone();
-        self.slow(op, Some(t))?;
-        // it cannot go on: the list ended
-        let x = self.exit(self.pc + 1, Why::Guard, self.rest, None);
-        self.b.ins().jump(x, &[]);
-        self.st = keep;
-        self.go(yes);
-        let o = self.b.ins().ishl_imm_u(pos, 4);
-        let e = self.b.ins().iadd(p, o);
+        let T::Walk(k) = self.st[l].t else { return self.slow(op, Some(t)) };
+        let e = self.walk(l, k, t)?;
         let k = self.load(types::I64, e, 0);
         let ok = self.b.ins().icmp_imm_u(IntCC::Equal, k, tag::TUPLE as i64);
         self.need(ok);
@@ -972,9 +998,7 @@ impl Gen<'_, '_, '_> {
             let v = if want <= tag::NONE { self.k(0) } else { self.load(if want == tag::FLOAT { types::F64 } else { types::I64 }, p, e + 8) };
             vals.push((t, v));
         }
-        let q = self.b.ins().iadd_imm_u(pos, 1);
-        self.set_aux(l, [list, q, q]);
-        self.st[l].dirty = true;
+        self.walked(l);
         // (what comes with a reference goes home before a register that may let the pair go)
         for i in [0, 1] {
             let (t, v) = vals[i];

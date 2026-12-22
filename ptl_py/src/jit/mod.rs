@@ -166,7 +166,8 @@ pub struct Exit { pub pc: u32, pub why: Why, pub items: Vec<(u16, Item)>, pub co
     pub init: bool }
 
 type Key = Vec<(u8, u32)>;
-struct Unit { code: Rc<CodeRt>, gl: Vec<u16>, /// Types of the arguments, and shapes of instances.
+struct Unit { /// Iterators that a loop takes apart: register, and tag of the sequence.
+    walks: Vec<(u16, u8)>, code: Rc<CodeRt>, gl: Vec<u16>, /// Types of the arguments, and shapes of instances.
     tags: Key, id: Option<FuncId>, at: u64, exits: Vec<Exit>, runs: Cell<u32>, fuel: Cell<u64>, fails: Cell<u32>, refused: Cell<u32>, stub: bool,
     /// Work the interpreter did after code left too early, and the size of the code.
     lost: Cell<i64>, size: i64 }
@@ -331,7 +332,7 @@ impl Compiler {
         let id = self.eng.declare(&s)?;
         self.hold(co);
         let u = self.units.len() as u32;
-        self.units.push(Rc::new(Unit { code: co.clone(), gl: vec![], tags: tags.to_vec(), id: Some(id), at: 0, exits: vec![], runs: Cell::new(0), fuel: Cell::new(0), fails: Cell::new(0), refused: Cell::new(0), stub: false, lost: Cell::new(0), size: 0 }));
+        self.units.push(Rc::new(Unit { walks: vec![], code: co.clone(), gl: vec![], tags: tags.to_vec(), id: Some(id), at: 0, exits: vec![], runs: Cell::new(0), fuel: Cell::new(0), fails: Cell::new(0), refused: Cell::new(0), stub: false, lost: Cell::new(0), size: 0 }));
         self.funcs.insert(key, u);
         self.todo.push((u, tags.to_vec()));
         Some(u)
@@ -496,7 +497,7 @@ impl Back for Bridge<'_, '_> {
             self.err = Some(self.vm.error(crate::sym::s::TypeError, &format!("__init__() should return None, not '{t}'")));
             self.pc = usize::MAX;
             2
-        } else if what & W != 0 { self.make((what & !W) >> 1, what & 1 != 0, base, arg, ctx.tmp); 0 } else { if arg != 0 { self.send_home(what >> 32, arg as usize - 1, base, ctx.dump) } self.one(what as u32 as usize, (what >> 32) as usize, base) };
+        } else if what & W != 0 { self.make(what & !W, arg >> 32, base, arg & 0xffff_ffff, ctx.tmp); 0 } else { if arg != 0 { self.send_home(what >> 32, arg as usize - 1, base, ctx.dump) } self.one(what as u32 as usize, (what >> 32) as usize, base) };
         self.leave(ctx, saved);
         r
     }
@@ -549,9 +550,10 @@ impl Bridge<'_, '_> {
         self.vals = vals;
     }
     /// Make the object of a range or a range iterator.
-    fn make(&mut self, l: u64, count: bool, base: u64, unit: u64, w: [u64; 4]) {
+    fn make(&mut self, l: u64, kind: u64, base: u64, unit: u64, w: [u64; 4]) {
         let [a, b, c] = [w[0] as i64, w[1] as i64, w[2] as i64];
-        let v = if count { Val::iter(It::Range(a, c, b)) } else { Val::Range(Rc::new(RangeObj { start: a, stop: b, step: c })) };
+        if kind == 2 { if let Some(s) = Self::slot(self.vm, &mut self.f, self.base, base, unit, l as usize) { place(s, Away::Walk(w[0] as usize)) } return }
+        let v = if kind == 1 { Val::iter(It::Range(a, c, b)) } else { Val::Range(Rc::new(RangeObj { start: a, stop: b, step: c })) };
         // (the unit is not in the table yet only while it is compiled)
         if let Some(s) = Self::slot(self.vm, &mut self.f, self.base, base, unit, l as usize) { *s = v }
     }
@@ -620,7 +622,7 @@ fn values(items: &[(u16, Item)], dump: &[u64], out: &mut Vec<(u16, Away)>) {
 fn place(s: &mut Val, v: Away) {
     match v {
         Away::Val(v) => *s = v,
-        Away::Walk(n) => if let Val::Iter(i) = s { if let It::List(_, at) = &mut *i.k.borrow_mut() { *at = n as _ } }
+        Away::Walk(n) => *s = match std::mem::take(s) { Val::List(l) => Val::iter(It::List(l, n)), Val::Tuple(l) => Val::iter(It::Tuple(l, n)), v => v },
     }
 }
 
@@ -685,16 +687,19 @@ impl<'h> Vm<'h> {
         let r = ptl_rt::sandbox::outside(|| {
             let end = end?;
             let t0 = std::time::Instant::now();
+            // (a loop over pairs that asked the interpreter too often)
+            let shy = matches!(code.ops[t], Op::ForPair { .. }) && co.prof.borrow().as_ref().is_some_and(|p| p.bad[t]);
             let start: Vec<Rs> = f.regs[..code.nregs as usize].iter().map(|v| {
                 let t = v.tag();
-                let kind = match v { Val::Iter(i) if Rc::strong_count(i) == 1 => match &*i.k.borrow() { It::Range(..) => T::Count, It::List(..) => T::Walk, _ => T::Any }, Val::Iter(_) => T::Any, _ => T::Tag(t) };
+                let kind = match v { Val::Iter(i) if Rc::strong_count(i) == 1 => match &*i.k.borrow() { It::Range(..) => T::Count, It::List(..) if !shy => T::Walk(tag::LIST), It::Tuple(..) if !shy => T::Walk(tag::TUPLE), _ => T::Any }, Val::Iter(_) => T::Any, _ => T::Tag(t) };
                 Rs { t: kind, dirty: false, heapy: t >= tag::STR, pinned: false, pred: t, known: Known::No }
             }).collect();
             let live = flow::Live::new(code);
             let start: Vec<Rs> = start.into_iter().enumerate().map(|(r, s)| if live.at(t, r) { s } else { Rs { heapy: true, ..DEAD } }).collect();
+            let walks = start.iter().enumerate().filter_map(|(r, s)| if let T::Walk(t) = s.t { Some((r as u16, t)) } else { None }).collect();
             let u = c.units.len() as u32;
             c.hold(co);
-            c.units.push(Rc::new(Unit { code: co.clone(), gl: vec![], tags: vec![], id: None, at: 0, exits: vec![], runs: Cell::new(0), fuel: Cell::new(0), fails: Cell::new(0), refused: Cell::new(0), stub: false, lost: Cell::new(0), size: 0 }));
+            c.units.push(Rc::new(Unit { walks, code: co.clone(), gl: vec![], tags: vec![], id: None, at: 0, exits: vec![], runs: Cell::new(0), fuel: Cell::new(0), fails: Cell::new(0), refused: Cell::new(0), stub: false, lost: Cell::new(0), size: 0 }));
             let r = if over() { Err("over the limit".into()) } else { c.generate(self, co, u, None, t, end, start, false) };
             let r2 = c.finish(self);
             if trace() { eprintln!("[jit] {} loop at {t} (line {}): {:?} {:?} {} bytes in {:?}", code.qualname, code.lines.get(t).map_or(0, |l| l.0), r, r2, c.eng.code_bytes, t0.elapsed()) }
@@ -734,10 +739,12 @@ impl<'h> Vm<'h> {
         let Some(unit) = self.st.jit.as_ref().and_then(|c| c.units.get(u as usize).cloned()) else { return Ok(Hot::On) };
         let base = f.regs.as_mut_ptr() as u64;
         let epoch = self.st.jit.as_ref().map_or(0, |c| c.epoch);
+        let apart = self.take_apart(f, &unit.walks);
         let mut b = Bridge { vals: vec![], epoch, vm: self, f: Some(f), base, err: None, push: None, pc: usize::MAX };
-        let r = Engine::run(unit.at, &mut ctx, &mut b, base);
+        let r = if apart == unit.walks.len() { Engine::run(unit.at, &mut ctx, &mut b, base) } else { tag::REFUSED as u64 };
         let (err, push, pc) = (b.err, b.push, b.pc);
         if r == tag::REFUSED as u64 {
+            if let Some(c) = &self.st.jit { for (i, (r, _)) in unit.walks[..apart].iter().enumerate() { place(&mut f.regs[*r as usize], Away::Walk(c.dump[i] as usize)) } }
             unit.refused.set(unit.refused.get() + 1);
             if unit.refused.get() > 3 { self.drop_unit(&unit, t as u32, "entry types") }
             return Ok(Hot::On);
@@ -747,6 +754,20 @@ impl<'h> Vm<'h> {
         self.judge(&unit, t as u32, spent);
         if let Some(e) = err { return Err(e) }
         Ok(match push { Some(nf) => Hot::Flow(Flow::Push(nf)), None => Hot::Moved })
+    }
+    /// Put the sequence in the place of each iterator that nobody else holds; the positions go to
+    /// the dump area. How many it did.
+    fn take_apart(&mut self, f: &mut Frame, walks: &[(u16, u8)]) -> usize {
+        let Some(c) = self.st.jit.as_mut() else { return 0 };
+        for (i, (r, t)) in walks.iter().enumerate() {
+            let s = &mut f.regs[*r as usize];
+            let Val::Iter(o) = s else { return i };
+            let Some(o) = Rc::get_mut(o) else { return i };
+            let (v, at) = match o.k.get_mut() { It::List(l, p) if *t == tag::LIST => (Val::List(l.clone()), *p), It::Tuple(l, p) if *t == tag::TUPLE => (Val::Tuple(l.clone()), *p), _ => return i };
+            *s = v;
+            c.dump[i] = at as u64;
+        }
+        walks.len()
     }
     /// Rebuild the frames of the activations that left, innermost last. `f` becomes the innermost.
     fn came_back(&mut self, f: &mut Box<Frame>, ctx: &Ctx, func: bool, pc: usize) {

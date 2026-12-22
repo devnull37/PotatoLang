@@ -1267,6 +1267,44 @@ impl Vm<'_> {
             _ => Ok(None),
         }
     }
+    /// The part `sp` (from `span`) of a list, tuple, string or bytes.
+    pub fn cut(&mut self, o: &Val, sp: (i64, i64, usize)) -> R<Val> {
+        Ok(match o {
+            Val::List(l) => { self.room(sp.2 * 16)?; let v = take_span(&l.v.borrow(), sp); Val::list(v) }
+            Val::Tuple(t) => { if sp == (0, 1, t.len()) { return Ok(o.clone()) } Val::tuple(take_span(t, sp)) }
+            Val::Bytes(b) => Val::bytes(take_span(b, sp)),
+            Val::Str(t) => {
+                self.room(sp.2)?;
+                if t.ascii() {
+                    if sp.1 == 1 { return Ok(Val::str(&t.s[sp.0 as usize..sp.0 as usize + sp.2])) }
+                    let b = t.s.as_bytes();
+                    return Ok(Val::string((0..sp.2).map(|k| b[(sp.0 + k as i64 * sp.1) as usize] as char).collect()));
+                }
+                self.tick(t.s.len() as u64 / 16)?;
+                if sp.1 == 1 { return Ok(Val::string(t.s.chars().skip(sp.0 as usize).take(sp.2).collect())) }
+                let c: Vec<char> = t.s.chars().collect();
+                Val::string(take_span(&c, sp).into_iter().collect())
+            }
+            _ => Val::None,
+        })
+    }
+    /// The part `sp` of a list of `n` items becomes `xs`.
+    pub fn paste(&mut self, l: &Rc<ListObj>, n: usize, (start, step, count): (i64, i64, usize), mut xs: Vec<Val>) -> R<()> {
+        self.room(xs.len() * 16)?;
+        self.tick(n as u64 / 64)?;
+        if let Some(x) = xs.iter().find(|x| x.nests()) { l.note(x) }
+        if step == 1 {
+            let a = start as usize;
+            // (the old items go when the list is free again)
+            if xs.len() == count { l.v.borrow_mut()[a..a + count].swap_with_slice(&mut xs); return Ok(()) }
+            let old: Vec<Val> = l.v.borrow_mut().splice(a..a + count, xs).collect();
+            drop(old);
+            return Ok(());
+        }
+        if xs.len() != count { return self.value_err(format!("attempt to assign sequence of size {} to extended slice of size {count}", xs.len())) }
+        for (k, x) in xs.into_iter().enumerate() { let old = std::mem::replace(&mut l.v.borrow_mut()[(start + k as i64 * step) as usize], x); drop(old) }
+        Ok(())
+    }
     pub fn getitem(&mut self, o: &Val, i: &Val) -> R<Val> {
         if let Val::Inst(_) | Val::Slice(_) = i { if let Some(k) = self.plain_key(o, i)? { return self.getitem(o, &k) } }
         Ok(match (o, i) {
@@ -1279,23 +1317,11 @@ impl Vm<'_> {
                     }
                 }
             }
-            (Val::List(l), Val::Slice(x)) => { let n = l.v.borrow().len(); let sp = self.span(x, n)?; self.room(sp.2 * 16)?; let v = take_span(&l.v.borrow(), sp); Val::list(v) }
+            (Val::List(l), Val::Slice(x)) => { let n = l.v.borrow().len(); let sp = self.span(x, n)?; self.cut(o, sp)? }
             (Val::List(l), _) => { let n = l.v.borrow().len(); let k = self.seq_index(i, n, "list", "")?; let v = l.v.borrow()[k].clone(); v }
-            (Val::Tuple(t), Val::Slice(x)) => { let sp = self.span(x, t.len())?; if sp == (0, 1, t.len()) { return Ok(o.clone()) } Val::tuple(take_span(t, sp)) }
+            (Val::Tuple(t), Val::Slice(x)) => { let sp = self.span(x, t.len())?; self.cut(o, sp)? }
             (Val::Tuple(t), _) => { let k = self.seq_index(i, t.len(), "tuple", "")?; t[k].clone() }
-            (Val::Str(t), Val::Slice(x)) => {
-                let sp = self.span(x, t.len())?;
-                self.room(sp.2)?;
-                if t.ascii() {
-                    if sp.1 == 1 { return Ok(Val::str(&t.s[sp.0 as usize..sp.0 as usize + sp.2])) }
-                    let b = t.s.as_bytes();
-                    return Ok(Val::string((0..sp.2).map(|k| b[(sp.0 + k as i64 * sp.1) as usize] as char).collect()));
-                }
-                self.tick(t.s.len() as u64 / 16)?;
-                if sp.1 == 1 { return Ok(Val::string(t.s.chars().skip(sp.0 as usize).take(sp.2).collect())) }
-                let c: Vec<char> = t.s.chars().collect();
-                Val::string(take_span(&c, sp).into_iter().collect())
-            }
+            (Val::Str(t), Val::Slice(x)) => { let sp = self.span(x, t.len())?; self.cut(o, sp)? }
             (Val::Str(t), _) => {
                 let k = self.seq_index(i, t.len(), "string", "")?;
                 if t.ascii() { let c = t.s.as_bytes()[k] as char; return Ok(self.chr(c)) }
@@ -1305,7 +1331,7 @@ impl Vm<'_> {
             }
             (Val::Range(r), Val::Slice(x)) => { let sp = self.span(x, r.len() as usize)?; let step = r.step.saturating_mul(sp.1); let start = r.at(sp.0.max(0)); let start = if sp.0 < 0 { r.start.saturating_sub(r.step) } else { start }; Val::Range(Rc::new(RangeObj { start, stop: (start as i128 + sp.2 as i128 * step as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64, step })) }
             (Val::Range(r), _) => { let k = self.seq_index(i, r.len() as usize, "range object", "")?; Val::Int(r.at(k as i64)) }
-            (Val::Bytes(b), Val::Slice(x)) => { let sp = self.span(x, b.len())?; Val::bytes(take_span(b, sp)) }
+            (Val::Bytes(b), Val::Slice(x)) => { let sp = self.span(x, b.len())?; self.cut(o, sp)? }
             (Val::Bytes(b), _) => { let k = match self.seq_index(i, b.len(), "byte", "") { Err(e) if self.is_exc(&e, s::IndexError) => return self.err(s::IndexError, "index out of range"), r => r? }; Val::Int(b[k] as i64) }
             (Val::Inst(x), _) => {
                 if let Some(v) = self.call_dunder(o, s::__getitem__, std::slice::from_ref(i))? { return Ok(v) }
@@ -1363,14 +1389,8 @@ impl Vm<'_> {
             (Val::List(l), Val::Slice(x)) => {
                 let xs = if let Val::List(y) = &v { y.v.borrow().clone() } else { if !self.is_iterable(&v) { return self.type_err("can only assign an iterable") } self.collect(&v)? };
                 let n = l.v.borrow().len();
-                let (start, step, count) = self.span(x, n)?;
-                self.room(xs.len() * 16)?;
-                self.tick(n as u64 / 64)?;
-                if let Some(x) = xs.iter().find(|x| x.nests()) { l.note(x) }
-                if step == 1 { let a = start as usize; let old: Vec<Val> = l.v.borrow_mut().splice(a..a + count, xs).collect(); drop(old); return Ok(()) }
-                if xs.len() != count { return self.value_err(format!("attempt to assign sequence of size {} to extended slice of size {count}", xs.len())) }
-                for (k, x) in xs.into_iter().enumerate() { let old = std::mem::replace(&mut l.v.borrow_mut()[(start + k as i64 * step) as usize], x); drop(old) }
-                return Ok(());
+                let sp = self.span(x, n)?;
+                return self.paste(l, n, sp, xs);
             }
             (Val::List(l), _) => { let n = l.v.borrow().len(); let k = self.seq_index(i, n, "list", "assignment ")?; l.note(&v); let old = std::mem::replace(&mut l.v.borrow_mut()[k], v); drop(old); return Ok(()) }
             (Val::Inst(x), _) => {

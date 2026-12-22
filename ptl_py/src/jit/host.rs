@@ -302,10 +302,21 @@ impl Bridge<'_, '_> {
             }
             nat::ITER => { if !matches!(a[0], Val::List(_) | Val::Tuple(_) | Val::Str(_) | Val::Range(_) | Val::Dict(_) | Val::Set(_) | Val::Bytes(_) | Val::Iter(_)) && !matches!(&a[0], Val::Other(o) if matches!(o.o, Other::View(..) | Other::Deque(..))) { return 1 } vm.iter(&a[0]) }
             nat::ITEM => { if matches!(a[0], Val::Inst(_) | Val::Other(_) | Val::Class(_) | Val::Dict(_)) || !matches!(a[1], Val::Int(_) | Val::Slice(_) | Val::Bool(_)) { return 1 } vm.getitem(&a[0], &a[1]) }
-            nat::SPAN => {
-                if !matches!(a[0], Val::List(_) | Val::Str(_) | Val::Tuple(_) | Val::Bytes(_)) || !a[1..].iter().all(|x| matches!(x, Val::Int(_) | Val::None)) { return 1 }
-                let sl = Val::Slice(Rc::new(SliceObj { a: a[1].clone(), b: a[2].clone(), c: a[3].clone() }));
-                vm.getitem(&a[0], &sl)
+            nat::SPAN | nat::SET_SPAN if a.len() > 3 => {
+                let part = |v: &Val| match v { Val::Int(n) => Some(*n), _ => None };
+                let (p, q, step) = (part(&a[1]), part(&a[2]), part(&a[3]).unwrap_or(1));
+                if step == 0 { return 1 }
+                let (n, new) = match (&a[0], a.get(4)) {
+                    (Val::List(l), Some(Val::List(v))) => (l.v.borrow().len(), Some(v.v.borrow().clone())),
+                    (Val::List(l), Some(Val::Tuple(v))) => (l.v.borrow().len(), Some(v.to_vec())),
+                    (Val::List(l), None) => (l.v.borrow().len(), None),
+                    (Val::Str(t), None) => (t.len(), None),
+                    (Val::Tuple(t), None) => (t.len(), None),
+                    (Val::Bytes(t), None) => (t.len(), None),
+                    _ => return 1,
+                };
+                let sp = crate::ops::slice_span(n, p, q, step);
+                match (&a[0], new) { (Val::List(l), Some(v)) => vm.paste(l, n, sp, v).map(|()| Val::None), _ => vm.cut(&a[0], sp) }
             }
             nat::BIN => { if !a.iter().all(|x| flat(x, 0) || matches!(x, Val::List(_) | Val::Tuple(_) | Val::Set(_)) && low != 5) && !(matches!(a[0], Val::Str(_)) && flat(&a[1], 2)) { return 1 } let o = BINOPS[(low & 255) as usize]; if low >> 8 != 0 { return 1 } vm.binop(o, &a[0], &a[1], false) }
             nat::FORMAT => { if !flat(&a[0], 2) { return 1 } let r = vm.format_conv(&a[0], &a[1], low as u8); r }

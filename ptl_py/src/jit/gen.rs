@@ -31,8 +31,9 @@ pub enum T {
     Range,
     /// A range iterator that is not an object now: next value, items left, step.
     Count,
-    /// An iterator over a list that only this register holds: address of its state, list, position.
-    Walk,
+    /// An iterator over a list or tuple (this tag) that is not an object now: the register holds
+    /// the sequence itself, at home. Its address, and the position.
+    Walk(u8),
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Rs {
@@ -120,6 +121,8 @@ pub struct Gen<'a, 'c, 'h> {
     pub pc: usize,
     /// Instructions of this block after the current one.
     pub rest: i64,
+    /// The next instruction is done already.
+    skip: bool,
     pub n: usize,
     host: ptl_pyjit::ir::FuncRef,
     dropf: ptl_pyjit::ir::FuncRef,
@@ -149,7 +152,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let total = n + p.gl.len();
         let v = b.ins().load(types::I64, mf(), ctx, off::FUEL);
         b.def_var(fuel, v);
-        Ok(Gen { b, c, vm, at, fresh: false, leafs: [None; ptl_pyjit::LEAFS], nativef: None, todo: BTreeSet::new(), done: BTreeSet::new(), st: vec![DEAD; total], vi: vec![None; total], vf: vec![None; total], va: vec![None; total], ctx, base, gp, ext, fuel, blocks: BTreeMap::new(), exits: vec![], pending: vec![], places: HashMap::new(), no: None, changed: false, pc: 0, rest: 0, n, host, dropf, p })
+        Ok(Gen { b, c, vm, at, fresh: false, leafs: [None; ptl_pyjit::LEAFS], nativef: None, todo: BTreeSet::new(), done: BTreeSet::new(), st: vec![DEAD; total], vi: vec![None; total], vf: vec![None; total], va: vec![None; total], ctx, base, gp, ext, fuel, blocks: BTreeMap::new(), exits: vec![], pending: vec![], places: HashMap::new(), no: None, changed: false, pc: 0, rest: 0, skip: false, n, host, dropf, p })
     }
 
     // ---------------------------------------------------------------------------------- small parts
@@ -223,14 +226,14 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     pub fn send_home(&mut self, l: usize) -> G<()> {
         let r = self.st[l];
         match r.t {
-            T::Range | T::Count => {
+            T::Range | T::Count | T::Walk(_) => {
                 self.own_all();
-                let v = self.aux(l);
+                let mut v = self.aux(l);
+                if let T::Walk(_) = r.t { v[0] = v[1] }
                 for (i, v) in v.into_iter().enumerate() { self.store(v, self.ctx, off::TMP + 8 * i as i32) }
-                self.call_host(W_MAT | (l as u64) << 1 | (r.t == T::Count) as u64, self.p.unit as u64);
-                self.st[l] = Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: if r.t == T::Count { tag::ITER } else { tag::RANGE }, known: Known::No };
+                self.call_host(W_MAT | l as u64, self.p.unit as u64 | match r.t { T::Range => 0, T::Count => 1 << 32, _ => 2 << 32 });
+                self.st[l] = Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: if r.t == T::Range { tag::RANGE } else { tag::ITER }, known: Known::No };
             }
-            T::Walk => if r.dirty { let (a, x) = (self.get(l, 0), self.aux(l)); self.store(x[1], a, 16); self.st[l].dirty = false },
             T::Tag(t) if r.dirty => {
                 if heap(t) {
                     if r.pinned { let v = self.get(l, t); self.inc(v); if r.heapy { self.st[l].dirty = false; self.own_all(); self.st[l].dirty = true } let k = self.k(t as i64); self.put_home(l, k, v, r.heapy); self.st[l].dirty = false; self.st[l].pinned = false; self.st[l].heapy = true } else { self.own_all() }
@@ -252,7 +255,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
 
     /// A block that leaves the unit before instruction `pc` (or after, with `refund` of the rest).
     pub fn exit(&mut self, pc: usize, why: Why, refund: i64, fuel: Option<Value>) -> Block {
-        let away: Away = self.st.iter().enumerate().filter(|(_, r)| matches!(r.t, T::Range | T::Count) || r.dirty && matches!(r.t, T::Tag(_) | T::Walk)).map(|(l, r)| (l as u16, r.t)).collect();
+        let away: Away = self.st.iter().enumerate().filter(|(_, r)| matches!(r.t, T::Range | T::Count | T::Walk(_)) || r.dirty && matches!(r.t, T::Tag(_))).map(|(l, r)| (l as u16, r.t)).collect();
         let place = (pc, why, refund, fuel, away);
         if let Some(b) = self.places.get(&place) { return *b }
         let blk = self.cold();
@@ -275,7 +278,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             let l = *l as usize;
             match t {
                 T::Tag(t) => if *t > tag::NONE { let v = self.get(l, *t); let v = self.bits(*t, v); self.store(v, dump, n * 8); n += 1 },
-                T::Walk => { let a = self.aux(l); self.store(a[1], dump, n * 8); n += 1 }
+                T::Walk(_) => { let a = self.aux(l); self.store(a[1], dump, n * 8); n += 1 }
                 _ => for v in self.aux(l) { self.store(v, dump, n * 8); n += 1 },
             }
         }
@@ -403,7 +406,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 if t == tag::UNB && l >= self.n && v.known != Known::No { return Ok(self.builtin(l, v.known)) }
                 v
             }
-            T::Range | T::Count | T::Walk => V { t: tag::VIRT, v: self.base, known: Known::No, loc: l, lit: None },
+            T::Range | T::Count | T::Walk(_) => V { t: tag::VIRT, v: self.base, known: Known::No, loc: l, lit: None },
             T::Dead => return Err(Bail("dead operand")),
         })
     }
@@ -466,7 +469,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         ls.extend((0..self.st.len()).filter(|l| self.borrowed(*l) || *l >= self.n));
         ls.sort_unstable();
         ls.dedup();
-        ls.retain(|l| { let r = &self.st[*l]; matches!(r.t, T::Range | T::Count) || r.dirty && matches!(r.t, T::Tag(_) | T::Walk) });
+        ls.retain(|l| { let r = &self.st[*l]; matches!(r.t, T::Range | T::Count | T::Walk(_)) || r.dirty && matches!(r.t, T::Tag(_)) });
         let away: Away = ls.iter().map(|l| (*l as u16, self.st[*l].t)).collect();
         let mut home = 0;
         if !away.is_empty() {
@@ -477,7 +480,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         for l in ls {
             let x = &mut self.st[l];
             match x.t {
-                T::Range | T::Count => *x = Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: if x.t == T::Count { tag::ITER } else { tag::RANGE }, known: Known::No },
+                T::Range | T::Count | T::Walk(_) => *x = Rs { t: T::Any, dirty: false, heapy: true, pinned: false, pred: if x.t == T::Range { tag::RANGE } else { tag::ITER }, known: Known::No },
                 T::Tag(t) => { x.dirty = false; x.pinned = false; x.heapy = heap(t) }
                 _ => x.dirty = false,
             }
@@ -530,7 +533,6 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let want = self.p.assume[&t][ver].clone();
         for l in 0..self.st.len() {
             if want[l].t == T::Any && self.st[l].t != T::Any {
-                if self.st[l].t == T::Walk { return Err(Bail("iterator meets another value")) }
                 self.send_home(l)?;
             }
         }
@@ -592,13 +594,15 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             self.b.def_var(self.fuel, f);
             let mut open = true;
             for i in pc..end {
+                if std::mem::take(&mut self.skip) { continue }
                 self.pc = i;
                 self.rest = (end - i - 1) as i64;
                 let op = self.p.code.ops()[i];
-                if self.p.bad[i] && !matches!(op, Op::Loop { .. } | Op::Jmp { .. } | Op::Ret { .. } | Op::ForIter { .. }) { self.slow(op, flow::target(&op).map(|t| t as usize))? } else { self.op(op)? }
+                if self.p.bad[i] && !matches!(op, Op::Loop { .. } | Op::Jmp { .. } | Op::Ret { .. } | Op::ForIter { .. } | Op::ForPair { .. }) { self.slow(op, flow::target(&op).map(|t| t as usize))? } else { self.op(op)? }
                 if self.pc == usize::MAX || flow::ends(&op) { open = false; break }
                 // what nobody reads again needs no home
-                if self.rest > 0 { for l in 0..self.n { let r = self.st[l]; if r.t != T::Dead && !matches!(r.t, T::Any) && !self.p.live.at(i + 1, l) { self.st[l] = Rs { heapy: r.heapy, ..DEAD } } } }
+                let i = i + self.skip as usize;
+                if i + 1 < end { for l in 0..self.n { let r = self.st[l]; if r.t != T::Dead && !matches!(r.t, T::Any) && !self.p.live.at(i + 1, l) { self.st[l] = Rs { heapy: r.heapy, ..DEAD } } } }
             }
             if open { self.goto(end)? }
             if self.b.func.dfg.num_insts() > 60_000 { return Err(Bail("too large")) }
@@ -633,8 +637,9 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             return Ok(());
         }
         let no = self.cold();
+        let mut walks = 0;
         for (l, r) in start.iter().enumerate() {
-            let want = match r.t { T::Tag(t) => t, T::Count | T::Walk => tag::ITER, _ => continue };
+            let want = match r.t { T::Tag(t) | T::Walk(t) => t, T::Count => tag::ITER, _ => continue };
             let (h, o) = self.home(l);
             let x = self.load(types::I64, h, o);
             let mut ok = self.b.ins().icmp_imm_u(IntCC::Equal, x, want as i64);
@@ -644,19 +649,27 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             if want <= tag::NONE { continue }
             let v = self.load(if want == tag::FLOAT { types::F64 } else { types::I64 }, h, o + 8);
             match r.t {
-                T::Count | T::Walk => {
+                T::Walk(_) => {
+                    // (the engine took the iterator apart: the position is in the dump area)
+                    let d = self.load(types::I64, self.ctx, off::DUMP);
+                    let y = self.load(types::I64, d, walks * 8);
+                    walks += 1;
+                    self.set_aux(l, [v, y, y]);
+                }
+                T::Count => {
                     let a = self.b.ins().iadd_imm_u(v, (self.at.rc + self.at.iter) as i64);
                     // nobody else may hold the iterator, for its state moves into registers
                     let n = self.load(types::I64, v, 0);
                     let one = self.b.ins().icmp_imm_u(IntCC::Equal, n, 1);
                     let kind = self.load(types::I64, a, 0);
-                    let k = self.b.ins().icmp_imm_u(IntCC::Equal, kind, if r.t == T::Count { It::RANGE } else { It::LIST } as i64);
+                    let k = self.b.ins().icmp_imm_u(IntCC::Equal, kind, It::RANGE as i64);
                     ok = self.b.ins().band(one, k);
                     let next = self.b.create_block();
                     self.b.ins().brif(ok, next, &[], no, &[]);
                     self.go(next);
                     let (x, y) = (self.load(types::I64, a, 8), self.load(types::I64, a, 16));
-                    if r.t == T::Count { let z = self.load(types::I64, a, 24); self.set_aux(l, [x, z, y]) } else { self.put(l, 0, a); self.set_aux(l, [x, y, y]) }
+                    let z = self.load(types::I64, a, 24);
+                    self.set_aux(l, [x, z, y]);
                 }
                 T::Tag(t) => {
                     self.put(l, t, v);
@@ -828,6 +841,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 return self.goto(t as usize);
             }
             Op::MkSlice { d, s } => {
+                if self.rest > 0 && !self.p.bad[self.pc + 1] && self.span(d, s)? { self.skip = true; return Ok(()) }
                 let Some(a) = self.args(s, 3)? else { return self.slow(op, None) };
                 return self.native(op, Some(d), nat::SLICE, &a, false, (s, 3));
             }
@@ -845,7 +859,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
             Op::Format { d, a, spec, conv } => return self.format(op, d, a, spec, conv, ha),
             Op::Concat { d, s, n } => return self.concat(op, d, s, n as usize),
             Op::ForPair { a, b, it, t } => {
-                if self.st[self.loc(it)].t == T::Walk { return self.walk_pairs(op, a, b, it, t as usize) }
+                if let T::Walk(_) = self.st[self.loc(it)].t { return self.walk_pairs(op, a, b, it, t as usize) }
                 let x = self.read(it, tag::ITER)?;
                 if x.t != tag::ITER { return self.slow(op, Some(t as usize)) }
                 let outs = self.p.sites.get(&(self.pc as u32)).map(|s| s.outs.clone()).unwrap_or_default();
@@ -873,20 +887,13 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                     self.st[m] = Rs { t: T::Count, dirty: true, heapy: self.st[m].heapy, pinned: false, pred: tag::ITER, known: Known::No };
                     return Ok(());
                 }
-                if x.t != tag::LIST { if self.iterator(op, d, x)? { return Ok(()) } return self.slow(op, None) }
-                self.iterator(op, d, x)?;
-                if x.t == tag::LIST {
-                    // the new iterator belongs to this register alone
-                    let l = self.loc(d);
-                    let (h, o) = self.home(l);
-                    if self.st[l].t != T::Tag(tag::ITER) { let t = self.load(types::I64, h, o); let ok = self.b.ins().icmp_imm_u(IntCC::Equal, t, tag::ITER as i64); self.need_after(ok) }
-                    let v = self.load(types::I64, h, o + 8);
-                    let a = self.b.ins().iadd_imm_u(v, (self.at.rc + self.at.iter) as i64);
-                    let (x, y) = (self.load(types::I64, a, 8), self.k(0));
-                    self.put(l, 0, a);
-                    self.set_aux(l, [x, y, y]);
-                    self.st[l] = Rs { t: T::Walk, dirty: false, heapy: true, pinned: false, pred: tag::ITER, known: Known::No };
-                }
+                if !matches!(x.t, tag::LIST | tag::TUPLE) || !self.walkable(d) { if self.iterator(op, d, x)? { return Ok(()) } return self.slow(op, None) }
+                self.inc(x.v);
+                let (l, t, z) = (self.loc(d), self.k(x.t as i64), self.k(0));
+                if self.st[l].heapy { self.st[l].t = T::Dead; self.st[l].dirty = false; self.own_all() }
+                self.put_home(l, t, x.v, self.st[l].heapy);
+                self.set_aux(l, [x.v, z, z]);
+                self.st[l] = Rs { t: T::Walk(x.t), dirty: true, heapy: true, pinned: false, pred: tag::ITER, known: Known::No };
             }
             Op::ForIter { d, it, t } => {
                 let l = self.loc(it);
@@ -903,26 +910,10 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                         self.set_aux(l, [n, m, step]);
                         self.def(d, tag::INT, cur, Known::No);
                     }
-                    T::Walk => {
-                        let [list, pos, _] = self.aux(l);
-                        let (p, n) = self.vec(list, self.at.list);
-                        let more = self.b.ins().icmp(IntCC::UnsignedLessThan, pos, n);
-                        let (yes, no) = (self.b.create_block(), self.b.create_block());
-                        self.b.ins().brif(more, yes, &[], no, &[]);
-                        self.go(no);
-                        let keep = self.st.clone();
-                        self.slow(op, Some(t as usize))?;
-                        // it cannot go on: the list ended
-                        let x = self.exit(self.pc + 1, Why::Guard, self.rest, None);
-                        self.b.ins().jump(x, &[]);
-                        self.st = keep;
-                        self.go(yes);
-                        let o = self.b.ins().ishl_imm_u(pos, 4);
-                        let e = self.b.ins().iadd(p, o);
-                        self.element(d, e, hr);
-                        let q = self.b.ins().iadd_imm_u(pos, 1);
-                        self.set_aux(l, [list, q, q]);
-                        self.st[l].dirty = true;
+                    T::Walk(k) => {
+                        let e = self.walk(l, k, t as usize)?;
+                        self.element(d, e, if hr == tag::UNB { tag::POLY } else { hr });
+                        self.walked(l);
                     }
                     _ => {
                         let x = self.read(it, tag::ITER)?;
@@ -940,6 +931,31 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         }
         Ok(())
     }
+    /// Whether the iterator in `d` may stay apart: no loop has to ask the interpreter about it.
+    fn walkable(&self, d: Reg) -> bool { !(self.p.lo..self.p.hi).any(|i| self.p.bad[i] && matches!(self.p.code.ops()[i], Op::ForPair { it, .. } if it == d)) }
+    /// Address of the next item of the sequence that `l` walks; at its end control goes to `t`.
+    pub fn walk(&mut self, l: usize, k: u8, t: usize) -> G<Value> {
+        let [list, pos, _] = self.aux(l);
+        let (p, n) = self.vec(list, if k == tag::LIST { self.at.list } else { self.at.tuple });
+        let more = self.b.ins().icmp(IntCC::UnsignedLessThan, pos, n);
+        let (yes, no) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(more, yes, &[], no, &[]);
+        self.go(no);
+        // the end: the sequence goes
+        let keep = self.st.clone();
+        self.st[l] = Rs { heapy: true, ..DEAD };
+        self.own_all();
+        let z = self.k(0);
+        self.put_home(l, z, z, true);
+        self.st[l].heapy = false;
+        self.goto(t)?;
+        self.st = keep;
+        self.go(yes);
+        let o = self.b.ins().ishl_imm_u(pos, 4);
+        Ok(self.b.ins().iadd(p, o))
+    }
+    /// One item further.
+    pub fn walked(&mut self, l: usize) { let [list, pos, _] = self.aux(l); let q = self.b.ins().iadd_imm_u(pos, 1); self.set_aux(l, [list, q, q]) }
     pub fn spend(&mut self, n: i64) { let f = self.b.use_var(self.fuel); let f = self.b.ins().iadd_imm_s(f, -n); self.b.def_var(self.fuel, f) }
     /// Registers a call used up.
     pub fn used(&mut self, s: Reg, n: usize) { for i in 0..n { let l = self.loc(s + i as Reg); self.st[l] = Rs { heapy: self.st[l].heapy, ..DEAD } } }
