@@ -1,6 +1,7 @@
 """Comma separated values."""
 
 import _csv
+from functools import partial
 
 __all__ = ['QUOTE_MINIMAL', 'QUOTE_ALL', 'QUOTE_NONNUMERIC', 'QUOTE_NONE', 'QUOTE_STRINGS',
            'QUOTE_NOTNULL', 'Error', 'Dialect', 'excel', 'excel_tab', 'unix_dialect', 'reader',
@@ -156,33 +157,41 @@ class _Reader:
     def __init__(self, iterable, options):
         self._lines = iter(iterable)
         self.dialect = options
-        self.line_num = 0
-        # Lines without quotes or escapes are split in one step.
-        self._fast = (not options.skipinitialspace
-                      and options.quoting in (QUOTE_MINIMAL, QUOTE_ALL, QUOTE_NONE))
+        self._cnt = [0]
+        # Records of one line are parsed in one step (by _csv).
+        spec = None
+        if options.quoting in (QUOTE_MINIMAL, QUOTE_ALL, QUOTE_NONE):
+            spec = (options.delimiter,
+                    '' if options.quoting == QUOTE_NONE else options.quotechar,
+                    options.escapechar or '', options.doublequote, options.strict,
+                    options.skipinitialspace)
         self._quote = None if options.quoting == QUOTE_NONE else options.quotechar
+        self._state = [self._lines, spec, _field_limit, self._cnt, self._slow]
+        self._it = iter(partial(_csv.next_row, self._state), None)
+
+    @property
+    def line_num(self):
+        return self._cnt[0]
 
     def __iter__(self):
-        return self
+        return self._it
+
+    def __next__(self):
+        return next(self._it)
 
     def _line(self):
         line = next(self._lines)
         if not isinstance(line, str):
             raise Error('iterator should return strings, not %s (the file should be opened in '
                         'text mode)' % type(line).__name__)
-        self.line_num += 1
+        self._cnt[0] += 1
         return line
 
-    def __next__(self):
-        line = self._line()
-        options = self.dialect
-        quote = self._quote
-        escape = options.escapechar
-        if (self._fast and (quote is None or quote not in line)
-                and (escape is None or escape not in line)):
-            row = _csv.split(line, options.delimiter)
-            if row is not None:
-                return row
+    def _slow(self, line):
+        if not isinstance(line, str):
+            self._cnt[0] -= 1
+            raise Error('iterator should return strings, not %s (the file should be opened in '
+                        'text mode)' % type(line).__name__)
         return self._parse(line)
 
     def _parse(self, line):
@@ -429,35 +438,65 @@ class DictReader:
                  **kwds):
         if fieldnames is not None and iter(fieldnames) is fieldnames:
             fieldnames = list(fieldnames)
-        self._fieldnames = fieldnames
-        self.restkey = restkey
-        self.restval = restval
         self.reader = reader(f, dialect, *args, **kwds)
         self.dialect = dialect
-        self.line_num = 0
+        # names, restkey, restval, line_num: what _csv.next_dict reads and writes
+        self._d = [fieldnames, restkey, restval, 0, self.reader._state, self._first, self._rest]
+        self._it = iter(partial(_csv.next_dict, self._d), None)
 
     def __iter__(self):
-        return self
+        return self._it
 
     @property
     def fieldnames(self):
-        if self._fieldnames is None:
+        d = self._d
+        if d[0] is None:
             try:
-                self._fieldnames = next(self.reader)
+                d[0] = next(self.reader)
             except StopIteration:
                 pass
-        self.line_num = self.reader.line_num
-        return self._fieldnames
+        d[3] = self.reader.line_num
+        return d[0]
 
     @fieldnames.setter
     def fieldnames(self, value):
-        self._fieldnames = value
+        self._d[0] = value
+
+    @property
+    def restkey(self):
+        return self._d[1]
+
+    @restkey.setter
+    def restkey(self, value):
+        self._d[1] = value
+
+    @property
+    def restval(self):
+        return self._d[2]
+
+    @restval.setter
+    def restval(self, value):
+        self._d[2] = value
+
+    @property
+    def line_num(self):
+        return self._d[3]
+
+    @line_num.setter
+    def line_num(self, value):
+        self._d[3] = value
 
     def __next__(self):
+        return next(self._it)
+
+    def _first(self):
         if self.line_num == 0:
             self.fieldnames
         row = next(self.reader)
         self.line_num = self.reader.line_num
+        return self._rest(row)
+
+    def _rest(self, row):
         while row == []:
             row = next(self.reader)
         names = self.fieldnames

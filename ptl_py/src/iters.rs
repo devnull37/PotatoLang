@@ -60,7 +60,8 @@ pub fn step(vm: &mut Vm, i: &Rc<IterObj>) -> R<Option<Val>> {
             }
         }
         It::Call(f, end) => {
-            let v = vm.call(&f, &[], NO_KW)?;
+            // an error leaves the iterator as it was (a StopIteration ends it)
+            let v = match vm.call(&f, &[], NO_KW) { Ok(v) => v, Err(e) => { if !vm.is_exc(&e, s::StopIteration) { put(i, It::Call(f, end)) } return Err(e) } };
             if vm.eq(&v, &end)? { return Ok(None) }
             put(i, It::Call(f, end));
             Ok(Some(v))
