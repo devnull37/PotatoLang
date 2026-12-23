@@ -1937,6 +1937,26 @@ impl<'h> Vm<'h> {
     }
 }
 
+impl Vm<'_> {
+    /// `{**v}` into `o`; `call`: the keywords of a call.
+    fn merge_into(&mut self, o: &Rc<DictObj>, v: &Val, call: bool) -> R<()> {
+        if !call && self.dict_copy(o, v)? { return Ok(()) }
+        if let Val::Dict(t) = v { if t.d.borrow().iter().next().is_none() { return Ok(()) } }
+        let Some(t) = self.mapping_items(v)? else {
+            let t = self.type_name(v);
+            return Err(self.error(s::TypeError, &if call { format!("argument after ** must be a mapping, not {t}") } else { format!("'{t}' object is not a mapping") }));
+        };
+        for (k, v) in t {
+            if call {
+                let Some(ks) = k.as_str() else { return Err(self.error(s::TypeError, "keywords must be strings")) };
+                if o.d.borrow().get_str(&ks.s).is_some() { return Err(self.error(s::TypeError, &format!("got multiple values for keyword argument '{}'", ks.s))) }
+            }
+            self.dict_set(o, k, v)?;
+        }
+        Ok(())
+    }
+}
+
 /// What became of an instruction that machine code asked for.
 #[cfg(feature = "jit")]
 pub enum Sure { /// Its result.
@@ -2040,23 +2060,6 @@ impl Vm<'_> {
             _ => return Ok(Sure::Frame),
         };
         Ok(Sure::Val(v))
-    }
-    /// `{**v}` into `o`; `call`: the keywords of a call.
-    fn merge_into(&mut self, o: &Rc<DictObj>, v: &Val, call: bool) -> R<()> {
-        if !call && self.dict_copy(o, v)? { return Ok(()) }
-        if let Val::Dict(t) = v { if t.d.borrow().iter().next().is_none() { return Ok(()) } }
-        let Some(t) = self.mapping_items(v)? else {
-            let t = self.type_name(v);
-            return Err(self.error(s::TypeError, &if call { format!("argument after ** must be a mapping, not {t}") } else { format!("'{t}' object is not a mapping") }));
-        };
-        for (k, v) in t {
-            if call {
-                let Some(ks) = k.as_str() else { return Err(self.error(s::TypeError, "keywords must be strings")) };
-                if o.d.borrow().get_str(&ks.s).is_some() { return Err(self.error(s::TypeError, &format!("got multiple values for keyword argument '{}'", ks.s))) }
-            }
-            self.dict_set(o, k, v)?;
-        }
-        Ok(())
     }
     fn sure_two(&mut self, v: &Val) -> R<Sure> {
         let two = match v {

@@ -2003,6 +2003,7 @@ impl Vm<'_> {
     }
 }
 /// Whether stepping this iterator runs no Python code.
+#[cfg(feature = "jit")]
 pub fn calm(v: &Val, deep: u32) -> bool {
     let Val::Iter(i) = v else { return false };
     let Ok(k) = i.k.try_borrow() else { return false };
@@ -2023,10 +2024,12 @@ pub fn calm(v: &Val, deep: u32) -> bool {
     }
 }
 /// Whether each item of this iterator is a tuple of two.
+#[cfg(feature = "jit")]
 pub fn gives_pairs(i: &Rc<IterObj>) -> bool {
     i.k.try_borrow().is_ok_and(|k| match &*k { It::Enumerate(..) | It::Pairwise(..) => true, It::Zip(xs, _) | It::ZipLongest(xs, _) => xs.len() == 2, It::Product(p, ..) => p.len() == 2, It::Combs(_, n, ..) => n.len() == 2, _ => false })
 }
 /// A comparison (`op`: its number) of numbers, texts and None: 0, 1, or 2 for anything else.
+#[cfg(feature = "jit")]
 pub fn plain_order(op: u64, a: &Val, b: &Val) -> u64 {
     let op = match op { 0 => CmpOp::Lt, 1 => CmpOp::Le, 2 => CmpOp::Gt, 3 => CmpOp::Ge, 4 => CmpOp::Eq, 5 => CmpOp::Ne, _ => return 2 };
     let eq = matches!(op, CmpOp::Eq | CmpOp::Ne);
