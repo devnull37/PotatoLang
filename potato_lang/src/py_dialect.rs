@@ -106,7 +106,13 @@ pub fn check_with_loader(
 /// A finding that also holds for Python: wrong argument counts and types, and unknown
 /// attributes. (Other codes are rules of the typed language.)
 fn is_python_mistake(d: &Diag) -> bool {
-    matches!(d.code.as_str(), "E106" | "T300" | "T302")
+    matches!(d.code.as_str(), "E106" | "T300" | "T302") && !only_full_engine_has(d)
+}
+
+/// The typed checker missed an attribute that Python's own type does have.
+fn only_full_engine_has(d: &Diag) -> bool {
+    let Some((ty, rest)) = d.msg.split_once(" has no attribute `").or_else(|| d.msg.split_once(" has no field `")) else { return false };
+    d.code == "T302" && ptl_py::builtin_has(ty.split('[').next().unwrap_or(ty), rest.split('`').next().unwrap_or(rest))
 }
 
 /// A syntax error of the full Python engine as a diagnostic.

@@ -52,6 +52,16 @@ fn whole_programs_match_cpython_and_check_finds_nothing_wrong() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// The typed checker knows fewer methods than Python: that is no mistake of the program.
+#[test]
+fn check_accepts_every_method_of_the_builtin_types() {
+    let check = |src: &str| check_source_with_dialect(src, "methods.py", Dialect::Python).into_iter().filter(|d| d.is_error()).map(|d| d.one_line()).collect::<Vec<_>>();
+    for src in ["def f(s: str):\n    return s.encode()\nprint(f('a'))\n", "print('a-b'.rpartition('-'))\n", "x = 5\nprint(x.bit_length(), x.real)\n", "x = [1]\nprint(x.__len__())\n", "d = {1: 2}\nprint(d.fromkeys([1]))\n"] {
+        assert!(check(src).is_empty(), "{src}: {:?}", check(src));
+    }
+    assert!(!check("x = 'a'\nprint(x.uper())\n").is_empty(), "a method that does not exist is still found");
+}
+
 /// `:=` in any part of a comprehension: the rewrite for the typed engine once never ended.
 #[test]
 fn assignment_expressions_in_comprehensions_end() {

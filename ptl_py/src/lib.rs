@@ -60,6 +60,15 @@ pub fn compile(source: &str) -> Result<Program, CompileError> { compile_with(sou
 
 /// Every module of the library by import name, internal ones too (for tests and tools).
 pub fn modules() -> Vec<String> { mods::all_modules() }
+
+/// Whether the built-in type `ty` (`str`, `list`, ...) has the attribute `name` in Python.
+pub fn builtin_has(ty: &str, name: &str) -> bool {
+    use val::Bt;
+    let t = match ty { "str" => Bt::Str, "bytes" => Bt::Bytes, "int" => Bt::Int, "bool" => Bt::Bool, "float" => Bt::Float, "list" => Bt::List, "dict" => Bt::Dict, "set" => Bt::Set, "tuple" => Bt::Tuple, _ => return false };
+    let number = matches!(t, Bt::Int | Bt::Bool | Bt::Float);
+    name.starts_with("__") && name.ends_with("__") || number && matches!(name, "real" | "imag") || number && t != Bt::Float && matches!(name, "numerator" | "denominator") || sym::known(name).is_some_and(|n| types::has_method(t, n) || types::has_class_method(t, n))
+}
+
 /// The modules that a program can import, without the internal ones.
 pub fn library() -> Vec<&'static str> { let mut v: Vec<_> = mods::library().collect(); v.sort_unstable(); v.dedup(); v }
 
