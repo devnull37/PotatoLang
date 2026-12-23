@@ -63,6 +63,39 @@ class Handle:
 
 TimerHandle = Handle
 
+# `ptl_verify` sets this to run the ready tasks in other orders: a function from names to a place
+_choose = None
+
+
+def _task_of(handle):
+    """The task that this callback continues, if it is one."""
+    task = getattr(handle._callback, '__self__', None)
+    if type(task) is Task and getattr(handle._callback, '__func__', None) in (Task._step, Task._wakeup):
+        return task
+    return None
+
+
+def _choose_step(ready):
+    """The next callback. When it is a step of a task, `_choose` picks the task. A callback that is
+    not a step runs after everything before it and before everything after it, as always."""
+    places = []
+    seen = set()
+    for at, handle in enumerate(ready):
+        if handle._cancelled:
+            continue
+        task = _task_of(handle)
+        if task is None:
+            break
+        if task not in seen:
+            seen.add(task)
+            places.append((at, task))
+    if len(places) < 2:
+        return ready.popleft()
+    at = places[_choose([task._name for _, task in places])][0]
+    handle = ready[at]
+    del ready[at]
+    return handle
+
 
 class AbstractEventLoop:
     def __init__(self):
@@ -142,7 +175,7 @@ class AbstractEventLoop:
             while timers and timers[0]._when <= end:
                 ready.append(timers.pop(0))
         for _ in range(len(ready)):
-            handle = ready.popleft()
+            handle = ready.popleft() if _choose is None else _choose_step(ready)
             if not handle._cancelled:
                 if handle._context is None:
                     handle._callback(*handle._args)
@@ -423,8 +456,8 @@ class Task(Future):
                 Future.cancel(self, self._cancel_message)
             else:
                 Future.set_result(self, stop.value)
-        except CancelledError:
-            Future.cancel(self, self._cancel_message)
+        except CancelledError as error:
+            Future.cancel(self, error.args[0] if error.args else None)
         except (KeyboardInterrupt, SystemExit) as error:
             Future.set_exception(self, error)
             raise
@@ -578,7 +611,8 @@ def gather(*coros_or_futures, return_exceptions=False):
             results = []
             for child in children:
                 if child.cancelled():
-                    value = child._cancelled_error()
+                    message = child._cancel_message
+                    value = CancelledError('' if message is None else message)
                 else:
                     value = child.exception()
                     if value is None:

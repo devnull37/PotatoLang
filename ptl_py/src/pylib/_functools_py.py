@@ -83,6 +83,8 @@ def cmp_to_key(mycmp):
 
 
 class cached_property:
+    __class_getitem__ = classmethod(type(list[int]))
+
     def __init__(self, func):
         self.func = func
         self.attrname = None
@@ -123,8 +125,12 @@ def _dispatch(cls, registry):
     return registry[object if best is None else best]
 
 
+def _is_union(cls):
+    return type(cls).__name__ in ('UnionType', '_UnionAlias')
+
+
 def _is_type(cls):
-    return isinstance(cls, type) or type(cls).__name__ == 'UnionType'
+    return isinstance(cls, type) or (_is_union(cls) and all([isinstance(one, type) for one in cls.__args__]))
 
 
 def singledispatch(func):
@@ -152,11 +158,12 @@ def singledispatch(func):
             func = cls
             cls = next(iter(hints.values()))
             if isinstance(cls, str):
-                import builtins
-                cls = getattr(func, '__globals__', {}).get(cls) or getattr(builtins, cls)
+                from typing import get_type_hints
+                cls = next(iter(get_type_hints(func).values()))
             if not _is_type(cls):
-                raise TypeError(f"Invalid annotation. {cls!r} is not a class.")
-        for one in getattr(cls, '__args__', (cls,)) if type(cls).__name__ == 'UnionType' else (cls,):
+                raise TypeError(f"Invalid annotation. {cls!r} " +
+                                ('not all arguments are classes.' if _is_union(cls) else 'is not a class.'))
+        for one in cls.__args__ if _is_union(cls) else (cls,):
             registry[one] = func
         cache.clear()
         return func
@@ -195,6 +202,8 @@ class singledispatchmethod:
 
 
 class partialmethod:
+    __class_getitem__ = classmethod(type(list[int]))
+
     def __init__(self, func, /, *args, **keywords):
         self.func = func
         self.args = args

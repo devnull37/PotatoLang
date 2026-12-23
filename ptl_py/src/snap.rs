@@ -5,20 +5,19 @@ use crate::val::*;
 use crate::vm::{Module, State};
 use ptl_rt::Value;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 #[derive(Default)]
 struct Copy_ {
     /// Old address, new object.
-    memo: HashMap<usize, Val>,
+    memo: AddrMap<Val>,
     /// The storage of arrays, which views share: old address, new storage.
-    bufs: HashMap<usize, Rc<RefCell<crate::nd::Data>>>,
+    bufs: AddrMap<Rc<RefCell<crate::nd::Data>>>,
     /// Storage of object arrays that still waits for its elements.
     cells: Vec<(Rc<RefCell<crate::nd::Data>>, Rc<RefCell<crate::nd::Data>>)>,
     /// Code objects: the old table of a unit, the new one. (Machine code belongs to one state, and
     /// a code object knows its machine code.)
-    sets: HashMap<usize, CodeSet>,
+    sets: AddrMap<CodeSet>,
     /// Objects whose contents still wait to be copied (so cycles and long chains are safe).
     todo: Vec<(Val, Val)>,
     too_deep: bool,
@@ -174,7 +173,7 @@ impl Copy_ {
                     let a = self.v(&o.ann.borrow());
                     *n.ann.borrow_mut() = a;
                 }
-                (Val::Class(o), Val::Class(n)) => { let d: HashMap<Sym, Val, SymHash> = o.dict.borrow().iter().map(|(k, v)| (*k, self.v(v))).collect(); *n.dict.borrow_mut() = d }
+                (Val::Class(o), Val::Class(n)) => { let mut d = o.dict.borrow().clone(); for v in d.values_mut() { if v.nests() { *v = self.v(v) } } *n.dict.borrow_mut() = d }
                 (Val::Inst(o), Val::Inst(n)) => {
                     let a = match &*o.attrs.borrow() { Attrs::Vec(v) => Attrs::Vec(self.kw(v)), Attrs::Dict(d) => Attrs::Dict(self.dict(d)) };
                     match &a { Attrs::Vec(v) => for x in v { n.note(&x.1) }, Attrs::Dict(d) => n.note(&Val::Dict(d.clone())) }

@@ -1,0 +1,34 @@
+('u', 3) typing.Concatenate[int, ~P] typing.Callable[typing.Concatenate[int, ~P], ~R] collections.abc.Callable[typing.Concatenate[int, ~P], ~R]
+(~P, ~R) (typing.Concatenate[int, ~P], ~R) ([<class 'int'>, <class 'str'>], <class 'NoneType'>)
+collections.abc.Callable[~P, ~R] True collections.abc.Callable[..., int] (~P, ~R)
+TypeError The last parameter to Concatenate should be a ParamSpec variable or ellipsis.
+typing.IO[str] ['n', 's', 't', 'x']
+TypeError type 'ValueError' is not subscriptable
+TypeError type 'Hashable' is not subscriptable
+[1] T [T, 1] (U, 'mine') A
+__main__.Repo.Page[int] (T,) (T,) False {'x': T, 'return': list[T]}
+[{'x': <class 'int'>, 'return': <class 'int'>}, {'x': <class 'str'>, 'return': <class 'str'>}]
+{'a': <class 'int'>} {'a': <class 'str'>, 'b': 'Y'}
+dict[str, list[int]] (~T,) tuple[int, int] collections.abc.Mapping[str, int] collections.abc.Callable[[int], None]
+list[int] | None (~T,) typing.Optional[list[int]] typing.Dict[str, list[int]]
+dict[int, str] (~K, ~T) list[typing.List[int]] (~T, ~K)
+tuple[int, str, bytes] tuple[()] collections.abc.Callable[[int, str], bool] collections.abc.Callable[[int, str], None]
+TypeError list[int] is not a generic class
+TypeError Too few arguments for dict[~K, ~T]; actual 1, expected at least 2
+TypeError Too many arguments for list[~T]; actual 2, expected 1
+TypeError int | None is not a generic class
+{'x': dict[str, list[int]], 'y': dict[str, list[~T]]}
+(~T,) (~T,) (~K, ~T) () (~K, ~T) (A, B)
+(<class 'dict'>, <class 'typing.Generic'>, <class 'object'>) __main__.D[str, int] {'a': 1} True ()
+int or str bytes or None bytes or None float or list any
+TypeError Invalid first argument to `register()`. typing.Union[int, ForwardRef('x')] is not a class or union type.
+Named __main__ Named Named.In Named
+{'name': <class 'str'>, 'n': <class 'int'>, 'return': list[bool]} {'name': 'str', 'n': 'int', 'return': 'list[bool]'}
+(name: str, n: int = 3) -> list[bool] (name: 'str', n: 'int' = 3) -> 'list[bool]'
+(n: int = 3) -> list[bool] {'size': <class 'int'>, 'other': <class '__main__.Item'>}
+<class 'int'>
+{'name': 5, 'n': <class 'int'>, 'return': list[bool]}
+TypeError 3 is not a module, class, or callable.
+CancelledError('shutdown') True
+inside CancelledError()
+[CancelledError('')]

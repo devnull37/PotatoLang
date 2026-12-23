@@ -466,6 +466,8 @@ impl Vm<'_> {
                 return Ok(Val::other(Other::Proxy(Val::dict(t))));
             }
             s::__flags__ => return Ok(Val::Int(0)),
+            // `class Box[T]`
+            s::__parameters__ if self.class_get(c, s::__type_params__).is_some() => return Ok(c.dict.borrow().get(&s::__type_params__).cloned().unwrap_or_else(|| Val::tuple(vec![]))),
             _ => {}
         }
         if crate::types::has_class_method(c.native, n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(Bt::Type, n)), me: o.clone() }))) }
@@ -615,11 +617,13 @@ impl Vm<'_> {
                 }
             },
             Other::Alias { origin, args } => match n {
-                s::__origin__ => origin.clone(), s::__args__ => Val::tuple(args.clone()), s::__parameters__ => Val::tuple(vec![]),
+                s::__origin__ => origin.clone(), s::__args__ => Val::tuple(args.clone()),
+                s::__parameters__ => { let (a, mut out) = (args.clone(), vec![]); self.type_vars(&a, &mut out)?; Val::tuple(out) }
                 _ if crate::types::has_method(Bt::Alias, n) => return Ok(None),
                 _ => { let g = origin.clone(); return self.nested(|vm| vm.getattr(&g, n)).map(Some) }
             },
             Other::Union(v) if n == s::__args__ => Val::tuple(v.clone()),
+            Other::Union(v) if n == s::__parameters__ => { let (a, mut out) = (v.clone(), vec![]); self.type_vars(&a, &mut out)?; Val::tuple(out) }
             Other::Hash { alg, .. } => match n { s::name => Val::str(alg.split(':').next().unwrap_or(alg)), s::digest_size => Val::Int(crate::mods::digest_size(alg) as i64), s::block_size => Val::Int(crate::mods::block_size(alg) as i64), _ => return Ok(None) },
             Other::File(f) => match n { s::name => Val::str(&f.borrow().path), s::closed => Val::bool(f.borrow().closed), s::mode => Val::str(&f.borrow().mode), s::encoding => Val::str(f.borrow().encoding.as_ref().map_or("UTF-8", |e| e.0.as_str())), _ => return Ok(None) },
             Other::Memory(m) => match n {
@@ -1230,11 +1234,14 @@ impl Vm<'_> {
             Val::Class(k) => {
                 if k.native == Bt::Object && k.builtin || inst.is_some() && Rc::ptr_eq(c, k) { return Ok(true) }
                 if let Some(m) = &k.meta {
-                    if self.plain_abc(m) { return self.nested(|vm| vm.abc_check(k, c)) }
+                    if self.plain_abc(m) {
+                        if self.nested(|vm| vm.abc_check(k, c))? { return Ok(true) }
+                        return match self.said_class(inst, c)? { Some(c) => self.nested(|vm| vm.abc_check(k, &c)), None => Ok(false) };
+                    }
                     let (n, a) = match inst { Some(v) => (s::__instancecheck__, v.clone()), None => (s::__subclasscheck__, Val::Class(c.clone())) };
                     if self.class_get(m, n).is_some() { let r = self.call_dunder(&Val::Class(k.clone()), n, &[a])?.unwrap_or(Val::None); return self.truth(&r) }
                 }
-                Ok(c.is_sub(k))
+                Ok(c.is_sub(k) || self.said_class(inst, c)?.is_some_and(|c| c.is_sub(k)))
             }
             Val::Tuple(t) => { let t = t.clone(); self.nested(|vm| { for x in t.iter() { if vm.is_sub(c, x, inst)? { return Ok(true) } } Ok(false) }) }
             Val::Other(o) => match &o.o {
@@ -1251,6 +1258,13 @@ impl Vm<'_> {
     }
     fn bad_check<T>(&mut self, inst: bool) -> R<T> { self.type_err(if inst { "isinstance() arg 2 must be a type, a tuple of types, or a union" } else { "issubclass() arg 2 must be a class, a tuple of classes, or a union" }) }
     pub fn isinstance(&mut self, v: &Val, k: &Val) -> R<bool> { let c = self.class_of(v); self.is_sub(&c, k, Some(v)) }
+    /// The other class that an instance says it has.
+    fn said_class(&mut self, v: Option<&Val>, c: &Rc<ClassObj>) -> R<Option<Rc<ClassObj>>> {
+        let Some(v) = v.filter(|v| self.says_class(v)) else { return Ok(None) };
+        Ok(match self.getattr(v, s::__class__)? { Val::Class(k) if !Rc::ptr_eq(&k, c) => Some(k), _ => None })
+    }
+    /// Does the class of `v` define `__class__`, as proxies and mocks do?
+    pub fn says_class(&self, v: &Val) -> bool { matches!(v, Val::Inst(_)) && self.class_get(&self.class_of(v), s::__class__).is_some() }
 
     /// Positional sub-patterns of a class pattern: `Unbound` when the subject does not match.
     pub fn match_class(&mut self, o: &Val, k: &Val, n: usize) -> R<Val> {

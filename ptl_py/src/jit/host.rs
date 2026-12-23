@@ -402,7 +402,7 @@ impl Bridge<'_, '_> {
                 let fine = match f.1 {
                     "len" | "callable" => matches!(a[0], Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Dict(_) | Val::Set(_) | Val::Range(_) | Val::Bytes(_)) || matches!(&a[0], Val::Other(o) if matches!(o.o, Other::Deque(..))),
                     "print" => vm.stdout_now().is_none() && a.iter().all(|x| flat(x, 2)),
-                    "isinstance" => plain_class(&a[1], &a[0]),
+                    "isinstance" => plain_class(&a[1]) && !vm.says_class(&a[0]),
                     "min" | "max" | "sum" | "sorted" | "any" | "all" if a.len() == 1 => flat(&a[0], 2) || is_list_of_plain(&a[0]),
                     _ if f.0.ends_with("heapq") || f.0.ends_with("bisect") => a.first().is_some_and(|l| matches!(l, Val::List(_)) && heap_ok(vm.st.asks, l)) && a[1..].iter().enumerate().all(|(i, x)| flat(x, 2) || i == 0 && !vm.st.asks),
                     _ if f.0 == "itertools" => a.iter().all(|x| tame(x) && !matches!(x, Val::Gen(_)) && (!matches!(x, Val::Iter(_)) || crate::ops::calm(x, 0))),
@@ -511,8 +511,7 @@ fn heap_ok(asks: bool, v: &Val) -> bool { !asks || flat(v, 3) }
 /// A set whose items compare without Python code.
 fn plain_set(asks: bool, v: &Val) -> bool { matches!(v, Val::Set(x) if !asks || x.t.try_borrow().is_ok_and(|t| !t.odd)) }
 /// `isinstance(x, c)` asks no `__instancecheck__`.
-fn plain_class(c: &Val, x: &Val) -> bool {
-    let _ = x;
+fn plain_class(c: &Val) -> bool {
     match c { Val::Class(c) => c.meta.is_none(), Val::Tuple(t) => t.iter().all(|c| matches!(c, Val::Class(c) if c.meta.is_none())), _ => false }
 }
 /// The only reference to a counted value: it goes when this one goes.

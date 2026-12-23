@@ -773,9 +773,9 @@ pub struct CodeRt {
     pub unit: Arc<Unit>,
     pub idx: usize,
     pub module: u32,
-    pub consts: Vec<Val>,
-    /// Attribute position seen last per instruction.
-    pub hints: Vec<Cell<u8>>,
+    pub consts: Rc<[Val]>,
+    /// Attribute position seen last per instruction (only a guess, so copies of a state share it).
+    pub hints: Rc<[Cell<u8>]>,
     /// Lazily made code objects of the same unit.
     pub siblings: CodeSet,
     /// Work done in loops and calls of this code, about in instructions.
@@ -898,6 +898,18 @@ impl std::hash::Hasher for SymHasher {
 /// Maps with small number keys that the engine makes itself, never values of the program.
 pub type FastMap<K, V> = std::collections::HashMap<K, V, SymHash>;
 pub type FastSet<K> = std::collections::HashSet<K, SymHash>;
+/// The same for addresses, whose low bits are all equal.
+#[derive(Clone, Copy, Default)]
+pub struct AddrHash;
+pub struct AddrHasher(u64);
+impl std::hash::BuildHasher for AddrHash { type Hasher = AddrHasher; fn build_hasher(&self) -> AddrHasher { AddrHasher(0) } }
+impl std::hash::Hasher for AddrHasher {
+    fn finish(&self) -> u64 { self.0 }
+    fn write(&mut self, b: &[u8]) { for x in b { self.write_usize(usize::from(*x)) } }
+    #[inline]
+    fn write_usize(&mut self, n: usize) { let h = (self.0 ^ n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15); self.0 = h ^ (h >> 32) }
+}
+pub type AddrMap<V> = std::collections::HashMap<usize, V, AddrHash>;
 impl ClassObj {
     pub fn track(self: &Rc<Self>) { if self.slot.get() == 0 { self.slot.set(track(Tracked::Class(Rc::downgrade(self)))) } }
     pub fn is_sub(self: &Rc<Self>, o: &Rc<ClassObj>) -> bool { Rc::ptr_eq(self, o) || self.mro.iter().any(|c| Rc::ptr_eq(c, o)) }

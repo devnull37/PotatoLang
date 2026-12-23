@@ -1,0 +1,64 @@
+Light: ok, all 3 states, 3 moves
+Stuck: failed
+  start: 'red'
+  again and again:
+    'next' -> 'yellow'
+    'next' -> 'red'
+  `eventually` is never true: the run goes round forever
+Ends: failed
+  start: 0
+  2 -> 2
+  2 -> 4
+  `eventually` is never true: the run ends here
+Retry: failed
+  start: ('new', 0)
+  'send' -> ('way', 1)
+  'lose' -> ('new', 1)
+  'send' -> ('way', 2)
+  again and again:
+    'lose' -> ('new', 2)
+    'send' -> ('way', 2)
+  `eventually` is never true: the run goes round forever
+Queue: failed
+  start: (0, 0)
+  again and again:
+    'tick' -> (1, 0)
+    'tick' -> (0, 0)
+  `eventually` is never true: the run goes round forever
+FairQueue: ok, all 4 states, 6 moves
+Unfair: failed
+  start: (0, 0)
+  again and again:
+    'tick' -> (1, 0)
+    'tick' -> (0, 0)
+  `eventually` is never true: the run goes round forever
+Reply: ok, all 6 states, 9 moves
+StackModel: ok, all 15 states, 28 moves, the real code agrees
+ForgetsModel: failed
+  start: ('a',)
+  'push a' -> ('a', 'a')
+  'push a' -> ('a', 'a', 'a')
+  the real code gives another state: ('a', 'a')
+LateModel: failed
+  start: ('a',)
+  'push b' -> ('a', 'b')
+  'push a' -> ('a', 'b', 'a')
+  'pop' -> ('a', 'b')
+  'pop' -> ('a',)
+  'push b' -> ('a', 'b')
+  'push b' -> ('a', 'b', 'b')
+  'pop' -> ('a', 'b')
+  'push b' -> ('a', 'b', 'b')
+  'pop' -> ('a', 'b')
+  'pop' -> ('a',)
+  'push a' -> ('a', 'a')
+  'pop' -> ('a',)
+  the real code: RuntimeError: worn out (line 90)
+BadReal: failed
+  start: ()
+  the real code: AttributeError: 'NoneType' object has no attribute 'items' (line 106)
+OnlyOne: failed
+  start: 1
+  the real code gives another state: 2
+StackModel: ok, all 15 states, 28 moves, the real code agrees
+[208, 192]

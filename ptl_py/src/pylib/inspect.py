@@ -242,8 +242,38 @@ trace = stack
 
 def get_annotations(obj, *, globals=None, locals=None, eval_str=False):
     if isclass(obj):
-        return dict(obj.__dict__.get('__annotations__', {}))
-    return dict(getattr(obj, '__annotations__', {}))
+        notes = obj.__dict__.get('__annotations__')
+        space, near = getattr(sys.modules.get(obj.__module__), '__dict__', None), dict(vars(obj))
+    elif ismodule(obj):
+        notes, space, near = getattr(obj, '__annotations__', None), obj.__dict__, None
+    elif callable(obj):
+        notes, near = getattr(obj, '__annotations__', None), None
+        inner = obj
+        while True:
+            if hasattr(inner, '__wrapped__'):
+                inner = inner.__wrapped__
+            elif isinstance(inner, functools.partial):
+                inner = inner.func
+            else:
+                break
+        space = getattr(inner, '__globals__', None)
+    else:
+        raise TypeError(f'{obj!r} is not a module, class, or callable.')
+    if notes is None:
+        return {}
+    if not isinstance(notes, dict):
+        raise ValueError(f'{obj!r}.__annotations__ is neither a dict nor None')
+    if not eval_str:
+        return dict(notes)
+    if globals is None:
+        globals = space
+    if locals is None:
+        locals = near
+    params = getattr(obj, '__type_params__', ())
+    if params:
+        locals = {**{p.__name__: p for p in params}, **(locals or {})}
+    return {name: eval(note, {} if globals is None else globals, locals) if isinstance(note, str) else note
+            for name, note in notes.items()}
 
 
 def formatannotation(annotation, base_module=None):
@@ -435,7 +465,7 @@ class Signature:
 
     @classmethod
     def from_callable(cls, obj, *, follow_wrapped=True, globals=None, locals=None, eval_str=False):
-        return signature(obj, follow_wrapped=follow_wrapped)
+        return signature(obj, follow_wrapped=follow_wrapped, globals=globals, locals=locals, eval_str=eval_str)
 
     def replace(self, *, parameters=_void, return_annotation=_void):
         if parameters is _void:
@@ -528,13 +558,13 @@ class Signature:
         return BoundArguments(self, values)
 
 
-def _from_function(func):
+def _from_function(func, globals=None, locals=None, eval_str=False):
     code = func.__code__
     names = code.co_varnames
     npos, nonly, nkw = code.co_argcount, code.co_posonlyargcount, code.co_kwonlyargcount
     defaults = func.__defaults__ or ()
     kwdefaults = func.__kwdefaults__ or {}
-    notes = getattr(func, '__annotations__', None) or {}
+    notes = get_annotations(func, globals=globals, locals=locals, eval_str=eval_str)
     first = npos - len(defaults)
     params = []
 
@@ -563,8 +593,8 @@ def _skip_first(sig):
     return sig.replace(parameters=params)
 
 
-def _from_partial(obj, follow_wrapped):
-    sig = signature(obj.func, follow_wrapped=follow_wrapped)
+def _from_partial(obj, how):
+    sig = signature(obj.func, **how)
     try:
         bound = sig.bind_partial(*obj.args, **(obj.keywords or {})).arguments
     except TypeError as e:
@@ -588,23 +618,23 @@ def _from_partial(obj, follow_wrapped):
     return sig.replace(parameters=params)
 
 
-def _from_class(cls, follow_wrapped):
+def _from_class(cls, how):
     meta = type(cls)
     if meta is not type:
         for klass in meta.__mro__:
             if klass is type:
                 break
             if '__call__' in klass.__dict__:
-                return _skip_first(signature(klass.__dict__['__call__'], follow_wrapped=follow_wrapped))
+                return _skip_first(signature(klass.__dict__['__call__'], **how))
     for klass in cls.__mro__:
         if klass is object or klass.__module__ == 'builtins':
             break
         new = klass.__dict__.get('__new__')
         init = klass.__dict__.get('__init__')
         if new is not None:
-            return _skip_first(signature(getattr(new, '__func__', new), follow_wrapped=follow_wrapped))
+            return _skip_first(signature(getattr(new, '__func__', new), **how))
         if init is not None:
-            return _skip_first(signature(init, follow_wrapped=follow_wrapped))
+            return _skip_first(signature(init, **how))
     if cls.__mro__[-2].__module__ == 'builtins' and len(cls.__mro__) > 1 and cls.__mro__[-2] is not object:
         base = [k for k in cls.__mro__ if k.__module__ == 'builtins']
         if base[0] is not object:
@@ -613,10 +643,11 @@ def _from_class(cls, follow_wrapped):
 
 
 def signature(obj, *, follow_wrapped=True, globals=None, locals=None, eval_str=False):
+    how = dict(follow_wrapped=follow_wrapped, globals=globals, locals=locals, eval_str=eval_str)
     if not callable(obj):
         raise TypeError(f'{obj!r} is not a callable object')
     if ismethod(obj):
-        return _skip_first(signature(obj.__func__, follow_wrapped=follow_wrapped))
+        return _skip_first(signature(obj.__func__, **how))
     if follow_wrapped:
         obj = unwrap(obj, stop=lambda f: hasattr(f, '__signature__'))
     given = getattr(obj, '__signature__', None)
@@ -625,11 +656,11 @@ def signature(obj, *, follow_wrapped=True, globals=None, locals=None, eval_str=F
             raise TypeError(f'unexpected object {given!r} in __signature__ attribute')
         return given
     if isfunction(obj):
-        return _from_function(obj)
+        return _from_function(obj, globals, locals, eval_str)
     if isinstance(obj, functools.partial):
-        return _from_partial(obj, follow_wrapped)
+        return _from_partial(obj, how)
     if isclass(obj):
-        return _from_class(obj, follow_wrapped)
+        return _from_class(obj, how)
     if not isbuiltin(obj) and not ismethoddescriptor(obj):
         call = None
         for klass in type(obj).__mro__:
@@ -637,7 +668,7 @@ def signature(obj, *, follow_wrapped=True, globals=None, locals=None, eval_str=F
             if call is not None:
                 break
         if call is not None and isfunction(call):
-            return _skip_first(signature(call, follow_wrapped=follow_wrapped))
+            return _skip_first(signature(call, **how))
     raise ValueError(f'no signature found for builtin {obj!r}')
 
 

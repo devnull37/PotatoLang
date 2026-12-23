@@ -1,0 +1,97 @@
+failed test_gen: failed
+  TypeError: the test gives a generator, so its body did not run: use no `yield` in a test
+failed test_agen: failed
+  TypeError: the test gives a generator, so its body did not run: use no `yield` in a test
+failed gen: failed
+  n = 4
+  RuntimeError: seen (line 26)
+failed agen: failed
+  n = 5
+  AssertionError (line 31)
+failed prop_dec: failed
+  d = Decimal('0.0001')
+  AssertionError (line 39)
+passed prop_dec2: ok, 200 random cases
+failed prop_td: failed
+  t = datetime.timedelta(microseconds=1)
+  AssertionError (line 43)
+failed prop_time: failed
+  t = datetime.time(0, 0, 0, 1)
+  AssertionError (line 45)
+passed prop_time2: ok, 200 random cases
+failed prop_dt: failed
+  t = datetime.datetime(2000, 1, 1, 0, 0, 0, 1)
+  AssertionError (line 49)
+passed prop_old: ok, 200 random cases
+exhaustive prop_day: ok, all 9 cases
+failed prop_flag: failed
+  p = <Pm.R|W: 3>
+  AssertionError (line 55)
+exhaustive prop_flag2: ok, all 8 cases
+failed Lru: failed
+  start: OrderedDict({'a': 1, 'b': 1})
+  'a' -> OrderedDict({'b': 1, 'a': 1})
+  check returned False
+failed M: failed
+  start: S(0, 0)
+  'inc' -> S(1, 0)
+  'inc' -> S(2, 0)
+  'inc' -> S(3, 0)
+  check returned False
+failed M2: failed
+  start: []
+  'inc' -> []
+  'inc' -> []
+  'inc' -> []
+  check returned False
+exhaustive Dq: ok, all 3 states, 3 moves
+error Empty: error
+  ValueError: `inits` gave no state
+failed Zero: failed
+  start: 1
+  1 -> 2
+  1 -> 3
+  1 -> 0
+  check returned 0
+exhaustive NoneOk: ok, all 4 states, 4 moves
+failed total: failed
+  xs = (1,)
+  ContractError: ensures of total: the condition in line 105 is false
+failed prop_star: failed
+  xs = (0,)
+  AssertionError (line 109)
+failed prop_all: failed
+  a = 0
+  xs = (False, False)
+  c = True
+  kw = {'d': 0}
+  AssertionError (line 111)
+  `b` keeps its default: it has no annotation
+failed prop_pos: failed
+  a = 3
+  z = False
+  a_kw = {'b': ''}
+  AssertionError (line 113)
+passed count: ok, 200 random cases
+exhaustive prop_plain: ok, all 2 cases; `*xs` stays empty: it has no annotation
+failed prop_from: failed
+  v = [2, 2]
+  AssertionError (line 119)
+failed prop_un: failed
+  kw = {'q': True}
+  AssertionError (line 122)
+failed prop_np: failed
+  n = 0
+  returned False
+passed prop_tv: ok, 200 random cases
+one: failed
+  a = 3
+  c = False
+  AssertionError (line 137)
+  `b` keeps its default: it has no annotation
+one: ok, 200 random cases
+one: failed
+  AssertionError (line 137)
+one: failed
+  n = 4
+  AssertionError (line 139)

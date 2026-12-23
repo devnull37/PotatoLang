@@ -10,6 +10,8 @@ def _check(obj):
 
 
 class ref:
+    __class_getitem__ = classmethod(type(list[int]))
+
     def __init__(self, obj, callback=None):
         _check(obj)
         self._obj = obj

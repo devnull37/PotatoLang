@@ -1,12 +1,15 @@
 //! The syntax tree as nested tuples `(class name, line, column, fields...)`, from which the
 //! `ast` module builds its node objects. The parser's depth limits bound the recursion here.
 use crate::ast::*;
-use crate::sym::Interner;
+use crate::sym::{s, Interner};
 use crate::val::{const_val, Val};
 
 pub struct Tree<'a> { pub names: &'a Interner, pub nodes: u64 }
 
 fn opt(v: Option<Val>) -> Val { v.unwrap_or(Val::None) }
+
+/// The value of a function that only gives a value.
+fn given(b: &[S]) -> Option<&E> { match b { [S { k: Sk::Return(v), .. }] => v.as_ref(), _ => None } }
 
 impl Tree<'_> {
     fn node(&mut self, kind: &str, line: u32, col: u32, fields: Vec<Val>) -> Val {
@@ -17,6 +20,23 @@ impl Tree<'_> {
     }
     fn name(&self, n: crate::sym::Sym) -> Val { Val::str(self.names.name(n)) }
     fn names_list(&self, ns: &[crate::sym::Sym]) -> Val { Val::list(ns.iter().map(|n| self.name(*n)).collect()) }
+    fn types(&mut self, ts: &[TParam], line: u32, col: u32) -> Val { Val::list(ts.iter().map(|t| self.type_param(t.name, t.make.as_ref(), line, col)).collect()) }
+    /// `make` is the call of `__type_param__` (see `TParam`), or `None` for a plain `T`.
+    fn type_param(&mut self, n: crate::sym::Sym, make: Option<&E>, line: u32, col: u32) -> Val {
+        let name = self.name(n);
+        let (mut shape, mut bound, mut default) = (4, None, None);
+        if let Some(E { k: Ek::Call(_, a), .. }) = make {
+            if let Some(Arg::Pos(E { k: Ek::Const(K::Int(n)), .. })) = a.first() { shape = *n }
+            let get = |i: usize| match a.get(i) { Some(Arg::Pos(E { k: Ek::Lambda(f), .. })) => given(&f.body), _ => None };
+            (bound, default) = (if matches!(shape, 0 | 3) { get(1) } else { None }, get(2));
+        }
+        let default = self.oexpr(default);
+        match shape {
+            1 => self.node("TypeVarTuple", line, col, vec![name, default]),
+            2 => self.node("ParamSpec", line, col, vec![name, default]),
+            _ => { let bound = self.oexpr(bound); self.node("TypeVar", line, col, vec![name, bound, default]) }
+        }
+    }
     fn exprs(&mut self, xs: &[E]) -> Val { Val::list(xs.iter().map(|x| self.expr(x)).collect()) }
     fn oexpr(&mut self, x: Option<&E>) -> Val { opt(x.map(|x| self.expr(x))) }
     pub fn body(&mut self, b: &[S]) -> Val { Val::list(b.iter().map(|x| self.stmt(x)).collect()) }
@@ -78,6 +98,9 @@ impl Tree<'_> {
     pub fn expr(&mut self, e: &E) -> Val {
         let (l, c) = (e.line, e.col);
         let (kind, f) = match &e.k {
+            // (the parser joins a minus sign and its number)
+            Ek::Const(K::Int(n)) if *n < 0 => { let v = self.node("Constant", l, c + 1, vec![Val::Int(-n)]); ("UnaryOp", vec![Val::str("USub"), v]) }
+            Ek::Const(K::Float(x)) if x.is_sign_negative() => { let v = self.node("Constant", l, c + 1, vec![const_val(&K::Float(-x))]); ("UnaryOp", vec![Val::str("USub"), v]) }
             Ek::Const(k) => ("Constant", vec![const_val(k)]),
             Ek::Name(n) => ("Name", vec![self.name(*n)]),
             Ek::FStr(parts) => return self.joined(parts, l, c),
@@ -158,6 +181,13 @@ impl Tree<'_> {
         let (l, c) = (st.line, st.col);
         let (kind, f) = match &st.k {
             Sk::Expr(e) => ("Expr", vec![self.expr(e)]),
+            // (how the parser writes `type N[T] = v`)
+            Sk::Assign(t, E { k: Ek::Call(f, a), .. }) if matches!(f.k, Ek::Name(s::__type_alias__)) => {
+                let (Some(Ek::Name(n)), Some(Arg::Pos(E { k: Ek::Lambda(f), .. }))) = (t.first().map(|t| &t.k), a.first()) else { return Val::None };
+                let made = match a.get(1) { Some(Arg::Pos(E { k: Ek::Tuple(xs), .. })) => &xs[..], _ => &[] };
+                let types = f.params.pos.iter().enumerate().map(|(i, p)| self.type_param(p.name, made.get(i), l, c)).collect();
+                ("TypeAlias", vec![self.name(*n), Val::list(types), self.oexpr(given(&f.body))])
+            }
             Sk::Assign(t, v) => ("Assign", vec![self.exprs(t), self.expr(v)]),
             Sk::Aug(t, op, v) => ("AugAssign", vec![self.expr(t), Val::str(bin_name(*op)), self.expr(v)]),
             Sk::Ann(t, a, v) => ("AnnAssign", vec![self.expr(t), self.expr(a), self.oexpr(v.as_ref()), Val::Int(matches!(t.k, Ek::Name(_)) as i64)]),
@@ -176,13 +206,13 @@ impl Tree<'_> {
             Sk::For { target, iter, body, orelse, is_async } => (if *is_async { "AsyncFor" } else { "For" }, vec![self.expr(target), self.expr(iter), self.body(body), self.body(orelse)]),
             Sk::Def(f) => {
                 let (name, args, body) = (self.name(f.name), self.params(&f.params, l, c), self.body(&f.body));
-                let (decs, ret, tp) = (self.exprs(&f.decorators), self.oexpr(f.returns.as_ref()), self.names_list(&f.tparams));
+                let (decs, ret, tp) = (self.exprs(&f.decorators), self.oexpr(f.returns.as_ref()), self.types(&f.tparams, l, c));
                 (if f.is_async { "AsyncFunctionDef" } else { "FunctionDef" }, vec![name, args, body, decs, ret, Val::None, tp])
             }
             Sk::Class(k) => {
                 let name = self.name(k.name);
                 let (bases, kws) = self.args(&k.args);
-                ("ClassDef", vec![name, bases, kws, self.body(&k.body), self.exprs(&k.decorators), self.names_list(&k.tparams)])
+                ("ClassDef", vec![name, bases, kws, self.body(&k.body), self.exprs(&k.decorators), self.types(&k.tparams, l, c)])
             }
             Sk::Return(v) => ("Return", vec![self.oexpr(v.as_ref())]),
             Sk::Raise(e, cause) => ("Raise", vec![self.oexpr(e.as_ref()), self.oexpr(cause.as_ref())]),
@@ -221,7 +251,6 @@ impl Tree<'_> {
                 let cs = Val::list(cases.iter().map(|k| { let f = vec![self.pattern(&k.pat, k.line, k.col), self.oexpr(k.guard.as_ref()), self.body(&k.body)]; self.node("match_case", k.line, k.col, f) }).collect());
                 ("Match", vec![subject, cs])
             }
-            Sk::TypeAlias(n, v) => ("TypeAlias", vec![self.name(*n), self.expr(v)]),
             Sk::Pass => ("Pass", vec![]),
             Sk::Break => ("Break", vec![]),
             Sk::Continue => ("Continue", vec![]),

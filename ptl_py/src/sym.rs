@@ -95,7 +95,7 @@ syms! {
     argmax, argmin, cumsum, cumprod, prod, fill, item, itemsize, nbytes, flat, nonzero, argsort, clip, squeeze, take, repeat,
     order, out, where_ = "where", ddof, endpoint, num, stdout, stderr, stdin, argv, modules, version, version_info, maxsize_ = "maxsize_",
     isatty, fileno, getbuffer, read1, readinto, asend, aclose, athrow, seed, getstate, setstate,
-    message, exceptions, __flags__, __isabstractmethod__, cell_contents, mapping, __constraints__, __bound__, __type_alias__, __classcell__, derive, subgroup,
+    message, exceptions, __flags__, __isabstractmethod__, cell_contents, mapping, __constraints__, __bound__, __type_alias__, __type_param__, __classcell__, derive, subgroup,
     co_name, co_varnames, co_argcount, co_flags, co_consts, co_filename, co_firstlineno, co_kwonlyargcount, co_posonlyargcount, tb_lineno, tb_next, tb_frame, f_code, f_lineno, f_locals, f_globals, f_back,
     source, ndigits, number, exp, mod_ = "mod", iterable, initial_value, initial_bytes, offset, text, co_qualname, co_nlocals,
     rel_tol, abs_tol, steps, lo, hi, times, fillvalue, r, n, memo, validate, opener, fp, check_circular, parse_constant, getrandbits,

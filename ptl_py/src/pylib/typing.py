@@ -40,24 +40,32 @@ def _tuple(params):
     return params if isinstance(params, tuple) else (params,)
 
 
+_Runtime = type(list[int]), type(int | str)
+
+
+def _is_variable(a):
+    # (`def f[T]` makes a TypeVar of the engine)
+    return isinstance(a, (TypeVar, ParamSpec, TypeVarTuple)) or type(a).__name__ == 'TypeVar'
+
+
 def _type_variables(args, found):
     for a in args:
-        if isinstance(a, (TypeVar, ParamSpec, TypeVarTuple)):
+        if _is_variable(a):
             if a not in found:
                 found.append(a)
         elif isinstance(a, list):
             _type_variables(a, found)
-        elif isinstance(a, _Alias):
+        elif isinstance(a, _Alias) or type(a) in _Runtime:
             _type_variables(a.__parameters__, found)
     return found
 
 
 def _substitute(arg, mapping):
-    if isinstance(arg, (TypeVar, ParamSpec, TypeVarTuple)):
+    if _is_variable(arg):
         return mapping.get(arg, arg)
     if isinstance(arg, list):
         return [_substitute(a, mapping) for a in arg]
-    if isinstance(arg, _Alias) and arg.__parameters__:
+    if (isinstance(arg, _Alias) or type(arg) in _Runtime) and arg.__parameters__:
         return arg[tuple([mapping.get(p, p) for p in arg.__parameters__])]
     return arg
 
@@ -158,6 +166,11 @@ class _Alias(_Base):
                             return ()
                     elif isinstance(base, type) and issubclass(base, Generic):
                         return ()
+        elif self._name is not None and isinstance(origin, type):     # Dict[K, V] makes a generic class
+            later = bases[[base is self for base in bases].index(True) + 1:]
+            if not any([isinstance(base, _Alias) or (isinstance(base, type) and issubclass(base, Generic))
+                        for base in later]):
+                return (origin, Generic)
         return (origin,)
 
     def __getattr__(self, name):
@@ -172,11 +185,16 @@ class _Alias(_Base):
         raise TypeError('Subscripted generics cannot be used with class and instance checks')
 
 
+def _whole_head(head):
+    """`...`, a ParamSpec and Concatenate stand for all parameters of a Callable."""
+    return head is ... or isinstance(head, ParamSpec) or (isinstance(head, _Alias) and head.__origin__ is Concatenate)
+
+
 class _CallableAlias(_Alias):
     def __repr__(self):
         args = self.__args__
         params = args[:-1]
-        if len(params) == 1 and (params[0] is ... or isinstance(params[0], ParamSpec)):
+        if len(params) == 1 and _whole_head(params[0]):
             head = _type_repr(params[0])
         else:
             head = '[%s]' % ', '.join([_type_repr(a) for a in params])
@@ -382,6 +400,15 @@ def _build_single(form, param):
     return _Alias(form, (_convert(param),), form._name, False)
 
 
+def _build_concatenate(form, params):
+    params = _tuple(params)
+    if not params:
+        raise TypeError('Cannot take a Concatenate of no types.')
+    if not (params[-1] is ... or isinstance(params[-1], ParamSpec)):
+        raise TypeError('The last parameter to Concatenate should be a ParamSpec variable or ellipsis.')
+    return _Alias(form, tuple([_convert(p) for p in params]), form._name, False)
+
+
 def _build_annotated(form, params):
     if not isinstance(params, tuple) or len(params) < 2:
         raise TypeError('Annotated[...] should be used with at least two arguments '
@@ -405,7 +432,7 @@ ReadOnly = _Form('ReadOnly', _build_single)
 Unpack = _Form('Unpack', _build_single)
 TypeGuard = _Form('TypeGuard', _build_single)
 TypeIs = _Form('TypeIs', _build_single)
-Concatenate = _Form('Concatenate', _build_single)
+Concatenate = _Form('Concatenate', _build_concatenate)
 Annotated = _Form('Annotated', _build_annotated)
 Self = _Form('Self')
 NoReturn = _Form('NoReturn')
@@ -457,6 +484,9 @@ class TypeVar(_Base):
         self.__infer_variance__ = infer_variance
         self.__default__ = default
 
+    def __getattr__(self, name):
+        return _made(self, name)
+
     def has_default(self):
         return self.__default__ is not NoDefault
 
@@ -492,9 +522,34 @@ class TypeAliasType(_Base):
         return _Alias(self, params if isinstance(params, tuple) else (params,))
 
 
-def _alias(thunk):
+# What `[T: bound = default]`, `[*Ts]` and `[**P]` make (see `TParam` in the parser): the
+# values are made on first use.
+def _param(shape, bound, default):
+    kind = TypeVarTuple if shape == 1 else ParamSpec if shape == 2 else TypeVar
+    made = kind(bound.__name__) if shape == 1 else kind(bound.__name__, infer_variance=True)
+    if shape in (0, 3):
+        name = '__bound__' if shape == 0 else '__constraints__'
+        delattr(made, name)
+        made._later = {name: bound}
+    if default is not None:
+        del made.__default__
+        made._later = {**getattr(made, '_later', {}), '__default__': default}
+    return made
+
+
+def _made(self, name):
+    later = self.__dict__.get('_later')
+    if later and name in later:
+        value = later[name]()
+        setattr(self, name, value)
+        return value
+    raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+
+
+def _alias(thunk, made=()):
     code = thunk.__code__
-    params = tuple([TypeVar(n, infer_variance=True) for n in code.co_varnames[:code.co_argcount]])
+    names = code.co_varnames[:code.co_argcount]
+    params = tuple([m or TypeVar(n, infer_variance=True) for n, m in zip(names, made or [None] * len(names))])
     alias = TypeAliasType(thunk.__name__, None, type_params=params)
     alias._thunk = thunk
     return alias
@@ -531,8 +586,15 @@ class ParamSpec(TypeVar):
 
 
 class TypeVarTuple(_Base):
-    def __init__(self, name):
+    def __init__(self, name, *, default=NoDefault):
         self.__name__ = name
+        self.__default__ = default
+
+    def __getattr__(self, name):
+        return _made(self, name)
+
+    def has_default(self):
+        return self.__default__ is not NoDefault
 
     def __repr__(self):
         return self.__name__
@@ -545,6 +607,15 @@ AnyStr = TypeVar('AnyStr', bytes, str)
 
 
 class Generic:
+    def __init_subclass__(cls, *args, **kwargs):
+        super().__init_subclass__(*args, **kwargs)
+        bases = cls.__dict__.get('__orig_bases__', ())
+        for base in bases:
+            if isinstance(base, _Alias) and base.__origin__ in (Generic, Protocol):
+                cls.__parameters__ = base.__parameters__
+                return
+        cls.__parameters__ = tuple(_type_variables(bases, []))
+
     def __class_getitem__(cls, params):
         args = tuple([_convert(p) for p in _tuple(params)])
         if cls is Generic or cls is Protocol:
@@ -691,7 +762,10 @@ class NewType(_Base):
 
 
 class IO:
-    pass
+    def __class_getitem__(cls, item):
+        if cls is not IO:
+            raise TypeError('%r is not a generic class' % cls)
+        return _Alias(cls, (_convert(item),))
 
 
 class TextIO(IO):
@@ -1022,49 +1096,94 @@ def _resolve(value, namespace):
         return _NoneType
     if isinstance(value, ForwardRef):
         value = value.__forward_arg__
-    if not isinstance(value, str):
-        return value
-    if value == 'None':
-        return _NoneType
-    if namespace is not None and value in namespace:
-        return namespace[value]
-    builtin = {'int': int, 'str': str, 'float': float, 'bool': bool, 'bytes': bytes,
-               'list': list, 'dict': dict, 'set': set, 'tuple': tuple, 'object': object,
-               'complex': complex, 'frozenset': frozenset, 'type': type}
-    if value in builtin:
-        return builtin[value]
-    if value.isidentifier():
-        found = getattr(sys.modules.get('__main__'), value, None)
-        if found is not None:
-            return found
+    if isinstance(value, str):
+        text = value
+        try:
+            if text[:1] in ' \t':
+                raise SyntaxError
+            value = eval(text, namespace)
+        except SyntaxError:
+            raise SyntaxError('Forward reference must be an expression -- got %r' % text) from None
+        if isinstance(value, (tuple, list, dict, int, float)):
+            raise TypeError('Forward references must evaluate to types. Got %r.' % (value,))
+        if value is None or isinstance(value, (str, ForwardRef)):
+            return _resolve(value, namespace)
+    args = getattr(value, '__args__', None)
+    if type(args) is tuple and get_origin(value) is not Literal and any([isinstance(arg, (str, ForwardRef)) or hasattr(arg, '__args__') for arg in args]):
+        new = tuple([_resolve(arg, namespace) if isinstance(arg, (str, ForwardRef)) or hasattr(arg, '__args__') else arg
+                     for arg in args])
+        if any([a is not b for a, b in zip(args, new)]):
+            return _with_args(value, new)
     return value
+
+
+def _with_args(value, args):
+    if isinstance(value, _Alias):
+        return value._rebuild(args)
+    if type(value).__name__ == 'UnionType':
+        out = args[0]
+        for arg in args[1:]:
+            out = out | arg
+        return out
+    return type(value)(value.__origin__, args)
 
 
 def _strip_annotated(tp):
     if isinstance(tp, _AnnotatedAlias):
         return _strip_annotated(tp.__origin__)
-    if isinstance(tp, _Alias) and not isinstance(tp, _LiteralAlias):
-        args = tuple([_strip_annotated(a) for a in tp.__args__])
-        return tp if args == tp.__args__ else tp._rebuild(args)
-    return tp
+    if get_origin(tp) in (Required, NotRequired, ReadOnly):
+        return _strip_annotated(tp.__args__[0])
+    if isinstance(tp, _LiteralAlias):
+        return tp
+    old = getattr(tp, '__args__', None)
+    if type(old) is not tuple or isinstance(tp, type):
+        return tp
+    args = tuple([_strip_annotated(a) for a in old])
+    if not any([a is not b for a, b in zip(args, old)]):
+        return tp
+    return _with_args(tp, args)
 
 
 def get_type_hints(obj, globalns=None, localns=None, include_extras=False):
-    namespace = dict(globalns or {})
-    namespace.update(localns or {})
+    if getattr(obj, '__no_type_check__', None):
+        return {}
     hints = {}
     if isinstance(obj, type):
         for base in obj.__mro__[::-1]:
-            for name, value in base.__dict__.get('__annotations__', {}).items():
+            notes = base.__dict__.get('__annotations__', {})
+            if not notes:
+                continue
+            module = vars(sys.modules[base.__module__]) if base.__module__ in sys.modules else {}
+            if localns is not None:
+                namespace = {**(module if globalns is None else globalns), **localns}
+            elif globalns is None:
+                namespace = {**vars(base), **module}
+            else:
+                namespace = {**globalns, **vars(base)}
+            for name, value in notes.items():
                 hints[name] = _resolve(value, namespace)
     else:
         annotations = getattr(obj, '__annotations__', None)
-        if annotations is None:
-            if not callable(obj):
-                raise TypeError('%r is not a module, class, method, or function.' % (obj,))
-            annotations = {}
+        kind = type(obj).__name__
+        if annotations is None or kind == 'partial':
+            if kind in ('module', 'function', 'method', 'builtin_function_or_method', 'method_descriptor',
+                        'wrapper_descriptor', 'method-wrapper'):
+                return {}
+            raise TypeError('%r is not a module, class, method, or function.' % (obj,))
+        if globalns is None:
+            if kind == 'module':
+                globalns = vars(obj)
+            else:
+                inner = obj
+                while hasattr(inner, '__wrapped__'):
+                    inner = inner.__wrapped__
+                module = sys.modules.get(getattr(inner, '__module__', None))
+                globalns = {**(vars(module) if module is not None else {}), **getattr(inner, '__globals__', {})}
+        namespace = {**globalns, **localns} if localns else dict(globalns)
         for name, value in annotations.items():
-            hints[name] = _resolve(value, namespace)
+            hint = hints[name] = _resolve(value, namespace)
+            if kind != 'module' and isinstance(value, (str, ForwardRef)) and get_origin(hint) in (ClassVar, Final):
+                raise TypeError('%r is not valid as type argument' % (hint,))
     if include_extras:
         return hints
     return {name: _strip_annotated(tp) for name, tp in hints.items()}
@@ -1087,12 +1206,17 @@ def get_args(tp):
         return (tp.__origin__,) + tp.__metadata__
     if isinstance(tp, _CallableAlias):
         args = tp.__args__
-        if len(args) == 2 and (args[0] is ... or isinstance(args[0], ParamSpec)):
+        if len(args) == 2 and _whole_head(args[0]):
             return args
         return (list(args[:-1]), args[-1])
     if isinstance(tp, _Special):
         return ()
-    return getattr(tp, '__args__', ())
+    args = getattr(tp, '__args__', ())
+    origin = getattr(tp, '__origin__', None)
+    if (args and getattr(origin, '__name__', None) == 'Callable' and origin.__module__ == 'collections.abc'
+            and not (len(args) == 2 and _whole_head(args[0]))):
+        return (list(args[:-1]), args[-1])
+    return args
 
 
 def is_typeddict(tp):

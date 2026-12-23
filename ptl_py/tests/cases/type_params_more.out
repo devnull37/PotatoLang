@@ -1,0 +1,14 @@
+(T, Ts, P) <class 'str'> ['TypeVar', 'TypeVarTuple', 'ParamSpec']
+None (<class 'int'>, <class 'str'>)
+<class 'int'>
+<class 'float'> list[T]
+<class '__main__.Later'>
+<class 'int'> False True
+3 (T,) __main__.Box[int] <class 'bool'>
+a (T, Ts) str True
+tuple[A, B] [None, <class 'int'>] <class 'int'>
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError

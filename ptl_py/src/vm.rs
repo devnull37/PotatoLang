@@ -404,7 +404,7 @@ impl<'h> Vm<'h> {
     fn code_rt(unit: &Arc<Unit>, idx: usize, module: u32, siblings: &crate::val::CodeSet) -> Rc<CodeRt> {
         if let Some(Some(c)) = siblings.borrow().get(idx) { return c.clone() }
         let c = &unit.codes[idx];
-        let rt = Rc::new(CodeRt { unit: unit.clone(), idx, module, consts: c.consts.iter().map(const_val).collect(), hints: vec![std::cell::Cell::new(0); c.ops.len()], siblings: siblings.clone(), gen_unit: Default::default(), heat: std::cell::Cell::new(crate::jit::warm()), prof: Default::default() });
+        let rt = Rc::new(CodeRt { unit: unit.clone(), idx, module, consts: c.consts.iter().map(const_val).collect(), hints: vec![std::cell::Cell::new(0); c.ops.len()].into(), siblings: siblings.clone(), gen_unit: Default::default(), heat: std::cell::Cell::new(crate::jit::warm()), prof: Default::default() });
         let mut all = siblings.borrow_mut();
         // (empty again when another copy of the session ended)
         if all.is_empty() { all.resize(unit.codes.len(), None) }

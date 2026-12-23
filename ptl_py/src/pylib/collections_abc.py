@@ -29,6 +29,21 @@ class Hashable(metaclass=ABCMeta):
         return NotImplemented
 
 
+_Alias = type(list[int])
+
+
+def _generic(cls, params):
+    if cls is Callable:
+        if not isinstance(params, tuple) or len(params) != 2:
+            raise TypeError('Callable must be used as Callable[[arg, ...], result].')
+        head, result = params
+        if isinstance(head, (list, tuple)):
+            params = (*head, result)
+        elif head is not ... and type(head).__name__ != 'ParamSpec' and getattr(head, '_name', None) != 'Concatenate':
+            raise TypeError('Expected a list of types, an ellipsis, ParamSpec, or Concatenate. Got %r' % (head,))
+    return _Alias(cls, params)
+
+
 def _one(name, methods, bases=(), extra=None):
     """A class whose subclass test looks for methods."""
     def hook(cls, C):
@@ -37,6 +52,8 @@ def _one(name, methods, bases=(), extra=None):
         return NotImplemented
 
     body = {'__slots__': (), '__module__': 'collections.abc', '__subclasshook__': classmethod(hook)}
+    if name not in ('Sized', 'Hashable'):
+        body['__class_getitem__'] = classmethod(_generic)
     body.update(extra or {})
     made = ABCMeta(name, bases, body)
     return made
@@ -385,6 +402,7 @@ MutableSet.register(set)
 
 
 class MappingView(Sized):
+    __class_getitem__ = classmethod(type(list[int]))
     __slots__ = ('_mapping',)
 
     def __init__(self, mapping):

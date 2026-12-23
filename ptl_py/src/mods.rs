@@ -1440,6 +1440,9 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("itertools", "chain", |_, a, _| Ok(Val::iter(It::Chain(Val::vals(a.to_vec()), None)))), ("itertools", "_chain_from", |vm, a, k| { vm.arity("from_iterable", a, 1, 1, k, &[])?; let it = iter_arg(vm, a, 0)?; Ok(Val::iter(It::Chain(it, None))) }),
     ("itertools", "islice", |vm, a, k| {
         vm.arity("islice", a, 2, 4, k, &[])?;
+        let mut own = a.to_vec();
+        for v in &mut own[1..] { if matches!(v, Val::Inst(_)) && vm.dunder(v, s::__index__).is_some() { *v = Val::Int(vm.index(v)?) } }
+        let a = &own[..];
         let bad = |v: &Val| !v.is_none() && v.small().is_none_or(|n| n < 0);
         let (st, end, step) = if a.len() == 2 { (0, a[1].clone(), 1) } else { if bad(&a[1]) { return vm.value_err("Indices for islice() must be None or an integer: 0 <= x <= sys.maxsize.") } (a[1].small().unwrap_or(0), a[2].clone(), match a.get(3) { Some(v) if !v.is_none() => v.small().unwrap_or(0), _ => 1 }) };
         if bad(&end) { return vm.value_err("Stop argument for islice() must be None or an integer: 0 <= x <= sys.maxsize.") }
@@ -1496,7 +1499,8 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     // sys and os
     ("sys", "exit", |vm, a, _| Err(crate::builtins::system_exit(vm, a))), ("sys", "getrecursionlimit", |vm, _, _| Ok(Val::Int(vm.st.limit as i64))),
     ("sys", "setrecursionlimit", |vm, a, _| { need(vm, a, 1, "setrecursionlimit")?; { let n = vm.index(&a[0])?; if n < 1 { return vm.value_err("recursion limit must be greater or equal than 1") } vm.st.limit = n.min(1_000_000) as usize; Ok(Val::None) } }), ("sys", "getsizeof", |vm, a, _| { need(vm, a, 1, "getsizeof")?; Ok(Val::Int(getsizeof(vm, &a[0])?)) }),
-    ("sys", "intern", |vm, a, _| { need(vm, a, 1, "intern")?; Ok(a[0].clone()) }), ("sys", "getdefaultencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getfilesystemencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getrefcount", |_, _, _| Ok(Val::Int(2))), ("sys", "set_int_max_str_digits", |vm, a, k| { let v = match a.first().or_else(|| kw_get(k, s::maxdigits)) { Some(v) => vm.index(v)?, None => return vm.type_err("set_int_max_str_digits() missing required argument 'maxdigits'") }; if v != 0 && !(640..=i32::MAX as i64).contains(&v) { return vm.value_err("maxdigits must be 0 or larger than 640") } vm.st.max_digits = v as usize; Ok(Val::None) }), ("sys", "get_int_max_str_digits", |vm, _, _| Ok(Val::Int(vm.st.max_digits as i64))),
+    // (the text of the program, for proofs of its own functions; nothing when earlier turns belong to it)
+    ("sys", "intern", |vm, a, _| { need(vm, a, 1, "intern")?; Ok(a[0].clone()) }), ("sys", "getdefaultencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getfilesystemencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getrefcount", |_, _, _| Ok(Val::Int(2))), ("sys", "_source", |vm, _, _| { let t = if vm.st.sources.len() > 1 { String::new() } else { vm.st.source.clone() }; Ok(Val::string(t)) }), ("sys", "set_int_max_str_digits", |vm, a, k| { let v = match a.first().or_else(|| kw_get(k, s::maxdigits)) { Some(v) => vm.index(v)?, None => return vm.type_err("set_int_max_str_digits() missing required argument 'maxdigits'") }; if v != 0 && !(640..=i32::MAX as i64).contains(&v) { return vm.value_err("maxdigits must be 0 or larger than 640") } vm.st.max_digits = v as usize; Ok(Val::None) }), ("sys", "get_int_max_str_digits", |vm, _, _| Ok(Val::Int(vm.st.max_digits as i64))),
     ("sys", "settrace", |_, _, _| Ok(Val::None)), ("sys", "gettrace", |_, _, _| Ok(Val::None)), ("sys", "is_finalizing", |_, _, _| Ok(Val::Bool(Flag::F))), ("sys", "getswitchinterval", |_, _, _| Ok(Val::float(0.005))),
     ("os", "getcwd", |vm, _, _| if sandbox::policy().is_some_and(|p| !p.filesystem) { Ok(Val::str(&vm.st.cwd.clone())) } else { legacy(vm, "os.getcwd", &[], &[]) }), ("os", "listdir", |vm, a, _| listdir(vm, a)), ("os", "chdir", |vm, a, _| chdir(vm, a)), ("os", "getpid", |_, _, _| Ok(Val::Int(1))), ("os", "cpu_count", |_, _, _| Ok(Val::Int(1))),
     ("os", "urandom", |vm, a, _| { need(vm, a, 1, "urandom")?; { let n = crate::val::us(vm.index(&a[0])?.max(0)); vm.room(n)?; vm.st.urandom = vm.st.urandom.wrapping_add(1); let mut m = if sandbox::deterministic() { crate::mt::Mt::seed_int(&BigInt::from_u64(vm.st.seed ^ vm.st.urandom.wrapping_mul(0x9e37_79b9_7f4a_7c15))) } else { rng_seed(vm, None)? }; Ok(Val::bytes((0..n).map(|_| m.next_u32() as u8).collect())) } }),
@@ -1591,19 +1595,31 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("_datetime", "ymd2ord", |_, a, _| Ok(match dt_ints::<3>(a) { Some([y, m, d]) if (0..=10_000).contains(&y) && (1..=12).contains(&m) => Val::Int(ymd2ord(y, m, d)), _ => Val::None })),
     ("_datetime", "ord2ymd", |_, a, _| Ok(match dt_ints::<1>(a) { Some([n]) if (-4_000_000..=8_000_000).contains(&n) => dt_tuple(&ord2ymd(n)), _ => Val::None })),
     ("_datetime", "valid", |_, a, _| Ok(Val::bool(dt_ints::<7>(a).is_some_and(|f| dt_valid(&f))))),
-    ("_datetime", "delta", |_, a, _| {
+    // `delta(cls, days, seconds, ..)`: a new `timedelta`
+    ("_datetime", "delta", |vm, a, _| {
         const F: [i64; 7] = [86_400_000_000, 1_000_000, 1, 1_000, 60_000_000, 3_600_000_000, 604_800_000_000];
-        let Some(v) = dt_ints::<7>(a) else { return Ok(Val::None) };
-        Ok(v.iter().zip(F).try_fold(0i64, |t, (x, f)| t.checked_add(x.checked_mul(f)?)).map_or(Val::None, Val::Int))
+        let Some((Val::Class(c), Some(v))) = a.split_first().map(|(c, a)| (c, dt_ints::<7>(a))) else { return Ok(Val::None) };
+        let Some(us) = v.iter().zip(F).try_fold(0i64, |t, (x, f)| t.checked_add(x.checked_mul(f)?)) else { return Ok(Val::None) };
+        Ok(dt_span(vm, c, us))
     }),
-    ("_datetime", "micros", |_, a, _| Ok(match dt_ints::<7>(a) { Some(f) if dt_valid(&f) => Val::Int(((ymd2ord(f[0], f[1], f[2]) - 1) * 86_400 + f[3] * 3600 + f[4] * 60 + f[5]) * 1_000_000 + f[6]), _ => Val::None })),
-    ("_datetime", "split", |_, a, _| {
-        let Some([us]) = dt_ints::<1>(a) else { return Ok(Val::None) };
-        let (days, rest) = (us.div_euclid(86_400_000_000), us.rem_euclid(86_400_000_000));
-        if !(0..3_652_059).contains(&days) { return Ok(Val::None) }
-        let [y, m, d] = ord2ymd(days + 1);
-        let s = rest / 1_000_000;
-        Ok(dt_tuple(&[y, m, d, s / 3600, s / 60 % 60, s % 60, rest % 1_000_000]))
+    ("_datetime", "span", |vm, a, _| Ok(match a { [Val::Class(c), Val::Int(us)] => dt_span(vm, c, *us), _ => Val::None })),
+    ("_datetime", "micros", |_, a, _| Ok(match dt_ints::<7>(a) { Some(f) if dt_valid(&f) => Val::Int(dt_micros(&f)), _ => Val::None })),
+    ("_datetime", "split", |_, a, _| Ok(dt_ints::<1>(a).and_then(|[us]| dt_split(us)).map_or(Val::None, |f| dt_tuple(&f)))),
+    // `shift(datetime, us)`: the same kind of object, `us` later
+    ("_datetime", "shift", |_, a, _| {
+        let [Val::Inst(o), Val::Int(us)] = a else { return Ok(Val::None) };
+        let attrs = o.attrs.borrow();
+        let Attrs::Vec(old) = &*attrs else { return Ok(Val::None) };
+        if old.len() != 9 { return Ok(Val::None) }
+        let mut f = [0; 7];
+        for (f, (_, v)) in f.iter_mut().zip(old) { let Val::Int(n) = v else { return Ok(Val::None) }; *f = *n }
+        let Some(new) = dt_valid(&f).then(|| dt_micros(&f)).and_then(|t| dt_split(t.checked_add(*us)?)) else { return Ok(Val::None) };
+        let mut out: Vec<_> = old.iter().zip(new).map(|((n, _), v)| (*n, Val::Int(v))).collect();
+        out.extend([(old[7].0, old[7].1.clone()), (old[8].0, Val::Int(0))]);
+        let new = InstObj::with(o.cls(), Attrs::Vec(out), Load::None);
+        new.shape.set(o.shape.get());
+        new.note(&old[7].1);
+        Ok(Val::Inst(new))
     }),
     ("_datetime", "text", |_, a, _| {
         let (Some(f), Some(Val::Str(sep))) = (a.get(..7).and_then(dt_ints::<7>), a.get(7)) else { return Ok(Val::None) };
@@ -1642,6 +1658,23 @@ fn dt_ints<const N: usize>(a: &[Val]) -> Option<[i64; N]> {
     Some(o)
 }
 fn dt_tuple(v: &[i64]) -> Val { Val::tuple(v.iter().map(|n| Val::Int(*n)).collect()) }
+/// A `timedelta` of `us` microseconds, or None when it is out of range.
+fn dt_span(vm: &mut Vm, c: &Rc<ClassObj>, us: i64) -> Val {
+    if !(-999_999_999..=999_999_999).contains(&us.div_euclid(86_400_000_000)) || vm.flags(c).abstract_ || c.native != Bt::Object { return Val::None }
+    let o = InstObj::new(c.clone(), Load::None);
+    let n = vm.st.names.sym("_us");
+    vm.set_own(&o, n, Val::Int(us));
+    Val::Inst(o)
+}
+/// Microseconds from 0001-01-01 00:00 to a valid time, and back.
+fn dt_micros(f: &[i64; 7]) -> i64 { ((ymd2ord(f[0], f[1], f[2]) - 1) * 86_400 + f[3] * 3600 + f[4] * 60 + f[5]) * 1_000_000 + f[6] }
+fn dt_split(us: i64) -> Option<[i64; 7]> {
+    let (days, rest) = (us.div_euclid(86_400_000_000), us.rem_euclid(86_400_000_000));
+    if !(0..3_652_059).contains(&days) { return None }
+    let [y, m, d] = ord2ymd(days + 1);
+    let s = rest / 1_000_000;
+    Some([y, m, d, s / 3600, s / 60 % 60, s % 60, rest % 1_000_000])
+}
 fn dt_leap(y: i64) -> bool { y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) }
 /// Days before each month of a year without a leap day.
 const DT_BEFORE: [i64; 13] = [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];

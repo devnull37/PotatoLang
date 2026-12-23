@@ -1,0 +1,44 @@
+{'y': <class '__main__.Outer.Inner'>}
+{'y': <class '__main__.Outer.Inner'>, 'z': <class 'int'>}
+{'x': <class 'str'>}
+{'x': <class '__main__.A'>}
+NameError name 'shadow' is not defined
+{'q': <class 'int'>, 'r': 'int', 'return': list[int]}
+<class '__main__.main.<locals>.L'> True {'a': __main__.main.<locals>.L | None, 'return': <class '__main__.main.<locals>.L'>}
+name 'date' is not defined
+{'next': __main__.Node | None, 'n': <class 'int'>, 'return': <class 'NoneType'>} __main__
+['a']
+{'a': <class '__main__.A'>}
+{}
+{'c': list[__main__.A] | None, 'd': list[__main__.A] | dict[str, __main__.A]}
+{'a': list[int], 'c': dict[str, list[int]], 'd': typing.Union[int, str]}
+{'a': <class 'int'>, 'b': <class 'int'>, 'c': <class 'int'>}
+SyntaxError Forward reference must be an expression -- got 'a b'
+SyntaxError Forward reference must be an expression -- got ' int'
+SyntaxError Forward reference must be an expression -- got 'list[int'
+TypeError Forward references must evaluate to types. Got (<class 'int'>, <class 'str'>).
+TypeError typing.ClassVar[int] is not valid as type argument
+{}
+TypeError 5 is not a module, class, method, or function.
+partial
+{'a': collections.abc.Sequence[int], 'b': collections.abc.Iterator[__main__.A], 'c': collections.abc.Callable[[int, str], bool], 'd': collections.abc.Mapping[str, __main__.A], 'e': collections.abc.Callable[..., int], 'return': collections.abc.Iterable[int]}
+collections.abc.Sequence[int] Sequence (<class 'int'>,) True
+collections.abc.Callable[[int, str], bool] Callable ([<class 'int'>, <class 'str'>], <class 'bool'>) True
+collections.abc.Callable[..., int] Callable (Ellipsis, <class 'int'>) True
+collections.abc.Callable[[], None] Callable ([], None) True
+collections.abc.Mapping[str, int] Mapping (<class 'str'>, <class 'int'>) True
+collections.abc.Generator[int, None, None] Generator (<class 'int'>, None, None) True
+collections.abc.AsyncIterator[int] AsyncIterator (<class 'int'>,) True
+collections.abc.Set[int] Set (<class 'int'>,) True
+contextlib.AbstractContextManager[int] AbstractContextManager (<class 'int'>,) True
+functools.partial[int] partial (<class 'int'>,) True
+mappingproxy[str, int] mappingproxy (<class 'str'>, <class 'int'>) True
+os.PathLike[str] dataclasses.Field[int]
+[1, 2] (collections.abc.Sequence[int],) True
+TypeError Callable must be used as Callable[[arg, ...], result].
+TypeError type 'Sized' is not subscriptable
+TypeError type 'Hashable' is not subscriptable
+sl sl A object
+datetime.timedelta.__new__(int): int is not a subtype of datetime.timedelta
+datetime.timedelta.__new__(object): object is not a subtype of datetime.timedelta
+[('a', 0), 'cb', ('b', 0), 'cb2', ('a', 1), ('b', 1), ('b', 2), 'done']

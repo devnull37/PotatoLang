@@ -45,6 +45,8 @@ class TimeoutExpired(SubprocessError):
 
 
 class CompletedProcess:
+    __class_getitem__ = classmethod(type(list[int]))
+
     def __init__(self, args, returncode, stdout=None, stderr=None):
         self.args = args
         self.returncode = returncode
@@ -183,6 +185,7 @@ class _Pipe:
 
 
 class Popen:
+    __class_getitem__ = classmethod(type(list[int]))
     pid = 2
 
     def __init__(self, args, bufsize=-1, executable=None, stdin=None, stdout=None, stderr=None, shell=False, cwd=None,

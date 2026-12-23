@@ -15,6 +15,8 @@ def _has_all(cls, names):
 
 
 class AbstractContextManager(ABC):
+    __class_getitem__ = classmethod(type(list[int]))
+
     def __enter__(self):
         return self
 
@@ -30,6 +32,8 @@ class AbstractContextManager(ABC):
 
 
 class AbstractAsyncContextManager(ABC):
+    __class_getitem__ = classmethod(type(list[int]))
+
     async def __aenter__(self):
         return self
 
@@ -222,6 +226,8 @@ class suppress:
 
 
 class nullcontext:
+    __class_getitem__ = classmethod(type(list[int]))
+
     def __init__(self, enter_result=None):
         self.enter_result = enter_result
 

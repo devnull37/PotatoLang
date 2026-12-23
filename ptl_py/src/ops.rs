@@ -850,7 +850,7 @@ impl Vm<'_> {
         // the operator of the type below `a` comes before the right side
         // (but a sequence joins and repeats only after every method was asked)
         let seq = matches!(op, BinOp::Add | BinOp::Mul) && a.base().num().is_none();
-        let early = !own && other && !first && !seq && !matches!(a.base(), Val::Inst(_));
+        let early = !own && other && !first && !seq && !(op == BinOp::Mul && b.base().num().is_none()) && !matches!(a.base(), Val::Inst(_));
         if early { if let Some(v) = self.inst_native(op, a, b, inplace)? { return Ok(v) } }
         if !first && !same { if let Some(v) = self.call_dunder(b, r, std::slice::from_ref(a))? { if !matches!(v, Val::NotImpl) { return Ok(v) } } }
         // (a method that answered NotImplemented stands for the one of the type)
@@ -1312,7 +1312,7 @@ impl Vm<'_> {
                 format!("functools.partial({})", p.join(", "))
             }
             Other::Proxy(d) => { let d = d.clone(); format!("mappingproxy({})", self.repr(&d)?) }
-            Other::Alias { origin, args } => { let (g, a) = (origin.clone(), args.clone()); let mut p = vec![]; for x in &a { p.push(self.type_text(x)?) } format!("{}[{}]", self.type_text(&g)?, if a.is_empty() { "()".into() } else { p.join(", ") }) }
+            Other::Alias { origin, args } => { let (g, a) = (origin.clone(), args.clone()); let mut p = vec![]; for x in &a { p.push(self.type_text(x)?) } let of = self.type_text(&g)?; if of == "collections.abc.Callable" && a.len() > 0 && !(a.len() == 2 && (matches!(a[0], Val::Ellipsis) || self.is_type_var(&a[0], true) || p[0].starts_with("typing.Concatenate["))) { let r = p.pop().unwrap_or_default(); return Ok(format!("{of}[[{}], {r}]", p.join(", ")).into()) } format!("{of}[{}]", if a.is_empty() { "()".into() } else { p.join(", ") }) }
             Other::Union(a) => { let a = a.clone(); let mut p = vec![]; for x in &a { p.push(self.type_text(x)?) } p.join(" | ") }
             Other::TypeVar(n) => self.nm(*n).to_string(),
             Other::Lru { f, .. } => { let f = f.clone(); let r = self.getattr(&f, s::__qualname__)?; let r = self.str(&r)?; let id = self.id_of(v); format!("<functools._lru_cache_wrapper object {} at {id:#x}>", r.s).replace("object ", "object at ").replace(&format!("at {} at", r.s), "at") }
@@ -1688,7 +1688,7 @@ impl Vm<'_> {
             (Val::Class(c), _) => {
                 if let Some(v) = self.call_dunder(o, s::__getitem__, std::slice::from_ref(i))? { return Ok(v) }
                 if let Some(f) = self.class_get(c, s::__class_getitem__) { let f = match &f { Val::Other(x) => if let Other::ClassM(g) = &x.o { g.clone() } else { f }, _ => f }; return self.nested(|vm| vm.call(&f, &[o.clone(), i.clone()], NO_KW)) }
-                let ok = matches!(c.native, Bt::List | Bt::Dict | Bt::Tuple | Bt::Set | Bt::FrozenSet | Bt::Type | Bt::Deque | Bt::DefaultDict | Bt::Enumerate | Bt::Pattern | Bt::Match | Bt::Generator | Bt::Iter) || self.class_get(c, s::__type_params__).is_some();
+                let ok = matches!(c.native, Bt::List | Bt::Dict | Bt::Tuple | Bt::Set | Bt::FrozenSet | Bt::Type | Bt::Deque | Bt::DefaultDict | Bt::Enumerate | Bt::Pattern | Bt::Match | Bt::Generator | Bt::Iter | Bt::MapProxy | Bt::Partial) || self.class_get(c, s::__type_params__).is_some() || (c.is_exc() && c.is_sub(&crate::obj::builtin_class(s::BaseExceptionGroup)));
                 if !ok { let t = self.class_name(c); return self.type_err(format!("type '{t}' is not subscriptable")) }
                 let args = if let Val::Tuple(t) = i { t.v.clone() } else { vec![i.clone()] };
                 let args = args.into_iter().map(|a| if a.is_none() { Val::Class(bt_class(Bt::None)) } else { a }).collect();
@@ -1714,12 +1714,92 @@ impl Vm<'_> {
                     match b { Some(b) => Val::Int(b as i64), None => return self.err(s::IndexError, "index out of bounds on dimension 1") }
                 }
                 Other::Proxy(d) => { let d = d.clone(); return self.getitem(&d, i) }
-                Other::Alias { origin, .. } => { let g = origin.clone(); return self.getitem(&g, i) }
+                Other::Alias { args, .. } | Other::Union(args) => { let a = args.clone(); return self.type_given(o, &a, i) }
                 Other::Nd(_) => return crate::nd::getitem(self, o, i),
                 _ => { let t = self.type_name(o); return self.type_err(format!("'{t}' object is not subscriptable")) }
             },
             _ => { let t = self.type_name(o); return self.type_err(format!("'{t}' object is not subscriptable")) }
         })
+    }
+    /// Whether `v` is a type variable (`spec`: a ParamSpec).
+    fn is_type_var(&mut self, v: &Val, spec: bool) -> bool {
+        match v {
+            Val::Other(o) => !spec && matches!(o.o, Other::TypeVar(_)),
+            Val::Inst(i) => { let c = i.cls(); let n = self.full_name(&c); n == "typing.ParamSpec" || (!spec && (n == "typing.TypeVar" || n == "typing.TypeVarTuple")) }
+            _ => false,
+        }
+    }
+    fn is_var_tuple(&mut self, v: &Val) -> bool { if let Val::Inst(i) = v { let c = i.cls(); self.full_name(&c) == "typing.TypeVarTuple" } else { false } }
+    /// The type variables in the arguments of an alias, each one time.
+    pub fn type_vars(&mut self, args: &[Val], out: &mut Vec<Val>) -> R<()> {
+        self.tick(args.len() as u64)?;
+        for a in args {
+            if self.is_type_var(a, false) { if !out.iter().any(|x| x.is(a)) { out.push(a.clone()) } continue }
+            let more = match a {
+                Val::Other(o) => match &o.o { Other::Alias { args, .. } | Other::Union(args) => args.clone(), _ => continue },
+                Val::List(l) => l.v.borrow().clone(),
+                Val::Inst(_) => match self.getattr_opt(a, s::__parameters__)? { Some(Val::Tuple(t)) => t.v.clone(), _ => continue },
+                _ => continue,
+            };
+            self.nested(|vm| vm.type_vars(&more, out))?;
+        }
+        Ok(())
+    }
+    /// `alias[i]`: the alias with values for its type variables.
+    fn type_given(&mut self, o: &Val, args: &[Val], i: &Val) -> R<Val> {
+        let mut vars = vec![];
+        self.type_vars(args, &mut vars)?;
+        if vars.is_empty() { let t = self.repr(o)?; return self.type_err(format!("{t} is not a generic class")) }
+        let mut xs = if let Val::Tuple(t) = i { t.v.clone() } else { vec![i.clone()] };
+        for x in &mut xs { if x.is_none() { *x = Val::Class(bt_class(Bt::None)) } }
+        if vars.len() == 1 && self.is_type_var(&vars[0], true) && !(xs.len() == 1 && matches!(xs[0], Val::List(_) | Val::Ellipsis | Val::Inst(_))) { xs = vec![Val::list(xs)] }
+        // `*Ts` takes what the others leave
+        let mut many = None;
+        for (k, v) in vars.iter().enumerate() { if self.is_var_tuple(v) { many = Some(k); break } }
+        if let Some(k) = many.filter(|_| xs.len() + 1 >= vars.len()) { let end = xs.len() + 1 - (vars.len() - k); let some: Vec<Val> = xs.drain(k..end).collect(); xs.insert(k, Val::tuple(some)) }
+        if xs.len() != vars.len() {
+            let (t, w) = (self.repr(o)?, if xs.len() > vars.len() { "many" } else { "few" });
+            return self.type_err(format!("Too {w} arguments for {t}; actual {}, expected {}{}", xs.len(), if xs.len() < vars.len() { "at least " } else { "" }, vars.len()));
+        }
+        self.type_with(o, &vars, &xs)
+    }
+    fn type_with(&mut self, o: &Val, vars: &[Val], xs: &[Val]) -> R<Val> {
+        self.tick(1)?;
+        let Val::Other(x) = o else { return Ok(o.clone()) };
+        match &x.o {
+            Other::Alias { origin, args } => { let args = self.nested(|vm| vm.types_with(args, vars, xs))?; Ok(Val::other(Other::Alias { origin: origin.clone(), args })) }
+            Other::Union(args) => {
+                let args = self.nested(|vm| vm.types_with(args, vars, xs))?;
+                let mut all = args.into_iter();
+                let mut u = all.next().unwrap_or(Val::None);
+                for x in all { u = self.binop(BinOp::Or, &u, &x, false)? }
+                Ok(u)
+            }
+            _ => Ok(o.clone()),
+        }
+    }
+    fn types_with(&mut self, args: &[Val], vars: &[Val], xs: &[Val]) -> R<Vec<Val>> {
+        let mut out = vec![];
+        for a in args {
+            if let Some(k) = vars.iter().position(|v| v.is(a)) {
+                match &xs[k] { Val::Tuple(t) => out.extend(t.v.iter().cloned()), Val::List(l) => out.extend(l.v.borrow().iter().cloned()), x => out.push(x.clone()) }
+                continue;
+            }
+            match a {
+                Val::Other(_) => { let v = self.type_with(a, vars, xs)?; out.push(v) }
+                Val::List(l) => { let l = l.v.borrow().clone(); let v = self.nested(|vm| vm.types_with(&l, vars, xs))?; out.push(Val::list(v)) }
+                Val::Inst(_) => {
+                    let Some(Val::Tuple(mine)) = self.getattr_opt(a, s::__parameters__)? else { out.push(a.clone()); continue };
+                    if mine.v.is_empty() { out.push(a.clone()); continue }
+                    let mut given = vec![];
+                    for m in &mine.v { match vars.iter().position(|v| v.is(m)).map(|k| &xs[k]) { Some(Val::Tuple(t)) => given.extend(t.v.iter().cloned()), Some(x) => given.push(x.clone()), None => given.push(m.clone()) } }
+                    let spread = match self.getattr_opt(a, s::__origin__)? { Some(g) => self.is_var_tuple(&mine.v[0]) && self.repr(&g)? == "typing.Unpack", None => false };
+                    if spread { out.extend(given) } else { let v = self.getitem(a, &Val::tuple(given))?; out.push(v) }
+                }
+                _ => out.push(a.clone()),
+            }
+        }
+        Ok(out)
     }
     pub fn setitem(&mut self, o: &Val, i: &Val, v: Val) -> R<()> {
         if let Val::Inst(_) | Val::Slice(_) = i { if let Some(k) = self.plain_key(o, i)? { return self.setitem(o, &k, v) } }

@@ -129,9 +129,11 @@ def _sign(a, b):
 
 class timedelta:
     def __new__(cls, days=0, seconds=0, microseconds=0, milliseconds=0, minutes=0, hours=0, weeks=0):
-        us = _fast.delta(days, seconds, microseconds, milliseconds, minutes, hours, weeks)
-        if us is not None:
-            return cls._from_us(us)
+        if cls is not timedelta and not issubclass(cls, timedelta):
+            raise TypeError(f"datetime.timedelta.__new__({cls.__name__}): {cls.__name__} is not a subtype of datetime.timedelta")
+        self = _fast.delta(cls, days, seconds, microseconds, milliseconds, minutes, hours, weeks)
+        if self is not None:
+            return self
         us = 0
         rest = 0.0
         for value, factor, name in (
@@ -159,6 +161,9 @@ class timedelta:
 
     @classmethod
     def _from_us(cls, us):
+        self = _fast.span(cls, us)
+        if self is not None:
+            return self
         days = us // _US_DAY
         if not -999999999 <= days <= 999999999:
             if not -2**31 <= days < 2**31:
@@ -1158,14 +1163,16 @@ class datetime(date):
 
     def __add__(self, other):
         if isinstance(other, timedelta):
-            return type(self)._from_micros(self._micros() + other._us, self._tz)
+            new = _fast.shift(self, other._us) if type(self) is datetime else None
+            return new or type(self)._from_micros(self._micros() + other._us, self._tz)
         return NotImplemented
 
     __radd__ = __add__
 
     def __sub__(self, other):
         if isinstance(other, timedelta):
-            return type(self)._from_micros(self._micros() - other._us, self._tz)
+            new = _fast.shift(self, -other._us) if type(self) is datetime else None
+            return new or type(self)._from_micros(self._micros() - other._us, self._tz)
         if not isinstance(other, datetime):
             return NotImplemented
         micros = self._micros() - other._micros()

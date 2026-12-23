@@ -1,0 +1,99 @@
+prop: ok, all 3 cases 
+prop: ok, all 6 cases 
+prop: ok, all 5 cases 
+prop: ok, all 7 cases 
+prop: ok, all 366 cases 
+prop: ok, 300 random cases 
+prop: ok, 300 random cases 
+prop: ok, 300 random cases 
+prop: ok, 300 random cases 
+prop: ok, 300 random cases 
+prop: ok, 300 random cases 
+prop: ok, 300 random cases 
+prop: ok, 300 random cases 
+prop: ok, 300 random cases 
+prop: ok, all 5 cases 
+prop: ok, 300 random cases 
+prop: error
+  the limit `ge` has no meaning for str; use Where(...) 
+prop: error
+  the limit `min_length` has no meaning for int; use Where(...) 
+prop: ok, 300 random cases 
+prop: ok, 300 random cases 
+[('n', '6')] [('x', '12.0')]
+[('n', '6')] [('x', '12.0')]
+[('n', '6')] [('x', '12.0')]
+[('n', '6')] [('x', '12.0')]
+[('n', '6')] [('x', '12.0')]
+[('n', '6')] [('x', '12.0')]
+[('n', '6')] [('x', '12.0')]
+[('n', '6')] [('x', '12.0')]
+[('n', '6')] [('x', '12.0')]
+[('n', '6')] [('x', '12.0')]
+[('n', '6')] [('x', '12.0')]
+[('n', '6')] [('x', '12.0')]
+prop_escape: failed
+  s = '\x1b['
+  AssertionError (file:75) 1.3h.1.2g.0 False
+prop_nul: failed
+  s = '\x00'
+  AssertionError (file:76) 1.2q.0 False
+prop_deep: failed
+  n = N(v=M(v=L(v=K(v=J(v=I(v=H(v=True)))))))
+  AssertionError (file:101) 1.1
+prop_expr: ok, 200 random cases 
+prop_no_add: failed
+  e = Add(left=Num(n=0), right=Num(n=0))
+  AssertionError (file:117) 0.1.0.1.0
+prop_typed: ok, all 6 cases 
+prop_class_var: ok, all 4 cases 
+prop_generic: ok, 200 random cases 
+prop_range: ok, all 231 cases 
+prop_broken: failed
+  b = Broken(n=False)
+  KeyError: 'no' (file:159) 0
+prop_position: ok, all 8 cases 
+3
+requires of total: the condition in line 173 is false
+2
+small: ok, all 2 cases; `**kw` stays empty: it has no annotation 
+`y` in a condition of small is not a parameter of it
+missing a required argument: 'n'
+maybe: ok, all 4 cases 
+wrong: failed
+  n = 3
+  ContractError: the result 3 does not agree with the annotation Annotated[int | None, Between(0, 2)] 3
+prop_false: failed
+  n = 5
+  returned False 9
+prop_skip: error
+  no input is allowed: all 1 were skipped by `assume`, `requires`, a limit or a constructor
+test_lines: ok, 1 run 
+Items: failed
+  start: [0, 0]
+  check returned False
+Starts: ok, all 7 states, 6 moves
+Same: failed
+  start: {'n': 1}
+  `step` or `actions` changed the state that it was given; make a new one
+Parts: failed
+  start: Hidden()
+  'up' -> Hidden()
+  'up' -> Hidden()
+  'up' -> Hidden()
+  'up' -> Hidden()
+  'up' -> Hidden()
+  'up' -> Hidden()
+  check returned False
+Big: ok, 20000 states, 20000 moves; stopped at 20000 states; `goal` was not checked
+[5, 13, '&', '|']
+[6, 33, '+', '-']
+[6, 35, '1', '2']
+[9, 18, '+', '-']
+[9, 20, '1', '2']
+[10, 45, '+', '-']
+[12, 41, '3', '4']
+[13, 40, '<', '<=']
+[13, 42, '2', '3']
+[16, 22, 'or', 'and']
+[16, 25, '0', '1']

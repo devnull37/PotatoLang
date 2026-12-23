@@ -76,6 +76,7 @@ const OWN: &[Entry3] = &[
         if let Err(e) = r { return Err(syntax_error(vm, e, &src.s)) }
         Ok(Val::other(Other::Source(src, mode == "eval")))
     }),
+    ("builtins", "__type_param__", |vm, a, _| { let f = crate::mods::import_name(vm, "typing", "_param")?; vm.call(&f, a, NO_KW) }),
     ("builtins", "__type_alias__", |vm, a, _| { let f = crate::mods::import_name(vm, "typing", "_alias")?; vm.call(&f, a, NO_KW) }),
     ("builtins", "__import__", |vm, a, _| { if a.is_empty() { return vm.type_err("__import__() missing required argument 'name' (pos 1)") } let n = vm.want_str(&a[0], "__import__() argument 1")?; let from = a.get(3).is_some_and(|f| !f.is_none()); let m = vm.st.cur_mod; vm.import(&n.s, 0, !from, m) }),
     ("builtins", "aiter", |vm, a, k| { vm.arity("aiter", a, 1, 1, k, &[])?; vm.method(&a[0], s::__aiter__, &[]) }),
@@ -917,7 +918,7 @@ pub fn code_attr(vm: &mut Vm, c: &Rc<CodeRt>, n: Sym) -> Option<Val> {
         s::co_argcount => Val::Int(k.npos as i64), s::co_kwonlyargcount => Val::Int(k.nkwonly as i64), s::co_posonlyargcount => Val::Int(k.npos_only as i64),
         s::co_varnames => { let mut v: Vec<Sym> = k.params[..np.min(k.params.len())].to_vec(); let mut ls = k.locals.clone(); ls.sort_by_key(|l| l.0); for l in ls { if !v.contains(&l.1) { v.push(l.1) } } let v = v.into_iter().map(|n| vm.name_val(n)).collect(); Val::tuple(v) }
         s::co_nlocals => Val::Int(k.locals.len() as i64),
-        s::co_consts => Val::tuple(c.consts.clone()),
+        s::co_consts => Val::tuple(c.consts.to_vec()),
         s::co_flags => Val::Int(3 | (k.vararg as i64) << 2 | (k.kwarg as i64) << 3 | (k.is_gen as i64) << 5 | (k.is_async as i64) << 7),
         s::co_filename => Val::string(if c.module == 0 { "main.py".into() } else { format!("{}.py", vm.st.mods[c.module as usize].name) }),
         s::co_firstlineno if k.line > 0 => Val::Int(k.line as i64),

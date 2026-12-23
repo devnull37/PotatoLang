@@ -456,6 +456,8 @@ def writer(csvfile, dialect='excel', **fmtparams):
 
 
 class DictReader:
+    __class_getitem__ = classmethod(type(list[int]))
+
     def __init__(self, f, fieldnames=None, restkey=None, restval=None, dialect='excel', *args,
                  **kwds):
         if fieldnames is not None and iter(fieldnames) is fieldnames:

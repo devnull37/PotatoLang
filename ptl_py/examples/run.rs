@@ -28,7 +28,12 @@ fn main() {
             cfg.limits.wall_time = Some(Duration::from_secs(env("WALL_S", 60) as u64));
             cfg.limits.memory_bytes = Some(env("MEM_MB", 1024) << 20);
             cfg.limits.output_bytes = Some(64 << 20);
-            let mut host = SandboxHost::new(&cfg, VirtualFs::new());
+            // `WITH=a.py:b.py`: files that the program can import and open
+            let mut files = VirtualFs::new();
+            for f in std::env::var("WITH").iter().flat_map(|w| w.split(':')) {
+                files.insert(f.rsplit('/').next().unwrap_or(f), std::fs::read(f).expect("read"), true);
+            }
+            let mut host = SandboxHost::new(&cfg, files);
             let (t0, c0) = (std::time::Instant::now(), cpu());
             let guard = sandbox::enter(cfg);
             let p = match ptl_py::compile(&src) { Ok(p) => p, Err(e) => { drop(guard); println!("{}: {} (line {}, col {})", e.kind, e.message, e.line, e.col); continue } };

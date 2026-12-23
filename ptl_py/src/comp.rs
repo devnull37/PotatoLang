@@ -164,6 +164,9 @@ pub struct Inner { pub start: u32, pub end: u32, /// Where the call is.
 pub enum Eat { Sum, Any, All, Min, Max, Next, List, Tuple, Set, FrozenSet, Dict, Sorted, Join }
 pub const STR: u32 = u32::MAX;
 pub const CLASS: u32 = 1 << 31;
+/// Whether one of the type parameters has a bound, a default or a star.
+fn made(ts: &[TParam]) -> bool { ts.iter().any(|t| t.make.is_some()) }
+
 impl Eat {
     fn of(n: Sym) -> Option<Eat> {
         Some(match n {
@@ -316,6 +319,9 @@ struct Scope {
     protects: bool,
     /// A class body with a `metaclass=`: its `__prepare__` can give names their values.
     prepared: bool,
+    /// Type parameters of generic classes and methods in a class body: code inside sees them, the
+    /// class does not have them as attributes.
+    tparams: Vec<Sym>,
 }
 
 struct Scopes {
@@ -330,6 +336,13 @@ struct Scopes {
     own: HashSet<u32>,
     /// Eaten generator expressions around this place.
     nest: u32,
+    /// Annotated functions inside other scopes: the names in the annotations (None: they have code
+    /// of their own, such as a lambda).
+    notes: HashMap<u32, Option<Vec<Sym>>>,
+    /// How often the module binds a name; a place that can run again counts twice.
+    times: HashMap<Sym, u32>,
+    /// Loops around this place of the module.
+    loops: u32,
     /// The kind of the comprehension around this place.
     comp_kind: Option<CompKind>,
     /// Inside the iterable of a comprehension.
@@ -354,7 +367,7 @@ impl Scopes {
     fn push_in(&mut self, id: u32, kind: Kind, parent: u32) -> u32 {
         let sc = Scope {
             kind, parent, binds: vec![], bound: HashSet::default(), globals: HashSet::default(), nonlocals: HashSet::default(), uses: vec![], used: HashSet::default(),
-            cells: HashSet::default(), frees: vec![], deleted: HashSet::default(), has_yield: false, has_walrus: false, uses_locals: false, prepared: false, protects: false,
+            cells: HashSet::default(), frees: vec![], deleted: HashSet::default(), has_yield: false, has_walrus: false, uses_locals: false, prepared: false, protects: false, tparams: vec![],
         };
         self.m.insert(id, sc);
         self.order.push(id);
@@ -362,9 +375,19 @@ impl Scopes {
     }
     fn sc(&mut self) -> &mut Scope { self.m.get_mut(&self.cur).expect("scope") }
     fn bind(&mut self, n: Sym) {
+        let again = self.loops > 0;
         let c = self.sc();
-        if c.globals.contains(&n) || c.nonlocals.contains(&n) { return }
+        let global = c.globals.contains(&n);
+        if global || c.kind == Kind::Module { let more = 1 + u32::from(global || again); *self.times.entry(n).or_insert(0) += more; if global { return } }
+        let c = self.sc();
+        if c.nonlocals.contains(&n) { return }
         if c.bound.insert(n) { c.binds.push(n) }
+    }
+    /// Bind the type parameters of a class or function.
+    fn bind_types(&mut self, ts: &[TParam]) -> C<()> {
+        for t in ts { let n = t.name; let c = self.sc(); if c.kind == Kind::Class { if c.cells.insert(n) { c.tparams.push(n) } } else { self.bind(n) } }
+        for t in ts { if let Some(m) = &t.make { self.expr(m)? } }
+        Ok(())
     }
     fn usef(&mut self, n: Sym) {
         let c = self.sc();
@@ -386,20 +409,23 @@ impl Scopes {
                 if v.is_some() || matches!(t.k, Ek::Name(_)) { self.target(t)? }
             }
             Sk::If(arms, o) => { for (c, b) in arms { self.expr(c)?; self.body(b)? } self.body(o)? }
-            Sk::While(c, b, o) => { self.expr(c)?; self.body(b)?; self.body(o)? }
-            Sk::For { target, iter, body, orelse, .. } => { self.expr(iter)?; self.target(target)?; self.body(body)?; self.body(orelse)? }
+            Sk::While(c, b, o) => { self.loops += 1; self.expr(c)?; self.body(b)?; self.loops -= 1; self.body(o)? }
+            Sk::For { target, iter, body, orelse, .. } => { self.expr(iter)?; self.loops += 1; self.target(target)?; self.body(body)?; self.loops -= 1; self.body(orelse)? }
             Sk::Def(f) => {
-                for t in &f.tparams { self.bind(*t) }
+                self.bind_types(&f.tparams)?;
                 self.func(f)?;
                 self.bind(f.name);
             }
             Sk::Class(c) => {
-                for t in &c.tparams { self.bind(*t) }
+                self.bind_types(&c.tparams)?;
                 for d in &c.decorators { self.expr(d)? }
                 for a in &c.args { self.arg(a)? }
                 let old = self.push(c.id, Kind::Class);
                 self.sc().prepared = c.args.iter().any(|a| matches!(a, Arg::Kw(..)));
+                if made(&c.tparams) { for t in &c.tparams { self.usef(t.name) } }
                 self.body(&c.body)?;
+                // the namespace has these two before the body runs
+                for n in [s::__module__, s::__qualname__] { if self.sc().used.contains(&n) { self.bind(n) } }
                 self.cur = old;
                 self.bind(c.name);
             }
@@ -456,7 +482,6 @@ impl Scopes {
                 self.expr(e)?;
                 for c in cases { self.pat(&c.pat)?; if let Some(g) = &c.guard { self.expr(g)? } self.body(&c.body)? }
             }
-            Sk::TypeAlias(n, _) => self.bind(*n),
             Sk::Pass | Sk::Break | Sk::Continue => {}
         }
         Ok(())
@@ -498,11 +523,28 @@ impl Scopes {
         self.body(&f.body)?;
         self.cur = old;
         if annotated(f) {
+            let at_module = self.sc().kind == Kind::Module;
+            if at_module { self.note(f)? }
             // annotations resolve against the module only, in their own thunk
             let old = self.push_in(f.id | ANN, Kind::Func, 0);
             for a in ann_list(f) { self.expr(a.1)? }
             self.cur = old;
+            // inside a function or class they can also name something from there
+            if !at_module { self.note(f)? }
         }
+        Ok(())
+    }
+    /// Collect the names in the annotations of `f`, as this scope sees them.
+    fn note(&mut self, f: &Func) -> C<()> {
+        let c = self.sc();
+        let (uses, used, had) = (std::mem::take(&mut c.uses), std::mem::take(&mut c.used), self.order.len());
+        for a in ann_list(f) { self.expr(a.1)? }
+        let plain = self.order.len() == had;
+        let c = self.sc();
+        let names = std::mem::replace(&mut c.uses, uses);
+        c.used = used;
+        for n in &names { self.usef(*n) }
+        self.notes.insert(f.id, plain.then_some(names));
         Ok(())
     }
 
@@ -646,7 +688,7 @@ impl Scopes {
                     if x.kind == Kind::Module { break }
                     if x.kind == Kind::Class {
                         // a comprehension directly in a class body does not see class names
-                        if n == s::__class__ { def = Some(p); break }
+                        if n == s::__class__ || x.tparams.contains(&n) { def = Some(p); break }
                     } else {
                         if x.globals.contains(&n) { break }
                         if x.bound.contains(&n) { def = Some(p); break }
@@ -756,7 +798,7 @@ pub fn compile(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) 
 
 fn compile_inner(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) -> C<Unit> {
     let scan = |no, own| -> C<Scopes> {
-        let mut sc = Scopes { m: HashMap::default(), order: vec![], cur: 0, eaten: HashSet::default(), no, own, nest: 0, comp_kind: None, in_iter: false };
+        let mut sc = Scopes { m: HashMap::default(), order: vec![], cur: 0, eaten: HashSet::default(), no, own, nest: 0, notes: HashMap::default(), times: HashMap::default(), loops: 0, comp_kind: None, in_iter: false };
         sc.push(0, Kind::Module);
         sc.cur = 0;
         sc.body(body)?;
@@ -931,6 +973,7 @@ impl<'a> Gen<'a, '_> {
         if sc.kind == Kind::Class {
             if sc.frees.contains(&n) { return Ok(Var::Cell(f.regs[&n])) }
             if sc.bound.contains(&n) && !in_comp { return Ok(Var::Name) }
+            if sc.tparams.contains(&n) { return Ok(Var::Cell(f.regs[&n])) }
             return Ok(Var::Global(self.global(n)?));
         }
         if let Some(r) = f.regs.get(&n) {
@@ -974,6 +1017,17 @@ impl<'a> Gen<'a, '_> {
             Var::Name => self.op(Op::StoreName { a, n }),
         }
         Ok(())
+    }
+    /// Bind a type parameter: in a class body, in a cell of its own.
+    /// Make a type parameter in `r` and give it its name.
+    fn type_param(&mut self, t: &'a TParam, r: Reg) -> C<()> {
+        match &t.make { Some(m) => self.expr_to(m, r)?, None => self.op(Op::TypeVar { d: r, n: t.name }) }
+        self.store_type(t.name, r)
+    }
+    fn store_type(&mut self, n: Sym, a: Reg) -> C<()> {
+        let f = self.fr();
+        if self.sc.m[&f.scope].tparams.contains(&n) { let c = f.regs[&n]; self.op(Op::StoreDeref { c, a }); return Ok(()) }
+        self.store(n, a)
     }
     fn unbind(&mut self, n: Sym) -> C<()> {
         match self.var(n)? {
@@ -1215,6 +1269,8 @@ impl<'a> Gen<'a, '_> {
 
     fn fstr(&mut self, ps: &'a [FPart], d: Reg) -> C<()> {
         if ps.len() > 1000 { return self.fail("f-string has too many parts") }
+        // (neighbours are joined, so text without a value is one part)
+        if let [] | [FPart::Lit(_)] = ps { let l = match ps { [FPart::Lit(l)] => l.as_str(), _ => "" }; let a = self.konst(K::Str(l.into()))?; self.op(Op::Mov { d, a }); return Ok(()) }
         let r = self.tmps(ps.len())?;
         for (i, p) in ps.iter().enumerate() {
             let t = r + i as u16;
@@ -1669,6 +1725,11 @@ impl<'a> Gen<'a, '_> {
             self.fun().regs.insert(s::__class__, r);
             self.op(Op::MakeCell { r });
         }
+        for n in self.sc.m[&id].tparams.clone() {
+            let r = self.tmp()?;
+            self.fun().regs.insert(n, r);
+            self.op(Op::MakeCell { r });
+        }
         let mut cells: Vec<Sym> = binds.iter().copied().filter(|n| cells.contains(n)).collect();
         if kind == Kind::Class { cells.clear() }
         for n in &cells { let r = self.fr().regs[n]; self.op(Op::MakeCell { r }) }
@@ -1740,8 +1801,30 @@ impl<'a> Gen<'a, '_> {
             }
         }
         let pos = self.fr().pos;
-        // annotations thunk
-        let ann = if annotated(f) {
+        // annotations: their own code, which runs when something asks for them; at once when they
+        // name something that only this place knows
+        let module = self.sc.m[&self.fr().scope].kind == Kind::Module;
+        let here = !self.future_ann && match self.sc.notes.get(&f.id).cloned() {
+            // (in a module: a name that gets another value later)
+            Some(Some(names)) if module => names.iter().any(|n| self.sc.times.get(n).is_some_and(|t| *t > 1)),
+            Some(Some(names)) => { let mut near = false; for n in names { near |= !matches!(self.var(n)?, Var::Global(_)) } near }
+            Some(None) => !module,
+            None => false,
+        };
+        let notes = if here {
+            let l = self.tmp()?;
+            self.op(Op::Dict { d: l, s: 0, n: 0 });
+            for (n, x) in ann_list(f) {
+                let m = self.mark();
+                let name: std::sync::Arc<str> = self.names.name(n).into();
+                let v = self.expr(x)?;
+                let k = self.konst(K::Str(name))?;
+                self.op(Op::DictPut { d: l, k, v });
+                self.release(m);
+            }
+            Some(l)
+        } else { None };
+        let ann = if annotated(f) && !here {
             self.enter(f.id | ANN, s::__annotations__, "__annotations__".into(), false);
             self.at(pos.0, pos.1);
             self.frame_vars(&[])?;
@@ -1792,9 +1875,10 @@ impl<'a> Gen<'a, '_> {
         let k = self.konst(K::None)?;
         self.op(Op::Ret { a: k });
         let code = self.leave(if f.is_lambda { None } else { docstring(&f.body) })?;
-        if nd == 0 { self.closure(f.id, code, d, Some(defs))? } else {
-            let t = decs + 2 * nd as u16 - 1;
-            self.closure(f.id, code, t, Some(defs))?;
+        let t = if nd == 0 { d } else { decs + 2 * nd as u16 - 1 };
+        self.closure(f.id, code, t, Some(defs))?;
+        if let Some(v) = notes { self.op(Op::SetAttr { a: t, v, n: s::__annotations__ }) }
+        if nd > 0 {
             self.decorate(&f.decorators, decs, d)?;
         }
         self.release(m);
@@ -1813,7 +1897,7 @@ impl<'a> Gen<'a, '_> {
     fn class(&mut self, c: &'a Class) -> C<()> {
         let m = self.mark();
         let pos = self.fr().pos;
-        for t in &c.tparams { let r = self.tmp()?; self.op(Op::TypeVar { d: r, n: *t }); self.store(*t, r)? }
+        for t in &c.tparams { let r = self.tmp()?; self.type_param(t, r)? }
         let nd = c.decorators.len();
         let decs = self.tmps(nd * 2)?;
         for (i, x) in c.decorators.iter().enumerate() { self.expr_to(x, decs + 2 * i as u16)? }
@@ -1830,7 +1914,7 @@ impl<'a> Gen<'a, '_> {
         self.frame_vars(&[])?;
         if !c.tparams.is_empty() {
             let (r, t) = (self.tmps(c.tparams.len())?, self.tmp()?);
-            for (i, n) in c.tparams.iter().enumerate() { self.op(Op::TypeVar { d: r + i as u16, n: *n }) }
+            for (i, x) in c.tparams.iter().enumerate() { let d = r + i as u16; if made(&c.tparams) { let v = self.read(x.name, false)?; self.op(Op::Mov { d, a: v }) } else { self.op(Op::TypeVar { d, n: x.name }) } }
             self.op(Op::Tuple { d: t, s: r, n: c.tparams.len() as u32 });
             self.op(Op::StoreName { a: t, n: s::__type_params__ })
         }
@@ -2029,7 +2113,7 @@ impl<'a> Gen<'a, '_> {
             }
             Sk::Def(f) => {
                 let r = self.tmps(f.tparams.len())?;
-                for (i, t) in f.tparams.iter().enumerate() { let r = r + i as u16; self.op(Op::TypeVar { d: r, n: *t }); self.store(*t, r)? }
+                for (i, t) in f.tparams.iter().enumerate() { self.type_param(t, r + i as u16)? }
                 let d = self.tmp()?;
                 self.func(f, d)?;
                 if !f.tparams.is_empty() && f.decorators.is_empty() {
@@ -2100,7 +2184,6 @@ impl<'a> Gen<'a, '_> {
                 self.here(ok);
             }
             Sk::Match(e, cases) => self.match_(e, cases)?,
-            Sk::TypeAlias(n, _) => { let r = self.tmp()?; self.op(Op::TypeVar { d: r, n: *n }); self.store(*n, r)? }
             Sk::Break | Sk::Continue => {
                 let f = self.fr();
                 let Some(i) = f.blocks.iter().rposition(|b| matches!(b, Block::Loop { .. })) else {
@@ -2589,22 +2672,117 @@ fn fold(e: &E) -> Option<K> {
 }
 
 /// Source text of an annotation (for `from __future__ import annotations`).
-fn unparse(e: &E, n: &Interner) -> String {
-    match &e.k {
-        Ek::Name(s) => n.name(*s).into(),
-        Ek::Attr(a, s) => format!("{}.{}", unparse(a, n), n.name(*s)),
+fn unparse(e: &E, n: &Interner) -> String { text_of(e, n, 0) }
+/// The text of `e` where operators weaker than `least` need parentheses.
+fn text_of(e: &E, n: &Interner, least: u8) -> String {
+    let many = |xs: &[E]| xs.iter().map(|x| text_of(x, n, 1)).collect::<Vec<_>>().join(", ");
+    let (level, t) = match &e.k {
+        Ek::Name(s) => (15, n.name(*s).to_string()),
+        Ek::Attr(a, s) => (15, format!("{}.{}", text_of(a, n, 15), n.name(*s))),
         Ek::Index(a, b) => {
-            let i = match &b.k { Ek::Tuple(xs) if !xs.is_empty() => xs.iter().map(|x| unparse(x, n)).collect::<Vec<_>>().join(", "), _ => unparse(b, n) };
-            format!("{}[{}]", unparse(a, n), i)
+            let i = match &b.k { Ek::Tuple(xs) if xs.len() > 1 => many(xs), _ => text_of(b, n, 0) };
+            (15, format!("{}[{i}]", text_of(a, n, 15)))
         }
-        Ek::Bin(BinOp::Or, a, b) => format!("{} | {}", unparse(a, n), unparse(b, n)),
-        Ek::List(xs) => format!("[{}]", xs.iter().map(|x| unparse(x, n)).collect::<Vec<_>>().join(", ")),
-        Ek::Tuple(xs) => format!("({})", xs.iter().map(|x| unparse(x, n)).collect::<Vec<_>>().join(", ")),
-        Ek::Const(K::None) => "None".into(),
-        Ek::Const(K::Str(t)) => format!("'{t}'"),
-        Ek::Const(K::Int(i)) => i.to_string(),
-        Ek::Const(K::Ellipsis) => "...".into(),
-        Ek::Const(K::Bool(b)) => if *b { "True".into() } else { "False".into() },
-        _ => "...".into(),
+        Ek::Slice(a, b, c) => {
+            let part = |x: &Option<Box<E>>| x.as_ref().map_or(String::new(), |x| text_of(x, n, 1));
+            (15, format!("{}:{}{}", part(a), part(b), c.as_ref().map_or(String::new(), |_| format!(":{}", part(c)))))
+        }
+        Ek::Bin(op, a, b) => {
+            let (level, sign) = match op {
+                BinOp::Or => (6, "|"), BinOp::Xor => (7, "^"), BinOp::And => (8, "&"), BinOp::Shl => (9, "<<"), BinOp::Shr => (9, ">>"),
+                BinOp::Add => (10, "+"), BinOp::Sub => (10, "-"), BinOp::Mul => (11, "*"), BinOp::Div => (11, "/"), BinOp::FloorDiv => (11, "//"),
+                BinOp::Mod => (11, "%"), BinOp::MatMul => (11, "@"), BinOp::Pow => (13, "**"),
+            };
+            let (l, r) = if level == 13 { (14, 13) } else { (level, level + 1) };
+            (level, format!("{} {sign} {}", text_of(a, n, l), text_of(b, n, r)))
+        }
+        Ek::Un(UnOp::Not, a) => (4, format!("not {}", text_of(a, n, 4))),
+        Ek::Un(op, a) => (12, format!("{}{}", match op { UnOp::Neg => "-", UnOp::Pos => "+", _ => "~" }, text_of(a, n, 12))),
+        Ek::Bool(and, xs) => {
+            let (level, word) = if *and { (3, " and ") } else { (2, " or ") };
+            (level, xs.iter().map(|x| text_of(x, n, level + 1)).collect::<Vec<_>>().join(word))
+        }
+        Ek::Cmp(a, xs) => {
+            let mut t = text_of(a, n, 6);
+            for (op, x) in xs {
+                let sign = match op { CmpOp::Lt => "<", CmpOp::Le => "<=", CmpOp::Gt => ">", CmpOp::Ge => ">=", CmpOp::Eq => "==", CmpOp::Ne => "!=", CmpOp::Is => "is", CmpOp::IsNot => "is not", CmpOp::In => "in", CmpOp::NotIn => "not in" };
+                t += &format!(" {sign} {}", text_of(x, n, 6));
+            }
+            (5, t)
+        }
+        Ek::Call(f, args) => {
+            let args: Vec<String> = args.iter().map(|a| match a {
+                Arg::Pos(e) => text_of(e, n, 1),
+                Arg::Star(e) => format!("*{}", text_of(e, n, 6)),
+                Arg::Kw(k, e) => format!("{}={}", n.name(*k), text_of(e, n, 1)),
+                Arg::DStar(e) => format!("**{}", text_of(e, n, 6)),
+            }).collect();
+            let whole = args.len() == 1 && matches!(&e.k, Ek::Call(_, xs) if matches!(&xs[0], Arg::Pos(E { k: Ek::Comp(c), .. }) if c.kind == CompKind::Gen));
+            (15, if whole { format!("{}{}", text_of(f, n, 15), args[0]) } else { format!("{}({})", text_of(f, n, 15), args.join(", ")) })
+        }
+        Ek::List(xs) => (15, format!("[{}]", many(xs))),
+        Ek::Set(xs) => (15, format!("{{{}}}", many(xs))),
+        Ek::Tuple(xs) => (15, format!("({}{})", many(xs), if xs.len() == 1 { "," } else { "" })),
+        Ek::Dict(xs) => (15, format!("{{{}}}", xs.iter().map(|(k, v)| match k { Some(k) => format!("{}: {}", text_of(k, n, 1), text_of(v, n, 1)), None => format!("**{}", text_of(v, n, 6)) }).collect::<Vec<_>>().join(", "))),
+        Ek::Star(a) => (15, format!("*{}", text_of(a, n, 6))),
+        Ek::IfExp(t) => (1, format!("{} if {} else {}", text_of(&t.1, n, 2), text_of(&t.0, n, 2), text_of(&t.2, n, 1))),
+        Ek::Lambda(f) if f.body.len() == 1 => {
+            let p = &f.params;
+            let one = |p: &Param| match &p.default { Some(d) => format!("{}={}", n.name(p.name), text_of(d, n, 1)), None => n.name(p.name).to_string() };
+            let mut parts: Vec<String> = vec![];
+            for (i, x) in p.pos.iter().enumerate() { parts.push(one(x)); if i + 1 == p.pos_only { parts.push("/".into()) } }
+            match &p.vararg { Some(v) => parts.push(format!("*{}", n.name(v.name))), None if !p.kwonly.is_empty() => parts.push("*".into()), None => {} }
+            parts.extend(p.kwonly.iter().map(one));
+            if let Some(v) = &p.kwarg { parts.push(format!("**{}", n.name(v.name))) }
+            let body = match &f.body[0].k { Sk::Return(Some(e)) | Sk::Expr(e) => text_of(e, n, 1), _ => "...".into() };
+            (1, format!("lambda{}{}: {body}", if parts.is_empty() { "" } else { " " }, parts.join(", ")))
+        }
+        Ek::Comp(c) => {
+            let mut t = match &c.val { Some(v) => format!("{}: {}", text_of(&c.elt, n, 1), text_of(v, n, 1)), None => text_of(&c.elt, n, 1) };
+            for g in &c.gens {
+                let to = match &g.target.k { Ek::Tuple(xs) if xs.len() > 1 => many(xs), _ => text_of(&g.target, n, 0) };
+                t += &format!(" {}for {to} in {}", if g.is_async { "async " } else { "" }, text_of(&g.iter, n, 2));
+                for x in &g.ifs { t += &format!(" if {}", text_of(x, n, 2)) }
+            }
+            (15, match c.kind { CompKind::List => format!("[{t}]"), CompKind::Set | CompKind::Dict => format!("{{{t}}}"), CompKind::Gen => format!("({t})") })
+        }
+        Ek::FStr(ps) => (15, format!("f{}", crate::ops::repr_str(&fstr_text(ps, n)))),
+        Ek::Walrus(s, a) => (0, format!("{} := {}", n.name(*s), text_of(a, n, 1))),
+        Ek::Await(a) => (14, format!("await {}", text_of(a, n, 15))),
+        Ek::Const(k) => { let t = const_text(k); (if t.starts_with('-') { 12 } else { 15 }, t) }
+        _ => (15, "...".into()),
+    };
+    if level < least { format!("({t})") } else { t }
+}
+/// The text between the quotes of an f-string.
+fn fstr_text(ps: &[FPart], n: &Interner) -> String {
+    let mut t = String::new();
+    for p in ps {
+        match p {
+            FPart::Lit(l) => t += &l.replace('{', "{{").replace('}', "}}"),
+            FPart::Expr { e, conv, spec, .. } => {
+                let x = text_of(e, n, 1);
+                t += if x.starts_with('{') { "{ " } else { "{" };
+                t += &x;
+                if let Some(c) = conv { t.push('!'); t.push(*c) }
+                if !spec.is_empty() { t.push(':'); t += &fstr_text(spec, n) }
+                t.push('}');
+            }
+        }
+    }
+    t
+}
+fn const_text(k: &K) -> String {
+    match k {
+        K::None => "None".into(),
+        K::Bool(b) => if *b { "True".into() } else { "False".into() },
+        K::Int(i) => i.to_string(),
+        K::Big(b) => b.to_string(),
+        K::Float(x) => crate::numfmt::float_repr(*x).replace("inf", "1e309"),
+        K::Imag(x) => format!("{}j", crate::numfmt::float_repr(*x).trim_end_matches(".0")),
+        K::Str(t) => crate::ops::repr_str(t),
+        K::Bytes(b) => crate::ops::repr_bytes(b),
+        K::Ellipsis => "...".into(),
+        K::Tuple(xs) => format!("({}{})", xs.iter().map(const_text).collect::<Vec<_>>().join(", "), if xs.len() == 1 { "," } else { "" }),
     }
 }

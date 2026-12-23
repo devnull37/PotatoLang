@@ -1,0 +1,9 @@
+Vec(x=2, y=4) (1, 2, 1, 2)
+rmul mul rmul rmul aa n n n
+['a', 'b'] ['c', 'e']
+ValueError Stop argument for islice() must be None or an integer: 0 <= x <= sys.maxsize.
+ValueError Step for islice() must be a positive integer or None.
+ValueError Stop argument for islice() must be None or an integer: 0 <= x <= sys.maxsize.
+ValueError Step for islice() must be a positive integer or None.
+ValueError Stop argument for islice() must be None or an integer: 0 <= x <= sys.maxsize.
+ValueError Step for islice() must be a positive integer or None.
