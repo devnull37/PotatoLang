@@ -33,6 +33,18 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
   A program pays for the compiler only after it has done enough work itself, so short programs do not
   get slower.
 
+- **Closer to CPython in rare cases.** Sets iterate in CPython's order also after keys were removed.
+  Exceptions get the right `__context__` when they are raised again, thrown into a generator or raised
+  in a handler of a coroutine. `!=`, reflected operators of subclasses, `__getattribute__` of
+  metaclasses, `locals()` and `eval` in comprehensions, `sum`, `any`, `all`, `min`, `max` and
+  `str.join` over generator expressions, `%` formats, `complex` formats, slices of huge ranges, `csv`
+  and `sorted` with keys that change the list now give the same results and the same error texts.
+  `except*` raises the errors of its handlers together, a deleted global name stays deleted, and a slice
+  with an `int` subclass as a bound no longer ends the process.
+- **Tighter limits.** The price of `s += text` depends only on the lengths, so fuel is the same on every
+  run; work on very long texts stays under the clock; memory and depth limits also hold inside machine
+  code; and copies of a session no longer share compiled code.
+
 - **`check` agrees with the full engine.** `potato check --dialect py` accepts methods that only the
   full engine knows (`str.encode`, `str.rpartition`, `int.bit_length` and others), and it no longer
   runs forever on `:=` in the element of a comprehension.

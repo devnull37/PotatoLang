@@ -140,6 +140,9 @@ pub fn bt(v: &Val) -> Bt {
 
 /// Methods that comparisons and hashes of the engine call.
 const COMPARES: [Sym; 7] = [s::__eq__, s::__ne__, s::__lt__, s::__le__, s::__gt__, s::__ge__, s::__hash__];
+/// The getter of a namedtuple field.
+fn is_field(get: &Val) -> bool { matches!(get, Val::Other(g) if matches!(g.o, Other::ItemGetter(_))) }
+
 impl Vm<'_> {
     /// Something has a finalizer from now on. (Machine code made before does not know that.)
     pub fn arm_fin(&mut self) { if !std::mem::replace(&mut self.st.fin, true) { self.st.facts += 1 } }
@@ -341,7 +344,12 @@ impl Vm<'_> {
                 if r.is_ok() || !fl.getattr { return r }
                 self.getattr_hook(r, &c, fl, o, n)
             }
-            Val::Class(c) => self.class_getattr(o, c, n),
+            Val::Class(c) => {
+                if let Some(m) = &c.meta { if self.flags(m).getattribute { if let Some(g) = self.class_get(m, s::__getattribute__) { let k = self.name_val(n); let r = self.nested(|vm| vm.call(&g, &[o.clone(), k], NO_KW)); let (m, fl) = (m.clone(), self.flags(m)); return self.getattr_hook(r, &m, fl, o, n) } } }
+                let r = self.class_getattr(o, c, n);
+                if let (Err(_), Some(m)) = (&r, &c.meta) { let (m, fl) = (m.clone(), self.flags(m)); if fl.getattr { return self.getattr_hook(r, &m, fl, o, n) } }
+                r
+            }
             Val::Module(m) => {
                 if let Some(v) = self.st.mods[*m as usize].get(n) { return Ok(v.clone()) }
                 match n {
@@ -373,6 +381,7 @@ impl Vm<'_> {
     /// `object.__getattribute__`.
     pub fn plain_getattr(&mut self, o: &Val, n: Sym) -> R<Val> {
         if let Val::Inst(i) = o { let c = i.cls(); let fl = self.flags(&c); return self.inst_getattr(o, i, &c, fl, n) }
+        if let Val::Class(c) = o { return self.class_getattr(o, c, n) }
         self.getattr(o, n)
     }
     fn inst_getattr(&mut self, o: &Val, i: &Rc<InstObj>, c: &Rc<ClassObj>, fl: ClassFlags, n: Sym) -> R<Val> {
@@ -427,7 +436,8 @@ impl Vm<'_> {
     fn class_getattr(&mut self, o: &Val, c: &Rc<ClassObj>, n: Sym) -> R<Val> {
         let meta = c.meta.clone();
         if let Some(m) = &meta { if let Some(v) = self.class_get(m, n) { if self.is_data_desc(&v) { return self.bind_attr(v, o, m) } } }
-        if let Some(v) = self.class_get(c, n) { if !(matches!(n, s::__annotations__ | s::__doc__) && !c.dict.borrow().contains_key(&n)) { return self.bind_class_attr(v, c) } }
+        // (the name of a class is its own; a `__name__` in its body is for the instances)
+        if let Some(v) = self.class_get(c, n).filter(|_| n != s::__name__) { if !(matches!(n, s::__annotations__ | s::__doc__) && !c.dict.borrow().contains_key(&n)) { return self.bind_class_attr(v, c) } }
         if let Some(m) = &meta { if let Some(v) = self.class_get(m, n) { return self.bind_attr(v, o, m) } }
         match n {
             s::__hash__ if matches!(c.native, Bt::List | Bt::Dict | Bt::DefaultDict | Bt::Set | Bt::ByteArray | Bt::Deque) || !c.builtin && self.flags(c).unhashable => return Ok(Val::None),
@@ -641,6 +651,7 @@ impl Vm<'_> {
             Val::Module(m) => { self.st.mods[*m as usize].set(n, v); Ok(()) }
             Val::Func(f) => {
                 match n {
+                    s::__code__ => return self.type_err("assignment to the __code__ of a function is not supported here"),
                     s::__defaults__ => { *f.defaults.borrow_mut() = if v.is_none() { vec![] } else { self.collect(&v)? }; return Ok(()) }
                     s::__kwdefaults__ => { *f.kwdefaults.borrow_mut() = if let Val::Dict(d) = v { Some(d) } else { None }; return Ok(()) }
                     s::__dict__ => { if let Val::Dict(d) = v { *f.attrs.borrow_mut() = Some(d) } return Ok(()) }
@@ -665,12 +676,15 @@ impl Vm<'_> {
                 Other::Static(f) | Other::ClassM(f) => { let f = f.clone(); self.nested(|vm| vm.setattr(&f, n, v)) }
                 Other::Nd(_) => crate::nd::setattr(self, o, n, v),
                 Other::Stream(_) => Ok(()),
+                Other::Complex(..) if matches!(n, s::real | s::imag) => self.err(s::AttributeError, "readonly attribute"),
+                Other::ByteArray(_) | Other::View(..) if !crate::types::has_method(bt(o), n) => { let t = format!("'{}' object has no attribute '{}' and no __dict__ for setting new attributes", self.type_name(o), self.nm(n)); self.err(s::AttributeError, t) }
                 Other::Complex(..) => { let t = format!("'complex' object has no attribute '{}' and no __dict__ for setting new attributes", self.nm(n)); self.err(s::AttributeError, t) }
                 _ => self.no_attr(o, n),
             },
             Val::Dict(d) if d.isdefault && n == s::default_factory => { *d.factory.borrow_mut() = if v.is_none() { None } else { Some(v) }; Ok(()) }
             Val::Cell(c) if n == s::cell_contents => { c.set(v); Ok(()) }
-            Val::Bound(_) => { let t = format!("'method' object has no attribute '{}'", self.nm(n)); self.err(s::AttributeError, t) }
+            Val::Int(_) | Val::Big(_) | Val::Bool(_) if matches!(n, s::real | s::imag | s::numerator | s::denominator) => { let t = format!("attribute '{}' of 'int' objects is not writable", self.nm(n)); self.err(s::AttributeError, t) }
+            Val::Bound(b) => { let t = if matches!(b.f, Val::NMethod(_)) { format!("'builtin_function_or_method' object has no attribute '{}' and no __dict__ for setting new attributes", self.nm(n)) } else { format!("'method' object has no attribute '{}'", self.nm(n)) }; self.err(s::AttributeError, t) }
             _ => {
                 if crate::types::has_method(bt(o), n) { let t = format!("'{}' object attribute '{}' is read-only", self.type_name(o), self.nm(n)); return self.err(s::AttributeError, t) }
                 let t = format!("'{}' object has no attribute '{}'", self.type_name(o), self.nm(n));
@@ -682,6 +696,7 @@ impl Vm<'_> {
     pub fn class_setattr(&mut self, c: &Rc<ClassObj>, n: Sym, v: Val) -> R<()> {
         if c.builtin { let t = format!("cannot set '{}' attribute of immutable type '{}'", self.nm(n), self.class_name(c)); return self.type_err(t) }
         if n == s::__name__ { if let Some(t) = v.as_str() { *c.name.borrow_mut() = t.clone(); return Ok(()) } }
+        if n == s::__bases__ { return self.type_err("assignment to the __bases__ of a class is not supported here") }
         c.track();
         let data = |v: &Val| v.plain() && !matches!(v, Val::NFunc(_) | Val::NMethod(_)) || matches!(v, Val::Str(_) | Val::List(_) | Val::Dict(_) | Val::Set(_) | Val::Tuple(_));
         let new = data(&v);
@@ -704,7 +719,8 @@ impl Vm<'_> {
         if fl.desc != 0 {
             if let Some(d) = self.class_get(&c, n) {
                 match &d {
-                    Val::Other(x) => if let Other::Property { set, .. } = &x.o {
+                    Val::Other(x) => if let Other::Property { get, set, .. } = &x.o {
+                        if set.is_none() && is_field(get) { return self.err(s::AttributeError, "can't set attribute") }
                         if set.is_none() { let t = format!("property '{}' of '{}' object has no setter", self.nm(n), self.class_name(&c)); return self.err(s::AttributeError, t) }
                         let f = set.clone();
                         self.nested(|vm| vm.call(&f, &[o.clone(), v], NO_KW))?;
@@ -733,7 +749,7 @@ impl Vm<'_> {
         // (`object()` itself has no room for attributes)
         let bare = c.builtin && c.native == Bt::Object && matches!(i.load, Load::None);
         if bare || fl.slots && self.own_attr(i, n).is_none() && !self.slot_ok(&c, n)? {
-            let known = self.class_get(&c, n).is_some();
+            let known = self.class_get(&c, n).is_some() || n == s::__doc__ || crate::types::has_method(Bt::Object, n);
             let t = if known { format!("'{}' object attribute '{}' is read-only", self.class_name(&c), self.nm(n)) } else { format!("'{}' object has no attribute '{}' and no __dict__ for setting new attributes", self.class_name(&c), self.nm(n)) };
             return self.err(s::AttributeError, t);
         }
@@ -765,7 +781,8 @@ impl Vm<'_> {
                 let c = i.cls();
                 if let Some(d) = self.class_get(&c, n) {
                     match &d {
-                        Val::Other(x) => if let Other::Property { del, .. } = &x.o {
+                        Val::Other(x) => if let Other::Property { get, del, .. } = &x.o {
+                            if del.is_none() && is_field(get) { return self.err(s::AttributeError, "can't delete attribute") }
                             if del.is_none() { let t = format!("property '{}' of '{}' object has no deleter", self.nm(n), self.class_name(&c)); return self.err(s::AttributeError, t) }
                             let f = del.clone();
                             self.nested(|vm| vm.call1(&f, o))?;

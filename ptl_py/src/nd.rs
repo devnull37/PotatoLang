@@ -755,8 +755,12 @@ pub fn binop(vm: &mut Vm, op: BinOp, a: &Val, b: &Val, inplace: bool) -> R<Optio
 }
 /// Arithmetic where one side is an instance: numpy scalars with numbers, arrays or lists.
 pub fn binop_inst(vm: &mut Vm, op: BinOp, a: &Val, b: &Val, inplace: bool) -> R<Option<Val>> {
-    // `"%r" % scalar` is string formatting: the string on the left decides, and sees the scalar itself
-    if op == BinOp::Mod && matches!(a, Val::Str(_)) { let one = Val::tuple(vec![b.clone()]); return vm.native_binop(op, a, &one, false) }
+    // `"%r" % scalar` is string formatting: the string on the left decides, and sees the object
+    // itself. A scalar is always one value; another object may be a mapping or a tuple.
+    if op == BinOp::Mod && matches!(a, Val::Str(_) | Val::Bytes(_)) {
+        let one = if np_scalar(vm, b).is_some() { Val::tuple(vec![b.clone()]) } else { b.clone() };
+        return vm.native_binop(op, a, &one, false);
+    }
     let (x, y) = (np_scalar(vm, a), np_scalar(vm, b));
     if x.is_none() && y.is_none() { return Ok(None) }
     // `float64 * float` and friends without building arrays: the common case in loops

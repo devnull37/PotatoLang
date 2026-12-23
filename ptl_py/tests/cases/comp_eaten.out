@@ -1,0 +1,266 @@
+0|1|4
+bool 1
+bool 1
+False
+a=1, b=2
+a=1, b=2
+a1, b2
+a1, b2
+open a
+close a
+bad a
+open w
+close w
+else
+lock a
+unlock a
+body
+lock a
+unlock a
+next statement
+lock a
+unlock a
+body2
+src 0
+0
+src 0
+src 1
+src 2
+0,1,2
+src 0
+src 1
+src 2
+0-1-2
+name 'n' is not defined
+3 ('TypeError', 'super(type, obj): obj (instance of range_iterator) is not an instance or subtype of type (C).') 4
+[[(2, 2), (2, 2), (2, 2)], [(2, 2), (2, 2), (2, 2)], [(2, 2), (2, 2), (2, 2)]]
+[0, 1, 1, 2, 2, 2]
+(5, False)
+[['.0', 'q']]
+rec maximum recursion depth exceeded
+(17, True)
+True glob
+1.0 14.5 inf (2.3000000000000003+1j)
+1.3 (1, 2) 0.6
+9223372036854775809 9.223372036854776e+18 2 0
+KeyError('k')
+[(0, 'no'), (0, 'no'), (1, 1)]
+make 0
+join got 0
+make 1
+join got 1
+j1 ok [0, 1]
+j2 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 143, in j2
+    def j2(): return None.join(show(i) for i in range(2))
+AttributeError: 'NoneType' object has no attribute 'join'
+j3 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 144, in j3
+    def j3(): return None.join(1 // 0 for i in range(2))
+AttributeError: 'NoneType' object has no attribute 'join'
+nj Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 145, in nj
+    def nj(): return zqxj.join(show(i) for i in range(2))
+NameError: name 'zqxj' is not defined
+st Traceback (most recent call last):
+  File "F", line 148, in <genexpr>
+    return list(next(it) for _ in range(3))
+StopIteration
+The above exception was the direct cause of the following exception:
+Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 148, in st
+    return list(next(it) for _ in range(3))
+RuntimeError: generator raised StopIteration
+st2 Traceback (most recent call last):
+  File "F", line 151, in <genexpr>
+    return sum(next(it) for _ in range(3))
+StopIteration
+The above exception was the direct cause of the following exception:
+Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 151, in st2
+    return sum(next(it) for _ in range(3))
+RuntimeError: generator raised StopIteration
+st3 ok ("RuntimeError('generator raised StopIteration')", 'StopIteration()', 'StopIteration()')
+unb Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 158, in unb
+    r = sum(x * y for x in range(3))
+  File "F", line 158, in <genexpr>
+    r = sum(x * y for x in range(3))
+NameError: cannot access free variable 'y' where it is not associated with a value in enclosing scope
+unb2 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 162, in unb2
+    r = sum(x for x in y)
+UnboundLocalError: cannot access local variable 'y' where it is not associated with a value
+z1 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 164, in z1
+    def z1(): return sum(1 / x for x in [1, 0])
+  File "F", line 164, in <genexpr>
+    def z1(): return sum(1 / x for x in [1, 0])
+ZeroDivisionError: division by zero
+z2 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 165, in z2
+    def z2(): return sum(x for x in ['a'])
+TypeError: unsupported operand type(s) for +: 'int' and 'str'
+z3 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 166, in z3
+    def z3(): return max(x for x in [1, 'a'])
+TypeError: '>' not supported between instances of 'str' and 'int'
+z4 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 167, in z4
+    def z4(): return max(x for x in [])
+ValueError: max() iterable argument is empty
+z5 ok 4
+z6 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 169, in z6
+    def z6(): return sum(sum(1 / y for y in x) for x in [[1], [0]])
+  File "F", line 169, in <genexpr>
+    def z6(): return sum(sum(1 / y for y in x) for x in [[1], [0]])
+  File "F", line 169, in <genexpr>
+    def z6(): return sum(sum(1 / y for y in x) for x in [[1], [0]])
+ZeroDivisionError: division by zero
+z7 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 170, in z7
+    def z7(): return ','.join(x for x in ['a', 1])
+TypeError: sequence item 1: expected str instance, int found
+z8 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 171, in z8
+    def z8(): return dict((x, 1) for x in [1, []])
+TypeError: unhashable type: 'list'
+z9 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 172, in z9
+    def z9(): return set(x for x in [1, []])
+TypeError: unhashable type: 'list'
+z10 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 173, in z10
+    def z10(): return sorted(x for x in [1, 'a'])
+TypeError: '<' not supported between instances of 'str' and 'int'
+z11 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 174, in z11
+    def z11(): return sorted((x for x in [1, 'a']), key=lambda v: v.foo)
+  File "F", line 174, in <lambda>
+    def z11(): return sorted((x for x in [1, 'a']), key=lambda v: v.foo)
+AttributeError: 'int' object has no attribute 'foo'
+z12 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 175, in z12
+    def z12(): return next((1 / x for x in [0]), None)
+  File "F", line 175, in <genexpr>
+    def z12(): return next((1 / x for x in [0]), None)
+ZeroDivisionError: division by zero
+z13 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 176, in z13
+    def z13(): return any(1 / x for x in [0])
+  File "F", line 176, in <genexpr>
+    def z13(): return any(1 / x for x in [0])
+ZeroDivisionError: division by zero
+z14 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 177, in z14
+    def z14(): return tuple(x for x in 5)
+TypeError: 'int' object is not iterable
+z15 ok [1, 2]
+z16 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 179, in z16
+    def z16(): return sum((x for x in [[1], 2]), [])
+TypeError: can only concatenate list (not "int") to list
+z17 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 180, in z17
+    def z17(): return dict((x, y) for x, y in [(1, 2), (3,)])
+  File "F", line 180, in <genexpr>
+    def z17(): return dict((x, y) for x, y in [(1, 2), (3,)])
+ValueError: not enough values to unpack (expected 2, got 1)
+bool False
+bool False
+bool False
+bool False
+bool True
+bool False
+bool True
+bool True
+b1 ok True
+bool False
+bool False
+b2 ok False
+bool True
+bool False
+b3 ok True
+b4 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 190, in b4
+    def b4(): return any(x for x in [BB()])
+  File "F", line 189, in __bool__
+    def __bool__(self): raise ValueError('bb')
+ValueError: bb
+b5 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 191, in b5
+    def b5(): return any(x and 1 for x in [BB()])
+  File "F", line 191, in <genexpr>
+    def b5(): return any(x and 1 for x in [BB()])
+  File "F", line 189, in __bool__
+    def __bool__(self): raise ValueError('bb')
+ValueError: bb
+b6 Traceback (most recent call last):
+  File "F", line 128, in tb
+    try: print(f.__name__, 'ok', f(*a))
+  File "F", line 192, in b6
+    def b6(): return any(x for x in [1, 2] if BB())
+  File "F", line 192, in <genexpr>
+    def b6(): return any(x for x in [1, 2] if BB())
+  File "F", line 189, in __bool__
+    def __bool__(self): raise ValueError('bb')
+ValueError: bb
+NameError name 'undefined' is not defined [('pa', 200), ('<genexpr>', 200)]
+NameError name 'undefined' is not defined [('pb', 201), ('<genexpr>', 202)]
+NameError cannot access free variable 'q' where it is not associated with a value in enclosing scope [('pc', 204), ('<genexpr>', 204)]
+NameError name 'undefined' is not defined [('pd', 205)]
+NameError name 'undefined' is not defined [('pe', 206), ('<genexpr>', 206)]
+NameError name 'undefined' is not defined [('pf', 207), ('<genexpr>', 207)]
+NameError name 'undefined' is not defined [('pg', 208), ('<genexpr>', 208)]
+NameError name 'undefined' is not defined [('ph', 209), ('<genexpr>', 209), ('<genexpr>', 209)]
+NameError name 'undefined' is not defined [('<lambda>', 210), ('<genexpr>', 210)]
+NameError name 'undefined' is not defined [('<lambda>', 210), ('<genexpr>', 210)]

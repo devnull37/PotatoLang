@@ -109,7 +109,7 @@ impl Live {
                 // (a loop that ends writes nothing: the old values live on there)
                 if let Some(t) = target(op) { l.or(&mut cur, t as usize) }
                 for h in &c.handlers { if (h.start as usize) <= pc && pc < h.end as usize { l.or(&mut cur, h.target as usize) } }
-                if c.open { for (r, ..) in &c.locals { cur[*r as usize / 64] |= 1 << (r % 64) } }
+                if c.open { for r in c.locals.iter().map(|l| &l.0).chain(c.comp_locals.iter().map(|l| &l.2)) { cur[*r as usize / 64] |= 1 << (r % 64) } }
                 let at = &mut l.bits[pc * words..(pc + 1) * words];
                 if at != &cur[..] { at.copy_from_slice(&cur); changed = true }
             }

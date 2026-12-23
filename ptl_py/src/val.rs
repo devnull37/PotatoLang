@@ -118,6 +118,8 @@ impl Clone for Val {
     }
 }
 impl Val {
+    /// Which exception this is.
+    pub fn address(&self) -> usize { match self { Val::Inst(i) => Rc::as_ptr(i) as usize, _ => 0 } }
     /// Another reference to a counted value.
     #[inline(never)]
     fn share(&self) -> Val {
@@ -292,6 +294,8 @@ pub struct PStr {
     #[allow(clippy::box_collection)]
     marks: std::cell::OnceCell<Box<Vec<u32>>>,
 }
+/// Texts from this length on are copied and compared under the eye of the clock (`Vm::toil`).
+pub const LONG: usize = 1 << 16;
 const UNKNOWN: u32 = u32::MAX;
 const MARK: usize = 64;
 impl PStr {
@@ -343,6 +347,17 @@ impl PStr {
     fn marks(&self) -> Option<&[u32]> {
         if self.s.len() <= 4 * MARK || self.s.len() >= UNKNOWN as usize { return None }
         Some(self.marks.get_or_init(|| Box::new(self.s.char_indices().step_by(MARK).map(|(b, _)| b as u32).collect())))
+    }
+    /// Whether a comparison with `t` is over at once: one of them is not long.
+    #[inline]
+    pub fn brief(&self, t: &PStr) -> bool { self.s.len() < LONG || t.s.len() < LONG }
+    /// `self + t`; what is known about `self` stays known.
+    pub fn plus(&self, t: &PStr) -> PStr {
+        let mut s = String::with_capacity(self.s.len() + t.s.len());
+        s.push_str(&self.s);
+        let mut r = PStr { s, hash: Cell::new(0), chars: self.chars.clone(), marks: self.marks.clone() };
+        r.append(t);
+        r
     }
     pub fn append(&mut self, t: &PStr) {
         let (a, b) = (self.chars.get(), t.chars.get());
@@ -611,13 +626,25 @@ impl SetTable {
             i = i.wrapping_mul(5).wrapping_add(1).wrapping_add(perturb as usize) & mask;
         }
     }
+    /// The slot of a removed key that a new key takes: the last one on its way to a free slot.
+    fn dead_slot(&self, h: i64) -> Option<usize> {
+        let mask = self.mask();
+        let (mut perturb, mut i, mut dead) = (h as u64, h as usize & mask, None);
+        loop {
+            let probes = if i + PROBES <= mask { PROBES } else { 0 };
+            for j in i..=i + probes { match &self.t[j] { (_, Val::Unbound) => return dead, (i64::MIN, Val::Ellipsis) => dead = Some(j), _ => {} } }
+            perturb >>= 5;
+            i = i.wrapping_mul(5).wrapping_add(1).wrapping_add(perturb as usize) & mask;
+        }
+    }
     /// Add a key known to be missing.
     pub fn push(&mut self, h: i64, k: Val) {
         if self.t.is_empty() { self.t.resize_with(8, || (0, Val::Unbound)) }
         if k.asks(0) { self.odd = true }
+        self.used += 1;
+        if self.fill >= self.used { if let Some(j) = self.dead_slot(h) { self.t[j] = (h, k); return } }
         self.place(h, k);
         self.fill += 1;
-        self.used += 1;
         if self.fill * 5 >= self.mask() * 3 { self.resize(if self.used > 50_000 { self.used * 2 } else { self.used * 4 }) }
     }
     pub fn resize(&mut self, min: usize) {
@@ -627,9 +654,12 @@ impl SetTable {
         self.fill = self.used;
         for (h, k) in old { if !is_hole(h, &k) { self.place(h, k) } }
     }
+    /// After the removal of many keys: a new table when more than a quarter of the slots are dead.
+    pub fn clean(&mut self) { if self.fill - self.used > self.mask() / 4 { self.resize(if self.used > 50_000 { self.used * 2 } else { self.used * 4 }) } }
+    /// Nothing was ever put in the table.
+    pub fn fresh(&self) -> bool { self.fill == 0 && self.t.len() <= 8 }
     /// Make room before merging `n` more items (as CPython does for sets).
     pub fn presize(&mut self, n: usize) { if (self.fill + n) * 5 >= self.mask() * 3 { self.resize((self.used + n) * 2) } }
-    pub fn presize_dict(&mut self, n: usize) { self.presize(n) }
     pub fn copy_of(o: &SetTable) -> SetTable {
         let mut r = SetTable { odd: o.odd, ..SetTable::default() };
         r.presize(o.used);
@@ -752,6 +782,8 @@ impl CodeRt {
     pub fn code(&self) -> &crate::comp::Code { &self.unit.codes[self.idx] }
     #[inline]
     pub fn ops(&self) -> &[Op] { &self.unit.codes[self.idx].ops }
+    /// The same code for another state: nothing is known about it yet.
+    pub fn anew(&self, siblings: CodeSet) -> CodeRt { CodeRt { unit: self.unit.clone(), idx: self.idx, module: self.module, consts: self.consts.clone(), hints: self.hints.clone(), siblings, gen_unit: Default::default(), heat: Cell::new(crate::jit::warm()), prof: Default::default() } }
 }
 pub fn const_val(k: &K) -> Val {
     match k {
@@ -974,8 +1006,8 @@ impl GenObj {
 }
 impl GenObj {
     /// The same generator without its frame.
-    pub fn shell(&self) -> Rc<GenObj> {
-        let g = Rc::new(GenObj { code: self.code.clone(), frame: RefCell::new(None), state: self.state.clone(), kind: self.kind, id: self.id, sub: self.sub.clone(), slot: Cell::new(0), fin: self.fin.clone() });
+    pub fn shell(&self, code: Rc<CodeRt>) -> Rc<GenObj> {
+        let g = Rc::new(GenObj { code, frame: RefCell::new(None), state: self.state.clone(), kind: self.kind, id: self.id, sub: self.sub.clone(), slot: Cell::new(0), fin: self.fin.clone() });
         g.slot.set(track(Tracked::Gen(Rc::downgrade(&g))));
         g
     }
@@ -987,7 +1019,7 @@ impl Drop for GenObj {
         // dropped inside `try` or `with`: it is closed, so that its exits run
         let at = f.pc.saturating_sub(1) as u32;
         if self.state.get() != GenState::Suspended || self.fin.get() || !f.code.unit.finalize || !f.code.code().handlers.iter().any(|h| h.start <= at && at < h.end) { return bury(f) }
-        let g = self.shell();
+        let g = self.shell(self.code.clone());
         g.fin.set(true);
         *g.frame.borrow_mut() = Some(f);
         queue_final(Val::Gen(g));
@@ -1009,8 +1041,10 @@ pub enum It {
     DictRev(Rc<DictObj>, usize, Bt),
     Set(Rc<SetObj>, usize, usize),
     Deque(Rc<OtherObj>, usize, usize),
-    DequeRev(Rc<OtherObj>, usize),
+    DequeRev(Rc<OtherObj>, usize, usize),
     Enumerate(Val, i64),
+    /// The same past the range of an i64.
+    EnumBig(Val, BigInt),
     Zip(Vec<Val>, bool),
     Map(Val, Vec<Val>),
     Filter(Val, Val),
@@ -1143,7 +1177,7 @@ impl Val {
     pub fn other(o: Other) -> Val { Val::Other(OtherObj::new(o)) }
     pub fn iter(k: It) -> Val {
         let (t, name) = match &k {
-            It::Enumerate(..) => (Bt::Enumerate, "enumerate"), It::Zip(..) => (Bt::Zip, "zip"), It::Map(..) => (Bt::Map, "map"), It::Filter(..) => (Bt::Filter, "filter"),
+            It::Enumerate(..) | It::EnumBig(..) => (Bt::Enumerate, "enumerate"), It::Zip(..) => (Bt::Zip, "zip"), It::Map(..) => (Bt::Map, "map"), It::Filter(..) => (Bt::Filter, "filter"),
             It::List(..) => (Bt::Iter, "list_iterator"), It::ListRev(..) => (Bt::Iter, "list_reverseiterator"), It::ByteArray(..) => (Bt::Iter, "bytearray_iterator"), It::Deque(..) => (Bt::Iter, "_deque_iterator"), It::DequeRev(..) => (Bt::Iter, "_deque_reverse_iterator"), It::DictRev(_, _, Bt::Keys) => (Bt::Iter, "dict_reversekeyiterator"), It::DictRev(_, _, Bt::Values) => (Bt::Iter, "dict_reversevalueiterator"), It::DictRev(..) => (Bt::Iter, "dict_reverseitemiterator"), It::Tuple(..) => (Bt::Iter, "tuple_iterator"),
             It::Str(t, _) => (Bt::Iter, if t.s.is_ascii() { "str_ascii_iterator" } else { "str_iterator" }), It::Range(..) => (Bt::Iter, "range_iterator"), It::Set(..) => (Bt::Iter, "set_iterator"),
             It::Dict(_, _, Bt::Keys, _) => (Bt::Iter, "dict_keyiterator"), It::Dict(_, _, Bt::Values, _) => (Bt::Iter, "dict_valueiterator"), It::Dict(..) => (Bt::Iter, "dict_itemiterator"),

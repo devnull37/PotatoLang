@@ -96,6 +96,9 @@ pub enum Op {
     ExcMatch { d: Reg, e: Reg, t: Reg },
     /// `except*`: `d` gets the matching group (or None) and `e` keeps the rest.
     ExcStar { d: Reg, e: Reg, t: Reg },
+    /// The end of `except*`: what is left of the group `e` (`r`) and what the bodies raised (the
+    /// list `l`) as one exception; no value when there is none.
+    ExcJoin { d: Reg, e: Reg, r: Reg, l: Reg },
     PushExc { a: Reg },
     PopExc,
     WithEnter { d: Reg, m: Reg },
@@ -152,7 +155,8 @@ pub struct Handler {
 /// frame of its own.
 #[derive(Clone, Copy, Debug)]
 pub struct Inner { pub start: u32, pub end: u32, /// Where the call is.
-    pub line: u32, pub col: u32 }
+    pub line: u32, pub col: u32, /// Where the item is.
+    pub elt: (u32, u32) }
 
 /// Builtins that consume a generator expression in the frame of their caller. No generator is
 /// made then: the loop is part of the caller, as in a list comprehension.
@@ -183,12 +187,14 @@ pub fn is_eater(v: &crate::val::Val, w: u32) -> bool {
     use crate::val::Val;
     match v { Val::Str(_) => w == STR, Val::NFunc(i) => *i == w as u64, Val::Class(c) => c.builtin && w != STR && w == CLASS | c.sym as u32, _ => false }
 }
+/// Names whose calls look at the frame they are in: a generator expression has one of its own.
+fn looks(n: Sym) -> bool { matches!(n, s::locals | s::vars | s::dir | s::eval | s::exec) }
 /// The generator expression that the call `f(args)` consumes, when the call has that form.
 /// `no`: names the module gives other values.
 fn eats<'e>(f: &'e E, args: &'e [Arg], no: &HashSet<Sym>) -> Option<(Eat, &'e Comp)> {
     let Some(Arg::Pos(E { k: Ek::Comp(c), .. })) = args.first() else { return None };
     if c.kind != CompKind::Gen { return None }
-    let eat = match &f.k { Ek::Attr(_, s::join) => Eat::Join, Ek::Name(n) if !no.contains(n) => Eat::of(*n)?, _ => return None };
+    let eat = match &f.k { Ek::Attr(o, s::join) if matches!(o.k, Ek::Const(K::Str(_)) | Ek::FStr(_)) => Eat::Join, Ek::Name(n) if !no.contains(n) => Eat::of(*n)?, _ => return None };
     let more = &args[1..];
     let fine = match eat {
         Eat::Sum => more.is_empty() || matches!(more, [Arg::Pos(e) | Arg::Kw(s::start, e)] if matches!(e.k, Ek::Const(K::Int(_) | K::Float(_)) | Ek::List(_) | Ek::Tuple(_))),
@@ -227,6 +233,9 @@ pub struct Code {
     pub inner: Vec<Inner>,
     /// Named registers, for messages and `locals()`: (register, name, is cell).
     pub locals: Vec<(Reg, Sym, bool)>,
+    /// The names of comprehensions in this frame and where they count, if something here looks at
+    /// the frame: (from, to, register, name).
+    pub comp_locals: Vec<(u32, u32, Reg, Sym)>,
     pub doc: Option<std::sync::Arc<str>>,
     /// A code that builds the annotations dict (run on demand).
     pub ann: Option<u32>,
@@ -272,6 +281,7 @@ impl Unit {
             for o in &mut c.ops { if let Some(n) = o.sym_mut() { *n = f(*n) } }
             for n in c.params.iter_mut().chain(c.kwnames.iter_mut().flatten()) { *n = f(*n) }
             for l in &mut c.locals { l.1 = f(l.1) }
+            for l in &mut c.comp_locals { l.3 = f(l.3) }
         }
     }
 }
@@ -314,6 +324,10 @@ struct Scopes {
     eaten: HashSet<u32>,
     /// Names of consumers that this code gives other values.
     no: HashSet<Sym>,
+    /// Generator expressions that stay generators: something in them looks at its frame.
+    own: HashSet<u32>,
+    /// Eaten generator expressions around this place.
+    nest: u32,
 }
 /// What happens to each item of a comprehension.
 #[derive(Clone, Copy)]
@@ -499,7 +513,8 @@ impl Scopes {
             Ek::Bool(_, xs) | Ek::List(xs) | Ek::Tuple(xs) | Ek::Set(xs) => for x in xs { self.expr(x)? },
             Ek::Cmp(a, xs) => { self.expr(a)?; for (_, x) in xs { self.expr(x)? } }
             Ek::Call(f, args) => {
-                if let Some((_, c)) = eats(f, args, &self.no) { self.eaten.insert(c.id); }
+                // (the loop of an eaten one can be there twice, so a deep nest of them would be a huge code)
+                if let Some((_, c)) = eats(f, args, &self.no) { if self.nest < 3 && !self.own.contains(&c.id) { self.eaten.insert(c.id); } }
                 self.expr(f)?;
                 for a in args { self.arg(a)? }
             }
@@ -511,6 +526,8 @@ impl Scopes {
             Ek::Comp(c) => {
                 self.expr(&c.gens[0].iter)?;
                 let own = c.kind == CompKind::Gen && !self.eaten.contains(&c.id);
+                let nest = self.nest;
+                if c.kind == CompKind::Gen && !own { self.nest += 1 }
                 let old = self.push(c.id, if own { Kind::Func } else { Kind::Comp });
                 if own { self.bind(s::dot0) }
                 for (i, g) in c.gens.iter().enumerate() {
@@ -520,6 +537,7 @@ impl Scopes {
                 }
                 self.expr(&c.elt)?;
                 if let Some(v) = &c.val { self.expr(v)? }
+                self.nest = nest;
                 self.cur = old;
             }
             Ek::Yield(x) => {
@@ -708,17 +726,28 @@ pub fn compile(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) 
 }
 
 fn compile_inner(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) -> C<Unit> {
-    let scan = |no| -> C<Scopes> {
-        let mut sc = Scopes { m: HashMap::default(), order: vec![], cur: 0, eaten: HashSet::default(), no };
+    let scan = |no, own| -> C<Scopes> {
+        let mut sc = Scopes { m: HashMap::default(), order: vec![], cur: 0, eaten: HashSet::default(), no, own, nest: 0 };
         sc.push(0, Kind::Module);
         sc.cur = 0;
         sc.body(body)?;
         Ok(sc)
     };
-    let mut sc = scan(HashSet::default())?;
+    let mut sc = scan(HashSet::default(), HashSet::default())?;
     if !sc.eaten.is_empty() {
         let no: HashSet<Sym> = sc.m.values().flat_map(|x| x.bound.iter()).filter(|n| Eat::of(**n).is_some()).copied().collect();
-        if !no.is_empty() { sc = scan(no)? }
+        let mut own = HashSet::default();
+        for (id, x) in &sc.m {
+            if !x.used.iter().any(|n| looks(*n) || *n == s::super_) { continue }
+            let (mut id, mut x) = (*id, x);
+            while x.kind == Kind::Comp {
+                if sc.eaten.contains(&id) { own.insert(id); }
+                id = x.parent;
+                let Some(up) = sc.m.get(&id) else { break };
+                x = up;
+            }
+        }
+        if !no.is_empty() || !own.is_empty() { sc = scan(no, own)? }
     }
     sc.resolve()?;
     // a documented module needs the slot even if its code never names `__doc__`
@@ -1263,6 +1292,8 @@ impl<'a> Gen<'a, '_> {
             call(self);
         }
         self.here(end);
+        // (what it went through ends here, before anybody uses the result)
+        if self.clear { let to = self.fr().high; self.op(Op::Final { from: first, to }) }
         self.fun().bound = bound;
         self.fun().comps.pop();
         Ok(true)
@@ -1432,9 +1463,12 @@ impl<'a> Gen<'a, '_> {
         self.op(if c.gens[0].is_async { Op::GetAiter { d: it, a } } else { Op::GetIter { d: it, a } });
         self.op(match c.kind { CompKind::List => Op::List { d: acc, s: 0, n: 0 }, CompKind::Set => Op::Set { d: acc, s: 0, n: 0 }, _ => Op::Dict { d: acc, s: 0, n: 0 } });
         let bound = self.comp_names(c)?;
+        let start = self.pc();
         self.gens(c, 0, Some((acc, it)), None)?;
         self.fun().bound = bound;
-        self.fun().comps.pop();
+        let end = self.pc();
+        let f = self.fun();
+        if let (Some((_, names)), true) = (f.comps.pop(), f.code.open) { f.code.comp_locals.extend(names.into_iter().map(|(n, r)| (start, end, r, n))) }
         self.op(Op::Mov { d, a: acc });
         Ok(())
     }
@@ -1459,13 +1493,15 @@ impl<'a> Gen<'a, '_> {
             let m = self.mark();
             if let (Some(x), Some((l, _))) = (eater, acc) {
                 let op = match (x.leaf, &c.elt.k) {
-                    (Leaf::If(want, t), _) => { self.cond(&c.elt, want, t)?; None }
+                    // (an item that is no bool is asked twice when it has parts: by them, and by the call)
+                    (Leaf::If(want, t), _) if boolean(&c.elt) => { self.cond(&c.elt, want, t)?; None }
+                    (Leaf::If(want, t), _) => { let a = self.expr(&c.elt)?; Some(if want { Op::JT { a, t } } else { Op::JF { a, t } }) }
                     (Leaf::First(t), _) => { self.expr_to(&c.elt, l)?; Some(Op::Jmp { t }) }
                     (Leaf::Put, Ek::Tuple(kv)) => { let k = self.operand(&kv[0], !Self::simple(&kv[1]))?; let v = self.expr(&kv[1])?; Some(Op::DictPut { d: l, k, v }) }
                     (leaf, _) => { let a = self.expr(&c.elt)?; Some(match leaf { Leaf::Add => Op::SetAdd { l, a }, Leaf::Sum => Op::Sum { s: l, a }, Leaf::Best(max) => Op::Best { s: l, a, max }, _ => Op::ListAppend { l, a } }) }
                 };
                 let end = self.pc();
-                self.fun().code.inner.push(Inner { start: x.start, end, line: x.line, col: x.col });
+                self.fun().code.inner.push(Inner { start: x.start, end, line: x.line, col: x.col, elt: (c.elt.line, c.elt.col) });
                 if let Some(o) = op { let p = self.fr().pos; self.at(x.line, x.col); self.op(o); self.at(p.0, p.1) }
                 self.release(m);
                 return Ok(());
@@ -2160,27 +2196,21 @@ impl<'a> Gen<'a, '_> {
         self.here(seg.target);
         self.fun().bound = start.clone();
         self.op(Op::PushExc { a: r });
+        if star { return self.except_star(r, handlers, start, end, out) }
         for h in handlers {
             let next = self.label();
             self.fun().bound = start.clone();
             self.at(h.line, h.col);
             self.fun().blocks.push(Block::Handling { name: h.name });
             let m = self.mark();
-            let mut val = r;
             if let Some(t) = &h.ty {
                 let ty = self.expr(t)?;
                 let d = self.tmp()?;
                 self.at(h.line, h.col);
-                if star {
-                    self.op(Op::ExcStar { d, e: r, t: ty });
-                    self.op(Op::JF { a: d, t: next });
-                    val = d;
-                } else {
-                    self.op(Op::ExcMatch { d, e: r, t: ty });
-                    self.op(Op::JF { a: d, t: next });
-                }
+                self.op(Op::ExcMatch { d, e: r, t: ty });
+                self.op(Op::JF { a: d, t: next });
             }
-            if let Some(n) = h.name { self.store(n, val)? }
+            if let Some(n) = h.name { self.store(n, r)? }
             self.stmts(&h.body)?;
             self.release(m);
             self.fun().blocks.pop();
@@ -2189,22 +2219,61 @@ impl<'a> Gen<'a, '_> {
                 let b = self.fr().bound.clone();
                 out = Some(match out.take() { None => b, Some(o) => o.intersection(&b).copied().collect() });
             }
-            if star {
-                // go on with what is left of the group
-                self.here(next);
-                continue;
-            }
             self.op(Op::PopExc);
             self.op(Op::Jmp { t: end });
             self.here(next);
         }
         self.op(Op::PopExc);
-        if star {
-            let d = self.tmp()?;
-            self.op(Op::IsUnset { d, a: r });
-            self.op(Op::JT { a: d, t: end });
-        }
         self.op(Op::Reraise { a: r });
+        self.here(end);
+        self.fun().bound = out.unwrap_or(start);
+        Ok(())
+    }
+    /// The `except*` clauses for the exception in `r` (it is handled already). Every clause that
+    /// fits runs; what the bodies raise is collected and raised at the end with the rest.
+    fn except_star(&mut self, r: Reg, handlers: &'a [crate::ast::Handler], start: HashSet<Reg>, end: u32, mut out: Option<HashSet<Reg>>) -> C<()> {
+        self.fun().blocks.push(Block::Handling { name: None });
+        let (whole, l, x) = (self.tmp()?, self.tmp()?, self.tmp()?);
+        self.op(Op::Mov { d: whole, a: r });
+        self.op(Op::List { d: l, s: 0, n: 0 });
+        for h in handlers {
+            let (next, done) = (self.label(), self.label());
+            self.fun().bound = start.clone();
+            self.at(h.line, h.col);
+            let m = self.mark();
+            let Some(t) = &h.ty else { return self.fail("expected one or more exception types") };
+            let ty = self.expr(t)?;
+            let d = self.tmp()?;
+            self.at(h.line, h.col);
+            self.op(Op::ExcStar { d, e: r, t: ty });
+            self.op(Op::JF { a: d, t: next });
+            self.op(Op::PushExc { a: d });
+            self.fun().blocks.push(Block::Handling { name: h.name });
+            if let Some(n) = h.name { self.store(n, d)? }
+            let seg = self.open(x);
+            self.fun().blocks.push(Block::Except { seg });
+            self.stmts(&h.body)?;
+            self.pop_seg();
+            self.op(Op::Jmp { t: done });
+            self.here(seg.target);
+            self.op(Op::ListAppend { l, a: x });
+            self.here(done);
+            self.release(m);
+            self.fun().blocks.pop();
+            self.op(Op::PopExc);
+            if let Some(n) = h.name { self.unbind(n)? }
+            let b = self.fr().bound.clone();
+            let b: HashSet<Reg> = b.intersection(&start).copied().collect();
+            out = Some(match out.take() { None => b, Some(o) => o.intersection(&b).copied().collect() });
+            self.here(next);
+        }
+        self.fun().blocks.pop();
+        self.op(Op::PopExc);
+        self.op(Op::ExcJoin { d: x, e: whole, r, l });
+        let d = self.tmp()?;
+        self.op(Op::IsUnset { d, a: x });
+        self.op(Op::JT { a: d, t: end });
+        self.op(Op::Reraise { a: x });
         self.here(end);
         self.fun().bound = out.unwrap_or(start);
         Ok(())
@@ -2382,6 +2451,8 @@ fn ends(b: &[S]) -> bool {
     }
 }
 
+/// Whether `e` is made of comparisons.
+fn boolean(e: &E) -> bool { match &e.k { Ek::Cmp(..) | Ek::Un(UnOp::Not, _) => true, Ek::Bool(_, xs) => xs.iter().all(boolean), _ => false } }
 fn comp_awaits(c: &Comp) -> bool {
     fn w(e: &E) -> bool {
         match &e.k {

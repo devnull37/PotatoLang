@@ -406,6 +406,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     }
     pub fn bound_ptr(&mut self, k: u32) -> Value { let v = self.c.bound[k as usize].clone(); let at = self.c.ext_val(&v); self.load(types::I64, self.ext, at as i32 * 8) }
     pub fn class_ptr(&mut self, k: u32) -> Value { let at = self.c.ext_class(self.vm, k); self.load(types::I64, self.ext, at as i32 * 8) }
+    pub fn builtin_ptr(&mut self, c: crate::sym::Sym) -> Value { let at = self.c.ext_val(&Val::Class(crate::obj::builtin_class(c))); self.load(types::I64, self.ext, at as i32 * 8) }
     fn builtin(&mut self, l: usize, known: Known) -> V {
         let i = l - self.n;
         let v = match known { Known::Native(n) => self.k(n as i64), _ => { let at = self.c.ext_builtin(self.p.code.module, self.p.gl[i], self.p.gword[i]); self.load(types::I64, self.ext, at as i32 * 8) } };
@@ -660,13 +661,18 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let e = self.b.ins().icmp_imm_u(IntCC::Equal, r, 2);
         self.b.ins().brif(e, mine, &[], x, &[]);
         self.go(mine);
+        let was = self.b.use_var(self.fuel);
         match fuel { Some(f) => self.b.def_var(self.fuel, f), None => self.spend(-self.rest) }
         for l in 0..self.st.len() { self.send_home(l)? }
         let rest = std::mem::take(&mut self.rest);
         self.fuel_out();
         let r = self.call_host(W_CATCH, self.pc as u64 + 1);
-        let ok = self.b.create_block();
-        self.b.ins().brif(r, x, &[], ok, &[]);
+        let (no, ok) = (self.cold(), self.b.create_block());
+        self.b.ins().brif(r, no, &[], ok, &[]);
+        // (nothing catches it: the exit gives the rest of the block back itself)
+        self.go(no);
+        self.b.def_var(self.fuel, was);
+        self.b.ins().jump(x, &[]);
         self.go(ok);
         self.forget_globals();
         let l = self.loc(h.reg);
@@ -710,7 +716,11 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
     /// Raise the value in register `a`.
     fn raise(&mut self, a: Reg) -> G<()> {
         let x = self.read(a, self.p.fb[self.pc][1])?;
-        let (t, v) = if x.t == tag::VIRT { return self.leave(Why::Cold) } else { self.open(x) };
+        // (a name that is not bound: the interpreter says so)
+        if x.t == tag::VIRT || x.t == tag::UNB && a >= GLOBAL { return self.leave(Why::Cold) }
+        // (`raise C` runs the `__init__` of the class, which can read and change globals)
+        self.publish()?;
+        let (t, v) = self.open(x);
         let (own, end) = (self.b.create_block(), self.b.create_block());
         let c = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, t, tag::STR as i64);
         self.b.ins().brif(c, own, &[], end, &[]);
@@ -723,6 +733,8 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         self.fuel_out();
         let r = self.call_host(W_RAISE, 0);
         self.fuel_in();
+        self.reload_globals();
+        self.forget_globals();
         let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
         self.failed(r, x, None)?;
         self.pc = usize::MAX;
@@ -884,7 +896,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
         let at = self.load(types::I64, self.ctx, off::TMP);
         let no = self.cold();
         for i in 0..self.p.yields.len() {
-            let (pc, st, _) = self.p.yields[i].clone();
+            let (pc, mut st, _) = self.p.yields[i].clone();
             let (mine, next) = (self.b.create_block(), self.b.create_block());
             let c = self.b.ins().icmp_imm_u(IntCC::Equal, at, pc as i64 + 1);
             self.b.ins().brif(c, mine, &[], next, &[]);
@@ -899,6 +911,8 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 self.go(c);
                 if t > tag::NONE { let v = self.load(if t == tag::FLOAT { types::F64 } else { types::I64 }, h, o + 8); self.put(l, t, v) }
             }
+            // (another run of the same generator may have other functions and classes here)
+            for r in &mut st { if !matches!(r.known, Known::Iter(_)) { r.known = Known::No } }
             self.st = st;
             self.pc = pc;
             // (the value of the expression, when nobody sent one)
@@ -1031,7 +1045,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                         self.b.ins().brif(ok, next, &[], no, &[]);
                         self.go(next);
                     }
-                    let want = match (r.known, t) { (Known::User(k), tag::CLASS) => Some(self.class_ptr(k)), (Known::Bound(k), tag::BOUND) => Some(self.bound_ptr(k)), (Known::Module(i), tag::MODULE) | (Known::Native(i), tag::NFUNC) => Some(self.k(i as i64)), _ => None };
+                    let want = match (r.known, t) { (Known::User(k), tag::CLASS) => Some(self.class_ptr(k)), (Known::Bound(k), tag::BOUND) => Some(self.bound_ptr(k)), (Known::Module(i), tag::MODULE) | (Known::Native(i), tag::NFUNC) => Some(self.k(i as i64)), (Known::Class(c), tag::CLASS) => Some(self.builtin_ptr(c)), _ => None };
                     if let Some(w) = want {
                         let ok = self.b.ins().icmp(IntCC::Equal, v, w);
                         let next = self.b.create_block();
@@ -1060,6 +1074,13 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 if x.t == tag::VIRT {
                     let (l, m) = (x.loc, self.loc(d));
                     if self.st[l].t != T::Range { return self.slow(op, None) }
+                    // two names for it: from here on it is one object
+                    if l >= self.n || d >= GLOBAL || self.p.live.at(self.pc + 1, l) {
+                        self.send_home(l)?;
+                        let x = self.read(a, tag::RANGE)?;
+                        self.def(d, x.t, x.v, Known::No);
+                        return Ok(());
+                    }
                     let v = self.aux(l);
                     self.set_aux(m, v);
                     self.st[m] = Rs { heapy: self.st[m].heapy, ..self.st[l] };
@@ -1084,7 +1105,8 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                     _ => {}
                 }
             }
-            Op::Unset { r } => { if (CONST..GLOBAL).contains(&r) { return Ok(()) } let z = self.k(0); self.def(r, tag::UNB, z, Known::No); if r >= GLOBAL { let l = self.loc(r); self.st[l].known = self.p.gnow[l - self.n].1 } }
+            Op::Unset { r } => { if (CONST..GLOBAL).contains(&r) { return Ok(()) } let z = self.k(0); self.def(r, tag::UNB, z, Known::No); if r >= GLOBAL { let l = self.loc(r); // (what is known is about the value it had when this code was made)
+                let (now, k) = self.p.gnow[l - self.n]; self.st[l].known = if now == tag::UNB { k } else { Known::No } } }
             Op::Eats { a, w, t } => {
                 let x = self.read(a, ha)?;
                 let same = match x.known { Known::Native(i) => i == w as u64, Known::Class(c) => w != crate::comp::STR && w == crate::comp::CLASS | c as u32, _ => x.t == tag::STR && w == crate::comp::STR };
@@ -1293,7 +1315,7 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 let x = self.read(a, tag::INST)?;
                 self.leaf(leaf::EXC, 0, &[x]);
             }
-            Op::PopExc if !self.p.func => { self.leaf(leaf::EXC, 1, &[]); }
+            Op::PopExc if !self.p.func => { self.own_all(); self.leaf(leaf::EXC, 1, &[]); }
             Op::ExcMatch { d, e, t } => {
                 let (x, y) = (self.read(e, tag::INST)?, self.read(t, tag::CLASS)?);
                 self.fuel_out();
@@ -1679,6 +1701,8 @@ impl<'a, 'c, 'h> Gen<'a, 'c, 'h> {
                 let l = self.loc(d);
                 self.set_aux(l, [x, y, z]);
                 self.st[l] = Rs { t: T::Range, dirty: true, heapy: self.st[l].heapy, pinned: false, pred: tag::RANGE, known: Known::No };
+                // (anybody may read or set a global)
+                if d >= GLOBAL { self.send_home(l)? }
                 return Ok(());
             }
             Known::Class(s::float | s::int) if n == 1 => {

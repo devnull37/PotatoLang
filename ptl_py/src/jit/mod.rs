@@ -611,7 +611,10 @@ impl Back for Bridge<'_, '_> {
         let saved = self.enter(ctx);
         let r = if what == W_REFILL { match self.vm.refill() { Ok(()) => 0, Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 } } } else if what == W_TRUTH {
             let v: Val = ctx.take();
-            match self.vm.truth(&v) { Ok(b) => b as u64, Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 } }
+            let held = self.handling();
+            let r = self.vm.truth(&v);
+            self.vm.st.outer.truncate(held);
+            match r { Ok(b) => b as u64, Err(e) => { self.err = Some(e); self.pc = usize::MAX; 2 } }
         } else if what == W_BADINIT {
             let v: Val = ctx.take();
             let t = self.vm.type_name(&v);
@@ -629,7 +632,10 @@ impl Back for Bridge<'_, '_> {
         } else if what == W_RAISE {
             let v: Val = ctx.take();
             self.pc = usize::MAX;
-            self.err = Some(match self.vm.make_exc(&v) { Ok(e) => { if let Some(f) = self.f.as_deref().map(|f| &**f).or(self.up) { self.vm.set_context(&e, f) } Box::new(Er::Exc(e)) } Err(e) => e });
+            let held = self.handling();
+            let e = self.vm.make_exc(&v);
+            self.vm.st.outer.truncate(held);
+            self.err = Some(match e { Ok(e) => { if let Some(f) = self.f.as_deref().map(|f| &**f).or(self.up) { self.vm.set_context(&e, f) } Box::new(Er::Exc(e)) } Err(e) => e });
             2
         } else if what == W_THROW {
             let code = self.vm.st.jit.as_ref().map(|c| c.units[arg as u32 as usize].code.clone());
@@ -768,6 +774,8 @@ impl Bridge<'_, '_> {
         self.vm.jit_facts();
         // (new modules may have moved the table)
         if let Some(c) = &mut self.vm.st.jit { ctx.globals = c.mods.as_mut_ptr() as u64; ctx.stale = (c.epoch != self.epoch) as u64 }
+        // (`sys.setrecursionlimit`; a higher one counts from the next entry on)
+        ctx.limit = ctx.limit.min(self.vm.st.limit as i64);
     }
     fn slot<'x>(vm: &'x mut Vm, f: &'x mut Option<&mut Box<Frame>>, own: u64, base: u64, unit: u64, l: usize) -> Option<&'x mut Val> {
         let c = vm.st.jit.as_mut()?;
@@ -909,6 +917,8 @@ impl<'h> Vm<'h> {
     fn jit_globals(&mut self) {
         let st = &mut self.st;
         let Some(c) = &mut st.jit else { return };
+        // (an import made a module that the code of a new unit uses already)
+        if c.mods.len() < st.mods.len() { c.mods.resize(st.mods.len(), 0) }
         for m in &c.used { let p = st.mods[*m as usize].g.as_mut_ptr() as u64; c.mods[*m as usize] = p }
     }
     /// Throw the code away when a class it relies on changed.
@@ -963,6 +973,8 @@ impl<'h> Vm<'h> {
             _ => {}
         }
         let gen = f.gen.is_some() && self.loop_yields(&co, t);
+        // (what an async generator yields is not what it awaits: only the interpreter tells them apart)
+        if gen && co.code().is_async { cool(1 << 30); return Ok(Hot::On) }
         if gen && (co.gen_unit.get() != 0 || matches!(co.prof.borrow().as_ref().and_then(|p| p.stage(GENR)), Some(Stage::Off | Stage::Wait))) { cool(4000); return Ok(Hot::On) }
         if self.st.looking == 0 { self.look(&co); }
         let noted = LOOKS.saturating_sub(self.st.looking as u32);

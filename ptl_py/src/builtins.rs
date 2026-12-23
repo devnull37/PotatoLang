@@ -307,6 +307,7 @@ fn pow(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     let Some(m) = m else { return vm.binop(BinOp::Pow, &a[0], &e, false) };
     if matches!(a[0], Val::Inst(_)) { if let Some(r) = vm.call_dunder(&a[0], s::__pow__, &[e.clone(), m.clone()])? { return Ok(r) } }
     let ints = [&a[0], &e, &m].iter().all(|v| matches!(v.num(), Some(Num::I(_) | Num::B(_))));
+    if let Some(t) = [&a[0], &e, &m].iter().find(|v| v.num().is_none()).map(|_| [&a[0], &e, &m].map(|v| format!("'{}'", vm.type_name(v))).join(", ")) { return vm.type_err(format!("unsupported operand type(s) for ** or pow(): {t}")) }
     if !ints { return vm.type_err("pow() 3rd argument not allowed unless all arguments are integers") }
     let (b, x, m) = (vm.int_value(&a[0])?, vm.int_value(&e)?, vm.int_value(&m)?);
     if m.is_zero() { return vm.value_err("pow() 3rd argument cannot be 0") }
@@ -336,7 +337,7 @@ fn radix(vm: &mut Vm, a: &[Val], kw: Kw, name: &str, r: u32, pre: &str) -> R<Val
 }
 fn chr(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     vm.arity("chr", a, 1, 1, kw, &[])?;
-    let n = vm.index(&a[0])?;
+    let n = match a[0].num() { Some(Num::B(_)) => -1, _ => vm.int_value(&a[0])?.to_i64().unwrap_or(-1) };
     if !(0..=0x10ffff).contains(&n) { return vm.value_err("chr() arg not in range(0x110000)") }
     match char::from_u32(n as u32) { Some(c) => Ok(vm.chr(c)), None => vm.value_err("surrogate characters are not supported in the sandbox") }
 }
@@ -597,6 +598,8 @@ fn fast_int(t: &[u8], base: i64) -> Option<i64> {
     if neg { Some(n) } else { n.checked_neg() }
 }
 
+/// The text of a number in bytes: only ASCII counts. Anything else gives "", which is no number.
+fn ascii_text(b: &[u8]) -> &str { if b.is_ascii() { std::str::from_utf8(b).unwrap_or_default() } else { "" } }
 fn parse_int(vm: &mut Vm, t: &str, base: i64, shown: impl FnOnce() -> String) -> R<Val> {
     let max = vm.st.max_digits;
     if t.len() <= 40 && (max == 0 || t.len() <= max) && (base == 0 || (2..=36).contains(&base)) {
@@ -606,7 +609,7 @@ fn parse_int(vm: &mut Vm, t: &str, base: i64, shown: impl FnOnce() -> String) ->
     let digits = t.bytes().filter(u8::is_ascii_alphanumeric).count();
     if max != 0 && digits > max && !matches!(base, 2 | 4 | 8 | 16 | 32) { return vm.value_err(format!("Exceeds the limit ({max} digits) for integer string conversion: value has {digits} digits; use sys.set_int_max_str_digits() to increase the limit")) }
     vm.tick(t.len() as u64 / 8)?;
-    match numfmt::parse_int(t, base as u32) { Some(b) => Ok(Val::big(b)), None => { let shown = shown(); vm.value_err(format!("invalid literal for int() with base {base}: {shown}")) } }
+    match numfmt::parse_int(t, base as u32) { Some(b) => Ok(Val::big(b)), None => { let shown: String = shown().chars().take(200).collect(); vm.value_err(format!("invalid literal for int() with base {base}: {shown}")) } }
 }
 
 impl Vm<'_> {
@@ -635,8 +638,9 @@ impl Vm<'_> {
                 let Some(v) = a.first() else { if !kw.is_empty() { return self.type_err("int() missing string argument") } return Ok(Val::Int(0)) };
                 if let Some(b) = a.get(1).or_else(|| kw_get(kw, s::base)) {
                     let b = self.index(b)?;
-                    let Some(t) = v.as_str().map(|t| t.s.clone()).or_else(|| self.bytes_of(v).map(|b| String::from_utf8_lossy(&b).into_owned())) else { return self.type_err("int() can't convert non-string with explicit base") };
-                    return parse_int(self, &t, b, || repr_str(&t));
+                    if let Some(t) = v.as_str() { return parse_int(self, &t.s, b, || repr_str(&t.s)) }
+                    let Some(t) = self.bytes_of(v) else { return self.type_err("int() can't convert non-string with explicit base") };
+                    return parse_int(self, ascii_text(&t), b, || repr_bytes(&t));
                 }
                 match v {
                     Val::Int(_) | Val::Big(_) => return Ok(v.clone()),
@@ -654,7 +658,7 @@ impl Vm<'_> {
                 }
                 match v.base() {
                     b @ (Val::Int(_) | Val::Big(_) | Val::Float(_) | Val::Str(_)) if !matches!(b, Val::Inst(_)) => { let b = b.clone(); return self.construct(c, &[b], NO_KW) }
-                    b if self.bytes_of(b).is_some() => { let b = self.bytes_of(b).unwrap_or_default(); return parse_int(self, &String::from_utf8_lossy(&b), 10, || repr_bytes(&b)) }
+                    b if self.bytes_of(b).is_some() => { let b = self.bytes_of(b).unwrap_or_default(); return parse_int(self, ascii_text(&b), 10, || repr_bytes(&b)) }
                     _ => {}
                 }
                 let t = self.type_name(v);
@@ -672,7 +676,7 @@ impl Vm<'_> {
                 }
                 match v.base() {
                     Val::Str(t) => match { self.tick(t.s.len() as u64 / 16)?; numfmt::parse_float(&t.s) } { Some(f) => Val::float(f), None => { let t = repr_str(&t.s); return self.value_err(format!("could not convert string to float: {t}")) } },
-                    b if self.bytes_of(b).is_some() => { let b = self.bytes_of(b).unwrap_or_default(); self.tick(b.len() as u64 / 16)?; match numfmt::parse_float(&String::from_utf8_lossy(&b)) { Some(f) => Val::float(f), None => return self.value_err(format!("could not convert string to float: {}", repr_bytes(&b))) } }
+                    b if self.bytes_of(b).is_some() => { let b = self.bytes_of(b).unwrap_or_default(); self.tick(b.len() as u64 / 16)?; match numfmt::parse_float(ascii_text(&b)) { Some(f) => Val::float(f), None => { let t = self.repr(v)?; return self.value_err(format!("could not convert string to float: {t}")) } } }
                     b => match b.num() {
                         Some(Num::B(b)) => match b.to_f64() { Some(f) if f.is_finite() => Val::float(f), _ => return self.err(s::OverflowError, "int too large to convert to float") },
                         Some(Num::I(n)) => Val::float(n as f64), Some(Num::F(f)) => Val::float(f),
@@ -779,9 +783,16 @@ impl Vm<'_> {
             Bt::StaticMethod => { self.arity(&name, a, 1, 1, kw, &[])?; Val::other(Other::Static(a[0].clone())) }
             Bt::ClassMethod => { self.arity(&name, a, 1, 1, kw, &[])?; Val::other(Other::ClassM(a[0].clone())) }
             Bt::Super => {
-                let [Val::Class(cls), me] = a else { return self.err(s::RuntimeError, "super(): no arguments") };
+                let [Val::Class(cls), me] = a else {
+                    if let [x, ..] = a { if !matches!(x, Val::Class(_)) { let t = self.type_name(x); return self.type_err(format!("super() argument 1 must be a type, not {t}")) } }
+                    return self.err(s::RuntimeError, "super(): no arguments");
+                };
                 let ty = match me { Val::Class(k) if k.is_sub(cls) => k.clone(), m => self.class_of(m) };
-                if !ty.is_sub(cls) { return self.type_err("super(type, obj): obj must be an instance or subtype of type") }
+                if !ty.is_sub(cls) { 
+                    let it = match me { Val::Class(k) => format!("type {}", self.class_name(k)), m => format!("instance of {}", self.type_name(m)) };
+                    let t = format!("super(type, obj): obj ({it}) is not an instance or subtype of type ({}).", self.class_name(cls));
+                    return self.type_err(t);
+                }
                 Val::other(Other::Super { cls: cls.clone(), me: me.clone(), ty })
             }
             Bt::Deque => {
@@ -791,7 +802,7 @@ impl Vm<'_> {
                 if let Some(v) = a.first().or_else(|| kw_get(kw, s::iterable)) { let it = self.iter(v)?; while let Some(x) = self.next(&it)? { self.tick(1)?; crate::types::deque_push(&o, x, false) } }
                 Val::Other(o)
             }
-            Bt::Enumerate => { let (a, kw) = self.lead("enumerate", a, kw, &[s::iterable, s::start])?; let (a, kw) = (&a[..], &kw[..]); self.arity("enumerate", a, 1, 2, kw, &[s::start])?; let st = match a.get(1).or_else(|| kw_get(kw, s::start)) { Some(v) => self.index(v)?, None => 0 }; let it = self.iter(&a[0])?; Val::iter(It::Enumerate(it, st)) }
+            Bt::Enumerate => { let (a, kw) = self.lead("enumerate", a, kw, &[s::iterable, s::start])?; let (a, kw) = (&a[..], &kw[..]); self.arity("enumerate", a, 1, 2, kw, &[s::start])?; let st = match a.get(1).or_else(|| kw_get(kw, s::start)) { Some(v) => match v.small() { Some(n) => Ok(n), None => { let b = self.int_value(v)?; b.to_i64().ok_or(b) } }, None => Ok(0) }; let it = self.iter(&a[0])?; Val::iter(match st { Ok(n) => It::Enumerate(it, n), Err(b) => It::EnumBig(it, b) }) }
             Bt::Zip => { if let Some(k) = kw.iter().find(|k| k.0 != s::strict) { let t = format!("zip() got an unexpected keyword argument '{}'", self.nm(k.0)); return self.type_err(t) } let strict = match kw_get(kw, s::strict) { Some(v) => self.truth(v)?, None => false }; let mut its = vec![]; for x in a { its.push(self.iter(x)?) } Val::iter(It::Zip(its, strict)) }
             Bt::Map => { if a.len() < 2 { return self.type_err("map() must have at least two arguments.") } let mut its = vec![]; for x in &a[1..] { its.push(self.iter(x)?) } Val::iter(It::Map(a[0].clone(), its)) }
             Bt::Filter => { self.arity("filter", a, 2, 2, kw, &[])?; let it = self.iter(&a[1])?; Val::iter(It::Filter(a[0].clone(), it)) }
@@ -976,7 +987,6 @@ impl Vm<'_> {
             Some(g) => match self.st.mods.iter().position(|m| m.dict.as_ref().is_some_and(|d| Rc::ptr_eq(d, g))) { Some(i) => i as u32, None => { let m = self.new_module("builtins"); self.st.mods[m as usize].dict = Some(g.clone()); m } },
             None => { let m = self.new_module("__main__"); let list: Vec<(Sym, Val)> = { let h = &self.st.mods[home as usize]; h.names.iter().copied().zip(h.g.iter().cloned()).collect() }; for (n, v) in list { if !v.unbound() { self.st.mods[m as usize].set(n, v) } } m }
         };
-        self.st.globals_taken = true;
         if let Some(d) = &self.st.mods[m as usize].dict { d.names.set(true) }
         for d in [g, l].into_iter().flatten() {
             let es: Vec<(Val, Val)> = d.d.borrow().iter().map(|e| (e.k.clone(), e.v.clone())).collect();

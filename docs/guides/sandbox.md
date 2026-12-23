@@ -440,7 +440,21 @@ What differs from CPython:
   `datetime64`, structured arrays or masked arrays, and it stores `float16` as `float32` and
   `complex64` as `complex128`. `linalg` takes real numbers only, and the shape of an array does not
   change in place (`a = a.reshape(...)`, not `a.shape = ...`).
-- **Deep recursion.** The typed engine allows more than CPython's 1,000 nested calls.
+- **Deep recursion.** The typed engine allows more than CPython's 1,000 nested calls. After
+  `sys.setrecursionlimit` with a large number, the stack of the thread sets the limit, and a
+  `RecursionError` can come at a different depth from run to run (never a crash).
+- **Code and bases of objects are fixed.** `f.__code__ = ...` and `C.__bases__ = ...` are a
+  `TypeError`.
+- **Late lookups.** In `x.method(args)` the engine looks up `method` after it has worked out `args`,
+  and `with` looks up `__exit__` at the end of the block. Only a program that replaces the method in
+  between, or calls a method that does not exist, can see this.
+- **`globals()` is up to date when you call it.** A dict kept from an earlier call does not see names that
+  were made or changed later; a change through the dict does change the names. The same is true for a dict
+  given to `exec`: it is up to date when `exec` returns, not after later calls of functions
+  made there. Built-in functions cannot be replaced through the `builtins` module.
+- **Ranges stay below 2^63.** `range` with a larger bound is an `OverflowError`.
+- **Tracebacks have no marks under the source line** (`^^^^`), and a `NameError` does not suggest every
+  name that CPython suggests.
 
 `potato check --dialect py` reports syntax errors for every program. For a program that the typed
 engine can run, it also reports undefined names and wrong argument types before the run.

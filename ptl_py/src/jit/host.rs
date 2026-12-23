@@ -231,12 +231,15 @@ impl Bridge<'_, '_> {
             }
             leaf::SET_HAS => {
                 let Val::Set(x) = a else { return 2 };
+                // (a long key has a price: see `Vm::hash`)
+                if let Val::Str(k) = b { if k.s.len() >= 256 { return 2 } }
                 let h = match key(b) { Some(h) => h, None => { vm.st.fuel = ctx.fuel; let h = deep_key(vm, b); ctx.fuel = vm.st.fuel; let Some(h) = h else { return 2 }; h } };
                 let Ok(t) = x.t.try_borrow() else { return 2 };
                 match t.find(h, b, &[]) { Look::Found(_) => 1, Look::Missing => 0, _ => 2 }
             }
             leaf::SET_ADD | leaf::SET_DEL => {
                 let Val::Set(x) = a else { return 1 };
+                if let Val::Str(k) = b { if k.s.len() >= 256 { return 1 } }
                 let h = match key(b) { Some(h) => h, None if I == leaf::SET_ADD => { vm.st.fuel = ctx.fuel; let h = deep_key(vm, b); ctx.fuel = vm.st.fuel; let Some(h) = h else { return 1 }; h } None => return 1 };
                 if x.frozen { return 1 }
                 let Ok(mut t) = x.t.try_borrow_mut() else { return 1 };
@@ -288,10 +291,10 @@ impl Bridge<'_, '_> {
             }
             leaf::CLASS_GET => {
                 let (Val::Class(c), n) = (a, w as Sym) else { return 0 };
-                if matches!(n, s::__annotations__ | s::__doc__) || c.meta.as_ref().is_some_and(|m| vm.class_get(m, n).is_some()) { return 0 }
+                if matches!(n, s::__annotations__ | s::__doc__) || c.meta.as_ref().is_some_and(|m| vm.class_get(m, n).is_some() || vm.class_get(m, s::__getattribute__).is_some()) { return 0 }
                 match vm.class_get(c, n) {
                     None if n == s::__name__ => { let t = c.name.borrow().clone(); let t = if t.s.contains('.') { Val::string(vm.class_name(c)) } else { Val::Str(t) }; ctx.give(0, t); 1 }
-                    Some(v) if !matches!(&v, Val::Other(_)) && !matches!(&v, Val::Inst(i) if vm.class_get(&i.cls(), s::__get__).is_some()) => { ctx.give(0, v); 1 }
+                    Some(v) if n != s::__name__ && !matches!(&v, Val::Other(_)) && !matches!(&v, Val::Inst(i) if vm.class_get(&i.cls(), s::__get__).is_some()) => { ctx.give(0, v); 1 }
                     _ => 0,
                 }
             }
@@ -345,7 +348,7 @@ impl Bridge<'_, '_> {
             leaf::TEXT => {
                 let Val::Str(t) = a else { return 2 };
                 let x = t.s.as_bytes();
-                if let Val::Str(p) = b { return if w == s::startswith as u64 { x.starts_with(p.s.as_bytes()) } else { x.ends_with(p.s.as_bytes()) } as u64 }
+                if let Val::Str(p) = b { if p.s.len() >= 256 { return 2 } return if w == s::startswith as u64 { x.starts_with(p.s.as_bytes()) } else { x.ends_with(p.s.as_bytes()) } as u64 }
                 if x.len() >= 32 || !t.ascii() { return 2 }
                 let all = |f: fn(&u8) -> bool| !x.is_empty() && x.iter().all(f);
                 let cased = |yes: fn(&u8) -> bool, no: fn(&u8) -> bool| x.iter().any(yes) && !x.iter().any(no);

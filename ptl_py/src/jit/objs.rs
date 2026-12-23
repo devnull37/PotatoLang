@@ -70,6 +70,7 @@ impl Gen<'_, '_, '_> {
             Known::Code(k) => { let at = self.c.ext_code(k); let have = self.load(types::I64, v, self.at.rc + self.at.func_code); let want = self.load(types::I64, self.ext, at as i32 * 8); self.b.ins().icmp(IntCC::Equal, have, want) }
             Known::User(k) => { let w = self.class_ptr(k); self.b.ins().icmp(IntCC::Equal, v, w) }
             Known::Bound(k) => { let w = self.bound_ptr(k); self.b.ins().icmp(IntCC::Equal, v, w) }
+            Known::Class(c) => { let w = self.builtin_ptr(c); self.b.ins().icmp(IntCC::Equal, v, w) }
             Known::Native(n) | Known::Module(n) => self.b.ins().icmp_imm_u(IntCC::Equal, v, n as i64),
             _ => return,
         };
@@ -344,6 +345,8 @@ impl Gen<'_, '_, '_> {
             // a property: its getter is a call
             Some(Val::Other(o)) => {
                 let Other::Property { get: Val::Func(g), .. } = &o.o else { return self.slow(op, None) };
+                // (an AttributeError of the getter is a question for `__getattr__`)
+                if self.c.fact(self.vm, &class, s::__getattr__).val.is_some() { return self.slow(op, None) }
                 // (register `a` keeps the instance alive; a global could get another value meanwhile)
                 if g.closure.is_empty() && g.code.code().nfree > 0 { return self.slow(op, None) }
                 let Some(mut c) = self.c.callee_of(&g.code, &[(tag::INST, k)]) else { return self.slow(op, None) };
@@ -593,10 +596,12 @@ impl Gen<'_, '_, '_> {
     fn instance(&mut self, op: Op, d: Reg, sr: Reg, n: usize, kws: &[Sym], root: u32) -> G<()> {
         let Some(class) = self.vm.st.shapes.get(root).map(|s| s.class.clone()) else { return self.slow(op, None) };
         let f = self.c.fact(self.vm, &class, s::__init__);
-        if class.native == Bt::Exc && !(f.new || f.abstract_ || f.meta) && kws.is_empty() && !matches!(f.val, Some(Val::Func(_))) {
+        if class.native == Bt::Exc && !(f.new || f.abstract_ || f.meta) && kws.is_empty() && f.val.is_none() {
             let Some(mut a) = self.args_any(sr + 1, n)? else { return self.slow(op, None) };
             let c = self.read(sr, tag::CLASS)?;
             a.insert(0, c);
+            // (with an `__init__` of its own the call could run Python code)
+            self.trust();
             return self.native(op, Some(d), nat::BOUND, &a, true, (sr, n + 1));
         }
         if class.native != Bt::Object || f.new || f.abstract_ || f.meta || class.del.get() { return self.slow(op, None) }
@@ -606,6 +611,8 @@ impl Gen<'_, '_, '_> {
         let mut plan = None;
         if let Some(g) = &init {
             if g.closure.is_empty() && g.code.code().nfree > 0 { return self.slow(op, None) }
+            // (the instance needs a parameter of its own: `*args` would hold it before it is made)
+            if g.code.code().npos == 0 { return self.slow(op, None) }
             let gv = self.c.ext_val(&Val::Func(g.clone()));
             let gv = self.load(types::I64, self.ext, gv as i32 * 8);
             let (pos, named) = a.split_at(n - kws.len());
@@ -795,6 +802,7 @@ impl Gen<'_, '_, '_> {
         self.fuel_out();
         let r = self.call_host(W_TRUTH, 0);
         self.fuel_in();
+        self.reload_globals();
         let bad = self.b.ins().icmp_imm_u(IntCC::Equal, r, 2);
         let x = self.exit(self.pc + 1, Why::Other, self.rest, None);
         let c = self.b.create_block();
@@ -868,7 +876,7 @@ impl Gen<'_, '_, '_> {
         let o = if not { CmpOp::Eq } else { o };
         let (dn, rn, _) = crate::ops::cmp_dunder(o);
         let Some(k) = self.shape(x) else { return Ok(None) };
-        if not && !matches!(self.method_of(k, s::__ne__), Some(None)) || !self.left_first(k, y, rn) { return Ok(None) }
+        if not && (!matches!(self.method_of(k, s::__ne__), Some(None)) || y.t == tag::INST && !self.shape_right(y).is_some_and(|j| matches!(self.method_of(j, s::__ne__), Some(None)))) || !self.left_first(k, y, rn) { return Ok(None) }
         let Some(i) = CMPS.iter().position(|c| *c == o) else { return Ok(None) };
         let r = match self.method_of(k, dn) {
             Some(Some(Val::Func(g))) => {
@@ -1400,6 +1408,8 @@ impl Gen<'_, '_, '_> {
     /// The next item (or pair) of a native iterator.
     pub fn next(&mut self, op: Op, it: V, ds: &[Reg], t: usize, wants: &[u8]) -> G<()> {
         let pair = ds.len() == 2;
+        // (an iterator that ends lets go of what it went through)
+        self.own_all();
         self.fuel_out();
         let r = self.leaf(if pair { leaf::PAIR } else { leaf::NEXT }, 0, &[it]);
         self.fuel_in();
@@ -1526,9 +1536,19 @@ impl Gen<'_, '_, '_> {
         if a.iter().any(|v| v.t != tag::STR && v.t != tag::POLY) || n > 64 { return self.slow(op, None) }
         self.native(op, Some(d), nat::CONCAT, &a, false, (0, 0))
     }
+    /// Texts of `m` and `n` bytes: the engine compares very long ones, for it looks at the clock.
+    fn not_long(&mut self, m: Value, n: Value) {
+        let less = self.b.ins().umin(m, n);
+        let ok = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, less, crate::val::LONG as i64);
+        self.need(ok);
+    }
     /// Equality and order of texts and other plain values.
     pub fn compare_texts(&mut self, eq: bool, x: V, y: V) -> Value {
-        if !eq { return self.leaf(leaf::STR_CMP, 0, &[x, y]) }
+        if !eq {
+            let ((_, m), (_, n)) = (self.vec(x.v, self.at.text), self.vec(y.v, self.at.text));
+            self.not_long(m, n);
+            return self.leaf(leaf::STR_CMP, 0, &[x, y]);
+        }
         // the same object, or another length: no call
         let (ask, end) = (self.b.create_block(), self.b.create_block());
         self.b.append_block_param(end, types::I64);
@@ -1542,6 +1562,7 @@ impl Gen<'_, '_, '_> {
         let z = self.k(0);
         self.b.ins().brif(c, ask, &[], end, &[z.into()]);
         self.go(ask);
+        self.not_long(m, n);
         let r = self.leaf(leaf::STR_EQ, 0, &[x, y]);
         self.b.ins().jump(end, &[r.into()]);
         self.go(end);

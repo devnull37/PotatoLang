@@ -113,14 +113,15 @@ pub fn method(vm: &mut Vm, me: &Val, (a, b): C, n: crate::sym::Sym) -> R<Option<
 }
 pub fn format(vm: &mut Vm, (a, b): C, spec: &str) -> R<Val> {
     let sp = match numfmt::parse_spec_for(spec, "complex") { Ok(p) => p, Err(m) => return vm.value_err(m) };
+    if !matches!(sp.ty, None | Some('e' | 'E' | 'f' | 'F' | 'g' | 'G' | 'n')) { let t = sp.ty.unwrap_or(' '); return vm.value_err(format!("Unknown format code '{t}' for object of type 'complex'")) }
     if sp.zero { return vm.value_err("Zero padding is not allowed in complex format specifier") }
     if sp.align == Some('=') { return vm.value_err("'=' alignment flag is not allowed in complex format specifier") }
-    if !matches!(sp.ty, None | Some('e' | 'E' | 'f' | 'F' | 'g' | 'G' | 'n')) { let t = sp.ty.unwrap_or(' '); return vm.value_err(format!("Unknown format code '{t}' for object of type 'complex'")) }
-    let body = if sp.ty.is_none() && sp.precision.is_none() { let r = repr((a, b)); if sp.sign == '+' && !r.starts_with(['(', '-']) { format!("+{r}") } else { r } } else {
-        let bare = numfmt::Spec { width: 0, align: None, ..sp.clone() };
-        let plus = numfmt::Spec { sign: '+', ..bare.clone() };
-        let (Ok(x), Ok(y)) = (numfmt::format_float(a, &bare), numfmt::format_float(b, &plus)) else { return vm.value_err("bad format") };
-        if sp.ty.is_none() { let (x, y) = (x.strip_suffix(".0").unwrap_or(&x), y.strip_suffix(".0").unwrap_or(&y)); if a == 0.0 { format!("{}j", y.trim_start_matches('+')) } else { format!("({x}{y}j)") } } else { format!("{x}{y}j") }
-    };
-    match numfmt::format_str(&body, &numfmt::Spec { align: sp.align.or(Some('>')), sign: '\0', precision: None, grouping: None, ty: None, ..sp }) { Ok(t) => Ok(Val::string(t)), Err(m) => vm.value_err(m) }
+    let bare = numfmt::Spec { width: 0, align: None, ty: sp.ty.or(sp.precision.map(|_| 'g')), ..sp.clone() };
+    let plus = numfmt::Spec { sign: '+', ..bare.clone() };
+    // without a type code: brackets, and no real part when it is +0
+    let skip = sp.ty.is_none() && a == 0.0 && !a.is_sign_negative();
+    let (Ok(mut x), Ok(mut y)) = (numfmt::format_float(a, &bare), numfmt::format_float(b, if skip { &bare } else { &plus })) else { return vm.value_err("bad format") };
+    if bare.ty.is_none() { for t in [&mut x, &mut y] { if t.ends_with(".0") { t.truncate(t.len() - if sp.alt { 1 } else { 2 }) } } }
+    let body = if skip { format!("{y}j") } else if sp.ty.is_none() { format!("({x}{y}j)") } else { format!("{x}{y}j") };
+    match numfmt::format_str(&body, &numfmt::Spec { align: sp.align.or(Some('>')), sign: '\0', z: false, alt: false, precision: None, grouping: None, ty: None, ..sp }) { Ok(t) => Ok(Val::string(t)), Err(m) => vm.value_err(m) }
 }

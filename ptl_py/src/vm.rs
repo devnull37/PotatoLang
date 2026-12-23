@@ -83,6 +83,11 @@ pub struct State {
     /// Exceptions that a frame handles while native code runs for it, each with the number of frames
     /// below: such a frame is not among `frames`.
     pub outer: Vec<(usize, Val)>,
+    /// The exception `throw` gave to a generator last (its address): the one its caller handles is
+    /// not its context. `true`: the generator was not running, so it has none at all.
+    pub thrown: (usize, bool),
+    /// Bytes of long texts copied and compared since the last look at the clock.
+    pub toil: usize,
     pub result: Val,
     pub id: u32,
     pub ids: u32,
@@ -94,7 +99,6 @@ pub struct State {
     pub stdin_done: bool,
     pub tool_calls: u64,
     pub writes: u64,
-    pub globals_taken: bool,
     /// Dict keys made last from data (JSON, CSV rows), by hash: rows share their keys.
     pub keys: Vec<Val>,
     pub argv: Vec<String>,
@@ -162,8 +166,8 @@ impl State {
         let id = VMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         State {
             prof: None, names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), sys_modules: None, frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
-            class_ver: 1, facts: 1, shapes: Default::default(), chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], outer: vec![], result: Val::Unbound,
-            granted: 0, calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false, looking: 0,
+            class_ver: 1, facts: 1, shapes: Default::default(), chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], outer: vec![], thrown: (0, false), toil: 0, result: Val::Unbound,
+            granted: 0, calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false, looking: 0,
             #[cfg(feature = "jit")]
             jit: None,
             #[cfg(feature = "jit")]
@@ -236,6 +240,20 @@ impl<'h> Vm<'h> {
             self.st.granted += got;
             if let Some(p) = &mut self.st.prof { p.granted += got }
         }
+        Ok(())
+    }
+    /// `n` bytes of work that has no price in steps: look at the clock now and then.
+    pub fn toil(&mut self, n: usize) -> R<()> {
+        self.st.toil += n;
+        if self.st.toil < 1 << 26 { return Ok(()) }
+        self.st.toil = 0;
+        Ok(sandbox::poll()?)
+    }
+    /// The price of a text of `n` bytes that gets `m` more: it is paid each time the length doubles.
+    #[inline]
+    pub fn longer(&mut self, n: usize, m: usize) -> R<()> {
+        let t = n + m;
+        if t > LONG && t.ilog2() != n.max(1).ilog2() { self.tick(n as u64 / 64)? }
         Ok(())
     }
     /// After native work: pay what it charged without asking (`st.fuel` below zero), and stop
@@ -497,6 +515,8 @@ impl<'h> Vm<'h> {
     fn start(&mut self, f: Box<Frame>, #[allow(unused)] func: Option<&Rc<FuncObj>>) -> R<Val> {
         let c = f.code.code();
         if c.is_gen || c.is_async { return Ok(Self::make_gen(f)) }
+        // (native code calls Python code that calls native code: only the stack counts these)
+        if ptl_rt::stack::low(200 << 10) { self.recycle(f); return self.recursion() }
         #[cfg(feature = "jit")]
         let f = if c.simple { f } else { match self.hot_frame(f, func) { Ok(r) => return r, Err(f) => f } };
         self.run(f)
@@ -597,7 +617,7 @@ impl<'h> Vm<'h> {
         match g.state.get() {
             GenState::Running => { let k = gen_word(g.kind); return self.value_err(format!("{k} already executing")) }
             GenState::Done => {
-                if let Err(e) = send { return Err(Box::new(Er::Exc(e))) }
+                if let Err(e) = send { self.st.thrown = (e.address(), true); return Err(Box::new(Er::Exc(e))) }
                 if g.kind == Bt::Coroutine { return self.err(s::RuntimeError, "cannot reuse already awaited coroutine") }
                 self.st.retval = Val::None;
                 return Ok(None);
@@ -605,7 +625,7 @@ impl<'h> Vm<'h> {
             GenState::New => {
                 match &send {
                     Ok(v) if !v.is_none() => { let k = gen_word(g.kind); return self.type_err(format!("can't send non-None value to a just-started {k}")) }
-                    Err(e) => { g.state.set(GenState::Done); g.frame.borrow_mut().take(); return Err(Box::new(Er::Exc(e.clone()))) }
+                    Err(e) => { self.st.thrown = (e.address(), true); g.state.set(GenState::Done); g.frame.borrow_mut().take(); return Err(Box::new(Er::Exc(e.clone()))) }
                     _ => {}
                 }
             }
@@ -642,6 +662,10 @@ impl<'h> Vm<'h> {
             GenState::New | GenState::Done => { g.state.set(GenState::Done); g.frame.borrow_mut().take(); Ok(()) }
             _ => {
                 let e = self.exc(s::GeneratorExit, vec![]);
+                // (made here, so what the caller handles is its context, unlike what `throw` gets)
+                let c = self.st.outer.last().map(|x| x.1.clone());
+                let c = { let n = self.st.outer.last().map_or(0, |x| x.0); self.st.frames.iter().skip(n).rev().find_map(|f| f.excs.last()).cloned().or(c) };
+                Self::first_context(&e, c);
                 match self.resume(g, Err(e)) {
                     Ok(Some(_)) => { let k = gen_word(g.kind); self.err(s::RuntimeError, format!("{k} ignored GeneratorExit")) }
                     Ok(None) => Ok(()),
@@ -774,18 +798,27 @@ impl<'h> Vm<'h> {
         r
     }
     pub fn set_context(&self, e: &Val, f: &Frame) {
-        let Some(c) = self.handled(f) else { return };
-        if c.is(e) { return }
-        if let Val::Inst(i) = e { if let Load::Exc(d) = &i.load { let mut d = d.borrow_mut(); if d.context.is_none() { d.context = Some(c.clone()); drop(d); i.note(&c) } } }
+        if let Some(c) = self.handled(f) { set_context_to(e, &c) }
+    }
+    fn first_context(e: &Val, c: Option<Val>) {
+        if let (Some(c), Val::Inst(i)) = (c, e) { if let Load::Exc(d) = &i.load { if d.borrow().context.is_none() { set_context_to(e, &c) } } }
     }
     /// Split an exception for `except*`: (matching group, rest).
     fn exc_star(&mut self, e: &Val, t: &Val) -> R<(Val, Val)> {
         let group = crate::obj::builtin_class(s::BaseExceptionGroup);
+        for k in match t { Val::Tuple(ts) => ts.to_vec(), t => vec![t.clone()] } {
+            self.tick(1)?;
+            match &k {
+                Val::Class(k) if k.is_sub(&group) => return self.type_err("catching ExceptionGroup with except* is not allowed. Use except instead."),
+                Val::Class(k) if k.is_exc() => {}
+                _ => return self.type_err("catching classes that do not inherit from BaseException is not allowed"),
+            }
+        }
         let Val::Inst(i) = e else { return Ok((Val::None, Val::Unbound)) };
         if !i.cls().is_sub(&group) {
             if self.exc_match(e, t)? {
                 let c = crate::obj::builtin_class(s::ExceptionGroup);
-                let g = self.call(&Val::Class(c), &[Val::str(""), Val::list(vec![e.clone()])], NO_KW)?;
+                let g = self.call(&Val::Class(c), &[Val::str(""), Val::tuple(vec![e.clone()])], NO_KW)?;
                 return Ok((g, Val::Unbound));
             }
             return Ok((Val::None, e.clone()));
@@ -793,6 +826,44 @@ impl<'h> Vm<'h> {
         let r = self.method(e, s::split, &[t.clone()])?;
         let Val::Tuple(p) = &r else { return Ok((Val::None, e.clone())) };
         Ok((p[0].clone(), if p[1].is_none() { Val::Unbound } else { p[1].clone() }))
+    }
+
+    /// See `Op::ExcJoin`.
+    fn exc_join(&mut self, whole: &Val, rest: Val, l: &Val) -> R<Val> {
+        let group = crate::obj::builtin_class(s::BaseExceptionGroup);
+        let is_group = |v: &Val| matches!(v, Val::Inst(i) if i.cls().is_sub(&group));
+        let mut all = self.collect(l)?;
+        if !rest.unbound() { all.push(rest) }
+        // (one clause at most fits a single exception)
+        if !is_group(whole) { return Ok(all.into_iter().next().unwrap_or(Val::Unbound)) }
+        // what was raised again unchanged goes back to its place in the group
+        let facts = |v: &Val| match v { Val::Inst(i) => match &i.load { Load::Exc(d) => { let d = d.borrow(); let a = |v: &Option<Val>| v.as_ref().map_or(0, |v| v.address()); (d.tb.len(), a(&d.cause), a(&d.context)) } _ => (0, 0, 0) }, _ => (0, 0, 0) };
+        let (mut new, mut leaves) = (vec![], std::collections::HashSet::new());
+        for x in all {
+            if facts(&x) != facts(whole) { new.push(x); continue }
+            let mut todo = vec![x];
+            while let Some(x) = todo.pop() { self.tick(1)?; if is_group(&x) { let xs = self.getattr(&x, s::exceptions)?; todo.extend(self.collect(&xs)?) } else { leaves.insert(x.address()); } }
+        }
+        let old = if leaves.is_empty() { Val::None } else { self.project(whole, &leaves)? };
+        if new.is_empty() { return Ok(if old.is_none() { Val::Unbound } else { old }) }
+        if !old.is_none() { new.push(old) }
+        if let [x] = &new[..] { return Ok(x.clone()) }
+        let g = self.call(&Val::Class(group), &[Val::str(""), Val::list(new)], NO_KW)?;
+        // (it is raised without a context)
+        self.st.thrown = (g.address(), true);
+        Ok(g)
+    }
+    /// The part of a group with these leaves.
+    fn project(&mut self, g: &Val, leaves: &std::collections::HashSet<usize>) -> R<Val> {
+        let xs = self.getattr(g, s::exceptions)?;
+        let mut keep = vec![];
+        for x in self.collect(&xs)? {
+            if leaves.contains(&x.address()) { keep.push(x) } else if matches!(&x, Val::Inst(i) if i.cls().is_sub(&crate::obj::builtin_class(s::BaseExceptionGroup))) {
+                let p = self.nested(|vm| vm.project(&x, leaves))?;
+                if !p.is_none() { keep.push(p) }
+            }
+        }
+        crate::types::part_of(self, g, keep)
     }
 
     fn name_error<T>(&mut self, n: Sym) -> R<T> {
@@ -812,7 +883,7 @@ impl<'h> Vm<'h> {
         let c = co.code();
         let n = c.locals.iter().find(|l| l.0 == r).map_or(s::underscore, |l| l.1);
         if r >= c.free_base && r < c.free_base + c.nfree {
-            let t = format!("cannot access free variable '{}' where it is not associated with a value in enclosing scope", self.nm(n));
+            let t = free_text(self.nm(n));
             return self.err(s::NameError, t);
         }
         self.unbound_local(co, r, n)
@@ -820,21 +891,33 @@ impl<'h> Vm<'h> {
 
     /// A dict of the frame's local names.
     fn locals(&mut self, f: &Frame) -> Rc<DictObj> {
-        if let Some(ns) = &f.ns { return ns.clone() }
         let co = f.code.clone();
-        if co.idx == co.unit.main { return self.globals_dict(co.module) }
+        if let (Some(ns), true) = (&f.ns, co.code().comp_locals.is_empty()) { return ns.clone() }
+        // names of the comprehensions around this place, the inner ones last
+        let at = f.pc.saturating_sub(1) as u32;
+        let comp: Vec<(u16, Sym)> = co.code().comp_locals.iter().filter(|x| x.0 <= at && at < x.1).map(|x| (x.2, x.3)).collect();
         let mut t = Table::default();
+        if co.idx == co.unit.main {
+            let d = self.globals_dict(co.module);
+            if comp.is_empty() { return d }
+            t = d.d.borrow().clone();
+        } else if let Some(ns) = &f.ns {
+            if comp.is_empty() { return ns.clone() }
+        }
         let mut ls = co.code().locals.clone();
         ls.sort_by_key(|l| l.0);
         for (r, n, _) in ls {
             let v = match &f.regs[r as usize] { Val::Cell(c) => c.v.borrow().clone(), v => v.clone() };
-            if !v.unbound() && n != s::dot0 { let k = self.name_str(n); t.push(k.hash(), Val::Str(k), v) }
+            if !v.unbound() { let k = self.name_str(n); t.push(k.hash(), Val::Str(k), v) }
+        }
+        for (r, n) in comp {
+            let v = match &f.regs[r as usize] { Val::Cell(c) => c.v.borrow().clone(), v => v.clone() };
+            if !v.unbound() { let k = self.nm(n).to_string(); t.set_str(&k, v) }
         }
         DictObj::new(t)
     }
     /// The module's globals as a dict that stays the same object.
     pub fn globals_dict(&mut self, m: u32) -> Rc<DictObj> {
-        self.st.globals_taken = true;
         let d = self.st.mods[m as usize].dict.get_or_insert_with(|| DictObj::new(Table::default())).clone();
         d.names.set(true);
         let list: Vec<(Sym, Val)> = { let md = &self.st.mods[m as usize]; md.names.iter().copied().zip(md.g.iter().cloned()).collect() };
@@ -862,7 +945,11 @@ impl<'h> Vm<'h> {
         let mut f = first;
         if self.st.prof.is_some() { self.profile_call(&f.code) }
         loop {
-            let r = if let Some(r) = start.take() { r } else if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { Err(Box::new(Er::Exc(e))) } else if self.st.looking > 0 { self.step::<NOTE>(&mut f) } else { self.step::<RUN>(&mut f) };
+            let r = if let Some(r) = start.take() { r } else if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { self.st.thrown = (e.address(), false); Err(Box::new(Er::Exc(e))) } else if !f.excs.is_empty() {
+                // what runs for this frame can ask which exception it handles
+                let e = f.excs.last().cloned();
+                self.handling(e, |vm| if vm.st.looking > 0 { vm.step::<NOTE>(&mut f) } else { vm.step::<RUN>(&mut f) })
+            } else if self.st.looking > 0 { self.step::<NOTE>(&mut f) } else { self.step::<RUN>(&mut f) };
             match r {
                 Ok(Flow::Push(new)) => {
                     if self.st.depth >= self.st.limit {
@@ -892,7 +979,7 @@ impl<'h> Vm<'h> {
                             self.put(&mut f, d, inst);
                         }
                         Ret::For(_, t) => { self.pop_frame(&mut f); f.pc = t as usize }
-                        Ret::Op => { self.pop_frame(&mut f); if let Err(e) = self.op_answer(&mut f, v) { self.unwind(&mut f, e, floor)?; continue } }
+                        Ret::Op => { self.pop_frame(&mut f); let e = f.excs.last().cloned(); if let Err(e) = self.handling(e, |vm| vm.op_answer(&mut f, v)) { self.unwind(&mut f, e, floor)?; continue } }
                     }
                     // the locals of the frame that left may have been the last references
                     if self.st.fin && has_final() { if let Err(e) = self.finalize() { self.unwind(&mut f, e, floor)?; } }
@@ -996,11 +1083,13 @@ impl<'h> Vm<'h> {
     /// `e` leaves the generator expressions that run in this frame: to the reader they are frames
     /// of their own. Returns the position in the frame itself.
     #[cold]
-    fn leave_inner(&mut self, co: &CodeRt, at: usize, mut pos: (u32, u32), e: &mut Box<Er>) -> (u32, u32) {
-        let mut on: Vec<_> = co.code().inner.iter().filter(|x| x.start as usize <= at && at < x.end as usize).collect();
+    fn leave_inner(&mut self, co: &CodeRt, at: usize, mut pos: (u32, u32), e: &mut Box<Er>, fresh: bool) -> (u32, u32) {
+        // (the instruction after the end takes the item: a name that has no value fails only there)
+        let late = fresh && self.is_exc(e, s::NameError);
+        let mut on: Vec<_> = co.code().inner.iter().filter(|x| x.start as usize <= at && (at < x.end as usize || late && at == x.end as usize)).collect();
         on.sort_by_key(|x| x.end - x.start);
         for x in on {
-            self.trace_note(e, co, "<genexpr>".into(), pos);
+            self.trace_note(e, co, "<genexpr>".into(), if at == x.end as usize { x.elt } else { pos });
             pos = (x.line, x.col);
             if self.is_exc(e, s::StopIteration) { if let Er::Exc(v) = &**e { *e = self.not_stop("generator", "StopIteration", v.clone()) } }
         }
@@ -1011,13 +1100,17 @@ impl<'h> Vm<'h> {
     pub fn mark(&mut self, e: &mut Box<Er>, co: &Rc<CodeRt>, at: usize, f: &Frame) {
         let c = co.code();
         let Er::Exc(x) = &**e else { return };
+        let mut fresh = false;
         if let Val::Inst(i) = x { if let Load::Exc(d) = &i.load {
-            let fresh = d.borrow().tb.is_empty();
-            if fresh { self.set_context(x, f) }
+            fresh = d.borrow().tb.is_empty();
+            if fresh {
+                if self.st.thrown.0 != x.address() { Self::first_context(x, self.handled(f)) } else if !self.st.thrown.1 { if let Some(c) = f.excs.last() { set_context_to(x, c) } }
+                self.st.thrown.0 = 0;
+            }
             if fresh { self.st.trace.clear() }
         } }
         let pos = c.lines.get(at).copied().unwrap_or((0, 0));
-        let pos = if c.inner.is_empty() { pos } else { self.leave_inner(co, at, pos, e) };
+        let pos = if c.inner.is_empty() { pos } else { self.leave_inner(co, at, pos, e, fresh) };
         // (a bare `raise` adds no entry)
         if !matches!(c.ops.get(at), Some(Op::RaiseBare | Op::Reraise { .. })) || matches!(&**e, Er::Exc(x) if self.untraced(x)) { self.trace_note(e, co, if co.idx == co.unit.main { "<module>".into() } else { c.name_text(&self.st.names) }, pos) }
     }
@@ -1079,7 +1172,11 @@ impl<'h> Vm<'h> {
     /// (`run` handles that). Plain calls, returns and generator loops change `f` right here.
     /// `M`: `RUN`, `NOTE` (note types for the compiler) or `ONE` (a single instruction).
     fn step<const M: u8>(&mut self, f: &mut Box<Frame>) -> R<Flow> {
+        // (which exception the frame handles is told once for each call of `step`)
+        let handles = !f.excs.is_empty();
+        let mut first = true;
         'frame: loop {
+        if M != ONE && !std::mem::take(&mut first) && (handles || !f.excs.is_empty()) { return Ok(Flow::Again) }
         let co = &f.code.clone();
         let code: &Code = co.code();
         let ops: &[Op] = &code.ops;
@@ -1178,7 +1275,12 @@ impl<'h> Vm<'h> {
                 }
                 Op::StoreName { a, n } => { let v = get!(a).clone(); let k = self.name_str(n); if let Some(ns) = &f.ns { ns.note(&v); let mut t = ns.d.borrow_mut(); let h = k.hash(); match t.find_str(h, &k.s) { Some(i) => t.e[i].v = v, None => t.push(h, Val::Str(k), v) } } }
                 Op::DelName { n } => { let k = self.name_str(n); let gone = f.ns.as_ref().and_then(|ns| ns.d.borrow_mut().del_str(&k.s)); if gone.is_none() { bail!(self.name_error::<()>(n).unwrap_err()) } }
-                Op::Check { r, n } => if f.regs[r as usize].unbound() { bail!(self.unbound_local::<()>(co, r, n).unwrap_err()) },
+                Op::Check { r, n } => if f.regs[r as usize].unbound() {
+                    // (in a generator expression it is a variable of the function around that)
+                    let at = pc as u32 - 1;
+                    if code.inner.iter().any(|x| x.start <= at && at < x.end) { let t = free_text(self.nm(n)); bail!(self.err::<()>(s::NameError, t).unwrap_err()) }
+                    bail!(self.unbound_local::<()>(co, r, n).unwrap_err())
+                },
                 Op::Unset { r } => if r < CONST { f.regs[r as usize] = Val::Unbound } else if r >= GLOBAL { self.st.mods[module].g[(r - GLOBAL) as usize] = Val::Unbound },
                 Op::DelGlobal { g } => {
                     let i = (g - GLOBAL) as usize;
@@ -1201,10 +1303,10 @@ impl<'h> Vm<'h> {
                         if let Val::Str(t) = get!(b).clone() {
                             let slot = if d < CONST { &mut f.regs[d as usize] } else { &mut self.st.mods[module].g[(d - GLOBAL) as usize] };
                             if let Val::Str(x) = slot { if let Some(x) = Rc::get_mut(x) {
-                                let grow = x.s.len() + t.s.len() > x.s.capacity();
-                                let n = x.s.len();
+                                let (n, m) = (x.s.len(), t.s.len());
+                                let grow = n + m > x.s.capacity();
                                 x.append(&t);
-                                if grow && n > 1 << 16 { f.pc = pc; tri!(sandbox::reserve(0).map_err(Box::<Er>::from)); tri!(self.tick(n as u64 / 64)) }
+                                if n + m > LONG { f.pc = pc; tri!(self.longer(n, m)); if grow { tri!(sandbox::reserve(0).map_err(Box::<Er>::from)); tri!(self.toil(n)) } }
                                 continue;
                             } }
                         }
@@ -1233,8 +1335,8 @@ impl<'h> Vm<'h> {
                     let v = match (get!(a), get!(b)) {
                         (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => Val::Bool(Flag::new(int_cmp(op, *x, *y))),
                         (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => Val::bool(float_cmp(op, x.get(), y.get())),
-                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => Val::bool(x.s == y.s),
-                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne => Val::bool(x.s != y.s),
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq && x.brief(y) => Val::bool(x.s == y.s),
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne && x.brief(y) => Val::bool(x.s != y.s),
                         (x, y) => { let (x, y) = (x.clone(), y.clone()); f.pc = pc; tri!(self.compare(op, &x, &y)) }
                     };
                     set!(d, v);
@@ -1243,8 +1345,8 @@ impl<'h> Vm<'h> {
                     let r = match (get!(a), get!(b)) {
                         (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => int_cmp(op, *x, *y),
                         (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => float_cmp(op, x.get(), y.get()),
-                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => x.s == y.s,
-                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne => x.s != y.s,
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq && x.brief(y) => x.s == y.s,
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne && x.brief(y) => x.s != y.s,
                         (Val::None, y) if op == CmpOp::Is => y.is_none(),
                         (x, Val::None) if op == CmpOp::Is => x.is_none(),
                         (x, Val::None) if op == CmpOp::IsNot => !x.is_none(),
@@ -1509,7 +1611,7 @@ impl<'h> Vm<'h> {
                     }
                     let o = std::mem::take(&mut f.regs[si]);
                     let a = &f.regs[si + 1..si + 1 + n as usize];
-                    let v = tri!(if f.excs.is_empty() { self.call_method(&o, name, a, NO_KW) } else { self.handling(f.excs.last().cloned(), |vm| vm.call_method(&o, name, a, NO_KW)) });
+                    let v = tri!(self.call_method(&o, name, a, NO_KW));
                     drop(o);
                     set!(d, v);
                 }
@@ -1529,7 +1631,7 @@ impl<'h> Vm<'h> {
                             if !(c.is_gen || c.is_async) { enter!(Flow::Push(nf)) }
                             Self::make_gen(nf)
                         }
-                        c => tri!(self.handling(f.excs.last().cloned(), |vm| vm.call(c, &args, &kws))),
+                        c => tri!(self.call(c, &args, &kws)),
                     };
                     set!(d, v);
                 }
@@ -1578,7 +1680,11 @@ impl<'h> Vm<'h> {
                     f.pc = pc;
                     if let Some(g) = &f.gen { g.sub.set(false) }
                     self.st.agen_item = false;
-                    match tri!(self.step_sub(&it, sent, throw)) {
+                    let thrown = throw.is_some();
+                    let r = self.step_sub(&it, sent, throw);
+                    // what was thrown in and comes out again: the exception that is handled here is its context
+                    if let (true, Err(e), Some(c)) = (thrown, &r, f.excs.last()) { if let Er::Exc(x) = &**e { set_context_to(x, c) } }
+                    match tri!(r) {
                         Some(v) => { f.pc = pc - 1; if let Some(g) = &f.gen { g.sub.set(true) } self.st.agen_item = false; return Ok(Flow::Yield(v)) }
                         None => { let v = std::mem::take(&mut self.st.retval); set!(d, v) }
                     }
@@ -1741,6 +1847,11 @@ impl<'h> Vm<'h> {
                 Op::Reraise { a } => { f.pc = pc; let e = f.regs[a as usize].clone(); return Err(Box::new(Er::Exc(e))) }
                 Op::AssertFail { a } => { let v = get!(a).clone(); f.pc = pc; let args = if v.unbound() { vec![] } else { vec![v] }; let e = self.exc(s::AssertionError, args); return Err(Box::new(Er::Exc(e))) }
                 Op::ExcMatch { d, e, t } => { let (e, t) = (get!(e).clone(), get!(t).clone()); f.pc = pc; let r = tri!(self.exc_match(&e, &t)); set!(d, Val::Bool(Flag::new(r))) }
+                Op::ExcJoin { d, e, r, l } => {
+                    let (e, r, l) = (get!(e).clone(), f.regs[r as usize].clone(), get!(l).clone());
+                    f.pc = pc;
+                    f.regs[d as usize] = tri!(self.exc_join(&e, r, &l));
+                }
                 Op::ExcStar { d, e, t } => {
                     let (x, t) = (f.regs[e as usize].clone(), get!(t).clone());
                     f.pc = pc;
@@ -1748,8 +1859,8 @@ impl<'h> Vm<'h> {
                     f.regs[e as usize] = rest;
                     set!(d, m);
                 }
-                Op::PushExc { a } => { let e = f.regs[a as usize].clone(); f.excs.push(e) }
-                Op::PopExc => { f.excs.pop(); }
+                Op::PushExc { a } => { let e = f.regs[a as usize].clone(); f.excs.push(e); f.pc = pc; return Ok(Flow::Again) }
+                Op::PopExc => { f.excs.pop(); f.pc = pc; return Ok(Flow::Again) }
                 Op::WithEnter { d, m } => {
                     let o = f.regs[m as usize].clone();
                     f.pc = pc;
@@ -1862,12 +1973,6 @@ impl<'h> Vm<'h> {
     #[cold]
     /// Bind a global that has no value yet, or fail with NameError.
     fn missing_global(&mut self, m: usize, n: Sym) -> R<()> {
-        if self.st.globals_taken {
-            // a name that only `globals()[...] = ...` made
-            let k = self.nm(n).to_string();
-            let v = self.st.mods[m].dict.as_ref().and_then(|d| d.d.borrow().get_str(&k).cloned());
-            if let Some(v) = v { self.st.mods[m].set(n, v); return Ok(()) }
-        }
         if let Some(v) = crate::mods::provided(self, m as u32, n)? { self.st.mods[m].set(n, v); return Ok(()) }
         self.name_error(n)
     }
@@ -1881,10 +1986,6 @@ impl<'h> Vm<'h> {
     #[inline]
     #[allow(clippy::too_many_arguments)]
     fn op_call(&mut self, f: &mut Frame, co: &Rc<CodeRt>, d: u16, sr: u16, n: usize, off: usize, kw: Kw) -> R<Option<Flow>> {
-        match f.excs.last() { None => self.op_call_in(f, co, d, sr, n, off, kw), e => { let e = e.cloned(); self.handling(e, |vm| vm.op_call_in(f, co, d, sr, n, off, kw)) } }
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn op_call_in(&mut self, f: &mut Frame, co: &Rc<CodeRt>, d: u16, sr: u16, n: usize, off: usize, kw: Kw) -> R<Option<Flow>> {
         let si = sr as usize;
         let a0 = si + off;
         let v = match &f.regs[si] {
@@ -1940,8 +2041,10 @@ impl<'h> Vm<'h> {
 impl Vm<'_> {
     /// `{**v}` into `o`; `call`: the keywords of a call.
     fn merge_into(&mut self, o: &Rc<DictObj>, v: &Val, call: bool) -> R<()> {
-        if !call && self.dict_copy(o, v)? { return Ok(()) }
+        if !call && (self.dict_copy(o, v)? || self.dict_merge(o, v)?) { return Ok(()) }
         if let Val::Dict(t) = v { if t.d.borrow().iter().next().is_none() { return Ok(()) } }
+        // (an error of its own `__getattr__` goes on)
+        if let Val::Inst(_) = v { self.getattr_opt(v, s::keys)?; }
         let Some(t) = self.mapping_items(v)? else {
             let t = self.type_name(v);
             return Err(self.error(s::TypeError, &if call { format!("argument after ** must be a mapping, not {t}") } else { format!("'{t}' object is not a mapping") }));
@@ -2009,16 +2112,16 @@ impl Vm<'_> {
             Op::Cmp { op, .. } => match (&a[0], &a[1]) {
                 (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => Val::bool(int_cmp(op, *x, *y)),
                 (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => Val::bool(float_cmp(op, x.get(), y.get())),
-                (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => Val::bool(x.s == y.s),
-                (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne => Val::bool(x.s != y.s),
+                (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq && x.brief(y) => Val::bool(x.s == y.s),
+                (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne && x.brief(y) => Val::bool(x.s != y.s),
                 (x, y) => self.compare(op, x, y)?,
             },
             Op::JCmp { op, want, .. } => {
                 let r = match (&a[0], &a[1]) {
                     (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => int_cmp(op, *x, *y),
                     (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => float_cmp(op, x.get(), y.get()),
-                    (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => x.s == y.s,
-                    (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne => x.s != y.s,
+                    (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq && x.brief(y) => x.s == y.s,
+                    (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne && x.brief(y) => x.s != y.s,
                     (x, y) => { let v = self.compare(op, x, y)?; self.truth(&v)? }
                 };
                 return Ok(if r == want { Sure::Jump } else { Sure::Next });
@@ -2183,10 +2286,10 @@ impl Vm<'_> {
     pub fn grow_text(&mut self, mut x: Val, y: &Val) -> (Val, R<()>) {
         if let (Val::Str(a), Val::Str(b)) = (&mut x, y) {
             if !Rc::ptr_eq(a, b) { if let Some(a) = Rc::get_mut(a) {
-                let grow = a.s.len() + b.s.len() > a.s.capacity();
-                let n = a.s.len();
+                let (n, m) = (a.s.len(), b.s.len());
+                let grow = n + m > a.s.capacity();
                 a.append(b);
-                if grow && n > 1 << 16 { if let Err(e) = sandbox::reserve(0).map_err(Box::<Er>::from).and_then(|()| self.tick(n as u64 / 64)) { return (x, Err(e)) } }
+                if n + m > LONG { if let Err(e) = self.longer(n, m).and_then(|()| if grow { sandbox::reserve(0).map_err(Box::<Er>::from)?; self.toil(n) } else { Ok(()) }) { return (x, Err(e)) } }
                 return (x, Ok(()));
             } }
         }
@@ -2194,6 +2297,27 @@ impl Vm<'_> {
     }
 }
 
+fn free_text(n: &str) -> String { format!("cannot access free variable '{n}' where it is not associated with a value in enclosing scope") }
+/// `c` is handled while `e` is raised: `e` gets it as its context, also in place of an older one.
+fn set_context_to(e: &Val, c: &Val) {
+    if c.is(e) { return }
+    let Val::Inst(i) = e else { return };
+    let Load::Exc(d) = &i.load else { return };
+    if d.borrow().context.as_ref().is_some_and(|x| x.is(c)) { return }
+    // no ring: where the contexts of `c` lead back to `e`, they end. (`slow` finds a ring that
+    // was there before.)
+    let next = |v: &Val| match v { Val::Inst(i) => match &i.load { Load::Exc(d) => d.borrow().context.clone(), _ => None }, _ => None };
+    let (mut at, mut slow, mut odd) = (c.clone(), c.clone(), false);
+    while let Some(n) = next(&at) {
+        if n.is(e) { if let Val::Inst(i) = &at { if let Load::Exc(d) = &i.load { let old = d.borrow_mut().context.take(); drop(old) } } break }
+        at = n;
+        if odd { match next(&slow) { Some(s) => slow = s, None => break } if slow.is(&at) { break } }
+        odd = !odd;
+    }
+    let old = d.borrow_mut().context.replace(c.clone());
+    drop(old);
+    i.note(c);
+}
 pub fn gen_word(k: Bt) -> &'static str { match k { Bt::Coroutine => "coroutine", Bt::AsyncGen => "async generator", _ => "generator" } }
 pub fn push_int(b: &mut String, n: i64) { use std::fmt::Write; let _ = write!(b, "{n}"); }
 #[inline]

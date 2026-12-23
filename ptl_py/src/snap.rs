@@ -16,6 +16,9 @@ struct Copy_ {
     bufs: HashMap<usize, Rc<RefCell<crate::nd::Data>>>,
     /// Storage of object arrays that still waits for its elements.
     cells: Vec<(Rc<RefCell<crate::nd::Data>>, Rc<RefCell<crate::nd::Data>>)>,
+    /// Code objects: the old table of a unit, the new one. (Machine code belongs to one state, and
+    /// a code object knows its machine code.)
+    sets: HashMap<usize, CodeSet>,
     /// Objects whose contents still wait to be copied (so cycles and long chains are safe).
     todo: Vec<(Val, Val)>,
     too_deep: bool,
@@ -41,6 +44,13 @@ impl Copy_ {
         self.bufs.insert(at(b), n.clone());
         n
     }
+    fn code(&mut self, c: &Rc<CodeRt>) -> Rc<CodeRt> {
+        let set = self.sets.entry(at(&c.siblings)).or_insert_with(|| Rc::new(RefCell::new(vec![None; c.unit.codes.len()]))).clone();
+        if let Some(Some(n)) = set.borrow().get(c.idx) { return n.clone() }
+        let n = Rc::new(c.anew(set.clone()));
+        if let Some(x) = set.borrow_mut().get_mut(c.idx) { *x = Some(n.clone()) }
+        n
+    }
     fn later(&mut self, a: usize, old: &Val, new: Val) -> Val { self.memo.insert(a, new.clone()); self.todo.push((old.clone(), new.clone())); new }
 
     fn v(&mut self, x: &Val) -> Val {
@@ -62,10 +72,10 @@ impl Copy_ {
             Val::Set(s) => return self.later(a, x, Val::set(SetTable::default(), s.frozen)),
             Val::Cell(_) => return self.later(a, x, Val::Cell(CellObj::new(Val::Unbound))),
             Val::Iter(i) => return self.later(a, x, Val::Iter(Rc::new(IterObj { k: RefCell::new(It::Done), t: i.t, name: i.name }))),
-            Val::Gen(g) => return self.later(a, x, Val::Gen(g.shell())),
+            Val::Gen(g) => { let c = self.code(&g.code); return self.later(a, x, Val::Gen(g.shell(c))) }
             Val::Func(f) => {
                 let closure = f.closure.iter().map(|c| self.cell(c)).collect();
-                let mut n = FuncObj::new(f.code.clone(), vec![], None, closure);
+                let mut n = FuncObj::new(self.code(&f.code), vec![], None, closure);
                 if let Some(m) = Rc::get_mut(&mut n) { m.id = f.id }
                 return self.later(a, x, Val::Func(n));
             }
@@ -94,7 +104,8 @@ impl Copy_ {
             Val::Other(o) => {
                 let n = match &o.o {
                     // nothing in these can change
-                    Other::Complex(..) | Other::Regex(..) | Other::Match(_) | Other::Stream(_) | Other::Code(_) | Other::Source(..) | Other::AttrGetter(_) | Other::TypeVar(_) | Other::Dtype(_) => return x.clone(),
+                    Other::Complex(..) | Other::Regex(..) | Other::Match(_) | Other::Stream(_) | Other::Source(..) | Other::AttrGetter(_) | Other::TypeVar(_) | Other::Dtype(_) => return x.clone(),
+                    Other::Code(c) => Other::Code(self.code(c)),
                     Other::Property { get, set, del, .. } => Other::Property { get: self.v(get), set: self.v(set), del: self.v(del), doc: RefCell::new(Val::None) },
                     Other::Static(v) => Other::Static(self.v(v)),
                     Other::ClassM(v) => Other::ClassM(self.v(v)),
@@ -188,7 +199,7 @@ impl Copy_ {
     }
     fn frame(&mut self, f: &Frame) -> Frame {
         Frame {
-            code: f.code.clone(), regs: self.vs(&f.regs), pc: f.pc, excs: self.vs(&f.excs), ret: match &f.ret { Ret::Init(r, v) => Ret::Init(*r, self.v(v)), r => r.clone() },
+            code: self.code(&f.code), regs: self.vs(&f.regs), pc: f.pc, excs: self.vs(&f.excs), ret: match &f.ret { Ret::Init(r, v) => Ret::Init(*r, self.v(v)), r => r.clone() },
             gen: f.gen.as_ref().and_then(|g| match self.v(&Val::Gen(g.clone())) { Val::Gen(g) => Some(g), _ => None }), ns: f.ns.as_ref().map(|d| self.dict(d)), sent: self.v(&f.sent), throw: f.throw.as_ref().map(|v| self.v(v)),
         }
     }
@@ -206,8 +217,9 @@ impl Copy_ {
             It::DictRev(d, i, t) => It::DictRev(self.dict(d), *i, *t),
             It::Set(s, i, n) => It::Set(self.set(s), *i, *n),
             It::Deque(o, i, n) => It::Deque(self.other(o), *i, *n),
-            It::DequeRev(o, i) => It::DequeRev(self.other(o), *i),
+            It::DequeRev(o, i, n) => It::DequeRev(self.other(o), *i, *n),
             It::Enumerate(v, i) => It::Enumerate(self.v(v), *i),
+            It::EnumBig(v, i) => It::EnumBig(self.v(v), i.clone()),
             It::Zip(v, s) => It::Zip(self.vs(v), *s),
             It::Map(f, v) => It::Map(self.v(f), self.vs(v)),
             It::Filter(a, b) => It::Filter(self.v(a), self.v(b)),
@@ -270,12 +282,10 @@ pub fn copy(st: &State) -> Option<State> {
     n.regexes = st.regexes.clone();
     n.ids = st.ids;
     n.stdin_done = st.stdin_done;
-    n.globals_taken = st.globals_taken;
     n.argv = st.argv.clone();
     n.cwd = st.cwd.clone();
     n.turn = st.turn;
     n.sources = st.sources.clone();
-    n.bound = st.bound.clone();
     n.seed = st.seed;
     n.max_digits = st.max_digits;
     n.sys_modules = st.sys_modules.as_ref().map(|d| c.dict(d));
@@ -284,6 +294,7 @@ pub fn copy(st: &State) -> Option<State> {
     n.asks = st.asks;
     n.prof = st.prof.clone();
     n.extra_ids = st.extra_ids.iter().filter_map(|(a, id)| match c.memo.get(a) { Some(v) => address(v).map(|a| (a, *id)), None => Some((*a, *id)) }).collect();
+    n.bound = c.sets.into_values().collect();
     swap_ids(ids);
     set_owner(owner);
     (!c.too_deep).then_some(n)

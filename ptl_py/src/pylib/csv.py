@@ -153,9 +153,13 @@ def list_dialects():
     return list(_dialects)
 
 
-def field_size_limit(new_limit=None):
+def field_size_limit(new_limit=_field_limit):
     old = _field_limit[0]
-    if new_limit is not None:
+    if new_limit is not _field_limit:
+        if type(new_limit) is not int:
+            raise TypeError('limit must be an integer')
+        if not -2**63 <= new_limit < 2**63:
+            raise OverflowError('Python int too large to convert to C ssize_t')
         _field_limit[0] = new_limit
     return old
 
@@ -456,13 +460,23 @@ class DictReader:
                  **kwds):
         if fieldnames is not None and iter(fieldnames) is fieldnames:
             fieldnames = list(fieldnames)
-        self.reader = reader(f, dialect, *args, **kwds)
+        self._reader = r = reader(f, dialect, *args, **kwds)
         self.dialect = dialect
         # names, restkey, restval, line_num: what _csv.next_dict reads and writes
-        self._d = [fieldnames, restkey, restval, 0, self.reader._state, self._first, self._rest]
+        self._d = [fieldnames, restkey, restval, 0, r._state, self._first, self._rest]
 
     def __iter__(self):
         return self
+
+    @property
+    def reader(self):
+        return self._reader
+
+    @reader.setter
+    def reader(self, value):
+        # the native step knows only the first reader: without its state it asks _first
+        self._reader = value
+        self._d[4] = None
 
     @property
     def fieldnames(self):

@@ -160,7 +160,7 @@ fn loads(vm: &mut Vm, a: &[Val], kw: Kw, raw: Option<i64>) -> R<Val> {
     vm.arity("loads", a, 1, 1, kw, &[s::cls, s::object_hook, s::parse_float, s::parse_int, s::parse_constant, s::object_pairs_hook, s::strict])?;
     let has = |n: Sym| kw_get(kw, n).filter(|v| !v.is_none());
     if let Some(c) = has(s::cls) { let c = c.clone(); let rest: Vec<(Sym, Val)> = kw.iter().filter(|k| k.0 != s::cls).cloned().collect(); let d = vm.call(&c, &[], &rest)?; return vm.method(&d, s::decode, a) }
-    let t = match a[0].as_str() { Some(t) => t.clone(), None => match vm.bytes_of(&a[0]) { Some(b) => { let v = crate::types::decode(vm, &b, "utf-8", "strict")?; vm.want_str(&v, "text")? } None => { let t = vm.type_name(&a[0]); return vm.type_err(format!("the JSON object must be str, bytes or bytearray, not {t}")) } } };
+    let t = match a[0].as_str() { Some(t) => t.clone(), None => match vm.bytes_of(&a[0]) { Some(b) => { let v = crate::types::decode(vm, b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b), "utf-8", "strict")?; vm.want_str(&v, "text")? } None => { let t = vm.type_name(&a[0]); return vm.type_err(format!("the JSON object must be str, bytes or bytearray, not {t}")) } } };
     vm.tick(t.s.len() as u64 / 16)?;
     let strict = match kw_get(kw, s::strict) { Some(v) => vm.truth(v)?, None => true };
     let mut i = In { t: &t, b: t.s.as_bytes(), p: 0, object: has(s::object_hook), pairs: has(s::object_pairs_hook), float: has(s::parse_float), int: has(s::parse_int), constant: has(s::parse_constant), strict };

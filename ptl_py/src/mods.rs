@@ -1323,7 +1323,7 @@ fn csv_next_dict(vm: &mut Vm, st: &Val) -> R<Val> {
         (names.clone(), restkey.clone(), restval.clone(), matches!(ln, Val::Int(n) if *n != 0), rs.clone(), first.clone(), rest.clone())
     };
     // the header and odd cases are the Python code's
-    if !started || !matches!(names, Val::List(_) | Val::Tuple(_)) { return vm.nested(|vm| vm.call(&first, &[], NO_KW)) }
+    if !started || rs.is_none() || !matches!(names, Val::List(_) | Val::Tuple(_)) { return vm.nested(|vm| vm.call(&first, &[], NO_KW)) }
     let Some(row) = csv_record(vm, &rs)? else { return Ok(Val::None) };
     // DictReader.line_num = reader.line_num
     if let Val::List(r) = &rs { let n = r.v.borrow().get(3).cloned(); if let Some(Val::List(c)) = n { let n = c.v.borrow().first().cloned(); if let Some(n) = n { if let Some(x) = sl.v.borrow_mut().get_mut(3) { *x = n } } } }
@@ -1403,7 +1403,7 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     }), ("operator", "contains", |vm, a, k| { vm.arity("contains", a, 2, 2, k, &[])?; Ok(Val::bool(vm.contains(&a[0], &a[1])?)) }),
     ("operator", "getitem", |vm, a, k| { vm.arity("getitem", a, 2, 2, k, &[])?; vm.getitem(&a[0], &a[1]) }), ("operator", "setitem", |vm, a, k| { vm.arity("setitem", a, 3, 3, k, &[])?; vm.setitem(&a[0], &a[1], a[2].clone())?; Ok(Val::None) }), ("operator", "delitem", |vm, a, k| { vm.arity("delitem", a, 2, 2, k, &[])?; vm.delitem(&a[0], &a[1])?; Ok(Val::None) }),
     ("operator", "countOf", |vm, a, _| { need(vm, a, 2, "countOf")?; { let mut n = 0; for x in vm.collect(&a[0])? { if vm.eq(&x, &a[1])? { n += 1 } } Ok(Val::Int(n)) } }), ("operator", "indexOf", |vm, a, _| { need(vm, a, 2, "indexOf")?; { for (i, x) in vm.collect(&a[0])?.iter().enumerate() { if vm.eq(x, &a[1])? { return Ok(Val::Int(i as i64)) } } vm.value_err("sequence.index(x): x not in sequence") } }),
-    ("operator", "length_hint", |vm, a, _| { need(vm, a, 1, "length_hint")?; { let r = vm.len(&a[0]); Ok(Val::Int(vm.catch(r, s::TypeError)?.unwrap_or(0) as i64)) } }), ("operator", "call", |vm, a, k| { let Some((f, r)) = a.split_first() else { return vm.type_err("call() needs a callable") }; vm.call(f, r, k) }),
+    ("operator", "length_hint", |vm, a, _| { need(vm, a, 1, "length_hint")?; length_hint(vm, &a[0], a.get(1)) }), ("operator", "call", |vm, a, k| { let Some((f, r)) = a.split_first() else { return vm.type_err("call() needs a callable") }; vm.call(f, r, k) }),
     ("operator", "methodcaller", |vm, a, k| { let Some((n, r)) = a.split_first() else { return vm.type_err("methodcaller needs at least one argument, the method name") }; let n = vm.want_str(n, "method name")?; let n = vm.st.names.sym(&n.s); Ok(Val::other(Other::MethodCaller(n, r.to_vec(), k.to_vec()))) }), ("operator", "_same", |vm, a, _| { need(vm, a, 1, "_same")?; Ok(a[0].clone()) }),
     // functools
     ("functools", "reduce", |vm, a, k| { vm.arity("reduce", a, 2, 3, k, &[s::initial])?; let it = vm.iter(&a[1])?; let mut acc = match a.get(2).or_else(|| kw_get(k, s::initial)) { Some(v) => v.clone(), None => match vm.next(&it)? { Some(v) => v, None => return vm.type_err("reduce() of empty iterable with no initial value") } }; while let Some(x) = vm.next(&it)? { vm.tick(1)?; acc = vm.call(&a[0], &[acc, x], NO_KW)? } Ok(acc) }),
@@ -1684,4 +1684,31 @@ fn dt_parse(t: &[u8]) -> Option<[i64; 7]> {
         }
     }
     dt_valid(&f).then_some(f)
+}
+
+/// `operator.length_hint`: the length, or what the object expects it to be.
+fn length_hint(vm: &mut Vm, v: &Val, other: Option<&Val>) -> R<Val> {
+    let r = vm.len(v);
+    if let Some(n) = vm.catch(r, s::TypeError)? { return Ok(Val::Int(n as i64)) }
+    let other = other.cloned().unwrap_or(Val::Int(0));
+    let h = match v {
+        Val::Iter(i) => match &*i.k.borrow() {
+            It::List(l, i) => Val::Int(l.v.borrow().len().saturating_sub(*i) as i64),
+            It::Tuple(t, i) => Val::Int(t.len().saturating_sub(*i) as i64),
+            It::Range(_, _, n) => Val::Int(*n),
+            It::Str(t, i) => Val::Int(t.s[(*i).min(t.s.len())..].chars().count() as i64),
+            It::Bytes(b, i) => Val::Int(b.len().saturating_sub(*i) as i64),
+            It::ListRev(_, i) => Val::Int(*i as i64),
+            It::Set(x, i, _) => Val::Int({ let t = x.t.borrow(); let (mut n, mut at) = (0, *i); while let Some(j) = t.next(at) { n += 1; at = j + 1 } n }),
+            It::Dict(d, i, _, _) => Val::Int(d.d.borrow().e.iter().skip(*i).filter(|e| !e.k.unbound()).count() as i64),
+            _ => return Ok(other),
+        },
+        _ => { let r = vm.call_dunder(v, s::__length_hint__, &[]); match vm.catch(r, s::TypeError)?.flatten() { None | Some(Val::NotImpl) => return Ok(other), Some(h) => h } }
+    };
+    match h.num() {
+        Some(Num::I(n)) if n >= 0 => Ok(Val::Int(n)),
+        Some(Num::I(_)) => vm.value_err("__length_hint__() should return >= 0"),
+        Some(Num::B(_)) => vm.err(s::OverflowError, "Python int too large to convert to C ssize_t"),
+        _ => { let t = vm.type_name(&h); vm.type_err(format!("__length_hint__ must be an integer, not {t}")) }
+    }
 }

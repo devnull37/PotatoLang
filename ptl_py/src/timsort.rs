@@ -1,11 +1,15 @@
 //! CPython's list sort (timsort with powersort merges), for keys that need the
 //! VM to compare them. It asks `<` in the same order as CPython 3.13, so an
 //! inconsistent order (NaN), an error and a `__lt__` with side effects all give
-//! what CPython gives. It sorts positions, and they stay a permutation of the
-//! input when a comparison fails.
+//! what CPython gives. One exception: when tuples have first items of one class
+//! and its `__lt__` answers NotImplemented, CPython asks it twice and this once.
+//! It sorts positions, and they stay a permutation of the input when a
+//! comparison fails.
 
+use crate::sym::s;
 use crate::val::Val;
 use crate::vm::{Vm, R};
+use std::rc::Rc;
 
 const MIN_GALLOP: usize = 7;
 
@@ -18,13 +22,16 @@ struct Sorter<'a, 'h> {
     tmp: Vec<u32>,
     runs: Vec<Run>,
     min_gallop: usize,
+    /// All keys are instances of one class.
+    one: bool,
 }
 
 /// Sort the positions in `a` by their keys. Stable.
 pub fn sort(vm: &mut Vm, keys: &[Val], a: &mut [u32]) -> R<()> {
     let n = a.len();
     if n < 2 { return Ok(()) }
-    let mut s = Sorter { vm, keys, a, tmp: vec![], runs: vec![], min_gallop: MIN_GALLOP };
+    let one = if let Val::Inst(x) = &keys[0] { let c = x.cls(); keys.iter().all(|k| matches!(k, Val::Inst(y) if Rc::ptr_eq(&y.cls(), &c))) } else { false };
+    let mut s = Sorter { vm, keys, a, tmp: vec![], runs: vec![], min_gallop: MIN_GALLOP, one };
     // a short run is extended to this length
     let (mut m, mut odd) = (n, 0);
     while m >= 64 { odd |= m & 1; m >>= 1 }
@@ -67,8 +74,10 @@ impl Sorter<'_, '_> {
     /// Is the key at position `x` less than the one at position `y`?
     fn lt(&mut self, x: u32, y: u32) -> R<bool> {
         self.vm.tick(1)?;
-        let keys = self.keys;
-        self.vm.lt(&keys[x as usize], &keys[y as usize])
+        let (x, y) = (&self.keys[x as usize], &self.keys[y as usize]);
+        // CPython asks the method of the one class first, and all over again after NotImplemented
+        if self.one { if let Some(r) = self.vm.call_dunder(x, s::__lt__, std::slice::from_ref(y))? { if !matches!(r, Val::NotImpl) { return self.vm.truth(&r) } } }
+        self.vm.lt(x, y)
     }
 
     /// The length of the run at `lo`, made ascending.
