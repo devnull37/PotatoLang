@@ -1,0 +1,36 @@
+True True {'price': 5}
+AttributeError __delete__
+{'price': 5}
+{100: 'a', 101: 'b', 102: 'c'}
+dictionary changed size during iteration
+Q2.rdivmod (3, 1)
+M.or M.ror
+M.format x
+False 3 False <R!>
+False
+TypeError unsupported operand type(s) for +: 'G' and 'G'
+TypeError 'NoneType' object is not callable
+TypeError 'AO' object is not a container
+True False
+False
+TypeError unsupported operand type(s) for +: 'G' and 'G'
+set a
+set a
+set c
+NS
+2 auto b
+set a
+NS
+ChainMap({'a': 1, 'b': 2}) ChainMap({'b': 2, 'a': 1})
+{'a': 1, 'b': 2} {'b': 2, 'a': 1}
+False False True True
+False False True False
+False False B.eq B.eq
+<R!> <R!>
+3 -1 2 B.radd 3 3
+M.radd M.radd [1, 2]
+radd radd rmul
+ValueError in parse, line 163
+{'RED': <Color.RED: 1>}
+{'RED': <Color.RED: 1>} <class 'mappingproxy'> True
+{'x': <Color.RED: 1>} {'x': <Color.RED: 1>} {'x': <Color.RED: 1>}

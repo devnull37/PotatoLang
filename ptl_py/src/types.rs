@@ -280,7 +280,7 @@ impl Vm<'_> {
                 }
                 _ => None,
             },
-            Val::Slice(x) if n == s::indices => { let k = args.first().cloned().unwrap_or(Val::Int(0)); let len = self.index(&k)?; if len < 0 { return self.value_err("length should not be negative") } let (a, st, c) = self.span(&x.clone(), len as usize)?; let stop = if x.b.is_none() { if st > 0 { len } else { -1 } } else { let b = self.index(&x.b)?; let b = if b < 0 { b + len } else { b }; if st > 0 { b.clamp(0, len) } else { b.clamp(-1, len - 1) } }; let _ = c; Some(Val::tuple(vec![Val::Int(a), Val::Int(stop), Val::Int(st)])) }
+            Val::Slice(x) if n == s::indices => { let k = args.first().cloned().unwrap_or(Val::Int(0)); let len = self.index(&k)?; if len < 0 { return self.value_err("length should not be negative") } let (a, st, c) = self.span(&x.clone(), len as usize)?; let stop = if x.b.is_none() { if st > 0 { len } else { -1 } } else { let b = self.clamp_index(&x.b, crate::ops::BAD_BOUND)?; let b = if b < 0 { b + len } else { b }; if st > 0 { b.clamp(0, len) } else { b.clamp(-1, len - 1) } }; let _ = c; Some(Val::tuple(vec![Val::Int(a), Val::Int(stop), Val::Int(st)])) }
             Val::Gen(g) => { let g = g.clone(); gen_method(self, v, &g, n, args)? }
             Val::Iter(_) => match n { s::__iter__ => Some(v.clone()), s::__length_hint__ => Some(Val::Int(0)), _ => None },
             Val::Inst(i) if matches!(i.load, Load::Exc(_)) => exc_method(self, me, &i.clone(), n, args, kw)?,
@@ -1252,7 +1252,7 @@ pub fn dict_method(vm: &mut Vm, me: &Val, d: &Rc<DictObj>, n: Sym, args: &[Val],
             let last = match opt(args, kw, 0, s::last) { Some(v) => vm.truth(v)?, None => true };
             let mut t = d.d.borrow_mut();
             let i = if last { t.end.checked_sub(1) } else { t.next(0) };
-            match i { Some(i) => { let (k, v) = t.remove(i); drop(t); if d.names.get() { vm.write_globals(d, &k, &Val::Unbound) } Val::tuple(vec![k, v]) } None => { drop(t); let e = vm.exc(s::KeyError, vec![Val::str("popitem(): dictionary is empty")]); return Err(Box::new(Er::Exc(e))) } }
+            match i { Some(i) => { let (k, v) = t.remove(i); t.trim(); drop(t); if d.names.get() { vm.write_globals(d, &k, &Val::Unbound) } Val::tuple(vec![k, v]) } None => { drop(t); let e = vm.exc(s::KeyError, vec![Val::str("popitem(): dictionary is empty")]); return Err(Box::new(Er::Exc(e))) } }
         }
         s::setdefault => { vm.arity("setdefault", args, 1, 2, kw, &[])?; let v = args.get(1).cloned().unwrap_or(Val::None); vm.dict_default(d, &args[0], v)? }
         s::update => { vm.arity("update", args, 0, 1, &[], &[])?; if let Some(a) = args.first() { vm.dict_update(d, a)? } for (k, v) in kw { let k = vm.name_val(*k); vm.dict_set(d, k, v.clone())? } Val::None }
@@ -1646,6 +1646,19 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
 
 // -------------------------------------------------------------------------- generators, exceptions
 
+/// The exception for `throw(e)` or the old form `throw(type, value, tb)`.
+fn to_throw(vm: &mut Vm, args: &[Val]) -> R<Val> {
+    match (args.first(), args.get(1)) {
+        (Some(c @ Val::Class(_)), Some(v)) if !v.is_none() => {
+            if matches!(v, Val::Inst(i) if matches!(i.load, Load::Exc(_))) { return Ok(v.clone()) }
+            let one = [v.clone()];
+            let e = vm.call(c, if let Val::Tuple(t) = v { &t[..] } else { &one }, NO_KW)?;
+            vm.make_exc(&e)
+        }
+        (Some(e), _) => vm.make_exc(e),
+        _ => vm.type_err("throw expected at least 1 argument, got 0"),
+    }
+}
 fn gen_method(vm: &mut Vm, v: &Val, g: &Rc<GenObj>, n: Sym, args: &[Val]) -> R<Option<Val>> {
     let done = |vm: &mut Vm, r: Option<Val>| match r { Some(v) => Ok(Some(v)), None => { let v = std::mem::take(&mut vm.st.retval); Err(vm.stop_iteration(if v.unbound() { Val::None } else { v })) } };
     if g.kind == Bt::AsyncGen {
@@ -1654,14 +1667,14 @@ fn gen_method(vm: &mut Vm, v: &Val, g: &Rc<GenObj>, n: Sym, args: &[Val]) -> R<O
             s::__anext__ => Val::other(Other::ANext(v.clone(), Cell::new(false))),
             s::asend => Val::other(Other::ANext(Val::tuple(vec![v.clone(), args[0].clone()]), Cell::new(false))),
             s::aclose => { let e = vm.exc(s::GeneratorExit, vec![]); Val::other(Other::ANext(Val::tuple(vec![v.clone(), e, Val::Bool(Flag::T)]), Cell::new(false))) }
-            s::athrow => { let e = if args.len() > 1 && !args[1].is_none() { args[1].clone() } else { args[0].clone() }; let e = vm.make_exc(&e)?; Val::other(Other::ANext(Val::tuple(vec![v.clone(), e, Val::Bool(Flag::F)]), Cell::new(false))) }
+            s::athrow => { let e = to_throw(vm, args)?; Val::other(Other::ANext(Val::tuple(vec![v.clone(), e, Val::Bool(Flag::F)]), Cell::new(false))) }
             _ => return Ok(None),
         }));
     }
     match n {
         s::send => { vm.arity("send", args, 1, 1, NO_KW, &[])?; let r = vm.resume(g, Ok(args[0].clone()))?; done(vm, r) }
-        s::throw => { let e = vm.make_exc(if args.len() > 1 && !args[1].is_none() && matches!(args[1], Val::Inst(_)) { &args[1] } else { &args[0] })?; let r = vm.resume(g, Err(e))?; done(vm, r) }
-        s::close => { vm.gen_close(g)?; Ok(Some(Val::None)) }
+        s::throw => { let e = to_throw(vm, args)?; let r = vm.resume(g, Err(e))?; done(vm, r) }
+        s::close => vm.gen_close(g).map(Some),
         s::__iter__ | s::__await__ => Ok(Some(v.clone())),
         _ => Ok(None),
     }
@@ -1675,10 +1688,10 @@ pub fn part_of(vm: &mut Vm, me: &Val, v: Vec<Val>) -> R<Val> {
     let g = vm.method(me, s::derive, &[Val::list(v)])?;
     if let Val::Inst(j) = &g {
         if let Load::Exc(e) = &j.load {
-            let (cause, context, suppress, tb) = { let d = d.borrow(); (d.cause.clone(), d.context.clone(), d.suppress, d.tb.clone()) };
+            let (cause, context, tb) = { let d = d.borrow(); (d.cause.clone(), d.context.clone(), d.tb.clone()) };
             for x in cause.iter().chain(context.iter()) { j.note(x) }
             let mut e = e.borrow_mut();
-            e.cause = cause; e.context = context; e.suppress = suppress; e.tb = tb;
+            e.cause = cause; e.context = context; e.suppress = true; e.tb = tb;
         }
         if let Some(Val::List(l)) = vm.own_attr(i, s::__notes__) { let l = l.v.borrow().clone(); vm.set_own(j, s::__notes__, Val::list(l)) }
     }
@@ -1792,7 +1805,7 @@ fn other_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, args: &[Val], k
         }
         Other::View(k, d) => Ok(Some(match n {
             s::isdisjoint => { let x = vm.to_set(me)?; return set_method(vm, me, &x, n, args, kw) }
-            s::__reversed__ => { let len = d.d.borrow().e.len(); Val::iter(It::DictRev(d.clone(), len, *k)) }
+            s::__reversed__ => { let (len, n) = { let t = d.d.borrow(); (t.e.len(), t.live) }; Val::iter(It::DictRev(d.clone(), len, *k, n)) }
             _ => return Ok(None),
         })),
         Other::Property { get, set, del, doc } => {

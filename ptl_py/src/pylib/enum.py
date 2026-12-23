@@ -76,12 +76,7 @@ class nonmember:
         self.value = value
 
 
-class mappingproxy(dict):
-    def __repr__(self):
-        return 'mappingproxy(%s)' % dict.__repr__(self)
-
-    def __setitem__(self, key, value):
-        raise TypeError("'mappingproxy' object does not support item assignment")
+mappingproxy = type(type.__dict__)
 
 
 class _Shadowed:

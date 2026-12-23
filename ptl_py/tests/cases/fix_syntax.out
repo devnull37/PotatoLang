@@ -1,0 +1,38 @@
+no 'break', 'continue' and 'return' cannot appear in an except* block
+no 'break', 'continue' and 'return' cannot appear in an except* block
+no 'break', 'continue' and 'return' cannot appear in an except* block
+no invalid syntax
+no invalid syntax
+no invalid syntax
+no invalid syntax
+no assignment expression cannot be used in a comprehension iterable expression
+no assignment expression cannot be used in a comprehension iterable expression
+no assignment expression cannot rebind comprehension iteration variable 'x'
+no assignment expression within a comprehension cannot be used in a class body
+no 'yield' inside list comprehension
+no 'yield' inside generator expression
+no name 'x' is assigned to before global declaration
+no name 'x' is used prior to global declaration
+no name capture 'a' makes remaining patterns unreachable
+no wildcard makes remaining patterns unreachable
+no name capture 'a' makes remaining patterns unreachable
+no alternative patterns bind different names
+no multiple assignments to name 'a' in pattern
+no attribute name repeated in class pattern: b
+no multiple assignments to name 'a' in pattern
+no multiple assignments to name 'a' in pattern
+yes '(x := 1)'
+yes 'print(x := 1)'
+yes 'x = (y := 1)'
+yes '[y := 1, y]'
+yes 'if (n := 3) and n: pass'
+yes 'match 1:\n    case a if a > 2: pass\n    case b: pass'
+yes 'match (1, 2):\n    case [a, 1] | [1, a]: pass'
+yes 'match x := 1:\n    case 1: pass'
+yes '[(y := x) for x in [1]]'
+yes 'global x\nx = 1'
+yes 'def f():\n    return [x for x in (yield)]'
+yes '[lambda: (yield) for x in [1]]'
+yes 'def f():\n    try: pass\n    except* ValueError:\n        for x in [1]: break\n        def g(): return 1'
+yes 'x = [1]\nx[y := 0]'
+yes 'while chunk := 0: pass'

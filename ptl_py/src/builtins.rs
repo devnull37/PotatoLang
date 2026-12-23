@@ -17,12 +17,13 @@ pub type NFn = fn(&mut Vm, &[Val], Kw) -> R<Val>;
 type Entry3 = (&'static str, &'static str, NFn);
 
 /// Functions that look at the frame of their caller come first.
-pub const FRAME_FUNCS: u16 = 7;
+pub const FRAME_FUNCS: u16 = 8;
 const OWN: &[Entry3] = &[
     ("builtins", "locals", |vm, _, _| Ok(Val::Dict(cur_locals(vm)))),
     ("builtins", "globals", |vm, _, _| { let m = vm.st.cur_mod; Ok(Val::Dict(vm.globals_dict(m))) }),
     ("builtins", "vars", vars), ("builtins", "dir", dir), ("builtins", "eval", |vm, a, k| run_text(vm, a, k, true)), ("builtins", "exec", |vm, a, k| run_text(vm, a, k, false)),
     ("sys", "exc_info", |vm, _, _| { let e = vm.st.cur_exc.last().cloned().unwrap_or(Val::None); let v = vm.exc_info(&e); Ok(Val::tuple(v.to_vec())) }),
+    ("sys", "exception", |vm, _, _| Ok(vm.st.cur_exc.last().cloned().unwrap_or(Val::None))),
     ("builtins", "print", print), ("builtins", "abs", abs), ("builtins", "round", round), ("builtins", "divmod", divmod), ("builtins", "pow", pow),
     ("builtins", "len", |vm, a, k| { vm.arity("len", a, 1, 1, k, &[])?; Ok(Val::Int(vm.len(&a[0])? as i64)) }),
     ("builtins", "repr", |vm, a, k| { vm.arity("repr", a, 1, 1, k, &[])?; Ok(Val::string(vm.repr(&a[0])?)) }),
@@ -78,7 +79,7 @@ const OWN: &[Entry3] = &[
     ("builtins", "__type_alias__", |vm, a, _| { let f = crate::mods::import_name(vm, "typing", "_alias")?; vm.call(&f, a, NO_KW) }),
     ("builtins", "__import__", |vm, a, _| { if a.is_empty() { return vm.type_err("__import__() missing required argument 'name' (pos 1)") } let n = vm.want_str(&a[0], "__import__() argument 1")?; let from = a.get(3).is_some_and(|f| !f.is_none()); let m = vm.st.cur_mod; vm.import(&n.s, 0, !from, m) }),
     ("builtins", "aiter", |vm, a, k| { vm.arity("aiter", a, 1, 1, k, &[])?; vm.method(&a[0], s::__aiter__, &[]) }),
-    ("builtins", "anext", |vm, a, k| { vm.arity("anext", a, 1, 2, k, &[])?; vm.method(&a[0], s::__anext__, &[]) }),
+    ("builtins", "anext", |vm, a, k| { vm.arity("anext", a, 1, 2, k, &[])?; if a.len() == 2 { let f = crate::mods::import_name(vm, "_frames", "next_or")?; return vm.call(&f, a, NO_KW) } vm.method(&a[0], s::__anext__, &[]) }),
     ("builtins", "breakpoint", |_, _, _| Ok(Val::None)), ("builtins", "help", |vm, _, _| { vm.write_out("Type help() for interactive help, or help(object) for help about object.\n")?; Ok(Val::None) }),
 ];
 
@@ -286,10 +287,18 @@ pub fn round(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
 }
 pub fn divmod(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     vm.arity("divmod", a, 2, 2, kw, &[])?;
-    if matches!(a[0], Val::Inst(_)) { if let Some(r) = vm.call_dunder(&a[0], s::__divmod__, &a[1..])? { if !matches!(r, Val::NotImpl) { return Ok(r) } } }
-    if matches!(a[1], Val::Inst(_)) { if let Some(r) = vm.call_dunder(&a[1], s::__rdivmod__, &a[..1])? { if !matches!(r, Val::NotImpl) { return Ok(r) } } }
-    if a[0].num().is_none() || a[1].num().is_none() {
-        let (x, y) = (vm.type_name(&a[0]), vm.type_name(&a[1]));
+    let same = matches!((&a[0], &a[1]), (Val::Inst(x), Val::Inst(y)) if Rc::ptr_eq(&x.cls(), &y.cls()));
+    // a subclass on the right goes first; numbers without a method of their own come before the right side
+    let first = !same && vm.right_first(&a[0], &a[1], s::__rdivmod__);
+    let own = vm.dunder(&a[0], s::__divmod__).is_some();
+    let plain = !own && a[0].num().is_some() && a[1].num().is_some();
+    if first { if let Some(r) = vm.call_dunder(&a[1], s::__rdivmod__, &a[..1])? { if !matches!(r, Val::NotImpl) { return Ok(r) } } }
+    if own { if let Some(r) = vm.call_dunder(&a[0], s::__divmod__, &a[1..])? { if !matches!(r, Val::NotImpl) { return Ok(r) } } }
+    if !first && !same && !plain { if let Some(r) = vm.call_dunder(&a[1], s::__rdivmod__, &a[..1])? { if !matches!(r, Val::NotImpl) { return Ok(r) } } }
+    let base = [a[0].base().clone(), a[1].base().clone()];
+    let (whole, a) = (a, if a[0].num().is_some() && a[1].num().is_some() { &base[..] } else { a });
+    if a[0].num().is_none() || a[1].num().is_none() || own && (same || vm.dunder(&whole[1], s::__rdivmod__).is_some()) {
+        let (x, y) = (vm.type_name(&whole[0]), vm.type_name(&whole[1]));
         if a.iter().any(|v| matches!(v, Val::Other(o) if matches!(o.o, Other::Nd(_)))) { let q = vm.binop(BinOp::FloorDiv, &a[0], &a[1], false)?; let r = vm.binop(BinOp::Mod, &a[0], &a[1], false)?; return Ok(Val::tuple(vec![q, r])) }
         return vm.type_err(format!("unsupported operand type(s) for divmod(): '{x}' and '{y}'"));
     }
@@ -560,8 +569,9 @@ pub fn reversed(vm: &mut Vm, a: &[Val], kw: Kw) -> R<Val> {
     Ok(match v.base() {
         Val::List(l) => { let n = l.v.borrow().len(); Val::iter(It::ListRev(l.clone(), n)) }
         Val::Range(r) => { let n = r.len(); if n == 0 { Val::iter(It::Range(0, 1, 0)) } else { Val::iter(It::Range(r.at(n - 1), r.step.wrapping_neg(), n)) } }
-        Val::Dict(d) => { let n = d.d.borrow().e.len(); Val::iter(It::DictRev(d.clone(), n, Bt::Keys)) }
+        Val::Dict(d) => { let (n, k) = { let t = d.d.borrow(); (t.e.len(), t.live) }; Val::iter(It::DictRev(d.clone(), n, Bt::Keys, k)) }
         b @ (Val::Tuple(_) | Val::Str(_) | Val::Bytes(_)) => { let n = vm.len(b)? as i64; Val::iter(It::IndexRev(b.clone(), n - 1)) }
+        Val::Other(o) if matches!(o.o, Other::Proxy(_)) => { let Other::Proxy(p) = &o.o else { return Ok(Val::None) }; let p = p.clone(); return reversed(vm, &[p], NO_KW) }
         Val::Other(o) if matches!(o.o, Other::Deque(..) | Other::View(..)) => return vm.call_native_method(v.base(), s::__reversed__, &[], NO_KW),
         Val::Other(o) if matches!(o.o, Other::ByteArray(_) | Other::Nd(_)) => { let n = vm.len(v)? as i64; Val::iter(It::IndexRev(v.clone(), n - 1)) }
         _ if vm.has_method(v, s::__getitem__) && vm.has_method(v, s::__len__) => { let n = vm.len(v)? as i64; Val::iter(It::IndexRev(v.clone(), n - 1)) }
@@ -807,7 +817,7 @@ impl Vm<'_> {
             Bt::Map => { if a.len() < 2 { return self.type_err("map() must have at least two arguments.") } let mut its = vec![]; for x in &a[1..] { its.push(self.iter(x)?) } Val::iter(It::Map(a[0].clone(), its)) }
             Bt::Filter => { self.arity("filter", a, 2, 2, kw, &[])?; let it = self.iter(&a[1])?; Val::iter(It::Filter(a[0].clone(), it)) }
             Bt::Reversed => return reversed(self, a, kw),
-            Bt::MapProxy => { self.arity("mappingproxy", a, 1, 1, kw, &[])?; Val::other(Other::Proxy(a[0].clone())) }
+            Bt::MapProxy => { self.arity("mappingproxy", a, 1, 1, kw, &[])?; if matches!(a[0].base(), Val::List(_) | Val::Tuple(_)) || !self.has_method(&a[0], s::__getitem__) { let t = self.type_name(&a[0]); return self.type_err(format!("mappingproxy() argument must be a mapping, not {t}")) } Val::other(Other::Proxy(a[0].clone())) }
             Bt::Alias => { self.arity("GenericAlias", a, 2, 2, kw, &[])?; Val::other(Other::Alias { origin: a[0].clone(), args: if let Val::Tuple(t) = &a[1] { t.v.clone() } else { vec![a[1].clone()] } }) }
             Bt::None => Val::None, Bt::NotImpl => Val::NotImpl, Bt::Ellipsis => Val::Ellipsis,
             Bt::Method => { self.arity("method", a, 2, 2, kw, &[])?; Val::Bound(Rc::new(BoundObj { f: a[0].clone(), me: a[1].clone() })) }
@@ -916,12 +926,24 @@ pub fn code_attr(vm: &mut Vm, c: &Rc<CodeRt>, n: Sym) -> Option<Val> {
         _ => return None,
     })
 }
-pub fn tb_attr(vm: &mut Vm, e: &Val, n: Sym) -> Option<Val> {
-    let Val::Inst(i) = e else { return None };
-    let Load::Exc(d) = &i.load else { return None };
-    let last = d.borrow().tb.last().cloned();
-    let _ = vm;
-    Some(match n { s::tb_lineno => Val::Int(last.map_or(0, |t| t.1 as i64)), s::tb_next => Val::None, s::tb_frame => Val::None, _ => return None })
+/// An attribute of the traceback of `e`, `at` frames in from the outermost one.
+pub fn tb_attr(vm: &mut Vm, me: &Val, e: &Val, at: usize, n: Sym) -> R<Val> {
+    let no = |vm: &mut Vm| vm.no_attr(me, n);
+    let Val::Inst(i) = e else { return no(vm) };
+    let Load::Exc(d) = &i.load else { return no(vm) };
+    let (last, more) = { let d = d.borrow(); let k = d.tb.len().saturating_sub(at + 1); (d.tb.get(k).cloned(), k > 0) };
+    let line = last.as_ref().map_or(0, |t| t.1 as i64);
+    Ok(match n {
+        s::tb_lineno => Val::Int(line),
+        s::tb_next => if more { Val::other(Other::Traceback(e.clone(), at + 1)) } else { Val::None },
+        s::tb_frame => {
+            let Some((name, _, module)) = last else { return Ok(Val::None) };
+            let f = crate::mods::import_name(vm, "_frames", "frame")?;
+            let file = vm.st.file_of(module);
+            vm.call(&f, &[Val::Str(name), Val::string(file), Val::Int(line)], NO_KW)?
+        }
+        _ => return no(vm),
+    })
 }
 
 /// A `SyntaxError` for `src`.
@@ -937,6 +959,23 @@ pub fn syntax_error(vm: &mut Vm, e: crate::lex::SynErr, src: &str) -> Box<Er> {
     Box::new(Er::Exc(x))
 }
 
+/// The names that `global` statements in this text declare.
+fn global_names(b: &[crate::ast::S], out: &mut std::collections::HashSet<Sym>) {
+    use crate::ast::Sk;
+    for x in b {
+        match &x.k {
+            Sk::Global(ns) => out.extend(ns.iter().copied()),
+            Sk::If(arms, o) => { for a in arms { global_names(&a.1, out) } global_names(o, out) }
+            Sk::While(_, b, o) | Sk::For { body: b, orelse: o, .. } => { global_names(b, out); global_names(o, out) }
+            Sk::Def(f) => global_names(&f.body, out),
+            Sk::Class(c) => global_names(&c.body, out),
+            Sk::Try { body, handlers, orelse, fin, .. } => { for b in [body, orelse, fin].into_iter().chain(handlers.iter().map(|h| &h.body)) { global_names(b, out) } }
+            Sk::With(_, b, _) => global_names(b, out),
+            Sk::Match(_, cs) => for c in cs { global_names(&c.body, out) },
+            _ => {}
+        }
+    }
+}
 /// `eval` / `exec`.
 fn run_text(vm: &mut Vm, a: &[Val], kw: Kw, eval: bool) -> R<Val> {
     let name = if eval { "eval" } else { "exec" };
@@ -958,10 +997,12 @@ fn run_text(vm: &mut Vm, a: &[Val], kw: Kw, eval: bool) -> R<Val> {
     let l = match (&g, l) { (Some(g), Some(l)) if Rc::ptr_eq(g, &l) => None, (_, l) => l.or(own_locals) };
     let m = if g.is_none() && l.is_none() { home } else { vm.dict_module(&g, &l, home)? };
     let src = if eval { src.trim_start_matches([' ', '\t']).to_string() } else { src };
+    let mut declared = std::collections::HashSet::new();
     let unit = {
         let names = &mut vm.st.names;
         let body = if eval { crate::parse::parse_expression(&src, names).map(|e| { let (line, col) = (e.line, e.col); vec![crate::ast::S { k: crate::ast::Sk::Expr(e), line, col }] }) } else { crate::parse::parse_module(&src, names) };
         let globals = vm.st.mods[m as usize].names.clone();
+        if let Ok(b) = &body { if l.is_some() { global_names(b, &mut declared) } }
         body.and_then(|b| crate::comp::compile(&b, &mut vm.st.names, globals, crate::comp::Opts { capture: eval, ..Default::default() }))
     };
     let unit = match unit { Ok(u) => u, Err(e) => return Err(syntax_error(vm, e, &src)) };
@@ -969,7 +1010,7 @@ fn run_text(vm: &mut Vm, a: &[Val], kw: Kw, eval: bool) -> R<Val> {
     let keep = std::mem::take(&mut vm.st.result);
     let r = vm.nested(|vm| vm.exec_unit(code, None));
     let v = std::mem::replace(&mut vm.st.result, keep);
-    if m != home || g.is_some() || l.is_some() { vm.sync_dicts(m, &g, &l) }
+    if m != home || g.is_some() || l.is_some() { vm.sync_dicts(m, &g, &l, &declared, home) }
     r?;
     Ok(if eval { if v.unbound() { Val::None } else { v } } else { Val::None })
 }
@@ -996,7 +1037,8 @@ impl Vm<'_> {
         Ok(m)
     }
     /// Copy names back into the dicts after `exec`.
-    fn sync_dicts(&mut self, m: u32, g: &Option<Rc<DictObj>>, l: &Option<Rc<DictObj>>) {
+    /// (`declared`: the names the text calls `global`.)
+    fn sync_dicts(&mut self, m: u32, g: &Option<Rc<DictObj>>, l: &Option<Rc<DictObj>>, declared: &std::collections::HashSet<Sym>, home: u32) {
         let list: Vec<(Sym, Val)> = { let h = &self.st.mods[m as usize]; h.names.iter().copied().zip(h.g.iter().cloned()).collect() };
         if let (Some(g), None) = (g, l) { if g.d.borrow().get_str("__builtins__").is_none() { g.d.borrow_mut().set_str("__builtins__", Val::dict(Table::default())) } }
         for (n, v) in list {
@@ -1005,6 +1047,8 @@ impl Vm<'_> {
             // a namespace without a docstring gets no `__doc__`
             if n == s::__doc__ && v.is_none() && ![g, l].into_iter().flatten().any(|d| d.d.borrow().get_str(&k.s).is_some()) { continue }
             match (g, l) {
+                (None, Some(_)) if declared.contains(&n) => self.st.mods[home as usize].set(n, v),
+                (Some(g), Some(_)) if declared.contains(&n) => if v.unbound() { g.d.borrow_mut().del_str(&k.s); } else { g.note(&v); g.d.borrow_mut().set_str(&k.s, v.clone()) },
                 (Some(g), None) | (None, Some(g)) => if v.unbound() { g.d.borrow_mut().del_str(&k.s); } else if same(g) != Some(true) { g.note(&v); g.d.borrow_mut().set_str(&k.s, v.clone()) },
                 (Some(g), Some(l)) => if !v.unbound() && same(l) != Some(true) && same(g) != Some(true) { l.note(&v); l.d.borrow_mut().set_str(&k.s, v.clone()) },
                 _ => {}

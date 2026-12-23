@@ -452,6 +452,9 @@ pub struct Table {
     pub end: usize,
     /// Some key is an instance (its `__eq__` may match other types).
     pub odd: bool,
+    /// How many entries, holes too, CPython's table has room for: with more it makes a new one
+    /// without holes. (An iterator that is on its way sees the difference.)
+    room: usize,
 }
 const EMPTY: u32 = u32::MAX;
 const SMALL: usize = 8;
@@ -507,7 +510,11 @@ impl Table {
     }
     /// Add a key known to be missing.
     pub fn push(&mut self, h: i64, k: Val, v: Val) {
-        if self.e.len() == self.e.capacity() && self.live < self.e.len() * 3 / 4 { self.compact() }
+        if self.e.len() >= self.room.max(5) {
+            let n = 1usize << (usize::BITS - ((self.live * 3 | 8) - 1).leading_zeros());
+            self.room = n * 2 / 3;
+            self.compact();
+        }
         let i = self.e.len();
         if k.asks(0) { self.odd = true }
         self.e.push(Entry { h, k, v });
@@ -544,13 +551,14 @@ impl Table {
         let k = std::mem::take(&mut e.k);
         let v = std::mem::take(&mut e.v);
         self.live -= 1;
-        if i + 1 == self.e.len() && self.index.is_empty() { self.e.pop(); }
-        if self.live == 0 { self.e.clear(); self.index.clear(); self.first = 0 }
+        if self.live == 0 && self.e.len() > SMALL { self.e.clear(); self.index.clear(); self.first = 0 }
         self.end = self.end.min(self.e.len());
         while self.end > 0 && matches!(self.e[self.end - 1].k, Val::Unbound) { self.end -= 1 }
         while self.first < self.e.len() && matches!(self.e[self.first].k, Val::Unbound) { self.first += 1 }
         (k, v)
     }
+    /// After `popitem`: the places at the end are free again.
+    pub fn trim(&mut self) { if self.index.is_empty() { self.e.truncate(self.end); self.first = self.first.min(self.end) } }
     /// The next live entry at or after `i`.
     #[inline]
     pub fn next(&self, mut i: usize) -> Option<usize> {
@@ -1037,8 +1045,9 @@ pub enum It {
     ByteArray(Rc<OtherObj>, usize),
     Range(i64, i64, i64),
     /// dict, position, kind (keys/values/items), live entries at the start
-    Dict(Rc<DictObj>, usize, Bt, usize),
-    DictRev(Rc<DictObj>, usize, Bt),
+    /// (dict, place, what, its size at the start, items still to come)
+    Dict(Rc<DictObj>, usize, Bt, usize, usize),
+    DictRev(Rc<DictObj>, usize, Bt, usize),
     Set(Rc<SetObj>, usize, usize),
     Deque(Rc<OtherObj>, usize, usize),
     DequeRev(Rc<OtherObj>, usize, usize),
@@ -1130,7 +1139,8 @@ pub enum Other {
     Code(Rc<CodeRt>),
     /// What `compile()` returns: checked source, and whether it is an expression.
     Source(Rc<PStr>, bool),
-    Traceback(Val),
+    /// The exception and how many frames this entry is in from the outermost one.
+    Traceback(Val, usize),
     ItemGetter(Vec<Val>),
     AttrGetter(Vec<String>),
     MethodCaller(Sym, Vec<Val>, Vec<(Sym, Val)>),
@@ -1178,9 +1188,9 @@ impl Val {
     pub fn iter(k: It) -> Val {
         let (t, name) = match &k {
             It::Enumerate(..) | It::EnumBig(..) => (Bt::Enumerate, "enumerate"), It::Zip(..) => (Bt::Zip, "zip"), It::Map(..) => (Bt::Map, "map"), It::Filter(..) => (Bt::Filter, "filter"),
-            It::List(..) => (Bt::Iter, "list_iterator"), It::ListRev(..) => (Bt::Iter, "list_reverseiterator"), It::ByteArray(..) => (Bt::Iter, "bytearray_iterator"), It::Deque(..) => (Bt::Iter, "_deque_iterator"), It::DequeRev(..) => (Bt::Iter, "_deque_reverse_iterator"), It::DictRev(_, _, Bt::Keys) => (Bt::Iter, "dict_reversekeyiterator"), It::DictRev(_, _, Bt::Values) => (Bt::Iter, "dict_reversevalueiterator"), It::DictRev(..) => (Bt::Iter, "dict_reverseitemiterator"), It::Tuple(..) => (Bt::Iter, "tuple_iterator"),
+            It::List(..) => (Bt::Iter, "list_iterator"), It::ListRev(..) => (Bt::Iter, "list_reverseiterator"), It::ByteArray(..) => (Bt::Iter, "bytearray_iterator"), It::Deque(..) => (Bt::Iter, "_deque_iterator"), It::DequeRev(..) => (Bt::Iter, "_deque_reverse_iterator"), It::DictRev(_, _, Bt::Keys, _) => (Bt::Iter, "dict_reversekeyiterator"), It::DictRev(_, _, Bt::Values, _) => (Bt::Iter, "dict_reversevalueiterator"), It::DictRev(..) => (Bt::Iter, "dict_reverseitemiterator"), It::Tuple(..) => (Bt::Iter, "tuple_iterator"),
             It::Str(t, _) => (Bt::Iter, if t.s.is_ascii() { "str_ascii_iterator" } else { "str_iterator" }), It::Range(..) => (Bt::Iter, "range_iterator"), It::Set(..) => (Bt::Iter, "set_iterator"),
-            It::Dict(_, _, Bt::Keys, _) => (Bt::Iter, "dict_keyiterator"), It::Dict(_, _, Bt::Values, _) => (Bt::Iter, "dict_valueiterator"), It::Dict(..) => (Bt::Iter, "dict_itemiterator"),
+            It::Dict(_, _, Bt::Keys, ..) => (Bt::Iter, "dict_keyiterator"), It::Dict(_, _, Bt::Values, ..) => (Bt::Iter, "dict_valueiterator"), It::Dict(..) => (Bt::Iter, "dict_itemiterator"),
             It::IndexRev(..) => (Bt::Reversed, "reversed"), It::Call(..) => (Bt::Iter, "callable_iterator"), It::Bytes(..) => (Bt::Iter, "bytes_iterator"),
             It::Finditer(..) => (Bt::Iter, "callable_iterator"),
             It::Count(..) => (Bt::Iter, "count"), It::Cycle(..) => (Bt::Iter, "cycle"), It::Repeat(..) => (Bt::Iter, "repeat"), It::Chain(..) => (Bt::Iter, "chain"),

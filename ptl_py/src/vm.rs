@@ -86,6 +86,8 @@ pub struct State {
     /// The exception `throw` gave to a generator last (its address): the one its caller handles is
     /// not its context. `true`: the generator was not running, so it has none at all.
     pub thrown: (usize, bool),
+    /// Class bodies that run with an object from `__prepare__`: (its dict, the object).
+    pub spaces: Vec<(usize, Val)>,
     /// Bytes of long texts copied and compared since the last look at the clock.
     pub toil: usize,
     pub result: Val,
@@ -166,7 +168,7 @@ impl State {
         let id = VMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         State {
             prof: None, names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), sys_modules: None, frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
-            class_ver: 1, facts: 1, shapes: Default::default(), chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], outer: vec![], thrown: (0, false), toil: 0, result: Val::Unbound,
+            class_ver: 1, facts: 1, shapes: Default::default(), chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, spaces: vec![], err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], outer: vec![], thrown: (0, false), toil: 0, result: Val::Unbound,
             granted: 0, calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false, looking: 0,
             #[cfg(feature = "jit")]
             jit: None,
@@ -656,20 +658,22 @@ impl<'h> Vm<'h> {
         let co = f.code.clone();
         if let Some(Op::Yield { d, .. }) = co.ops().get(f.pc.wrapping_sub(1)) { if (*d as usize) < f.regs.len() { f.regs[*d as usize] = v } }
     }
-    /// `close()`: run the pending `finally` blocks.
-    pub fn gen_close(&mut self, g: &Rc<GenObj>) -> R<()> {
+    /// `close()`: run the pending `finally` blocks. Gives what the generator returned.
+    pub fn gen_close(&mut self, g: &Rc<GenObj>) -> R<Val> {
         match g.state.get() {
-            GenState::New | GenState::Done => { g.state.set(GenState::Done); g.frame.borrow_mut().take(); Ok(()) }
+            GenState::New | GenState::Done => { g.state.set(GenState::Done); g.frame.borrow_mut().take(); Ok(Val::None) }
             _ => {
                 let e = self.exc(s::GeneratorExit, vec![]);
                 // (made here, so what the caller handles is its context, unlike what `throw` gets)
                 let c = self.st.outer.last().map(|x| x.1.clone());
                 let c = { let n = self.st.outer.last().map_or(0, |x| x.0); self.st.frames.iter().skip(n).rev().find_map(|f| f.excs.last()).cloned().or(c) };
                 Self::first_context(&e, c);
-                match self.resume(g, Err(e)) {
+                let r = self.resume(g, Err(e));
+                self.st.thrown.0 = 0;
+                match r {
                     Ok(Some(_)) => { let k = gen_word(g.kind); self.err(s::RuntimeError, format!("{k} ignored GeneratorExit")) }
-                    Ok(None) => Ok(()),
-                    Err(e) if self.is_exc(&e, s::GeneratorExit) || self.is_exc(&e, s::StopIteration) => Ok(()),
+                    Ok(None) => { let v = std::mem::take(&mut self.st.retval); Ok(if v.unbound() { Val::None } else { v }) }
+                    Err(e) if self.is_exc(&e, s::GeneratorExit) || self.is_exc(&e, s::StopIteration) => Ok(Val::None),
                     Err(e) => Err(e),
                 }
             }
@@ -688,7 +692,7 @@ impl<'h> Vm<'h> {
     pub fn finalize_one(&mut self, v: Val) -> R<()> {
         self.tick(8)?;
         let (r, what) = match &v {
-            Val::Gen(g) => (self.gen_close(g), v.clone()),
+            Val::Gen(g) => (self.gen_close(g).map(drop), v.clone()),
             _ => match self.getattr(&v, s::__del__) { Ok(f) => (self.call(&f, &[], NO_KW).map(drop), f), Err(e) => (Err(e), v.clone()) },
         };
         let Err(e) = r else { return Ok(()) };
@@ -748,6 +752,10 @@ impl<'h> Vm<'h> {
             }
             _ => {
                 let r = if let Some(e) = throw {
+                    if self.is_exc(&Er::Exc(e.clone()), s::GeneratorExit) {
+                        if self.has_method(it, s::close) { self.method(it, s::close, &[])?; }
+                        return Err(Box::new(Er::Exc(e)));
+                    }
                     if self.has_method(it, s::throw) { self.method(it, s::throw, &[e]) } else { return Err(Box::new(Er::Exc(e))) }
                 } else if sent.unbound() || sent.is_none() {
                     match self.next_raw(it) { Ok(Some(v)) => Ok(v), Ok(None) => { return Ok(None) } Err(e) => Err(e) }
@@ -817,8 +825,8 @@ impl<'h> Vm<'h> {
         let Val::Inst(i) = e else { return Ok((Val::None, Val::Unbound)) };
         if !i.cls().is_sub(&group) {
             if self.exc_match(e, t)? {
-                let c = crate::obj::builtin_class(s::ExceptionGroup);
-                let g = self.call(&Val::Class(c), &[Val::str(""), Val::tuple(vec![e.clone()])], NO_KW)?;
+                // (this class picks `ExceptionGroup` itself when it can)
+                let g = self.call(&Val::Class(group), &[Val::str(""), Val::tuple(vec![e.clone()])], NO_KW)?;
                 return Ok((g, Val::Unbound));
             }
             return Ok((Val::None, e.clone()));
@@ -839,10 +847,14 @@ impl<'h> Vm<'h> {
         // what was raised again unchanged goes back to its place in the group
         let facts = |v: &Val| match v { Val::Inst(i) => match &i.load { Load::Exc(d) => { let d = d.borrow(); let a = |v: &Option<Val>| v.as_ref().map_or(0, |v| v.address()); (d.tb.len(), a(&d.cause), a(&d.context)) } _ => (0, 0, 0) }, _ => (0, 0, 0) };
         let (mut new, mut leaves) = (vec![], std::collections::HashSet::new());
+        let mut old = std::collections::HashSet::new();
+        self.leaves_of(whole, &mut old)?;
         for x in all {
             if facts(&x) != facts(whole) { new.push(x); continue }
-            let mut todo = vec![x];
-            while let Some(x) = todo.pop() { self.tick(1)?; if is_group(&x) { let xs = self.getattr(&x, s::exceptions)?; todo.extend(self.collect(&xs)?) } else { leaves.insert(x.address()); } }
+            let mut own = std::collections::HashSet::new();
+            self.leaves_of(&x, &mut own)?;
+            // (a new group can look the same, but it has other members)
+            if own.is_subset(&old) { leaves.extend(own) } else { new.push(x) }
         }
         let old = if leaves.is_empty() { Val::None } else { self.project(whole, &leaves)? };
         if new.is_empty() { return Ok(if old.is_none() { Val::Unbound } else { old }) }
@@ -852,6 +864,16 @@ impl<'h> Vm<'h> {
         // (it is raised without a context)
         self.st.thrown = (g.address(), true);
         Ok(g)
+    }
+    /// The addresses of the single exceptions in `x`.
+    fn leaves_of(&mut self, x: &Val, out: &mut std::collections::HashSet<usize>) -> R<()> {
+        let group = crate::obj::builtin_class(s::BaseExceptionGroup);
+        let mut todo = vec![x.clone()];
+        while let Some(x) = todo.pop() {
+            self.tick(1)?;
+            if matches!(&x, Val::Inst(i) if i.cls().is_sub(&group)) { let xs = self.getattr(&x, s::exceptions)?; todo.extend(self.collect(&xs)?) } else { out.insert(x.address()); }
+        }
+        Ok(())
     }
     /// The part of a group with these leaves.
     fn project(&mut self, g: &Val, leaves: &std::collections::HashSet<usize>) -> R<Val> {
@@ -866,6 +888,13 @@ impl<'h> Vm<'h> {
         crate::types::part_of(self, g, keep)
     }
 
+    /// The object from `__prepare__` that this class body fills.
+    #[inline]
+    fn space(&self, f: &Frame) -> Option<Val> {
+        if self.st.spaces.is_empty() { return None }
+        let at = Rc::as_ptr(f.ns.as_ref()?) as usize;
+        self.st.spaces.iter().rev().find(|x| x.0 == at).map(|x| x.1.clone())
+    }
     fn name_error<T>(&mut self, n: Sym) -> R<T> {
         let name = self.nm(n).to_string();
         let e = self.exc(s::NameError, vec![Val::string(format!("name '{name}' is not defined"))]);
@@ -1105,8 +1134,9 @@ impl<'h> Vm<'h> {
             fresh = d.borrow().tb.is_empty();
             if fresh {
                 if self.st.thrown.0 != x.address() { Self::first_context(x, self.handled(f)) } else if !self.st.thrown.1 { if let Some(c) = f.excs.last() { set_context_to(x, c) } }
-                self.st.thrown.0 = 0;
             }
+            // (it is an address: another exception can get it later)
+            self.st.thrown.0 = 0;
             if fresh { self.st.trace.clear() }
         } }
         let pos = c.lines.get(at).copied().unwrap_or((0, 0));
@@ -1263,7 +1293,7 @@ impl<'h> Vm<'h> {
                 Op::MakeCell { r } => { let v = std::mem::take(&mut f.regs[r as usize]); let c = CellObj::new(Val::Unbound); if !v.unbound() { c.set(v) } f.regs[r as usize] = Val::Cell(c) }
                 Op::LoadName { d, n } => {
                     let k = self.name_str(n);
-                    let v = f.ns.as_ref().and_then(|ns| ns.d.borrow().find_str(k.hash(), &k.s).map(|i| ns.d.borrow().e[i].v.clone()));
+                    let v = if let Some(o) = self.space(f) { f.pc = pc; let r = self.getitem(&o, &Val::Str(k)); tri!(self.catch(r, s::KeyError)) } else { f.ns.as_ref().and_then(|ns| ns.d.borrow().find_str(k.hash(), &k.s).map(|i| ns.d.borrow().e[i].v.clone())) };
                     let v = match v { Some(v) => v, None => {
                         let i = self.st.mods[module].slot(n);
                         let m = &self.st.mods[module];
@@ -1273,7 +1303,7 @@ impl<'h> Vm<'h> {
                     } };
                     set!(d, v);
                 }
-                Op::StoreName { a, n } => { let v = get!(a).clone(); let k = self.name_str(n); if let Some(ns) = &f.ns { ns.note(&v); let mut t = ns.d.borrow_mut(); let h = k.hash(); match t.find_str(h, &k.s) { Some(i) => t.e[i].v = v, None => t.push(h, Val::Str(k), v) } } }
+                Op::StoreName { a, n } => { let v = get!(a).clone(); let k = self.name_str(n); if let Some(o) = self.space(f) { f.pc = pc; tri!(self.setitem(&o, &Val::Str(k), v)) } else if let Some(ns) = &f.ns { ns.note(&v); let mut t = ns.d.borrow_mut(); let h = k.hash(); match t.find_str(h, &k.s) { Some(i) => t.e[i].v = v, None => t.push(h, Val::Str(k), v) } } }
                 Op::DelName { n } => { let k = self.name_str(n); let gone = f.ns.as_ref().and_then(|ns| ns.d.borrow_mut().del_str(&k.s)); if gone.is_none() { bail!(self.name_error::<()>(n).unwrap_err()) } }
                 Op::Check { r, n } => if f.regs[r as usize].unbound() {
                     // (in a generator expression it is a variable of the function around that)
@@ -1979,7 +2009,7 @@ impl<'h> Vm<'h> {
 
     /// `(type, value, traceback)` of an exception, or three Nones.
     pub fn exc_info(&mut self, e: &Val) -> [Val; 3] {
-        match e { Val::Inst(i) => [Val::Class(i.cls()), e.clone(), Val::other(Other::Traceback(e.clone()))], _ => [Val::None, Val::None, Val::None] }
+        match e { Val::Inst(i) => [Val::Class(i.cls()), e.clone(), Val::other(Other::Traceback(e.clone(), 0))], _ => [Val::None, Val::None, Val::None] }
     }
 
     /// A call instruction: callee in register `s`, `n` arguments from `s + off`.

@@ -951,7 +951,7 @@ impl<'h> Vm<'h> {
         self.st.granted - self.st.fuel >= EARLY + made * RATE
     }
     fn look(&mut self, co: &CodeRt) {
-        if co.prof.borrow().is_none() { let n = co.ops().len(); let mut loops: Vec<(u32, u32)> = vec![]; for (i, o) in co.ops().iter().enumerate() { if let Op::Loop { t } = o { match loops.iter_mut().find(|l| l.0 == *t) { Some(l) => l.1 = i as u32 + 1, None => loops.push((*t, i as u32 + 1)) } } } *co.prof.borrow_mut() = Some(ptl_rt::sandbox::outside(|| Box::new(Prof { fb: vec![[0; 4]; n], bad: vec![false; n], stage: vec![], tries: vec![], loops, news: false, last: vec![] }))) }
+        if co.prof.borrow().is_none() { let n = co.ops().len(); let p = ptl_rt::sandbox::outside(|| { let mut loops: Vec<(u32, u32)> = vec![]; for (i, o) in co.ops().iter().enumerate() { if let Op::Loop { t } = o { match loops.iter_mut().find(|l| l.0 == *t) { Some(l) => l.1 = i as u32 + 1, None => loops.push((*t, i as u32 + 1)) } } } Box::new(Prof { fb: vec![[0; 4]; n], bad: vec![false; n], stage: vec![], tries: vec![], loops, news: false, last: vec![] }) }); *co.prof.borrow_mut() = Some(p) }
         self.st.looking = LOOKS as _;
     }
     /// Whether no code is on its way (any more).

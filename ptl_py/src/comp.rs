@@ -314,6 +314,8 @@ struct Scope {
     uses_locals: bool,
     /// Has `try` or `with`.
     protects: bool,
+    /// A class body with a `metaclass=`: its `__prepare__` can give names their values.
+    prepared: bool,
 }
 
 struct Scopes {
@@ -328,6 +330,10 @@ struct Scopes {
     own: HashSet<u32>,
     /// Eaten generator expressions around this place.
     nest: u32,
+    /// The kind of the comprehension around this place.
+    comp_kind: Option<CompKind>,
+    /// Inside the iterable of a comprehension.
+    in_iter: bool,
 }
 /// What happens to each item of a comprehension.
 #[derive(Clone, Copy)]
@@ -348,7 +354,7 @@ impl Scopes {
     fn push_in(&mut self, id: u32, kind: Kind, parent: u32) -> u32 {
         let sc = Scope {
             kind, parent, binds: vec![], bound: HashSet::default(), globals: HashSet::default(), nonlocals: HashSet::default(), uses: vec![], used: HashSet::default(),
-            cells: HashSet::default(), frees: vec![], deleted: HashSet::default(), has_yield: false, has_walrus: false, uses_locals: false, protects: false,
+            cells: HashSet::default(), frees: vec![], deleted: HashSet::default(), has_yield: false, has_walrus: false, uses_locals: false, prepared: false, protects: false,
         };
         self.m.insert(id, sc);
         self.order.push(id);
@@ -392,6 +398,7 @@ impl Scopes {
                 for d in &c.decorators { self.expr(d)? }
                 for a in &c.args { self.arg(a)? }
                 let old = self.push(c.id, Kind::Class);
+                self.sc().prepared = c.args.iter().any(|a| matches!(a, Arg::Kw(..)));
                 self.body(&c.body)?;
                 self.cur = old;
                 self.bind(c.name);
@@ -421,8 +428,8 @@ impl Scopes {
             Sk::Import(xs) => for (m, a) in xs { self.bind(a.unwrap_or(m[0])) },
             Sk::From(_, _, names) => if let Some(ns) = names { for (n, a) in ns { self.bind(a.unwrap_or(*n)) } },
             Sk::Global(ns) => for n in ns {
-                if self.sc().bound.contains(n) && self.sc().kind != Kind::Module { return err(x.line, x.col, format!("name '\u{1}{n}\u{2}' is assigned to before global declaration")) }
-                if self.sc().used.contains(n) && self.sc().kind != Kind::Module { return err(x.line, x.col, format!("name '\u{1}{n}\u{2}' is used prior to global declaration")) }
+                if self.sc().bound.contains(n) { return err(x.line, x.col, format!("name '\u{1}{n}\u{2}' is assigned to before global declaration")) }
+                if self.sc().used.contains(n) { return err(x.line, x.col, format!("name '\u{1}{n}\u{2}' is used prior to global declaration")) }
                 self.sc().globals.insert(*n);
             },
             Sk::Nonlocal(ns) => for n in ns {
@@ -524,14 +531,15 @@ impl Scopes {
             Ek::Lambda(f) => self.func(f)?,
             Ek::IfExp(t) => { self.expr(&t.0)?; self.expr(&t.1)?; self.expr(&t.2)? }
             Ek::Comp(c) => {
-                self.expr(&c.gens[0].iter)?;
+                self.comp_iter(&c.gens[0].iter)?;
+                let kind = self.comp_kind.replace(c.kind);
                 let own = c.kind == CompKind::Gen && !self.eaten.contains(&c.id);
                 let nest = self.nest;
                 if c.kind == CompKind::Gen && !own { self.nest += 1 }
                 let old = self.push(c.id, if own { Kind::Func } else { Kind::Comp });
                 if own { self.bind(s::dot0) }
                 for (i, g) in c.gens.iter().enumerate() {
-                    if i > 0 { self.expr(&g.iter)? }
+                    if i > 0 { self.comp_iter(&g.iter)? }
                     self.target(&g.target)?;
                     for x in &g.ifs { self.expr(x)? }
                 }
@@ -539,14 +547,17 @@ impl Scopes {
                 if let Some(v) = &c.val { self.expr(v)? }
                 self.nest = nest;
                 self.cur = old;
+                self.comp_kind = kind;
             }
             Ek::Yield(x) => {
                 if !self.in_func() { return err(e.line, e.col, "'yield' outside function") }
+                self.no_yield(e)?;
                 self.mark_yield();
                 if let Some(x) = x { self.expr(x)? }
             }
             Ek::YieldFrom(x) => {
                 if !self.in_func() { return err(e.line, e.col, "'yield from' outside function") }
+                self.no_yield(e)?;
                 self.mark_yield();
                 self.expr(x)?;
             }
@@ -555,6 +566,7 @@ impl Scopes {
                 self.expr(x)?;
             }
             Ek::Walrus(n, v) => {
+                if self.in_iter { return err(e.line, e.col, "assignment expression cannot be used in a comprehension iterable expression") }
                 self.expr(v)?;
                 // binds in the nearest scope that is not a comprehension
                 let cur = self.cur;
@@ -562,8 +574,10 @@ impl Scopes {
                 while let Some(sc) = self.m.get(&p) {
                     let comp = sc.kind == Kind::Comp || (sc.kind == Kind::Func && sc.bound.contains(&s::dot0));
                     if !comp { break }
+                    if sc.bound.contains(n) { return err(e.line, e.col, format!("assignment expression cannot rebind comprehension iteration variable '\u{1}{n}\u{2}'")) }
                     p = sc.parent;
                 }
+                if p != cur && self.m.get(&p).is_some_and(|sc| sc.kind == Kind::Class) { return err(e.line, e.col, "assignment expression within a comprehension cannot be used in a class body") }
                 self.cur = p;
                 self.bind(*n);
                 self.sc().has_walrus = true;
@@ -573,6 +587,19 @@ impl Scopes {
             }
         }
         Ok(())
+    }
+    /// The iterable of a comprehension: no `:=` anywhere in it.
+    fn comp_iter(&mut self, e: &E) -> C<()> {
+        let old = std::mem::replace(&mut self.in_iter, true);
+        let r = self.expr(e);
+        self.in_iter = old;
+        r
+    }
+    /// `yield` stands right in a comprehension (not in its first iterable, which runs outside).
+    fn no_yield(&mut self, e: &E) -> C<()> {
+        if !self.m.get(&self.cur).is_some_and(|sc| sc.kind == Kind::Comp || sc.bound.contains(&s::dot0)) { return Ok(()) }
+        let k = match self.comp_kind { Some(CompKind::List) => "list comprehension", Some(CompKind::Set) => "set comprehension", Some(CompKind::Dict) => "dict comprehension", _ => "generator expression" };
+        err(e.line, e.col, format!("'yield' inside {k}"))
     }
     fn in_func(&self) -> bool {
         let mut p = self.cur;
@@ -669,6 +696,8 @@ enum Block<'a> {
     With { m: Reg, is_async: bool, seg: Seg },
     /// An `except` body: leaving pops the handled exception (and unbinds its name).
     Handling { name: Option<Sym> },
+    /// The body of an `except*` clause: no jump may leave it.
+    Star,
 }
 #[derive(Clone, Copy)]
 struct Seg { start: Option<u32>, target: u32, reg: Reg, depth: u16, handling: u16 }
@@ -727,7 +756,7 @@ pub fn compile(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) 
 
 fn compile_inner(body: &[S], names: &mut Interner, globals: Vec<Sym>, opts: Opts) -> C<Unit> {
     let scan = |no, own| -> C<Scopes> {
-        let mut sc = Scopes { m: HashMap::default(), order: vec![], cur: 0, eaten: HashSet::default(), no, own, nest: 0 };
+        let mut sc = Scopes { m: HashMap::default(), order: vec![], cur: 0, eaten: HashSet::default(), no, own, nest: 0, comp_kind: None, in_iter: false };
         sc.push(0, Kind::Module);
         sc.cur = 0;
         sc.body(body)?;
@@ -910,6 +939,8 @@ impl<'a> Gen<'a, '_> {
         Ok(Var::Global(self.global(n)?))
     }
 
+    /// A name in a class body that an object from `__prepare__` may know.
+    fn asks(&self, n: Sym) -> bool { let f = self.fr(); let sc = &self.sc.m[&f.scope]; sc.prepared && f.comps.is_empty() && !sc.globals.contains(&n) }
     /// Read a name as an operand. `later`: other operands run before it is used.
     fn read(&mut self, n: Sym, later: bool) -> C<Reg> {
         match self.var(n)? {
@@ -927,6 +958,7 @@ impl<'a> Gen<'a, '_> {
                 Ok(r)
             }
             Var::Cell(c) => { let d = self.tmp()?; self.op(Op::LoadDeref { d, c }); Ok(d) }
+            Var::Global(_) if self.asks(n) => { let d = self.tmp()?; self.op(Op::LoadName { d, n }); Ok(d) }
             Var::Global(g) => {
                 if later { let d = self.tmp()?; self.op(Op::Mov { d, a: g }); return Ok(d) }
                 Ok(g)
@@ -948,7 +980,8 @@ impl<'a> Gen<'a, '_> {
             Var::Reg(r) => { self.op(Op::Unset { r }); self.fun().bound.remove(&r); }
             Var::Cell(c) => self.op(Op::DelDeref { c, n: 0 }),
             Var::Global(g) => self.op(Op::Unset { r: g }),
-            Var::Name => self.op(Op::Unset { r: GLOBAL - 1 }),
+            // (it is `name = None; del name`: the body may have deleted it)
+            Var::Name => { let a = self.konst(K::None)?; self.op(Op::StoreName { a, n }); self.op(Op::DelName { n }) }
         }
         Ok(())
     }
@@ -2140,6 +2173,7 @@ impl<'a> Gen<'a, '_> {
                 Block::Finally { body, .. } => { let body: &'a [S] = body; let m = self.mark(); self.stmts(body)?; self.release(m) }
                 Block::With { m, is_async, .. } => { let (m, a) = (*m, *is_async); self.with_exit(m, None, a)?; }
                 Block::Handling { name } => { let name = *name; self.op(Op::PopExc); if let Some(n) = name { self.unbind(n)? } }
+                Block::Star => return self.fail("'break', 'continue' and 'return' cannot appear in an except* block"),
                 _ => {}
             }
             saved.push(b);
@@ -2210,8 +2244,17 @@ impl<'a> Gen<'a, '_> {
                 self.op(Op::ExcMatch { d, e: r, t: ty });
                 self.op(Op::JF { a: d, t: next });
             }
-            if let Some(n) = h.name { self.store(n, r)? }
+            // (the name goes also when the body raises)
+            let mut left = None;
+            if let Some(n) = h.name {
+                self.store(n, r)?;
+                let x = self.tmp()?;
+                let seg = self.open(x);
+                self.fun().blocks.push(Block::Except { seg });
+                left = Some((n, x, seg));
+            }
             self.stmts(&h.body)?;
+            if left.is_some() { self.pop_seg() }
             self.release(m);
             self.fun().blocks.pop();
             if let Some(n) = h.name { self.unbind(n)? }
@@ -2221,6 +2264,12 @@ impl<'a> Gen<'a, '_> {
             }
             self.op(Op::PopExc);
             self.op(Op::Jmp { t: end });
+            if let Some((n, x, seg)) = left {
+                self.here(seg.target);
+                self.unbind(n)?;
+                self.op(Op::PopExc);
+                self.op(Op::Reraise { a: x });
+            }
             self.here(next);
         }
         self.op(Op::PopExc);
@@ -2250,10 +2299,12 @@ impl<'a> Gen<'a, '_> {
             self.op(Op::PushExc { a: d });
             self.fun().blocks.push(Block::Handling { name: h.name });
             if let Some(n) = h.name { self.store(n, d)? }
+            self.fun().blocks.push(Block::Star);
             let seg = self.open(x);
             self.fun().blocks.push(Block::Except { seg });
             self.stmts(&h.body)?;
             self.pop_seg();
+            self.fun().blocks.pop();
             self.op(Op::Jmp { t: done });
             self.here(seg.target);
             self.op(Op::ListAppend { l, a: x });
@@ -2338,9 +2389,11 @@ impl<'a> Gen<'a, '_> {
         self.expr_to(e, subj)?;
         let end = self.label();
         let start = self.fr().bound.clone();
-        for c in cases {
+        for (i, c) in cases.iter().enumerate() {
             let next = self.label();
             self.at(c.line, c.col);
+            if i + 1 < cases.len() && c.guard.is_none() { if let Some(t) = takes_all(&c.pat) { return self.fail(format!("{t} makes remaining patterns unreachable")) } }
+            if let Err(t) = binds(&c.pat) { return self.fail(t) }
             self.fun().bound = start.clone();
             let m = self.mark();
             self.pattern(&c.pat, subj, next)?;
@@ -2440,6 +2493,45 @@ impl<'a> Gen<'a, '_> {
         }
         Ok(())
     }
+}
+
+/// What makes a pattern match everything.
+fn takes_all(p: &Pat) -> Option<String> {
+    match p {
+        Pat::Wild => Some("wildcard".into()),
+        Pat::Capture(n) => Some(format!("name capture '\u{1}{n}\u{2}'")),
+        Pat::As(p, _) => takes_all(p),
+        Pat::Or(ps) => ps.last().and_then(takes_all),
+        _ => None,
+    }
+}
+/// The names a pattern binds, or what is wrong with them.
+fn binds(p: &Pat) -> Result<Vec<Sym>, String> {
+    let mut v: Vec<Sym> = vec![];
+    let mut add = |xs: Vec<Sym>| -> Result<(), String> { for n in xs { if v.contains(&n) { return Err(format!("multiple assignments to name '\u{1}{n}\u{2}' in pattern")) } v.push(n) } Ok(()) };
+    match p {
+        Pat::Wild | Pat::Value(_) | Pat::Star(None) => {}
+        Pat::Capture(n) | Pat::Star(Some(n)) => add(vec![*n])?,
+        Pat::As(p, n) => { add(binds(p)?)?; add(vec![*n])? }
+        Pat::Seq(ps) => for p in ps { add(binds(p)?)? },
+        Pat::Map(ps, rest) => { for (_, p) in ps { add(binds(p)?)? } if let Some(n) = rest { add(vec![*n])? } }
+        Pat::Class(_, ps, kw) => {
+            for (i, (n, _)) in kw.iter().enumerate() { if kw[..i].iter().any(|k| k.0 == *n) { return Err(format!("attribute name repeated in class pattern: \u{1}{n}\u{2}")) } }
+            for p in ps.iter().chain(kw.iter().map(|k| &k.1)) { add(binds(p)?)? }
+        }
+        Pat::Or(ps) => {
+            let mut all: Vec<Vec<Sym>> = vec![];
+            for (i, p) in ps.iter().enumerate() {
+                if i + 1 < ps.len() { if let Some(t) = takes_all(p) { return Err(format!("{t} makes remaining patterns unreachable")) } }
+                let mut b = binds(p)?;
+                b.sort_unstable();
+                if all.first().is_some_and(|a| *a != b) { return Err("alternative patterns bind different names".into()) }
+                all.push(b);
+            }
+            add(all.swap_remove(0))?
+        }
+    }
+    Ok(v)
 }
 
 /// Whether a block never falls through.

@@ -1,0 +1,15 @@
+False
+False
+ExceptionGroup('', [OSError(4), ExceptionGroup('h', [TypeError(3)])])
+1
+['c']
+BaseExceptionGroup('', (KeyboardInterrupt('k'),))
+caught
+KeyError('k')
+1
+done
+closed
+closed
+7
+KeyError(1)
+True False

@@ -20,6 +20,8 @@ pub fn dunders(op: BinOp) -> (Sym, Sym, Sym) {
         BinOp::Or => (s::__or__, s::__ror__, s::__ior__), BinOp::Xor => (s::__xor__, s::__rxor__, s::__ixor__), BinOp::Shl => (s::__lshift__, s::__rlshift__, s::__ilshift__), BinOp::Shr => (s::__rshift__, s::__rrshift__, s::__irshift__),
     }
 }
+/// Whether `n` is the method of an operator or a comparison.
+pub fn is_operator(n: Sym) -> bool { matches!(n, s::__eq__ | s::__ne__ | s::__lt__ | s::__le__ | s::__gt__ | s::__ge__) || dunder_op(n).is_some() }
 /// The operator of a dunder name: (operator, reflected).
 pub fn dunder_op(n: Sym) -> Option<(BinOp, bool)> {
     const OPS: [BinOp; 13] = [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::FloorDiv, BinOp::Mod, BinOp::Pow, BinOp::MatMul, BinOp::And, BinOp::Or, BinOp::Xor, BinOp::Shl, BinOp::Shr];
@@ -154,15 +156,27 @@ impl Vm<'_> {
         if let (Val::Inst(_) | Val::Class(_), _) | (_, Val::Inst(_) | Val::Class(_)) = (a, b) {
             let (first, other) = if self.subclass_first(a, b, s::__eq__) { (b, a) } else { (a, b) };
             for (x, y) in [(first, other), (other, first)].into_iter().skip(second as usize) {
-                if let Some(r) = self.call_dunder(x, s::__eq__, std::slice::from_ref(y))? { if !matches!(r, Val::NotImpl) { return Ok(r) } }
+                if let Some(r) = self.call_dunder(x, s::__eq__, std::slice::from_ref(y))? { if !matches!(r, Val::NotImpl) { return Ok(r) } } else if self.native_knows(x, y) { break }
             }
             let (x, y) = (a.base(), b.base());
-            if matches!(x, Val::Inst(_) | Val::Class(_)) || matches!(y, Val::Inst(_) | Val::Class(_)) { return Ok(Val::bool(a.is(b))) }
+            // (what a class says itself stands for the method of the type below it)
+            let said = self.dunder(a, s::__eq__).is_some() && self.dunder(b, s::__eq__).is_some();
+            if said || matches!(x, Val::Inst(_) | Val::Class(_)) || matches!(y, Val::Inst(_) | Val::Class(_)) { return Ok(Val::bool(a.is(b))) }
             let (x, y) = (x.clone(), y.clone());
             return self.rich_eq(&x, &y);
         }
         if let (Val::Other(x), _) | (_, Val::Other(x)) = (a, b) { if matches!(x.o, Other::Nd(_)) { return crate::nd::compare(self, CmpOp::Eq, a, b) } }
         self.native_eq(a, b).map(Val::bool)
+    }
+    /// `x` is made from a built-in type that can compare itself with `y`, so nobody else is asked.
+    fn native_knows(&self, x: &Val, y: &Val) -> bool {
+        let (p, q) = (x.base(), y.base());
+        if !matches!(x, Val::Inst(_)) && !matches!(y, Val::Inst(_)) || matches!(p, Val::Inst(_) | Val::Class(_)) || matches!(q, Val::Inst(_) | Val::Class(_)) { return false }
+        match (p.num(), q.num()) { (Some(Num::F(_)), Some(_)) => true, (Some(_), Some(Num::F(_))) => false, (Some(_), Some(_)) => true, (None, None) => bt(p) == bt(q), _ => false }
+    }
+    /// Whether the reflected method `n` of `b` is asked before the method of `a`.
+    pub fn right_first(&mut self, a: &Val, b: &Val, n: Sym) -> bool {
+        (self.reflected_first(a, b, n) || matches!((a, b), (x, Val::Inst(y)) if !matches!(x, Val::Inst(_)) && matches!(&y.load, Load::Val(v) if bt(v) == bt(x)))) && self.dunder(b, n).is_some()
     }
     fn reflected_first(&self, a: &Val, b: &Val, n: Sym) -> bool {
         let (Val::Inst(x), Val::Inst(y)) = (a, b) else { return false };
@@ -173,8 +187,12 @@ impl Vm<'_> {
     }
     /// The same for comparisons: also when the subclass inherits the method.
     fn subclass_first(&self, a: &Val, b: &Val, n: Sym) -> bool {
-        let (Val::Inst(x), Val::Inst(y)) = (a, b) else { return false };
-        let (x, y) = (x.cls(), y.cls());
+        let (x, y) = match (a, b) {
+            (Val::Inst(x), Val::Inst(y)) => (x.cls(), y.cls()),
+            // (a class made from the type of a plain value)
+            (x, Val::Inst(y)) => return matches!(&y.load, Load::Val(v) if bt(v) == bt(x)) && self.class_get(&y.cls(), n).is_some(),
+            _ => return false,
+        };
         !Rc::ptr_eq(&x, &y) && y.is_sub(&x) && self.class_get(&y, n).is_some()
     }
     /// `a != b` where a class has a say: each side is asked for `__ne__`, or else for the opposite
@@ -248,6 +266,7 @@ impl Vm<'_> {
                 (Other::ByteArray(p), Val::Bytes(q)) => { self.tick(q.len() as u64 / 256)?; *p.borrow() == **q }
                 (Other::Memory(m), Val::Bytes(q)) => !m.released.get() && { self.room(q.len())?; m.bytes() == **q },
                 (Other::View(..), Val::Set(q)) => { let q = q.clone(); let p = self.to_set(&Val::Other(x.clone()))?; return self.native_eq(&Val::Set(p), &Val::Set(q)) }
+                (Other::Proxy(p), _) => { let p = p.clone(); return self.nested(|vm| vm.eq(&p, y)) }
                 (Other::Dtype(_), _) => { let r = crate::nd::dtype_eq(self, a, b)?; return self.truth(&r) }
                 _ => false,
             },
@@ -264,9 +283,21 @@ impl Vm<'_> {
     pub fn compare_rest(&mut self, op: CmpOp, a: &Val, b: &Val) -> R<Val> {
         if op == CmpOp::Eq { return self.rich_eq_from(a, b, true) }
         if op == CmpOp::Ne { return self.rich_ne(a, b, true) }
-        let (_, rd, text) = cmp_dunder(op);
+        let (_, rd, _) = cmp_dunder(op);
         if let Some(r) = self.call_dunder(b, rd, std::slice::from_ref(a))? { if !matches!(r, Val::NotImpl) { return Ok(r) } }
-        self.no_order(text, a, b)
+        self.native_order(op, a, b)
+    }
+    /// The order of the built-in values below `a` and `b`, when no class said something.
+    fn native_order(&mut self, op: CmpOp, a: &Val, b: &Val) -> R<Val> {
+        let (d, rd, text) = cmp_dunder(op);
+        let (x, y) = (a.base(), b.base());
+        let said = self.dunder(a, d).is_some() && self.dunder(b, rd).is_some();
+        if said || matches!(x, Val::Inst(_) | Val::Class(_)) || matches!(y, Val::Inst(_) | Val::Class(_)) { return self.no_order(text, a, b) }
+        let (x, y) = (x.clone(), y.clone());
+        let r = self.compare(op, &x, &y);
+        // (the text names the classes, not the built-in types below them)
+        if let Err(e) = &r { if std::mem::discriminant(&x) != std::mem::discriminant(&y) && self.is_exc(e, s::TypeError) { return self.no_order(text, a, b) } }
+        r
     }
     pub fn compare(&mut self, op: CmpOp, a: &Val, b: &Val) -> R<Val> {
         if matches!(op, CmpOp::Ne | CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge) && (matches!(a, Val::Inst(_) | Val::Other(_)) || matches!(b, Val::Inst(_) | Val::Other(_))) {
@@ -290,18 +321,12 @@ impl Vm<'_> {
             _ => {}
         }
         if let (Some(x), Some(y)) = (a.num(), b.num()) { if !matches!((a, b), (Val::Inst(_), _) | (_, Val::Inst(_))) { return Ok(Val::bool(num_cmp(&x, &y).is_some_and(|o| ord_ok(op, o)))) } }
-        let (d, rd, text) = cmp_dunder(op);
+        let (d, rd, _) = cmp_dunder(op);
         if let (Val::Inst(_) | Val::Class(_), _) | (_, Val::Inst(_) | Val::Class(_)) = (a, b) {
             let swap = self.subclass_first(a, b, rd);
             let tries = if swap { [(b, rd, a), (a, d, b)] } else { [(a, d, b), (b, rd, a)] };
-            for (x, n, y) in tries { if let Some(r) = self.call_dunder(x, n, std::slice::from_ref(y))? { if !matches!(r, Val::NotImpl) { return Ok(r) } } }
-            let (x, y) = (a.base(), b.base());
-            if matches!(x, Val::Inst(_) | Val::Class(_)) || matches!(y, Val::Inst(_) | Val::Class(_)) { return self.no_order(text, a, b) }
-            let (x, y) = (x.clone(), y.clone());
-            let r = self.compare(op, &x, &y);
-            // (the text names the classes, not the built-in types below them)
-            if let Err(e) = &r { if std::mem::discriminant(&x) != std::mem::discriminant(&y) && self.is_exc(e, s::TypeError) { return self.no_order(text, a, b) } }
-            return r;
+            for (x, n, y) in tries { if let Some(r) = self.call_dunder(x, n, std::slice::from_ref(y))? { if !matches!(r, Val::NotImpl) { return Ok(r) } } else if self.native_knows(x, y) { break } }
+            return self.native_order(op, a, b);
         }
         match (a, b) {
             (Val::Str(x), Val::Str(y)) => { if !x.brief(y) { self.toil(x.s.len().min(y.s.len()))? } return Ok(Val::bool(ord_ok(op, x.s.cmp(&y.s)))) }
@@ -321,7 +346,7 @@ impl Vm<'_> {
             },
             _ => {}
         }
-        self.no_order(text, a, b)
+        self.no_order(cmp_dunder(op).2, a, b)
     }
     fn no_order<T>(&mut self, op: &str, a: &Val, b: &Val) -> R<T> { let (x, y) = (self.tp_name(a), self.tp_name(b)); self.type_err(format!("'{op}' not supported between instances of '{x}' and '{y}'")) }
     fn seq_cmp(&mut self, op: CmpOp, x: &[Val], y: &[Val]) -> R<Val> {
@@ -764,11 +789,14 @@ impl Vm<'_> {
             if let Some(v) = crate::nd::binop_inst(self, op, a, b, inplace)? { return Ok(v) }
             return self.inst_binop(op, a, b, inplace)
         }
-        if let Some(v) = self.native_binop(op, a, b, inplace)? { return Ok(v) }
-        if let (Val::Class(_), _) | (_, Val::Class(_)) = (a, b) {
+        let class = matches!(a, Val::Class(c) if c.meta.is_some()) || matches!(b, Val::Class(c) if c.meta.is_some());
+        if !class { if let Some(v) = self.native_binop(op, a, b, inplace)? { return Ok(v) } }
+        if class {
             let (d, r, _) = dunders(op);
             if let Some(v) = self.call_dunder(a, d, std::slice::from_ref(b))? { if !matches!(v, Val::NotImpl) { return Ok(v) } }
             if let Some(v) = self.call_dunder(b, r, std::slice::from_ref(a))? { if !matches!(v, Val::NotImpl) { return Ok(v) } }
+            // (`C | None` makes a type)
+            if let Some(v) = self.native_binop(op, a, b, inplace)? { return Ok(v) }
         }
         self.bad_operands(op, a, b, inplace)
     }
@@ -785,7 +813,9 @@ impl Vm<'_> {
     }
     fn bad_operands<T>(&mut self, op: BinOp, a: &Val, b: &Val, inplace: bool) -> R<T> {
         let (x, y) = (self.type_name(a), self.type_name(b));
-        if op == BinOp::Add {
+        // (a method of the class itself was asked: the text of the built-in type is not for it)
+        let own = matches!(a, Val::Inst(_)) && self.dunder(a, dunders(op).0).is_some();
+        if op == BinOp::Add && !own {
             match a.base() {
                 Val::Str(_) if !inplace || true => return self.type_err(format!("can only concatenate str (not \"{y}\") to str")),
                 Val::List(_) if !inplace => return self.type_err(format!("can only concatenate list (not \"{y}\") to list")),
@@ -795,7 +825,7 @@ impl Vm<'_> {
                 _ => {}
             }
         }
-        if op == BinOp::Mul { for (p, q) in [(a, &y), (b, &x)] { if matches!(p.base(), Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Bytes(_)) { return self.type_err(format!("can't multiply sequence by non-int of type '{q}'")) } } }
+        if op == BinOp::Mul { for (p, q) in [(a, &y), (b, &x)].into_iter().skip(own as usize) { if matches!(p.base(), Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Bytes(_)) { return self.type_err(format!("can't multiply sequence by non-int of type '{q}'")) } } }
         let t = if op == BinOp::Pow { "** or pow()".to_string() } else { op_text(op).to_string() };
         let (x, y) = (self.tp_name(a), self.tp_name(b));
         let eq = if inplace { if op == BinOp::Pow { return self.type_err(format!("unsupported operand type(s) for **=: '{x}' and '{y}'")) } "=" } else { "" };
@@ -808,10 +838,27 @@ impl Vm<'_> {
         if inplace && from == 0 { if let Some(v) = self.call_dunder(a, i, std::slice::from_ref(b))? { if !matches!(v, Val::NotImpl) { return Ok(v) } } }
         let same = match (a, b) { (Val::Inst(x), Val::Inst(y)) => Rc::ptr_eq(&x.cls(), &y.cls()), _ => false };
         // a subclass on the right goes first
-        let first = from < 2 && !same && (self.reflected_first(a, b, r) || matches!((a, b), (x, Val::Inst(y)) if !matches!(x, Val::Inst(_)) && matches!(&y.load, Load::Val(v) if bt(v) == bt(x)))) && self.dunder(b, r).is_some();
+        let first = from < 2 && !same && self.right_first(a, b, r);
+        let (own, other) = (self.dunder(a, d).is_some(), self.dunder(b, r).is_some());
+        // a list, set or dict class without an in-place method of its own has the one of the type
+        if inplace && matches!(a, Val::Inst(_)) && self.dunder(a, i).is_none() && from == 0 && match a.base() { Val::List(_) | Val::Set(_) | Val::Dict(_) => true, Val::Other(o) => matches!(o.o, Other::Deque(..) | Other::ByteArray(_)), _ => false } && !matches!(b.base(), Val::Inst(_)) {
+            let (x, y) = (a.base().clone(), b.base().clone());
+            if let Some(v) = self.native_binop(op, &x, &y, true)? { return Ok(if v.is(&x) { a.clone() } else { v }) }
+        }
         if first { if let Some(v) = self.call_dunder(b, r, std::slice::from_ref(a))? { if !matches!(v, Val::NotImpl) { return Ok(v) } } }
         if from < 2 { if let Some(v) = self.call_dunder(a, d, std::slice::from_ref(b))? { if !matches!(v, Val::NotImpl) { return Ok(v) } } }
+        // the operator of the type below `a` comes before the right side
+        // (but a sequence joins and repeats only after every method was asked)
+        let seq = matches!(op, BinOp::Add | BinOp::Mul) && a.base().num().is_none();
+        let early = !own && other && !first && !seq && !matches!(a.base(), Val::Inst(_));
+        if early { if let Some(v) = self.inst_native(op, a, b, inplace)? { return Ok(v) } }
         if !first && !same { if let Some(v) = self.call_dunder(b, r, std::slice::from_ref(a))? { if !matches!(v, Val::NotImpl) { return Ok(v) } } }
+        // (a method that answered NotImplemented stands for the one of the type)
+        if !early && !(own && (same || other || seq)) { if let Some(v) = self.inst_native(op, a, b, inplace)? { return Ok(v) } }
+        self.bad_operands(op, a, b, inplace)
+    }
+    /// The operator of the built-in values below `a` and `b`.
+    fn inst_native(&mut self, op: BinOp, a: &Val, b: &Val, inplace: bool) -> R<Option<Val>> {
         let (mut x, mut y) = (a.base().clone(), b.base().clone());
         let seq = |v: &Val| matches!(v, Val::Str(_) | Val::List(_) | Val::Tuple(_) | Val::Bytes(_)) || matches!(v, Val::Other(o) if matches!(o.o, Other::ByteArray(_) | Other::Deque(..)));
         if op == BinOp::Mul && seq(&x) && matches!(y, Val::Inst(_)) && self.dunder(b, s::__index__).is_some() { y = Val::Int(self.index(b)?) }
@@ -819,15 +866,21 @@ impl Vm<'_> {
         if !matches!(x, Val::Inst(_)) && (!matches!(y, Val::Inst(_)) || (op == BinOp::Mod && matches!(x, Val::Str(_) | Val::Bytes(_)))) {
             if let Some(v) = self.native_binop(op, &x, &y, inplace)? {
                 // an in-place change of a list/set/dict subclass keeps the object
-                if inplace && v.is(&x) && !matches!(x, Val::Int(_) | Val::Str(_) | Val::Float(_) | Val::Tuple(_)) { return Ok(a.clone()) }
-                return Ok(v);
+                if inplace && v.is(&x) && !matches!(x, Val::Int(_) | Val::Str(_) | Val::Float(_) | Val::Tuple(_)) { return Ok(Some(a.clone())) }
+                return Ok(Some(v));
             }
         }
-        self.bad_operands(op, a, b, inplace)
+        Ok(None)
     }
 
     /// Binary operators of native values. `None`: not defined for these types.
     pub fn native_binop(&mut self, op: BinOp, a: &Val, b: &Val, inplace: bool) -> R<Option<Val>> {
+        if op == BinOp::Or && !inplace {
+            // (a read-only view stands for its mapping)
+            let under = |v: &Val| match v { Val::Other(o) => match &o.o { Other::Proxy(p) => Some(p.clone()), _ => None }, _ => None };
+            let (p, q) = (under(a), under(b));
+            if p.is_some() || q.is_some() { return self.nested(|vm| vm.binop(op, p.as_ref().unwrap_or(a), q.as_ref().unwrap_or(b), false)).map(Some) }
+        }
         if let (Val::Other(x), _) | (_, Val::Other(x)) = (a, b) { if matches!(x.o, Other::Nd(_)) { return crate::nd::binop(self, op, a, b, inplace) } }
         if crate::cplx::is(a).is_some() || crate::cplx::is(b).is_some() { return crate::cplx::binop(self, op, a, b) }
         if let (Some(x), Some(y)) = (a.num(), b.num()) {
@@ -1289,7 +1342,7 @@ impl Vm<'_> {
     }
     /// `format(v, spec)`.
     pub fn format(&mut self, v: &Val, spec: &str) -> R<Val> {
-        if let Val::Inst(_) = v { if let Some(r) = self.call_dunder(v, s::__format__, &[Val::str(spec)])? { return if r.as_str().is_some() { Ok(r) } else { let t = self.type_name(&r); self.type_err(format!("__format__ must return a str, not {t}")) } } }
+        if let Val::Inst(_) | Val::Class(_) = v { if let Some(r) = self.call_dunder(v, s::__format__, &[Val::str(spec)])? { return if r.as_str().is_some() { Ok(r) } else { let t = self.type_name(&r); self.type_err(format!("__format__ must return a str, not {t}")) } } }
         if spec.is_empty() { return self.str(v).map(Val::Str) }
         if let Val::Other(o) = v { if matches!(o.o, Other::Nd(_)) { return crate::nd::format(self, v, spec) } }
         let own = v;
@@ -1504,11 +1557,16 @@ impl Vm<'_> {
         Ok((a, b, c))
     }
     pub fn span(&mut self, x: &SliceObj, n: usize) -> R<(i64, i64, usize)> { let (a, b, c) = self.slice_args(x)?; Ok(slice_span(n, a, b, c)) }
+    /// What `i.__index__()` answered, as a position.
+    fn fit_index(&mut self, i: &Val, r: &Val) -> R<i64> {
+        if let Some(Num::B(_)) = r.num() { let t = self.type_name(i); return self.err(s::IndexError, format!("cannot fit '{t}' into an index-sized integer")) }
+        self.index(r)
+    }
     fn seq_index(&mut self, i: &Val, n: usize, what: &str, verb: &str) -> R<usize> {
         let k = match i.num() {
             Some(Num::I(k)) => k,
             Some(Num::B(_)) => return self.err(s::IndexError, "cannot fit 'int' into an index-sized integer"),
-            _ => match self.call_dunder(i, s::__index__, &[])? { Some(r) => self.index(&r)?, None => { if let Val::Other(o) = i { if matches!(o.o, Other::Nd(_)) { let k = self.index(i)?; return self.seq_index(&Val::Int(k), n, what, verb) } } let t = self.type_name(i); return self.type_err(if what == "string" { format!("string indices must be integers, not '{t}'") } else { format!("{} indices must be integers or slices, not {t}", if what == "range object" { "range" } else { what }) }) } },
+            _ => match self.call_dunder(i, s::__index__, &[])? { Some(r) => self.fit_index(i, &r)?, None => { if let Val::Other(o) = i { if matches!(o.o, Other::Nd(_)) { let k = self.index(i)?; return self.seq_index(&Val::Int(k), n, what, verb) } } let t = self.type_name(i); return self.type_err(if what == "string" { format!("string indices must be integers, not '{t}'") } else { format!("{} indices must be integers or slices, not {t}", if what == "range object" { "range" } else { what }) }) } },
         };
         let p = if k < 0 { k + n as i64 } else { k };
         if p < 0 || p >= n as i64 { return self.err(s::IndexError, format!("{what} {verb}index out of range")) }
@@ -1520,7 +1578,7 @@ impl Vm<'_> {
         if !match o { Val::List(_) => true, Val::Other(x) => matches!(x.o, Other::Deque(..) | Other::ByteArray(_) | Other::Memory(_)), _ => false } { return Ok(None) }
         let user = |v: &Val| matches!(v, Val::Inst(_) | Val::Class(_));
         match i {
-            Val::Inst(_) if i.num().is_none() => match self.call_dunder(i, s::__index__, &[])? { Some(r) => self.index(&r).map(|k| Some(Val::Int(k))), None => Ok(None) },
+            Val::Inst(_) if i.num().is_none() => match self.call_dunder(i, s::__index__, &[])? { Some(r) => self.fit_index(i, &r).map(|k| Some(Val::Int(k))), None => Ok(None) },
             Val::Slice(x) if user(&x.a) || user(&x.b) || user(&x.c) => {
                 let mut one = |v: &Val| -> R<Val> { if !user(v) || v.num().is_some() { return Ok(v.base().clone()) } Ok(match self.call_dunder(v, s::__index__, &[])? { Some(r) if r.num().is_some() => r.base().clone(), _ => return self.type_err(BAD_BOUND) }) };
                 let (a, b, c) = (one(&x.a)?, one(&x.b)?, one(&x.c)?);
@@ -1607,7 +1665,11 @@ impl Vm<'_> {
                 self.chr(c)
             }
             (Val::Range(r), Val::Slice(x)) => { let (a, b, c) = self.slice_args(x)?; let (a, b) = slice_ends(r.len(), a, b, c); let at = |i: i64| (r.start as i128 + i as i128 * r.step as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64; Val::Range(Rc::new(RangeObj { start: at(a), stop: at(b), step: r.step.saturating_mul(c) })) }
-            (Val::Range(r), _) => { let k = self.seq_index(i, r.len() as usize, "range object", "")?; Val::Int(r.at(k as i64)) }
+            (Val::Range(r), _) => {
+                let r = r.clone();
+                let k = match self.seq_index(i, r.len() as usize, "range object", "") { Err(e) if self.is_exc(&e, s::IndexError) => return self.err(s::IndexError, "range object index out of range"), k => k? };
+                Val::Int(r.at(k as i64))
+            }
             (Val::Bytes(b), Val::Slice(x)) => { let sp = self.span(x, b.len())?; self.cut(o, sp)? }
             (Val::Bytes(b), _) => { let k = match self.seq_index(i, b.len(), "byte", "") { Err(e) if self.is_exc(&e, s::IndexError) => return self.err(s::IndexError, "index out of range"), r => r? }; Val::Int(b[k] as i64) }
             (Val::Inst(x), _) => {
@@ -1843,7 +1905,7 @@ impl Vm<'_> {
     pub fn iter(&mut self, v: &Val) -> R<Val> {
         Ok(match v {
             Val::List(l) => Val::iter(It::List(l.clone(), 0)), Val::Tuple(t) => Val::iter(It::Tuple(t.clone(), 0)), Val::Str(t) => Val::iter(It::Str(t.clone(), 0)),
-            Val::Range(r) => Val::iter(It::Range(r.start, r.step, r.len())), Val::Dict(d) => Val::iter(It::Dict(d.clone(), 0, Bt::Keys, d.d.borrow().live)), Val::Set(x) => Val::iter(It::Set(x.clone(), 0, x.t.borrow().used)),
+            Val::Range(r) => Val::iter(It::Range(r.start, r.step, r.len())), Val::Dict(d) => { let n = d.d.borrow().live; Val::iter(It::Dict(d.clone(), 0, Bt::Keys, n, n)) } Val::Set(x) => Val::iter(It::Set(x.clone(), 0, x.t.borrow().used)),
             Val::Bytes(b) => Val::iter(It::Bytes(b.clone(), 0)), Val::Iter(_) => v.clone(), Val::Gen(g) if g.kind == Bt::Generator => v.clone(),
             Val::Inst(i) => {
                 if let Some(m) = self.dunder(v, s::__iter__) {
@@ -1865,7 +1927,7 @@ impl Vm<'_> {
                 Other::Deque(d, _) => Val::iter(It::Deque(o.clone(), 0, d.borrow().len())),
                 Other::ByteArray(_) => Val::iter(It::ByteArray(o.clone(), 0)),
                 Other::Memory(_) => { let Some(b) = self.bytes_of(v) else { return self.value_err("operation forbidden on released memoryview object") }; return self.iter(&Val::bytes(b)) }
-                Other::View(k, d) => Val::iter(It::Dict(d.clone(), 0, *k, d.d.borrow().live)),
+                Other::View(k, d) => { let n = d.d.borrow().live; Val::iter(It::Dict(d.clone(), 0, *k, n, n)) }
                 Other::Proxy(d) => { let d = d.clone(); return self.iter(&d) }
                 Other::StringIO(_) | Other::BytesIO(_) | Other::File(_) | Other::Stream(0 | 3) => Val::iter(It::Lines(o.clone())),
                 Other::Nd(_) => return crate::nd::iter(self, v),
@@ -1903,17 +1965,19 @@ impl Vm<'_> {
             It::ByteArray(o, p) => { let v = if let Other::ByteArray(b) = &o.o { b.borrow().get(*p).map(|b| Val::Int(*b as i64)) } else { None }; *p += v.is_some() as usize; v }
             It::Set(x, p, n) => { let t = x.t.borrow(); if t.used != *n { return None } t.next(*p).map(|j| { *p = j + 1; t.t[j].1.clone() }) }
             It::Deque(o, p, n) => { let Other::Deque(d, _) = &o.o else { return None }; let d = d.borrow(); if d.len() != *n { return None } let v = d.get(*p).cloned(); *p += v.is_some() as usize; v }
-            It::Dict(d, p, kind, n) => {
+            It::Dict(d, p, kind, n, left) => {
                 let t = d.d.borrow();
                 if t.live != *n { return None }
-                t.next(*p).map(|j| { *p = j + 1; let e = &t.e[j]; match kind { Bt::Keys => e.k.clone(), Bt::Values => e.v.clone(), _ => Val::tuple(vec![e.k.clone(), e.v.clone()]) } })
+                let j = t.next(*p);
+                if j.is_some() && *left == 0 { return None }
+                j.map(|j| { *p = j + 1; *left -= 1; let e = &t.e[j]; match kind { Bt::Keys => e.k.clone(), Bt::Values => e.v.clone(), _ => Val::tuple(vec![e.k.clone(), e.v.clone()]) } })
             }
             _ => return None,
         })
     }
     fn is_quick(v: &Val) -> bool {
         let Val::Iter(i) = v else { return false };
-        i.k.try_borrow().is_ok_and(|k| match &*k { It::List(..) | It::Tuple(..) | It::Range(..) | It::Str(..) | It::ListRev(..) | It::Bytes(..) | It::ByteArray(..) => true, It::Dict(d, _, _, n) => d.d.borrow().live == *n, It::Set(x, _, n) => x.t.borrow().used == *n, It::Deque(o, _, n) => matches!(&o.o, Other::Deque(d, _) if d.borrow().len() == *n), _ => false })
+        i.k.try_borrow().is_ok_and(|k| match &*k { It::List(..) | It::Tuple(..) | It::Range(..) | It::Str(..) | It::ListRev(..) | It::Bytes(..) | It::ByteArray(..) => true, It::Dict(d, p, _, n, left) => { let t = d.d.borrow(); t.live == *n && (*left > 0 || t.next(*p).is_none()) } It::Set(x, _, n) => x.t.borrow().used == *n, It::Deque(o, _, n) => matches!(&o.o, Other::Deque(d, _) if d.borrow().len() == *n), _ => false })
     }
     /// `pair` would give a pair, without a change before it is sure of that.
     pub fn pair_ready(&self, i: &Rc<IterObj>) -> bool {
@@ -1923,10 +1987,10 @@ impl Vm<'_> {
     pub fn pair(&mut self, i: &Rc<IterObj>) -> Pair {
         let Ok(mut k) = i.k.try_borrow_mut() else { return Pair::Slow };
         match &mut *k {
-            It::Dict(d, p, Bt::Items, n) => {
+            It::Dict(d, p, Bt::Items, n, left) => {
                 let t = d.d.borrow();
-                if t.live != *n { return Pair::Slow }
-                match t.next(*p) { Some(j) => { *p = j + 1; let e = &t.e[j]; Pair::Two(e.k.clone(), e.v.clone()) } None => Pair::Slow }
+                if t.live != *n || *left == 0 { return Pair::Slow }
+                match t.next(*p) { Some(j) => { *p = j + 1; *left -= 1; let e = &t.e[j]; Pair::Two(e.k.clone(), e.v.clone()) } None => Pair::Slow }
             }
             It::List(l, p) => match l.v.borrow().get(*p) { Some(Val::Tuple(t)) if t.len() == 2 => { *p += 1; Pair::Two(t[0].clone(), t[1].clone()) } _ => Pair::Slow },
             It::Tuple(l, p) => match l.get(*p) { Some(Val::Tuple(t)) if t.len() == 2 => { *p += 1; Pair::Two(t[0].clone(), t[1].clone()) } _ => Pair::Slow },
@@ -1963,13 +2027,14 @@ impl Vm<'_> {
                 It::Bytes(b, p) => { let v = b.get(*p).map(|b| Val::Int(*b as i64)); *p += 1; Go::V(v) }
                 It::ByteArray(o, p) => { let v = if let Other::ByteArray(b) = &o.o { b.borrow().get(*p).map(|b| Val::Int(*b as i64)) } else { None }; *p += 1; Go::V(v) }
                 It::Range(c, st, left) => if *left <= 0 { Go::V(None) } else { let v = *c; *left -= 1; *c = c.wrapping_add(*st); Go::V(Some(Val::Int(v))) },
-                It::Dict(d, p, kind, n) => {
+                It::Dict(d, p, kind, n, left) => {
                     let t = d.d.borrow();
                     if t.live != *n { Go::Changed("dictionary changed size during iteration") } else {
-                        match t.next(*p) { Some(j) => { *p = j + 1; let e = &t.e[j]; Go::V(Some(match kind { Bt::Keys => e.k.clone(), Bt::Values => e.v.clone(), _ => Val::tuple(vec![e.k.clone(), e.v.clone()]) })) } None => Go::V(None) }
+                        match t.next(*p) { Some(_) if *left == 0 => Go::Changed("dictionary keys changed during iteration"), Some(j) => { *p = j + 1; *left -= 1; let e = &t.e[j]; Go::V(Some(match kind { Bt::Keys => e.k.clone(), Bt::Values => e.v.clone(), _ => Val::tuple(vec![e.k.clone(), e.v.clone()]) })) } None => Go::V(None) }
                     }
                 }
-                It::DictRev(d, p, kind) => {
+                It::DictRev(d, _, _, n) if d.d.borrow().live != *n => Go::Changed("dictionary changed size during iteration"),
+                It::DictRev(d, p, kind, _) => {
                     let t = d.d.borrow();
                     let mut r = None;
                     while *p > 0 { *p -= 1; if let Some(e) = t.e.get(*p) { if !e.k.unbound() { r = Some(match kind { Bt::Keys => e.k.clone(), Bt::Values => e.v.clone(), _ => Val::tuple(vec![e.k.clone(), e.v.clone()]) }); break } } }

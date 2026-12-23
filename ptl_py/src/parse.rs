@@ -632,7 +632,7 @@ impl Parser {
 
     fn match_stmt(&mut self) -> P<Sk> {
         self.i += 1;
-        let subject = self.testlist_star()?;
+        let subject = self.testlist(true)?;
         self.need(":")?;
         if !matches!(self.cur(), Tok::Newline) || !matches!(self.at(1), Tok::Indent) { return self.fail("invalid syntax") }
         self.i += 2;
@@ -746,9 +746,12 @@ impl Parser {
     // --------------------------------------------------------------------------------- expressions
 
     /// `a, *b, c` or one expression (also `yield`).
-    pub fn testlist_star(&mut self) -> P<E> {
+    pub fn testlist_star(&mut self) -> P<E> { self.testlist(false) }
+    /// `walrus`: `name := value` may stand here without parentheses.
+    fn testlist(&mut self, walrus: bool) -> P<E> {
         if self.is_kw(s::kw_yield) { return self.yield_expr() }
         let at = self.pos();
+        self.no_walrus(walrus)?;
         let first = self.star_or_named()?;
         if !self.is(",") {
             if matches!(first.k, Ek::Star(_)) && !self.is("=") { return self.fail_at(at.0, at.1, "can't use starred expression here") }
@@ -757,10 +760,15 @@ impl Parser {
         let mut xs = vec![first];
         while self.eat(",") {
             if matches!(self.cur(), Tok::Newline | Tok::End | Tok::Op(")" | "]" | "}" | "=" | ":" | ";")) { break }
+            self.no_walrus(walrus)?;
             xs.push(self.star_or_named()?);
         }
         let hh = hs(&xs);
         self.mk(Ek::Tuple(xs), at, hh)
+    }
+    fn no_walrus(&mut self, ok: bool) -> P<()> {
+        if !ok && matches!((self.cur(), self.at(1)), (Tok::Name(_), Tok::Op(":="))) { self.i += 1; return self.fail("invalid syntax") }
+        Ok(())
     }
     fn star_or_named(&mut self) -> P<E> {
         let at = self.pos();

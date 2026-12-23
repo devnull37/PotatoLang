@@ -452,6 +452,12 @@ What differs from CPython:
   were made or changed later; a change through the dict does change the names. The same is true for a dict
   given to `exec`: it is up to date when `exec` returns, not after later calls of functions
   made there. Built-in functions cannot be replaced through the `builtins` module.
+- **Frames of a traceback** know their name, file and line (`tb_next`, `tb_frame.f_code.co_name`,
+  `tb_lineno`), but no variables: `f_locals` is empty.
+- **`__slots__` and `__dict__` together.** When a class without `__slots__` inherits from one that has
+  them, the values of the slots also show in `__dict__`.
+- **Close to the memory limit** machine code needs up to about 100 KB more than the interpreter, so a program within
+  that distance of the limit can stop with one and not with the other.
 - **Ranges stay below 2^63.** `range` with a larger bound is an `OverflowError`.
 - **Tracebacks have no marks under the source line** (`^^^^`), and a `NameError` does not suggest every
   name that CPython suggests.

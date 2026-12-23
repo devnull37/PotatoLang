@@ -41,6 +41,11 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
   and `sorted` with keys that change the list now give the same results and the same error texts.
   `except*` raises the errors of its handlers together, a deleted global name stays deleted, and a slice
   with an `int` subclass as a bound no longer ends the process.
+  The name of `except ... as name` goes also when the handler raises, `close()` of a generator closes what
+  it delegates to and gives back its value, operators ask built-in and own methods in CPython's order,
+  dicts that change under an iterator behave the same, and wrong `match`, `:=` and `global` statements
+  are syntax errors. New: `sys.exception()`, `tb_next`, `tb_frame`, `anext` with a default, `|` of
+  `ChainMap` and `UserDict`, and objects from `__prepare__`.
 - **Tighter limits.** The price of `s += text` depends only on the lengths, so fuel is the same on every
   run; work on very long texts stays under the clock; memory and depth limits also hold inside machine
   code; and copies of a session no longer share compiled code.
