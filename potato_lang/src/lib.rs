@@ -31,6 +31,11 @@ pub mod yukon;
 pub mod sandbox;
 /// Phase 3: `potato sandbox`, the sandbox on the command line.
 pub mod sandbox_cli;
+/// `potato verify`: property tests, contracts and model checks in the sandbox.
+pub mod verify_cli;
+mod verify_keys;
+/// `potato effects`: what each function of a Python file can touch.
+pub mod effects_cli;
 /// Phase 3: `potato code-mode`, a three-tool Code Mode MCP server over the sandbox.
 pub mod code_mode;
 /// Phase 2: the Python 3 dialect (`Dialect::Python`), lowered onto the Yukon pipeline.

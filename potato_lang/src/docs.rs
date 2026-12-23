@@ -127,8 +127,49 @@ pub fn new_project(path: &Path, force: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// `potato guide`: the agent skill and its cards, in the binary.
+const GUIDE: &[(&str, &str)] = &[
+    ("skill", include_str!("../../skills/ptl/SKILL.md")),
+    ("verify", include_str!("../../skills/ptl/references/verify.md")),
+    ("traps", include_str!("../../skills/ptl/references/traps.md")),
+    ("limits", include_str!("../../skills/ptl/references/limits.md")),
+];
+
+fn guide(args: &[String]) -> i32 {
+    match args {
+        [] => print!("{}", GUIDE[0].1),
+        [topic] if GUIDE.iter().any(|(n, _)| n == topic) => print!("{}", GUIDE.iter().find(|(n, _)| n == topic).map_or("", |g| g.1)),
+        [flag] if matches!(flag.as_str(), "-h" | "--help") => println!("potato guide [TOPIC]: how to use potato, for coding agents; works offline\ntopics: {}", topics()),
+        [flag, dir] if flag == "--install" => {
+            // the skill as files, for agents that read skills from a folder
+            let root = Path::new(dir).join("ptl");
+            let write = || {
+                std::fs::create_dir_all(root.join("references"))?;
+                for (name, text) in GUIDE {
+                    let path = if *name == "skill" { root.join("SKILL.md") } else { root.join("references").join(format!("{name}.md")) };
+                    std::fs::write(path, text)?;
+                }
+                std::io::Result::Ok(())
+            };
+            if let Err(e) = write() {
+                eprintln!("potato guide: cannot write {}: {e}", root.display());
+                return 1;
+            }
+            println!("wrote {}", root.join("SKILL.md").display());
+        }
+        _ => {
+            eprintln!("potato guide: the topics are {} (or --install SKILLS_DIR)", topics());
+            return 2;
+        }
+    }
+    0
+}
+
+fn topics() -> String { GUIDE.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ") }
+
 pub fn dispatch(args: &[String]) -> Option<i32> {
     let cmd = args.first()?.as_str();
+    if cmd == "guide" {return Some(guide(&args[1..]));}
     if !matches!(cmd, "docs" | "spec" | "new" | "plant") {return None;}
     let json = args.iter().any(|s| s == "--json");
     let usage = |msg: &str| {

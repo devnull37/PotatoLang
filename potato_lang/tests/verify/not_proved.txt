@@ -1,0 +1,998 @@
+=== p1
+--- hlp.py
+def norm(x):
+    if type(x) is int:
+        return x
+    return 0
+--- t.py
+from hlp import norm
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert norm(n) == 0
+=== p1a
+--- hlp.py
+def f(x):
+    try:
+        return pow(2, 3, x)
+    except TypeError:
+        return 0
+--- t.py
+from hlp import f
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert f(n) == 0
+=== p1b
+--- hlp.py
+calls = 0
+--- t.py
+import hlp
+def prop_a(n: int):
+    if n > 0: hlp.calls = 1
+    if n * 3 + 1 == -123456789012344: assert hlp.calls == 1
+=== p3
+--- t.py
+def row(cells):
+    return f"{'\t'.join(cells)}"
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert row(["a", "b"]) != "a\tb"
+=== p4
+--- t.py
+def repeat(xs, k):
+    xs *= k
+def prop_a(k: int, n: int):
+    if n * 3 + 1 == 123456789012346 and k == 3:
+        xs = [1, 2]
+        repeat(xs, k)
+        assert len(xs) == 2
+=== p5a
+--- t.py
+class Mod(int):
+    def __radd__(self, other): return 0
+    def __eq__(self, o): return False
+    def __gt__(self, o): return True
+    __hash__ = int.__hash__
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert n + Mod(3) == n + 3
+=== p5b
+--- t.py
+class Mod(int):
+    def __radd__(self, other): return 0
+    def __eq__(self, o): return False
+    def __gt__(self, o): return True
+    __hash__ = int.__hash__
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert n - n + 3 == Mod(3)
+=== p5c
+--- t.py
+class Mod(int):
+    def __radd__(self, other): return 0
+    def __eq__(self, o): return False
+    def __gt__(self, o): return True
+    __hash__ = int.__hash__
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert not (n < Mod(3))
+=== p5d
+--- t.py
+from enum import IntFlag
+class Perm(IntFlag):
+    R = 1
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert not isinstance(n & Perm.R, Perm)
+=== p6a
+--- t.py
+REG = []
+class Meta(type):
+    def __init__(cls, name, bases, space):
+        REG.append(name)
+class Base(metaclass=Meta): pass
+class Child(Base): pass
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(REG) == 1
+=== p6b
+--- t.py
+from enum import Enum
+REG = []
+class Other(Enum):
+    A = 1
+    def __init__(self, v): REG.append(v)
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(REG) == 0
+=== p6c
+--- t.py
+REG = []
+def note(x): REG.append(1); return x
+class Other(note(object)): pass
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(REG) == 0
+=== p6d
+--- t.py
+REG = {}
+class Config:
+    REG['a'] = 1
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(REG) == 0
+=== p6e
+--- plug.py
+REG = []
+class Base:
+    def __init_subclass__(cls): REG.append(cls)
+--- t.py
+from plug import Base, REG
+class Child(Base): pass
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(REG) == 0
+=== p6f
+--- plug.py
+from enum import Enum
+REG = []
+class Base(Enum):
+    def __init__(self, v): REG.append(v)
+--- t.py
+from plug import Base, REG
+class Child(Base):
+    A = 1
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(REG) == 0
+=== p7a
+--- t.py
+it = iter([1, 2, 3])
+HEAD = list(it)
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert sum(it) == 6
+=== p7b
+--- t.py
+from collections import defaultdict
+d = defaultdict(int); FIRST = d[5]
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(d) == 0
+=== p7c
+--- t.py
+class Ids:
+    k = 0
+    @property
+    def next(self):
+        self.k += 1
+        return self.k
+ids = Ids(); FIRST = ids.next
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert ids.next == 1
+=== p7d
+--- t.py
+REG = []
+def note(x): REG.append(1); return x
+ORDER = sorted([3, 1, 2], key=note)
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(REG) == 0
+=== p7e
+--- t.py
+REG = []
+def cache(f): REG.append(f); return f
+@cache
+def other(): pass
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(REG) == 0
+=== p7f
+--- t.py
+REG = []
+class H:
+    def setter(self, f): REG.append(f); return f
+hooks = H()
+@hooks.setter
+def other(): pass
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(REG) == 0
+=== p7h
+--- t.py
+class Num:
+    log = []
+    def __add__(self, o): self.log.append(o); return self
+total = Num()
+total2 = total + 1
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert not Num.log
+=== p7i
+--- t.py
+'''Text.'''
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert not __doc__
+=== p8a
+--- plug_il.py
+from reg_il import REG
+REG.append(1)
+--- reg_il.py
+REG = []
+--- t.py
+from reg_il import REG
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(REG) == 1
+    if n * 3 + 1 == 100000000000000006:
+        import plug_il
+=== p8b
+--- conf.py
+LIMIT = 1
+--- other.py
+import conf
+TWICE = conf.LIMIT * 2
+--- t.py
+import conf
+conf.LIMIT = 5
+import other
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert other.TWICE == 2
+=== p9
+--- t.py
+LIMIT = 10
+if __name__ == '__main__':
+    print('demo')
+else:
+    LIMIT = 20
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert LIMIT == 10
+=== p10a
+--- t.py
+def f(n):
+    ok = True
+    try:
+        pow(2, 3, n)
+        ok = False
+    finally:
+        return ok
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert f(n)
+=== p10b
+--- t.py
+class Quiet:
+    def __enter__(self): return self
+    def __exit__(self, *a): return True
+def f(n):
+    ok = True
+    with Quiet():
+        int.__add__(n, 1); ok = False
+    return ok
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert f(n)
+=== p11a
+--- t.py
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        try: pow(n, 2, 0)
+        except ZeroDivisionError: pass
+=== p11b
+--- t.py
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        try: n % 0
+        except ZeroDivisionError as e: assert str(e) == 'division by zero'
+=== p11c
+--- t.py
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert round(n, 1.0) == n
+=== p12a
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Small = Annotated[int, Between(0, 30)]
+def f(n, k):
+    i = None
+    for i in range(n):
+        assert n >= 0
+    return i is None
+def prop_a(n: Small, k: int):
+    if k * 3 + 1 == 123456789012346: assert f(n, k) is False
+=== p12b
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Small = Annotated[int, Between(0, 30)]
+def f(n, k):
+    for i in range(n + 1):
+        assert n >= 0
+    return type(i) is int
+def prop_a(n: Small, k: int):
+    if k * 3 + 1 == 123456789012346: assert f(n, k) is False
+=== p13a
+--- t.py
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert len(set(map(type, [0, n]))) == 2
+=== p13b
+--- t.py
+from functools import lru_cache
+calls = 0
+@lru_cache(typed=True)
+def f(x):
+    global calls
+    calls += 1
+def prop_a(k: int, n: int):
+    if n * 3 + 1 == 123456789012346 and k == 2:
+        f(k); f(2)
+        assert calls == 2
+=== p14
+--- t.py
+from typing import NamedTuple
+class Vec(NamedTuple):
+    x: int
+    y: int
+    def __rmul__(self, k): return Vec(self.x * k, self.y * k)
+def prop_a(k: int, n: int):
+    if n * 3 + 1 == 123456789012346 and k == 2:
+        assert k * Vec(1, 2) == (1, 2, 1, 2)
+=== p15a
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Small = Annotated[int, Between(0, 30)]
+it = iter([1, 2, 3])
+def g(): return sum(it)
+def f(it): return g() + it
+def loop(n, k):
+    for i in range(n):
+        assert i >= 0
+        t = f(0)
+        if k * 3 + 1 == 123456789012346 and t != 6:
+            raise ValueError
+def prop_a(n: Small, k: int):
+    loop(n, k)
+=== p15b
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Small = Annotated[int, Between(0, 30)]
+def range(n): return [5, 6, 7]
+def loop(n, k):
+    s = 0
+    for i in range(n):
+        assert s >= 0
+        if k * 3 + 1 == 123456789012346 and i == 7 and n < 3:
+            raise ValueError
+def prop_a(n: Small, k: int):
+    loop(n, k)
+=== p16a
+--- t.py
+class Buf:
+    def __init__(self): self.n = 0
+    def write(self, s): self.n += 1
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        b = Buf()
+        print('x', file=b)
+        assert b.n == 0
+=== p16b
+--- t.py
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        print(n, sep=1)
+=== p16c
+--- t.py
+class Loud:
+    def __format__(self, s): raise KeyError
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        try: raise ValueError(f'{Loud()}')
+        except ValueError: pass
+=== p17a
+--- t.py
+def prop_a[T: (int, str)](x: T):
+    assert isinstance(x, int)
+=== p17b
+--- t.py
+from typing import TypeVar
+T = TypeVar('T')
+def prop_a(x: T): assert x - x == 0
+=== p17c
+--- t.py
+from typing import Annotated
+from ptl_verify import Len
+def prop_a(x: Annotated[list, Len(0, 2)]): assert sum(x) == sum(x[::-1])
+=== p17d
+--- t.py
+def prop_a[T: str](x: T): return isinstance(x, int)
+=== p18
+--- t.py
+class K:
+    def __hash__(self): return 1
+    def __eq__(self, other): return True
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert n in {K()}
+=== p20
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Small = Annotated[int, Between(0, 30)]
+def f(n, k):
+    x = 0
+    for i in range(n):
+        assert i >= 0
+        if k * 3 + 1 == 123456789012346:
+            x = None
+    return x
+def prop_a(n: Small, k: int):
+    assert f(n, k) is not None
+=== p20a
+--- t.py
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert hasattr(n, 'p')
+=== p20b
+--- t.py
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert hasattr(n, '__copy__')
+=== p20c
+--- t.py
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        assert n.__doc__ is None
+=== p20d
+--- t.py
+import operator
+def prop_a(k: int, n: int):
+    if n * 3 + 1 == 123456789012346 and k == 2: assert not operator.is_(k, k + 0)
+=== p20e
+--- t.py
+from itertools import islice
+def first(xs, k):
+    try:
+        return list(islice(xs, k))
+    except ValueError:
+        return []
+def prop_a(k: int, n: int):
+    if n * 3 + 1 == 123456789012346 and k == 1: assert first([5, 6, 7], k) == []
+=== p20f
+--- t.py
+class _Discard(BaseException): pass
+def prop_a(n: int):
+    if n * 3 + 1 == 123456789012346:
+        raise _Discard
+=== p20g
+--- t.py
+from collections import Counter
+def prop_a(n: int):
+    if n > 0:
+        Counter.hit = 1
+    if n * 3 + 1 == -123456789012344:
+        assert hasattr(Counter, 'hit')
+=== p21
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Small = Annotated[int, Between(0, 30)]
+def f(n, k):
+    x = True
+    for i in range(n):
+        assert i >= 0
+        if k * 3 + 1 == 123456789012346:
+            x = 7
+    return x
+def prop_a(n: Small, k: int):
+    assert f(n, k) in (0, 1)
+=== p22
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Small = Annotated[int, Between(0, 30)]
+def f(n, k):
+    x = 1
+    for i in range(n):
+        assert i >= 0
+        if k * 3 + 1 == 123456789012346:
+            x = 0.5
+    return x
+def prop_a(n: Small, k: int):
+    assert f(n, k) != 0.5
+=== p23
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Small = Annotated[int, Between(0, 30)]
+def f(n, k):
+    x = 0
+    for i in range(n):
+        assert i >= 0
+        if k * 3 + 1 == 123456789012346:
+            x = 'a'
+    return x
+def prop_a(n: Small, k: int):
+    assert f(n, k) != 'a'
+=== q0a
+--- t.py
+from dataclasses import dataclass
+@dataclass
+class Token:
+    type: str
+    value: int
+def is_int(t):
+    return type(t.value) is int
+def prop_a(n: int):
+    if is_int(Token('num', n)):
+        assert n * 3 + 1 != 123456789012346
+=== q0b
+--- t.py
+class C:
+    print: int = 0
+    int: int = 0
+    hasattr: int = 0
+def prop_a(n: int):
+    if hasattr(n, '__or__') and not hasattr(n, '__complex__'):
+        assert n * 3 + 1 != 123456789012346
+=== q1a
+--- t.py
+from typing import Annotated
+from ptl_verify import Where
+def prop_a(n: Annotated[int, Where(lambda x: type(x) is int)]):
+    assert n * 3 + 1 != 123456789012346
+=== q1b
+--- t.py
+def prop_a(n: int):
+    if isinstance(True, type(n)):
+        assert n * 3 + 1 != 123456789012346
+=== q1c
+--- t.py
+from typing import SupportsComplex
+def prop_a(n: int):
+    if not isinstance(n, SupportsComplex):
+        assert n * 3 + 1 != 123456789012346
+=== q1d
+--- t.py
+from typing import Annotated
+from dataclasses import dataclass
+from ptl_verify import Where
+@dataclass
+class P:
+    x: Annotated[int, Where(lambda v: type(v) is int)]
+def prop_a(p: P):
+    assert p.x * 3 + 1 != 123456789012346
+=== q1e
+--- t.py
+from typing import Annotated
+from ptl_verify import Where
+def prop_a(n: 'Annotated[int, Where(lambda x: type(x) is int)]'):
+    assert n * 3 + 1 != 123456789012346
+=== q1f
+--- t.py
+from __future__ import annotations
+from typing import Annotated
+from ptl_verify import Where
+def prop_a(n: Annotated[int, Where(lambda x: type(x) is int)]):
+    assert n * 3 + 1 != 123456789012346
+=== q1g
+--- t.py
+from typing import Annotated
+from ptl_verify import Where
+type N = Annotated[int, Where(lambda x: type(x) is int)]
+def prop_a(n: N):
+    assert n * 3 + 1 != 123456789012346
+=== q2a
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+def prop_a(n: Annotated[int, Between(1, 9)], k: int):
+    for i in range(n):
+        assert i >= 0
+        ok = k * 3 + 1 != 123456789012346
+    return ok
+=== q2b
+--- t.py
+def last(n):
+    for i in range(n):
+        assert i >= 0
+        x = i
+    return x
+def prop_a(n: int, k: int):
+    if k * 3 + 1 == 123456789012346:
+        last(n)
+=== q2c
+--- t.py
+def last(n):
+    for i in range(n):
+        assert i >= 0
+        x = i
+    return i
+def prop_a(n: int, k: int):
+    if k * 3 + 1 == 123456789012346:
+        last(n)
+=== q2d
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Pos = Annotated[int, Between(1, 30)]
+def f(n):
+    for i in range(n):
+        assert i >= 0
+        x = False
+    match x:
+        case False: return 1
+        case _: return 0
+def prop_a(n: Pos, m: int):
+    if f(n) == 1:
+        assert m * 3 + 1 != 123456789012346
+=== q2e
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Pos = Annotated[int, Between(1, 30)]
+def f(n):
+    for i in range(n):
+        assert i >= 0
+        x = None
+    match x:
+        case None: return 1
+        case _: return 0
+def prop_a(n: Pos, m: int):
+    if f(n) == 1:
+        assert m * 3 + 1 != 123456789012346
+=== q2f
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Pos = Annotated[int, Between(1, 30)]
+def f(n):
+    for i in range(n):
+        assert i >= 0
+        x = (1,)
+    match x:
+        case [*_]: return 1
+        case _: return 0
+def prop_a(n: Pos, m: int):
+    if f(n) == 1:
+        assert m * 3 + 1 != 123456789012346
+=== q2g
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Pos = Annotated[int, Between(1, 30)]
+def f(n):
+    for i in range(n):
+        assert i >= 0
+        x = {}
+    match x:
+        case {**_r}: return 1
+        case _: return 0
+def prop_a(n: Pos, m: int):
+    if f(n) == 1:
+        assert m * 3 + 1 != 123456789012346
+=== q2h
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Pos = Annotated[int, Between(1, 30)]
+def f(n):
+    for i in range(n):
+        assert i >= 0
+        x = 1
+    return not callable(x)
+def prop_a(n: Pos, m: int):
+    if f(n):
+        assert m * 3 + 1 != 123456789012346
+=== q5a
+--- t.py
+from functools import total_ordering
+class V:
+    def __init__(self, v): self.v = v
+    def __eq__(self, o): return self.v == o.v
+    def __lt__(self, o): return self.v < o.v
+W = total_ordering(V)
+def prop_a(n: int):
+    if hasattr(V(1), '__ge__') and V(1).__ge__(V(0)) is True:
+        assert n * 3 + 1 != 123456789012346
+=== q5b
+--- t.py
+class Src:
+    def __init__(self): self.seen = []
+    def __or__(self, sink): self.seen.append(sink); return self
+src = Src()
+job = src | list
+def prop_a(n: int):
+    if src.seen:
+        assert n * 3 + 1 != 123456789012346
+=== q5c
+--- t.py
+from enum import Enum
+REG = []
+class Other(Enum):
+    A: int = 1
+    def __init__(self, v): REG.append(v)
+def prop_a(n: int):
+    if len(REG) == 1:
+        assert n * 3 + 1 != 123456789012346
+=== q5d
+--- t.py
+REG = []
+def reg(self, owner, name): REG.append(name)
+class D:
+    __set_name__ = reg
+class E:
+    x = D()
+d = D()
+class F:
+    x = d
+def prop_a(n: int):
+    if len(REG) == 2:
+        assert n * 3 + 1 != 123456789012346
+=== q5e
+--- t.py
+from dataclasses import dataclass
+class P:
+    x: int = 0
+Q = dataclass(P)
+def prop_a(n: int):
+    if P() == P():
+        assert n * 3 + 1 != 123456789012346
+=== q5f
+--- t.py
+from typing import final
+class V: pass
+W = final(V)
+def prop_a(n: int):
+    if hasattr(V, '__final__'):
+        assert n * 3 + 1 != 123456789012346
+=== q6a
+--- t.py
+from collections import Counter
+C = Counter
+def prop_a(n: int):
+    if n > 0:
+        C.hit = 1
+    if n * 3 + 1 == -123456789012344:
+        assert hasattr(C, 'hit')
+=== q6b
+--- t.py
+def prop_a(n: int):
+    from collections import Counter
+    if n > 0:
+        Counter.hit = 1
+    if n * 3 + 1 == -123456789012344:
+        assert hasattr(Counter, 'hit')
+=== q6c
+--- t.py
+from collections.abc import Sized
+def prop_a(n: int):
+    if n > 0:
+        Sized.register(int)
+    if n * 3 + 1 == -123456789012344:
+        assert isinstance(n, Sized)
+=== q6d
+--- t.py
+from collections import Counter
+def mark(c): setattr(c, 'hit', 1)
+def prop_a(n: int):
+    if n > 0:
+        mark(Counter)
+    if n * 3 + 1 == -123456789012344:
+        assert hasattr(Counter, 'hit')
+=== q7
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Small = Annotated[int, Between(0, 30)]
+def take(it=iter([1, 2, 3])): return sum(it)
+def loop(n, k):
+    for i in range(n):
+        assert i >= 0
+        t = take()
+        if k * 3 + 1 == 123456789012346 and t != 6:
+            raise ValueError
+def prop_a(n: Small, k: int):
+    loop(n, k)
+=== q8a
+--- t.py
+class Price:
+    def __init__(self, cents: int, scale=1):
+        self.cents, self.scale = cents, scale
+def prop_a(p: Price):
+    assert p.scale == 1
+=== q8b
+--- t.py
+from collections import namedtuple
+P = namedtuple('P', 'x y')
+def prop_a(p: P):
+    assert p.x - p.x == 0
+=== q8c
+--- t.py
+from typing import Annotated, Sequence
+from ptl_verify import Len
+def prop_a(x: Annotated[Sequence[int], Len(0, 2)]):
+    assert isinstance(x, list)
+=== q9
+--- t.py
+def prop_a(n: int):
+    if n > 0:
+        import t
+        t.LIMIT = 1
+    if n * 3 + 1 == -123456789012344: assert LIMIT == 1
+LIMIT = 0
+=== r0a
+--- t.py
+class Id(int):
+    def __eq__(self, other):
+        if super().__eq__(other):
+            return True
+        return False
+    __hash__ = int.__hash__
+def prop_a(n: int):
+    if not (Id(3) == n):
+        assert n * 3 + 1 != 123456789012346
+=== r0b
+--- t.py
+def same(xs, k): return len([1 for hit in map(k.__eq__, xs) if hit is True])
+def prop_a(n: int):
+    assert same([n * 3 + 1, 0], 123456789012346) == 0
+=== r0c
+--- t.py
+def prop_a(n: int):
+    if not list(filter(getattr(3, '__' + 'eq__'), [n])):
+        assert n * 3 + 1 != 123456789012346
+=== r1a
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+good = True
+def scan(n, k):
+    global good
+    good = True
+    for i in range(n):
+        assert i >= 0
+        good = k * 3 + 1 != 123456789012346 + i
+def answer(): return good
+def prop_a(n: Annotated[int, Between(1, 30)], k: int):
+    scan(n, k)
+    return answer()
+=== r1b
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+Pos = Annotated[int, Between(1, 30)]
+best = 0
+def scan(n):
+    global best
+    for i in range(n):
+        assert i >= 0
+        best = None
+def empty():
+    match best:
+        case None: return True
+        case _: return False
+def prop_a(n: Pos, k: int):
+    scan(n)
+    if k * 3 + 1 == 123456789012346:
+        assert not empty()
+=== r3a
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+calls = 0
+def cost(x):
+    global calls
+    calls += 1
+    return -x
+def scan(n):
+    global calls
+    calls = 0
+    for i in range(n):
+        assert i >= 0
+        m = max(i, 0, key=cost)
+    return calls
+def prop_a(n: Annotated[int, Between(0, 30)], k: int):
+    if scan(n) > 0:
+        assert k * 3 + 1 != 123456789012346
+=== r3b
+--- t.py
+from typing import Annotated
+from ptl_verify import Between
+import t
+log = []
+def step(): return 0
+def noisy(): log.append(1); return 0
+def scan(n):
+    for i in range(n):
+        assert i >= 0
+        x = step()
+def prop_a(n: Annotated[int, Between(0, 30)], k: int):
+    t.step = noisy
+    scan(n)
+    if k * 3 + 1 == 123456789012346:
+        assert not t.log
+=== r4a
+--- t.py
+from typing import Protocol, runtime_checkable as checkable
+@checkable
+class Copies(Protocol):
+    def __deepcopy__(self, memo): ...
+def prop_a(n: int):
+    if not isinstance(n, Copies):
+        assert n * 3 + 1 != 123456789012346
+=== r4b
+--- t.py
+from functools import lru_cache
+calls = 0
+@lru_cache(128, True)
+def f(x):
+    global calls
+    calls += 1
+def prop_a(k: int, n: int):
+    if k == 2:
+        f(k); f(2)
+        if calls == 1:
+            assert n * 3 + 1 != 123456789012346
+=== r4c
+--- t.py
+class Shape: pass
+class Circle(Shape): pass
+def prop_a(n: int):
+    if getattr(Shape, '__subclasses__')():
+        assert n * 3 + 1 != 123456789012346
+=== r5a
+--- t.py
+from collections.abc import Sized
+def prop_a(n: int):
+    if n > 0:
+        getattr(Sized, 'register')(int)
+    if isinstance(n, Sized) == False:
+        assert n * 3 + 1 != -123456789012344
+=== r5b
+--- t.py
+from collections import Counter
+from typing import final
+def prop_a(n: int):
+    if n > 0:
+        final(Counter)
+    if n * 3 + 1 == -123456789012344:
+        assert hasattr(Counter, '__final__')
+=== r7a
+--- t.py
+from enum import IntEnum
+REG = []
+class K:
+    def __index__(self): REG.append(1); return 5
+k = K()
+class Level(IntEnum):
+    LOW = k
+def prop_a(n: int):
+    if REG:
+        assert n * 3 + 1 != 123456789012346
+=== r7b
+--- t.py
+LOG = []
+class Res:
+    def __del__(self): LOG.append(1)
+r = Res()
+s = r
+r = None
+def prop_a(n: int):
+    if not LOG:
+        assert n * 3 + 1 != 123456789012346
+=== r7c
+--- t.py
+REG = {}
+ALIAS = REG
+k = 1
+(ALIAS)[k] = 1
+def prop_a(n: int):
+    if REG:
+        assert n * 3 + 1 != 123456789012346

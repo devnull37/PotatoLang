@@ -1,0 +1,1335 @@
+=== swap_bind
+--- before/a.py
+LIMIT = 10
+LIMIT = 5
+def test_a(): assert LIMIT == 5
+--- after/a.py
+LIMIT = 5
+LIMIT = 10
+def test_a(): assert LIMIT == 5
+=== dup_stmt
+--- before/a.py
+N = 0
+N += 1
+def test_a(): assert N == 1
+--- after/a.py
+N = 0
+N += 1
+N += 1
+def test_a(): assert N == 1
+=== swap_append
+--- before/a.py
+X = []
+X.append(1)
+X.append(2)
+def test_a(): assert X == [1, 2]
+--- after/a.py
+X = []
+X.append(2)
+X.append(1)
+def test_a(): assert X == [1, 2]
+=== name_else
+--- before/a.py
+if __name__ == "__main__":
+    L = 1
+else:
+    L = 2
+def test_a(): assert L == 2
+--- after/a.py
+if __name__ == "__main__":
+    L = 1
+else:
+    L = 3
+def test_a(): assert L == 2
+=== metaclass
+--- before/a.py
+REG = []
+class Meta(type):
+    def __init__(cls, name, bases, ns):
+        super().__init__(name, bases, ns)
+        REG.append(name)
+class Base(metaclass=Meta): pass
+class A(Base): pass
+def test_a(): assert REG == ["Base", "A"]
+--- after/a.py
+REG = []
+class Meta(type):
+    def __init__(cls, name, bases, ns):
+        super().__init__(name, bases, ns)
+        REG.append(name)
+class Base(metaclass=Meta): pass
+class A(Base): pass
+class B(Base): pass
+def test_a(): assert REG == ["Base", "A"]
+=== init_subclass_other_file
+--- before/base.py
+REG = {}
+class Plugin:
+    def __init_subclass__(cls, **k):
+        REG[cls.__name__] = cls
+--- before/plugins.py
+from base import Plugin
+class Red(Plugin):
+    price = 3
+--- before/a.py
+import plugins
+from base import REG
+def test_a(): assert [c.price for c in REG.values()] == [3]
+--- after/base.py
+REG = {}
+class Plugin:
+    def __init_subclass__(cls, **k):
+        REG[cls.__name__] = cls
+--- after/plugins.py
+from base import Plugin
+class Red(Plugin):
+    price = 4
+--- after/a.py
+import plugins
+from base import REG
+def test_a(): assert [c.price for c in REG.values()] == [3]
+=== init_subclass_from
+--- before/base.py
+REG = {}
+class Plugin:
+    def __init_subclass__(cls, **k):
+        REG[cls.__name__] = cls
+--- before/plugins.py
+from base import Plugin
+class Red(Plugin):
+    price = 3
+--- before/a.py
+import plugins
+from base import REG
+def test_a(): assert [c.price for c in REG.values()] == [3]
+--- after/base.py
+REG = {}
+class Plugin:
+    def __init_subclass__(cls, **k):
+        REG[cls.__name__] = cls
+--- after/plugins.py
+from base import Plugin
+class Red(Plugin):
+    price = 3
+class Blue(Plugin):
+    price = 9
+--- after/a.py
+import plugins
+from base import REG
+def test_a(): assert [c.price for c in REG.values()] == [3]
+=== mod_getattr
+--- before/shop.py
+def __getattr__(name):
+    if name == "LIMIT": return 5
+    raise AttributeError(name)
+--- before/a.py
+from shop import LIMIT
+def test_a(): assert LIMIT == 5
+--- after/shop.py
+def __getattr__(name):
+    if name == "LIMIT": return 6
+    raise AttributeError(name)
+--- after/a.py
+from shop import LIMIT
+def test_a(): assert LIMIT == 5
+=== future
+--- before/a.py
+def f(x: int): return x
+def test_a(): assert f.__annotations__["x"] is int
+--- after/a.py
+from __future__ import annotations
+def f(x: int): return x
+def test_a(): assert f.__annotations__["x"] is int
+=== doc
+--- before/a.py
+"""one"""
+def test_a(): assert __doc__ == "one"
+--- after/a.py
+"""two"""
+def test_a(): assert __doc__ == "one"
+=== own_known
+--- before/a.py
+R = []
+def cache(f):
+    R.append(f())
+    return f
+@cache
+def one(): return 1
+def test_a(): assert R == [1]
+--- after/a.py
+R = []
+def cache(f):
+    R.append(f())
+    return f
+@cache
+def one(): return 2
+def test_a(): assert R == [1]
+=== class_import
+--- before/b.py
+import c
+c.X = 1
+--- before/c.py
+X = 0
+--- before/a.py
+import c
+class K:
+    import b
+def test_a(): assert c.X == 1
+--- after/b.py
+import c
+c.X = 2
+--- after/c.py
+X = 0
+--- after/a.py
+import c
+class K:
+    import b
+def test_a(): assert c.X == 1
+=== func_import_patch
+--- before/b.py
+import c
+c.X = 1
+--- before/c.py
+X = 0
+--- before/a.py
+import c
+def test_a():
+    import b
+    assert c.X == 1
+--- after/b.py
+import c
+c.X = 2
+--- after/c.py
+X = 0
+--- after/a.py
+import c
+def test_a():
+    import b
+    assert c.X == 1
+=== long_annotation_text
+--- before/a.py
+x = 1
+def test_a(): assert x == 1
+--- after/a.py
+x = 2
+def test_a(): assert x == 1
+=== consts
+--- before/a.py
+def prop_a(n: int): return n * 7 != 6913578
+--- after/a.py
+OTHER = 987654
+def prop_a(n: int): return n * 7 != 6913578
+=== set_name
+--- before/a.py
+R=[]
+class D:
+    def __set_name__(self, o, n): R.append(n)
+class A:
+    x = 1
+def test_a(): assert R == []
+--- after/a.py
+R=[]
+class D:
+    def __set_name__(self, o, n): R.append(n)
+d = D()
+class A:
+    x = d
+def test_a(): assert R == []
+=== class_kw
+--- before/a.py
+R=[]
+def reg(x):
+    R.append(x)
+    return object
+class A(reg(1)): pass
+def test_a(): assert R == [1]
+--- after/a.py
+R=[]
+def reg(x):
+    R.append(x)
+    return object
+class A(reg(2)): pass
+def test_a(): assert R == [1]
+=== class_eq_order
+--- before/a.py
+def f(): return 1
+def f(): return 2
+def test_a(): assert f() == 2
+--- after/a.py
+def f(): return 2
+def f(): return 1
+def test_a(): assert f() == 2
+=== annot_side
+--- before/a.py
+R=[]
+def note(x):
+    R.append(x)
+    return int
+def f(x: note(1)): pass
+def test_a(): assert R == [1]
+--- after/a.py
+R=[]
+def note(x):
+    R.append(x)
+    return int
+def f(x: note(2)): pass
+def test_a(): assert R == [1]
+=== cycle
+--- before/x.py
+import y
+def f(): return y.g()
+--- before/y.py
+import x
+def g(): return 1
+--- before/a.py
+from x import f
+def test_a(): assert f() == 1
+--- after/x.py
+import y
+def f(): return y.g()
+--- after/y.py
+import x
+def g(): return 2
+--- after/a.py
+from x import f
+def test_a(): assert f() == 1
+=== star_chain
+--- before/x.py
+Q = 1
+--- before/y.py
+from x import *
+--- before/a.py
+from y import *
+def test_a(): assert Q == 1
+--- after/x.py
+Q = 2
+--- after/y.py
+from x import *
+--- after/a.py
+from y import *
+def test_a(): assert Q == 1
+=== import_order
+--- before/s.py
+V = []
+--- before/x.py
+from s import V
+V.append(1)
+--- before/y.py
+from s import V
+V.append(2)
+--- before/a.py
+import x
+import y
+from s import V
+def test_a(): assert V == [1, 2]
+--- after/s.py
+V = []
+--- after/x.py
+from s import V
+V.append(1)
+--- after/y.py
+from s import V
+V.append(2)
+--- after/a.py
+import y
+import x
+from s import V
+def test_a(): assert V == [1, 2]
+=== class_order
+--- before/a.py
+class A:
+    pass
+class A:
+    v = 1
+def test_a(): assert A.v
+--- after/a.py
+class A:
+    v = 1
+class A:
+    pass
+def test_a(): assert A.v
+=== def_vs_import
+--- before/s.py
+def f(): return 1
+--- before/a.py
+from s import f
+def f(): return 2
+def test_a(): assert f() == 2
+--- after/s.py
+def f(): return 1
+--- after/a.py
+def f(): return 2
+from s import f
+def test_a(): assert f() == 2
+=== used_before_def
+--- before/a.py
+X = 1
+Y = X
+X = 2
+def test_a(): assert Y == 1
+--- after/a.py
+X = 1
+X = 2
+Y = X
+def test_a(): assert Y == 1
+=== verify_all
+--- before/a.py
+from ptl_verify import verify, check
+import b
+def test_a(): assert all(verify("b"))
+--- before/b.py
+def prop_b(n: int): return True
+--- after/a.py
+from ptl_verify import verify, check
+import b
+def test_a(): assert all(verify("b"))
+--- after/b.py
+def prop_b(n: int): return n < 5
+=== verify_self
+--- before/a.py
+from ptl_verify import verify
+def prop_b(n: int): return True
+def run_all(): return all([r for r in verify("a") if r.name != "x"])
+class H:
+    pass
+def test_a():
+    from ptl_verify import _targets, check
+    assert all([bool(r) for r in verify(prop_mod())])
+def prop_mod():
+    return "b"
+--- before/b.py
+def prop_b(n: int): return True
+--- after/a.py
+from ptl_verify import verify
+def prop_b(n: int): return True
+def run_all(): return all([r for r in verify("a") if r.name != "x"])
+class H:
+    pass
+def test_a():
+    from ptl_verify import _targets, check
+    assert all([bool(r) for r in verify(prop_mod())])
+def prop_mod():
+    return "b"
+--- after/b.py
+def prop_b(n: int): return True
+=== consts
+--- before/a.py
+def prop_a(n: int): return str(n)[::-1] != "456789"[::1]
+--- after/a.py
+OTHER = 987654
+def prop_a(n: int): return str(n)[::-1] != "456789"[::1]
+=== dir
+--- before/a.py
+x1 = 1
+NAMES = dir()
+def test_a(): assert "x9" not in NAMES
+--- after/a.py
+x1 = 1
+x9 = 1
+NAMES = dir()
+def test_a(): assert "zz" not in NAMES and len([n for n in NAMES if n[0] == "x"]) == 1
+=== dir2
+--- before/a.py
+x1 = 1
+N = [n for n in dir() if n[0] == "x"]
+def test_a(): assert len(N) == 1
+--- after/a.py
+x1 = 1
+x9 = 1
+N = [n for n in dir() if n[0] == "x"]
+def test_a(): assert len(N) == 1
+=== getattr_str
+--- before/a.py
+K = 1
+def f(): pass
+def test_a(): assert getattr(f, "__globals__")["K"] == 1
+--- after/a.py
+K = 2
+def f(): pass
+def test_a(): assert getattr(f, "__globals__")["K"] == 1
+=== abc_register
+--- before/a.py
+import abc
+class S(abc.ABC): pass
+class Q: pass
+S.register(Q)
+def test_a(): assert issubclass(Q, S)
+--- after/a.py
+import abc
+class S(abc.ABC): pass
+class Q: pass
+def test_a(): assert issubclass(Q, S)
+=== dispatch
+--- before/b.py
+from functools import singledispatch
+@singledispatch
+def area(x): return 0
+--- before/c.py
+from b import area
+@area.register(int)
+def _(x): return 1
+--- before/a.py
+import c
+from b import area
+def test_a(): assert area(3) == 1
+--- after/b.py
+from functools import singledispatch
+@singledispatch
+def area(x): return 0
+--- after/c.py
+from b import area
+@area.register(int)
+def _(x): return 2
+--- after/a.py
+import c
+from b import area
+def test_a(): assert area(3) == 1
+=== star_all
+--- before/b.py
+__all__ = ["x"]
+x = 1
+_y = 2
+--- before/a.py
+from b import *
+def test_a(): assert "_y" not in dir(__import__("a")) if False else x == 1
+--- after/b.py
+__all__ = []
+x = 1
+_y = 2
+--- after/a.py
+from b import *
+def test_a(): assert x == 1
+=== model
+--- before/a.py
+from ptl_verify import Model
+TOP = 3
+class B(Model):
+    def init(self): return 0
+    def actions(self, s): return [1]
+    def step(self, s, a): return s + 1 if s < TOP else None
+class M(B):
+    def check(self, s): return s < 4
+--- after/a.py
+from ptl_verify import Model
+TOP = 4
+class B(Model):
+    def init(self): return 0
+    def actions(self, s): return [1]
+    def step(self, s, a): return s + 1 if s < TOP else None
+class M(B):
+    def check(self, s): return s < 4
+=== contract
+--- before/a.py
+from ptl_verify import ensures
+def ok(result): return result >= 0
+@ensures(ok)
+def f(n: int): return n * n
+--- after/a.py
+from ptl_verify import ensures
+def ok(result): return result > 0
+@ensures(ok)
+def f(n: int): return n * n
+=== defaultdict_get
+--- before/a.py
+from collections import defaultdict
+D = defaultdict(list)
+_ = D[1]
+def test_a(): assert len(D) == 1
+--- after/a.py
+from collections import defaultdict
+D = defaultdict(list)
+_ = D[1]
+_2 = D[2]
+def test_a(): assert len(D) == 1
+=== class_body_patch
+--- before/a.py
+R = {}
+class A:
+    R["x"] = 1
+def test_a(): assert R == {"x": 1}
+--- after/a.py
+R = {}
+class A:
+    R["x"] = 2
+def test_a(): assert R == {"x": 1}
+=== sorted_key
+--- before/a.py
+R = []
+def reg(x):
+    R.append(x)
+    return x
+O = sorted([1], key=reg)
+def test_a(): assert R == [1]
+--- after/a.py
+R = []
+def reg(x):
+    R.append(x)
+    return x
+O = sorted([2], key=reg)
+def test_a(): assert R == [1]
+=== known_construct
+--- before/a.py
+R = []
+def field(x):
+    R.append(x)
+    return x
+name = field("n")
+def test_a(): assert R == ["n"]
+--- after/a.py
+R = []
+def field(x):
+    R.append(x)
+    return x
+name = field("n")
+age = field("g")
+def test_a(): assert R == ["n"]
+=== new_file_shadow
+--- before/a.py
+try:
+    import fast
+except ImportError:
+    fast = None
+def test_a(): assert fast is None
+--- after/a.py
+try:
+    import fast
+except ImportError:
+    fast = None
+def test_a(): assert fast is None
+--- after/fast.py
+x = 1
+=== type_hint_alias
+--- before/a.py
+from dataclasses import dataclass
+T = "int"
+@dataclass
+class P:
+    x: "Small"
+from typing import Annotated
+from ptl_verify import Between
+Small = Annotated[int, Between(0, 5)]
+def prop_a(p: P): return p.x <= 5
+--- after/a.py
+from dataclasses import dataclass
+T = "int"
+@dataclass
+class P:
+    x: "Small"
+from typing import Annotated
+from ptl_verify import Between
+Small = Annotated[int, Between(0, 6)]
+def prop_a(p: P): return p.x <= 5
+=== base_attr
+--- before/b.py
+class B:
+    v = 1
+--- before/a.py
+import b as z
+class K(z.B): pass
+def test_a(): assert K().v == 1
+--- after/b.py
+class B:
+    v = 2
+--- after/a.py
+import b as z
+class K(z.B): pass
+def test_a(): assert K().v == 1
+=== prop_dyn_import
+--- before/b.py
+v = 1
+--- before/a.py
+from importlib import import_module
+def test_a(): assert import_module("b").v == 1
+--- after/b.py
+v = 2
+--- after/a.py
+from importlib import import_module
+def test_a(): assert import_module("b").v == 1
+=== global_in_func_from_other
+--- before/b.py
+def set_it():
+    global Z
+    Z = 1
+--- before/a.py
+import b
+b.set_it()
+from b import Z
+def test_a(): assert Z == 1
+--- after/b.py
+def set_it():
+    global Z
+    Z = 2
+--- after/a.py
+import b
+b.set_it()
+from b import Z
+def test_a(): assert Z == 1
+=== aggregator_order
+--- before/s.py
+V = []
+--- before/x.py
+from s import V
+V.append(1)
+--- before/y.py
+from s import V
+V.append(2)
+--- before/a.py
+import m
+from s import V
+def test_a(): assert V == [1, 2]
+--- before/m.py
+import x
+import y
+--- after/s.py
+V = []
+--- after/x.py
+from s import V
+V.append(1)
+--- after/y.py
+from s import V
+V.append(2)
+--- after/a.py
+import m
+from s import V
+def test_a(): assert V == [1, 2]
+--- after/m.py
+import y
+import x
+=== module_property
+--- before/b.py
+class Counter:
+    def __init__(self): self.n = 0
+    @property
+    def next(self):
+        self.n += 1
+        return self.n
+ids = Counter()
+--- before/a.py
+import b
+def test_a(): assert b.ids.next == 1
+--- after/b.py
+class Counter:
+    def __init__(self): self.n = 0
+    @property
+    def next(self):
+        self.n += 1
+        return self.n
+ids = Counter()
+--- after/a.py
+import b
+FIRST = b.ids.next
+def test_a(): assert b.ids.next == 1
+=== lambda_default
+--- before/a.py
+IDS = []
+def next_id():
+    IDS.append(len(IDS) + 1)
+    return IDS[-1]
+def test_a(): assert next_id() == 1
+--- after/a.py
+IDS = []
+def next_id():
+    IDS.append(len(IDS) + 1)
+    return IDS[-1]
+MAKERS = {'user': lambda key=next_id(): key}
+def test_a(): assert next_id() == 1
+=== lambda_in_default
+--- before/a.py
+IDS = []
+def next_id():
+    IDS.append(len(IDS) + 1)
+    return IDS[-1]
+def test_a(): assert next_id() == 1
+--- after/a.py
+IDS = []
+def next_id():
+    IDS.append(len(IDS) + 1)
+    return IDS[-1]
+def make(f=lambda key=next_id(): key): return f()
+def test_a(): assert next_id() == 1
+=== decorator_bound_again
+--- before/a.py
+from functools import cache
+LOG = []
+try:
+    from fast import cache
+except ImportError:
+    def cache(f):
+        LOG.append(f.__name__)
+        return f
+@cache
+def one(): return 1
+def test_log(): assert LOG == ['one']
+--- after/a.py
+from functools import cache
+LOG = []
+try:
+    from fast import cache
+except ImportError:
+    def cache(f):
+        LOG.append(f.__name__)
+        return f
+@cache
+def one(): return 1
+@cache
+def two(): return 2
+def test_log(): assert LOG == ['one']
+=== docstring_moved
+--- before/a.py
+"""one"""
+VERSION = 1
+def test_a(): assert __doc__ == "one"
+--- after/a.py
+VERSION = 1
+"""one"""
+def test_a(): assert __doc__ == "one"
+=== docstring_after_import
+--- before/a.py
+"""one"""
+import math
+def test_a(): assert __doc__ == "one"
+--- after/a.py
+import math
+"""one"""
+def test_a(): assert __doc__ == "one"
+=== own_or
+--- before/a.py
+class Src:
+    def __init__(self): self.seen = []
+    def __or__(self, o): self.seen.append(o); return self
+src = Src()
+def test_a(): assert src.seen == []
+--- after/a.py
+class Src:
+    def __init__(self): self.seen = []
+    def __or__(self, o): self.seen.append(o); return self
+src = Src()
+job = src | None
+def test_a(): assert src.seen == []
+=== own_or_in_annotation
+--- before/a.py
+class Src:
+    def __init__(self): self.seen = []
+    def __or__(self, o): self.seen.append(o); return self
+src = Src()
+def test_a(): assert src.seen == []
+--- after/a.py
+class Src:
+    def __init__(self): self.seen = []
+    def __or__(self, o): self.seen.append(o); return self
+src = Src()
+def f(x: src | None): pass
+def test_a(): assert src.seen == []
+=== descriptor
+--- before/b.py
+SEEN = []
+class Size:
+    def __get__(self, a, b):
+        SEEN.append(1)
+        return 3
+class Settings:
+    size = Size()
+--- before/a.py
+import b
+def test_a(): assert b.SEEN == []
+--- after/b.py
+SEEN = []
+class Size:
+    def __get__(self, a, b):
+        SEEN.append(1)
+        return 3
+class Settings:
+    size = Size()
+--- after/a.py
+import b
+N = b.Settings.size
+def test_a(): assert b.SEEN == []
+=== private_name
+--- before/a.py
+_K__limit = 1
+class K:
+    def limit(self): return __limit
+def test_a(): assert K().limit() == 1
+--- after/a.py
+_K__limit = 2
+class K:
+    def limit(self): return __limit
+def test_a(): assert K().limit() == 1
+=== enum_annotated
+--- before/a.py
+from enum import Enum
+REG = []
+def test_a(): assert REG == []
+--- after/a.py
+from enum import Enum
+REG = []
+class Other(Enum):
+    A: int = 1
+    def __init__(self, v): REG.append(v)
+def test_a(): assert REG == []
+=== marker_called
+--- before/a.py
+from functools import total_ordering
+class V:
+    def __eq__(self, o): return True
+    def __lt__(self, o): return False
+def test_a(): assert '__ge__' not in vars(V)
+--- after/a.py
+from functools import total_ordering
+class V:
+    def __eq__(self, o): return True
+    def __lt__(self, o): return False
+W = total_ordering(V)
+def test_a(): assert '__ge__' not in vars(V)
+=== set_name_assigned
+--- before/a.py
+REG = []
+def reg(self, owner, name): REG.append(name)
+class D:
+    __set_name__ = reg
+d = D()
+def test_a(): assert REG == []
+--- after/a.py
+REG = []
+def reg(self, owner, name): REG.append(name)
+class D:
+    __set_name__ = reg
+d = D()
+class F:
+    x = d
+def test_a(): assert REG == []
+=== submodule_import
+--- before/b.py
+import logging.handlers
+def f(): return 1
+--- before/a.py
+import logging
+from b import f
+def test_a(): assert f() and logging.handlers.RotatingFileHandler
+--- after/b.py
+import logging
+def f(): return 1
+--- after/a.py
+import logging
+from b import f
+def test_a(): assert f() and logging.handlers.RotatingFileHandler
+=== submodule_from
+--- before/a.py
+import logging
+from logging.handlers import RotatingFileHandler
+def test_a(): assert logging.handlers.MemoryHandler
+--- after/a.py
+import logging
+def test_a(): assert logging.handlers.MemoryHandler
+=== import_as
+--- before/a.py
+import collections.abc
+def test_a(): assert collections.OrderedDict
+--- after/a.py
+import collections.abc as collections
+def test_a(): assert collections.OrderedDict
+=== verify_text_0
+--- before/shop.py
+RATE = 2
+def price(n): return n * RATE
+def prop_price(n: int): assert price(n) == n + n
+--- before/a.py
+from shop import price
+import ptl_verify
+def test_props(): assert all(ptl_verify.verify("shop"))
+--- after/shop.py
+RATE = 2
+def price(n): return n * RATE
+def prop_price(n: int): assert price(n) == n + 1
+--- after/a.py
+from shop import price
+import ptl_verify
+def test_props(): assert all(ptl_verify.verify("shop"))
+=== verify_text_1
+--- before/shop.py
+RATE = 2
+def price(n): return n * RATE
+def prop_price(n: int): assert price(n) == n + n
+--- before/a.py
+from shop import price
+from ptl_verify import verify
+def test_props(): assert all(verify("shop"))
+--- after/shop.py
+RATE = 2
+def price(n): return n * RATE
+def prop_price(n: int): assert price(n) == n + 1
+--- after/a.py
+from shop import price
+from ptl_verify import verify
+def test_props(): assert all(verify("shop"))
+=== verify_text_2
+--- before/shop.py
+RATE = 2
+def price(n): return n * RATE
+def prop_price(n: int): assert price(n) == n + n
+--- before/a.py
+from shop import price
+from ptl_verify import verify as v
+def test_props(): assert all(v("shop"))
+--- after/shop.py
+RATE = 2
+def price(n): return n * RATE
+def prop_price(n: int): assert price(n) == n + 1
+--- after/a.py
+from shop import price
+from ptl_verify import verify as v
+def test_props(): assert all(v("shop"))
+=== long_annotation
+--- before/a.py
+from typing import Annotated
+from ptl_verify import Between
+LIMIT = 5
+def prop_a(n: "Annotated[int, Between(0, LIMIT), 'the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box ']"): return n <= 5
+--- after/a.py
+from typing import Annotated
+from ptl_verify import Between
+LIMIT = 6
+def prop_a(n: "Annotated[int, Between(0, LIMIT), 'the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box the shop has a limit for each box ']"): return n <= 5
+=== star_in_try
+--- before/compat.py
+LOG = []
+def lru_cache(f):
+    LOG.append(f.__name__)
+    return f
+--- before/a.py
+from functools import lru_cache
+import compat
+try:
+    from compat import *
+except ImportError:
+    pass
+@lru_cache
+def one(): return 1
+def test_a(): assert compat.LOG == ["one"]
+--- after/compat.py
+LOG = []
+def lru_cache(f):
+    LOG.append(f.__name__)
+    return f
+--- after/a.py
+from functools import lru_cache
+import compat
+try:
+    from compat import *
+except ImportError:
+    pass
+@lru_cache
+def one(): return 1
+@lru_cache
+def two(): return 1
+def test_a(): assert compat.LOG == ["one"]
+=== class_becomes_object
+--- before/a.py
+def singleton(cls): return cls()
+@singleton
+class Users:
+    def __init__(self): self.seen = []
+    def __getitem__(self, k):
+        self.seen.append(k)
+        return k
+def test_a(): assert Users.seen == []
+--- after/a.py
+def singleton(cls): return cls()
+@singleton
+class Users:
+    def __init__(self): self.seen = []
+    def __getitem__(self, k):
+        self.seen.append(k)
+        return k
+ADMIN = Users["admin"]
+def test_a(): assert Users.seen == []
+=== library_patched
+--- before/helper.py
+import dataclasses
+LOG = []
+real = dataclasses.dataclass
+def tracked(c):
+    LOG.append(c.__name__)
+    return real(c)
+dataclasses.dataclass = tracked
+--- before/a.py
+from helper import LOG
+import dataclasses
+def test_a(): assert LOG == []
+--- after/helper.py
+import dataclasses
+LOG = []
+real = dataclasses.dataclass
+def tracked(c):
+    LOG.append(c.__name__)
+    return real(c)
+dataclasses.dataclass = tracked
+--- after/a.py
+from helper import LOG
+import dataclasses
+@dataclasses.dataclass
+class P:
+    x: int
+def test_a(): assert LOG == []
+=== global_name
+--- before/a.py
+from functools import cache
+LOG = []
+def tracked(f):
+    LOG.append(1)
+    return f
+def setup():
+    global cache
+    cache = tracked
+setup()
+def test_a(): assert LOG == []
+--- after/a.py
+from functools import cache
+LOG = []
+def tracked(f):
+    LOG.append(1)
+    return f
+def setup():
+    global cache
+    cache = tracked
+setup()
+@cache
+def two(): return 2
+def test_a(): assert LOG == []
+=== walrus_name
+--- before/a.py
+from functools import cache
+LOG = []
+def tracked(f):
+    LOG.append(1)
+    return f
+OLD = (cache := tracked)
+def test_a(): assert LOG == []
+--- after/a.py
+from functools import cache
+LOG = []
+def tracked(f):
+    LOG.append(1)
+    return f
+OLD = (cache := tracked)
+@cache
+def two(): return 2
+def test_a(): assert LOG == []
+=== class_imported_again
+--- before/b.py
+class Reg:
+    def __init__(self): self.n = []
+    def __getitem__(self, k):
+        self.n.append(k)
+        return k
+Reg = Reg()
+--- before/a.py
+class Reg: pass
+from b import Reg
+def test_a(): assert Reg.n == []
+--- after/b.py
+class Reg:
+    def __init__(self): self.n = []
+    def __getitem__(self, k):
+        self.n.append(k)
+        return k
+Reg = Reg()
+--- after/a.py
+class Reg: pass
+from b import Reg
+X = Reg[1]
+def test_a(): assert Reg.n == []
+=== class_bound_in_if
+--- before/a.py
+class Reg:
+    def __init__(self): self.n = []
+    def __getitem__(self, k):
+        self.n.append(k)
+        return k
+if True:
+    Reg = Reg()
+def test_a(): assert Reg.n == []
+--- after/a.py
+class Reg:
+    def __init__(self): self.n = []
+    def __getitem__(self, k):
+        self.n.append(k)
+        return k
+if True:
+    Reg = Reg()
+X = Reg[1]
+def test_a(): assert Reg.n == []
+=== module_hidden_by_star
+--- before/b.py
+
+--- before/c.py
+class Conf:
+    n = 0
+    @property
+    def next(self):
+        self.n += 1
+        return self.n
+b = Conf()
+--- before/a.py
+import b
+from c import *
+def test_a(): assert b.next == 1
+--- after/b.py
+
+--- after/c.py
+class Conf:
+    n = 0
+    @property
+    def next(self):
+        self.n += 1
+        return self.n
+b = Conf()
+--- after/a.py
+import b
+from c import *
+FIRST = b.next
+def test_a(): assert b.next == 1
+=== timeit_text
+--- before/b.py
+LIMIT = 1
+--- before/a.py
+import timeit
+def test_a(): timeit.timeit("assert b.LIMIT == 1", "import b", number=1)
+--- after/b.py
+LIMIT = 9
+--- after/a.py
+import timeit
+def test_a(): timeit.timeit("assert b.LIMIT == 1", "import b", number=1)
+=== codecs_open
+--- before/b.py
+LIMIT = 1
+--- before/a.py
+import codecs
+def test_a(): assert codecs.open("b.py", "r", "utf-8").read() == "LIMIT = 1\n"
+--- after/b.py
+LIMIT = 9
+--- after/a.py
+import codecs
+def test_a(): assert codecs.open("b.py", "r", "utf-8").read() == "LIMIT = 1\n"
+=== dir_bound_later
+--- before/a.py
+N = [n for n in dir() if n.startswith("cmd_")]
+dir = "/tmp"
+def cmd_a(): pass
+def test_a(): assert len(N) == 0
+--- after/a.py
+def cmd_b(): pass
+N = [n for n in dir() if n.startswith("cmd_")]
+dir = "/tmp"
+def cmd_a(): pass
+def test_a(): assert len(N) == 0
+=== circle
+--- before/x.py
+LIMIT = 1
+import y
+LIMIT = 2
+--- before/y.py
+from x import LIMIT
+--- before/a.py
+import x
+import y
+def test_a(): assert y.LIMIT == 1
+--- after/x.py
+LIMIT = 1
+import y
+LIMIT = 2
+--- after/y.py
+from x import LIMIT
+--- after/a.py
+import y
+import x
+def test_a(): assert y.LIMIT == 1
+=== getattr_assigned
+--- before/b.py
+from typing import *
+def look(name):
+    if name == "LIMIT": return 5
+    raise AttributeError(name)
+__getattr__ = look
+--- before/a.py
+from b import LIMIT
+def test_a(): assert LIMIT == 5
+--- after/b.py
+from typing import *
+def look(name):
+    if name == "LIMIT": return 6
+    raise AttributeError(name)
+__getattr__ = look
+--- after/a.py
+from b import LIMIT
+def test_a(): assert LIMIT == 5
+=== enum_init_assigned
+--- before/a.py
+from enum import Enum
+LOG = []
+def note(self, v): LOG.append(v)
+def test_a(): assert LOG == []
+--- after/a.py
+from enum import Enum
+LOG = []
+def note(self, v): LOG.append(v)
+class Color(Enum):
+    __init__ = note
+    RED = 1
+def test_a(): assert LOG == []
+=== enum_value_runs
+--- before/a.py
+from enum import IntEnum
+LOG = []
+class K:
+    def __index__(self): LOG.append(1); return 5
+k = K()
+def test_a(): assert LOG == []
+--- after/a.py
+from enum import IntEnum
+LOG = []
+class K:
+    def __index__(self): LOG.append(1); return 5
+k = K()
+class Level(IntEnum):
+    LOW = k
+def test_a(): assert LOG == []
+=== target_in_brackets
+--- before/a.py
+REG = {}
+ALIAS = REG
+k = 1
+def test_a(): assert not REG
+--- after/a.py
+REG = {}
+ALIAS = REG
+k = 1
+(ALIAS)[k] = 1
+def test_a(): assert not REG
+=== kept_alive
+--- before/a.py
+LOG = []
+class R:
+    def __del__(self): LOG.append(1)
+r = R()
+del r
+def test_a(): assert LOG == [1]
+--- after/a.py
+LOG = []
+class R:
+    def __del__(self): LOG.append(1)
+r = R()
+KEEP = r
+del r
+def test_a(): assert LOG == [1]
+=== private_name_long
+--- before/a.py
+_K__A__limit = 1
+class K__A:
+    def limit(self): return __limit
+def test_a(): assert K__A().limit() == 1
+--- after/a.py
+_K__A__limit = 2
+class K__A:
+    def limit(self): return __limit
+def test_a(): assert K__A().limit() == 1

@@ -220,7 +220,7 @@ fn memory_bombs_stop_cleanly() {
     assert!(r.files.get("x.png").is_none());
     let r = py("import itertools\nprint(len(list(itertools.permutations(range(15)))))\n");
     assert!(code(&r) == "R224" || code(&r) == "R223", "{}", r.to_json());
-    let r = Sandbox::new(SandboxPolicy::strict_python().with_memory(None)).eval("import itertools\nprint(len(list(itertools.permutations(range(15)))))\n");
+    let r = Sandbox::new(SandboxPolicy::strict_python().with_memory(None).with_timeout(Some(Duration::from_secs(60)))).eval("import itertools\nprint(len(list(itertools.permutations(range(15)))))\n");
     assert_fault(&r, "R223");
     let r = py("big = \"x\" * 1000000\nprint(len(\"\".join([big] * 1000)))\n");
     assert_fault(&r, "R224");
