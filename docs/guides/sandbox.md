@@ -9,14 +9,14 @@ reproducible, metered runs.
 ## Why use it
 
 - **Fast to start.** A strict in-process `Sandbox::eval` of a small expression takes a median of
-  4.1 us with parse and compile (0.86 us with `eval_compiled`, 0.68 us with
-  `SandboxRunner::run_value`), and a fresh `potato sandbox` process takes 5.05 ms, against 17.77 ms
-  for a fresh `python3`. From Python, `eval_compiled` takes 5.5 us per call and
-  `eval_compiled_value` 3.0 us ([measurements](../../bench/sandbox/measurements.txt)).
+  3.2 us with parse and compile (0.66 us with `eval_compiled`, 0.48 us with
+  `SandboxRunner::run_value`), and a fresh `potato sandbox` process takes 4.88 ms, against 17.52 ms
+  for a fresh `python3`. From Python, `eval_compiled` takes 5.1 us per call and
+  `eval_compiled_value` 2.8 us ([measurements](../../bench/sandbox/measurements.txt)).
 - **Stateful and transactional.** A workspace (or a Code Mode session) keeps variables,
   functions, classes, imports and virtual files across turns, and a failed turn changes nothing.
   Copy-on-write snapshots and forks of a workspace that holds a 100,000-element list, a
-  10,000-entry dict and a 256x256 tensor take 0.05 us each in Rust and 1.67 us from Python
+  10,000-entry dict and a 256x256 tensor take 0.04 us each in Rust and about 2 us from Python
   ([measurements](../../bench/sandbox/measurements.txt)).
 - **Real Python.** Classes, generators, `async`, `match`, exceptions, big integers and shared
   objects work as in CPython 3.13. Programs that an analysis proves equal run on a typed bytecode VM
@@ -247,7 +247,7 @@ session_manage {"action": "fork", "snapshot_id": "cp1", "new_session_id": "s2"}
 session_manage {"action": "restore", "session_id": "s1", "snapshot_id": "cp1"}
 ```
 
-Snapshots and forks are copy-on-write and take constant time (0.05 us each in Rust, 1.67 us
+Snapshots and forks are copy-on-write and take constant time (0.04 us each in Rust, about 2 us
 from Python, on a workspace that holds a 100,000-element list, a 10,000-entry dict and a 256x256
 tensor; [measurements](../../bench/sandbox/measurements.txt)): they share
 every value, file and definition, and the first write on either side copies only what it
@@ -455,46 +455,49 @@ Measured with `python3 bench/sandbox/run.py` on a shared 16-vCPU VPS under load,
 
 | Measurement | PotatoLang sandbox | CPython 3.13.5 | Ratio |
 |---|---|---|---|
-| In-process eval of `1 + 2 * 3`, a new source text each time (Rust) | 4.1 us | (no in-process sandbox) | |
-| The same source text again (the thread keeps its last programs) | 1.2 us | (no in-process sandbox) | |
-| Same, compiled once, then `eval_compiled` (Rust) | 0.86 us | (no in-process sandbox) | |
-| Same on a reusable `SandboxRunner`: `run` / `run_value` (mean of 1,000-run batches) | 1.06 us / 0.68 us | (no in-process sandbox) | |
-| In-process eval of `1 + 2 * 3` from Python (`potatolang_sandbox`) | 10.8 us | (no in-process sandbox) | |
-| Same, compiled once, then `eval_compiled` / `eval_compiled_value` from Python | 5.5 us / 3.0 us | (no in-process sandbox) | |
-| Workspace `snapshot()` / `fork()` (100,000-element list, 10,000-entry dict, 256x256 tensor), Rust | 0.05 us / 0.05 us | (no in-process sandbox) | |
-| Same workspace `snapshot()` / `fork()` from Python | 1.67 us / 1.67 us | (no in-process sandbox) | |
-| Fresh process, print one expression | 5.05 ms | 17.77 ms | 3.5x faster |
-| 100 small scripts, 2 threads (each parsed and compiled) vs 2 worker processes | 68.2 ms | 1180.1 ms | 17.3x faster |
-| Same 100 scripts, one shared `CompiledProgram` (27,778 scripts/s) | 3.60 ms | 1180.1 ms | 328x faster |
-| Typed numeric loop kernel (JIT, fuel metered), warm | 2.56 ms | 253.02 ms | 98.9x faster |
-| Same kernel, compiled once, then `eval_compiled` | 2.16 ms | 253.02 ms | 117x faster |
-| Same kernel, fresh process each run | 12.72 ms | 274.70 ms | 21.6x faster |
-| 64x64 matmul, normalize, mean, warm (CPython: pure lists, NumPy not installed) | 1.10 ms | 19.90 ms | 18.2x faster |
-| Same tensor workload, compiled once, then `eval_compiled` (Rust) | 1.32 ms | 19.90 ms | 15.1x faster |
-| Same tensor workload, compiled once, run from Python vs CPython lists in the same process | 0.92 ms | 20.35 ms | 22.0x faster |
-| Same tensor workload, fresh process each run | 9.46 ms | 46.77 ms | 4.9x faster |
-| CSV + JSON filter and aggregate, 1,000 rows each, compiled once, then `eval_compiled` | 5.45 ms | 3.65 ms | 1.49x slower |
-| Same CSV + JSON workload, warm, with parse and compile on every run | 5.28 ms | 3.65 ms | 1.45x slower |
-| Same CSV + JSON workload, fresh process each run | 13.22 ms | 40.74 ms | 3.1x faster |
-| Classes: dataclasses, enums, inheritance, properties, 500 objects, warm | 12.51 ms | 11.57 ms | 1.08x slower |
-| Same class workload, fresh process each run | 21.28 ms | 52.73 ms | 2.5x faster |
-| Text: regular expressions, formats and dates over log lines, warm | 30.24 ms | 11.63 ms | 2.6x slower |
-| Same text workload, fresh process each run | 35.41 ms | 46.42 ms | 1.3x faster |
+| In-process eval of `1 + 2 * 3`, a new source text each time (Rust) | 3.2 us | (no in-process sandbox) | |
+| The same source text again (the thread keeps its last programs) | 0.7 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` (Rust) | 0.66 us | (no in-process sandbox) | |
+| Same on a reusable `SandboxRunner`: `run` / `run_value` (mean of 1,000-run batches) | 0.74 us / 0.48 us | (no in-process sandbox) | |
+| In-process eval of `1 + 2 * 3` from Python (`potatolang_sandbox`) | 10.0 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` / `eval_compiled_value` from Python | 5.1 us / 2.8 us | (no in-process sandbox) | |
+| Workspace `snapshot()` / `fork()` (100,000-element list, 10,000-entry dict, 256x256 tensor), Rust | 0.04 us / 0.04 us | (no in-process sandbox) | |
+| Same workspace `snapshot()` / `fork()` from Python | 2.19 us / 1.58 us | (no in-process sandbox) | |
+| Fresh process, print one expression | 4.88 ms | 17.52 ms | 3.6x faster |
+| 100 small scripts, 2 threads (each parsed and compiled) vs 2 worker processes | 43.8 ms | 1038.3 ms | 23.7x faster |
+| Same 100 scripts, one shared `CompiledProgram` (29,326 scripts/s) | 3.41 ms | 1038.3 ms | 304x faster |
+| Typed numeric loop kernel (JIT, fuel metered), warm | 2.05 ms | 187.26 ms | 91.4x faster |
+| Same kernel, compiled once, then `eval_compiled` | 1.82 ms | 187.26 ms | 103x faster |
+| Same kernel, fresh process each run | 11.47 ms | 197.15 ms | 17.2x faster |
+| 64x64 matmul, normalize, mean, warm (CPython: pure lists, NumPy not installed) | 0.88 ms | 19.26 ms | 22.0x faster |
+| Same tensor workload, compiled once, then `eval_compiled` (Rust) | 0.83 ms | 19.26 ms | 23.2x faster |
+| Same tensor workload, compiled once, run from Python vs CPython lists in the same process | 1.02 ms | 20.17 ms | 19.9x faster |
+| Same tensor workload, fresh process each run | 10.30 ms | 40.68 ms | 3.9x faster |
+| CSV + JSON filter and aggregate, 1,000 rows each, compiled once, then `eval_compiled` | 2.90 ms | 3.30 ms | 1.14x faster |
+| Same CSV + JSON workload, warm, with parse and compile on every run | 3.02 ms | 3.30 ms | 1.09x faster |
+| Same CSV + JSON workload, fresh process each run | 12.37 ms | 39.82 ms | 3.2x faster |
+| Classes: dataclasses, enums, inheritance, properties, 500 objects, warm | 10.70 ms | 8.39 ms | 1.28x slower |
+| Same class workload, fresh process each run | 21.86 ms | 46.45 ms | 2.1x faster |
+| Text: regular expressions, formats and dates over log lines, warm | 23.20 ms | 11.62 ms | 2.0x slower |
+| Same text workload, fresh process each run | 36.78 ms | 43.40 ms | 1.2x faster |
+| Shop simulation: 30,000 orders with classes, `super()`, generators, dicts and a heap, warm | 165.01 ms | 224.89 ms | 1.36x faster |
+| Same simulation, fresh process each run | 159.71 ms | 246.51 ms | 1.5x faster |
 
 Read the table with these limits in mind:
 
 - PotatoLang `eval` times include parsing, checking and compiling a source text that the sandbox
   has not seen; `eval_compiled` runs a program compiled once. The warm CPython times exclude
   interpreter startup. The fresh-process rows include startup on both sides.
-- The loop kernel and the 100 scripts run on the typed engine. The tensor, CSV and JSON, class and
-  text workloads need the full engine, which has no JIT. Warm CPython is faster on the last three:
-  its `csv`, `json`, `re` and `datetime` are C modules.
+- The loop kernel and the 100 scripts run on the typed engine. The other workloads need the full
+  engine. Its JIT compiles a hot loop or function only after the program has done enough work to pay
+  for it: the simulation runs machine code, the class workload ends before that. The text workload
+  is slower than CPython because `re` and `datetime` are C modules there.
 - The Python package rows include the `ctypes` call, the JSON request and parsing the receipt
-  into a `Receipt`, so a compiled call from Python costs about 5 us more than the same call from
+  into a `Receipt`, so a compiled call from Python costs about 4 us more than the same call from
   Rust. `eval_compiled_value` skips the receipt and returns only the value.
 - The 100-script rows compare isolated runs with isolated runs. Without any isolation, CPython runs
-  the same 100 scripts in one process in 185.2 ms on one thread and 202.7 ms on two (the GIL).
-  Two sandbox threads finish 1.87x faster than one.
+  the same 100 scripts in one process in 143.2 ms on one thread and 157.0 ms on two (the GIL).
+  Two sandbox threads finish 1.78x faster than one.
 - The tensor baseline is pure CPython lists because NumPy is not installed on the benchmark machine;
   no NumPy comparison has been measured. The tensor workload source is unchanged from earlier
   runs (it still builds its matrices with `.astype(np.float64)`), so older and newer numbers

@@ -30,6 +30,12 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
   not contain it. The new crate `ptl_pyjit` holds the `unsafe` code this needs; `ptl_py` itself still
   has none. Many built-in functions and text methods are faster too, `dict.popitem()` takes constant
   time, and `__context__` of exceptions that pass through built-in functions is now correct.
+  A program pays for the compiler only after it has done enough work itself, so short programs do not
+  get slower.
+
+- **`check` agrees with the full engine.** `potato check --dialect py` accepts methods that only the
+  full engine knows (`str.encode`, `str.rpartition`, `int.bit_length` and others), and it no longer
+  runs forever on `:=` in the element of a comprehension.
 
 - **One result value for every host.** The receipt, `run_value`, the C ABI, Python, Node.js and
   workspaces give the same value for the same program. NumPy arrays arrive as nested lists and
