@@ -3,10 +3,12 @@
 #![cfg(target_os = "linux")]
 use ptl_rt::sandbox::{self, SandboxConfig, SandboxHost, VirtualFs};
 
-/// Resident memory in bytes.
+/// Memory of the process that is not a file, in bytes: also what the system moved to swap (it comes
+/// back at any time, and is no leak then).
 fn resident() -> usize {
-    let s = std::fs::read_to_string("/proc/self/statm").unwrap();
-    s.split(' ').nth(1).unwrap().parse::<usize>().unwrap() * 4096
+    let s = std::fs::read_to_string("/proc/self/status").unwrap();
+    let of = |name: &str| s.lines().find_map(|l| l.strip_prefix(name)?.trim().strip_suffix(" kB")?.trim().parse::<usize>().ok()).unwrap_or(0);
+    (of("RssAnon:") + of("VmSwap:")) << 10
 }
 fn run(src: &str) {
     let mut cfg = SandboxConfig::default();
