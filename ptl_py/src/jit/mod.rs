@@ -228,6 +228,12 @@ impl Prof {
 }
 /// Work in a code object (about one per instruction) before it counts as hot.
 pub const HOT: i32 = 6000;
+/// To make machine code costs the program's own thread time too (about 0.7 us for each instruction of
+/// the intermediate code; the rest is done by other threads). A program that ends soon would never
+/// earn that back. So nothing is made in the first `EARLY` steps, and after that one instruction is
+/// allowed for every `RATE` steps. (Steps and not a clock: the same program does the same each time.)
+const EARLY: i64 = 400_000;
+const RATE: i64 = 60;
 /// The same between two looks at whether code has arrived.
 const WAIT: i32 = 400;
 /// Native frames below one entry.
@@ -259,6 +265,8 @@ pub struct Compiler {
     aboves: Vec<(Rc<ClassObj>, Rc<ClassObj>, Sym, Option<Val>)>,
     /// Version of the classes the facts were checked for.
     facts_at: u64,
+    /// Instructions of intermediate code made so far, for `earned`.
+    made: i64,
     /// Goes up when all code is thrown away.
     epoch: u64,
     pub pool: host::Pool,
@@ -298,7 +306,7 @@ impl Compiler {
         let at = At::find()?;
         let mut stack = Vec::with_capacity(STACK);
         stack.resize_with(STACK, || Val::Unbound);
-        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), sures: HashMap::new(), sizes: HashMap::new(), callers: (0, false), supers: vec![], aboves: vec![], why: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: vec![], stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], young: vec![], pending: None, failed: false })
+        Some(Compiler { eng: Engine::new::<Bridge>()?, at, units: vec![], ext: Vec::with_capacity(EXTS), named: HashMap::new(), slows: HashMap::new(), sures: HashMap::new(), sizes: HashMap::new(), callers: (0, false), supers: vec![], aboves: vec![], why: HashMap::new(), keep: vec![], vals: vec![], bound: vec![], samples: HashMap::new(), sites: HashMap::new(), facts: vec![], facts_at: 0, made: 0, epoch: 0, pool: Default::default(), funcs: HashMap::new(), entries: vec![], stack, sp: 0, dump: vec![0; DUMP], recs: vec![Rec::default(); DEEP as usize + 16], left: None, mods: vec![], used: vec![], todo: vec![], young: vec![], pending: None, failed: false })
     }
     fn extern_word(&mut self, key: (u8, usize, u32), word: u64) -> u32 {
         if let Some(i) = self.named.get(&key) { return *i }
@@ -452,9 +460,10 @@ impl Compiler {
         let Some(r) = p.wait.ready() else { return false };
         let Some(p) = self.pending.take() else { return true };
         if p.epoch != self.epoch { self.young.clear(); return true }
+        let t0 = std::time::Instant::now();
         let r = r.and_then(|parts| self.eng.install(parts));
         let r = self.settle(r, p.unit, p.entry);
-        if trace() { eprintln!("[jit] {} at {}: the code is here ({r:?})", p.co.code().qualname, p.at as i32) }
+        if trace() { eprintln!("[jit] {} at {}: the code is here ({r:?}, {:?})", p.co.code().qualname, p.at as i32, t0.elapsed()) }
         if let Some(q) = &mut *p.co.prof.borrow_mut() { q.set(p.at, if r.is_ok() { Stage::Code(p.unit) } else { Stage::Off }) }
         if p.at == GENR && r.is_ok() { p.co.gen_unit.set(p.unit + 1) }
         true
@@ -515,6 +524,7 @@ impl Compiler {
             let id = match id { Some(i) => i, None => self.eng.declare(&sig).ok_or("declare")? };
             let t1 = t0.elapsed();
             let (ni, nb) = (f.dfg.num_insts(), f.dfg.num_blocks());
+            self.made += ni as i64;
             self.eng.define(id, f);
             self.young.push(unit);
             if trace() { eprintln!("[jit]   {} {}..{}: {} turns, {ni} insts, {nb} blocks, {} exits, {} versions of {} blocks, build {t1:?}", c.qualname, lo, hi, turn + 1, exits.len(), plan.assume.values().map(Vec::len).sum::<usize>(), plan.assume.len()) }
@@ -921,8 +931,14 @@ impl<'h> Vm<'h> {
     }
     fn jit_ready(&mut self) -> bool {
         if self.st.fin { self.st.jit_off = true; self.st.jit_dead = true; return false }
-        if self.st.jit.is_none() { self.st.jit = ptl_rt::sandbox::outside(Compiler::new).map(Box::new); if self.st.jit.is_none() { self.st.jit_off = true; self.st.jit_dead = true } }
+        if self.st.jit.is_none() { let t0 = std::time::Instant::now(); self.st.jit = ptl_rt::sandbox::outside(Compiler::new).map(Box::new); if trace() { eprintln!("[jit] compiler ready in {:?}", t0.elapsed()) } if self.st.jit.is_none() { self.st.jit_off = true; self.st.jit_dead = true } }
         self.st.jit.is_some()
+    }
+    /// Whether the program did enough work to pay for more machine code.
+    fn earned(&self) -> bool {
+        if warm() > 0 { return true }
+        let made = self.st.jit.as_ref().map_or(0, |c| c.made);
+        self.st.granted - self.st.fuel >= EARLY + made * RATE
     }
     fn look(&mut self, co: &CodeRt) {
         if co.prof.borrow().is_none() { let n = co.ops().len(); let mut loops: Vec<(u32, u32)> = vec![]; for (i, o) in co.ops().iter().enumerate() { if let Op::Loop { t } = o { match loops.iter_mut().find(|l| l.0 == *t) { Some(l) => l.1 = i as u32 + 1, None => loops.push((*t, i as u32 + 1)) } } } *co.prof.borrow_mut() = Some(ptl_rt::sandbox::outside(|| Box::new(Prof { fb: vec![[0; 4]; n], bad: vec![false; n], stage: vec![], tries: vec![], loops, news: false, last: vec![] }))) }
@@ -942,6 +958,7 @@ impl<'h> Vm<'h> {
             _ if !self.arrived() => { cool(WAIT); return Ok(Hot::On) }
             Some(Stage::Wait) => return Ok(Hot::Moved),
             Some(Stage::Off) => { if self.st.looking == 0 { cool(4000) } return Ok(Hot::On) }
+            _ if !self.earned() => { cool(1000); return Ok(Hot::On) }
             None if !compilable(&co) || !self.jit_ready() => { cool(1 << 30); return Ok(Hot::On) }
             _ => {}
         }
@@ -1281,6 +1298,7 @@ impl<'h> Vm<'h> {
             _ if !self.arrived() => { cool(WAIT); return None }
             Some(Stage::Wait) => return None,
             Some(Stage::Off) => { cool(4000); return None }
+            _ if !self.earned() => { cool(1000); return None }
             None if !fits(co) || !self.jit_ready() => { cool(1 << 30); return None }
             _ => {
                 if ptl_rt::stack::low(1 << 20) { cool(WAIT); return None }

@@ -205,6 +205,7 @@ impl Session {
         if std::env::var_os("PTL_STEPS").is_some() { eprintln!("[steps {}]", st.fuel.rem_euclid(vm::STEPS as i64)) }
         if st.fuel > 0 { sandbox::refund(st.fuel as u64 / vm::STEPS) }
         if let Some(p) = &mut st.prof { p.granted -= st.fuel; p.finish(0) }
+        st.granted -= st.fuel;
         st.fuel = 0;
         st.ids = swap_ids(0);
         self.st = Some(st);

@@ -4512,6 +4512,7 @@ impl Program {
                         let inner = &toks[i + 1..c];
                         if has_top_for(inner) && has_walrus(inner) {
                             let mut new_inner: Toks = Vec::with_capacity(inner.len() + 8);
+                            let mut changed = false;
                             let mut j = 0;
                             while j < inner.len() {
                                 if is_kw(&inner[j], "if") {
@@ -4530,6 +4531,7 @@ impl Program {
                                     }
                                     let mut cond = inner[j + 1..end].to_vec();
                                     let hoisted = extract_walrus(&mut cond);
+                                    changed |= !hoisted.is_empty();
                                     for (name, val) in hoisted {
                                         let at = name.clone();
                                         new_inner.push(this.synth(K::Name, "for", &at));
@@ -4547,8 +4549,11 @@ impl Program {
                                 new_inner.push(inner[j].clone());
                                 j += 1;
                             }
-                            toks.splice(i + 1..c, new_inner);
-                            continue;
+                            // (a walrus in another part of the comprehension stays: go on behind it)
+                            if changed {
+                                toks.splice(i + 1..c, new_inner);
+                                continue;
+                            }
                         }
                     }
                 }

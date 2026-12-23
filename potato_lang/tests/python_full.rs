@@ -52,6 +52,23 @@ fn whole_programs_match_cpython_and_check_finds_nothing_wrong() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// `:=` in any part of a comprehension: the rewrite for the typed engine once never ended.
+#[test]
+fn assignment_expressions_in_comprehensions_end() {
+    for (src, want) in [
+        ("def f(xs, n):\n    if any((hit := x) > n for x in xs):\n        return hit\nf([1, 5], 3)", "5"),
+        ("[(y := x * 2) for x in range(3)]", "[0, 2, 4]"),
+        ("[(y := x, y + 1)[1] for x in range(3) if (z := x) > 0]", "[2, 3]"),
+        ("[[(a := i + j) for j in range(2)] for i in range(2) if (b := i) >= 0]", "[[0, 1], [1, 2]]"),
+        ("sorted({(k := s): (v := len(s)) for s in ['ab', 'c']}.items())", "[[\"ab\", 2], [\"c\", 1]]"),
+        ("[(lambda q: (w := q) + w)(x) for x in (1, 2)]", "[2, 4]"),
+    ] {
+        assert_eq!(ok(&mut python(), src).result_json, want, "{src}");
+        let wrong: Vec<_> = check_source_with_dialect(src, "walrus.py", Dialect::Python).into_iter().filter(|d| d.is_error()).map(|d| d.one_line()).collect();
+        assert!(wrong.is_empty(), "{src}: {wrong:?}");
+    }
+}
+
 #[test]
 fn aliases_and_mutation_act_as_in_python_on_every_engine() {
     // (each line changes one object through another name, a parameter, a container or a closure)

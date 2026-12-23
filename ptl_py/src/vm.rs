@@ -108,6 +108,8 @@ pub struct State {
     pub seed: u64,
     /// `sys.set_int_max_str_digits`; 0 means no limit.
     pub max_digits: usize,
+    /// Steps granted so far; less the unspent ones, this is the work done.
+    pub granted: i64,
     /// Native calls so far, to look at the clock now and then.
     pub calls: u32,
     /// Calls of `os.urandom`, so two blocks differ under a fixed seed.
@@ -161,7 +163,7 @@ impl State {
         State {
             prof: None, names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), sys_modules: None, frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
             class_ver: 1, facts: 1, shapes: Default::default(), chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], outer: vec![], result: Val::Unbound,
-            calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false, looking: 0,
+            granted: 0, calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false, looking: 0,
             #[cfg(feature = "jit")]
             jit: None,
             #[cfg(feature = "jit")]
@@ -231,6 +233,7 @@ impl<'h> Vm<'h> {
             let want = CHUNK.max((-self.st.fuel) as u64);
             let got = (sandbox::grant(want.div_ceil(STEPS))? * STEPS) as i64;
             self.st.fuel += got;
+            self.st.granted += got;
             if let Some(p) = &mut self.st.prof { p.granted += got }
         }
         Ok(())
