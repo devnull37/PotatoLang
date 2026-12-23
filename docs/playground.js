@@ -115,7 +115,7 @@
   var fuelSel = $('fuel');
   var receiptBox = $('receipt');
   var modeBtns = Array.prototype.slice.call(document.querySelectorAll('[data-mode]'));
-  var mode = store.get(KEYS.mode) === 'classic' ? 'classic' : 'python';
+  var mode = location.hash === '#mode=classic' || store.get(KEYS.mode) === 'classic' ? 'classic' : 'python';
   var SANDBOX_FILES = (window.POTATO_SANDBOX_FILES && typeof window.POTATO_SANDBOX_FILES === 'object') ? window.POTATO_SANDBOX_FILES : {};
 
   // ---------------------------------------------------------------- theme

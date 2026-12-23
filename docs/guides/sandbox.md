@@ -24,7 +24,7 @@ reproducible, metered runs.
 - **Batteries included.** More than 110 standard library modules (`json`, `csv`, `re`, `datetime`,
   `collections`, `itertools`, `dataclasses`, `decimal`, `pathlib`, `asyncio`, `unittest` and more)
   and a part of NumPy are built in. Nothing is downloaded.
-- **Try it in the browser.** The [playground](https://devnull37.github.io/PotatoLang/) has a
+- **Try it in the browser.** The [playground](https://devnull37.github.io/PotatoLang/playground.html) has a
   **Python Sandbox** mode (the strict sandbox in WebAssembly, with the receipt of every run) and a
   **Classic PotatoLang** mode.
 - **Deny by default.** Files, network, environment, subprocesses, threads, native code and the

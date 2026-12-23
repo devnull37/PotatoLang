@@ -3,161 +3,146 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PotatoLang Playground</title>
-<meta name="description" content="Run Python 3 in PotatoLang's capability sandbox, or write classic PotatoLang, right in your browser. Every sandbox run comes with a ptl.receipt/1 receipt.">
+<title>PotatoLang: a sandbox for the Python that models write</title>
+<meta name="description" content="Run plain Python 3.13 inside your own process with no files, no network and hard limits. Test it with made inputs, find races, check every state. Try it here: the demos run in your browser.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="spud.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="home.css">
 <script>
-  // Apply a saved theme before first paint so there is no flash.
+  // links to a shared program are older than this page: the playground has moved
+  function forward() { if (/^#(code|ex)=/.test(location.hash)) location.replace('playground.html' + location.hash); }
+  forward();
+  addEventListener('hashchange', forward);
   try {
     var t = localStorage.getItem('potato-theme');
     if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
   } catch (e) {}
 </script>
 </head>
-<body class="mode-python">
-<header class="topbar">
-  <button id="spud" class="spud-btn" type="button" title="Hi, I am Spud!" aria-label="Spud the potato">
-    <svg class="spud" viewBox="0 0 64 64" width="44" height="44" aria-hidden="true" focusable="false">
-      <g class="spud-leaf">
-        <path d="M32 21 C32 16 32 13 33 9" fill="none" stroke="#4E7F2E" stroke-width="2" stroke-linecap="round"/>
-        <path d="M33 11 C36 5 43 4 47 7 C44 12 37 14 33 11 Z" fill="#7DBA4A" stroke="#4E7F2E" stroke-width="1.2" stroke-linejoin="round"/>
-        <path d="M32.5 13 C28 9 22 9 19 11 C22 16 29 16 32.5 13 Z" fill="#8FCB5A" stroke="#4E7F2E" stroke-width="1.2" stroke-linejoin="round"/>
-      </g>
-      <g class="spud-body">
-        <path d="M9 37 C7 25 19 17 33 17.5 C47 18 56.5 26 55.5 37.5 C54.5 49 43.5 56 31 55.5 C18 55 10.5 47.5 9 37 Z" fill="#D9A55B" stroke="#7A4E24" stroke-width="2" stroke-linejoin="round"/>
-        <path d="M15 31 C17 25 23 21.5 30 21" fill="none" stroke="#F0CB8A" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
-        <ellipse cx="17" cy="38" rx="1.8" ry="1.2" fill="#A8703A"/>
-        <ellipse cx="47" cy="27.5" rx="1.6" ry="1.1" fill="#A8703A"/>
-        <ellipse cx="45" cy="47" rx="2.2" ry="1.4" fill="#A8703A"/>
-        <ellipse cx="22" cy="48.5" rx="1.4" ry="1" fill="#A8703A"/>
-        <ellipse cx="38" cy="23" rx="1.1" ry="0.8" fill="#A8703A"/>
-        <circle cx="25.5" cy="34" r="3.1" fill="#3B2A1A"/>
-        <circle cx="26.6" cy="32.9" r="1.1" fill="#FFFFFF"/>
-        <circle cx="39.5" cy="34" r="3.1" fill="#3B2A1A"/>
-        <circle cx="40.6" cy="32.9" r="1.1" fill="#FFFFFF"/>
-        <ellipse cx="20.5" cy="40.5" rx="3" ry="1.8" fill="#E98A6B" opacity="0.55"/>
-        <ellipse cx="44.5" cy="40.5" rx="3" ry="1.8" fill="#E98A6B" opacity="0.55"/>
-        <path d="M28 41 Q32.5 46 37 41" fill="none" stroke="#3B2A1A" stroke-width="2" stroke-linecap="round"/>
-      </g>
-    </svg>
-  </button>
-  <h1>PotatoLang Playground</h1>
-  <span id="version" class="chip" title="Interpreter version">warming up&hellip;</span>
-  <span class="spacer"></span>
-  <button id="theme" class="btn ghost" type="button" aria-label="Toggle dark mode">Dark</button>
+<body class="home">
+<header class="home-bar">
+  <a class="home-name" href="index.html"><img src="spud.svg" width="32" height="32" alt=""> PotatoLang</a>
+  <nav aria-label="Site">
+    <a href="playground.html">Playground</a>
+    <a href="https://github.com/devnull37/PotatoLang/blob/main/docs/guides/sandbox.md">Guide</a>
+    <a href="https://github.com/devnull37/PotatoLang">GitHub</a>
+  </nav>
 </header>
 
-<nav class="toolbar" aria-label="Playground actions">
-  <span class="mode" role="radiogroup" aria-label="Playground mode">
-    <button class="mode-btn" type="button" role="radio" data-mode="python" aria-checked="true" title="Python 3 in the deny-by-default capability sandbox, with a receipt for every run">&#128737; Python Sandbox</button>
-    <button class="mode-btn" type="button" role="radio" data-mode="classic" aria-checked="false" title="The classic PotatoLang language: say, draw potato, Spud">&#129364; Classic PotatoLang (.ptl)</button>
-  </span>
-  <select id="examples" class="select" aria-label="Load an example">
-    <option value="">Examples&hellip;</option>
-  </select>
-  <button id="run" class="btn primary" type="button" title="Run the program (Ctrl+Enter)">&#9654; Cook it</button>
-  <button id="stop" class="btn" type="button" disabled title="Stop the running program">&#9632; Stop</button>
-  <label class="group sandbox-only" title="Instruction budget: the sandbox stops the program with R223 when it runs out">
-    <span class="group-label">Fuel:</span>
-    <select id="fuel" class="select" aria-label="Fuel budget">
-      <option value="100000">100k</option>
-      <option value="1000000" selected>1M</option>
-      <option value="10000000">10M</option>
-      <option value="100000000">100M</option>
-    </select>
-  </label>
-  <span class="group classic-only" role="group" aria-label="Bake (transpile)">
-    <span class="group-label">Bake:</span>
-    <button class="btn" type="button" data-bake="rust" title="Transpile to Rust">Rust</button>
-    <button class="btn" type="button" data-bake="javascript" title="Transpile to JavaScript">JavaScript</button>
-    <button class="btn" type="button" data-bake="python" title="Transpile to Python">Python</button>
-    <button class="btn" type="button" data-bake="asm" title="Compile to x86-64 assembly (Linux, no libc)">x86-64</button>
-  </span>
-  <button id="tidy" class="btn classic-only" type="button" title="Format the code (potato fmt)">Fmt</button>
-  <button id="share" class="btn" type="button" title="Copy a link to this program">Share</button>
-  <span class="hint">Ctrl+Enter to cook</span>
-</nav>
+<main>
+<section class="lead">
+  <div>
+    <h1>Run the Python that your model writes.</h1>
+    <p>PotatoLang is a sandbox that lives inside your program. It runs plain Python 3.13 with no files,
+      no network and no processes, and it stops when it reaches a limit. No container, no second language.</p>
+    <p class="lead-go">
+      <a class="btn primary" href="playground.html">Open the playground</a>
+      <a class="btn" href="#agent">Set up with an agent</a>
+    </p>
+  </div>
+  <div class="demo" data-demo="first"></div>
+</section>
 
-<main class="layout">
-  <section class="left" aria-label="Editor">
-    <div class="editor" id="editor">
-      <div class="gutter" aria-hidden="true"><div id="gutter-lines" class="gutter-lines">1</div></div>
-      <div class="code">
-        <pre class="highlight" aria-hidden="true"><code id="highlight"></code></pre>
-        <textarea id="source" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off"
-          autocapitalize="off" aria-label="PotatoLang source code"></textarea>
-      </div>
-    </div>
-    <details class="stdin classic-only" id="stdin-box">
-      <summary>Input for <code>in con</code> / <code>ask</code> (one answer per line)</summary>
-      <textarea id="stdin" rows="4" wrap="off" spellcheck="false" autocomplete="off"
-        placeholder="42&#10;Spud" aria-label="Program input, one answer per line"></textarea>
-    </details>
-  </section>
+<section class="facts" aria-label="Measured speed">
+  <div><b>3.2 us</b><span>from source text to result</span></div>
+  <div><b>0.48 us</b><span>for a program that is compiled once</span></div>
+  <div><b>0.04 us</b><span>to fork a session with 100,000 values</span></div>
+  <div><b>29 of 29</b><span>attacks blocked in the security matrix</span></div>
+  <p>Median times on one shared server. <a href="https://github.com/devnull37/PotatoLang/blob/main/bench/sandbox/measurements.txt">All measurements</a>, with the ones where CPython is faster.</p>
+</section>
 
-  <section class="right" aria-label="Results">
-    <div class="tabs" role="tablist">
-      <button class="tab" role="tab" type="button" data-tab="output" aria-selected="true">Output</button>
-      <button class="tab classic-only" role="tab" type="button" data-tab="rust" aria-selected="false">Rust</button>
-      <button class="tab classic-only" role="tab" type="button" data-tab="javascript" aria-selected="false">JavaScript</button>
-      <button class="tab classic-only" role="tab" type="button" data-tab="python" aria-selected="false">Python</button>
-      <button class="tab classic-only" role="tab" type="button" data-tab="asm" aria-selected="false">x86-64</button>
-      <span class="tab-note sandbox-only">Deny by default: no disk, network, env or subprocess. Data file: <code>sales.csv</code> (read-only).</span>
-    </div>
-    <div class="panels">
-      <div class="panel" data-panel="output" role="tabpanel">
-        <pre id="output" class="terminal" tabindex="0" aria-live="polite"></pre>
-      </div>
-      <div class="panel" data-panel="rust" role="tabpanel" hidden>
-        <button class="btn small copy" type="button" data-copy="rust">Copy</button>
-        <pre class="baked" tabindex="0"><code></code></pre>
-      </div>
-      <div class="panel" data-panel="javascript" role="tabpanel" hidden>
-        <button class="btn small copy" type="button" data-copy="javascript">Copy</button>
-        <pre class="baked" tabindex="0"><code></code></pre>
-      </div>
-      <div class="panel" data-panel="python" role="tabpanel" hidden>
-        <button class="btn small copy" type="button" data-copy="python">Copy</button>
-        <pre class="baked" tabindex="0"><code></code></pre>
-      </div>
-      <div class="panel" data-panel="asm" role="tabpanel" hidden>
-        <button class="btn small copy" type="button" data-copy="asm">Copy</button>
-        <pre class="baked" tabindex="0"><code></code></pre>
-      </div>
-    </div>
-    <div id="receipt" class="receipt sandbox-only" hidden>
-      <div class="receipt-row" aria-live="polite">
-        <span class="rchip" id="r-status" title="ok, or the fault code that stopped the program">ok</span>
-        <span class="rchip" title="Fuel used: VM instructions plus native loop ticks"><b>fuel</b> <span id="r-fuel">0</span></span>
-        <span class="rchip" title="Wall time inside the sandbox"><b>time</b> <span id="r-time">0</span> ms</span>
-        <span class="rchip" id="r-caps" title="Effects the policy denied"><b>denied</b> <span id="r-denied">none</span></span>
-        <button id="r-copy" class="btn small" type="button" title="Copy the receipt JSON">Copy</button>
-      </div>
-      <details class="receipt-raw">
-        <summary>Raw <code>ptl.receipt/1</code> JSON</summary>
-        <pre id="r-json" class="receipt-json" tabindex="0"></pre>
-      </details>
-    </div>
-    <div id="status" class="status" role="status">Ready to cook.</div>
-  </section>
+<section class="row">
+  <div>
+    <h2>It asks before it touches anything</h2>
+    <p>A program starts with nothing. You hand it a file, a value or one host name. Everything else stops
+      the run, and <code>try</code> cannot catch that.</p>
+  </div>
+  <div class="demo" data-demo="deny"></div>
+</section>
+
+<section class="row">
+  <div>
+    <h2>It always stops</h2>
+    <p>Work is counted, not timed, so the same program stops at the same step on every machine. Memory, time and
+      output have limits too.</p>
+  </div>
+  <div class="demo" data-demo="loop"></div>
+</section>
+
+<section class="row">
+  <div>
+    <h2>It finds the input that breaks your code</h2>
+    <p>Write one rule. <code>potato verify</code> makes the inputs from the annotations, and then makes the failing
+      one as small as it can. When the inputs are few, it runs every one.</p>
+  </div>
+  <div class="demo" data-demo="property"></div>
+</section>
+
+<section class="row">
+  <div>
+    <h2>It can prove it</h2>
+    <p>No number of tests covers every amount of money. For whole numbers, <code>potato verify</code> also looks for a
+      proof, and it says why when there is none. Change <code>&lt;</code> to <code>&lt;=</code> and the proof finds the
+      input that fails.</p>
+  </div>
+  <div class="demo" data-demo="proof"></div>
+</section>
+
+<section class="row">
+  <div>
+    <h2>It finds the race</h2>
+    <p>The same test runs with the tasks in other orders. A failure shows the order, and you can run that order again.
+      Put a lock in <code>take</code> and try once more.</p>
+  </div>
+  <div class="demo" data-demo="race"></div>
+</section>
+
+<section class="row">
+  <div>
+    <h2>It walks through every state</h2>
+    <p>Describe a small machine. Each state that it can reach is checked, and a failure shows the shortest way to it.</p>
+  </div>
+  <div class="demo" data-demo="model"></div>
+</section>
+
+<section class="agent" id="agent">
+  <h2>Set up with your agent</h2>
+  <p>Paste this into Claude Code, Codex, OpenCode or another coding agent:</p>
+  <div class="copy">
+    <code id="prompt">Set up PotatoLang from https://github.com/devnull37/PotatoLang and read its skill in skills/ptl/SKILL.md. From now on, run and test Python that you write with it.</code>
+    <button class="btn" type="button" data-copy="prompt">Copy</button>
+  </div>
+  <p>Or do it yourself, with Rust installed:</p>
+  <div class="copy">
+    <code id="cargo">cargo install --locked --git https://github.com/devnull37/PotatoLang potatolang</code>
+    <button class="btn" type="button" data-copy="cargo">Copy</button>
+  </div>
+  <p><code>potato code-mode</code> is an MCP server. There are packages for Python, Node.js, C and Rust.
+    <code>potato guide</code> has short cards for agents and works offline.</p>
+</section>
+
+<section class="honest">
+  <h2>When something else is better</h2>
+  <ul>
+    <li>You build a server, a command line tool or a user interface: use a language that makes native programs, like Rust or
+      <a href="https://blood-lang.org/">Blood</a>. Python here is slower than they are.</li>
+    <li>One part must be right for every input: prove it, for example with <a href="https://github.com/anthropics/rattle">Rattle</a>.
+      Tests are not proofs.</li>
+    <li>The program needs pandas or another package with C code: use a container with CPython.</li>
+    <li>The code comes from an attacker: keep a container or a virtual machine around this sandbox as well.</li>
+  </ul>
+  <p><a href="https://github.com/devnull37/PotatoLang/blob/main/docs/guides/compare.md">PotatoLang, Blood and Rattle side by side</a></p>
+</section>
 </main>
 
 <footer class="footer">
   <a href="https://github.com/devnull37/PotatoLang">PotatoLang on GitHub</a>
   <span aria-hidden="true">&middot;</span>
-  <a href="https://github.com/devnull37/PotatoLang/blob/main/LANGUAGE.md">Language reference</a>
+  <a href="https://github.com/devnull37/PotatoLang/blob/main/SECURITY.md">Security</a>
   <span aria-hidden="true">&middot;</span>
-  <a href="https://github.com/devnull37/PotatoLang/blob/main/docs/guides/sandbox.md">Sandbox guide</a>
-  <span aria-hidden="true">&middot;</span>
-  <button id="fact" class="fact" type="button" title="Another potato fact, please"></button>
+  <a href="playground.html#mode=classic">Classic PotatoLang, with Spud</a>
 </footer>
-
-<div id="toast" class="toast" role="status" aria-live="polite"></div>
-
-<script src="examples.js"></script>
-<script src="potato-host.js"></script>
-<script src="playground.js"></script>
+<script src="home.js"></script>
 </body>
 </html>

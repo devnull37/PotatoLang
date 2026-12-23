@@ -36,6 +36,15 @@ or classic PotatoLang (`.ptl`). There is no CPython inside, no containers and no
   bridge are off. Fuel, memory, wall-time and output budgets stop runaway code, and `try`/`except` cannot
   catch those faults. 29 of 29 escape and exhaustion attacks are blocked in the
   [security matrix](bench/sandbox/measurements.txt).
+- **Tests that look for the bug.** `potato verify` reads plain Python, makes inputs from the annotations
+  and shows the smallest one that breaks a rule. It runs `async` tests with the tasks in other orders,
+  checks every state of a small model and that the real code does the same, and `--mutants` lists the
+  changes to your code that no test notices ([how it works](skills/ptl/references/verify.md)).
+- **Proofs where they are possible.** After the random cases it looks for a proof for every input, of any
+  size. It knows whole numbers, conditions, loops with an invariant and short lists, and says why when it
+  finds none. The proof is about the Python code, not about the machine below it.
+- **What code can touch, before it runs.** `potato effects` lists files, network, environment and more for
+  each function; `@needs('files')` sets a limit. The sandbox still enforces its own limits.
 - **Batteries included.** `json`, `csv`, `re`, `datetime`, `collections`, `dataclasses`, `decimal`,
   `pathlib`, `unittest`, NumPy arrays and many more modules are built in.
 - **Receipts.** Every run returns a `ptl.receipt/1` JSON receipt with the result, output, error position,
@@ -100,7 +109,21 @@ See [`bindings/python`](bindings/python), [`bindings/node`](bindings/node) and
 - [From Python](docs/guides/from-python.md)
 - [Performance](docs/guides/performance.md)
 - [Coding agents](docs/guides/agents.md)
+- [Tests with made inputs: `potato verify`](skills/ptl/references/verify.md)
+- [PotatoLang, Blood and Rattle](docs/guides/compare.md)
 - [Team adoption](docs/guides/team-adoption.md)
+
+## Set up with your agent
+
+Paste this into your coding agent:
+
+```text
+Set up PotatoLang from https://github.com/devnull37/PotatoLang and read its skill in
+skills/ptl/SKILL.md. From now on, run and test Python that you write with it.
+```
+
+`potato guide` prints the same skill offline, and `potato guide --install ~/.claude/skills` (or the
+skills folder of another agent) writes it as files.
 
 ## Install and build
 
@@ -116,7 +139,7 @@ potato spec                          # the whole language on one page
 
 For a pinned version, set `PTL_VERSION=v2.0.0` before `sh` in the install command. See [install details](docs/install.md) for checksums, offline installs, upgrades and source builds. `potato bake --to exe` also needs GCC on Linux.
 
-Or try the [playground](https://devnull37.github.io/PotatoLang/) in your browser (WebAssembly). Its
+Or try the [playground](https://devnull37.github.io/PotatoLang/playground.html) in your browser (WebAssembly). Its
 **Python Sandbox** mode runs Python 3 in the deny-by-default sandbox and shows the receipt of every
 run; **Classic PotatoLang** mode runs `.ptl` programs.
 

@@ -7,12 +7,17 @@ There are two ways to use PotatoLang with agents:
   a JSON receipt. No language switch is needed. See [Sandbox and Code Mode](sandbox.md).
 - **Writing ptl.** The agent writes PotatoLang (`.ptl`) and uses the check, fix and test loop below.
 
+The [agent skill](../../skills/ptl/SKILL.md) teaches an agent both the sandbox and `potato verify`.
+`potato guide` prints it, and `potato guide --install SKILLS_DIR` writes it to the skills folder of your agent.
+
 ## Code Mode in one minute
 
 ```sh
 potato sandbox -e 'import json
 json.dumps({"total": sum([1, 2, 3])})' --receipt     # run one program, print its receipt
 potato check agent.py --json                         # check Python without running it
+potato effects agent.py --allow none                 # what each function can touch, without a run
+potato verify agent.py --json                        # property tests, proofs, contracts and models of the file
 potato code-mode --tools-manifest examples/code_mode_tools.json   # MCP server: run_code, check_code, sandbox_info
 ```
 
@@ -37,7 +42,7 @@ one checkpoint and keep the one that works. On a workspace that holds a 100,000-
 (about 2 us each from Python) ([measurements](../../bench/sandbox/measurements.txt)). Agent code
 is plain Python 3.13: classes, generators, `async`, exceptions and more than 110 standard library
 modules work ([what differs from CPython](sandbox.md#python-support)). To try the sandbox without installing anything, open the **Python Sandbox** mode of the
-[playground](https://devnull37.github.io/PotatoLang/).
+[playground](https://devnull37.github.io/PotatoLang/playground.html).
 
 If your agent harness is itself a program, embed the sandbox instead of starting a server: Python
 (`from potatolang_sandbox import Sandbox`), Node.js (`import { Sandbox } from "@potatolang/sandbox"`)

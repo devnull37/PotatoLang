@@ -33,6 +33,37 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
   A program pays for the compiler only after it has done enough work itself, so short programs do not
   get slower.
 
+- **`potato verify`: tests with made inputs for plain Python.** Functions named `prop_*` run with
+  inputs made from their annotations, and a failure is made as small as possible and can run again
+  from its `replay:` line. A small finite set of inputs runs completely. `@requires` and `@ensures`
+  are contracts, classes of `Model` are checked in every state, `async` tests run with other orders
+  of the ready tasks, and `--mutants` lists the changes to the code that no test finds. A file is loaded once
+  and every test gets its own copy of that sandbox, so tests share nothing, a file with hundreds of tests
+  stays fast, and an endless loop or a denied capability stops one test and is reported with its inputs. The Python module is `ptl_verify`; it also works in `potato sandbox` and in the browser.
+- **Proofs.** After the random cases, `potato verify` looks for a proof that a property holds for every input, also
+  for whole numbers of any size: `proved for every input`. It follows each path of the code with unknown numbers and
+  solves what is left. A loop that starts with `assert` uses these as its invariant. The search can also end with an input that
+  fails. `--prove` searches longer and says why there is no proof: floats, text and long lists are outside of it.
+- **Models say what happens in the end, and compare with the real code.** `eventually`, `waits` and `fair` in a
+  `Model` find runs that never come to a good state. With `real`, `do` and `view`, every move of the model also runs in the
+  real code.
+- **Tests that an edit cannot change do not run again.** They show `(saved)`. The key of a result covers the
+  code that the test can reach, the flags and the program itself. `--no-cache` runs everything.
+- **`potato effects`: what each function can touch, without a run.** Files, network, environment, processes, clock,
+  random numbers and more, also through other functions, objects and decorators. `--allow` and `@needs(...)` make it a check.
+- **`potato guide` and an agent skill.** `skills/ptl/SKILL.md` with cards for tests, traps and limits is in
+  the repository and in the binary. The web site has a start page with live demos; the playground
+  is now `playground.html`, and old links to shared programs still work.
+- **`ast` is closer to CPython.** `-1` is a `UnaryOp`, an f-string without values stays a `JoinedStr`, and
+  `ast.unparse` and `ast.dump` give the same text as CPython 3.13 for the library files that we compared.
+- **Type parameters keep their bounds.** `def f[T: str]`, constraints, defaults, `*Ts` and `**P` work, and the
+  values are made on first use. An f-string can have strings with its own quotes inside.
+- **Dates are faster.** `datetime` plus or minus `timedelta`, and `timedelta(...)`, are one step in the engine.
+- **Type annotations work as in CPython in more places.** `typing.get_type_hints` evaluates annotations that
+  are text, also inside other types, with the names of the class or function they come from. The classes of
+  `collections.abc` take types (`Sequence[int]`, `Callable[[int], str]`), annotations in a function or class
+  can name what is defined there, and `from __future__ import annotations` keeps the full text.
+
 - **Closer to CPython in rare cases.** Sets iterate in CPython's order also after keys were removed.
   Exceptions get the right `__context__` when they are raised again, thrown into a generator or raised
   in a handler of a coroutine. `!=`, reflected operators of subclasses, `__getattribute__` of
