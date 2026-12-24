@@ -49,13 +49,13 @@ include!("tensor_signatures.rs");
 pub fn signature(name: &str) -> Option<&'static OpSignature> {
     // Every builtin call asks (through `handles`): one hash lookup, first entry wins.
     static INDEX: std::sync::OnceLock<std::collections::HashMap<&'static str, &'static OpSignature, super::BuildFnv>> = std::sync::OnceLock::new();
-    let index = INDEX.get_or_init(|| {
+    let index = INDEX.get_or_init(|| crate::sandbox::outside(|| {
         let mut m = std::collections::HashMap::with_hasher(super::BuildFnv);
         for s in OP_SIGNATURES {
             m.entry(s.name).or_insert(s);
         }
         m
-    });
+    }));
     index.get(name).copied()
 }
 pub fn handles(name: &str, args: &[Value], kwargs: &Keywords) -> bool {

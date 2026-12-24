@@ -35,7 +35,7 @@ pub struct Builtin {
 }
 impl Builtin {
     fn parsed(&self) -> &(Vec<Signature>, Option<Pattern>) {
-        self.parsed.get_or_init(|| {
+        self.parsed.get_or_init(|| ptl_rt::sandbox::outside(|| {
             let raw = self.overloads.map(quoted)
                 .unwrap_or_else(|| vec![self.signature.trim_matches('"').into()]);
             let mut signatures = Vec::new();
@@ -48,7 +48,7 @@ impl Builtin {
                 }
             }
             (signatures, constant)
-        })
+        }))
     }
     pub fn signatures(&self) -> &[Signature] { &self.parsed().0 }
     pub fn constant(&self) -> Option<&Pattern> { self.parsed().1.as_ref() }

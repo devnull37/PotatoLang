@@ -245,7 +245,12 @@ fn track(t: Tracked) -> u32 {
     REG.try_with(|r| {
         let Ok(mut r) = r.try_borrow_mut() else { return 0 };
         let e = Some((OWNER.with(Cell::get), t));
-        if let Some(i) = r.free.pop() { r.slots[i as usize] = e; i + 1 } else { r.slots.push(e); r.slots.len() as u32 }
+        if let Some(i) = r.free.pop() { r.slots[i as usize] = e; i + 1 } else {
+            // the registry outlives the program: its memory must not count for the first one only
+            if r.slots.len() == r.slots.capacity() { ptl_rt::sandbox::uncounted(|| { let n = r.slots.len().max(16); r.slots.reserve(n); let n = r.slots.capacity() - r.free.len(); r.free.reserve(n) }) }
+            r.slots.push(e);
+            r.slots.len() as u32
+        }
     }).unwrap_or(0)
 }
 fn untrack(slot: u32) {

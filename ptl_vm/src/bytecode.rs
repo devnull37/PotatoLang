@@ -743,8 +743,8 @@ impl Function {
     #[inline]
     fn translated(&self) -> Result<&Rc<Proto>, Fault> {
         if self.code.get().is_none() {
-            let p = Rc::new((self.compile)()?);
-            let _ = self.code.set(p);
+            // The program keeps the code, so no single run pays for its memory.
+            ptl_rt::sandbox::outside(|| (self.compile)().map(|p| self.code.set(Rc::new(p)).ok()))?;
         }
         Ok(self.code.get().unwrap())
     }

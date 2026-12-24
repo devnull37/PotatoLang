@@ -48,13 +48,13 @@ include!("registry.rs");
 /// with one hash lookup (calls and method calls look it up every time).
 pub fn lookup(receiver: &str, name: &str) -> Option<&'static BuiltinSpec> {
     static INDEX: std::sync::OnceLock<HashMap<(&'static str, &'static str), &'static BuiltinSpec, BuildFnv>> = std::sync::OnceLock::new();
-    let index = INDEX.get_or_init(|| {
+    let index = INDEX.get_or_init(|| crate::sandbox::outside(|| {
         let mut m = HashMap::with_capacity_and_hasher(BUILTINS.len(), BuildFnv);
         for s in BUILTINS {
             m.entry((s.receiver, s.name)).or_insert(s);
         }
         m
-    });
+    }));
     // Call sites ask for the same few specs over and over: a small cache keyed by the name's
     // address, verified by content (so a reused address can never return a wrong spec).
     thread_local! {

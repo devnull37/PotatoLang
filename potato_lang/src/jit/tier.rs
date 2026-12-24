@@ -485,7 +485,8 @@ impl NativeExecutor for Tiered<'_> {
         if self.allow_nonfinite || max_depth != 1000
             || proto.file != self.program.functions[self.program.entry as usize].file { return Ok(None); }
         let name = proto.name.strip_prefix("fn ").unwrap_or(&proto.name);
-        let Some((g, k)) = self.entry(name) else { return Ok(None); };
+        // The program keeps the compiled code, so no single run pays for its memory.
+        let Some((g, k)) = ptl_rt::sandbox::uncounted(|| self.entry(name)) else { return Ok(None); };
         let lower = self.lower.as_ref().unwrap();
         let stub = &lower.entries[k];
         let group = &mut self.groups[g];
