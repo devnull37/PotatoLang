@@ -7,6 +7,8 @@ on:
 permissions:
   contents: read
 
+# Rust is pinned: the character tables of the assembly runtime are made from its standard library,
+# and a newer Rust can have a newer Unicode. Run tests/asm/text/gen again when this changes.
 env:
   CARGO_TERM_COLOR: always
 
@@ -79,7 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.0
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -145,7 +147,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.0
         with:
           targets: wasm32-unknown-unknown
 

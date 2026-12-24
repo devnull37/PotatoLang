@@ -57,7 +57,7 @@ jobs:
         if: matrix.musl == true
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.0
         with:
           targets: ${{ matrix.target }}
 
@@ -159,7 +159,7 @@ jobs:
           cd editors
           zip -qr "../dist/potatolang-vscode-${GITHUB_REF_NAME}.zip" vscode
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.0
 
       - name: Generate cargo-metadata SBOM
         run: python3 scripts/release-sbom.py "$GITHUB_REF_NAME" "dist/potato-${GITHUB_REF_NAME}-sbom.json"
