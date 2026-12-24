@@ -141,6 +141,25 @@ jobs:
         if: matrix.mode == 'check'
         run: cargo check --locked --no-default-features --bin potato
 
+      # `cargo check` does not link: build what the release builds, and run it.
+      - name: Build the release binary and the C sandbox library
+        if: matrix.mode == 'check'
+        shell: bash
+        run: |
+          cargo build --release --locked --lib --bin potato
+          CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked --manifest-path ../ptl_sandbox_c/Cargo.toml
+
+      - name: Run the release binary
+        if: matrix.mode == 'check'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./target/release/potato --version
+          test "$(./target/release/potato sandbox -e 'sum(x * x for x in range(10))' | tr -d '\r')" = 285
+          ./target/release/potato sandbox -e 'class A: pass
+          print(type(A()).__name__, 2 ** 100)' | grep "A 1267650600228229401496703205376"
+          if ./target/release/potato sandbox -e 'open("/etc/passwd").read()'; then exit 1; fi
+
   wasm:
     name: wasm build
     runs-on: ubuntu-latest
