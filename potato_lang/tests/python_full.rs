@@ -33,8 +33,13 @@ fn cases() -> Vec<(String, String, String)> {
     v.iter().map(|p| (p.file_stem().unwrap().to_string_lossy().into_owned(), read(p), read(&p.with_extension("out")))).collect()
 }
 
+/// On a thread with the stack of a main program: some of them nest values thousands of levels deep,
+/// and the 2 MB of a test thread are only just enough for that.
 #[test]
 fn whole_programs_match_cpython_and_check_finds_nothing_wrong() {
+    std::thread::Builder::new().stack_size(8 << 20).spawn(whole_programs).unwrap().join().unwrap();
+}
+fn whole_programs() {
     let cases = cases();
     assert!(cases.len() > 40);
     let mut bad = vec![];
@@ -50,6 +55,33 @@ fn whole_programs_match_cpython_and_check_finds_nothing_wrong() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The typed checker knows fewer methods than Python: that is no mistake of the program.
+#[test]
+fn check_accepts_every_method_of_the_builtin_types() {
+    let check = |src: &str| check_source_with_dialect(src, "methods.py", Dialect::Python).into_iter().filter(|d| d.is_error()).map(|d| d.one_line()).collect::<Vec<_>>();
+    for src in ["def f(s: str):\n    return s.encode()\nprint(f('a'))\n", "print('a-b'.rpartition('-'))\n", "x = 5\nprint(x.bit_length(), x.real)\n", "x = [1]\nprint(x.__len__())\n", "d = {1: 2}\nprint(d.fromkeys([1]))\n"] {
+        assert!(check(src).is_empty(), "{src}: {:?}", check(src));
+    }
+    assert!(!check("x = 'a'\nprint(x.uper())\n").is_empty(), "a method that does not exist is still found");
+}
+
+/// `:=` in any part of a comprehension: the rewrite for the typed engine once never ended.
+#[test]
+fn assignment_expressions_in_comprehensions_end() {
+    for (src, want) in [
+        ("def f(xs, n):\n    if any((hit := x) > n for x in xs):\n        return hit\nf([1, 5], 3)", "5"),
+        ("[(y := x * 2) for x in range(3)]", "[0, 2, 4]"),
+        ("[(y := x, y + 1)[1] for x in range(3) if (z := x) > 0]", "[2, 3]"),
+        ("[[(a := i + j) for j in range(2)] for i in range(2) if (b := i) >= 0]", "[[0, 1], [1, 2]]"),
+        ("sorted({(k := s): (v := len(s)) for s in ['ab', 'c']}.items())", "[[\"ab\", 2], [\"c\", 1]]"),
+        ("[(lambda q: (w := q) + w)(x) for x in (1, 2)]", "[2, 4]"),
+    ] {
+        assert_eq!(ok(&mut python(), src).result_json, want, "{src}");
+        let wrong: Vec<_> = check_source_with_dialect(src, "walrus.py", Dialect::Python).into_iter().filter(|d| d.is_error()).map(|d| d.one_line()).collect();
+        assert!(wrong.is_empty(), "{src}: {wrong:?}");
+    }
 }
 
 #[test]

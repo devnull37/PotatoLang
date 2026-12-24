@@ -62,20 +62,18 @@ pub fn defines(t: Bt, n: Sym) -> bool {
         n => has_method(t, n),
     }
 }
-thread_local! { static SETS: std::cell::RefCell<Vec<Option<Rc<std::collections::HashSet<Sym, SymHash>>>>> = const { std::cell::RefCell::new(Vec::new()) }; }
+/// One bit per well-known name: does type `t` define the method?
+fn method_bits(t: Bt) -> &'static [u64] {
+    static BITS: [std::sync::OnceLock<Vec<u64>>; 96] = [const { std::sync::OnceLock::new() }; 96];
+    BITS[t as usize].get_or_init(|| ptl_rt::sandbox::outside(|| {
+        let mut v = vec![0u64; (crate::sym::STATIC_COUNT as usize).div_ceil(64)];
+        for n in method_names(t) { v[*n as usize / 64] |= 1 << (*n % 64) }
+        v
+    }))
+}
+#[inline]
 pub fn has_method(t: Bt, n: Sym) -> bool {
-    let i = t as usize;
-    SETS.with(|c| {
-        if let Some(Some(x)) = c.borrow().get(i) { return x.contains(&n) }
-        ptl_rt::sandbox::outside(|| {
-            let x: std::collections::HashSet<Sym, SymHash> = method_names(t).into_iter().copied().collect();
-            let r = x.contains(&n);
-            let mut c = c.borrow_mut();
-            if c.len() <= i { c.resize(i + 1, None) }
-            c[i] = Some(Rc::new(x));
-            r
-        })
-    })
+    method_bits(t).get(n as usize / 64).is_some_and(|w| w >> (n % 64) & 1 != 0)
 }
 /// Methods called on the class itself.
 pub fn has_class_method(t: Bt, n: Sym) -> bool {
@@ -152,6 +150,7 @@ impl Vm<'_> {
     #[cold]
     fn bad_method_args(&mut self, v: &Val, n: Sym, k: usize, lo: usize, hi: usize, kw: Kw) -> R<Val> {
         let (m, t) = (self.nm(n).to_string(), self.type_name(v));
+        if n == s::sort && matches!(v, Val::List(_)) { return self.type_err("sort() takes no positional arguments") }
         if !kw.is_empty() && (hi == 0 || k < lo) { return self.type_err(format!("{t}.{m}() takes no keyword arguments")) }
         self.type_err(match (lo, hi) {
             (0, 0) => format!("{t}.{m}() takes no arguments ({k} given)"),
@@ -185,7 +184,21 @@ impl Vm<'_> {
     }
 
     /// Check a native call: `lo..=hi` arguments and only the keywords in `kws`.
+    #[inline]
     pub fn arity(&mut self, name: &str, args: &[Val], lo: usize, hi: usize, kw: Kw, kws: &[Sym]) -> R<()> {
+        if kw.is_empty() && args.len() >= lo && args.len() <= hi { return Ok(()) }
+        self.arity_slow(name, args, lo, hi, kw, kws)
+    }
+    /// `arity` for method `n`: the name is looked up only for the message.
+    #[inline]
+    pub fn arity_sym(&mut self, n: Sym, args: &[Val], lo: usize, hi: usize, kw: Kw, kws: &[Sym]) -> R<()> {
+        if kw.is_empty() && args.len() >= lo && args.len() <= hi { return Ok(()) }
+        let name = self.nm(n).to_string();
+        self.arity_slow(&name, args, lo, hi, kw, kws)
+    }
+    #[cold]
+    #[inline(never)]
+    fn arity_slow(&mut self, name: &str, args: &[Val], lo: usize, hi: usize, kw: Kw, kws: &[Sym]) -> R<()> {
         if let Some(k) = kw.iter().find(|k| !kws.contains(&k.0)) {
             if kws.is_empty() { return self.type_err(format!("{name}() takes no keyword arguments")) }
             let t = format!("{name}() got an unexpected keyword argument '{}'", self.nm(k.0));
@@ -250,15 +263,24 @@ impl Vm<'_> {
             Val::List(l) => list_method(self, &l.clone(), n, args, kw)?,
             Val::Dict(d) => dict_method(self, me, &d.clone(), n, args, kw)?,
             Val::Set(x) => set_method(self, me, &x.clone(), n, args, kw)?,
-            Val::Tuple(t) => { let t = t.clone(); match n { s::index => return self.find_in(&t, args, "tuple.index(x): x not in tuple"), s::count => { self.arity("count", args, 1, 1, kw, &[])?; self.tick(t.len() as u64)?; let mut c = 0; for x in t.iter() { if self.eq(x, &args[0])? { c += 1 } } Some(Val::Int(c)) } _ => None } }
+            Val::Tuple(t) => { let t = t.clone(); match n { s::index => return self.find_in(Seq::T(&t), args, ""), s::count => { self.arity("count", args, 1, 1, kw, &[])?; Some(Val::Int(self.scan_eq(Seq::T(&t), &args[0], 0, usize::MAX, false)?.0)) } _ => None } }
             Val::Int(_) | Val::Bool(_) | Val::Big(_) | Val::Float(_) => num_method(self, v, n, args, kw)?,
             Val::Bytes(b) => { let b = b.clone(); bytes_method(self, &b, None, n, args, kw)? }
             Val::Range(r) => match n {
-                s::index => { let x = args.first().cloned().unwrap_or(Val::None); if self.contains(v, &x)? { let k = x.small().unwrap_or(0); return Ok(Val::Int(((k as i128 - r.start as i128) / r.step as i128) as i64)) } let t = self.repr(&x)?; return self.value_err(format!("{t} is not in range")) }
-                s::count => { let x = args.first().cloned().unwrap_or(Val::None); Some(Val::Int(self.contains(v, &x)? as i64)) }
+                s::index => { let x = args.first().cloned().unwrap_or(Val::None); if matches!(x, Val::Inst(_)) && x.num().is_none() { let r = r.clone(); return match self.range_find(&r, &x)? { Some(i) => Ok(Val::Int(i)), None => self.value_err("sequence.index(x): x not in sequence") } } if self.contains(v, &x)? { let k = match x.num() { Some(Num::F(f)) => f as i64, _ => x.small().unwrap_or(0) }; return Ok(Val::Int(((k as i128 - r.start as i128) / r.step as i128) as i64)) } if !matches!(x.num(), Some(Num::I(_) | Num::B(_))) { return self.value_err("sequence.index(x): x not in sequence") } let t = self.repr(&x)?; return self.value_err(format!("{t} is not in range")) }
+                s::count => {
+                    let x = args.first().cloned().unwrap_or(Val::None);
+                    // An object with its own `__eq__` can be equal to more than one item.
+                    if matches!(x, Val::Inst(_)) && x.num().is_none() && self.dunder(&x, s::__eq__).is_some() {
+                        let (r, mut k) = (r.clone(), 0);
+                        for i in 0..r.len() { self.tick(1)?; k += self.eq(&Val::Int(r.at(i)), &x)? as i64 }
+                        return Ok(Val::Int(k));
+                    }
+                    Some(Val::Int(self.contains(v, &x)? as i64))
+                }
                 _ => None,
             },
-            Val::Slice(x) if n == s::indices => { let k = args.first().cloned().unwrap_or(Val::Int(0)); let len = self.index(&k)?; if len < 0 { return self.value_err("length should not be negative") } let (a, st, c) = self.span(&x.clone(), len as usize)?; let stop = if x.b.is_none() { if st > 0 { len } else { -1 } } else { let b = self.index(&x.b)?; let b = if b < 0 { b + len } else { b }; if st > 0 { b.clamp(0, len) } else { b.clamp(-1, len - 1) } }; let _ = c; Some(Val::tuple(vec![Val::Int(a), Val::Int(stop), Val::Int(st)])) }
+            Val::Slice(x) if n == s::indices => { let k = args.first().cloned().unwrap_or(Val::Int(0)); let len = self.index(&k)?; if len < 0 { return self.value_err("length should not be negative") } let (a, st, c) = self.span(&x.clone(), len as usize)?; let stop = if x.b.is_none() { if st > 0 { len } else { -1 } } else { let b = self.clamp_index(&x.b, crate::ops::BAD_BOUND)?; let b = if b < 0 { b + len } else { b }; if st > 0 { b.clamp(0, len) } else { b.clamp(-1, len - 1) } }; let _ = c; Some(Val::tuple(vec![Val::Int(a), Val::Int(stop), Val::Int(st)])) }
             Val::Gen(g) => { let g = g.clone(); gen_method(self, v, &g, n, args)? }
             Val::Iter(_) => match n { s::__iter__ => Some(v.clone()), s::__length_hint__ => Some(Val::Int(0)), _ => None },
             Val::Inst(i) if matches!(i.load, Load::Exc(_)) => exc_method(self, me, &i.clone(), n, args, kw)?,
@@ -271,13 +293,47 @@ impl Vm<'_> {
         self.object_method(me, n, args, kw)
     }
 
-    fn find_in(&mut self, xs: &[Val], args: &[Val], miss: &str) -> R<Val> {
+    /// `index` of a list or tuple (`list` is `Some` for the message of a list).
+    fn find_in(&mut self, seq: Seq, args: &[Val], kind: &str) -> R<Val> {
         self.arity("index", args, 1, 3, NO_KW, &[])?;
-        let n = xs.len() as i64;
-        let b = |vm: &mut Self, i: usize, d: i64| -> R<i64> { match args.get(i) { Some(v) => { let k = vm.index(v)?; Ok(if k < 0 { (k + n).max(0) } else { k.min(n) }) } None => Ok(d) } };
-        let (a, e) = (b(self, 1, 0)?, b(self, 2, n)?);
-        for i in a..e { self.tick(1)?; if self.eq(&xs[i as usize], &args[0])? { return Ok(Val::Int(i)) } }
-        self.value_err(miss)
+        let n = seq.len() as i64;
+        // (no end at `n`: a `__eq__` may make the list longer)
+        let b = |vm: &mut Self, i: usize, d: usize| -> R<usize> { match args.get(i) { Some(v) => { let k = vm.clamp_index(v, "slice indices must be integers or have an __index__ method")?; Ok(us(if k < 0 { (k + n).max(0) } else { k })) } None => Ok(d) } };
+        let (a, e) = (b(self, 1, 0)?, b(self, 2, usize::MAX)?);
+        if a < e { if let (_, Some(i)) = self.scan_eq(seq, &args[0], a, e, true)? { return Ok(Val::Int(i as i64)) } }
+        if kind.is_empty() { self.value_err("tuple.index(x): x not in tuple") } else { let t = self.repr(&args[0])?; self.value_err(format!("{t} is not in {kind}")) }
+    }
+    /// Count the items of `seq[from..to]` equal to `x`, or find the first one. A list may change
+    /// while user code runs, so it is looked at again after each such call.
+    fn scan_eq(&mut self, seq: Seq, x: &Val, from: usize, to: usize, first: bool) -> R<(i64, Option<usize>)> {
+        let simple = matches!(x, Val::Int(_) | Val::Float(_) | Val::Bool(_) | Val::Str(_) | Val::None | Val::Bytes(_));
+        // long texts: the compared bytes are paid for, not only the items
+        let long = match x { Val::Str(s) if s.s.len() >= 256 => s.s.len(), Val::Bytes(b) if b.len() >= 256 => b.len(), _ => 0 };
+        let (mut i, mut count) = (from, 0i64);
+        loop {
+            let guard = match &seq { Seq::L(l) => Some(l.v.borrow()), Seq::T(_) => None };
+            let xs: &[Val] = match (&guard, &seq) { (Some(g), _) => g, (None, Seq::T(t)) => t, _ => &[] };
+            let end = to.min(xs.len());
+            let lim = end.min(i.saturating_add(4096));
+            let mut j = i;
+            let mut slow = None;
+            let mut bytes = 0usize;
+            while j < lim {
+                if long != 0 && match (&xs[j], x) { (Val::Str(a), Val::Str(_)) => a.s.len() == long, (Val::Bytes(a), Val::Bytes(_)) => a.len() == long, _ => false } { bytes += long }
+                match if simple { fast_eq(&xs[j], x) } else { None } {
+                    Some(true) => { count += 1; if first { self.tick((j - i + 1) as u64 + bytes as u64 / 256)?; return Ok((count, Some(j))) } }
+                    Some(false) => {}
+                    None => { slow = Some(xs[j].clone()); break }
+                }
+                j += 1;
+            }
+            self.tick((j - i) as u64 + 1 + bytes as u64 / 256)?;
+            if let Some(y) = slow {
+                drop(guard);
+                if self.eq(&y, x)? { count += 1; if first { return Ok((count, Some(j))) } }
+                i = j + 1;
+            } else if j >= end { return Ok((count, None)) } else { i = j }
+        }
     }
 
     /// Dunder methods every object has.
@@ -378,6 +434,14 @@ impl Vm<'_> {
                 self.arity("fromkeys", args, 1, 2, kw, &[])?;
                 let v = args.get(1).cloned().unwrap_or(Val::None);
                 let out = self.call(me, &[], NO_KW)?;
+                if let (Val::Dict(d), Some(ks)) = (&out, self.hashed_keys(&args[0])) {
+                    if !d.isdefault && d.d.borrow().live == 0 {
+                        self.tick(ks.len() as u64)?;
+                        self.room(ks.len() * 40)?;
+                        for (h, k) in ks { self.dict_put(d, h, k, v.clone())? }
+                        return Ok(out);
+                    }
+                }
                 let it = self.iter(&args[0])?;
                 while let Some(k) = self.next(&it)? { self.tick(1)?; self.setitem(&out, &k, v.clone())? }
                 out
@@ -401,9 +465,21 @@ impl Vm<'_> {
                 self.arity("fromhex", args, 1, 1, kw, &[])?;
                 let t = self.want_str(&args[0], "fromhex() argument")?;
                 if c.native == Bt::Float { return match crate::mods::float_fromhex(&t.s) { Some(f) => Ok(Val::float(f)), None => self.value_err("invalid hexadecimal floating-point string") } }
-                let h: Vec<char> = t.s.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-                let mut b = vec![];
-                for (i, p) in h.chunks(2).enumerate() { match (p[0].to_digit(16), p.get(1).and_then(|c| c.to_digit(16))) { (Some(a), Some(z)) => b.push((a * 16 + z) as u8), _ => return self.value_err(format!("non-hexadecimal number found in fromhex() arg at position {}", i * 2 + p[0].is_ascii_hexdigit() as usize)) } }
+                let h = t.s.as_bytes();
+                self.tick(h.len() as u64 / 32)?;
+                // CPython looks for a character outside ASCII first
+                if !t.s.is_ascii() { let at = t.s.chars().take_while(char::is_ascii).count(); return self.value_err(format!("non-hexadecimal number found in fromhex() arg at position {at}")) }
+                self.room(h.len() / 2)?;
+                let digit = |i: usize| h.get(i).and_then(|c| (*c as char).to_digit(16));
+                let mut b = Vec::with_capacity(h.len() / 2);
+                let mut i = 0;
+                loop {
+                    while h.get(i).is_some_and(byte_space) { i += 1 }
+                    if i >= h.len() { break }
+                    let (Some(hi), Some(lo)) = (digit(i), digit(i + 1)) else { let at = if digit(i).is_none() { i } else { i + 1 }; return self.value_err(format!("non-hexadecimal number found in fromhex() arg at position {at}")) };
+                    b.push((hi * 16 + lo) as u8);
+                    i += 2;
+                }
                 if c.native == Bt::ByteArray { Val::other(Other::ByteArray(b.into())) } else { Val::bytes(b) }
             }
             s::maketrans if matches!(c.native, Bt::Bytes | Bt::ByteArray) => {
@@ -439,19 +515,53 @@ impl Vm<'_> {
 /// Byte span of character positions `args[i]`, `args[i + 1]`; `None` when it is empty beyond the end.
 fn sub_range(vm: &mut Vm, t: &PStr, args: &[Val], i: usize) -> R<Option<(usize, usize)>> {
     let n = t.len() as i64;
-    let mut g = |k: usize, d: i64| -> R<i64> { match args.get(k) { Some(v) if !v.is_none() => { let x = vm.index(v)?; Ok(if x < 0 { (x + n).max(0) } else { x }) } _ => Ok(d) } };
+    let mut g = |k: usize, d: i64| -> R<i64> {
+        match args.get(k) {
+            Some(v) if !v.is_none() => {
+                let x = vm.clamp_index(v, BAD_BOUND)?;
+                Ok(if x < 0 { (x + n).max(0) } else { x })
+            }
+            _ => Ok(d),
+        }
+    };
     let (a, b) = (g(i, 0)?, g(i + 1, n)?.min(n));
     if a > b { return Ok(None) }
     Ok(Some((t.offset(a as usize), t.offset(b as usize))))
 }
 fn is_space(c: char) -> bool { c.is_whitespace() || matches!(c, '\x1c'..='\x1f') }
-fn strip_text(t: &str, set: Option<&str>, left: bool, right: bool) -> String {
-    let big: Option<std::collections::HashSet<char>> = set.filter(|x| x.len() > 32).map(|x| x.chars().collect());
-    let f = |c: char| match (set, &big) { (_, Some(b)) => b.contains(&c), (Some(x), None) => x.contains(c), _ => is_space(c) };
+#[inline]
+fn ascii_space(b: u8) -> bool { matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c | 0x1c..=0x1f) }
+/// `t` without the white space at the ends asked for.
+fn trim_ws(t: &str, left: bool, right: bool) -> &str {
+    let b = t.as_bytes();
+    let (mut i, mut j) = (0, b.len());
+    if left { while i < j && ascii_space(b[i]) { i += 1 } }
+    if right { while j > i && ascii_space(b[j - 1]) { j -= 1 } }
+    let mut r = &t[i..j];
+    if left && r.as_bytes().first().is_some_and(|b| *b >= 0x80) { r = r.trim_start_matches(is_space) }
+    if right && r.as_bytes().last().is_some_and(|b| *b >= 0x80) { r = r.trim_end_matches(is_space) }
+    r
+}
+/// `t` without the characters of `set` (or white space) at the ends asked for.
+fn strip_text<'a>(t: &'a str, set: Option<&str>, left: bool, right: bool) -> &'a str {
+    let Some(set) = set else { return trim_ws(t, left, right) };
+    if set.is_ascii() && set.len() <= 128 {
+        // a bit set for the bytes of an ASCII set: other characters never match
+        let mut bits = [0u64; 2];
+        for b in set.bytes() { bits[(b >> 6) as usize] |= 1 << (b & 63) }
+        let hit = |b: u8| b < 128 && bits[(b >> 6) as usize] >> (b & 63) & 1 != 0;
+        let by = t.as_bytes();
+        let (mut i, mut j) = (0, by.len());
+        if left { while i < j && hit(by[i]) { i += 1 } }
+        if right { while j > i && hit(by[j - 1]) { j -= 1 } }
+        return &t[i..j];
+    }
+    let big: Option<std::collections::HashSet<char>> = Some(set).filter(|x| x.len() > 32).map(|x| x.chars().collect());
+    let f = |c: char| match &big { Some(b) => b.contains(&c), None => set.contains(c) };
     let mut r = t;
     if left { r = r.trim_start_matches(f) }
     if right { r = r.trim_end_matches(f) }
-    r.to_string()
+    r
 }
 /// Titlecase letters (category Lt).
 fn is_titlecase(c: char) -> bool { matches!(c, 'ǅ' | 'ǈ' | 'ǋ' | 'ǲ' | '\u{1f88}'..='\u{1f8f}' | '\u{1f98}'..='\u{1f9f}' | '\u{1fa8}'..='\u{1faf}' | '\u{1fbc}' | '\u{1fcc}' | '\u{1ffc}') }
@@ -469,10 +579,26 @@ fn id_continue(c: char) -> bool {
     // letters, digits, combining marks and connectors (not superscripts or fractions)
     id_start(c) || numfmt::decimal_digit(c).is_some() || c.is_ascii_digit() || matches!(c, '·' | '\u{387}' | '\u{1369}'..='\u{1371}' | '\u{19da}' | '\u{300}'..='\u{36f}' | '\u{483}'..='\u{489}' | '\u{591}'..='\u{5c7}' | '\u{610}'..='\u{61a}' | '\u{64b}'..='\u{65f}' | '\u{900}'..='\u{903}' | '\u{93a}'..='\u{94f}' | '\u{951}'..='\u{957}' | '\u{981}'..='\u{983}' | '\u{9bc}'..='\u{9d7}' | '\u{e31}' | '\u{e34}'..='\u{e3a}' | '\u{e47}'..='\u{e4e}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{203f}' | '\u{2040}' | '\u{2054}' | '\u{20d0}'..='\u{20f0}' | '\u{3099}' | '\u{309a}' | '\u{fe20}'..='\u{fe2f}' | '\u{fe33}' | '\u{fe34}' | '\u{fe4d}'..='\u{fe4f}' | '\u{ff3f}')
 }
+/// What each `Σ` of `t` lowers to, in order: `ς` at the end of a word. The case
+/// of one char does not show that; `str::to_lowercase` does.
+fn sigmas(t: &str) -> std::vec::IntoIter<char> {
+    let mut out = vec![];
+    if t.contains('Σ') {
+        let low = t.to_lowercase();
+        let mut at = low.chars();
+        for c in t.chars() { if c == 'Σ' { out.extend(at.next()) } else { for _ in c.to_lowercase() { at.next(); } } }
+    }
+    out.into_iter()
+}
 pub fn title_case(t: &str) -> String {
     let mut o = String::with_capacity(t.len());
     let mut prev = false;
-    for c in t.chars() { if prev { o.extend(c.to_lowercase()) } else { upper_first(c, &mut o) } prev = is_cased(c) }
+    let mut ends = sigmas(t);
+    for c in t.chars() {
+        let sigma = if c == 'Σ' { ends.next() } else { None };
+        if !prev { upper_first(c, &mut o) } else if let Some(s) = sigma { o.push(s) } else { o.extend(c.to_lowercase()) }
+        prev = is_cased(c)
+    }
     o
 }
 /// The titlecase form of `c`.
@@ -504,14 +630,26 @@ fn casefold(t: &str) -> String {
     }
     o
 }
+fn codec_arg(vm: &mut Vm, v: &Val, f: &str, what: &str) -> R<Rc<PStr>> {
+    if let Some(t) = v.as_str() { return Ok(t.clone()) }
+    let t = if v.is_none() { "None".to_string() } else { vm.type_name(v) };
+    vm.type_err(format!("{f}() argument '{what}' must be str, not {t}"))
+}
 fn pad(vm: &mut Vm, t: &Rc<PStr>, args: &[Val], n: Sym) -> R<Val> {
     let w = crate::val::us(vm.index(&args[0])?.max(0));
-    let fill = match args.get(1) { Some(f) => { let f = vm.want_str(f, "The fill character")?; if f.len() != 1 { return vm.type_err("The fill character must be exactly one character long") } f.s.chars().next().unwrap_or(' ') } None => ' ' };
+    let fill = match args.get(1) { Some(f) => { let Some(f) = f.as_str().cloned() else { let t = vm.type_name(f); return vm.type_err(format!("The fill character must be a unicode character, not {t}")) }; if f.len() != 1 { return vm.type_err("The fill character must be exactly one character long") } f.s.chars().next().unwrap_or(' ') } None => ' ' };
     let len = t.len();
     if w <= len { return Ok(Val::Str(t.clone())) }
     let k = w - len;
     vm.room(w.saturating_mul(4))?;
     let left = match n { s::ljust => 0, s::rjust => k, _ => k / 2 + (k & w & 1) };
+    if fill.is_ascii() {
+        let mut o: Vec<u8> = Vec::with_capacity(t.s.len() + k);
+        o.resize(left, fill as u8);
+        o.extend_from_slice(t.s.as_bytes());
+        o.resize(left + t.s.len() + (k - left), fill as u8);
+        return Ok(Val::string(String::from_utf8(o).unwrap_or_default()));
+    }
     let mut o = String::with_capacity(t.s.len() + k * fill.len_utf8());
     o.extend(std::iter::repeat_n(fill, left));
     o.push_str(&t.s);
@@ -519,136 +657,278 @@ fn pad(vm: &mut Vm, t: &Rc<PStr>, args: &[Val], n: Sym) -> R<Val> {
     Ok(Val::string(o))
 }
 pub fn split_lines(t: &str, keep: bool) -> Vec<&str> {
-    let mut out = vec![];
-    let mut start = 0;
-    let mut it = t.char_indices().peekable();
-    while let Some((i, c)) = it.next() {
-        if matches!(c, '\n' | '\r' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}') {
-            let mut e = i + c.len_utf8();
-            if c == '\r' { if let Some((_, '\n')) = it.peek() { it.next(); e += 1 } }
-            out.push(&t[start..if keep { e } else { i }]);
-            start = e;
-        }
+    let b = t.as_bytes();
+    let mut out = Vec::with_capacity(8);
+    let (mut start, mut i) = (0, 0);
+    while i < b.len() {
+        let len = match b[i] {
+            b'\n' | 0x0b | 0x0c | 0x1c | 0x1d | 0x1e => 1,
+            b'\r' => if b.get(i + 1) == Some(&b'\n') { 2 } else { 1 },
+            0xc2 if b.get(i + 1) == Some(&0x85) => 2,
+            0xe2 if b.get(i + 1) == Some(&0x80) && matches!(b.get(i + 2), Some(0xa8 | 0xa9)) => 3,
+            _ => { i += 1; continue }
+        };
+        out.push(&t[start..if keep { i + len } else { i }]);
+        i += len;
+        start = i;
     }
     if start < t.len() { out.push(&t[start..]) }
     out
 }
 
+/// A piece of a text: the shared object for one ASCII character (as CPython has), else a new one.
+#[inline]
+fn piece(vm: &mut Vm, x: &str) -> Val { match x.as_bytes() { [c] => vm.chr(*c as char), _ => Val::str(x) } }
+
 fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
     let x = &t.s;
-    let name = |vm: &Vm| vm.nm(n).to_string();
     vm.tick(if matches!(n, s::startswith | s::endswith) { 1 } else { x.len() as u64 / 32 })?;
-    let need = |vm: &mut Vm, i: usize| -> R<Rc<PStr>> { match args.get(i) { Some(v) => match v.as_str() { Some(t) => Ok(t.clone()), None => { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(v)); vm.type_err(if args.len() == 1 { format!("{m}() argument must be str, not {ty}") } else { format!("{m}() argument {} must be str, not {ty}", i + 1) }) } }, None => { let m = vm.nm(n).to_string(); vm.type_err(format!("{m}() takes at least {} argument ({} given)", i + 1, args.len())) } } };
-    let all = |f: &dyn Fn(char) -> bool| Val::bool(!x.is_empty() && x.chars().all(f));
+    let need = |vm: &mut Vm, i: usize| -> R<Rc<PStr>> { match args.get(i) { Some(v) => match v.as_str() { Some(t) => Ok(t.clone()), None => { let (m, ty) = (vm.nm(n).to_string(), if v.is_none() { "None".to_string() } else { vm.type_name(v) }); vm.type_err(if matches!(n, s::partition | s::rpartition) { format!("must be str, not {}", vm.type_name(v)) } else if args.len() == 1 && !matches!(n, s::find | s::rfind | s::index | s::rindex | s::count) { format!("{m}() argument must be str, not {ty}") } else { format!("{m}() argument {} must be str, not {ty}", i + 1) }) } }, None => { let m = vm.nm(n).to_string(); vm.type_err(format!("{m}() takes at least {} argument ({} given)", i + 1, args.len())) } } };
+    macro_rules! all { ($f:expr) => { Val::bool(!x.is_empty() && x.chars().all($f)) } }
     Ok(Some(match n {
-        s::upper => { vm.room(x.len())?; Val::string(x.to_uppercase()) }
-        s::lower => { vm.room(x.len())?; Val::string(x.to_lowercase()) }
-        s::casefold => { vm.room(x.len())?; Val::string(casefold(x)) }
+        s::upper => { vm.room(x.len())?; Val::string(if t.ascii() { x.to_ascii_uppercase() } else { x.to_uppercase() }) }
+        s::lower => { vm.room(x.len())?; Val::string(if t.ascii() { x.to_ascii_lowercase() } else { x.to_lowercase() }) }
+        s::casefold => { vm.room(x.len())?; Val::string(if t.ascii() { x.to_ascii_lowercase() } else { casefold(x) }) }
         s::strip | s::lstrip | s::rstrip => {
-            let set = match args.first() { Some(v) if !v.is_none() => match v.as_str() { Some(t) => Some(t.clone()), None => { let m = name(vm); return vm.type_err(format!("{m} arg must be None or str")) } }, _ => None };
+            let set = match args.first() { Some(v) if !v.is_none() => match v.as_str() { Some(t) => Some(t.clone()), None => { let m = vm.nm(n).to_string(); return vm.type_err(format!("{m} arg must be None or str")) } }, _ => None };
             if let Some(t) = &set { vm.tick(t.s.len() as u64 / 8)? }
             let r = strip_text(x, set.as_ref().map(|t| t.s.as_str()), n != s::rstrip, n != s::lstrip);
-            if r.len() == x.len() { Val::Str(t.clone()) } else { Val::string(r) }
+            if r.len() == x.len() { Val::Str(t.clone()) } else { Val::str(r) }
         }
         s::split | s::rsplit => {
             let sep = match opt(args, kw, 0, s::sep) { Some(v) if !v.is_none() => match v.as_str() { Some(t) => Some(t.clone()), None => { let ty = vm.type_name(v); return vm.type_err(format!("must be str or None, not {ty}")) } }, _ => None };
             let max = match opt(args, kw, 1, s::maxsplit) { Some(v) => vm.index(v)?, None => -1 };
             let max = if max < 0 { usize::MAX } else { max as usize };
             // the pieces, before they exist
-            let pieces = match &sep { Some(p) if !p.s.is_empty() => x.matches(p.s.as_str()).count(), _ => x.split_ascii_whitespace().count() };
-            vm.room(pieces.min(max).saturating_add(1).saturating_mul(80))?;
-            let mut out: Vec<Val> = vec![];
+            if x.len() > 50 {
+                let pieces = match &sep { Some(p) if !p.s.is_empty() => crate::fast::count(x.as_bytes(), p.s.as_bytes()), _ => x.split_ascii_whitespace().count() };
+                vm.room(pieces.min(max).saturating_add(1).saturating_mul(80))?;
+            }
+            let mut out: Vec<Val> = Vec::with_capacity(8);
             match &sep {
                 Some(p) if p.s.is_empty() => return vm.value_err("empty separator"),
-                Some(p) => { if n == s::split { out.extend(x.splitn(max.saturating_add(1), p.s.as_str()).map(Val::str)) } else { out.extend(x.rsplitn(max.saturating_add(1), p.s.as_str()).map(Val::str)); out.reverse() } }
+                Some(p) if n == s::split => {
+                    let (hb, pb) = (x.as_bytes(), p.s.as_bytes());
+                    let (mut at, mut left) = (0, max);
+                    if left > 0 {
+                        crate::fast::for_each_match(hb, pb, |i| {
+                            out.push(piece(vm, &x[at..i]));
+                            at = i + pb.len();
+                            left -= 1;
+                            left > 0
+                        });
+                    }
+                    out.push(piece(vm, &x[at..]));
+                }
+                Some(p) => {
+                    let (hb, pb) = (x.as_bytes(), p.s.as_bytes());
+                    let (mut end, mut left) = (hb.len(), max);
+                    while left > 0 {
+                        let Some(i) = crate::fast::rfind(&hb[..end], pb) else { break };
+                        out.push(piece(vm, &x[i + pb.len()..end]));
+                        end = i;
+                        left -= 1;
+                    }
+                    out.push(piece(vm, &x[..end]));
+                    out.reverse();
+                }
+                None if n == s::split && t.ascii() => {
+                    let b = x.as_bytes();
+                    let mut i = 0;
+                    loop {
+                        while i < b.len() && ascii_space(b[i]) { i += 1 }
+                        if i >= b.len() { break }
+                        if out.len() == max { out.push(piece(vm, &x[i..])); break }
+                        let st = i;
+                        while i < b.len() && !ascii_space(b[i]) { i += 1 }
+                        out.push(piece(vm, &x[st..i]));
+                    }
+                }
                 None if n == s::split => {
                     let mut r = x.trim_start_matches(is_space);
                     while !r.is_empty() {
-                        if out.len() == max { out.push(Val::str(r)); break }
-                        match r.find(is_space) { Some(p) => { out.push(Val::str(&r[..p])); r = r[p..].trim_start_matches(is_space) } None => { out.push(Val::str(r)); break } }
+                        if out.len() == max { out.push(piece(vm, r)); break }
+                        match r.find(is_space) { Some(p) => { out.push(piece(vm, &r[..p])); r = r[p..].trim_start_matches(is_space) } None => { out.push(piece(vm, r)); break } }
                     }
+                }
+                None if t.ascii() => {
+                    let b = x.as_bytes();
+                    let mut e = b.len();
+                    loop {
+                        while e > 0 && ascii_space(b[e - 1]) { e -= 1 }
+                        if e == 0 { break }
+                        if out.len() == max { out.push(piece(vm, &x[..e])); break }
+                        let en = e;
+                        while e > 0 && !ascii_space(b[e - 1]) { e -= 1 }
+                        out.push(piece(vm, &x[e..en]));
+                    }
+                    out.reverse();
                 }
                 None => {
                     let mut r = x.trim_end_matches(is_space);
                     while !r.is_empty() {
-                        if out.len() == max { out.push(Val::str(r)); break }
-                        match r.char_indices().rev().find(|c| is_space(c.1)) { Some((p, c)) => { out.push(Val::str(&r[p + c.len_utf8()..])); r = r[..p].trim_end_matches(is_space) } None => { out.push(Val::str(r)); break } }
+                        if out.len() == max { out.push(piece(vm, r)); break }
+                        match r.char_indices().rev().find(|c| is_space(c.1)) { Some((p, c)) => { out.push(piece(vm, &r[p + c.len_utf8()..])); r = r[..p].trim_end_matches(is_space) } None => { out.push(piece(vm, r)); break } }
                     }
                     out.reverse();
                 }
             }
             Val::list(out)
         }
-        s::splitlines => { let keep = match opt(args, kw, 0, s::keepends) { Some(v) => vm.truth(v)?, None => false }; vm.room((x.bytes().filter(|b| matches!(b, 10..=13 | 28..=30 | 0xc2 | 0xe2)).count() + 1) * 80)?; Val::list(split_lines(x, keep).into_iter().map(Val::str).collect()) }
+        s::splitlines => { let keep = match opt(args, kw, 0, s::keepends) { Some(v) => vm.truth(v)?, None => false }; if x.len() > 50 { vm.room((x.bytes().filter(|b| matches!(b, 10..=13 | 28..=30 | 0xc2 | 0xe2)).count() + 1) * 80)? } Val::list(split_lines(x, keep).into_iter().map(Val::str).collect()) }
         s::join => {
             vm.arity("str.join", args, 1, 1, kw, &[])?;
-            if !vm.is_iterable(&args[0]) { return vm.type_err("can only join an iterable") }
-            let xs = vm.collect(&args[0])?;
-            let mut len = 0;
-            for (i, v) in xs.iter().enumerate() { match v.as_str() { Some(t) => len += t.s.len() + x.len(), None => { let ty = vm.type_name(v); return vm.type_err(format!("sequence item {i}: expected str instance, {ty} found")) } } }
-            vm.room(len)?;
-            vm.tick(xs.len() as u64 / 4)?;
-            let mut o = String::with_capacity(len);
-            for (i, v) in xs.iter().enumerate() { if i > 0 { o.push_str(x) } if let Some(t) = v.as_str() { o.push_str(&t.s) } }
-            Val::string(o)
+            // one pass over the items; they are read in place when the argument is a plain list or tuple
+            let join = |vm: &mut Vm, xs: &[Val]| -> R<Val> {
+                let mut len = 0;
+                for (i, v) in xs.iter().enumerate() { match v.as_str() { Some(t) => len += t.s.len() + x.len(), None => { let ty = vm.type_name(v); return vm.type_err(format!("sequence item {i}: expected str instance, {ty} found")) } } }
+                vm.room(len)?;
+                vm.tick(xs.len() as u64 / 4)?;
+                let mut o = String::with_capacity(len.saturating_sub(x.len()));
+                for (i, v) in xs.iter().enumerate() { if i > 0 { o.push_str(x) } if let Some(t) = v.as_str() { o.push_str(&t.s) } }
+                Ok(Val::string(o))
+            };
+            match &args[0] {
+                Val::List(l) => { let b = l.v.borrow(); join(vm, &b)? }
+                Val::Tuple(tp) => join(vm, &tp.v)?,
+                a => {
+                    if !vm.is_iterable(a) { return vm.type_err("can only join an iterable") }
+                    let xs = vm.collect(a)?;
+                    join(vm, &xs)?
+                }
+            }
         }
         s::replace => {
             vm.arity("replace", args, 2, 3, kw, &[s::count])?;
             let (a, b) = (need(vm, 0)?, need(vm, 1)?);
             let c = match opt(args, kw, 2, s::count) { Some(v) => vm.index(v)?, None => -1 };
             vm.tick(a.s.len() as u64 / 32)?;
-            let hits = if a.s.is_empty() { t.len() + 1 } else { x.matches(a.s.as_str()).count() };
-            let hits = if c < 0 { hits } else { hits.min(c as usize) };
-            if hits == 0 { return Ok(Some(Val::Str(t.clone()))) }
-            vm.room(x.len().saturating_add(hits.saturating_mul(b.s.len())))?;
-            Val::string(if c < 0 { x.replace(a.s.as_str(), &b.s) } else { x.replacen(a.s.as_str(), &b.s, c as usize) })
+            if a.s.is_empty() {
+                let hits = t.len() + 1;
+                let hits = if c < 0 { hits } else { hits.min(c as usize) };
+                if hits == 0 { return Ok(Some(Val::Str(t.clone()))) }
+                vm.room(x.len().saturating_add(hits.saturating_mul(b.s.len())))?;
+                return Ok(Some(Val::string(if c < 0 { x.replace(a.s.as_str(), &b.s) } else { x.replacen(a.s.as_str(), &b.s, c as usize) })));
+            }
+            let (xb, ab) = (x.as_bytes(), a.s.as_bytes());
+            let limit = if c < 0 { usize::MAX } else { c as usize };
+            if limit == 0 { return Ok(Some(Val::Str(t.clone()))) }
+            // refuse a result that cannot fit before it exists (small texts cannot reach the limit)
+            let mut cap = x.len();
+            if x.len() > 4096 || x.len() / ab.len() * b.s.len() > 4096 {
+                let hits = crate::fast::count(xb, ab).min(limit);
+                if hits == 0 { return Ok(Some(Val::Str(t.clone()))) }
+                vm.room(x.len().saturating_add(hits.saturating_mul(b.s.len())))?;
+                cap = (x.len() + hits * b.s.len()).saturating_sub(hits * ab.len());
+            }
+            // one pass over the text; the result exists from the first match on
+            let mut o: Option<String> = None;
+            let (mut at, mut done) = (0, 0);
+            crate::fast::for_each_match(xb, ab, |i| {
+                let o = o.get_or_insert_with(|| String::with_capacity(cap));
+                o.push_str(&x[at..i]);
+                o.push_str(&b.s);
+                at = i + ab.len();
+                done += 1;
+                done < limit
+            });
+            let Some(mut o) = o else { return Ok(Some(Val::Str(t.clone()))) };
+            o.push_str(&x[at..]);
+            Val::string(o)
         }
         s::find | s::rfind | s::index | s::rindex | s::count => {
-            vm.arity(&name(vm), args, 1, 3, kw, &[])?;
-            let p = need(vm, 0)?;
-            let r = sub_range(vm, t, args, 1)?;
-            if n == s::count { return Ok(Some(Val::Int(match r { Some((a, b)) => if p.s.is_empty() { x[a..b].chars().count() as i64 + 1 } else { x[a..b].matches(p.s.as_str()).count() as i64 }, None => 0 }))) }
-            let hit = r.and_then(|(a, b)| if matches!(n, s::find | s::index) { x[a..b].find(p.s.as_str()) } else { x[a..b].rfind(p.s.as_str()) }.map(|i| i + a));
+            vm.arity_sym(n, args, 1, 3, kw, &[])?;
+            let p = match &args[0] { Val::Str(p) => p.clone(), _ => need(vm, 0)? };
+            let r = if args.len() == 1 { Some((0, x.len())) } else { sub_range(vm, t, args, 1)? };
+            let pb = p.s.as_bytes();
+            if n == s::count {
+                return Ok(Some(Val::Int(match r {
+                    Some((a, b)) => if pb.is_empty() { (if t.ascii() { b - a } else { x[a..b].chars().count() }) as i64 + 1 } else { crate::fast::count(&x.as_bytes()[a..b], pb) as i64 },
+                    None => 0,
+                })))
+            }
+            let hit = r.and_then(|(a, b)| if matches!(n, s::find | s::index) { crate::fast::find(&x.as_bytes()[a..b], pb) } else { crate::fast::rfind(&x.as_bytes()[a..b], pb) }.map(|i| i + a));
             match hit { Some(i) => Val::Int(t.char_at_byte(i) as i64), None if matches!(n, s::index | s::rindex) => return vm.value_err("substring not found"), None => Val::Int(-1) }
         }
         s::startswith | s::endswith => {
-            vm.arity(&name(vm), args, 1, 3, kw, &[])?;
+            if let ([Val::Str(p)], true) = (args, kw.is_empty()) {
+                vm.tick(p.s.len() as u64 / 256)?;
+                let (xb, pb) = (x.as_bytes(), p.s.as_bytes());
+                return Ok(Some(Val::bool(if n == s::startswith { xb.starts_with(pb) } else { xb.ends_with(pb) })));
+            }
+            vm.arity_sym(n, args, 1, 3, kw, &[])?;
             let r = sub_range(vm, t, args, 1)?;
             let test = |p: &str| match r { Some((a, b)) => if n == s::startswith { x[a..b].starts_with(p) } else { x[a..b].ends_with(p) }, None => false };
             let bad = |vm: &mut Vm, v: &Val| { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(v)); vm.type_err(format!("{m} first arg must be str or a tuple of str, not {ty}")) };
             match args[0].base() {
                 Val::Str(p) => { vm.tick(p.s.len() as u64 / 256)?; Val::bool(test(&p.s)) }
-                Val::Tuple(ps) => { let mut ok = false; for p in ps.iter() { match p.as_str() { Some(p) => { vm.tick(1 + p.s.len() as u64 / 256)?; ok |= test(&p.s) } None => { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(p)); return vm.type_err(format!("tuple for {m} must only contain str, not {ty}")) } } } Val::bool(ok) }
+                Val::Tuple(ps) => { let mut ok = false; for p in ps.iter() { match p.as_str() { Some(p) => { vm.tick(1 + p.s.len() as u64 / 256)?; if test(&p.s) { ok = true; break } } None => { let (m, ty) = (vm.nm(n).to_string(), vm.type_name(p)); return vm.type_err(format!("tuple for {m} must only contain str, not {ty}")) } } } Val::bool(ok) }
                 _ => return bad(vm, &args[0]),
             }
         }
-        s::isdigit => all(&is_digit),
-        s::isdecimal => all(&|c| c.is_ascii_digit() || (!c.is_ascii() && numfmt::decimal_digit(c).is_some())),
-        s::isnumeric => all(&is_numeric),
-        s::isalpha => all(&|c| is_letter(c) && !(!c.is_ascii() && c.is_numeric())),
-        s::isalnum => all(&|c| is_letter(c) || c.is_numeric() || is_numeric(c)),
-        s::isspace => all(&is_space),
+        s::isdigit => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(|b| b.is_ascii_digit())) } else { all!(is_digit) },
+        s::isdecimal => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(|b| b.is_ascii_digit())) } else { all!(|c| c.is_ascii_digit() || (!c.is_ascii() && numfmt::decimal_digit(c).is_some())) },
+        s::isnumeric => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(|b| b.is_ascii_digit())) } else { all!(is_numeric) },
+        s::isalpha => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(|b| b.is_ascii_alphabetic())) } else { all!(|c| is_letter(c) && !(!c.is_ascii() && c.is_numeric())) },
+        s::isalnum => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(|b| b.is_ascii_alphanumeric())) } else { all!(|c| is_letter(c) || c.is_numeric() || is_numeric(c)) },
+        s::isspace => if t.ascii() { Val::bool(!x.is_empty() && x.bytes().all(ascii_space)) } else { all!(is_space) },
+        s::isupper if t.ascii() => Val::bool(x.bytes().any(|b| b.is_ascii_uppercase()) && !x.bytes().any(|b| b.is_ascii_lowercase())),
+        s::islower if t.ascii() => Val::bool(x.bytes().any(|b| b.is_ascii_lowercase()) && !x.bytes().any(|b| b.is_ascii_uppercase())),
         s::isupper => Val::bool(x.chars().any(char::is_uppercase) && !x.chars().any(|c| c.is_lowercase() || is_titlecase(c))),
         s::islower => Val::bool(x.chars().any(char::is_lowercase) && !x.chars().any(|c| c.is_uppercase() || is_titlecase(c))),
         s::istitle => { let (mut prev, mut any, mut ok) = (false, false, true); for c in x.chars() { if c.is_uppercase() || is_titlecase(c) { if prev { ok = false } prev = true; any = true } else if c.is_lowercase() { if !prev { ok = false } prev = true; any = true } else { prev = false } } Val::bool(ok && any) }
+        s::isidentifier if t.ascii() => { let b = x.as_bytes(); Val::bool(b.first().is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')) }
         s::isidentifier => { let mut c = x.chars(); Val::bool(c.next().is_some_and(id_start) && c.all(id_continue)) }
         s::isprintable => Val::bool(x.chars().all(printable)),
         s::isascii => Val::bool(x.is_ascii()),
+        s::title if t.ascii() => {
+            vm.tick(x.len() as u64 / 8)?;
+            let mut prev = false;
+            let o: Vec<u8> = x.bytes().map(|b| { let r = if prev { b.to_ascii_lowercase() } else { b.to_ascii_uppercase() }; prev = b.is_ascii_alphabetic(); r }).collect();
+            Val::string(String::from_utf8(o).unwrap_or_default())
+        }
         s::title => { vm.tick(x.len() as u64 / 8)?; Val::string(title_case(x)) }
-        s::capitalize => { let mut o = String::with_capacity(x.len()); let mut c = x.chars(); if let Some(f) = c.next() { upper_first(f, &mut o) } o.push_str(&c.as_str().to_lowercase()); Val::string(o) }
-        s::swapcase => { vm.tick(x.len() as u64 / 8)?; Val::string(x.chars().flat_map(|c| if c.is_uppercase() { c.to_lowercase().collect::<Vec<_>>() } else if c.is_lowercase() { c.to_uppercase().collect() } else { vec![c] }).collect()) }
-        s::center | s::ljust | s::rjust => { vm.arity(&name(vm), args, 1, 2, kw, &[])?; return pad(vm, t, args, n).map(Some) }
+        s::capitalize if t.ascii() => {
+            let o: Vec<u8> = x.bytes().enumerate().map(|(i, b)| if i == 0 { b.to_ascii_uppercase() } else { b.to_ascii_lowercase() }).collect();
+            Val::string(String::from_utf8(o).unwrap_or_default())
+        }
+        s::swapcase if t.ascii() => {
+            let o: Vec<u8> = x.bytes().map(|b| if b.is_ascii_uppercase() { b.to_ascii_lowercase() } else { b.to_ascii_uppercase() }).collect();
+            Val::string(String::from_utf8(o).unwrap_or_default())
+        }
+        s::capitalize => {
+            let mut o = String::with_capacity(x.len());
+            // lowered as one text (the sigma sees the first char), then the first char is replaced
+            if let Some(f) = x.chars().next() { upper_first(f, &mut o); let skip = f.to_lowercase().map(char::len_utf8).sum(); o.push_str(x.to_lowercase().get(skip..).unwrap_or("")) }
+            Val::string(o)
+        }
+        s::swapcase => {
+            vm.tick(x.len() as u64 / 8)?;
+            let mut o = String::with_capacity(x.len());
+            let mut ends = sigmas(x);
+            for c in x.chars() {
+                let sigma = if c == 'Σ' { ends.next() } else { None };
+                if let Some(s) = sigma { o.push(s) } else if c.is_uppercase() { o.extend(c.to_lowercase()) } else if c.is_lowercase() { o.extend(c.to_uppercase()) } else { o.push(c) }
+            }
+            Val::string(o)
+        }
+        s::center | s::ljust | s::rjust => { vm.arity_sym(n, args, 1, 2, kw, &[])?; return pad(vm, t, args, n).map(Some) }
         s::zfill => {
             let w = crate::val::us(vm.index(&args[0])?.max(0));
             let len = t.len();
             if w <= len { return Ok(Some(Val::Str(t.clone()))) }
             vm.room(w)?;
             let (sign, rest) = if x.starts_with(['+', '-']) { x.split_at(1) } else { ("", x.as_str()) };
-            Val::string(format!("{sign}{}{rest}", "0".repeat(w - len)))
+            let mut o = String::with_capacity(x.len() + w - len);
+            o.push_str(sign);
+            o.extend(std::iter::repeat_n('0', w - len));
+            o.push_str(rest);
+            Val::string(o)
         }
+        s::encode if kw.is_empty() && (args.is_empty() || matches!(args, [Val::Str(e)] if e.s == "utf-8" || e.s == "utf8" || (e.s == "ascii" && t.ascii()))) => { vm.room(x.len())?; Val::bytes(x.as_bytes().to_vec()) }
         s::encode => {
-            let enc = match opt(args, kw, 0, s::encoding) { Some(v) => vm.want_str(v, "encoding")?.s.to_lowercase().replace('_', "-"), None => "utf-8".into() };
-            let errs = match opt(args, kw, 1, s::errors) { Some(v) => vm.want_str(v, "errors")?.s.clone(), None => "strict".into() };
+            let enc = match opt(args, kw, 0, s::encoding) { Some(v) => codec_arg(vm, v, "encode", "encoding")?.s.to_lowercase().replace('_', "-"), None => "utf-8".into() };
+            let errs = match opt(args, kw, 1, s::errors) { Some(v) => codec_arg(vm, v, "encode", "errors")?.s.clone(), None => "strict".into() };
             let max = match enc.as_str() { "utf-8" | "utf8" => { vm.room(x.len())?; return Ok(Some(Val::bytes(x.as_bytes().to_vec()))) } "ascii" | "us-ascii" => 128, "latin-1" | "latin1" | "iso-8859-1" => 256, "utf-16" | "utf-16-le" | "utf-16-be" => { let mut b: Vec<u8> = if enc == "utf-16" { vec![0xff, 0xfe] } else { vec![] }; for u in x.encode_utf16() { b.extend(if enc == "utf-16-be" { u.to_be_bytes() } else { u.to_le_bytes() }) } return Ok(Some(Val::bytes(b))) } "utf-32-le" | "utf-32" => { let mut b: Vec<u8> = if enc == "utf-32" { vec![0xff, 0xfe, 0, 0] } else { vec![] }; for c in x.chars() { b.extend((c as u32).to_le_bytes()) } return Ok(Some(Val::bytes(b))) } _ => return other_codec(vm, "encode", Val::Str(t.clone()), &enc, &errs).map(Some) };
             let mut b = Vec::with_capacity(x.len());
             for (i, c) in x.chars().enumerate() {
@@ -672,7 +952,8 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             let p = need(vm, 0)?;
             if p.s.is_empty() { return vm.value_err("empty separator") }
             let e = || Val::str("");
-            match if n == s::partition { x.split_once(p.s.as_str()) } else { x.rsplit_once(p.s.as_str()) } { Some((a, b)) => Val::tuple(vec![Val::str(a), Val::Str(p), Val::str(b)]), None if n == s::partition => Val::tuple(vec![Val::Str(t.clone()), e(), e()]), None => Val::tuple(vec![e(), e(), Val::Str(t.clone())]) }
+            let hit = if n == s::partition { crate::fast::find(x.as_bytes(), p.s.as_bytes()) } else { crate::fast::rfind(x.as_bytes(), p.s.as_bytes()) };
+            match hit { Some(i) => Val::tuple(vec![Val::str(&x[..i]), Val::Str(p.clone()), Val::str(&x[i + p.s.len()..])]), None if n == s::partition => Val::tuple(vec![Val::Str(t.clone()), e(), e()]), None => Val::tuple(vec![e(), e(), Val::Str(t.clone())]) }
         }
         s::expandtabs => {
             let w = match opt(args, kw, 0, s::tabsize) { Some(v) => crate::val::us(vm.index(v)?.max(0)), None => 8 };
@@ -680,6 +961,10 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
             let (mut o, mut col) = (String::new(), 0);
             for c in x.chars() { match c { '\t' => if w > 0 { let k = w - col % w; o.extend(std::iter::repeat_n(' ', k)); col += k }, '\n' | '\r' => { o.push(c); col = 0 } c => { o.push(c); col += 1 } } }
             Val::string(o)
+        }
+        s::translate if matches!(args, [Val::Dict(d)] if !d.isdefault) && kw.is_empty() => {
+            let Some(Val::Dict(d)) = args.first() else { return Ok(None) };
+            vm.translate_dict(t, d)?
         }
         s::translate => {
             let (mut o, mut paid) = (String::with_capacity(x.len()), 0);
@@ -693,8 +978,8 @@ fn str_method(vm: &mut Vm, t: &Rc<PStr>, n: Sym, args: &[Val], kw: Kw) -> R<Opti
         }
         s::format => { let mut auto = 0; Val::string(format_text(vm, x, args, kw, None, &mut auto, 0)?) }
         s::format_map => { let mut auto = 0; Val::string(format_text(vm, x, &[], &[], args.first(), &mut auto, 0)?) }
-        s::removeprefix => { let p = need(vm, 0)?; Val::str(x.strip_prefix(p.s.as_str()).unwrap_or(x)) }
-        s::removesuffix => { let p = need(vm, 0)?; Val::str(x.strip_suffix(p.s.as_str()).unwrap_or(x)) }
+        s::removeprefix => { let p = need(vm, 0)?; match x.strip_prefix(p.s.as_str()) { Some(r) if !p.s.is_empty() => Val::str(r), _ => Val::Str(t.clone()) } }
+        s::removesuffix => { let p = need(vm, 0)?; match x.strip_suffix(p.s.as_str()) { Some(r) if !p.s.is_empty() => Val::str(r), _ => Val::Str(t.clone()) } }
         _ => return Ok(None),
     }))
 }
@@ -752,52 +1037,166 @@ fn format_text(vm: &mut Vm, t: &str, args: &[Val], kw: Kw, map: Option<&Val>, au
     Ok(o)
 }
 
+impl Vm<'_> {
+    /// `str.translate` with a plain dict: the answer for each ASCII character is looked up once.
+    fn translate_dict(&mut self, t: &Rc<PStr>, d: &Rc<DictObj>) -> R<Val> {
+        // `None`: not looked up yet, `Some(None)`: keep the character
+        let mut seen: [Option<Option<Val>>; 128] = std::array::from_fn(|_| None);
+        let (mut o, mut paid) = (String::with_capacity(t.s.len()), 0);
+        for c in t.s.chars() {
+            self.tick(1)?;
+            self.grown(o.len(), &mut paid)?;
+            let get = |vm: &mut Vm| -> R<Option<Val>> { vm.dict_get(d, &Val::Int(c as i64)) };
+            let other;
+            let hit = if (c as u32) < 128 {
+                let slot = &mut seen[c as usize];
+                if slot.is_none() { *slot = Some(get(self)?) }
+                slot.as_ref().and_then(|v| v.as_ref())
+            } else { other = get(self)?; other.as_ref() };
+            match hit {
+                None => o.push(c),
+                Some(Val::None) => {}
+                Some(v) => match v.base() { Val::Int(k) => o.push(char::from_u32(*k as u32).unwrap_or('\u{fffd}')), Val::Str(r) => o.push_str(&r.s), _ => return self.type_err("character mapping must return integer, None or str") },
+            }
+        }
+        Ok(Val::string(o))
+    }
+}
+
 // ------------------------------------------------------------------------------------------ lists
 
+/// A list or tuple looked at without a copy.
+enum Seq<'a> { L(&'a Rc<ListObj>), T(&'a [Val]) }
+impl Seq<'_> { fn len(&self) -> usize { match self { Seq::L(l) => l.v.borrow().len(), Seq::T(t) => t.len() } } }
+/// Equality of two plain values; `None` when user code could run.
+#[inline]
+fn fast_eq(a: &Val, b: &Val) -> Option<bool> {
+    match (a, b) {
+        (Val::Int(x), Val::Int(y)) => Some(x == y),
+        (Val::Str(x), Val::Str(y)) => Some(Rc::ptr_eq(x, y) || x.s == y.s),
+        (Val::Int(_) | Val::Float(_) | Val::Bool(_) | Val::Str(_) | Val::None | Val::Bytes(_), Val::Int(_) | Val::Float(_) | Val::Bool(_) | Val::Str(_) | Val::None | Val::Bytes(_)) => crate::val::key_eq(a, b),
+        _ => None,
+    }
+}
+
 /// Stable sort with Python comparisons. `keys` and `items` move together.
-pub fn sort(vm: &mut Vm, items: Vec<Val>, key: Option<&Val>, reverse: bool) -> R<Vec<Val>> {
+pub fn sort(vm: &mut Vm, mut items: Vec<Val>, key: Option<&Val>, reverse: bool) -> R<Vec<Val>> { sort_in(vm, &mut items, key, reverse)?; Ok(items) }
+
+/// What the items of one tuple position are, when the sort can compare them without the VM.
+#[derive(Clone, Copy, PartialEq)]
+enum Slot { Int, Str, Num }
+/// The kinds of the positions of tuple keys (`None`: some key needs the VM).
+fn tuple_slots(k: &[Val]) -> Option<Vec<Slot>> {
+    // bit 0: small int, 1: big int, 2: float, 3: string
+    let mut seen: Vec<u8> = vec![];
+    for v in k {
+        let Val::Tuple(t) = v else { return None };
+        if t.len() > seen.len() { seen.resize(t.len(), 0) }
+        for (p, x) in t.iter().enumerate() {
+            seen[p] |= match x {
+                Val::Int(n) => if n.unsigned_abs() < 1 << 53 { 1 } else { 2 },
+                Val::Float(f) => if f.get().is_nan() { return None } else { 4 },
+                Val::Str(_) => 8,
+                _ => return None,
+            };
+        }
+    }
+    seen.iter().map(|m| match m { 0 | 1 | 2 | 3 => Some(Slot::Int), 8 => Some(Slot::Str), 4 | 5 => Some(Slot::Num), _ => None }).collect()
+}
+fn by_head(o: std::cmp::Ordering, reverse: bool) -> std::cmp::Ordering { if reverse { o.reverse() } else { o } }
+fn slot_num(v: &Val) -> f64 { match v { Val::Float(f) => f.get(), Val::Int(n) => *n as f64, _ => 0.0 } }
+fn slot_cmp(a: &Val, b: &Val, s: Slot) -> std::cmp::Ordering {
+    match (a, b, s) {
+        (Val::Int(x), Val::Int(y), _) => x.cmp(y),
+        (Val::Str(x), Val::Str(y), _) => x.s.as_bytes().cmp(y.s.as_bytes()),
+        _ => slot_num(a).partial_cmp(&slot_num(b)).unwrap_or(std::cmp::Ordering::Equal),
+    }
+}
+/// The stable order of keys that the VM does not need to compare (`None`: use the VM).
+fn plain_order(vm: &mut Vm, k: &[Val], reverse: bool) -> R<Option<Vec<u32>>> {
+    use std::cmp::Ordering::Equal;
+    let n = k.len();
+    let by = |o: std::cmp::Ordering| if reverse { o.reverse() } else { o };
+    if k.iter().all(|v| matches!(v, Val::Int(_))) {
+        let mut v: Vec<(i64, u32)> = k.iter().enumerate().map(|(i, x)| (if let Val::Int(n) = x { *n } else { 0 }, i as u32)).collect();
+        v.sort_unstable_by(|a, b| by(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+        return Ok(Some(v.into_iter().map(|x| x.1).collect()));
+    }
+    if k.iter().all(|v| matches!(v, Val::Str(_))) {
+        let strs: Vec<&str> = k.iter().map(|v| if let Val::Str(t) = v { t.s.as_str() } else { "" }).collect();
+        // the first sixteen bytes decide most pairs without touching the strings
+        let head = |t: &str| { let b = t.as_bytes(); let mut w = [0u8; 16]; let m = b.len().min(16); w[..m].copy_from_slice(&b[..m]); u128::from_be_bytes(w) };
+        let mut v: Vec<(u128, u32)> = strs.iter().enumerate().map(|(i, t)| (head(t), i as u32)).collect();
+        // a total order (the position breaks ties), so the sort need not be stable
+        v.sort_unstable_by(|a, b| by_head(a.0.cmp(&b.0), reverse).then_with(|| by_head(strs[a.1 as usize].as_bytes().cmp(strs[b.1 as usize].as_bytes()), reverse)).then(a.1.cmp(&b.1)));
+        return Ok(Some(v.into_iter().map(|x| x.1).collect()));
+    }
+    if k.iter().all(|v| match v { Val::Float(f) => !f.get().is_nan(), Val::Int(n) => n.unsigned_abs() < 1 << 53, _ => false }) {
+        // the bits of a float, turned so that they order as the numbers do (-0.0 is 0.0)
+        let ord = |x: f64| { let b = if x == 0.0 { 0 } else { x.to_bits() }; if b >> 63 == 1 { !b } else { b | 1 << 63 } };
+        let mut v: Vec<(u64, u32)> = k.iter().enumerate().map(|(i, x)| (ord(slot_num(x)), i as u32)).collect();
+        v.sort_unstable_by(|a, b| by(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+        return Ok(Some(v.into_iter().map(|x| x.1).collect()));
+    }
+    if n > 1 {
+        // a comparison of tuples walks their items: huge keys take the path that pays item by item
+        let (mut items, mut text) = (0usize, 0usize);
+        for v in k {
+            let Val::Tuple(t) = v else { return Ok(None) };
+            items = items.saturating_add(t.len());
+            if items > n.saturating_mul(32).saturating_add(4096) { return Ok(None) }
+            text = t.iter().fold(text, |a, x| a.saturating_add(if let Val::Str(t) = x { t.s.len() } else { 0 }));
+        }
+        if let Some(slots) = tuple_slots(k) {
+            vm.tick((text as u64 / 256 + items as u64 / 16).saturating_mul(u64::from(usize::BITS - n.leading_zeros())))?;
+            let mut idx: Vec<u32> = (0..n as u32).collect();
+            idx.sort_by(|a, b| {
+                let (Val::Tuple(x), Val::Tuple(y)) = (&k[*a as usize], &k[*b as usize]) else { return Equal };
+                for p in 0..x.len().min(y.len()) { let o = slot_cmp(&x[p], &y[p], slots[p]); if o != Equal { return by(o) } }
+                by(x.len().cmp(&y.len()))
+            });
+            return Ok(Some(idx));
+        }
+    }
+    Ok(None)
+}
+
+/// Sort `items` in place. When it fails they are as CPython leaves them.
+pub fn sort_in(vm: &mut Vm, items: &mut Vec<Val>, key: Option<&Val>, reverse: bool) -> R<()> {
     let n = items.len();
     vm.tick(n as u64 * (usize::BITS - n.leading_zeros()) as u64 / 4)?;
     vm.room(n * 24)?;
-    let keys: Option<Vec<Val>> = match key { Some(f) if !f.is_none() => { let mut k = Vec::with_capacity(n); for x in &items { k.push(vm.call1(f, x)?) } Some(k) } _ => None };
-    let k = keys.as_ref().unwrap_or(&items);
-    // plain keys sort without the VM
-    let mut idx: Vec<u32> = (0..n as u32).collect();
-    let ints = k.iter().all(|v| matches!(v, Val::Int(_)));
-    let strs = !ints && k.iter().all(|v| matches!(v, Val::Str(_)));
-    let floats = !ints && !strs && k.iter().all(|v| match v { Val::Float(f) => !f.get().is_nan(), Val::Int(n) => n.unsigned_abs() < 1 << 53, _ => false });
-    let ord = |o: std::cmp::Ordering| if reverse { o.reverse() } else { o };
-    if ints { let v: Vec<i64> = k.iter().map(|v| if let Val::Int(n) = v { *n } else { 0 }).collect(); idx.sort_by(|a, b| ord(v[*a as usize].cmp(&v[*b as usize]))) }
-    else if strs { let v: Vec<&str> = k.iter().map(|v| if let Val::Str(t) = v { t.s.as_str() } else { "" }).collect(); let all: usize = v.iter().map(|t| t.len()).sum(); vm.tick(all as u64 / 256 * (usize::BITS - n.leading_zeros()) as u64)?; idx.sort_by(|a, b| ord(v[*a as usize].cmp(v[*b as usize]))) }
-    else if floats { let v: Vec<f64> = k.iter().map(|v| match v { Val::Float(f) => f.get(), Val::Int(n) => *n as f64, _ => 0.0 }).collect(); idx.sort_by(|a, b| ord(v[*a as usize].partial_cmp(&v[*b as usize]).unwrap_or(std::cmp::Ordering::Equal))) }
-    else {
-        // merge sort: stable, never confused by inconsistent user comparisons
-        // (for reverse, equal items keep their order: take the left one unless left < right)
-        let run = 6;
-        let mut a = 0;
-        while a < n {
-            let e = (a + run).min(n);
-            for i in a + 1..e { let x = idx[i]; let mut j = i; while j > a { let y = idx[j - 1]; let less = if reverse { vm.lt(&k[y as usize], &k[x as usize])? } else { vm.lt(&k[x as usize], &k[y as usize])? }; if !less { break } idx[j] = y; j -= 1 } idx[j] = x }
-            a = e;
-        }
-        let mut w = run;
-        let mut tmp = idx.clone();
-        while w < n {
-            let mut a = 0;
-            while a < n {
-                let (m, e) = ((a + w).min(n), (a + 2 * w).min(n));
-                let (mut i, mut j) = (a, m);
-                for t in tmp.iter_mut().take(e).skip(a) {
-                    let right = i >= m || (j < e && { vm.tick(1)?; let (l, r) = (&k[idx[i] as usize], &k[idx[j] as usize]); if reverse { vm.lt(l, r)? } else { vm.lt(r, l)? } });
-                    if right { *t = idx[j]; j += 1 } else { *t = idx[i]; i += 1 }
-                }
-                a = e;
-            }
-            std::mem::swap(&mut idx, &mut tmp);
-            w *= 2;
-        }
+    let keyed = matches!(key, Some(f) if !f.is_none());
+    // plain integers: no index list is needed
+    if !keyed && items.iter().all(|v| matches!(v, Val::Int(_))) {
+        let mut v: Vec<i64> = items.iter().map(|v| if let Val::Int(n) = v { *n } else { 0 }).collect();
+        // a few long runs: the merge sort sees them. Otherwise pdqsort is faster.
+        if v.windows(2).filter(|w| w[0] > w[1]).nth(8).is_none() { v.sort() } else { v.sort_unstable() }
+        if reverse { v.reverse() }
+        for (slot, n) in items.iter_mut().zip(v) { *slot = Val::Int(n) }
+        return Ok(());
     }
-    Ok(idx.iter().map(|i| items[*i as usize].clone()).collect())
+    let keys: Option<Vec<Val>> = match key { Some(f) if keyed => { let mut k = Vec::with_capacity(n); for x in items.iter() { k.push(vm.call1(f, x)?) } Some(k) } _ => None };
+    let k: &[Val] = keys.as_deref().unwrap_or(items);
+    if k.len() >= 2 && k.iter().all(|v| matches!(v, Val::Str(_))) {
+        let all: usize = k.iter().map(|v| if let Val::Str(t) = v { t.s.len() } else { 0 }).sum();
+        vm.tick(all as u64 / 256 * (usize::BITS - n.leading_zeros()) as u64)?;
+    }
+    let (idx, done) = match plain_order(vm, k, reverse)? {
+        Some(p) => (p, Ok(())),
+        None => {
+            let mut idx: Vec<u32> = (0..n as u32).collect();
+            // as CPython: a reverse sort is a forward one between two turns,
+            // and a failed sort leaves the items where it got them to
+            if reverse { idx.reverse() }
+            let done = crate::timsort::sort(vm, k, &mut idx);
+            if reverse { idx.reverse() }
+            (idx, done)
+        }
+    };
+    let out: Vec<Val> = idx.iter().map(|i| std::mem::replace(&mut items[*i as usize], Val::None)).collect();
+    *items = out;
+    done
 }
 
 fn list_method(vm: &mut Vm, l: &Rc<ListObj>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
@@ -818,23 +1217,21 @@ fn list_method(vm: &mut Vm, l: &Rc<ListObj>, n: Sym, args: &[Val], kw: Kw) -> R<
         }
         s::remove => {
             vm.arity("list.remove", args, 1, 1, kw, &[])?;
-            let mut i = 0;
-            loop {
-                let Some(x) = l.v.borrow().get(i).cloned() else { return vm.value_err("list.remove(x): x not in list") };
-                vm.tick(1)?;
-                if vm.eq(&x, &args[0])? { let mut b = l.v.borrow_mut(); if i < b.len() { let old = b.remove(i); drop(b); drop(old) } return Ok(Some(Val::None)) }
-                i += 1;
+            match vm.scan_eq(Seq::L(l), &args[0], 0, usize::MAX, true)?.1 {
+                Some(i) => { let mut b = l.v.borrow_mut(); if i < b.len() { vm.tick((b.len() - i) as u64 / 64)?; let old = b.remove(i); drop(b); drop(old) } Val::None }
+                None => return vm.value_err("list.remove(x): x not in list"),
             }
         }
-        s::clear => { let v = std::mem::take(&mut *l.v.borrow_mut()); drop(v); Val::None }
-        s::index => { let xs = l.v.borrow().clone(); let t = match args.first() { Some(x) => vm.repr(x)?, None => String::new() }; return vm.find_in(&xs, args, &format!("{t} is not in list")).map(Some) }
-        s::count => { let xs = l.v.borrow().clone(); vm.arity("list.count", args, 1, 1, kw, &[])?; let mut c = 0; for x in &xs { vm.tick(1)?; if vm.eq(x, &args[0])? { c += 1 } } Val::Int(c) }
+        // (a list that was in use keeps some room: `sort` sees by it that the list changed)
+        s::clear => { let v = { let mut b = l.v.borrow_mut(); let room = b.capacity().min(1); std::mem::replace(&mut *b, Vec::with_capacity(room)) }; drop(v); Val::None }
+        s::index => return vm.find_in(Seq::L(l), args, "list").map(Some),
+        s::count => { vm.arity("list.count", args, 1, 1, kw, &[])?; Val::Int(vm.scan_eq(Seq::L(l), &args[0], 0, usize::MAX, false)?.0) }
         s::sort => {
             vm.arity("sort", args, 0, 0, kw, &[s::key, s::reverse])?;
             let rev = match kw_get(kw, s::reverse) { Some(v) => vm.truth(v)?, None => false };
-            let items = std::mem::take(&mut *l.v.borrow_mut());
-            let r = sort(vm, items.clone(), kw_get(kw, s::key), rev);
-            match r { Ok(v) => { let changed = !l.v.borrow().is_empty(); *l.v.borrow_mut() = v; if changed { return vm.value_err("list modified during sort") } } Err(e) => { *l.v.borrow_mut() = items; return Err(e) } }
+            let mut items = std::mem::take(&mut *l.v.borrow_mut());
+            let r = sort_in(vm, &mut items, kw_get(kw, s::key), rev);
+            match r { Ok(()) => { let changed = l.v.borrow().capacity() != 0; *l.v.borrow_mut() = items; if changed { return vm.value_err("list modified during sort") } } Err(e) => { *l.v.borrow_mut() = items; return Err(e) } }
             Val::None
         }
         s::reverse => { let n = l.v.borrow().len(); vm.tick(n as u64 / 32)?; l.v.borrow_mut().reverse(); Val::None }
@@ -845,7 +1242,7 @@ fn list_method(vm: &mut Vm, l: &Rc<ListObj>, n: Sym, args: &[Val], kw: Kw) -> R<
 
 // ------------------------------------------------------------------------------- dicts and sets
 
-fn dict_method(vm: &mut Vm, me: &Val, d: &Rc<DictObj>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
+pub fn dict_method(vm: &mut Vm, me: &Val, d: &Rc<DictObj>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
     Ok(Some(match n {
         s::get => { vm.arity("get", args, 1, 2, kw, &[])?; vm.dict_get(d, &args[0])?.or_else(|| args.get(1).cloned()).unwrap_or(Val::None) }
         s::keys | s::values | s::items => { vm.arity(["keys", "values", "items"][(n - s::keys) as usize % 3], args, 0, 0, kw, &[])?; Val::other(Other::View(match n { s::keys => Bt::Keys, s::values => Bt::Values, _ => Bt::Items }, d.clone())) }
@@ -854,12 +1251,17 @@ fn dict_method(vm: &mut Vm, me: &Val, d: &Rc<DictObj>, n: Sym, args: &[Val], kw:
             // `last=False` is OrderedDict's
             let last = match opt(args, kw, 0, s::last) { Some(v) => vm.truth(v)?, None => true };
             let mut t = d.d.borrow_mut();
-            let i = if last { t.e.iter().rposition(|e| !e.k.unbound()) } else { t.next(0) };
-            match i { Some(i) => { let (k, v) = t.remove(i); Val::tuple(vec![k, v]) } None => { drop(t); let e = vm.exc(s::KeyError, vec![Val::str("popitem(): dictionary is empty")]); return Err(Box::new(Er::Exc(e))) } }
+            let i = if last { t.end.checked_sub(1) } else { t.next(0) };
+            match i { Some(i) => { let (k, v) = t.remove(i); t.trim(); drop(t); if d.names.get() { vm.write_globals(d, &k, &Val::Unbound) } Val::tuple(vec![k, v]) } None => { drop(t); let e = vm.exc(s::KeyError, vec![Val::str("popitem(): dictionary is empty")]); return Err(Box::new(Er::Exc(e))) } }
         }
-        s::setdefault => { vm.arity("setdefault", args, 1, 2, kw, &[])?; match vm.dict_get(d, &args[0])? { Some(v) => v, None => { let v = args.get(1).cloned().unwrap_or(Val::None); vm.dict_set(d, args[0].clone(), v.clone())?; v } } }
+        s::setdefault => { vm.arity("setdefault", args, 1, 2, kw, &[])?; let v = args.get(1).cloned().unwrap_or(Val::None); vm.dict_default(d, &args[0], v)? }
         s::update => { vm.arity("update", args, 0, 1, &[], &[])?; if let Some(a) = args.first() { vm.dict_update(d, a)? } for (k, v) in kw { let k = vm.name_val(*k); vm.dict_set(d, k, v.clone())? } Val::None }
-        s::clear => { let t = std::mem::take(&mut *d.d.borrow_mut()); drop(t); Val::None }
+        s::clear => {
+            let t = std::mem::take(&mut *d.d.borrow_mut());
+            if d.names.get() { for e in t.iter() { vm.write_globals(d, &e.k, &Val::Unbound) } }
+            drop(t);
+            Val::None
+        }
         s::copy => {
             let t = d.d.borrow().clone();
             vm.room(t.e.len() * 40)?;
@@ -905,13 +1307,49 @@ fn set_method(vm: &mut Vm, me: &Val, x: &Rc<SetObj>, n: Sym, args: &[Val], kw: K
         s::intersection | s::difference | s::symmetric_difference => {
             let op = match n { s::intersection => BinOp::And, s::difference => BinOp::Sub, _ => BinOp::Xor };
             vm.room(x.t.borrow().t.len() * 24)?;
-            let mut r = Val::Set(SetObj::new(SetTable::copy_of(&x.t.borrow()), frozen));
-            for a in args { let a = vm.to_set(a)?; if let Val::Set(c) = &r { r = vm.set_op(op, &c.clone(), &a, frozen)? } }
-            r
+            let mut r: Option<Rc<SetObj>> = None;
+            for a in args {
+                let from = r.as_ref().unwrap_or(x).clone();
+                // (what the result is built from decides its order, as in CPython)
+                let start = match (op, a) {
+                    (BinOp::Xor, _) => Some(a.clone()),
+                    (BinOp::Sub, _) if r.is_some() || !(matches!(a.base(), Val::Set(_)) || matches!(a, Val::Dict(d) if !d.isdefault)) => Some(Val::Set(from.clone())),
+                    _ => None,
+                };
+                r = Some(match start {
+                    // (from the second argument on in the table of the result)
+                    Some(_) if op == BinOp::Sub && r.is_some() => {
+                        let b = vm.to_set(a)?;
+                        vm.tick(b.t.borrow().used as u64)?;
+                        vm.set_change(op, &from, &b)?;
+                        from
+                    }
+                    Some(v) => {
+                        let o = SetObj::new(SetTable::default(), frozen);
+                        vm.set_update(&o, &v)?;
+                        let b = if op == BinOp::Xor { from } else { vm.to_set(a)? };
+                        vm.tick(b.t.borrow().used as u64)?;
+                        vm.set_change(op, &o, &b)?;
+                        o
+                    }
+                    None if op == BinOp::And && !matches!(a.base(), Val::Set(_)) => vm.set_common(&from, a, frozen)?,
+                    None => { let b = vm.to_set(a)?; match vm.set_op(op, &from, &b, frozen)? { Val::Set(o) => o, _ => from } }
+                });
+            }
+            Val::Set(r.unwrap_or_else(|| SetObj::new(SetTable::copy_of(&x.t.borrow()), frozen)))
         }
         s::intersection_update | s::difference_update | s::symmetric_difference_update if !frozen => {
             let op = match n { s::intersection_update => BinOp::And, s::difference_update => BinOp::Sub, _ => BinOp::Xor };
-            for a in args { let a = vm.to_set(a)?; let r = vm.set_op(op, x, &a, false)?; into(x, r) }
+            for a in args {
+                // (the keys of a dict in its order)
+                if op == BinOp::Xor && matches!(a, Val::Dict(_)) { if let Some(ks) = vm.hashed_keys(a) { let n = x.t.borrow().used + ks.len(); vm.tick(n as u64)?; vm.set_toggle(op, x, ks)?; continue } }
+                if op == BinOp::And && !matches!(a.base(), Val::Set(_)) { let r = vm.set_common(x, a, false)?; into(x, Val::Set(r)); continue }
+                let a = vm.to_set(a)?;
+                if op == BinOp::And { let r = vm.set_op(op, x, &a, false)?; into(x, r); continue }
+                let n = x.t.borrow().used + a.t.borrow().used;
+                vm.tick(n as u64)?;
+                vm.set_change(op, x, &a)?
+            }
             Val::None
         }
         s::issubset => { let o = vm.to_set(&args[0])?; return vm.compare(CmpOp::Le, &Val::Set(x.clone()), &Val::Set(o)).map(Some) }
@@ -965,27 +1403,12 @@ fn num_method(vm: &mut Vm, v: &Val, n: Sym, args: &[Val], kw: Kw) -> R<Option<Va
 // ------------------------------------------------------------------------------------------ bytes
 
 pub fn find_bytes(h: &[u8], n: &[u8], rev: bool) -> Option<usize> {
-    if n.is_empty() { return Some(if rev { h.len() } else { 0 }) }
-    if n.len() > h.len() { return None }
-    if n.len() == 1 { return if rev { h.iter().rposition(|c| *c == n[0]) } else { h.iter().position(|c| *c == n[0]) } }
-    // Knuth-Morris-Pratt from either end: linear for every input
-    let (l, m) = (h.len(), n.len());
-    let at = |s: &[u8], i: usize| if rev { s[s.len() - 1 - i] } else { s[i] };
-    let mut back = vec![0usize; m];
-    let mut k = 0;
-    for i in 1..m { while k > 0 && at(n, i) != at(n, k) { k = back[k - 1] } if at(n, i) == at(n, k) { k += 1 } back[i] = k }
-    k = 0;
-    for i in 0..l {
-        while k > 0 && at(h, i) != at(n, k) { k = back[k - 1] }
-        if at(h, i) == at(n, k) { k += 1 }
-        if k == m { return Some(if rev { l - 1 - i } else { i + 1 - m }) }
-    }
-    None
+    if rev { crate::fast::rfind(h, n) } else { crate::fast::find(h, n) }
 }
 pub fn decode(vm: &mut Vm, b: &[u8], enc: &str, errs: &str) -> R<Val> {
     vm.room(b.len())?;
-    let enc = enc.to_lowercase().replace('_', "-");
-    Ok(Val::string(match enc.as_str() {
+    let enc: std::borrow::Cow<str> = match enc { "utf-8" | "utf8" | "ascii" | "latin-1" => enc.into(), _ => enc.to_lowercase().replace('_', "-").into() };
+    Ok(Val::string(match enc.as_ref() {
         "utf-8" | "utf8" | "utf-8-sig" => {
             let b = if enc == "utf-8-sig" { b.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(b) } else { b };
             match std::str::from_utf8(b) {
@@ -1031,10 +1454,11 @@ fn byte_space(c: &u8) -> bool { matches!(c, 9..=13 | 32) }
 /// The slice `args[i]..args[i + 1]` of `len` items; `None` when it ends before it starts.
 fn byte_range(vm: &mut Vm, args: &[Val], i: usize, len: usize) -> R<Option<(usize, usize)>> {
     let len = len as i64;
-    let mut g = |k: usize, d: i64| -> R<i64> { match args.get(k) { Some(v) if !v.is_none() => { let x = vm.index(v)?; Ok(if x < 0 { (x + len).max(0) } else { x }) } _ => Ok(d) } };
+    let mut g = |k: usize, d: i64| -> R<i64> { match args.get(k) { Some(v) if !v.is_none() => { let x = vm.clamp_index(v, BAD_BOUND)?; Ok(if x < 0 { (x + len).max(0) } else { x }) } _ => Ok(d) } };
     let (a, e) = (g(i, 0)?, g(i + 1, len)?.min(len));
     Ok(if a > e { None } else { Some((a as usize, e as usize)) })
 }
+const HEX: &[u8; 16] = b"0123456789abcdef";
 pub(crate) fn hex_text(vm: &mut Vm, b: &[u8], args: &[Val]) -> R<String> {
     let sep = match args.first() {
         Some(v) if !v.is_none() => {
@@ -1049,22 +1473,33 @@ pub(crate) fn hex_text(vm: &mut Vm, b: &[u8], args: &[Val]) -> R<String> {
     let (len, k) = (b.len(), per.unsigned_abs() as usize);
     vm.room(len * 3)?;
     vm.tick(len as u64 / 4)?;
-    let mut o = String::with_capacity(len * 3);
-    for (i, x) in b.iter().enumerate() {
-        // a positive group size counts from the right end, a negative one from the left
-        if i > 0 && k > 0 && (if per > 0 { (len - i) % k == 0 } else { i % k == 0 }) { o.push_str(&sep) }
-        for d in [x >> 4, x & 15] { o.push(char::from_digit(d.into(), 16).unwrap_or('0')) }
+    let group = if sep.is_empty() { 0 } else { k };
+    let mut o = vec![0u8; len * 2];
+    for (d, x) in o.chunks_exact_mut(2).zip(b) { d[0] = HEX[(x >> 4) as usize]; d[1] = HEX[(x & 15) as usize] }
+    if group != 0 {
+        let mut t = Vec::with_capacity(len * 3);
+        for (i, d) in o.chunks_exact(2).enumerate() {
+            // a positive group size counts from the right end, a negative one from the left
+            if i > 0 && (if per > 0 { (len - i) % group == 0 } else { i % group == 0 }) { t.extend_from_slice(sep.as_bytes()) }
+            t.extend_from_slice(d);
+        }
+        o = t;
     }
-    Ok(o)
+    Ok(String::from_utf8(o).unwrap_or_default())
 }
 fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
     let make = |v: Vec<u8>| if cell.is_some() { Val::other(Other::ByteArray(v.into())) } else { Val::bytes(v) };
     vm.tick(if matches!(n, s::startswith | s::endswith) { 1 } else { b.len() as u64 / 32 })?;
     let need = |vm: &mut Vm, i: usize| -> R<Vec<u8>> { match args.get(i) { Some(v) => match vm.bytes_of(v) { Some(b) => Ok(b), None => { let t = vm.type_name(v); vm.type_err(format!("a bytes-like object is required, not '{t}'")) } }, None => { let m = vm.nm(n).to_string(); vm.type_err(format!("{m}() takes at least 1 argument (0 given)")) } } };
     // searches also take one byte as an int
-    let needle = |vm: &mut Vm| -> R<Vec<u8>> { match args.first().map(|v| v.base()) { Some(Val::Int(k)) => if (0..256).contains(k) { Ok(vec![*k as u8]) } else { vm.value_err("byte must be in range(0, 256)") }, _ => need(vm, 0) } };
+    let needle = |vm: &mut Vm| -> R<Vec<u8>> { match args.first().map(|v| v.base()) { Some(Val::Int(k)) => if (0..256).contains(k) { Ok(vec![*k as u8]) } else { vm.value_err("byte must be in range(0, 256)") }, None => need(vm, 0), Some(v) => match vm.bytes_of(v) {
+        Some(b) => Ok(b),
+        None => { let bad = format!("argument should be integer or bytes-like object, not '{}'", vm.type_name(&args[0])); match u8::try_from(vm.clamp_index(&args[0], &bad)?) { Ok(k) => Ok(vec![k]), Err(_) => vm.value_err("byte must be in range(0, 256)") } }
+    } } };
     Ok(Some(match n {
-        s::decode => { let e = match opt(args, kw, 0, s::encoding) { Some(v) => vm.want_str(v, "encoding")?.s.clone(), None => "utf-8".into() }; let r = match opt(args, kw, 1, s::errors) { Some(v) => vm.want_str(v, "errors")?.s.clone(), None => "strict".into() }; decode(vm, b, &e, &r)? }
+        // `decode()` and `decode("utf-8")` of valid UTF-8
+        s::decode if kw.is_empty() && (args.is_empty() || matches!(args, [Val::Str(e)] if e.s == "utf-8" || e.s == "utf8")) && std::str::from_utf8(b).is_ok() => { vm.room(b.len())?; Val::str(std::str::from_utf8(b).unwrap_or_default()) }
+        s::decode => { let e = match opt(args, kw, 0, s::encoding) { Some(v) => codec_arg(vm, v, "decode", "encoding")?.s.clone(), None => "utf-8".into() }; let r = match opt(args, kw, 1, s::errors) { Some(v) => codec_arg(vm, v, "decode", "errors")?.s.clone(), None => "strict".into() }; decode(vm, b, &e, &r)? }
         s::hex => Val::string(hex_text(vm, b, args)?),
         s::__bytes__ => Val::bytes(b.to_vec()),
         s::find | s::rfind | s::index | s::rindex | s::count => {
@@ -1074,9 +1509,9 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
             if n == s::count {
                 let Some(h) = h else { return Ok(Some(Val::Int(0))) };
                 if p.is_empty() { return Ok(Some(Val::Int(h.len() as i64 + 1))) }
-                let (mut c, mut i) = (0, 0);
-                while let Some(j) = find_bytes(&h[i..], &p, false) { vm.tick(1 + p.len() as u64 / 8)?; c += 1; i += j + p.len() }
-                return Ok(Some(Val::Int(c)));
+                let c = crate::fast::count(h, &p);
+                vm.tick(c as u64 * (1 + p.len() as u64 / 8))?;
+                return Ok(Some(Val::Int(c as i64)));
             }
             match h.and_then(|h| find_bytes(h, &p, matches!(n, s::rfind | s::rindex))) { Some(i) => Val::Int((i + a) as i64), None if matches!(n, s::index | s::rindex) => return vm.value_err("subsection not found"), None => Val::Int(-1) }
         }
@@ -1211,6 +1646,19 @@ fn bytes_method(vm: &mut Vm, b: &[u8], cell: Option<&Rc<OtherObj>>, n: Sym, args
 
 // -------------------------------------------------------------------------- generators, exceptions
 
+/// The exception for `throw(e)` or the old form `throw(type, value, tb)`.
+fn to_throw(vm: &mut Vm, args: &[Val]) -> R<Val> {
+    match (args.first(), args.get(1)) {
+        (Some(c @ Val::Class(_)), Some(v)) if !v.is_none() => {
+            if matches!(v, Val::Inst(i) if matches!(i.load, Load::Exc(_))) { return Ok(v.clone()) }
+            let one = [v.clone()];
+            let e = vm.call(c, if let Val::Tuple(t) = v { &t[..] } else { &one }, NO_KW)?;
+            vm.make_exc(&e)
+        }
+        (Some(e), _) => vm.make_exc(e),
+        _ => vm.type_err("throw expected at least 1 argument, got 0"),
+    }
+}
 fn gen_method(vm: &mut Vm, v: &Val, g: &Rc<GenObj>, n: Sym, args: &[Val]) -> R<Option<Val>> {
     let done = |vm: &mut Vm, r: Option<Val>| match r { Some(v) => Ok(Some(v)), None => { let v = std::mem::take(&mut vm.st.retval); Err(vm.stop_iteration(if v.unbound() { Val::None } else { v })) } };
     if g.kind == Bt::AsyncGen {
@@ -1219,19 +1667,36 @@ fn gen_method(vm: &mut Vm, v: &Val, g: &Rc<GenObj>, n: Sym, args: &[Val]) -> R<O
             s::__anext__ => Val::other(Other::ANext(v.clone(), Cell::new(false))),
             s::asend => Val::other(Other::ANext(Val::tuple(vec![v.clone(), args[0].clone()]), Cell::new(false))),
             s::aclose => { let e = vm.exc(s::GeneratorExit, vec![]); Val::other(Other::ANext(Val::tuple(vec![v.clone(), e, Val::Bool(Flag::T)]), Cell::new(false))) }
-            s::athrow => { let e = if args.len() > 1 && !args[1].is_none() { args[1].clone() } else { args[0].clone() }; let e = vm.make_exc(&e)?; Val::other(Other::ANext(Val::tuple(vec![v.clone(), e, Val::Bool(Flag::F)]), Cell::new(false))) }
+            s::athrow => { let e = to_throw(vm, args)?; Val::other(Other::ANext(Val::tuple(vec![v.clone(), e, Val::Bool(Flag::F)]), Cell::new(false))) }
             _ => return Ok(None),
         }));
     }
     match n {
         s::send => { vm.arity("send", args, 1, 1, NO_KW, &[])?; let r = vm.resume(g, Ok(args[0].clone()))?; done(vm, r) }
-        s::throw => { let e = vm.make_exc(if args.len() > 1 && !args[1].is_none() && matches!(args[1], Val::Inst(_)) { &args[1] } else { &args[0] })?; let r = vm.resume(g, Err(e))?; done(vm, r) }
-        s::close => { vm.gen_close(g)?; Ok(Some(Val::None)) }
+        s::throw => { let e = to_throw(vm, args)?; let r = vm.resume(g, Err(e))?; done(vm, r) }
+        s::close => vm.gen_close(g).map(Some),
         s::__iter__ | s::__await__ => Ok(Some(v.clone())),
         _ => Ok(None),
     }
 }
 
+/// A group like `me` with the exceptions `v` (None: no exceptions).
+pub fn part_of(vm: &mut Vm, me: &Val, v: Vec<Val>) -> R<Val> {
+    let Val::Inst(i) = me else { return Ok(Val::None) };
+    let Load::Exc(d) = &i.load else { return Ok(Val::None) };
+    if v.is_empty() { return Ok(Val::None) }
+    let g = vm.method(me, s::derive, &[Val::list(v)])?;
+    if let Val::Inst(j) = &g {
+        if let Load::Exc(e) = &j.load {
+            let (cause, context, tb) = { let d = d.borrow(); (d.cause.clone(), d.context.clone(), d.tb.clone()) };
+            for x in cause.iter().chain(context.iter()) { j.note(x) }
+            let mut e = e.borrow_mut();
+            e.cause = cause; e.context = context; e.suppress = true; e.tb = tb;
+        }
+        if let Some(Val::List(l)) = vm.own_attr(i, s::__notes__) { let l = l.v.borrow().clone(); vm.set_own(j, s::__notes__, Val::list(l)) }
+    }
+    Ok(g)
+}
 fn exc_method(vm: &mut Vm, me: &Val, i: &Rc<InstObj>, n: Sym, args: &[Val], kw: Kw) -> R<Option<Val>> {
     let Load::Exc(d) = &i.load else { return Ok(None) };
     let group = || std::iter::once(i.cls()).chain(i.cls().mro.iter().cloned()).any(|c| c.sym == s::BaseExceptionGroup);
@@ -1256,23 +1721,9 @@ fn exc_method(vm: &mut Vm, me: &Val, i: &Rc<InstObj>, n: Sym, args: &[Val], kw: 
                 let sub = matches!(&x, Val::Inst(j) if j.cls().is_sub(&crate::obj::builtin_class(s::BaseExceptionGroup)));
                 if hit(vm, &x)? { yes.push(x) } else if sub { if let Val::Tuple(p) = vm.method(&x, s::split, args)? { if !p[0].is_none() { yes.push(p[0].clone()) } if !p[1].is_none() { no.push(p[1].clone()) } } } else { no.push(x) }
             }
-            let mk = |vm: &mut Vm, v: Vec<Val>| -> R<Val> { 
-                if v.is_empty() { return Ok(Val::None) }
-                let g = vm.method(me, s::derive, &[Val::list(v)])?;
-                if let Val::Inst(j) = &g {
-                    if let Load::Exc(e) = &j.load {
-                        let (cause, context, suppress) = { let d = d.borrow(); (d.cause.clone(), d.context.clone(), d.suppress) };
-                        for x in cause.iter().chain(context.iter()) { j.note(x) }
-                        let mut e = e.borrow_mut();
-                        e.cause = cause; e.context = context; e.suppress = suppress;
-                    }
-                    if let Some(Val::List(l)) = vm.own_attr(i, s::__notes__) { let l = l.v.borrow().clone(); vm.set_own(j, s::__notes__, Val::list(l)) }
-                }
-                Ok(g)
-            };
-            let y = mk(vm, yes)?;
+            let y = part_of(vm, me, yes)?;
             if n == s::subgroup { return Ok(Some(y)) }
-            let z = mk(vm, no)?;
+            let z = part_of(vm, me, no)?;
             Val::tuple(vec![y, z])
         }
         s::derive if group() => { let m = args.get(1).cloned().unwrap_or_else(|| d.borrow().args.first().cloned().unwrap_or_default()); let c = i.cls(); let c = if c.builtin { c } else { crate::obj::builtin_class(s::ExceptionGroup) }; return vm.call(&Val::Class(c), &[m, args[0].clone()], NO_KW).map(Some) }
@@ -1305,10 +1756,10 @@ fn deque_method(vm: &mut Vm, o: &Rc<OtherObj>, d: &std::cell::RefCell<VecDeque<V
         s::copy => Val::other(Other::Deque(d.borrow().clone().into(), max)),
         s::reverse => { d.borrow_mut().make_contiguous().reverse(); Val::None }
         s::count => { let mut c = 0; for x in items() { vm.tick(1)?; if vm.eq(&x, &args[0])? { c += 1 } } Val::Int(c) }
-        s::index => { let t = vm.repr(&args[0])?; return vm.find_in(&items(), args, &format!("{t} is not in deque")).map(Some) }
+        s::index => { vm.tick(d.borrow().len() as u64 / 8)?; return vm.find_in(Seq::T(&items()), args, "deque").map(Some) }
         s::insert => { if max.is_some_and(|m| d.borrow().len() >= m) { return vm.err(s::IndexError, "deque already at its maximum size") } let i = vm.index(&args[0])?; let len = d.borrow().len() as i64; let i = if i < 0 { (i + len).max(0) } else { i.min(len) }; o.note(&args[1]); d.borrow_mut().insert(i as usize, args[1].clone()); Val::None }
-        s::remove => { for (i, x) in items().iter().enumerate() { if vm.eq(x, &args[0])? { d.borrow_mut().remove(i); return Ok(Some(Val::None)) } } let t = format!("{} is not in deque", vm.repr(&args[0])?); return vm.value_err(t) }
-        s::__reversed__ => Val::iter(It::DequeRev(o.clone(), d.borrow().len())),
+        s::remove => { for (i, x) in items().iter().enumerate() { vm.tick(1)?; if vm.eq(x, &args[0])? { d.borrow_mut().remove(i); return Ok(Some(Val::None)) } } let t = format!("{} is not in deque", vm.repr(&args[0])?); return vm.value_err(t) }
+        s::__reversed__ => Val::iter({ let n = d.borrow().len(); It::DequeRev(o.clone(), n, n) }),
         _ => return Ok(None),
     }))
 }
@@ -1354,7 +1805,7 @@ fn other_method(vm: &mut Vm, me: &Val, o: &Rc<OtherObj>, n: Sym, args: &[Val], k
         }
         Other::View(k, d) => Ok(Some(match n {
             s::isdisjoint => { let x = vm.to_set(me)?; return set_method(vm, me, &x, n, args, kw) }
-            s::__reversed__ => { let len = d.d.borrow().e.len(); Val::iter(It::DictRev(d.clone(), len, *k)) }
+            s::__reversed__ => { let (len, n) = { let t = d.d.borrow(); (t.e.len(), t.live) }; Val::iter(It::DictRev(d.clone(), len, *k, n)) }
             _ => return Ok(None),
         })),
         Other::Property { get, set, del, doc } => {
@@ -1442,7 +1893,7 @@ pub fn re_compile(vm: &mut Vm, p: &Val, flags: i64) -> R<Rc<OtherObj>> {
     match Regex::new(&t.s, flags as u32 | ascii) {
         Ok(mut r) => {
             if bytes { r.bytes = true; r.flags &= !(ascii & !(flags as u32)) }
-            Ok(OtherObj::new(Other::Regex(r, t)))
+            Ok(OtherObj::new(Other::Regex(Box::new(r), t)))
         }
         // a huge repeat and clashing flags are not pattern errors
         Err(e) if e.pos == usize::MAX && e.msg.contains("repetition number") => vm.err(s::OverflowError, e.msg),

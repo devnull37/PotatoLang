@@ -604,7 +604,8 @@ impl<'a> Lexer<'a> {
                         break;
                     }
                 }
-                if c == q && !triple && toks.is_empty() { return self.err("f-string: expecting a valid expression after '{'", self.i) }
+                // (a string with the same quotes may start here)
+                if c == q && !triple && toks.is_empty() && !self.b[self.i + 1..self.end].iter().take_while(|b| **b != b'\n').any(|b| *b == q) { return self.err("f-string: expecting '}'", self.i) }
             }
             match c {
                 b' ' | b'\t' => self.i += 1,

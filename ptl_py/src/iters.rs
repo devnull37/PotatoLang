@@ -1,5 +1,6 @@
 //! Steps of iterators that call back into the program (map, zip, itertools …).
 use crate::ast::BinOp;
+use crate::bigint::BigInt;
 use crate::sym::s;
 use crate::val::*;
 use crate::vm::*;
@@ -15,8 +16,13 @@ pub fn step(vm: &mut Vm, i: &Rc<IterObj>) -> R<Option<Val>> {
     match k {
         It::Enumerate(it, n) => {
             let r = vm.next(&it);
-            put(i, It::Enumerate(it, if matches!(r, Ok(Some(_))) { n.wrapping_add(1) } else { n }));
+            put(i, if !matches!(r, Ok(Some(_))) { It::Enumerate(it, n) } else if n == i64::MAX { It::EnumBig(it, BigInt::from_i128(n as i128 + 1)) } else { It::Enumerate(it, n + 1) });
             Ok(r?.map(|v| Val::tuple(vec![Val::Int(n), v])))
+        }
+        It::EnumBig(it, n) => {
+            let r = vm.next(&it);
+            put(i, It::EnumBig(it, if matches!(r, Ok(Some(_))) { n.add(&BigInt::from_i64(1)) } else { n.clone() }));
+            Ok(r?.map(|v| Val::tuple(vec![Val::big(n), v])))
         }
         It::Zip(its, strict) => {
             let mut out = Vec::with_capacity(its.len());
@@ -40,6 +46,13 @@ pub fn step(vm: &mut Vm, i: &Rc<IterObj>) -> R<Option<Val>> {
             put(i, It::Zip(its, strict));
             Ok(Some(Val::tuple(out)))
         }
+        It::Map(f, its) if its.len() == 1 => {
+            // one source: its item is the argument, with no list around it
+            let x = match vm.next(&its[0]) { Ok(Some(x)) => x, Ok(None) => return Ok(None), Err(e) => { put(i, It::Map(f, its)); return Err(e) } };
+            let r = vm.call(&f, std::slice::from_ref(&x), NO_KW);
+            put(i, It::Map(f, its));
+            r.map(Some)
+        }
         It::Map(f, its) => {
             let mut args = Vec::with_capacity(its.len());
             for it in &its {
@@ -60,10 +73,11 @@ pub fn step(vm: &mut Vm, i: &Rc<IterObj>) -> R<Option<Val>> {
             }
         }
         It::Call(f, end) => {
-            let v = vm.call(&f, &[], NO_KW)?;
-            if vm.eq(&v, &end)? { return Ok(None) }
-            put(i, It::Call(f, end));
-            Ok(Some(v))
+            // an error leaves the iterator as it was (a StopIteration ends it)
+            let v = match vm.call(&f, &[], NO_KW) { Ok(v) => v, Err(e) => { if !vm.is_exc(&e, s::StopIteration) { put(i, It::Call(f, end)) } return Err(e) } };
+            let same = vm.eq(&end, &v);
+            if !matches!(same, Ok(true)) { put(i, It::Call(f, end)) }
+            Ok(if same? { None } else { Some(v) })
         }
         It::Index(o, n) => {
             let r = vm.getitem(&o, &Val::Int(n));

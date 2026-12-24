@@ -2,10 +2,16 @@
 name = "ptl_py"
 version = "0.1.0"
 edition = "2021"
-description = "The full Python 3 engine of PotatoLang: a metered, dynamic interpreter in safe Rust."
+description = "The full Python 3 engine of PotatoLang: a metered, dynamic interpreter in safe Rust with an optional machine code compiler."
 license = "Apache-2.0"
 
+[features]
+default = ["jit"]
+# Machine code for hot loops and functions (x86-64 and AArch64); without it the engine only interprets.
+jit = ["dep:ptl_pyjit"]
+
 [dependencies]
+ptl_pyjit = { path = "../ptl_pyjit", optional = true }
 ptl_rt = { path = "../ptl_rt" }
 ptl_tensor = { path = "../ptl_tensor" }
 libm = "0.2"
@@ -13,3 +19,7 @@ libm = "0.2"
 [profile.release]
 opt-level = 3
 codegen-units = 1
+
+# Cranelift is slow unoptimized; keep test runs fast.
+[profile.dev.package."*"]
+opt-level = 2

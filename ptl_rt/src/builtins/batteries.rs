@@ -905,15 +905,25 @@ fn glob_walk(base: &str, segs: &[&str], recursive: bool, out: &mut Vec<String>) 
 // ---- regex ----
 fn regex_for(pattern: String) -> RtResult<regex::Regex> {
     static CACHE: OnceLock<Mutex<HashMap<String, regex::Regex>>> = OnceLock::new();
-    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
-    if let Some(r) = cache.get(&pattern) {
+    // The regex crate reads the number of processors with the first pattern of the process:
+    // host work, which must not count in the memory of the program that happens to be first.
+    static WARM: std::sync::Once = std::sync::Once::new();
+    WARM.call_once(|| crate::sandbox::outside(|| drop(regex::Regex::new(""))));
+    if crate::sandbox::active() {
+        return crate::sandbox::with_patterns(|c| cached_regex(c, &pattern)).expect("an active sandbox");
+    }
+    cached_regex(CACHE.get_or_init(Default::default), &pattern)
+}
+fn cached_regex(cache: &Mutex<HashMap<String, regex::Regex>>, pattern: &str) -> RtResult<regex::Regex> {
+    let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(r) = cache.get(pattern) {
         return Ok(r.clone());
     }
-    let r = regex::Regex::new(&pattern).map_err(|e| io(format!("bad regex: {e}")))?;
+    let r = regex::Regex::new(pattern).map_err(|e| io(format!("bad regex: {e}")))?;
     if cache.len() > 256 {
         cache.clear();
     }
-    cache.insert(pattern, r.clone());
+    cache.insert(pattern.to_owned(), r.clone());
     Ok(r)
 }
 /// Python replacement syntax (`\1`, `\g<name>`, `\n`) to the regex crate's (`${1}`, `${name}`).

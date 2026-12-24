@@ -1,0 +1,21 @@
+a <class 'int'>
+b list[__main__.Tree]
+c typing.Dict[str, typing.List[int]]
+d __main__.Tree | None
+e Alias
+g typing.Annotated[list[int], 3]
+h <class 'str'>
+return <class 'NoneType'>
+a <class 'int'>
+b list[__main__.Tree]
+c typing.Dict[str, typing.List[int]]
+d __main__.Tree | None
+e Alias
+g list[int]
+h <class 'str'>
+return <class 'NoneType'>
+{'value': <class 'int'>, 'left': typing.Optional[__main__.Tree], 'kids': list[__main__.Tree], 'tag': typing.Literal['a', 'b']}
+name 'missing' is not defined
+{'a': <class 'int'>}
+{'a': <class 'str'>}
+{'a': typing.List[__main__.Tree], 'b': typing.Callable[[__main__.Tree], int], 'c': typing.Dict[str, typing.Optional[__main__.Tree]]}

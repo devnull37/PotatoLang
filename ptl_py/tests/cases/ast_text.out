@@ -1,0 +1,57 @@
+Module(body=[FunctionDef(name='f', args=arguments(), body=[Pass()], type_params=[TypeVar(name='T', bound=Name(id='str', ctx=Load())), TypeVarTuple(name='U'), ParamSpec(name='P')])])
+Module(body=[TypeAlias(name=Name(id='A', ctx=Store()), type_params=[TypeVar(name='T', bound=Tuple(elts=[Name(id='int', ctx=Load()), Name(id='str', ctx=Load())], ctx=Load()), default_value=Name(id='int', ctx=Load()))], value=Name(id='T', ctx=Load()))])
+-1 True
+--1 True
+-0 True
+-1.5 True
+-x True
+-1 ** 2 True
+f(-1, *a) True
+x[-1] True
+f'' True
+f'ab' True
+f'a{b}c' True
+(a := 1) True
+f((a := (b + 1))) True
+x[(a := 1)] True
+f"({', '.join(a)})" True
+f'x={x!r}' True
+f'{x!s:>{w}.{p}}' True
+lambda x, *y, z=-1: x True
+f"{'\t'.join(a)}" True
+f"{d + '\n'}" True
+f"{x!r:>{w}} {{}} \n {'ab'}" True
+f"{a['b']}" True
+f"{'\\'}" True
+f"{f'{x}'}" True
+f'''{'"'}"''' True
+def f(a: int=1, *, b: str='x', **k) -> int:
+    yield (a + 1)
+    x = (yield)
+    yield from g()
+    if (m := f()):
+        pass
+    while (m := (f() + 1)):
+        pass
+
+class C[T: int, *Ts, **P](B, metaclass=M):
+    x: int = -1
+type A[T = int] = list[T]
+match x:
+    case -1 | 1.5:
+        pass
+    case {'a': [1, *r], **k} if k:
+        pass
+    case P(1, b=2) as p:
+        pass
+try:
+    pass
+except* (A, B) as e:
+    raise X from e
+
+async def g():
+    async with a as b, c:
+        await d
+    return [x async for x in y if x if z]
+Module(body=[FunctionDef(name='f', args=arguments(args=[arg(arg='a', annotation=Name(id='int', ctx=Load()))], kwonlyargs=[arg(arg='b', annotation=Name(id='str', ctx=Load()))], kw_defaults=[Constant(value='x')], kwarg=arg(arg='k'), defaults=[Constant(value=1)]), body=[Expr(value=Yield(value=BinOp(left=Name(id='a', ctx=Load()), op=Add(), right=Constant(value=1)))), Assign(targets=[Name(id='x', ctx=Store())], value=Yield()), Expr(value=YieldFrom(value=Call(func=Name(id='g', ctx=Load())))), If(test=NamedExpr(target=Name(id='m', ctx=Store()), value=Call(func=Name(id='f', ctx=Load()))), body=[Pass()]), While(test=NamedExpr(target=Name(id='m', ctx=Store()), value=BinOp(left=Call(func=Name(id='f', ctx=Load())), op=Add(), right=Constant(value=1))), body=[Pass()])], returns=Name(id='int', ctx=Load())), ClassDef(name='C', bases=[Name(id='B', ctx=Load())], keywords=[keyword(arg='metaclass', value=Name(id='M', ctx=Load()))], body=[AnnAssign(target=Name(id='x', ctx=Store()), annotation=Name(id='int', ctx=Load()), value=UnaryOp(op=USub(), operand=Constant(value=1)), simple=1)], type_params=[TypeVar(name='T', bound=Name(id='int', ctx=Load())), TypeVarTuple(name='Ts'), ParamSpec(name='P')]), TypeAlias(name=Name(id='A', ctx=Store()), type_params=[TypeVar(name='T', default_value=Name(id='int', ctx=Load()))], value=Subscript(value=Name(id='list', ctx=Load()), slice=Name(id='T', ctx=Load()), ctx=Load())), Match(subject=Name(id='x', ctx=Load()), cases=[match_case(pattern=MatchOr(patterns=[MatchValue(value=UnaryOp(op=USub(), operand=Constant(value=1))), MatchValue(value=Constant(value=1.5))]), body=[Pass()]), match_case(pattern=MatchMapping(keys=[Constant(value='a')], patterns=[MatchSequence(patterns=[MatchValue(value=Constant(value=1)), MatchStar(name='r')])], rest='k'), guard=Name(id='k', ctx=Load()), body=[Pass()]), match_case(pattern=MatchAs(pattern=MatchClass(cls=Name(id='P', ctx=Load()), patterns=[MatchValue(value=Constant(value=1))], kwd_attrs=['b'], kwd_patterns=[MatchValue(value=Constant(value=2))]), name='p'), body=[Pass()])]), TryStar(body=[Pass()], handlers=[ExceptHandler(type=Tuple(elts=[Name(id='A', ctx=Load()), Name(id='B', ctx=Load())], ctx=Load()), name='e', body=[Raise(exc=Name(id='X', ctx=Load()), cause=Name(id='e', ctx=Load()))])]), AsyncFunctionDef(name='g', args=arguments(), body=[AsyncWith(items=[withitem(context_expr=Name(id='a', ctx=Load()), optional_vars=Name(id='b', ctx=Store())), withitem(context_expr=Name(id='c', ctx=Load()))], body=[Expr(value=Await(value=Name(id='d', ctx=Load())))]), Return(value=ListComp(elt=Name(id='x', ctx=Load()), generators=[comprehension(target=Name(id='x', ctx=Store()), iter=Name(id='y', ctx=Load()), ifs=[Name(id='x', ctx=Load()), Name(id='z', ctx=Load())], is_async=1)]))])])
+True

@@ -1,0 +1,16 @@
+[package]
+name = "ptl_pyjit"
+version = "0.1.0"
+edition = "2021"
+description = "Machine code for the full Python engine of PotatoLang: a thin, audited layer over Cranelift."
+license = "Apache-2.0"
+
+[dependencies]
+cranelift-codegen = "0.136"
+cranelift-frontend = "0.136"
+cranelift-jit = "0.136"
+cranelift-module = "0.136"
+cranelift-native = "0.136"
+
+[profile.dev.package."*"]
+opt-level = 2

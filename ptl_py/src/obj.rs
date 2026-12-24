@@ -67,7 +67,7 @@ fn make_builtin(n: Sym, name: &str, native: Bt, base: Option<Rc<ClassObj>>) -> R
     if n == s::ExceptionGroup { let e = builtin_class(s::Exception); mro.insert(1.min(mro.len()), e.clone()); bases.push(e) }
     Rc::new(ClassObj {
         name: RefCell::new(Rc::new(PStr::new(name.to_string()))), sym: n, native, builtin: true, bases, mro, dict: Default::default(), order: Default::default(), meta: None,
-        flags: Cell::default(), subs: Default::default(), cache: Default::default(), cache_ver: Cell::new(0), id: 0x100 + n, slot: Cell::new(0), del: Cell::new(false),
+        flags: Cell::default(), subs: Default::default(), cache: Default::default(), cache_ver: Cell::new(0), id: 0x100 + n, slot: Cell::new(0), del: Cell::new(false), root: Cell::new(0), most: Cell::new(0),
     })
 }
 /// The class object of a builtin type or exception (one per thread, never changed by programs).
@@ -132,13 +132,20 @@ pub fn bt(v: &Val) -> Bt {
             Other::Property { .. } => Bt::Property, Other::Static(_) => Bt::StaticMethod, Other::ClassM(_) => Bt::ClassMethod, Other::Super { .. } => Bt::Super, Other::Complex(..) => Bt::Complex, Other::Deque(..) => Bt::Deque,
             Other::ByteArray(_) => Bt::ByteArray, Other::Memory(_) => Bt::MemoryView, Other::Regex(..) => Bt::Pattern, Other::Match(_) => Bt::Match, Other::View(k, _) => *k, Other::StringIO(_) => Bt::StringIO, Other::BytesIO(_) => Bt::BytesIO,
             Other::File(_) => Bt::File, Other::Stream(_) => Bt::Stream, Other::Partial { .. } => Bt::Partial, Other::Lru { .. } => Bt::Lru, Other::Hash { .. } => Bt::Hash, Other::Rng(_) => Bt::Rng,
-            Other::Proxy(_) => Bt::MapProxy, Other::Alias { .. } => Bt::Alias, Other::Union(_) => Bt::Union, Other::Code(_) | Other::Source(..) => Bt::Code, Other::Traceback(_) => Bt::Traceback, Other::ItemGetter(_) => Bt::ItemGetter,
+            Other::Proxy(_) => Bt::MapProxy, Other::Alias { .. } => Bt::Alias, Other::Union(_) => Bt::Union, Other::Code(_) | Other::Source(..) => Bt::Code, Other::Traceback(..) => Bt::Traceback, Other::ItemGetter(_) => Bt::ItemGetter,
             Other::AttrGetter(_) | Other::MethodCaller(..) => Bt::AttrGetter, Other::WeakRef(_) => Bt::WeakRef, Other::TypeVar(_) => Bt::Handle, Other::ANext(..) => Bt::Awaitable, Other::Nd(_) => Bt::Nd, Other::Dtype(_) => Bt::Dtype,
         },
     }
 }
 
+/// Methods that comparisons and hashes of the engine call.
+const COMPARES: [Sym; 7] = [s::__eq__, s::__ne__, s::__lt__, s::__le__, s::__gt__, s::__ge__, s::__hash__];
+/// The getter of a namedtuple field.
+fn is_field(get: &Val) -> bool { matches!(get, Val::Other(g) if matches!(g.o, Other::ItemGetter(_))) }
+
 impl Vm<'_> {
+    /// Something has a finalizer from now on. (Machine code made before does not know that.)
+    pub fn arm_fin(&mut self) { if !std::mem::replace(&mut self.st.fin, true) { self.st.facts += 1 } }
     pub fn class_of(&self, v: &Val) -> Rc<ClassObj> {
         match v { Val::Inst(i) => i.cls(), Val::Class(c) => c.meta.clone().unwrap_or_else(|| bt_class(Bt::Type)), Val::Iter(i) if i.t == Bt::Iter => iter_class(i.name), v => bt_class(bt(v)) }
     }
@@ -184,7 +191,9 @@ impl Vm<'_> {
             if k.builtin && crate::types::defines(k.native, s::__hash__) { break }
         }
         f.eq = has(s::__eq__).is_some();
-        f.slots = std::iter::once(c).chain(&c.mro).all(|k| k.builtin || k.dict.borrow().contains_key(&s::__slots__));
+        // (a `__dict__` among the slots makes it an ordinary object)
+        let dict = |v: &Val| match v { Val::Str(t) => t.s == "__dict__", Val::Tuple(t) => t.iter().any(|x| x.as_str().is_some_and(|t| t.s == "__dict__")), Val::List(t) => t.v.borrow().iter().any(|x| x.as_str().is_some_and(|t| t.s == "__dict__")), _ => false };
+        f.slots = std::iter::once(c).chain(&c.mro).all(|k| k.builtin || k.dict.borrow().get(&s::__slots__).is_some_and(|v| !dict(v)));
         for k in std::iter::once(c).chain(&c.mro) {
             for (n, v) in k.dict.borrow().iter() { if self.is_data_desc(v) { f.desc |= 1 << (n & 63) } }
         }
@@ -227,6 +236,8 @@ impl Vm<'_> {
             Attrs::Vec(xs) => {
                 if let Some(x) = xs.iter_mut().find(|x| x.0 == n) { old = std::mem::replace(&mut x.1, v); drop_later(old); return }
                 xs.push((n, v));
+                let s = i.shape.get();
+                if s != 0 { i.shape.set(self.st.shapes.step(s, n)) }
                 xs.len() > 24
             }
             Attrs::Dict(d) => { d.note(&v); d.d.borrow_mut().set_str(self.st.names.name(n), v); false }
@@ -234,6 +245,7 @@ impl Vm<'_> {
         if grow { self.inst_dict(i); }
     }
     pub fn del_own(&mut self, i: &Rc<InstObj>, n: Sym) -> bool {
+        i.shape.set(0);
         let gone = match &mut *i.attrs.borrow_mut() {
             Attrs::Vec(xs) => xs.iter().position(|x| x.0 == n).map(|p| xs.remove(p).1),
             Attrs::Dict(d) => d.d.borrow_mut().del_str(self.st.names.name(n)),
@@ -243,6 +255,7 @@ impl Vm<'_> {
     /// The live `__dict__` of an instance.
     pub fn inst_dict(&mut self, i: &Rc<InstObj>) -> Rc<DictObj> {
         if let Attrs::Dict(d) = &*i.attrs.borrow() { return d.clone() }
+        i.shape.set(0);
         let xs = match std::mem::take(&mut *i.attrs.borrow_mut()) { Attrs::Vec(v) => v, Attrs::Dict(d) => return d };
         let mut t = Table::default();
         for (n, v) in xs { let k = self.name_str(n); t.push(k.hash(), Val::Str(k), v) }
@@ -257,7 +270,13 @@ impl Vm<'_> {
         match &v {
             Val::Func(_) | Val::NMethod(..) => Ok(Val::Bound(Rc::new(BoundObj { f: v, me: me.clone() }))),
             Val::Other(o) => match &o.o {
-                Other::Property { get, .. } => { if get.is_none() { return self.err(s::AttributeError, "unreadable attribute") } let g = get.clone(); self.nested(|vm| vm.call1(&g, me)) }
+                Other::Property { get, .. } => {
+                    // a namedtuple field: `property(itemgetter(i))` of a tuple
+                    if let (Val::Other(g), Val::Inst(i)) = (get, me) { if let (Other::ItemGetter(k), Load::Val(Val::Tuple(t))) = (&g.o, &i.load) { if let [Val::Int(n)] = &k[..] { if let Some(x) = usize::try_from(*n).ok().and_then(|n| t.get(n)) { return Ok(x.clone()) } } } }
+                    if get.is_none() { return self.err(s::AttributeError, "unreadable attribute") }
+                    let g = get.clone();
+                    self.nested(|vm| vm.call1(&g, me))
+                }
                 Other::Static(f) => Ok(f.clone()),
                 Other::ClassM(f) => { let f = f.clone(); self.bind_attr(f, &Val::Class(c.clone()), c) }
                 Other::Lru { .. } => Ok(Val::Bound(Rc::new(BoundObj { f: v, me: me.clone() }))),
@@ -327,7 +346,12 @@ impl Vm<'_> {
                 if r.is_ok() || !fl.getattr { return r }
                 self.getattr_hook(r, &c, fl, o, n)
             }
-            Val::Class(c) => self.class_getattr(o, c, n),
+            Val::Class(c) => {
+                if let Some(m) = &c.meta { if self.flags(m).getattribute { if let Some(g) = self.class_get(m, s::__getattribute__) { let k = self.name_val(n); let r = self.nested(|vm| vm.call(&g, &[o.clone(), k], NO_KW)); let (m, fl) = (m.clone(), self.flags(m)); return self.getattr_hook(r, &m, fl, o, n) } } }
+                let r = self.class_getattr(o, c, n);
+                if let (Err(_), Some(m)) = (&r, &c.meta) { let (m, fl) = (m.clone(), self.flags(m)); if fl.getattr { return self.getattr_hook(r, &m, fl, o, n) } }
+                r
+            }
             Val::Module(m) => {
                 if let Some(v) = self.st.mods[*m as usize].get(n) { return Ok(v.clone()) }
                 match n {
@@ -359,12 +383,18 @@ impl Vm<'_> {
     /// `object.__getattribute__`.
     pub fn plain_getattr(&mut self, o: &Val, n: Sym) -> R<Val> {
         if let Val::Inst(i) = o { let c = i.cls(); let fl = self.flags(&c); return self.inst_getattr(o, i, &c, fl, n) }
+        if let Val::Class(c) = o { return self.class_getattr(o, c, n) }
         self.getattr(o, n)
     }
     fn inst_getattr(&mut self, o: &Val, i: &Rc<InstObj>, c: &Rc<ClassObj>, fl: ClassFlags, n: Sym) -> R<Val> {
         // a class without a text of its own has none: `__doc__` is not inherited
         let t = if n == s::__doc__ && !c.builtin && !c.dict.borrow().contains_key(&n) { Some(Val::None) } else { self.class_get(c, n) };
-        if fl.desc != 0 { if let Some(v) = &t { if self.is_data_desc(v) { let v = v.clone(); return self.bind_attr(v, o, c) } } }
+        if fl.desc != 0 { if let Some(v) = &t { if self.is_data_desc(v) {
+            // (without `__get__` the value of the instance comes first)
+            if matches!(v, Val::Inst(i) if Self::class_find(&i.cls(), s::__get__).is_none()) { if let Some(v) = self.own_attr(i, n) { return Ok(v) } }
+            let v = v.clone();
+            return self.bind_attr(v, o, c);
+        } } }
         if let Some(v) = self.own_attr(i, n) { return Ok(v) }
         if let Some(v) = t { return self.bind_attr(v, o, c) }
         if let Load::Exc(_) = &i.load { if let Some(v) = self.exc_getattr(o, i, n)? { return Ok(v) } }
@@ -392,7 +422,7 @@ impl Vm<'_> {
             s::__cause__ => d.borrow().cause.clone().unwrap_or(Val::None),
             s::__context__ => d.borrow().context.clone().unwrap_or(Val::None),
             s::__suppress_context__ => Val::bool(d.borrow().suppress),
-            s::__traceback__ => if d.borrow().tb.is_empty() { Val::None } else { Val::other(Other::Traceback(o.clone())) },
+            s::__traceback__ => if d.borrow().tb.is_empty() { Val::None } else { Val::other(Other::Traceback(o.clone(), 0)) },
             s::value if is(s::StopIteration) => arg(0),
             s::code_ if is(s::SystemExit) => { let a = d.borrow().args.clone(); if a.len() > 1 { Val::tuple(a) } else { arg(0) } }
             s::encoding if is(s::UnicodeError) && d.borrow().args.len() == 5 => arg(0),
@@ -412,8 +442,10 @@ impl Vm<'_> {
     }
     fn class_getattr(&mut self, o: &Val, c: &Rc<ClassObj>, n: Sym) -> R<Val> {
         let meta = c.meta.clone();
+        if n == s::__hash__ && !c.builtin && self.flags(c).unhashable { return Ok(Val::None) }
         if let Some(m) = &meta { if let Some(v) = self.class_get(m, n) { if self.is_data_desc(&v) { return self.bind_attr(v, o, m) } } }
-        if let Some(v) = self.class_get(c, n) { if !(matches!(n, s::__annotations__ | s::__doc__) && !c.dict.borrow().contains_key(&n)) { return self.bind_class_attr(v, c) } }
+        // (the name of a class is its own; a `__name__` in its body is for the instances)
+        if let Some(v) = self.class_get(c, n).filter(|_| n != s::__name__) { if !(matches!(n, s::__annotations__ | s::__doc__) && !c.dict.borrow().contains_key(&n)) { return self.bind_class_attr(v, c) } }
         if let Some(m) = &meta { if let Some(v) = self.class_get(m, n) { return self.bind_attr(v, o, m) } }
         match n {
             s::__hash__ if matches!(c.native, Bt::List | Bt::Dict | Bt::DefaultDict | Bt::Set | Bt::ByteArray | Bt::Deque) || !c.builtin && self.flags(c).unhashable => return Ok(Val::None),
@@ -434,6 +466,8 @@ impl Vm<'_> {
                 return Ok(Val::other(Other::Proxy(Val::dict(t))));
             }
             s::__flags__ => return Ok(Val::Int(0)),
+            // `class Box[T]`
+            s::__parameters__ if self.class_get(c, s::__type_params__).is_some() => return Ok(c.dict.borrow().get(&s::__type_params__).cloned().unwrap_or_else(|| Val::tuple(vec![]))),
             _ => {}
         }
         if crate::types::has_class_method(c.native, n) { return Ok(Val::Bound(Rc::new(BoundObj { f: Val::NMethod(Meth::new(Bt::Type, n)), me: o.clone() }))) }
@@ -583,11 +617,13 @@ impl Vm<'_> {
                 }
             },
             Other::Alias { origin, args } => match n {
-                s::__origin__ => origin.clone(), s::__args__ => Val::tuple(args.clone()), s::__parameters__ => Val::tuple(vec![]),
+                s::__origin__ => origin.clone(), s::__args__ => Val::tuple(args.clone()),
+                s::__parameters__ => { let (a, mut out) = (args.clone(), vec![]); self.type_vars(&a, &mut out)?; Val::tuple(out) }
                 _ if crate::types::has_method(Bt::Alias, n) => return Ok(None),
                 _ => { let g = origin.clone(); return self.nested(|vm| vm.getattr(&g, n)).map(Some) }
             },
             Other::Union(v) if n == s::__args__ => Val::tuple(v.clone()),
+            Other::Union(v) if n == s::__parameters__ => { let (a, mut out) = (v.clone(), vec![]); self.type_vars(&a, &mut out)?; Val::tuple(out) }
             Other::Hash { alg, .. } => match n { s::name => Val::str(alg.split(':').next().unwrap_or(alg)), s::digest_size => Val::Int(crate::mods::digest_size(alg) as i64), s::block_size => Val::Int(crate::mods::block_size(alg) as i64), _ => return Ok(None) },
             Other::File(f) => match n { s::name => Val::str(&f.borrow().path), s::closed => Val::bool(f.borrow().closed), s::mode => Val::str(&f.borrow().mode), s::encoding => Val::str(f.borrow().encoding.as_ref().map_or("UTF-8", |e| e.0.as_str())), _ => return Ok(None) },
             Other::Memory(m) => match n {
@@ -602,7 +638,7 @@ impl Vm<'_> {
             Other::Stream(k) if n == s::buffer && *k < 3 => Val::other(Other::Stream(*k + 3)),
             Other::Stream(k) => match n { s::name => Val::str(["<stdin>", "<stdout>", "<stderr>"][(*k % 3) as usize]), s::encoding => Val::str("utf-8"), s::closed => Val::Bool(Flag::F), s::errors => Val::str("strict"), _ => return Ok(None) },
             Other::Code(c) => { let c = c.clone(); return Ok(crate::builtins::code_attr(self, &c, n)) }
-            Other::Traceback(e) => { let e = e.clone(); return Ok(crate::builtins::tb_attr(self, &e, n)) }
+            Other::Traceback(e, at) => { let (e, at) = (e.clone(), *at); return crate::builtins::tb_attr(self, o, &e, at, n).map(Some) }
             Other::TypeVar(t) => match n { s::__name__ => { let t = *t; self.name_val(t) } s::__constraints__ => Val::tuple(vec![]), s::__bound__ => Val::None, _ => return Ok(None) },
             Other::Proxy(d) => { let d = d.clone(); if crate::types::has_method(Bt::Dict, n) && matches!(n, s::get | s::keys | s::values | s::items | s::copy) { return self.getattr(&d, n).map(Some) } return Ok(None) }
             Other::View(_, d) if n == s::mapping => Val::other(Other::Proxy(Val::Dict(d.clone()))),
@@ -627,6 +663,7 @@ impl Vm<'_> {
             Val::Module(m) => { self.st.mods[*m as usize].set(n, v); Ok(()) }
             Val::Func(f) => {
                 match n {
+                    s::__code__ => return self.type_err("assignment to the __code__ of a function is not supported here"),
                     s::__defaults__ => { *f.defaults.borrow_mut() = if v.is_none() { vec![] } else { self.collect(&v)? }; return Ok(()) }
                     s::__kwdefaults__ => { *f.kwdefaults.borrow_mut() = if let Val::Dict(d) = v { Some(d) } else { None }; return Ok(()) }
                     s::__dict__ => { if let Val::Dict(d) = v { *f.attrs.borrow_mut() = Some(d) } return Ok(()) }
@@ -651,15 +688,19 @@ impl Vm<'_> {
                 Other::Static(f) | Other::ClassM(f) => { let f = f.clone(); self.nested(|vm| vm.setattr(&f, n, v)) }
                 Other::Nd(_) => crate::nd::setattr(self, o, n, v),
                 Other::Stream(_) => Ok(()),
+                Other::Complex(..) if matches!(n, s::real | s::imag) => self.err(s::AttributeError, "readonly attribute"),
+                Other::ByteArray(_) | Other::View(..) if !crate::types::has_method(bt(o), n) => { let t = format!("'{}' object has no attribute '{}' and no __dict__ for setting new attributes", self.type_name(o), self.nm(n)); self.err(s::AttributeError, t) }
+                Other::Complex(..) => { let t = format!("'complex' object has no attribute '{}' and no __dict__ for setting new attributes", self.nm(n)); self.err(s::AttributeError, t) }
                 _ => self.no_attr(o, n),
             },
             Val::Dict(d) if d.isdefault && n == s::default_factory => { *d.factory.borrow_mut() = if v.is_none() { None } else { Some(v) }; Ok(()) }
             Val::Cell(c) if n == s::cell_contents => { c.set(v); Ok(()) }
-            Val::Bound(_) => { let t = format!("'method' object has no attribute '{}'", self.nm(n)); self.err(s::AttributeError, t) }
+            Val::Int(_) | Val::Big(_) | Val::Bool(_) if matches!(n, s::real | s::imag | s::numerator | s::denominator) => { let t = format!("attribute '{}' of 'int' objects is not writable", self.nm(n)); self.err(s::AttributeError, t) }
+            Val::Bound(b) => { let t = if matches!(b.f, Val::NMethod(_)) { format!("'builtin_function_or_method' object has no attribute '{}' and no __dict__ for setting new attributes", self.nm(n)) } else { format!("'method' object has no attribute '{}'", self.nm(n)) }; self.err(s::AttributeError, t) }
             _ => {
                 if crate::types::has_method(bt(o), n) { let t = format!("'{}' object attribute '{}' is read-only", self.type_name(o), self.nm(n)); return self.err(s::AttributeError, t) }
                 let t = format!("'{}' object has no attribute '{}'", self.type_name(o), self.nm(n));
-                let t = if matches!(o, Val::Int(_) | Val::Str(_) | Val::Float(_) | Val::List(_) | Val::Dict(_) | Val::Tuple(_) | Val::Set(_)) { format!("{t} and no __dict__ for setting new attributes") } else { t };
+                let t = if matches!(o, Val::Str(_) | Val::Bytes(_) | Val::Range(_) | Val::Slice(_) | Val::Gen(_) | Val::Iter(_) | Val::NFunc(_) | Val::NMethod(_)) || o.plain() || matches!(o, Val::List(_) | Val::Dict(_) | Val::Tuple(_) | Val::Set(_)) { format!("{t} and no __dict__ for setting new attributes") } else { t };
                 self.err(s::AttributeError, t)
             }
         }
@@ -667,9 +708,17 @@ impl Vm<'_> {
     pub fn class_setattr(&mut self, c: &Rc<ClassObj>, n: Sym, v: Val) -> R<()> {
         if c.builtin { let t = format!("cannot set '{}' attribute of immutable type '{}'", self.nm(n), self.class_name(c)); return self.type_err(t) }
         if n == s::__name__ { if let Some(t) = v.as_str() { *c.name.borrow_mut() = t.clone(); return Ok(()) } }
+        if n == s::__bases__ { return self.type_err("assignment to the __bases__ of a class is not supported here") }
         c.track();
-        if c.dict.borrow_mut().insert(n, v).is_none() { c.order.borrow_mut().push(n) }
-        if n == s::__del__ { c.arm_del(); self.st.fin = true }
+        let data = |v: &Val| v.plain() && !matches!(v, Val::NFunc(_) | Val::NMethod(_)) || matches!(v, Val::Str(_) | Val::List(_) | Val::Dict(_) | Val::Set(_) | Val::Tuple(_));
+        let new = data(&v);
+        let old = c.dict.borrow_mut().insert(n, v);
+        // plain data for plain data: nothing the compiler relies on
+        if !(new && old.as_ref().is_some_and(data)) { self.st.facts += 1 }
+        if old.is_none() { c.order.borrow_mut().push(n) }
+        drop(old);
+        if n == s::__del__ { c.arm_del(); self.arm_fin() }
+        if COMPARES.contains(&n) { self.st.asks = true }
         self.st.class_ver += 1;
         Ok(())
     }
@@ -682,7 +731,8 @@ impl Vm<'_> {
         if fl.desc != 0 {
             if let Some(d) = self.class_get(&c, n) {
                 match &d {
-                    Val::Other(x) => if let Other::Property { set, .. } = &x.o {
+                    Val::Other(x) => if let Other::Property { get, set, .. } = &x.o {
+                        if set.is_none() && is_field(get) { return self.err(s::AttributeError, "can't set attribute") }
                         if set.is_none() { let t = format!("property '{}' of '{}' object has no setter", self.nm(n), self.class_name(&c)); return self.err(s::AttributeError, t) }
                         let f = set.clone();
                         self.nested(|vm| vm.call(&f, &[o.clone(), v], NO_KW))?;
@@ -694,13 +744,14 @@ impl Vm<'_> {
             }
         }
         match n {
-            s::__class__ => { if let Val::Class(k) = &v { if k.native == c.native { *i.class.borrow_mut() = k.clone(); return Ok(()) } } return self.type_err("__class__ assignment only supported for mutable types or ModuleType subclasses") }
-            s::__dict__ => { if let Val::Dict(d) = &v { i.note(&v); *i.attrs.borrow_mut() = Attrs::Dict(d.clone()); return Ok(()) } return self.type_err("__dict__ must be set to a dictionary") }
+            s::__class__ => { if let Val::Class(k) = &v { if k.native == c.native { *i.class.borrow_mut() = k.clone(); i.shape.set(0); return Ok(()) } } return self.type_err("__class__ assignment only supported for mutable types or ModuleType subclasses") }
+            s::__dict__ => { if let Val::Dict(d) = &v { i.note(&v); i.shape.set(0); *i.attrs.borrow_mut() = Attrs::Dict(d.clone()); return Ok(()) } return self.type_err("__dict__ must be set to a dictionary") }
             _ => {}
         }
         if let Load::Exc(d) = &i.load {
             match n {
                 s::args => { let a = self.collect(&v)?; d.borrow_mut().args = a; return Ok(()) }
+                s::__cause__ | s::__context__ if !v.is_none() && !matches!(&v, Val::Inst(i) if matches!(i.load, Load::Exc(_))) => return self.type_err(format!("exception {} must be None or derive from BaseException", if n == s::__cause__ { "cause" } else { "context" })),
                 s::__cause__ => { i.note(&v); let mut d = d.borrow_mut(); d.cause = if v.is_none() { None } else { Some(v) }; d.suppress = true; return Ok(()) }
                 s::__context__ => { i.note(&v); d.borrow_mut().context = if v.is_none() { None } else { Some(v) }; return Ok(()) }
                 s::__suppress_context__ => { let b = self.truth(&v)?; d.borrow_mut().suppress = b; return Ok(()) }
@@ -708,8 +759,10 @@ impl Vm<'_> {
                 _ => {}
             }
         }
-        if fl.slots && self.own_attr(i, n).is_none() && !self.slot_ok(&c, n)? {
-            let known = self.class_get(&c, n).is_some();
+        // (`object()` itself has no room for attributes)
+        let bare = c.builtin && c.native == Bt::Object && matches!(i.load, Load::None);
+        if bare || fl.slots && self.own_attr(i, n).is_none() && !self.slot_ok(&c, n)? {
+            let known = self.class_get(&c, n).is_some() || n == s::__doc__ || crate::types::has_method(Bt::Object, n);
             let t = if known { format!("'{}' object attribute '{}' is read-only", self.class_name(&c), self.nm(n)) } else { format!("'{}' object has no attribute '{}' and no __dict__ for setting new attributes", self.class_name(&c), self.nm(n)) };
             return self.err(s::AttributeError, t);
         }
@@ -741,13 +794,14 @@ impl Vm<'_> {
                 let c = i.cls();
                 if let Some(d) = self.class_get(&c, n) {
                     match &d {
-                        Val::Other(x) => if let Other::Property { del, .. } = &x.o {
+                        Val::Other(x) => if let Other::Property { get, del, .. } = &x.o {
+                            if del.is_none() && is_field(get) { return self.err(s::AttributeError, "can't delete attribute") }
                             if del.is_none() { let t = format!("property '{}' of '{}' object has no deleter", self.nm(n), self.class_name(&c)); return self.err(s::AttributeError, t) }
                             let f = del.clone();
                             self.nested(|vm| vm.call1(&f, o))?;
                             return Ok(());
                         },
-                        Val::Inst(di) => { let dc = di.cls(); if let Some(h) = self.class_get(&dc, s::__delete__) { self.nested(|vm| vm.call(&h, &[d.clone(), o.clone()], NO_KW))?; return Ok(()) } }
+                        Val::Inst(di) => { let dc = di.cls(); if let Some(h) = self.class_get(&dc, s::__delete__) { self.nested(|vm| vm.call(&h, &[d.clone(), o.clone()], NO_KW))?; return Ok(()) } if self.is_data_desc(&d) { return self.err(s::AttributeError, "__delete__") } }
                         _ => {}
                     }
                 }
@@ -756,6 +810,7 @@ impl Vm<'_> {
             Val::Class(c) if !c.builtin => {
                 if c.dict.borrow_mut().remove(&n).is_none() { return self.no_attr(o, n) }
                 c.order.borrow_mut().retain(|x| *x != n);
+                self.st.facts += 1;
                 self.st.class_ver += 1;
                 Ok(())
             }
@@ -792,7 +847,12 @@ impl Vm<'_> {
                 v.extend_from_slice(args);
                 return vm.call(&m, &v, NO_KW).map(Some);
             }
-            if m.is_none() { return Ok(None) }
+            if m.is_none() {
+                // (for the protocols the callers know what it means)
+                if n == s::__contains__ { let t = vm.type_name(o); return vm.type_err(format!("'{t}' object is not a container")) }
+                if crate::ops::is_operator(n) { return vm.type_err("'NoneType' object is not callable") }
+                return Ok(None);
+            }
             let c = vm.class_of(o);
             let b = vm.bind_attr(m, o, &c)?;
             vm.call(&b, args, NO_KW).map(Some)
@@ -977,23 +1037,30 @@ impl Vm<'_> {
         else if let Some(Val::Class(x)) = &meta { let mut x = x.clone(); for b in &real { if let Val::Class(c) = b { if let Some(m) = &c.meta { if m.is_sub(&x) { x = m.clone() } } } } meta = Some(Val::Class(x)) }
         let bases = Val::tuple(real);
         let mut ns = DictObj::new(Table::default());
+        let mut space = None;
         if let Some(Val::Class(m)) = &meta {
-            if let Some(p) = self.class_get(m, s::__prepare__) { let p = self.bind_class_attr(p, m)?; let r = self.call(&p, &[name.clone(), bases.clone()], &kws)?; if let Val::Dict(d) = r.base() { ns = d.clone() } }
+            if let Some(p) = self.class_get(m, s::__prepare__) { let p = self.bind_class_attr(p, m)?; let r = self.call(&p, &[name.clone(), bases.clone()], &kws)?; if let Val::Dict(d) = r.base() { ns = d.clone(); if matches!(r, Val::Inst(_)) { space = Some(r) } } else { let (m, t) = (self.class_name(m), self.type_name(&r)); if !self.has_method(&r, s::__getitem__) { return self.type_err(format!("{m}.__prepare__() must return a mapping, not {t}")) } } }
         }
         let Val::Func(f) = body else { return self.type_err("bad class body") };
         let code = f.code.clone();
         let module = { let m = &self.st.mods[code.module as usize]; m.get(s::__name__).filter(|v| v.as_str().is_some()).cloned().unwrap_or_else(|| Val::string(m.name.clone())) };
-        ns.d.borrow_mut().set_str("__module__", module);
-        ns.d.borrow_mut().set_str("__qualname__", Val::str(&code.code().qualname));
+        for (k, v) in [("__module__", module), ("__qualname__", Val::str(&code.code().qualname))] {
+            match &space { Some(o) => self.setitem(o, &Val::str(k), v)?, None => ns.d.borrow_mut().set_str(k, v) }
+        }
         if let Some(d) = &code.code().doc { ns.d.borrow_mut().set_str("__doc__", Val::str(d)) }
         let c = code.code();
         let mut nf = self.fresh(&code, Ret::Entry);
         for (i, x) in f.closure.iter().enumerate() { nf.regs[c.free_base as usize + i] = Val::Cell(x.clone()) }
         nf.ns = Some(ns.clone());
-        let cell = self.nested(|vm| vm.run(nf))?;
+        // (an object from `__prepare__` sees every name that the body reads and writes)
+        let depth = self.st.spaces.len();
+        if let Some(o) = &space { self.st.spaces.push((Rc::as_ptr(&ns) as usize, o.clone())) }
+        let cell = self.nested(|vm| vm.run(nf));
+        self.st.spaces.truncate(depth);
+        let cell = cell?;
         if replaced { ns.d.borrow_mut().set_str("__orig_bases__", Val::tuple(orig)) }
         if let Val::Cell(_) = &cell { ns.d.borrow_mut().set_str("__classcell__", cell.clone()) }
-        let args = [name, bases, Val::Dict(ns)];
+        let args = [name, bases, space.unwrap_or(Val::Dict(ns))];
         let cls = match &meta {
             Some(m @ Val::Class(_)) => self.nested(|vm| vm.call(m, &args, &kws))?,
             Some(f) => self.nested(|vm| vm.call(f, &args, &kws))?,
@@ -1063,11 +1130,12 @@ impl Vm<'_> {
         if let std::collections::hash_map::Entry::Vacant(e) = dict.entry(s::__doc__) { e.insert(Val::None); order.push(s::__doc__) }
         let c = Rc::new(ClassObj {
             name: RefCell::new(name), sym: 0, native, builtin: false, bases: bs, mro, dict: RefCell::new(dict), order: RefCell::new(order), meta: meta.clone(), flags: Cell::default(), subs: Default::default(),
-            cache: Default::default(), cache_ver: Cell::new(0), id: next_id(), slot: Cell::new(0), del: Cell::new(false),
+            cache: Default::default(), cache_ver: Cell::new(0), id: next_id(), slot: Cell::new(0), del: Cell::new(false), root: Cell::new(0), most: Cell::new(0),
         });
         c.track();
         for b in &c.bases { if !b.builtin { b.subs.borrow_mut().push(Rc::downgrade(&c)) } }
-        if std::iter::once(&c).chain(&c.mro).any(|k| !k.builtin && k.dict.borrow().contains_key(&s::__del__)) { c.del.set(true); self.st.fin = true }
+        if std::iter::once(&c).chain(&c.mro).any(|k| !k.builtin && k.dict.borrow().contains_key(&s::__del__)) { c.del.set(true); self.arm_fin() }
+        if COMPARES.iter().any(|n| c.dict.borrow().contains_key(n)) { self.st.asks = true }
         let cv = Val::Class(c.clone());
         if let Some(x) = cell { x.set(cv.clone()) }
         for (k, v) in names {
@@ -1119,6 +1187,7 @@ impl Vm<'_> {
         for (n, v) in [(s::__abstractmethods__, names), (registry, Val::list(vec![])), (children, Val::list(vec![]))] {
             if c.dict.borrow_mut().insert(n, v).is_none() { c.order.borrow_mut().push(n) }
         }
+        self.st.facts += 1;
         // only this class changed: the other classes keep what they found
         if c.subs.borrow().is_empty() { c.cache_ver.set(0) } else { self.st.class_ver += 1 }
         for b in &c.bases {
@@ -1165,11 +1234,14 @@ impl Vm<'_> {
             Val::Class(k) => {
                 if k.native == Bt::Object && k.builtin || inst.is_some() && Rc::ptr_eq(c, k) { return Ok(true) }
                 if let Some(m) = &k.meta {
-                    if self.plain_abc(m) { return self.nested(|vm| vm.abc_check(k, c)) }
+                    if self.plain_abc(m) {
+                        if self.nested(|vm| vm.abc_check(k, c))? { return Ok(true) }
+                        return match self.said_class(inst, c)? { Some(c) => self.nested(|vm| vm.abc_check(k, &c)), None => Ok(false) };
+                    }
                     let (n, a) = match inst { Some(v) => (s::__instancecheck__, v.clone()), None => (s::__subclasscheck__, Val::Class(c.clone())) };
                     if self.class_get(m, n).is_some() { let r = self.call_dunder(&Val::Class(k.clone()), n, &[a])?.unwrap_or(Val::None); return self.truth(&r) }
                 }
-                Ok(c.is_sub(k))
+                Ok(c.is_sub(k) || self.said_class(inst, c)?.is_some_and(|c| c.is_sub(k)))
             }
             Val::Tuple(t) => { let t = t.clone(); self.nested(|vm| { for x in t.iter() { if vm.is_sub(c, x, inst)? { return Ok(true) } } Ok(false) }) }
             Val::Other(o) => match &o.o {
@@ -1186,6 +1258,13 @@ impl Vm<'_> {
     }
     fn bad_check<T>(&mut self, inst: bool) -> R<T> { self.type_err(if inst { "isinstance() arg 2 must be a type, a tuple of types, or a union" } else { "issubclass() arg 2 must be a class, a tuple of classes, or a union" }) }
     pub fn isinstance(&mut self, v: &Val, k: &Val) -> R<bool> { let c = self.class_of(v); self.is_sub(&c, k, Some(v)) }
+    /// The other class that an instance says it has.
+    fn said_class(&mut self, v: Option<&Val>, c: &Rc<ClassObj>) -> R<Option<Rc<ClassObj>>> {
+        let Some(v) = v.filter(|v| self.says_class(v)) else { return Ok(None) };
+        Ok(match self.getattr(v, s::__class__)? { Val::Class(k) if !Rc::ptr_eq(&k, c) => Some(k), _ => None })
+    }
+    /// Does the class of `v` define `__class__`, as proxies and mocks do?
+    pub fn says_class(&self, v: &Val) -> bool { matches!(v, Val::Inst(_)) && self.class_get(&self.class_of(v), s::__class__).is_some() }
 
     /// Positional sub-patterns of a class pattern: `Unbound` when the subject does not match.
     pub fn match_class(&mut self, o: &Val, k: &Val, n: usize) -> R<Val> {

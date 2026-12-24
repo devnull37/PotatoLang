@@ -48,18 +48,15 @@ class InitVar:
         return InitVar(item)
 
 
-class mappingproxy(dict):
-    def __repr__(self):
-        return 'mappingproxy(%s)' % dict.__repr__(self)
-
-    def __setitem__(self, key, value):
-        raise TypeError("'mappingproxy' object does not support item assignment")
+mappingproxy = type(type.__dict__)
 
 
-_EMPTY_METADATA = mappingproxy()
+_EMPTY_METADATA = mappingproxy({})
 
 
 class Field:
+    __class_getitem__ = classmethod(type(list[int]))
+
     def __init__(self, default, default_factory, init, repr, hash, compare, metadata, kw_only):
         self.name = None
         self.type = None
@@ -116,6 +113,9 @@ class _DefaultFactory:
 
 
 _FACTORY = _DefaultFactory()
+
+
+_Function = type(lambda: None)
 
 
 def _generate(cls, all_fields, std, kwonly, params):
@@ -206,6 +206,9 @@ def _generate(cls, all_fields, std, kwonly, params):
         methods['__init__'].__annotations__ = notes
     if params.repr:
         methods['__repr__']._generated = True
+    for method in methods.values():
+        if type(method) is _Function:
+            method.__module__ = cls.__module__
     return methods
 
 

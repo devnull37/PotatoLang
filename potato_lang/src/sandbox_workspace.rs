@@ -462,7 +462,10 @@ impl SandboxWorkspace {
             }
             rt_sandbox::again();
             state.start_clock();
-            let run = match session.eval(code, &mut runtime.host) {
+            let was = ptl_py::allow_jit(policy.jit);
+            let done = session.eval(code, &mut runtime.host);
+            ptl_py::allow_jit(was);
+            let run = match done {
                 Ok(o) => python_run(o, state.elapsed()),
                 Err(e) => Run { error: Some(python_syntax_error(&e)), ..Run::failed() },
             };

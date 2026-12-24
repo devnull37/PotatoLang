@@ -123,7 +123,17 @@ pub struct Func {
     pub is_lambda: bool,
     pub decorators: Vec<E>,
     pub returns: Option<E>,
-    pub tparams: Vec<Sym>,
+    pub tparams: Vec<TParam>,
+}
+
+/// A type parameter. `kind`: 0 for `T`, 1 for `*Ts`, 2 for `**P`.
+#[derive(Clone, Debug)]
+pub struct TParam {
+    pub name: Sym,
+    pub kind: u8,
+    /// How to make it when it is more than a plain `T`:
+    /// `__type_param__(shape, lambda: bound, lambda: default)`, where the first function is named `T`.
+    pub make: Option<E>,
 }
 
 #[derive(Clone, Debug)]
@@ -131,7 +141,7 @@ pub struct Class {
     pub id: u32,
     pub name: Sym,
     pub args: Vec<Arg>,
-    pub tparams: Vec<Sym>,
+    pub tparams: Vec<TParam>,
     pub body: Vec<S>,
     pub decorators: Vec<E>,
 }
@@ -198,7 +208,6 @@ pub enum Sk {
     Del(Vec<E>),
     Assert(E, Option<E>),
     Match(E, Vec<Case>),
-    TypeAlias(Sym, E),
     Pass,
     Break,
     Continue,

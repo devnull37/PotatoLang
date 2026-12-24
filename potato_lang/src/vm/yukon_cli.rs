@@ -286,6 +286,7 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         };
     let compile_elapsed = start.elapsed();
     full |= python && prepared.is_err();
+    ptl_py::allow_jit(tier == "jit");
     let tier = if full { "python" } else { tier };
     let result = if full { crate::py_dialect::run_python(&source, &file, &argv, &mut runtime.host, seed_value) } else { prepared.and_then(|(checked, run_source, lowering)| {
         let map_err = |d: crate::error::Diag| match &lowering {

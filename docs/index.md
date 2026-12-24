@@ -21,8 +21,8 @@ Offline copies: `potato docs --llms`, `potato docs --llms-full`, `potato docs --
 Grammar exports: `potato spec --gbnf` and `potato spec --lark`. Generated grammars describe
 syntax; run `potato check` to validate indentation, names, types, shapes and f-string fields.
 
-The [browser playground](index.html) currently presents the legacy language and is being
-ported to the Yukon VM. Use the CLI for Yukon programs. Spud, `draw potato`, and potato facts stay.
+The [browser playground](playground.html) runs Python 3 in the sandbox and the classic language.
+For Python in the sandbox, read `potato guide`. Spud, `draw potato`, and potato facts stay.
 
 ## Ten examples
 

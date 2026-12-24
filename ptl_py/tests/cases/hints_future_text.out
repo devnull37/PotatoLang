@@ -1,0 +1,10 @@
+n Annotated[int, f'max {MAX}']
+m Annotated[int, [i for i in range(3)]]
+return None
+a Annotated[int, f"{MAX!r:>{W}} {{x}} MAX={MAX!r} {'q'} {MAX + 1:.2f}"]
+b Annotated[int, {k: v for k, v in [(1, 2)] if k if v}]
+c Annotated[int, sum(x for x in (1, 2))]
+d Annotated[int, {i for i in range(2)}, (x for x in [1])]
+e Annotated[int, sum((x for x in (1, 2)), 3), f'{ {1: 2}[1]}', f"it's {MAX}"]
+{'n': typing.Annotated[int, 'max 5'], 'm': typing.Annotated[int, [0, 1, 2]], 'return': <class 'NoneType'>}
+{'a': '  5 {x} MAX=5 q 6.00', 'b': {1: 2}, 'c': 3, 'e': 6}

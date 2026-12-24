@@ -1,0 +1,36 @@
+prop_middle: ok, proved for every input
+prop_big: failed
+  n = 1234567890118
+  AssertionError (line 23)
+  the proof found this input
+prop_divide: ok, proved for every input
+prop_gcd: ok, proved for every input
+prop_find: ok, proved for every input
+prop_find_wrong: failed
+  values = [0, -1]
+  x = 0
+  AssertionError (line 67)
+  the proof found this input
+prop_move: ok, proved for every input
+prop_kinds: ok, proved for every input
+add_up: ok, proved for every input
+prop_state: ok, proved for every input
+prop_square: ok, proved for every input
+prop_filter: ok, proved for every input
+prop_steps: ok, proved for every input, if the loops end
+prop_lists: proved for lists of up to 5 items
+prop_nested: proved for lists of up to 2 items
+prop_weak: not proved: the asserts at the start of a loop tell too little
+prop_untrue: failed
+  n = 6
+  AssertionError (line 154)
+  the proof found this input
+prop_changes: not proved: a loop with asserts changes `seen`, which is not a whole number
+prop_float: not proved: it computes with a float
+prop_text: not proved: it uses the text of a number
+prop_xor: not proved: it computes with the bits of a number
+prop_count: ok, proved for every input
+prop_same: not proved: it compares numbers with `is`
+prop_random: not proved: it uses the module `random`
+prop_wrong_type: not proved: it catches TypeError
+prop_words: not proved: an input is not made of whole numbers

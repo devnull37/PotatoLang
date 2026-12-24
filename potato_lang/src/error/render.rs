@@ -26,6 +26,7 @@ impl Format {
 // ---------------------------------------------------------------------------------------------
 // A tiny JSON writer: keys come out in the order they are written.
 
+#[derive(Clone)]
 pub(crate) struct Obj {
     out: String,
     first: bool,

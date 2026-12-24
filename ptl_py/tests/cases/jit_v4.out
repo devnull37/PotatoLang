@@ -1,0 +1,82 @@
+["KeyError('k')"]
+failed
+ZeroDivisionError('division by zero')
+raised 0
+<class 'ValueError'>
+ValueError('body')
+ValueError('again')
+None
+fin
+ValueError('v') ValueError('v') IndexError('first')
+None
+KeyError('k')
+KeyError('k')
+ValueError('body')
+None
+eq called on b
+False
+gt called on b
+True
+['None', 'None', 'None', "KeyError('k')", 'None']
+[(<class 'KeyError'>, <class 'KeyError'>, False, "<class 'KeyError'>")]
+ValueError('body')
+ValueError('body')
+ValueError('body')
+["ValueError('body')"]
+B B B B own B
+I I
+["IndexError('own')", "IndexError('own')", "IndexError('own')", "IndexError('own')", 'None', 'None', 'None', 'None']
+a1 ValueError('p') KeyError('outer')
+a2 ValueError('add') KeyError('outer')
+a3 ValueError('item') KeyError('outer')
+a4 ValueError('setitem') KeyError('outer')
+a5 ValueError('delitem') KeyError('outer')
+a6 ValueError('in') KeyError('outer')
+a7 ValueError('lt') KeyError('outer')
+a8 ValueError('eq') KeyError('outer')
+a9 ValueError('neg') KeyError('outer')
+b1 ValueError('bool') KeyError('outer')
+b2 ValueError('bool') KeyError('outer')
+b3 ValueError('iter') KeyError('outer')
+b4 ValueError('format') KeyError('outer')
+b5 ValueError('str') KeyError('outer')
+b6 ValueError('call') KeyError('outer')
+b7 ValueError('enter') KeyError('outer')
+b8 ValueError('getattr') KeyError('outer')
+b9 ValueError('setattr') KeyError('outer')
+c1 ValueError('delattr') KeyError('outer')
+c2 ValueError('iadd') KeyError('outer')
+c3 ValueError('hash') KeyError('outer')
+c4 ValueError('hash') KeyError('outer')
+c5 ValueError('len') KeyError('outer')
+c6 ValueError('index') KeyError('outer')
+c7 ValueError('next') KeyError('outer')
+c8 ValueError('next') KeyError('outer')
+c9 ValueError('next') KeyError('outer')
+d1 ValueError('gen') KeyError('outer')
+d2 ValueError('next') KeyError('outer')
+d3 ValueError('next') KeyError('outer')
+d4 ValueError('p') KeyError('outer')
+d5 ValueError('p') KeyError('outer')
+d6 KeyError('outer') None
+d7 ValueError('gen') KeyError('outer')
+d8 ValueError('next') KeyError('outer')
+d9 ValueError('next') KeyError('outer')
+e1 ValueError('next') KeyError('outer')
+e2 ValueError('getattr') KeyError('outer')
+e3 TypeError("'<' not supported between instances of 'int' and 'P'") KeyError('outer')
+e4 ValueError('str') KeyError('outer')
+(0, "ValueError('p')", "KeyError('outer')")
+(1, "ValueError('add')", "KeyError('outer')")
+(2, "ValueError('item')", "KeyError('outer')")
+(3, "ValueError('lt')", "KeyError('outer')")
+(4, "ValueError('next')", "KeyError('outer')")
+(5, "ValueError('setattr')", "KeyError('outer')")
+(6, "ValueError('format')", "KeyError('outer')")
+(7, "ValueError('enter')", "KeyError('outer')")
+(8, "ValueError('hash')", "KeyError('outer')")
+(9, "KeyError('outer')", 'None')
+(10, "ValueError('next')", "KeyError('outer')")
+(11, "ValueError('in')", "KeyError('outer')")
+<class 'KeyError'>
+<class 'KeyError'>

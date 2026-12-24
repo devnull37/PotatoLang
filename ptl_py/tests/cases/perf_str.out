@@ -1,0 +1,2541 @@
+'' '' 0 0 1 True True True - -
+0 0 1 True True | -1 -1 0 False False | 0 0 1 True True | -1 -1 0 False False | -1 -1 0 False False | 0 0 1 True True | 
+0
+ValueError substring not found
+'' 'a' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'' 'ab' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'' 'aa' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'' 'o' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'' 'wor' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'' 'ö' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'' '日本' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'' '\t' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'' 'zzz' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'' 'text' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'' ' ' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'' '\xa0' -1 -1 0 False False False ('', '', '') ('', '', '')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'a' '' 0 1 2 True True True - -
+0 1 2 True True | 1 1 1 True True | 0 0 1 True True | -1 -1 0 False False | -1 -1 0 False False | 0 1 2 True True | 
+0
+1
+'a' 'a' 0 0 1 True True True ('', 'a', '') ('', 'a', '')
+0 0 1 True True | -1 -1 0 False False | -1 -1 0 True False | -1 -1 0 False False | -1 -1 0 False False | 0 0 1 True True | 
+0
+ValueError substring not found
+'a' 'ab' -1 -1 0 False False False ('a', '', '') ('', '', 'a')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'a' 'aa' -1 -1 0 False False False ('a', '', '') ('', '', 'a')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'a' 'o' -1 -1 0 False False False ('a', '', '') ('', '', 'a')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'a' 'wor' -1 -1 0 False False False ('a', '', '') ('', '', 'a')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'a' 'ö' -1 -1 0 False False False ('a', '', '') ('', '', 'a')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'a' '日本' -1 -1 0 False False False ('a', '', '') ('', '', 'a')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'a' '\t' -1 -1 0 False False False ('a', '', '') ('', '', 'a')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'a' 'zzz' -1 -1 0 False False False ('a', '', '') ('', '', 'a')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'a' 'text' -1 -1 0 False False False ('a', '', '') ('', '', 'a')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'a' ' ' -1 -1 0 False False False ('a', '', '') ('', '', 'a')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'a' '\xa0' -1 -1 0 False False False ('a', '', '') ('', '', 'a')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abc' '' 0 3 4 True True True - -
+0 3 4 True True | 1 3 3 True True | 0 2 3 True True | 2 3 2 True True | -1 -1 0 False False | 0 3 4 True True | 
+0
+3
+'abc' 'a' 0 0 1 True True False ('', 'a', 'bc') ('', 'a', 'bc')
+0 0 1 True False | -1 -1 0 False False | 0 0 1 True False | -1 -1 0 False False | -1 -1 0 False False | 0 0 1 True False | 
+0
+ValueError substring not found
+'abc' 'ab' 0 0 1 True True False ('', 'ab', 'c') ('', 'ab', 'c')
+0 0 1 True False | -1 -1 0 False False | 0 0 1 True True | -1 -1 0 False False | -1 -1 0 False False | 0 0 1 True False | 
+0
+ValueError substring not found
+'abc' 'aa' -1 -1 0 False False False ('abc', '', '') ('', '', 'abc')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abc' 'o' -1 -1 0 False False False ('abc', '', '') ('', '', 'abc')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abc' 'wor' -1 -1 0 False False False ('abc', '', '') ('', '', 'abc')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abc' 'ö' -1 -1 0 False False False ('abc', '', '') ('', '', 'abc')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abc' '日本' -1 -1 0 False False False ('abc', '', '') ('', '', 'abc')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abc' '\t' -1 -1 0 False False False ('abc', '', '') ('', '', 'abc')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abc' 'zzz' -1 -1 0 False False False ('abc', '', '') ('', '', 'abc')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abc' 'text' -1 -1 0 False False False ('abc', '', '') ('', '', 'abc')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abc' ' ' -1 -1 0 False False False ('abc', '', '') ('', '', 'abc')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abc' '\xa0' -1 -1 0 False False False ('abc', '', '') ('', '', 'abc')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'hello world' '' 0 11 12 True True True - -
+0 3 4 True True | 1 11 11 True True | 8 10 3 True True | 2 11 10 True True | -1 -1 0 True False | 0 11 12 True True | 
+0
+11
+'hello world' 'a' -1 -1 0 False False False ('hello world', '', '') ('', '', 'hello world')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'hello world' 'ab' -1 -1 0 False False False ('hello world', '', '') ('', '', 'hello world')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'hello world' 'aa' -1 -1 0 False False False ('hello world', '', '') ('', '', 'hello world')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'hello world' 'o' 4 7 2 True False False ('hell', 'o', ' world') ('hello w', 'o', 'rld')
+-1 -1 0 False False | 4 7 2 False False | -1 -1 0 False False | 4 7 2 False False | -1 -1 0 False False | 4 7 2 False False | 
+4
+7
+'hello world' 'wor' 6 6 1 True False False ('hello ', 'wor', 'ld') ('hello ', 'wor', 'ld')
+-1 -1 0 False False | 6 6 1 False False | -1 -1 0 False False | 6 6 1 False False | -1 -1 0 False False | 6 6 1 False False | 
+6
+6
+'hello world' 'ö' -1 -1 0 False False False ('hello world', '', '') ('', '', 'hello world')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'hello world' '日本' -1 -1 0 False False False ('hello world', '', '') ('', '', 'hello world')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'hello world' '\t' -1 -1 0 False False False ('hello world', '', '') ('', '', 'hello world')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'hello world' 'zzz' -1 -1 0 False False False ('hello world', '', '') ('', '', 'hello world')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'hello world' 'text' -1 -1 0 False False False ('hello world', '', '') ('', '', 'hello world')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'hello world' ' ' 5 5 1 True False False ('hello', ' ', 'world') ('hello', ' ', 'world')
+-1 -1 0 False False | 5 5 1 False False | -1 -1 0 False False | 5 5 1 False False | -1 -1 0 True False | 5 5 1 False False | 
+5
+5
+'hello world' '\xa0' -1 -1 0 False False False ('hello world', '', '') ('', '', 'hello world')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'  padded text \t\n' '' 0 16 17 True True True - -
+0 3 4 True True | 1 16 16 True True | 13 15 3 True True | 2 16 15 True True | -1 -1 0 True False | 0 16 17 True True | 
+0
+16
+'  padded text \t\n' 'a' 3 3 1 True False False ('  p', 'a', 'dded text \t\n') ('  p', 'a', 'dded text \t\n')
+-1 -1 0 False False | 3 3 1 False False | -1 -1 0 False False | 3 3 1 False False | -1 -1 0 False False | 3 3 1 False False | 
+3
+3
+'  padded text \t\n' 'ab' -1 -1 0 False False False ('  padded text \t\n', '', '') ('', '', '  padded text \t\n')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'  padded text \t\n' 'aa' -1 -1 0 False False False ('  padded text \t\n', '', '') ('', '', '  padded text \t\n')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'  padded text \t\n' 'o' -1 -1 0 False False False ('  padded text \t\n', '', '') ('', '', '  padded text \t\n')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'  padded text \t\n' 'wor' -1 -1 0 False False False ('  padded text \t\n', '', '') ('', '', '  padded text \t\n')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'  padded text \t\n' 'ö' -1 -1 0 False False False ('  padded text \t\n', '', '') ('', '', '  padded text \t\n')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'  padded text \t\n' '日本' -1 -1 0 False False False ('  padded text \t\n', '', '') ('', '', '  padded text \t\n')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'  padded text \t\n' '\t' 14 14 1 True False False ('  padded text ', '\t', '\n') ('  padded text ', '\t', '\n')
+-1 -1 0 False False | 14 14 1 False False | 14 14 1 False True | 14 14 1 False False | -1 -1 0 False False | 14 14 1 False False | 
+14
+14
+'  padded text \t\n' 'zzz' -1 -1 0 False False False ('  padded text \t\n', '', '') ('', '', '  padded text \t\n')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'  padded text \t\n' 'text' 9 9 1 True False False ('  padded ', 'text', ' \t\n') ('  padded ', 'text', ' \t\n')
+-1 -1 0 False False | 9 9 1 False False | -1 -1 0 False False | 9 9 1 False False | -1 -1 0 False False | 9 9 1 False False | 
+9
+9
+'  padded text \t\n' ' ' 0 13 4 True True False ('', ' ', ' padded text \t\n') ('  padded text', ' ', '\t\n')
+0 1 2 True False | 1 13 3 True False | 13 13 1 True False | 8 13 2 False False | -1 -1 0 False False | 0 13 4 True False | 
+0
+13
+'  padded text \t\n' '\xa0' -1 -1 0 False False False ('  padded text \t\n', '', '') ('', '', '  padded text \t\n')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'aaaa' '' 0 4 5 True True True - -
+0 3 4 True True | 1 4 4 True True | 1 3 3 True True | 2 4 3 True True | -1 -1 0 False False | 0 4 5 True True | 
+0
+4
+'aaaa' 'a' 0 3 4 True True True ('', 'a', 'aaa') ('aaa', 'a', '')
+0 2 3 True True | 1 3 3 True True | 1 2 2 True True | 2 3 2 True True | -1 -1 0 False False | 0 3 4 True True | 
+0
+3
+'aaaa' 'ab' -1 -1 0 False False False ('aaaa', '', '') ('', '', 'aaaa')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'aaaa' 'aa' 0 2 2 True True True ('', 'aa', 'aa') ('aa', 'aa', '')
+0 1 1 True True | 1 2 1 True True | 1 1 1 True True | 2 2 1 True True | -1 -1 0 False False | 0 2 2 True True | 
+0
+2
+'aaaa' 'o' -1 -1 0 False False False ('aaaa', '', '') ('', '', 'aaaa')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'aaaa' 'wor' -1 -1 0 False False False ('aaaa', '', '') ('', '', 'aaaa')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'aaaa' 'ö' -1 -1 0 False False False ('aaaa', '', '') ('', '', 'aaaa')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'aaaa' '日本' -1 -1 0 False False False ('aaaa', '', '') ('', '', 'aaaa')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'aaaa' '\t' -1 -1 0 False False False ('aaaa', '', '') ('', '', 'aaaa')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'aaaa' 'zzz' -1 -1 0 False False False ('aaaa', '', '') ('', '', 'aaaa')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'aaaa' 'text' -1 -1 0 False False False ('aaaa', '', '') ('', '', 'aaaa')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'aaaa' ' ' -1 -1 0 False False False ('aaaa', '', '') ('', '', 'aaaa')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'aaaa' '\xa0' -1 -1 0 False False False ('aaaa', '', '') ('', '', 'aaaa')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abababab' '' 0 8 9 True True True - -
+0 3 4 True True | 1 8 8 True True | 5 7 3 True True | 2 8 7 True True | -1 -1 0 True False | 0 8 9 True True | 
+0
+8
+'abababab' 'a' 0 6 4 True True False ('', 'a', 'bababab') ('ababab', 'a', 'b')
+0 2 2 True True | 2 6 3 False False | 6 6 1 False True | 2 6 3 True False | -1 -1 0 False False | 0 6 4 True False | 
+0
+6
+'abababab' 'ab' 0 6 4 True True True ('', 'ab', 'ababab') ('ababab', 'ab', '')
+0 0 1 True False | 2 6 3 False True | -1 -1 0 False False | 2 6 3 True True | -1 -1 0 False False | 0 6 4 True True | 
+0
+6
+'abababab' 'aa' -1 -1 0 False False False ('abababab', '', '') ('', '', 'abababab')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abababab' 'o' -1 -1 0 False False False ('abababab', '', '') ('', '', 'abababab')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abababab' 'wor' -1 -1 0 False False False ('abababab', '', '') ('', '', 'abababab')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abababab' 'ö' -1 -1 0 False False False ('abababab', '', '') ('', '', 'abababab')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abababab' '日本' -1 -1 0 False False False ('abababab', '', '') ('', '', 'abababab')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abababab' '\t' -1 -1 0 False False False ('abababab', '', '') ('', '', 'abababab')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abababab' 'zzz' -1 -1 0 False False False ('abababab', '', '') ('', '', 'abababab')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abababab' 'text' -1 -1 0 False False False ('abababab', '', '') ('', '', 'abababab')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abababab' ' ' -1 -1 0 False False False ('abababab', '', '') ('', '', 'abababab')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'abababab' '\xa0' -1 -1 0 False False False ('abababab', '', '') ('', '', 'abababab')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'héllo wörld ñandú' '' 0 17 18 True True True - -
+0 3 4 True True | 1 17 17 True True | 14 16 3 True True | 2 17 16 True True | -1 -1 0 True False | 0 17 18 True True | 
+0
+17
+'héllo wörld ñandú' 'a' 13 13 1 True False False ('héllo wörld ñ', 'a', 'ndú') ('héllo wörld ñ', 'a', 'ndú')
+-1 -1 0 False False | 13 13 1 False False | -1 -1 0 False False | 13 13 1 False False | -1 -1 0 False False | 13 13 1 False False | 
+13
+13
+'héllo wörld ñandú' 'ab' -1 -1 0 False False False ('héllo wörld ñandú', '', '') ('', '', 'héllo wörld ñandú')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'héllo wörld ñandú' 'aa' -1 -1 0 False False False ('héllo wörld ñandú', '', '') ('', '', 'héllo wörld ñandú')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'héllo wörld ñandú' 'o' 4 4 1 True False False ('héll', 'o', ' wörld ñandú') ('héll', 'o', ' wörld ñandú')
+-1 -1 0 False False | 4 4 1 False False | -1 -1 0 False False | 4 4 1 False False | -1 -1 0 False False | 4 4 1 False False | 
+4
+4
+'héllo wörld ñandú' 'wor' -1 -1 0 False False False ('héllo wörld ñandú', '', '') ('', '', 'héllo wörld ñandú')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'héllo wörld ñandú' 'ö' 7 7 1 True False False ('héllo w', 'ö', 'rld ñandú') ('héllo w', 'ö', 'rld ñandú')
+-1 -1 0 False False | 7 7 1 False False | -1 -1 0 False False | 7 7 1 False False | -1 -1 0 False False | 7 7 1 False False | 
+7
+7
+'héllo wörld ñandú' '日本' -1 -1 0 False False False ('héllo wörld ñandú', '', '') ('', '', 'héllo wörld ñandú')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'héllo wörld ñandú' '\t' -1 -1 0 False False False ('héllo wörld ñandú', '', '') ('', '', 'héllo wörld ñandú')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'héllo wörld ñandú' 'zzz' -1 -1 0 False False False ('héllo wörld ñandú', '', '') ('', '', 'héllo wörld ñandú')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'héllo wörld ñandú' 'text' -1 -1 0 False False False ('héllo wörld ñandú', '', '') ('', '', 'héllo wörld ñandú')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'héllo wörld ñandú' ' ' 5 11 2 True False False ('héllo', ' ', 'wörld ñandú') ('héllo wörld', ' ', 'ñandú')
+-1 -1 0 False False | 5 11 2 False False | -1 -1 0 False False | 5 11 2 False False | -1 -1 0 True False | 5 11 2 False False | 
+5
+11
+'héllo wörld ñandú' '\xa0' -1 -1 0 False False False ('héllo wörld ñandú', '', '') ('', '', 'héllo wörld ñandú')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'日本語のテキスト 日本' '' 0 11 12 True True True - -
+0 3 4 True True | 1 11 11 True True | 8 10 3 True True | 2 11 10 True True | -1 -1 0 True False | 0 11 12 True True | 
+0
+11
+'日本語のテキスト 日本' 'a' -1 -1 0 False False False ('日本語のテキスト 日本', '', '') ('', '', '日本語のテキスト 日本')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'日本語のテキスト 日本' 'ab' -1 -1 0 False False False ('日本語のテキスト 日本', '', '') ('', '', '日本語のテキスト 日本')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'日本語のテキスト 日本' 'aa' -1 -1 0 False False False ('日本語のテキスト 日本', '', '') ('', '', '日本語のテキスト 日本')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'日本語のテキスト 日本' 'o' -1 -1 0 False False False ('日本語のテキスト 日本', '', '') ('', '', '日本語のテキスト 日本')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'日本語のテキスト 日本' 'wor' -1 -1 0 False False False ('日本語のテキスト 日本', '', '') ('', '', '日本語のテキスト 日本')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'日本語のテキスト 日本' 'ö' -1 -1 0 False False False ('日本語のテキスト 日本', '', '') ('', '', '日本語のテキスト 日本')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'日本語のテキスト 日本' '日本' 0 9 2 True True True ('', '日本', '語のテキスト 日本') ('日本語のテキスト ', '日本', '')
+0 0 1 True False | 9 9 1 False True | -1 -1 0 False False | 9 9 1 False True | -1 -1 0 False False | 0 9 2 True True | 
+0
+9
+'日本語のテキスト 日本' '\t' -1 -1 0 False False False ('日本語のテキスト 日本', '', '') ('', '', '日本語のテキスト 日本')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'日本語のテキスト 日本' 'zzz' -1 -1 0 False False False ('日本語のテキスト 日本', '', '') ('', '', '日本語のテキスト 日本')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'日本語のテキスト 日本' 'text' -1 -1 0 False False False ('日本語のテキスト 日本', '', '') ('', '', '日本語のテキスト 日本')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'日本語のテキスト 日本' ' ' 8 8 1 True False False ('日本語のテキスト', ' ', '日本') ('日本語のテキスト', ' ', '日本')
+-1 -1 0 False False | 8 8 1 False False | 8 8 1 True False | 8 8 1 False False | -1 -1 0 False False | 8 8 1 False False | 
+8
+8
+'日本語のテキスト 日本' '\xa0' -1 -1 0 False False False ('日本語のテキスト 日本', '', '') ('', '', '日本語のテキスト 日本')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' '' 0 6 7 True True True - -
+0 3 4 True True | 1 6 6 True True | 3 5 3 True True | 2 6 5 True True | -1 -1 0 True False | 0 6 7 True True | 
+0
+6
+'x\xa0y\u2003z\u3000' 'a' -1 -1 0 False False False ('x\xa0y\u2003z\u3000', '', '') ('', '', 'x\xa0y\u2003z\u3000')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' 'ab' -1 -1 0 False False False ('x\xa0y\u2003z\u3000', '', '') ('', '', 'x\xa0y\u2003z\u3000')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' 'aa' -1 -1 0 False False False ('x\xa0y\u2003z\u3000', '', '') ('', '', 'x\xa0y\u2003z\u3000')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' 'o' -1 -1 0 False False False ('x\xa0y\u2003z\u3000', '', '') ('', '', 'x\xa0y\u2003z\u3000')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' 'wor' -1 -1 0 False False False ('x\xa0y\u2003z\u3000', '', '') ('', '', 'x\xa0y\u2003z\u3000')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' 'ö' -1 -1 0 False False False ('x\xa0y\u2003z\u3000', '', '') ('', '', 'x\xa0y\u2003z\u3000')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' '日本' -1 -1 0 False False False ('x\xa0y\u2003z\u3000', '', '') ('', '', 'x\xa0y\u2003z\u3000')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' '\t' -1 -1 0 False False False ('x\xa0y\u2003z\u3000', '', '') ('', '', 'x\xa0y\u2003z\u3000')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' 'zzz' -1 -1 0 False False False ('x\xa0y\u2003z\u3000', '', '') ('', '', 'x\xa0y\u2003z\u3000')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' 'text' -1 -1 0 False False False ('x\xa0y\u2003z\u3000', '', '') ('', '', 'x\xa0y\u2003z\u3000')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' ' ' -1 -1 0 False False False ('x\xa0y\u2003z\u3000', '', '') ('', '', 'x\xa0y\u2003z\u3000')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'x\xa0y\u2003z\u3000' '\xa0' 1 1 1 True False False ('x', '\xa0', 'y\u2003z\u3000') ('x', '\xa0', 'y\u2003z\u3000')
+1 1 1 False False | 1 1 1 True False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 1 1 1 False False | 
+1
+1
+'tab\tsep\tvalue' '' 0 13 14 True True True - -
+0 3 4 True True | 1 13 13 True True | 10 12 3 True True | 2 13 12 True True | -1 -1 0 True False | 0 13 14 True True | 
+0
+13
+'tab\tsep\tvalue' 'a' 1 9 2 True False False ('t', 'a', 'b\tsep\tvalue') ('tab\tsep\tv', 'a', 'lue')
+1 1 1 False False | 1 9 2 True False | -1 -1 0 False False | 9 9 1 False False | -1 -1 0 False False | 1 9 2 False False | 
+1
+9
+'tab\tsep\tvalue' 'ab' 1 1 1 True False False ('t', 'ab', '\tsep\tvalue') ('t', 'ab', '\tsep\tvalue')
+1 1 1 False True | 1 1 1 True False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 1 1 1 False False | 
+1
+1
+'tab\tsep\tvalue' 'aa' -1 -1 0 False False False ('tab\tsep\tvalue', '', '') ('', '', 'tab\tsep\tvalue')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'tab\tsep\tvalue' 'o' -1 -1 0 False False False ('tab\tsep\tvalue', '', '') ('', '', 'tab\tsep\tvalue')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'tab\tsep\tvalue' 'wor' -1 -1 0 False False False ('tab\tsep\tvalue', '', '') ('', '', 'tab\tsep\tvalue')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'tab\tsep\tvalue' 'ö' -1 -1 0 False False False ('tab\tsep\tvalue', '', '') ('', '', 'tab\tsep\tvalue')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'tab\tsep\tvalue' '日本' -1 -1 0 False False False ('tab\tsep\tvalue', '', '') ('', '', 'tab\tsep\tvalue')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'tab\tsep\tvalue' '\t' 3 7 2 True False False ('tab', '\t', 'sep\tvalue') ('tab\tsep', '\t', 'value')
+-1 -1 0 False False | 3 7 2 False False | -1 -1 0 False False | 3 7 2 False False | -1 -1 0 False False | 3 7 2 False False | 
+3
+7
+'tab\tsep\tvalue' 'zzz' -1 -1 0 False False False ('tab\tsep\tvalue', '', '') ('', '', 'tab\tsep\tvalue')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'tab\tsep\tvalue' 'text' -1 -1 0 False False False ('tab\tsep\tvalue', '', '') ('', '', 'tab\tsep\tvalue')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'tab\tsep\tvalue' ' ' -1 -1 0 False False False ('tab\tsep\tvalue', '', '') ('', '', 'tab\tsep\tvalue')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'tab\tsep\tvalue' '\xa0' -1 -1 0 False False False ('tab\tsep\tvalue', '', '') ('', '', 'tab\tsep\tvalue')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'ÀÉÎÕÜ àéîõü ß ǆ' '' 0 15 16 True True True - -
+0 3 4 True True | 1 15 15 True True | 12 14 3 True True | 2 15 14 True True | -1 -1 0 True False | 0 15 16 True True | 
+0
+15
+'ÀÉÎÕÜ àéîõü ß ǆ' 'a' -1 -1 0 False False False ('ÀÉÎÕÜ àéîõü ß ǆ', '', '') ('', '', 'ÀÉÎÕÜ àéîõü ß ǆ')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ab' -1 -1 0 False False False ('ÀÉÎÕÜ àéîõü ß ǆ', '', '') ('', '', 'ÀÉÎÕÜ àéîõü ß ǆ')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'ÀÉÎÕÜ àéîõü ß ǆ' 'aa' -1 -1 0 False False False ('ÀÉÎÕÜ àéîõü ß ǆ', '', '') ('', '', 'ÀÉÎÕÜ àéîõü ß ǆ')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'ÀÉÎÕÜ àéîõü ß ǆ' 'o' -1 -1 0 False False False ('ÀÉÎÕÜ àéîõü ß ǆ', '', '') ('', '', 'ÀÉÎÕÜ àéîõü ß ǆ')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'ÀÉÎÕÜ àéîõü ß ǆ' 'wor' -1 -1 0 False False False ('ÀÉÎÕÜ àéîõü ß ǆ', '', '') ('', '', 'ÀÉÎÕÜ àéîõü ß ǆ')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ö' -1 -1 0 False False False ('ÀÉÎÕÜ àéîõü ß ǆ', '', '') ('', '', 'ÀÉÎÕÜ àéîõü ß ǆ')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'ÀÉÎÕÜ àéîõü ß ǆ' '日本' -1 -1 0 False False False ('ÀÉÎÕÜ àéîõü ß ǆ', '', '') ('', '', 'ÀÉÎÕÜ àéîõü ß ǆ')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'ÀÉÎÕÜ àéîõü ß ǆ' '\t' -1 -1 0 False False False ('ÀÉÎÕÜ àéîõü ß ǆ', '', '') ('', '', 'ÀÉÎÕÜ àéîõü ß ǆ')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'ÀÉÎÕÜ àéîõü ß ǆ' 'zzz' -1 -1 0 False False False ('ÀÉÎÕÜ àéîõü ß ǆ', '', '') ('', '', 'ÀÉÎÕÜ àéîõü ß ǆ')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'ÀÉÎÕÜ àéîõü ß ǆ' 'text' -1 -1 0 False False False ('ÀÉÎÕÜ àéîõü ß ǆ', '', '') ('', '', 'ÀÉÎÕÜ àéîõü ß ǆ')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'ÀÉÎÕÜ àéîõü ß ǆ' ' ' 5 13 3 True False False ('ÀÉÎÕÜ', ' ', 'àéîõü ß ǆ') ('ÀÉÎÕÜ àéîõü ß', ' ', 'ǆ')
+-1 -1 0 False False | 5 13 3 False False | 13 13 1 False True | 5 13 3 False False | -1 -1 0 True False | 5 13 3 False False | 
+5
+13
+'ÀÉÎÕÜ àéîõü ß ǆ' '\xa0' -1 -1 0 False False False ('ÀÉÎÕÜ àéîõü ß ǆ', '', '') ('', '', 'ÀÉÎÕÜ àéîõü ß ǆ')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'mixed CASE Text 123' '' 0 19 20 True True True - -
+0 3 4 True True | 1 19 19 True True | 16 18 3 True True | 2 19 18 True True | -1 -1 0 True False | 0 19 20 True True | 
+0
+19
+'mixed CASE Text 123' 'a' -1 -1 0 False False False ('mixed CASE Text 123', '', '') ('', '', 'mixed CASE Text 123')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'mixed CASE Text 123' 'ab' -1 -1 0 False False False ('mixed CASE Text 123', '', '') ('', '', 'mixed CASE Text 123')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'mixed CASE Text 123' 'aa' -1 -1 0 False False False ('mixed CASE Text 123', '', '') ('', '', 'mixed CASE Text 123')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'mixed CASE Text 123' 'o' -1 -1 0 False False False ('mixed CASE Text 123', '', '') ('', '', 'mixed CASE Text 123')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'mixed CASE Text 123' 'wor' -1 -1 0 False False False ('mixed CASE Text 123', '', '') ('', '', 'mixed CASE Text 123')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'mixed CASE Text 123' 'ö' -1 -1 0 False False False ('mixed CASE Text 123', '', '') ('', '', 'mixed CASE Text 123')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'mixed CASE Text 123' '日本' -1 -1 0 False False False ('mixed CASE Text 123', '', '') ('', '', 'mixed CASE Text 123')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'mixed CASE Text 123' '\t' -1 -1 0 False False False ('mixed CASE Text 123', '', '') ('', '', 'mixed CASE Text 123')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'mixed CASE Text 123' 'zzz' -1 -1 0 False False False ('mixed CASE Text 123', '', '') ('', '', 'mixed CASE Text 123')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'mixed CASE Text 123' 'text' -1 -1 0 False False False ('mixed CASE Text 123', '', '') ('', '', 'mixed CASE Text 123')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+'mixed CASE Text 123' ' ' 5 15 3 True False False ('mixed', ' ', 'CASE Text 123') ('mixed CASE Text', ' ', '123')
+-1 -1 0 False False | 5 15 3 False False | -1 -1 0 False False | 5 15 3 False False | -1 -1 0 True False | 5 15 3 False False | 
+5
+15
+'mixed CASE Text 123' '\xa0' -1 -1 0 False False False ('mixed CASE Text 123', '', '') ('', '', 'mixed CASE Text 123')
+-1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | -1 -1 0 False False | 
+ValueError substring not found
+ValueError substring not found
+''          False False False False False False False True False False False
+                          ******************** éééééééééééééééééééé 000000000000000 ------------------------- 
+[]
+[]
+[]
+[]
+[]
+[]
+[]
+[]
+[]
+[]
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+['']
+[] [] [] [] [] []
+'' '' ''
+'' '' ''
+'' '' ''
+'' '' ''
+'' '' ''
+'' '' ''
+'' '' ''
+'' '' ''
+'' '' ''
+'' '' ''
+|||||
+|||||
+-||-|-|-|-
+|||||
+|||||
+|||||
+|||||
+|||||
+|||||
+|||||
+    
+'a' A a A A A a a a a True False True False False True True True False False False
+            a             a******************* éééééééééééééééééééa 00000000000000a ------------a------------ a
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['', '']
+['', '']
+['a']
+['a']
+['', '']
+['', '']
+['', '']
+['', '']
+['', '']
+['', '']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a']
+['a'] ['a'] ['a'] ['a'] ['a'] ['a']
+'a' 'a' 'a'
+'a' 'a' 'a'
+'' '' ''
+'' '' ''
+'' '' ''
+'a' 'a' 'a'
+'a' 'a' 'a'
+'a' 'a' 'a'
+'a' 'a' 'a'
+'a' 'a' 'a'
+b|a|b|b|b|b
+|a||||
+-a-|a|-a|-a-|-a-|-a-
+a|a|a|a|a|a
+a|a|a|a|a|a
+a|a|a|a|a|a
+a|a|a|a|a|a
+a|a|a|a|a|a
+a|a|a|a|a|a
+a|a|a|a|a|a
+ a a  
+'abc' ABC abc Abc Abc ABC abc abc abc abc True False True False False True True True False False False
+           abc            abc***************** éééééééééééééééééabc 000000000000abc -----------abc----------- abc
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['', 'bc']
+['', 'bc']
+['abc']
+['abc']
+['', 'bc']
+['', 'bc']
+['', 'bc']
+['', 'bc']
+['', 'bc']
+['', 'bc']
+['', 'c']
+['', 'c']
+['abc']
+['abc']
+['', 'c']
+['', 'c']
+['', 'c']
+['', 'c']
+['', 'c']
+['', 'c']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc']
+['abc'] ['abc'] ['abc'] ['abc'] ['abc'] ['abc']
+'abc' 'abc' 'abc'
+'abc' 'abc' 'abc'
+'bc' 'bc' 'abc'
+'c' 'c' 'abc'
+'bc' 'bc' 'abc'
+'abc' 'abc' 'abc'
+'abc' 'abc' 'abc'
+'abc' 'abc' 'abc'
+'abc' 'abc' 'abc'
+'abc' 'abc' 'abc'
+bbc|abc|bbc|bbc|bbc|bbc
+bc|abc|bc|bc|bc|bc
+-a-b-c-|abc|-abc|-a-bc|-a-b-c-|-a-b-c-
+bac|abc|bac|bac|bac|bac
+abc|abc|abc|abc|abc|abc
+abc|abc|abc|abc|abc|abc
+abc|abc|abc|abc|abc|abc
+abc|abc|abc|abc|abc|abc
+abc|abc|abc|abc|abc|abc
+abc|abc|abc|abc|abc|abc
+bc abc abc  
+'hello world' HELLO WORLD hello world Hello World Hello world HELLO WORLD hello world hello world hello world hello world False False False False False True False True False False False
+       hello world        hello world********* éééééééééhello world 0000hello world -------hello world------- hello world
+['hello', 'world']
+['hello', 'world']
+['hello world']
+['hello world']
+['hello', 'world']
+['hello', 'world']
+['hello', 'world']
+['hello', 'world']
+['hello', 'world']
+['hello', 'world']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['hello', 'world']
+['hello', 'world']
+['hello world']
+['hello world']
+['hello', 'world']
+['hello', 'world']
+['hello', 'world']
+['hello', 'world']
+['hello', 'world']
+['hello', 'world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hell', ' w', 'rld']
+['hell', ' w', 'rld']
+['hello world']
+['hello world']
+['hell', ' world']
+['hello w', 'rld']
+['hell', ' w', 'rld']
+['hell', ' w', 'rld']
+['hell', ' w', 'rld']
+['hell', ' w', 'rld']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world']
+['hello world'] ['hello world'] ['hello', 'world'] ['hello', 'world'] ['hello', 'world'] ['hello', 'world']
+'hello world' 'hello world' 'hello world'
+'hello world' 'hello world' 'hello world'
+'hello world' 'hello world' 'hello world'
+'hello world' 'hello world' 'hello world'
+'hello world' 'hello world' 'hello world'
+'hello world' 'hello world' 'hello world'
+'hello world' 'hello world' 'hello world'
+'hello world' 'hello world' 'hello world'
+'hello world' 'hello world' 'hello world'
+'hello world' 'hello world' 'hello world'
+hello world|hello world|hello world|hello world|hello world|hello world
+hello world|hello world|hello world|hello world|hello world|hello world
+-h-e-l-l-o- -w-o-r-l-d-|hello world|-hello world|-h-ello world|-h-e-l-l-o- -w-o-r-l-d-|-h-e-l-l-o- -w-o-r-l-d-
+hello world|hello world|hello world|hello world|hello world|hello world
+hell00 w00rld|hello world|hell00 world|hell00 w00rld|hell00 w00rld|hell00 w00rld
+hello world|hello world|hello world|hello world|hello world|hello world
+hello world|hello world|hello world|hello world|hello world|hello world
+hello_world|hello world|hello_world|hello_world|hello_world|hello_world
+hello world|hello world|hello world|hello world|hello world|hello world
+hellllo worlld|hello world|helllo world|hellllo world|hellllo worlld|hellllo worlld
+hello world hello world hello world  
+'  padded text \t\n'   PADDED TEXT 	
+   padded text 	
+   Padded Text 	
+   padded text 	
+   PADDED TEXT 	
+   padded text 	
+ padded text padded text 	
+   padded text False False False False False True False True False False False
+       padded text 	
+       padded text 	
+**** éééé  padded text 	
+   padded text 	
+ -----  padded text 	
+----   padded text   
+
+['padded', 'text']
+['padded', 'text']
+['padded text \t\n']
+['  padded text']
+['padded', 'text \t\n']
+['  padded', 'text']
+['padded', 'text']
+['padded', 'text']
+['padded', 'text']
+['padded', 'text']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['', '', 'padded', 'text', '\t\n']
+['', '', 'padded', 'text', '\t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['', ' padded text \t\n']
+['  padded text', '\t\n']
+['', '', 'padded text \t\n']
+['  padded', 'text', '\t\n']
+['', '', 'padded', 'text', '\t\n']
+['', '', 'padded', 'text', '\t\n']
+['  p', 'dded text \t\n']
+['  p', 'dded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  p', 'dded text \t\n']
+['  p', 'dded text \t\n']
+['  p', 'dded text \t\n']
+['  p', 'dded text \t\n']
+['  p', 'dded text \t\n']
+['  p', 'dded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text ', '\n']
+['  padded text ', '\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text ', '\n']
+['  padded text ', '\n']
+['  padded text ', '\n']
+['  padded text ', '\n']
+['  padded text ', '\n']
+['  padded text ', '\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t\n']
+['  padded text \t'] ['  padded text \t\n'] ['padded', 'text'] ['padded', 'text'] ['padded', 'text \t\n'] ['  padded', 'text']
+'  padded text \t\n' '  padded text \t\n' '  padded text \t\n'
+'padded text \t\n' 'padded text \t\n' '  padded text \t\n'
+'  padded text \t\n' '  padded text \t\n' '  padded text \t\n'
+'  padded text \t\n' '  padded text \t\n' '  padded text \t\n'
+'padded text \t\n' 'padded text \t\n' '  padded text \t\n'
+'  padded text \t\n' '  padded text \t\n' '  padded text \t\n'
+'  padded text \t\n' '  padded text \t\n' '  padded text \t\n'
+'padded text' 'padded text \t\n' '  padded text'
+'  padded text \t\n' '  padded text \t\n' '  padded text \t\n'
+'  padded text \t\n' '  padded text \t\n' '  padded text \t\n'
+  pbdded text 	
+|  padded text 	
+|  pbdded text 	
+|  pbdded text 	
+|  pbdded text 	
+|  pbdded text 	
+
+  pdded text 	
+|  padded text 	
+|  pdded text 	
+|  pdded text 	
+|  pdded text 	
+|  pdded text 	
+
+- - -p-a-d-d-e-d- -t-e-x-t- -	-
+-|  padded text 	
+|-  padded text 	
+|- - padded text 	
+|- - -p-a-d-d-e-d- -t-e-x-t- -	-
+-|- - -p-a-d-d-e-d- -t-e-x-t- -	-
+-
+  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+
+  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+
+  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+
+  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+
+__padded_text_	
+|  padded text 	
+|_ padded text 	
+|__padded text 	
+|__padded_text_	
+|__padded_text_	
+
+  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+
+  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+|  padded text 	
+
+  padded text 	
+   padded text 	
+   padded text 	
+  
+'aaaa' AAAA aaaa Aaaa Aaaa AAAA aaaa aaaa aaaa aaaa True False True False False True True True False False False
+           aaaa           aaaa**************** ééééééééééééééééaaaa 00000000000aaaa -----------aaaa---------- aaaa
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['', '', '', '', '']
+['', '', '', '', '']
+['aaaa']
+['aaaa']
+['', 'aaa']
+['aaa', '']
+['', '', 'aa']
+['aa', '', '']
+['', '', '', '', '']
+['', '', '', '', '']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['', '', '']
+['', '', '']
+['aaaa']
+['aaaa']
+['', 'aa']
+['aa', '']
+['', '', '']
+['', '', '']
+['', '', '']
+['', '', '']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa']
+['aaaa'] ['aaaa'] ['aaaa'] ['aaaa'] ['aaaa'] ['aaaa']
+'aaaa' 'aaaa' 'aaaa'
+'aaaa' 'aaaa' 'aaaa'
+'' '' ''
+'' '' ''
+'' '' ''
+'aaaa' 'aaaa' 'aaaa'
+'aaaa' 'aaaa' 'aaaa'
+'aaaa' 'aaaa' 'aaaa'
+'aaaa' 'aaaa' 'aaaa'
+'aaaa' 'aaaa' 'aaaa'
+bbbb|aaaa|baaa|bbaa|bbbb|bbbb
+|aaaa|aaa|aa||
+-a-a-a-a-|aaaa|-aaaa|-a-aaa|-a-a-a-a-|-a-a-a-a-
+aaaa|aaaa|aaaa|aaaa|aaaa|aaaa
+aaaa|aaaa|aaaa|aaaa|aaaa|aaaa
+aaaa|aaaa|aaaa|aaaa|aaaa|aaaa
+aaaa|aaaa|aaaa|aaaa|aaaa|aaaa
+aaaa|aaaa|aaaa|aaaa|aaaa|aaaa
+aa|aaaa|aaa|aa|aa|aa
+aaaa|aaaa|aaaa|aaaa|aaaa|aaaa
+aaa aaaa aaaa  
+'abababab' ABABABAB abababab Abababab Abababab ABABABAB abababab abababab abababab abababab True False True False False True True True False False False
+         abababab         abababab************ ééééééééééééabababab 0000000abababab ---------abababab-------- abababab
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['', 'b', 'b', 'b', 'b']
+['', 'b', 'b', 'b', 'b']
+['abababab']
+['abababab']
+['', 'bababab']
+['ababab', 'b']
+['', 'b', 'babab']
+['abab', 'b', 'b']
+['', 'b', 'b', 'b', 'b']
+['', 'b', 'b', 'b', 'b']
+['', '', '', '', '']
+['', '', '', '', '']
+['abababab']
+['abababab']
+['', 'ababab']
+['ababab', '']
+['', '', 'abab']
+['abab', '', '']
+['', '', '', '', '']
+['', '', '', '', '']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab']
+['abababab'] ['abababab'] ['abababab'] ['abababab'] ['abababab'] ['abababab']
+'abababab' 'abababab' 'abababab'
+'abababab' 'abababab' 'abababab'
+'bababab' 'bababab' 'abababab'
+'' '' ''
+'bababab' 'bababab' 'abababab'
+'abababab' 'abababab' 'abababab'
+'abababab' 'abababab' 'abababab'
+'abababab' 'abababab' 'abababab'
+'abababab' 'abababab' 'abababab'
+'abababab' 'abababab' 'abababab'
+bbbbbbbb|abababab|bbababab|bbbbabab|bbbbbbbb|bbbbbbbb
+bbbb|abababab|bababab|bbabab|bbbb|bbbb
+-a-b-a-b-a-b-a-b-|abababab|-abababab|-a-bababab|-a-b-a-b-a-b-a-b-|-a-b-a-b-a-b-a-b-
+babababa|abababab|baababab|babaabab|babababa|babababa
+abababab|abababab|abababab|abababab|abababab|abababab
+abababab|abababab|abababab|abababab|abababab|abababab
+abababab|abababab|abababab|abababab|abababab|abababab
+abababab|abababab|abababab|abababab|abababab|abababab
+abababab|abababab|abababab|abababab|abababab|abababab
+abababab|abababab|abababab|abababab|abababab|abababab
+bababab abababab abababab  
+'héllo wörld ñandú' HÉLLO WÖRLD ÑANDÚ héllo wörld ñandú Héllo Wörld Ñandú Héllo wörld ñandú HÉLLO WÖRLD ÑANDÚ héllo wörld ñandú héllo wörld ñandú héllo wörld ñandú héllo wörld ñandú False False False False False True False False False False False
+    héllo wörld ñandú     héllo wörld ñandú*** éééhéllo wörld ñandú héllo wörld ñandú ----héllo wörld ñandú---- héllo wörld ñandú
+['héllo', 'wörld', 'ñandú']
+['héllo', 'wörld', 'ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo', 'wörld ñandú']
+['héllo wörld', 'ñandú']
+['héllo', 'wörld', 'ñandú']
+['héllo', 'wörld', 'ñandú']
+['héllo', 'wörld', 'ñandú']
+['héllo', 'wörld', 'ñandú']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['héllo', 'wörld', 'ñandú']
+['héllo', 'wörld', 'ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo', 'wörld ñandú']
+['héllo wörld', 'ñandú']
+['héllo', 'wörld', 'ñandú']
+['héllo', 'wörld', 'ñandú']
+['héllo', 'wörld', 'ñandú']
+['héllo', 'wörld', 'ñandú']
+['héllo wörld ñ', 'ndú']
+['héllo wörld ñ', 'ndú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñ', 'ndú']
+['héllo wörld ñ', 'ndú']
+['héllo wörld ñ', 'ndú']
+['héllo wörld ñ', 'ndú']
+['héllo wörld ñ', 'ndú']
+['héllo wörld ñ', 'ndú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héll', ' wörld ñandú']
+['héll', ' wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héll', ' wörld ñandú']
+['héll', ' wörld ñandú']
+['héll', ' wörld ñandú']
+['héll', ' wörld ñandú']
+['héll', ' wörld ñandú']
+['héll', ' wörld ñandú']
+['héllo w', 'rld ñandú']
+['héllo w', 'rld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo w', 'rld ñandú']
+['héllo w', 'rld ñandú']
+['héllo w', 'rld ñandú']
+['héllo w', 'rld ñandú']
+['héllo w', 'rld ñandú']
+['héllo w', 'rld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú']
+['héllo wörld ñandú'] ['héllo wörld ñandú'] ['héllo', 'wörld', 'ñandú'] ['héllo', 'wörld', 'ñandú'] ['héllo', 'wörld ñandú'] ['héllo wörld', 'ñandú']
+'héllo wörld ñandú' 'héllo wörld ñandú' 'héllo wörld ñandú'
+'héllo wörld ñandú' 'héllo wörld ñandú' 'héllo wörld ñandú'
+'héllo wörld ñandú' 'héllo wörld ñandú' 'héllo wörld ñandú'
+'héllo wörld ñandú' 'héllo wörld ñandú' 'héllo wörld ñandú'
+'héllo wörld ñandú' 'héllo wörld ñandú' 'héllo wörld ñandú'
+'héllo wörld ñandú' 'héllo wörld ñandú' 'héllo wörld ñandú'
+'héllo wörld ñandú' 'héllo wörld ñandú' 'héllo wörld ñandú'
+'héllo wörld ñandú' 'héllo wörld ñandú' 'héllo wörld ñandú'
+'héllo wörld ñandú' 'héllo wörld ñandú' 'héllo wörld ñandú'
+'héllo wörld ñandú' 'héllo wörld ñandú' 'héllo wörld ñandú'
+héllo wörld ñbndú|héllo wörld ñandú|héllo wörld ñbndú|héllo wörld ñbndú|héllo wörld ñbndú|héllo wörld ñbndú
+héllo wörld ñndú|héllo wörld ñandú|héllo wörld ñndú|héllo wörld ñndú|héllo wörld ñndú|héllo wörld ñndú
+-h-é-l-l-o- -w-ö-r-l-d- -ñ-a-n-d-ú-|héllo wörld ñandú|-héllo wörld ñandú|-h-éllo wörld ñandú|-h-é-l-l-o- -w-ö-r-l-d- -ñ-a-n-d-ú-|-h-é-l-l-o- -w-ö-r-l-d- -ñ-a-n-d-ú-
+héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú
+héll00 wörld ñandú|héllo wörld ñandú|héll00 wörld ñandú|héll00 wörld ñandú|héll00 wörld ñandú|héll00 wörld ñandú
+héllo woerld ñandú|héllo wörld ñandú|héllo woerld ñandú|héllo woerld ñandú|héllo woerld ñandú|héllo woerld ñandú
+héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú
+héllo_wörld_ñandú|héllo wörld ñandú|héllo_wörld ñandú|héllo_wörld_ñandú|héllo_wörld_ñandú|héllo_wörld_ñandú
+héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú|héllo wörld ñandú
+héllllo wörlld ñandú|héllo wörld ñandú|hélllo wörld ñandú|héllllo wörld ñandú|héllllo wörlld ñandú|héllllo wörlld ñandú
+héllo wörld ñandú héllo wörld ñandú héllo wörld ñandú  
+'日本語のテキスト 日本' 日本語のテキスト 日本 日本語のテキスト 日本 日本語のテキスト 日本 日本語のテキスト 日本 日本語のテキスト 日本 日本語のテキスト 日本 日本語のテキスト 日本 日本語のテキスト 日本 日本語のテキスト 日本 False False False False False False False False False False False
+       日本語のテキスト 日本        日本語のテキスト 日本********* ééééééééé日本語のテキスト 日本 0000日本語のテキスト 日本 -------日本語のテキスト 日本------- 日本語のテキスト 日本
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト', '日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['', '語のテキスト ', '']
+['', '語のテキスト ', '']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['', '語のテキスト 日本']
+['日本語のテキスト ', '']
+['', '語のテキスト ', '']
+['', '語のテキスト ', '']
+['', '語のテキスト ', '']
+['', '語のテキスト ', '']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本']
+['日本語のテキスト 日本'] ['日本語のテキスト 日本'] ['日本語のテキスト', '日本'] ['日本語のテキスト', '日本'] ['日本語のテキスト', '日本'] ['日本語のテキスト', '日本']
+'日本語のテキスト 日本' '日本語のテキスト 日本' '日本語のテキスト 日本'
+'日本語のテキスト 日本' '日本語のテキスト 日本' '日本語のテキスト 日本'
+'日本語のテキスト 日本' '日本語のテキスト 日本' '日本語のテキスト 日本'
+'日本語のテキスト 日本' '日本語のテキスト 日本' '日本語のテキスト 日本'
+'日本語のテキスト 日本' '日本語のテキスト 日本' '日本語のテキスト 日本'
+'日本語のテキスト 日本' '日本語のテキスト 日本' '日本語のテキスト 日本'
+'本語のテキスト 日本' '本語のテキスト 日本' '日本語のテキスト 日本'
+'日本語のテキスト 日本' '日本語のテキスト 日本' '日本語のテキスト 日本'
+'日本語のテキスト 日本' '日本語のテキスト 日本' '日本語のテキスト 日本'
+'日本語のテキスト 日本' '日本語のテキスト 日本' '日本語のテキスト 日本'
+日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本
+日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本
+-日-本-語-の-テ-キ-ス-ト- -日-本-|日本語のテキスト 日本|-日本語のテキスト 日本|-日-本語のテキスト 日本|-日-本-語-の-テ-キ-ス-ト- -日-本-|-日-本-語-の-テ-キ-ス-ト- -日-本-
+日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本
+日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本
+日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本
+JP語のテキスト JP|日本語のテキスト 日本|JP語のテキスト 日本|JP語のテキスト JP|JP語のテキスト JP|JP語のテキスト JP
+日本語のテキスト_日本|日本語のテキスト 日本|日本語のテキスト_日本|日本語のテキスト_日本|日本語のテキスト_日本|日本語のテキスト_日本
+日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本
+日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本|日本語のテキスト 日本
+日本語のテキスト 日本 日本語のテキスト 日本 日本語のテキスト 日本  
+'x\xa0y\u2003z\u3000' X Y Z　 x y z　 X Y Z　 X y z　 X Y Z　 x y z　 x y z x y z　 x y z False False False False False True False False False False False
+          x y z　          x y z　************** ééééééééééééééx y z　 000000000x y z　 ----------x y z　--------- x y z　
+['x', 'y', 'z']
+['x', 'y', 'z']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z']
+['x', 'y\u2003z\u3000']
+['x\xa0y', 'z']
+['x', 'y', 'z\u3000']
+['x', 'y', 'z']
+['x', 'y', 'z']
+['x', 'y', 'z']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000']
+['x\xa0y\u2003z\u3000'] ['x\xa0y\u2003z\u3000'] ['x', 'y', 'z'] ['x', 'y', 'z'] ['x', 'y\u2003z\u3000'] ['x\xa0y', 'z']
+'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000'
+'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000'
+'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000'
+'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000'
+'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000'
+'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000'
+'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000'
+'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000'
+'y\u2003z\u3000' 'y\u2003z\u3000' 'x\xa0y\u2003z\u3000'
+'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000' 'x\xa0y\u2003z\u3000'
+x y z　|x y z　|x y z　|x y z　|x y z　|x y z　
+x y z　|x y z　|x y z　|x y z　|x y z　|x y z　
+-x- -y- -z-　-|x y z　|-x y z　|-x- y z　|-x- -y- -z-　-|-x- -y- -z-　-
+x y z　|x y z　|x y z　|x y z　|x y z　|x y z　
+x y z　|x y z　|x y z　|x y z　|x y z　|x y z　
+x y z　|x y z　|x y z　|x y z　|x y z　|x y z　
+x y z　|x y z　|x y z　|x y z　|x y z　|x y z　
+x y z　|x y z　|x y z　|x y z　|x y z　|x y z　
+x y z　|x y z　|x y z　|x y z　|x y z　|x y z　
+x y z　|x y z　|x y z　|x y z　|x y z　|x y z　
+x y z　 x y z　 x y z　  
+'tab\tsep\tvalue' TAB	SEP	VALUE tab	sep	value Tab	Sep	Value Tab	sep	value TAB	SEP	VALUE tab	sep	value tab	sep	value tab	sep	value tab	sep	value False False False False False True False True False False False
+      tab	sep	value       tab	sep	value******* ééééééétab	sep	value 00tab	sep	value ------tab	sep	value------ tab sep value
+['tab', 'sep', 'value']
+['tab', 'sep', 'value']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab', 'sep\tvalue']
+['tab\tsep', 'value']
+['tab', 'sep', 'value']
+['tab', 'sep', 'value']
+['tab', 'sep', 'value']
+['tab', 'sep', 'value']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['t', 'b\tsep\tv', 'lue']
+['t', 'b\tsep\tv', 'lue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['t', 'b\tsep\tvalue']
+['tab\tsep\tv', 'lue']
+['t', 'b\tsep\tv', 'lue']
+['t', 'b\tsep\tv', 'lue']
+['t', 'b\tsep\tv', 'lue']
+['t', 'b\tsep\tv', 'lue']
+['t', '\tsep\tvalue']
+['t', '\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['t', '\tsep\tvalue']
+['t', '\tsep\tvalue']
+['t', '\tsep\tvalue']
+['t', '\tsep\tvalue']
+['t', '\tsep\tvalue']
+['t', '\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab', 'sep', 'value']
+['tab', 'sep', 'value']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab', 'sep\tvalue']
+['tab\tsep', 'value']
+['tab', 'sep', 'value']
+['tab', 'sep', 'value']
+['tab', 'sep', 'value']
+['tab', 'sep', 'value']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue']
+['tab\tsep\tvalue'] ['tab\tsep\tvalue'] ['tab', 'sep', 'value'] ['tab', 'sep', 'value'] ['tab', 'sep\tvalue'] ['tab\tsep', 'value']
+'tab\tsep\tvalue' 'tab\tsep\tvalue' 'tab\tsep\tvalue'
+'tab\tsep\tvalue' 'tab\tsep\tvalue' 'tab\tsep\tvalue'
+'tab\tsep\tvalue' 'tab\tsep\tvalue' 'tab\tsep\tvalue'
+'tab\tsep\tvalue' 'tab\tsep\tvalue' 'tab\tsep\tvalue'
+'tab\tsep\tvalue' 'tab\tsep\tvalue' 'tab\tsep\tvalue'
+'tab\tsep\tvalue' 'tab\tsep\tvalue' 'tab\tsep\tvalue'
+'tab\tsep\tvalue' 'tab\tsep\tvalue' 'tab\tsep\tvalue'
+'tab\tsep\tvalue' 'tab\tsep\tvalue' 'tab\tsep\tvalue'
+'tab\tsep\tvalue' 'tab\tsep\tvalue' 'tab\tsep\tvalue'
+'tab\tsep\tvalue' 'tab\tsep\tvalue' 'tab\tsep\tvalue'
+tbb	sep	vblue|tab	sep	value|tbb	sep	value|tbb	sep	vblue|tbb	sep	vblue|tbb	sep	vblue
+tb	sep	vlue|tab	sep	value|tb	sep	value|tb	sep	vlue|tb	sep	vlue|tb	sep	vlue
+-t-a-b-	-s-e-p-	-v-a-l-u-e-|tab	sep	value|-tab	sep	value|-t-ab	sep	value|-t-a-b-	-s-e-p-	-v-a-l-u-e-|-t-a-b-	-s-e-p-	-v-a-l-u-e-
+tba	sep	value|tab	sep	value|tba	sep	value|tba	sep	value|tba	sep	value|tba	sep	value
+tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value
+tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value
+tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value
+tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value
+tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value|tab	sep	value
+tab	sep	vallue|tab	sep	value|tab	sep	vallue|tab	sep	vallue|tab	sep	vallue|tab	sep	vallue
+tab	sep	value tab	sep	value tab	sep	value  
+'ÀÉÎÕÜ àéîõü ß ǆ' ÀÉÎÕÜ ÀÉÎÕÜ SS Ǆ àéîõü àéîõü ß ǆ Àéîõü Àéîõü Ss ǅ Àéîõü àéîõü ß ǆ àéîõü ÀÉÎÕÜ SS Ǆ àéîõü àéîõü ss ǆ ÀÉÎÕÜ àéîõü ß ǆ ÀÉÎÕÜ àéîõü ß ǆ ÀÉÎÕÜ àéîõü ß ǆ False False False False False False False False False False False
+     ÀÉÎÕÜ àéîõü ß ǆ      ÀÉÎÕÜ àéîõü ß ǆ***** éééééÀÉÎÕÜ àéîõü ß ǆ ÀÉÎÕÜ àéîõü ß ǆ -----ÀÉÎÕÜ àéîõü ß ǆ----- ÀÉÎÕÜ àéîõü ß ǆ
+['ÀÉÎÕÜ', 'àéîõü', 'ß', 'ǆ']
+['ÀÉÎÕÜ', 'àéîõü', 'ß', 'ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ', 'àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß', 'ǆ']
+['ÀÉÎÕÜ', 'àéîõü', 'ß ǆ']
+['ÀÉÎÕÜ àéîõü', 'ß', 'ǆ']
+['ÀÉÎÕÜ', 'àéîõü', 'ß', 'ǆ']
+['ÀÉÎÕÜ', 'àéîõü', 'ß', 'ǆ']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['ÀÉÎÕÜ', 'àéîõü', 'ß', 'ǆ']
+['ÀÉÎÕÜ', 'àéîõü', 'ß', 'ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ', 'àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß', 'ǆ']
+['ÀÉÎÕÜ', 'àéîõü', 'ß ǆ']
+['ÀÉÎÕÜ àéîõü', 'ß', 'ǆ']
+['ÀÉÎÕÜ', 'àéîõü', 'ß', 'ǆ']
+['ÀÉÎÕÜ', 'àéîõü', 'ß', 'ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ']
+['ÀÉÎÕÜ àéîõü ß ǆ'] ['ÀÉÎÕÜ àéîõü ß ǆ'] ['ÀÉÎÕÜ', 'àéîõü', 'ß', 'ǆ'] ['ÀÉÎÕÜ', 'àéîõü', 'ß', 'ǆ'] ['ÀÉÎÕÜ', 'àéîõü ß ǆ'] ['ÀÉÎÕÜ àéîõü ß', 'ǆ']
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ'
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ'
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ'
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ'
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ'
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ'
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ'
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ'
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ'
+'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ' 'ÀÉÎÕÜ àéîõü ß ǆ'
+ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ
+ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ
+-À-É-Î-Õ-Ü- -à-é-î-õ-ü- -ß- -ǆ-|ÀÉÎÕÜ àéîõü ß ǆ|-ÀÉÎÕÜ àéîõü ß ǆ|-À-ÉÎÕÜ àéîõü ß ǆ|-À-É-Î-Õ-Ü- -à-é-î-õ-ü- -ß- -ǆ-|-À-É-Î-Õ-Ü- -à-é-î-õ-ü- -ß- -ǆ-
+ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ
+ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ
+ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ
+ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ
+ÀÉÎÕÜ_àéîõü_ß_ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ_àéîõü ß ǆ|ÀÉÎÕÜ_àéîõü_ß ǆ|ÀÉÎÕÜ_àéîõü_ß_ǆ|ÀÉÎÕÜ_àéîõü_ß_ǆ
+ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ
+ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ|ÀÉÎÕÜ àéîõü ß ǆ
+ÀÉÎÕÜ àéîõü ß ǆ ÀÉÎÕÜ àéîõü ß ǆ ÀÉÎÕÜ àéîõü ß ǆ  
+'mixed CASE Text 123' MIXED CASE TEXT 123 mixed case text 123 Mixed Case Text 123 Mixed case text 123 MIXED case tEXT 123 mixed case text 123 mixed CASE Text 123 mixed CASE Text 123 mixed CASE Text 123 False False False False False False False True False False False
+   mixed CASE Text 123    mixed CASE Text 123* émixed CASE Text 123 mixed CASE Text 123 ---mixed CASE Text 123--- mixed CASE Text 123
+['mixed', 'CASE', 'Text', '123']
+['mixed', 'CASE', 'Text', '123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed', 'CASE Text 123']
+['mixed CASE Text', '123']
+['mixed', 'CASE', 'Text 123']
+['mixed CASE', 'Text', '123']
+['mixed', 'CASE', 'Text', '123']
+['mixed', 'CASE', 'Text', '123']
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+ValueError empty separator
+['mixed', 'CASE', 'Text', '123']
+['mixed', 'CASE', 'Text', '123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed', 'CASE Text 123']
+['mixed CASE Text', '123']
+['mixed', 'CASE', 'Text 123']
+['mixed CASE', 'Text', '123']
+['mixed', 'CASE', 'Text', '123']
+['mixed', 'CASE', 'Text', '123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123']
+['mixed CASE Text 123'] ['mixed CASE Text 123'] ['mixed', 'CASE', 'Text', '123'] ['mixed', 'CASE', 'Text', '123'] ['mixed', 'CASE Text 123'] ['mixed CASE Text', '123']
+'mixed CASE Text 123' 'mixed CASE Text 123' 'mixed CASE Text 123'
+'mixed CASE Text 123' 'mixed CASE Text 123' 'mixed CASE Text 123'
+'mixed CASE Text 123' 'mixed CASE Text 123' 'mixed CASE Text 123'
+'mixed CASE Text 123' 'mixed CASE Text 123' 'mixed CASE Text 123'
+'mixed CASE Text 123' 'mixed CASE Text 123' 'mixed CASE Text 123'
+'mixed CASE Text 123' 'mixed CASE Text 123' 'mixed CASE Text 123'
+'mixed CASE Text 123' 'mixed CASE Text 123' 'mixed CASE Text 123'
+'mixed CASE Text 123' 'mixed CASE Text 123' 'mixed CASE Text 123'
+'mixed CASE Text 123' 'mixed CASE Text 123' 'mixed CASE Text 123'
+'mixed CASE Text 123' 'mixed CASE Text 123' 'mixed CASE Text 123'
+mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123
+mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123
+-m-i-x-e-d- -C-A-S-E- -T-e-x-t- -1-2-3-|mixed CASE Text 123|-mixed CASE Text 123|-m-ixed CASE Text 123|-m-i-x-e-d- -C-A-S-E- -T-e-x-t- -1-2-3-|-m-i-x-e-d- -C-A-S-E- -T-e-x-t- -1-2-3-
+mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123
+mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123
+mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123
+mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123
+mixed_CASE_Text_123|mixed CASE Text 123|mixed_CASE Text 123|mixed_CASE_Text 123|mixed_CASE_Text_123|mixed_CASE_Text_123
+mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123
+mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123|mixed CASE Text 123
+mixed CASE Text 123 mixed CASE Text 123 mixed CASE Text 123  
+['', 'a'] ['a', ''] ['', '', ''] ['aaa', ''] ['', 'b', ''] ['', 'b', '']
+2 bb bba xba 1
+['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', ''] ['a\n', 'b\r\n', 'c\r', 'd\x0b', 'e\x0c', 'f\x1c', 'g\x1d', 'h\x1e', 'i\x85', 'j\u2028', 'k\u2029', 'l\r\n', '\r\n'] [] [''] ['a\n'] ['\r\n'] ['x', 'y']
+ a a,b,c x,yy a,b,c 01234 日é本
+TypeError sequence item 1: expected str instance, int found
+TypeError can only join an iterable
+TypeError sequence item 0: expected str instance, bytes found
+TypeError can only join an iterable
+z,y k,j q i,j
+['a', 'b'] ABC x,y a+b a-b
+'a\xa0b\xa0' ['a', 'b'] ['a', 'b'] a b False True True True 1
+'a\x85b\x85' ['a', 'b'] ['a', 'b'] ab False True True True 2
+'a\u2028b\u2028' ['a', 'b'] ['a', 'b'] a b False True True True 2
+'a\u200bb\u200b' ['a\u200bb\u200b'] ['a\u200bb\u200b'] a​b​ False False False False 1
+'a\u180eb\u180e' ['a\u180eb\u180e'] ['a\u180eb\u180e'] a᠎b᠎ False False False False 1
+'a\ufeffb\ufeff' ['a\ufeffb\ufeff'] ['a\ufeffb\ufeff'] a﻿b﻿ False False False False 1
+'a\x1cb\x1c' ['a', 'b'] ['a', 'b'] ab False True True True 2
+'a\x1fb\x1f' ['a', 'b'] ['a', 'b'] ab False True True True 1
+'a\x0bb\x0b' ['a', 'b'] ['a', 'b'] ab False True True True 2
+'a\x0cb\x0c' ['a', 'b'] ['a', 'b'] ab False True True True 2
+-1 -1 0 True 1
+-1 5000 0 2598 -1
+16 99984 10000 5000 20000 20001 95000 thequickbrownfoxthequickbrownf
+100000 The Quick Brown Fox The Quick  True True True
+TypeError find() argument 1 must be str, not int
+TypeError find expected at least 1 argument, got 0
+TypeError slice indices must be integers or None or have an __index__ method
+TypeError must be str or None, not int
+ValueError empty separator
+ValueError empty separator
+TypeError replace() takes at least 2 positional arguments (1 given)
+TypeError replace() argument 1 must be str, not int
+ValueError empty separator
+TypeError strip arg must be None or str
+TypeError startswith first arg must be str or a tuple of str, not int
+True
+TypeError center expected at least 1 argument, got 0
+TypeError The fill character must be exactly one character long
+TypeError 'str' object cannot be interpreted as an integer
+TypeError count expected at least 1 argument, got 0
+ValueError substring not found
+ValueError substring not found
+TypeError str.upper() takes no arguments (1 given)
+['abc']
+TypeError split() got an unexpected keyword argument 'foo'
+TypeError split() takes at most 2 arguments (3 given)
+True True False True False True

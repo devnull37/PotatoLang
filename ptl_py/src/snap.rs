@@ -5,17 +5,19 @@ use crate::val::*;
 use crate::vm::{Module, State};
 use ptl_rt::Value;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 #[derive(Default)]
 struct Copy_ {
     /// Old address, new object.
-    memo: HashMap<usize, Val>,
+    memo: AddrMap<Val>,
     /// The storage of arrays, which views share: old address, new storage.
-    bufs: HashMap<usize, Rc<RefCell<crate::nd::Data>>>,
+    bufs: AddrMap<Rc<RefCell<crate::nd::Data>>>,
     /// Storage of object arrays that still waits for its elements.
     cells: Vec<(Rc<RefCell<crate::nd::Data>>, Rc<RefCell<crate::nd::Data>>)>,
+    /// Code objects: the old table of a unit, the new one. (Machine code belongs to one state, and
+    /// a code object knows its machine code.)
+    sets: AddrMap<CodeSet>,
     /// Objects whose contents still wait to be copied (so cycles and long chains are safe).
     todo: Vec<(Val, Val)>,
     too_deep: bool,
@@ -41,6 +43,13 @@ impl Copy_ {
         self.bufs.insert(at(b), n.clone());
         n
     }
+    fn code(&mut self, c: &Rc<CodeRt>) -> Rc<CodeRt> {
+        let set = self.sets.entry(at(&c.siblings)).or_insert_with(|| Rc::new(RefCell::new(vec![None; c.unit.codes.len()]))).clone();
+        if let Some(Some(n)) = set.borrow().get(c.idx) { return n.clone() }
+        let n = Rc::new(c.anew(set.clone()));
+        if let Some(x) = set.borrow_mut().get_mut(c.idx) { *x = Some(n.clone()) }
+        n
+    }
     fn later(&mut self, a: usize, old: &Val, new: Val) -> Val { self.memo.insert(a, new.clone()); self.todo.push((old.clone(), new.clone())); new }
 
     fn v(&mut self, x: &Val) -> Val {
@@ -62,10 +71,10 @@ impl Copy_ {
             Val::Set(s) => return self.later(a, x, Val::set(SetTable::default(), s.frozen)),
             Val::Cell(_) => return self.later(a, x, Val::Cell(CellObj::new(Val::Unbound))),
             Val::Iter(i) => return self.later(a, x, Val::Iter(Rc::new(IterObj { k: RefCell::new(It::Done), t: i.t, name: i.name }))),
-            Val::Gen(g) => return self.later(a, x, Val::Gen(g.shell())),
+            Val::Gen(g) => { let c = self.code(&g.code); return self.later(a, x, Val::Gen(g.shell(c))) }
             Val::Func(f) => {
                 let closure = f.closure.iter().map(|c| self.cell(c)).collect();
-                let mut n = FuncObj::new(f.code.clone(), vec![], None, closure);
+                let mut n = FuncObj::new(self.code(&f.code), vec![], None, closure);
                 if let Some(m) = Rc::get_mut(&mut n) { m.id = f.id }
                 return self.later(a, x, Val::Func(n));
             }
@@ -74,7 +83,7 @@ impl Copy_ {
                 let meta = c.meta.as_ref().map(|m| self.class(m));
                 let n = Rc::new(ClassObj {
                     name: RefCell::new(c.name.borrow().clone()), sym: c.sym, native: c.native, builtin: false, bases, mro, dict: Default::default(), order: RefCell::new(c.order.borrow().clone()), meta,
-                    flags: c.flags.clone(), subs: Default::default(), cache: Default::default(), cache_ver: Default::default(), id: c.id, slot: Default::default(), del: c.del.clone(),
+                    flags: c.flags.clone(), subs: Default::default(), cache: Default::default(), cache_ver: Default::default(), id: c.id, slot: Default::default(), del: c.del.clone(), root: Default::default(), most: Default::default(),
                 });
                 n.track();
                 for b in &n.bases { if !b.builtin { b.subs.borrow_mut().push(Rc::downgrade(&n)) } }
@@ -94,7 +103,8 @@ impl Copy_ {
             Val::Other(o) => {
                 let n = match &o.o {
                     // nothing in these can change
-                    Other::Complex(..) | Other::Regex(..) | Other::Match(_) | Other::Stream(_) | Other::Code(_) | Other::Source(..) | Other::AttrGetter(_) | Other::TypeVar(_) | Other::Dtype(_) => return x.clone(),
+                    Other::Complex(..) | Other::Regex(..) | Other::Match(_) | Other::Stream(_) | Other::Source(..) | Other::AttrGetter(_) | Other::TypeVar(_) | Other::Dtype(_) => return x.clone(),
+                    Other::Code(c) => Other::Code(self.code(c)),
                     Other::Property { get, set, del, .. } => Other::Property { get: self.v(get), set: self.v(set), del: self.v(del), doc: RefCell::new(Val::None) },
                     Other::Static(v) => Other::Static(self.v(v)),
                     Other::ClassM(v) => Other::ClassM(self.v(v)),
@@ -113,7 +123,7 @@ impl Copy_ {
                     Other::Proxy(v) => Other::Proxy(self.v(v)),
                     Other::Alias { origin, args } => Other::Alias { origin: self.v(origin), args: self.vs(args) },
                     Other::Union(v) => Other::Union(self.vs(v)),
-                    Other::Traceback(v) => Other::Traceback(self.v(v)),
+                    Other::Traceback(v, at) => Other::Traceback(self.v(v), *at),
                     Other::ItemGetter(v) => Other::ItemGetter(self.vs(v)),
                     Other::MethodCaller(n, a, k) => Other::MethodCaller(*n, self.vs(a), self.kw(k)),
                     Other::WeakRef(w) => match w.upgrade() { Some(i) => match self.v(&Val::Inst(i)) { Val::Inst(i) => Other::WeakRef(Rc::downgrade(&i)), _ => Other::WeakRef(Default::default()) }, None => Other::WeakRef(Default::default()) },
@@ -163,7 +173,7 @@ impl Copy_ {
                     let a = self.v(&o.ann.borrow());
                     *n.ann.borrow_mut() = a;
                 }
-                (Val::Class(o), Val::Class(n)) => { let d: HashMap<Sym, Val, SymHash> = o.dict.borrow().iter().map(|(k, v)| (*k, self.v(v))).collect(); *n.dict.borrow_mut() = d }
+                (Val::Class(o), Val::Class(n)) => { let mut d = o.dict.borrow().clone(); for v in d.values_mut() { if v.nests() { *v = self.v(v) } } *n.dict.borrow_mut() = d }
                 (Val::Inst(o), Val::Inst(n)) => {
                     let a = match &*o.attrs.borrow() { Attrs::Vec(v) => Attrs::Vec(self.kw(v)), Attrs::Dict(d) => Attrs::Dict(self.dict(d)) };
                     match &a { Attrs::Vec(v) => for x in v { n.note(&x.1) }, Attrs::Dict(d) => n.note(&Val::Dict(d.clone())) }
@@ -188,7 +198,7 @@ impl Copy_ {
     }
     fn frame(&mut self, f: &Frame) -> Frame {
         Frame {
-            code: f.code.clone(), regs: self.vs(&f.regs), pc: f.pc, excs: self.vs(&f.excs), ret: match &f.ret { Ret::Init(r, v) => Ret::Init(*r, self.v(v)), r => r.clone() },
+            code: self.code(&f.code), regs: self.vs(&f.regs), pc: f.pc, excs: self.vs(&f.excs), ret: match &f.ret { Ret::Init(r, v) => Ret::Init(*r, self.v(v)), r => r.clone() },
             gen: f.gen.as_ref().and_then(|g| match self.v(&Val::Gen(g.clone())) { Val::Gen(g) => Some(g), _ => None }), ns: f.ns.as_ref().map(|d| self.dict(d)), sent: self.v(&f.sent), throw: f.throw.as_ref().map(|v| self.v(v)),
         }
     }
@@ -202,12 +212,13 @@ impl Copy_ {
             It::Bytes(b, i) => It::Bytes(b.clone(), *i),
             It::ByteArray(o, i) => It::ByteArray(self.other(o), *i),
             It::Range(a, b, c) => It::Range(*a, *b, *c),
-            It::Dict(d, i, t, n) => It::Dict(self.dict(d), *i, *t, *n),
-            It::DictRev(d, i, t) => It::DictRev(self.dict(d), *i, *t),
+            It::Dict(d, i, t, n, k) => It::Dict(self.dict(d), *i, *t, *n, *k),
+            It::DictRev(d, i, t, n) => It::DictRev(self.dict(d), *i, *t, *n),
             It::Set(s, i, n) => It::Set(self.set(s), *i, *n),
             It::Deque(o, i, n) => It::Deque(self.other(o), *i, *n),
-            It::DequeRev(o, i) => It::DequeRev(self.other(o), *i),
+            It::DequeRev(o, i, n) => It::DequeRev(self.other(o), *i, *n),
             It::Enumerate(v, i) => It::Enumerate(self.v(v), *i),
+            It::EnumBig(v, i) => It::EnumBig(self.v(v), i.clone()),
             It::Zip(v, s) => It::Zip(self.vs(v), *s),
             It::Map(f, v) => It::Map(self.v(f), self.vs(v)),
             It::Filter(a, b) => It::Filter(self.v(a), self.v(b)),
@@ -263,25 +274,26 @@ pub fn copy(st: &State) -> Option<State> {
     n.modmap = st.modmap.clone();
     n.limit = st.limit;
     n.class_ver = st.class_ver;
+    n.facts = st.facts;
     n.chars = st.chars.clone();
     n.sys_mod = st.sys_mod;
     n.dirs = st.dirs.clone();
     n.regexes = st.regexes.clone();
     n.ids = st.ids;
     n.stdin_done = st.stdin_done;
-    n.globals_taken = st.globals_taken;
     n.argv = st.argv.clone();
     n.cwd = st.cwd.clone();
     n.turn = st.turn;
     n.sources = st.sources.clone();
-    n.bound = st.bound.clone();
     n.seed = st.seed;
     n.max_digits = st.max_digits;
     n.sys_modules = st.sys_modules.as_ref().map(|d| c.dict(d));
     n.urandom = st.urandom;
     n.fin = st.fin;
+    n.asks = st.asks;
     n.prof = st.prof.clone();
     n.extra_ids = st.extra_ids.iter().filter_map(|(a, id)| match c.memo.get(a) { Some(v) => address(v).map(|a| (a, *id)), None => Some((*a, *id)) }).collect();
+    n.bound = c.sets.into_values().collect();
     swap_ids(ids);
     set_owner(owner);
     (!c.too_deep).then_some(n)

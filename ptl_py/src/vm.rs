@@ -63,6 +63,9 @@ pub struct State {
     pub nest: usize,
     pub fuel: i64,
     pub class_ver: u32,
+    /// Changes with every change of a class that compiled code may rely on.
+    pub facts: u64,
+    pub shapes: crate::shape::Shapes,
     pub chars: Vec<Val>,
     pub busy: Vec<usize>,
     pub retval: Val,
@@ -77,6 +80,16 @@ pub struct State {
     pub cur_locals: Option<Rc<DictObj>>,
     pub cur_mod: u32,
     pub cur_exc: Vec<Val>,
+    /// Exceptions that a frame handles while native code runs for it, each with the number of frames
+    /// below: such a frame is not among `frames`.
+    pub outer: Vec<(usize, Val)>,
+    /// The exception `throw` gave to a generator last (its address): the one its caller handles is
+    /// not its context. `true`: the generator was not running, so it has none at all.
+    pub thrown: (usize, bool),
+    /// Class bodies that run with an object from `__prepare__`: (its dict, the object).
+    pub spaces: Vec<(usize, Val)>,
+    /// Bytes of long texts copied and compared since the last look at the clock.
+    pub toil: usize,
     pub result: Val,
     pub id: u32,
     pub ids: u32,
@@ -88,7 +101,6 @@ pub struct State {
     pub stdin_done: bool,
     pub tool_calls: u64,
     pub writes: u64,
-    pub globals_taken: bool,
     /// Dict keys made last from data (JSON, CSV rows), by hash: rows share their keys.
     pub keys: Vec<Val>,
     pub argv: Vec<String>,
@@ -102,6 +114,8 @@ pub struct State {
     pub seed: u64,
     /// `sys.set_int_max_str_digits`; 0 means no limit.
     pub max_digits: usize,
+    /// Steps granted so far; less the unspent ones, this is the work done.
+    pub granted: i64,
     /// Native calls so far, to look at the clock now and then.
     pub calls: u32,
     /// Calls of `os.urandom`, so two blocks differ under a fixed seed.
@@ -109,9 +123,21 @@ pub struct State {
     /// The program has `__del__` methods or generators with exits: look for garbage that has
     /// code to run. `finalizing`: that code runs now.
     pub fin: bool,
+    /// A class of the program has its own way to compare or hash: then these may run Python code.
+    pub asks: bool,
     pub finalizing: bool,
     /// A global `result` counts as the result of this run.
     pub named_result: bool,
+    /// Machine code of this VM, once something is hot.
+    #[cfg(feature = "jit")]
+    pub jit: Option<Box<crate::jit::Compiler>>,
+    /// No machine code: the host said so, or (`jit_dead`) it cannot work in this state any more.
+    #[cfg(feature = "jit")]
+    pub jit_off: bool,
+    #[cfg(feature = "jit")]
+    pub jit_dead: bool,
+    /// Instructions left to run in the mode that notes types (0: not in that mode).
+    pub looking: u32,
 }
 pub struct Vm<'h> { pub st: State, pub host: &'h mut dyn Host }
 impl std::ops::Deref for Vm<'_> { type Target = State; #[inline] fn deref(&self) -> &State { &self.st } }
@@ -142,8 +168,14 @@ impl State {
         let id = VMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         State {
             prof: None, names, name_vals: vec![], mods: vec![Module { name: "__main__".into(), ..Default::default() }], modmap: HashMap::new(), sys_modules: None, frames: vec![], pool: vec![], depth: 0, limit: 1000, nest: 0, fuel: 0,
-            class_ver: 1, chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], result: Val::Unbound,
-            calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, globals_taken: false, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false,
+            class_ver: 1, facts: 1, shapes: Default::default(), chars: vec![], busy: vec![], retval: Val::None, yielded: false, agen_item: false, spaces: vec![], err_text: String::new(), sys_mod: None, dirs: vec![], regexes: vec![], source: String::new(), cur_locals: None, cur_mod: 0, cur_exc: vec![], outer: vec![], thrown: (0, false), toil: 0, result: Val::Unbound,
+            granted: 0, calls: 0, id, ids: 0x1000, extra_ids: HashMap::new(), trace: vec![], fatal_at: None, files: vec![], stdin_done: false, tool_calls: 0, writes: 0, keys: vec![], argv: vec!["main.py".into()], cwd: crate::mods::ROOT.into(), turn: 0, sources: vec![], bound: vec![], seed: 42, max_digits: crate::builtins::MAX_DIGITS, urandom: 0, named_result: true, fin: false, finalizing: false, looking: 0,
+            #[cfg(feature = "jit")]
+            jit: None,
+            #[cfg(feature = "jit")]
+            jit_off: false,
+            #[cfg(feature = "jit")]
+            jit_dead: false, asks: false,
         }
     }
 }
@@ -152,6 +184,7 @@ impl Drop for State {
         let mods = std::mem::take(&mut self.mods);
         self.frames.clear();
         self.cur_exc.clear();
+        self.outer.clear();
         self.result = Val::None;
         self.retval = Val::None;
         drop(mods);
@@ -164,12 +197,18 @@ impl Drop for State {
     }
 }
 
-enum Flow {
+/// Modes of `step`.
+const RUN: u8 = 0;
+const NOTE: u8 = 1;
+#[cfg_attr(not(feature = "jit"), allow(dead_code))]
+const ONE: u8 = 2;
+
+pub enum Flow {
     /// A new frame starts; the current one waits.
     Push(Box<Frame>),
     Return(Val),
     Yield(Val),
-    /// Run the same instruction again: a global it needs has a value now.
+    /// Go on from the frame as it is: a global has a value now, or the mode changed.
     Again,
 }
 
@@ -200,8 +239,23 @@ impl<'h> Vm<'h> {
             let want = CHUNK.max((-self.st.fuel) as u64);
             let got = (sandbox::grant(want.div_ceil(STEPS))? * STEPS) as i64;
             self.st.fuel += got;
+            self.st.granted += got;
             if let Some(p) = &mut self.st.prof { p.granted += got }
         }
+        Ok(())
+    }
+    /// `n` bytes of work that has no price in steps: look at the clock now and then.
+    pub fn toil(&mut self, n: usize) -> R<()> {
+        self.st.toil += n;
+        if self.st.toil < 1 << 26 { return Ok(()) }
+        self.st.toil = 0;
+        Ok(sandbox::poll()?)
+    }
+    /// The price of a text of `n` bytes that gets `m` more: it is paid each time the length doubles.
+    #[inline]
+    pub fn longer(&mut self, n: usize, m: usize) -> R<()> {
+        let t = n + m;
+        if t > LONG && t.ilog2() != n.max(1).ilog2() { self.tick(n as u64 / 64)? }
         Ok(())
     }
     /// After native work: pay what it charged without asking (`st.fuel` below zero), and stop
@@ -325,7 +379,7 @@ impl<'h> Vm<'h> {
 
     /// Bind the code of `unit` to module `m`.
     pub fn bind_unit(&mut self, unit: Arc<Unit>, m: u32) -> Rc<CodeRt> {
-        if m == 0 && unit.finalize { self.st.fin = true }
+        if m == 0 && unit.finalize { self.arm_fin() }
         let md = &mut self.st.mods[m as usize];
         // globals of a unit are the module's slots, in order
         for (i, n) in unit.globals.iter().enumerate() {
@@ -350,7 +404,7 @@ impl<'h> Vm<'h> {
     fn code_rt(unit: &Arc<Unit>, idx: usize, module: u32, siblings: &crate::val::CodeSet) -> Rc<CodeRt> {
         if let Some(Some(c)) = siblings.borrow().get(idx) { return c.clone() }
         let c = &unit.codes[idx];
-        let rt = Rc::new(CodeRt { unit: unit.clone(), idx, module, consts: c.consts.iter().map(const_val).collect(), hints: vec![std::cell::Cell::new(0); c.ops.len()], siblings: siblings.clone() });
+        let rt = Rc::new(CodeRt { unit: unit.clone(), idx, module, consts: c.consts.iter().map(const_val).collect(), hints: vec![std::cell::Cell::new(0); c.ops.len()].into(), siblings: siblings.clone(), gen_unit: Default::default(), heat: std::cell::Cell::new(crate::jit::warm()), prof: Default::default() });
         let mut all = siblings.borrow_mut();
         // (empty again when another copy of the session ended)
         if all.is_empty() { all.resize(unit.codes.len(), None) }
@@ -381,7 +435,7 @@ impl<'h> Vm<'h> {
     }
     /// Release what a finished frame holds, and keep the frame for another call.
     #[inline]
-    fn recycle(&mut self, mut f: Box<Frame>) {
+    pub fn recycle(&mut self, mut f: Box<Frame>) {
         let n = f.code.code().nregs as usize;
         for r in f.regs.iter_mut().take(n) { r.put(Val::Unbound) }
         if self.st.pool.len() >= 64 || f.regs.len() > 256 { return }
@@ -399,13 +453,17 @@ impl<'h> Vm<'h> {
     pub fn call(&mut self, f: &Val, args: &[Val], kw: Kw) -> R<Val> {
         match f {
             Val::Func(func) => {
+                #[cfg(feature = "jit")]
+                if kw.is_empty() { if let Some(r) = self.hot_native(func, None, args) { return r } }
                 let f = self.bind(func, None, args, kw)?;
-                self.start(f)
+                self.start(f, Some(func))
             }
             Val::Bound(b) => match &b.f {
                 Val::Func(func) => {
+                    #[cfg(feature = "jit")]
+                    if kw.is_empty() { if let Some(r) = self.hot_native(func, Some(&b.me), args) { return r } }
                     let f = self.bind(func, Some(&b.me), args, kw)?;
-                    self.start(f)
+                    self.start(f, Some(func))
                 }
                 Val::NMethod(m) => { let (me, n) = (b.me.clone(), m.name()); self.call_native_method(&me, n, args, kw) }
                 g => { self.room((args.len() + 1) * 16)?; let mut v = vec![b.me.clone()]; v.extend_from_slice(args); let g = g.clone(); self.nested(|vm| vm.call(&g, &v, kw)) }
@@ -447,17 +505,22 @@ impl<'h> Vm<'h> {
     /// Run native code. A panic in it (an engine bug) raises instead of taking the host down.
     #[inline]
     pub fn guard<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let outer = self.st.outer.len();
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self))) {
             Ok(Ok(r)) => { self.settle()?; Ok(r) }
             Ok(e) => e,
-            Err(_) => self.err(s::SystemError, "internal error in a built-in function"),
+            Err(_) => { self.st.outer.truncate(outer); self.err(s::SystemError, "internal error in a built-in function") }
         }
     }
 
     /// Start a bound call: run it, or make the generator object.
-    fn start(&mut self, f: Box<Frame>) -> R<Val> {
+    fn start(&mut self, f: Box<Frame>, #[allow(unused)] func: Option<&Rc<FuncObj>>) -> R<Val> {
         let c = f.code.code();
         if c.is_gen || c.is_async { return Ok(Self::make_gen(f)) }
+        // (native code calls Python code that calls native code: only the stack counts these)
+        if ptl_rt::stack::low(200 << 10) { self.recycle(f); return self.recursion() }
+        #[cfg(feature = "jit")]
+        let f = if c.simple { f } else { match self.hot_frame(f, func) { Ok(r) => return r, Err(f) => f } };
         self.run(f)
     }
     fn make_gen(f: Box<Frame>) -> Val {
@@ -556,7 +619,7 @@ impl<'h> Vm<'h> {
         match g.state.get() {
             GenState::Running => { let k = gen_word(g.kind); return self.value_err(format!("{k} already executing")) }
             GenState::Done => {
-                if let Err(e) = send { return Err(Box::new(Er::Exc(e))) }
+                if let Err(e) = send { self.st.thrown = (e.address(), true); return Err(Box::new(Er::Exc(e))) }
                 if g.kind == Bt::Coroutine { return self.err(s::RuntimeError, "cannot reuse already awaited coroutine") }
                 self.st.retval = Val::None;
                 return Ok(None);
@@ -564,12 +627,14 @@ impl<'h> Vm<'h> {
             GenState::New => {
                 match &send {
                     Ok(v) if !v.is_none() => { let k = gen_word(g.kind); return self.type_err(format!("can't send non-None value to a just-started {k}")) }
-                    Err(e) => { g.state.set(GenState::Done); g.frame.borrow_mut().take(); return Err(Box::new(Er::Exc(e.clone()))) }
+                    Err(e) => { self.st.thrown = (e.address(), true); g.state.set(GenState::Done); g.frame.borrow_mut().take(); return Err(Box::new(Er::Exc(e.clone()))) }
                     _ => {}
                 }
             }
             GenState::Suspended => {}
         }
+        #[cfg(feature = "jit")]
+        if let (Ok(Val::None), true) = (&send, g.code.gen_unit.get() != 0) { if let Some(r) = self.gen_run(g) { return r } }
         // a generator that cannot start its frame stays as it is
         if self.st.depth >= self.st.limit { return self.recursion() }
         self.nested(|_| Ok(()))?;
@@ -593,16 +658,22 @@ impl<'h> Vm<'h> {
         let co = f.code.clone();
         if let Some(Op::Yield { d, .. }) = co.ops().get(f.pc.wrapping_sub(1)) { if (*d as usize) < f.regs.len() { f.regs[*d as usize] = v } }
     }
-    /// `close()`: run the pending `finally` blocks.
-    pub fn gen_close(&mut self, g: &Rc<GenObj>) -> R<()> {
+    /// `close()`: run the pending `finally` blocks. Gives what the generator returned.
+    pub fn gen_close(&mut self, g: &Rc<GenObj>) -> R<Val> {
         match g.state.get() {
-            GenState::New | GenState::Done => { g.state.set(GenState::Done); g.frame.borrow_mut().take(); Ok(()) }
+            GenState::New | GenState::Done => { g.state.set(GenState::Done); g.frame.borrow_mut().take(); Ok(Val::None) }
             _ => {
                 let e = self.exc(s::GeneratorExit, vec![]);
-                match self.resume(g, Err(e)) {
+                // (made here, so what the caller handles is its context, unlike what `throw` gets)
+                let c = self.st.outer.last().map(|x| x.1.clone());
+                let c = { let n = self.st.outer.last().map_or(0, |x| x.0); self.st.frames.iter().skip(n).rev().find_map(|f| f.excs.last()).cloned().or(c) };
+                Self::first_context(&e, c);
+                let r = self.resume(g, Err(e));
+                self.st.thrown.0 = 0;
+                match r {
                     Ok(Some(_)) => { let k = gen_word(g.kind); self.err(s::RuntimeError, format!("{k} ignored GeneratorExit")) }
-                    Ok(None) => Ok(()),
-                    Err(e) if self.is_exc(&e, s::GeneratorExit) || self.is_exc(&e, s::StopIteration) => Ok(()),
+                    Ok(None) => { let v = std::mem::take(&mut self.st.retval); Ok(if v.unbound() { Val::None } else { v }) }
+                    Err(e) if self.is_exc(&e, s::GeneratorExit) || self.is_exc(&e, s::StopIteration) => Ok(Val::None),
                     Err(e) => Err(e),
                 }
             }
@@ -621,7 +692,7 @@ impl<'h> Vm<'h> {
     pub fn finalize_one(&mut self, v: Val) -> R<()> {
         self.tick(8)?;
         let (r, what) = match &v {
-            Val::Gen(g) => (self.gen_close(g), v.clone()),
+            Val::Gen(g) => (self.gen_close(g).map(drop), v.clone()),
             _ => match self.getattr(&v, s::__del__) { Ok(f) => (self.call(&f, &[], NO_KW).map(drop), f), Err(e) => (Err(e), v.clone()) },
         };
         let Err(e) = r else { return Ok(()) };
@@ -681,6 +752,10 @@ impl<'h> Vm<'h> {
             }
             _ => {
                 let r = if let Some(e) = throw {
+                    if self.is_exc(&Er::Exc(e.clone()), s::GeneratorExit) {
+                        if self.has_method(it, s::close) { self.method(it, s::close, &[])?; }
+                        return Err(Box::new(Er::Exc(e)));
+                    }
                     if self.has_method(it, s::throw) { self.method(it, s::throw, &[e]) } else { return Err(Box::new(Er::Exc(e))) }
                 } else if sent.unbound() || sent.is_none() {
                     match self.next_raw(it) { Ok(Some(v)) => Ok(v), Ok(None) => { return Ok(None) } Err(e) => Err(e) }
@@ -718,21 +793,40 @@ impl<'h> Vm<'h> {
     }
     /// The exception being handled now, looking outwards.
     fn handled(&self, f: &Frame) -> Option<Val> {
-        f.excs.last().or_else(|| self.st.frames.iter().rev().find_map(|f| f.excs.last())).cloned()
+        let (n, e) = self.st.outer.last().map_or((0, None), |x| (x.0, Some(&x.1)));
+        f.excs.last().or_else(|| self.st.frames.iter().skip(n).rev().find_map(|f| f.excs.last())).or(e).cloned()
     }
-    fn set_context(&self, e: &Val, f: &Frame) {
-        let Some(c) = self.handled(f) else { return };
-        if c.is(e) { return }
-        if let Val::Inst(i) = e { if let Load::Exc(d) = &i.load { let mut d = d.borrow_mut(); if d.context.is_none() { d.context = Some(c.clone()); drop(d); i.note(&c) } } }
+    /// Run `f` for a frame that handles `e` meanwhile, if anything.
+    pub fn handling<T>(&mut self, e: Option<Val>, f: impl FnOnce(&mut Self) -> T) -> T {
+        let Some(e) = e else { return f(self) };
+        let n = self.st.outer.len();
+        self.st.outer.push((self.st.frames.len(), e));
+        let r = f(self);
+        self.st.outer.truncate(n);
+        r
+    }
+    pub fn set_context(&self, e: &Val, f: &Frame) {
+        if let Some(c) = self.handled(f) { set_context_to(e, &c) }
+    }
+    fn first_context(e: &Val, c: Option<Val>) {
+        if let (Some(c), Val::Inst(i)) = (c, e) { if let Load::Exc(d) = &i.load { if d.borrow().context.is_none() { set_context_to(e, &c) } } }
     }
     /// Split an exception for `except*`: (matching group, rest).
     fn exc_star(&mut self, e: &Val, t: &Val) -> R<(Val, Val)> {
         let group = crate::obj::builtin_class(s::BaseExceptionGroup);
+        for k in match t { Val::Tuple(ts) => ts.to_vec(), t => vec![t.clone()] } {
+            self.tick(1)?;
+            match &k {
+                Val::Class(k) if k.is_sub(&group) => return self.type_err("catching ExceptionGroup with except* is not allowed. Use except instead."),
+                Val::Class(k) if k.is_exc() => {}
+                _ => return self.type_err("catching classes that do not inherit from BaseException is not allowed"),
+            }
+        }
         let Val::Inst(i) = e else { return Ok((Val::None, Val::Unbound)) };
         if !i.cls().is_sub(&group) {
             if self.exc_match(e, t)? {
-                let c = crate::obj::builtin_class(s::ExceptionGroup);
-                let g = self.call(&Val::Class(c), &[Val::str(""), Val::list(vec![e.clone()])], NO_KW)?;
+                // (this class picks `ExceptionGroup` itself when it can)
+                let g = self.call(&Val::Class(group), &[Val::str(""), Val::tuple(vec![e.clone()])], NO_KW)?;
                 return Ok((g, Val::Unbound));
             }
             return Ok((Val::None, e.clone()));
@@ -742,6 +836,65 @@ impl<'h> Vm<'h> {
         Ok((p[0].clone(), if p[1].is_none() { Val::Unbound } else { p[1].clone() }))
     }
 
+    /// See `Op::ExcJoin`.
+    fn exc_join(&mut self, whole: &Val, rest: Val, l: &Val) -> R<Val> {
+        let group = crate::obj::builtin_class(s::BaseExceptionGroup);
+        let is_group = |v: &Val| matches!(v, Val::Inst(i) if i.cls().is_sub(&group));
+        let mut all = self.collect(l)?;
+        if !rest.unbound() { all.push(rest) }
+        // (one clause at most fits a single exception)
+        if !is_group(whole) { return Ok(all.into_iter().next().unwrap_or(Val::Unbound)) }
+        // what was raised again unchanged goes back to its place in the group
+        let facts = |v: &Val| match v { Val::Inst(i) => match &i.load { Load::Exc(d) => { let d = d.borrow(); let a = |v: &Option<Val>| v.as_ref().map_or(0, |v| v.address()); (d.tb.len(), a(&d.cause), a(&d.context)) } _ => (0, 0, 0) }, _ => (0, 0, 0) };
+        let (mut new, mut leaves) = (vec![], std::collections::HashSet::new());
+        let mut old = std::collections::HashSet::new();
+        self.leaves_of(whole, &mut old)?;
+        for x in all {
+            if facts(&x) != facts(whole) { new.push(x); continue }
+            let mut own = std::collections::HashSet::new();
+            self.leaves_of(&x, &mut own)?;
+            // (a new group can look the same, but it has other members)
+            if own.is_subset(&old) { leaves.extend(own) } else { new.push(x) }
+        }
+        let old = if leaves.is_empty() { Val::None } else { self.project(whole, &leaves)? };
+        if new.is_empty() { return Ok(if old.is_none() { Val::Unbound } else { old }) }
+        if !old.is_none() { new.push(old) }
+        if let [x] = &new[..] { return Ok(x.clone()) }
+        let g = self.call(&Val::Class(group), &[Val::str(""), Val::list(new)], NO_KW)?;
+        // (it is raised without a context)
+        self.st.thrown = (g.address(), true);
+        Ok(g)
+    }
+    /// The addresses of the single exceptions in `x`.
+    fn leaves_of(&mut self, x: &Val, out: &mut std::collections::HashSet<usize>) -> R<()> {
+        let group = crate::obj::builtin_class(s::BaseExceptionGroup);
+        let mut todo = vec![x.clone()];
+        while let Some(x) = todo.pop() {
+            self.tick(1)?;
+            if matches!(&x, Val::Inst(i) if i.cls().is_sub(&group)) { let xs = self.getattr(&x, s::exceptions)?; todo.extend(self.collect(&xs)?) } else { out.insert(x.address()); }
+        }
+        Ok(())
+    }
+    /// The part of a group with these leaves.
+    fn project(&mut self, g: &Val, leaves: &std::collections::HashSet<usize>) -> R<Val> {
+        let xs = self.getattr(g, s::exceptions)?;
+        let mut keep = vec![];
+        for x in self.collect(&xs)? {
+            if leaves.contains(&x.address()) { keep.push(x) } else if matches!(&x, Val::Inst(i) if i.cls().is_sub(&crate::obj::builtin_class(s::BaseExceptionGroup))) {
+                let p = self.nested(|vm| vm.project(&x, leaves))?;
+                if !p.is_none() { keep.push(p) }
+            }
+        }
+        crate::types::part_of(self, g, keep)
+    }
+
+    /// The object from `__prepare__` that this class body fills.
+    #[inline]
+    fn space(&self, f: &Frame) -> Option<Val> {
+        if self.st.spaces.is_empty() { return None }
+        let at = Rc::as_ptr(f.ns.as_ref()?) as usize;
+        self.st.spaces.iter().rev().find(|x| x.0 == at).map(|x| x.1.clone())
+    }
     fn name_error<T>(&mut self, n: Sym) -> R<T> {
         let name = self.nm(n).to_string();
         let e = self.exc(s::NameError, vec![Val::string(format!("name '{name}' is not defined"))]);
@@ -759,7 +912,7 @@ impl<'h> Vm<'h> {
         let c = co.code();
         let n = c.locals.iter().find(|l| l.0 == r).map_or(s::underscore, |l| l.1);
         if r >= c.free_base && r < c.free_base + c.nfree {
-            let t = format!("cannot access free variable '{}' where it is not associated with a value in enclosing scope", self.nm(n));
+            let t = free_text(self.nm(n));
             return self.err(s::NameError, t);
         }
         self.unbound_local(co, r, n)
@@ -767,21 +920,33 @@ impl<'h> Vm<'h> {
 
     /// A dict of the frame's local names.
     fn locals(&mut self, f: &Frame) -> Rc<DictObj> {
-        if let Some(ns) = &f.ns { return ns.clone() }
         let co = f.code.clone();
-        if co.idx == co.unit.main { return self.globals_dict(co.module) }
+        if let (Some(ns), true) = (&f.ns, co.code().comp_locals.is_empty()) { return ns.clone() }
+        // names of the comprehensions around this place, the inner ones last
+        let at = f.pc.saturating_sub(1) as u32;
+        let comp: Vec<(u16, Sym)> = co.code().comp_locals.iter().filter(|x| x.0 <= at && at < x.1).map(|x| (x.2, x.3)).collect();
         let mut t = Table::default();
+        if co.idx == co.unit.main {
+            let d = self.globals_dict(co.module);
+            if comp.is_empty() { return d }
+            t = d.d.borrow().clone();
+        } else if let Some(ns) = &f.ns {
+            if comp.is_empty() { return ns.clone() }
+        }
         let mut ls = co.code().locals.clone();
         ls.sort_by_key(|l| l.0);
         for (r, n, _) in ls {
             let v = match &f.regs[r as usize] { Val::Cell(c) => c.v.borrow().clone(), v => v.clone() };
-            if !v.unbound() && n != s::dot0 { let k = self.name_str(n); t.push(k.hash(), Val::Str(k), v) }
+            if !v.unbound() { let k = self.name_str(n); t.push(k.hash(), Val::Str(k), v) }
+        }
+        for (r, n) in comp {
+            let v = match &f.regs[r as usize] { Val::Cell(c) => c.v.borrow().clone(), v => v.clone() };
+            if !v.unbound() { let k = self.nm(n).to_string(); t.set_str(&k, v) }
         }
         DictObj::new(t)
     }
     /// The module's globals as a dict that stays the same object.
     pub fn globals_dict(&mut self, m: u32) -> Rc<DictObj> {
-        self.st.globals_taken = true;
         let d = self.st.mods[m as usize].dict.get_or_insert_with(|| DictObj::new(Table::default())).clone();
         d.names.set(true);
         let list: Vec<(Sym, Val)> = { let md = &self.st.mods[m as usize]; md.names.iter().copied().zip(md.g.iter().cloned()).collect() };
@@ -800,11 +965,20 @@ impl<'h> Vm<'h> {
     pub fn run(&mut self, first: Box<Frame>) -> R<Val> {
         let floor = self.st.frames.len();
         if self.st.depth >= self.st.limit { return self.recursion() }
+        self.run_from(first, floor, None)
+    }
+    /// The same, down to `floor` frames, for a frame in the middle of something: `start` is what
+    /// just happened there.
+    pub fn run_from(&mut self, first: Box<Frame>, floor: usize, mut start: Option<R<Flow>>) -> R<Val> {
         self.st.depth += 1;
         let mut f = first;
         if self.st.prof.is_some() { self.profile_call(&f.code) }
         loop {
-            let r = if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { Err(Box::new(Er::Exc(e))) } else { self.step(&mut f) };
+            let r = if let Some(r) = start.take() { r } else if let Some(e) = if f.gen.as_ref().is_some_and(|g| g.sub.get()) { None } else { f.throw.take() } { self.st.thrown = (e.address(), false); Err(Box::new(Er::Exc(e))) } else if !f.excs.is_empty() {
+                // what runs for this frame can ask which exception it handles
+                let e = f.excs.last().cloned();
+                self.handling(e, |vm| if vm.st.looking > 0 { vm.step::<NOTE>(&mut f) } else { vm.step::<RUN>(&mut f) })
+            } else if self.st.looking > 0 { self.step::<NOTE>(&mut f) } else { self.step::<RUN>(&mut f) };
             match r {
                 Ok(Flow::Push(new)) => {
                     if self.st.depth >= self.st.limit {
@@ -834,6 +1008,7 @@ impl<'h> Vm<'h> {
                             self.put(&mut f, d, inst);
                         }
                         Ret::For(_, t) => { self.pop_frame(&mut f); f.pc = t as usize }
+                        Ret::Op => { self.pop_frame(&mut f); let e = f.excs.last().cloned(); if let Err(e) = self.handling(e, |vm| vm.op_answer(&mut f, v)) { self.unwind(&mut f, e, floor)?; continue } }
                     }
                     // the locals of the frame that left may have been the last references
                     if self.st.fin && has_final() { if let Err(e) = self.finalize() { self.unwind(&mut f, e, floor)?; } }
@@ -863,6 +1038,42 @@ impl<'h> Vm<'h> {
             }
         }
     }
+    /// The method of the operator before `f.pc` answered `v`, in a frame that machine code began.
+    /// (Globals the operator reads are in the scratch registers: see `jit::objs::hold`.)
+    #[cold]
+    fn op_answer(&mut self, f: &mut Frame, v: Val) -> R<()> {
+        let op = f.code.ops()[f.pc - 1];
+        let (a, b) = match op {
+            Op::Add { a, b, .. } | Op::Sub { a, b, .. } | Op::Mul { a, b, .. } | Op::IAdd { a, b, .. } | Op::Bin { a, b, .. } | Op::IBin { a, b, .. } | Op::Cmp { a, b, .. } | Op::JCmp { a, b, .. } => (a, b),
+            Op::WithExit { d, .. } => { self.put(f, d, Val::bool(false)); return Ok(()) }
+            Op::GetAttr { d, .. } | Op::GetItem { d, .. } | Op::WithEnter { d, .. } => { if self.st.looking != 0 { f.code.note_result(f.pc - 1, &v) } self.put(f, d, v); return Ok(()) }
+            _ => return Ok(()),
+        };
+        let mut free = f.code.code().nregs - crate::comp::SCRATCH;
+        let mut operand = |r: u16| if r >= CONST && r < GLOBAL { f.code.consts[(r - CONST) as usize].clone() } else { let r = if r < CONST { r } else { free += 1; free - 1 }; f.regs[r as usize].clone() };
+        let (x, y) = (operand(a), operand(b));
+        let (rest, v) = (matches!(v, Val::NotImpl), v);
+        let v = match op {
+            Op::Cmp { op, .. } | Op::JCmp { op, .. } => {
+                // (without `__ne__` it was `__eq__` that answered)
+                let not = op == CmpOp::Ne && self.dunder(&x, s::__ne__).is_none();
+                let v = if rest { self.compare_rest(if not { CmpOp::Eq } else { op }, &x, &y)? } else { v };
+                if not { Val::bool(!self.truth(&v)?) } else { v }
+            }
+            _ if !rest => v,
+            _ => {
+                let (o, inplace) = match op { Op::Sub { .. } => (BinOp::Sub, false), Op::Mul { .. } => (BinOp::Mul, false), Op::Bin { op, .. } => (op, false), Op::IBin { op, .. } => (op, true), Op::IAdd { .. } => (BinOp::Add, true), _ => (BinOp::Add, false) };
+                let own = inplace && self.dunder(&x, crate::ops::dunders(o).2).is_some();
+                self.inst_binop_from(o, &x, &y, inplace, if own { 1 } else { 2 })?
+            }
+        };
+        match op {
+            Op::JCmp { want, t, .. } => if self.truth(&v)? == want { f.pc = t as usize },
+            Op::Add { d, .. } | Op::Sub { d, .. } | Op::Mul { d, .. } | Op::IAdd { d, .. } | Op::Bin { d, .. } | Op::IBin { d, .. } | Op::Cmp { d, .. } => { if self.st.looking != 0 { f.code.note_result(f.pc - 1, &v) } self.put(f, d, v) }
+            _ => {}
+        }
+        Ok(())
+    }
     #[cold]
     fn profile_call(&mut self, co: &CodeRt) {
         let st = &mut self.st;
@@ -883,30 +1094,65 @@ impl<'h> Vm<'h> {
         if let Some(up) = self.st.frames.pop() { let old = std::mem::replace(f, up); self.recycle(old) }
     }
     #[inline]
-    fn put(&mut self, f: &mut Frame, d: u16, v: Val) {
+    pub fn put(&mut self, f: &mut Frame, d: u16, v: Val) {
         if d < CONST { f.regs[d as usize].put(v) } else { self.st.mods[f.code.module as usize].g[(d - GLOBAL) as usize] = v }
     }
 
     /// Find a handler for `e`, leaving frames until one has it (then `Ok`). Frames at `floor`
     /// and below belong to the native caller: `Err` gives the exception to it.
+    /// Add a line to the traceback of `e`.
+    fn untraced(&self, x: &Val) -> bool { matches!(x, Val::Inst(i) if matches!(&i.load, Load::Exc(d) if d.borrow().tb.is_empty())) }
+    fn trace_note(&mut self, e: &Er, co: &CodeRt, name: String, (l, col): (u32, u32)) {
+        let Er::Exc(Val::Inst(i)) = e else { return };
+        let Load::Exc(d) = &i.load else { return };
+        if co.module == 0 && co.unit.turn == self.st.turn { self.st.trace.push((l, col)) }
+        let mut d = d.borrow_mut();
+        if d.tb.len() < 2000 { d.tb.push((Rc::new(PStr::new(name)), l, if co.module == 0 && co.unit.turn != 0 { OLD_TEXT | co.unit.turn } else { co.module })) }
+    }
+    /// `e` leaves the generator expressions that run in this frame: to the reader they are frames
+    /// of their own. Returns the position in the frame itself.
+    #[cold]
+    fn leave_inner(&mut self, co: &CodeRt, at: usize, mut pos: (u32, u32), e: &mut Box<Er>, fresh: bool) -> (u32, u32) {
+        // (the instruction after the end takes the item: a name that has no value fails only there)
+        let late = fresh && self.is_exc(e, s::NameError);
+        let mut on: Vec<_> = co.code().inner.iter().filter(|x| x.start as usize <= at && (at < x.end as usize || late && at == x.end as usize)).collect();
+        on.sort_by_key(|x| x.end - x.start);
+        for x in on {
+            self.trace_note(e, co, "<genexpr>".into(), if at == x.end as usize { x.elt } else { pos });
+            pos = (x.line, x.col);
+            if self.is_exc(e, s::StopIteration) { if let Er::Exc(v) = &**e { *e = self.not_stop("generator", "StopIteration", v.clone()) } }
+        }
+        pos
+    }
+    /// `e` was raised at instruction `at` of `co`: note that place. `f`: the frame that knows which
+    /// exceptions are handled now.
+    pub fn mark(&mut self, e: &mut Box<Er>, co: &Rc<CodeRt>, at: usize, f: &Frame) {
+        let c = co.code();
+        let Er::Exc(x) = &**e else { return };
+        let mut fresh = false;
+        if let Val::Inst(i) = x { if let Load::Exc(d) = &i.load {
+            fresh = d.borrow().tb.is_empty();
+            if fresh {
+                if self.st.thrown.0 != x.address() { Self::first_context(x, self.handled(f)) } else if !self.st.thrown.1 { if let Some(c) = f.excs.last() { set_context_to(x, c) } }
+            }
+            // (it is an address: another exception can get it later)
+            self.st.thrown.0 = 0;
+            if fresh { self.st.trace.clear() }
+        } }
+        let pos = c.lines.get(at).copied().unwrap_or((0, 0));
+        let pos = if c.inner.is_empty() { pos } else { self.leave_inner(co, at, pos, e, fresh) };
+        // (a bare `raise` adds no entry)
+        if !matches!(c.ops.get(at), Some(Op::RaiseBare | Op::Reraise { .. })) || matches!(&**e, Er::Exc(x) if self.untraced(x)) { self.trace_note(e, co, if co.idx == co.unit.main { "<module>".into() } else { c.name_text(&self.st.names) }, pos) }
+    }
     #[cold]
     #[inline(never)]
-    fn unwind(&mut self, f: &mut Box<Frame>, mut e: Box<Er>, floor: usize) -> R<bool> {
+    pub fn unwind(&mut self, f: &mut Box<Frame>, mut e: Box<Er>, floor: usize) -> R<bool> {
         loop {
             let co = f.code.clone();
             let c = co.code();
             let at = f.pc.saturating_sub(1);
+            self.mark(&mut e, &co, at, f);
             if let Er::Exc(x) = &*e {
-                if let Val::Inst(i) = x { if let Load::Exc(d) = &i.load {
-                    let fresh = d.borrow().tb.is_empty();
-                    if fresh { self.set_context(x, f) }
-                    let q = Rc::new(PStr::new(if co.idx == co.unit.main { "<module>".into() } else { c.name_text(&self.st.names) }));
-                    let (l, col) = c.lines.get(at).copied().unwrap_or((0, 0));
-                    if fresh { self.st.trace.clear() }
-                    if co.module == 0 && co.unit.turn == self.st.turn { self.st.trace.push((l, col)) }
-                    let mut d = d.borrow_mut();
-                    if d.tb.len() < 2000 { d.tb.push((q, l, if co.module == 0 && co.unit.turn != 0 { OLD_TEXT | co.unit.turn } else { co.module })) }
-                } }
                 let h = c.handlers.iter().filter(|h| (h.start as usize) <= at && at < h.end as usize).max_by_key(|h| h.depth);
                 if let Some(h) = h {
                     f.excs.truncate(h.handling as usize);
@@ -923,9 +1169,7 @@ impl<'h> Vm<'h> {
                 let bad = if self.is_exc(&e, s::StopIteration) { Some("StopIteration") } else if g.kind == Bt::AsyncGen && self.is_exc(&e, s::StopAsyncIteration) { Some("StopAsyncIteration") } else { None };
                 if let (Some(b), Er::Exc(x)) = (bad, &*e) {
                     let x = x.clone();
-                    let k = gen_word(g.kind);
-                    e = self.error(s::RuntimeError, &format!("{k} raised {b}"));
-                    if let Er::Exc(Val::Inst(i)) = &*e { if let Load::Exc(d) = &i.load { let mut d = d.borrow_mut(); d.cause = Some(x.clone()); d.context = Some(x); d.suppress = true } }
+                    e = self.not_stop(gen_word(g.kind), b, x);
                 }
             }
             let entry = matches!(f.ret, Ret::Entry);
@@ -934,10 +1178,35 @@ impl<'h> Vm<'h> {
         }
     }
 
+    /// `x`, an exception of the iterator protocol, left a generator.
+    fn not_stop(&mut self, kind: &str, name: &str, x: Val) -> Box<Er> {
+        let e = self.error(s::RuntimeError, &format!("{kind} raised {name}"));
+        if let Er::Exc(Val::Inst(i)) = &*e { if let Load::Exc(d) = &i.load { let mut d = d.borrow_mut(); d.cause = Some(x.clone()); d.context = Some(x); d.suppress = true } }
+        e
+    }
+    /// One more item for `sum`. Floats add with a compensation term, as CPython 3.12+ does.
+    pub fn sum_item(&mut self, acc: &Val, v: &Val, lost: &mut f64) -> R<Val> {
+        if let Val::Float(x) = acc {
+            let x = x.get();
+            match v {
+                Val::Float(y) => { let y = y.get(); let t = x + y; *lost += if x.abs() >= y.abs() { (x - t) + y } else { (y - t) + x }; return Ok(Val::float(t)) }
+                Val::Int(y) => return Ok(Val::float(x + *y as f64)),
+                Val::Bool(y) => return Ok(Val::float(x + y.get() as i64 as f64)),
+                _ => {}
+            }
+            if *lost != 0.0 && lost.is_finite() { let x = Val::float(x + *lost); *lost = 0.0; return self.binop(BinOp::Add, &x, v, false) }
+        }
+        self.binop(BinOp::Add, acc, v, false)
+    }
     /// Execute instructions until control goes back to native code or something unusual happens
     /// (`run` handles that). Plain calls, returns and generator loops change `f` right here.
-    fn step(&mut self, f: &mut Box<Frame>) -> R<Flow> {
+    /// `M`: `RUN`, `NOTE` (note types for the compiler) or `ONE` (a single instruction).
+    fn step<const M: u8>(&mut self, f: &mut Box<Frame>) -> R<Flow> {
+        // (which exception the frame handles is told once for each call of `step`)
+        let handles = !f.excs.is_empty();
+        let mut first = true;
         'frame: loop {
+        if M != ONE && !std::mem::take(&mut first) && (handles || !f.excs.is_empty()) { return Ok(Flow::Again) }
         let co = &f.code.clone();
         let code: &Code = co.code();
         let ops: &[Op] = &code.ops;
@@ -963,7 +1232,7 @@ impl<'h> Vm<'h> {
             }};
         }
         macro_rules! set {
-            ($d:expr, $v:expr) => {{ let d = $d; let v = $v; if d < CONST { f.regs[d as usize].put(v) } else { self.st.mods[module].g[(d - GLOBAL) as usize] = v } }};
+            ($d:expr, $v:expr) => {{ let d = $d; let v = $v; if M == NOTE { co.note_result(pc - 1, &v) } if d < CONST { f.regs[d as usize].put(v) } else { self.st.mods[module].g[(d - GLOBAL) as usize] = v } }};
         }
         macro_rules! arith {
             ($d:expr, $a:expr, $b:expr, $chk:ident, $op:tt, $bop:expr, $inp:expr) => {{
@@ -981,7 +1250,7 @@ impl<'h> Vm<'h> {
         macro_rules! enter {
             ($fl:expr) => {
                 match $fl {
-                    Flow::Push(nf) if self.st.depth < self.st.limit && self.st.prof.is_none() => {
+                    Flow::Push(nf) if M != ONE && self.st.depth < self.st.limit && self.st.prof.is_none() => {
                         self.st.depth += 1;
                         let old = std::mem::replace(f, nf);
                         self.st.frames.push(old);
@@ -991,7 +1260,18 @@ impl<'h> Vm<'h> {
                 }
             };
         }
+        #[cfg(feature = "jit")]
+        let mut done = false;
         loop {
+            #[cfg(feature = "jit")]
+            {
+                if M == ONE { if done { f.pc = pc; return Ok(Flow::Again) } done = true }
+                if M == NOTE {
+                    if self.st.looking <= 1 { self.st.looking = 0; f.pc = pc; return Ok(Flow::Again) }
+                    self.st.looking -= 1;
+                    self.note_op(f, co, pc);
+                }
+            }
             let op = ops[pc];
             pc += 1;
             self.st.fuel -= 1;
@@ -1013,7 +1293,7 @@ impl<'h> Vm<'h> {
                 Op::MakeCell { r } => { let v = std::mem::take(&mut f.regs[r as usize]); let c = CellObj::new(Val::Unbound); if !v.unbound() { c.set(v) } f.regs[r as usize] = Val::Cell(c) }
                 Op::LoadName { d, n } => {
                     let k = self.name_str(n);
-                    let v = f.ns.as_ref().and_then(|ns| ns.d.borrow().find_str(k.hash(), &k.s).map(|i| ns.d.borrow().e[i].v.clone()));
+                    let v = if let Some(o) = self.space(f) { f.pc = pc; let r = self.getitem(&o, &Val::Str(k)); tri!(self.catch(r, s::KeyError)) } else { f.ns.as_ref().and_then(|ns| ns.d.borrow().find_str(k.hash(), &k.s).map(|i| ns.d.borrow().e[i].v.clone())) };
                     let v = match v { Some(v) => v, None => {
                         let i = self.st.mods[module].slot(n);
                         let m = &self.st.mods[module];
@@ -1023,9 +1303,14 @@ impl<'h> Vm<'h> {
                     } };
                     set!(d, v);
                 }
-                Op::StoreName { a, n } => { let v = get!(a).clone(); let k = self.name_str(n); if let Some(ns) = &f.ns { ns.note(&v); let mut t = ns.d.borrow_mut(); let h = k.hash(); match t.find_str(h, &k.s) { Some(i) => t.e[i].v = v, None => t.push(h, Val::Str(k), v) } } }
+                Op::StoreName { a, n } => { let v = get!(a).clone(); let k = self.name_str(n); if let Some(o) = self.space(f) { f.pc = pc; tri!(self.setitem(&o, &Val::Str(k), v)) } else if let Some(ns) = &f.ns { ns.note(&v); let mut t = ns.d.borrow_mut(); let h = k.hash(); match t.find_str(h, &k.s) { Some(i) => t.e[i].v = v, None => t.push(h, Val::Str(k), v) } } }
                 Op::DelName { n } => { let k = self.name_str(n); let gone = f.ns.as_ref().and_then(|ns| ns.d.borrow_mut().del_str(&k.s)); if gone.is_none() { bail!(self.name_error::<()>(n).unwrap_err()) } }
-                Op::Check { r, n } => if f.regs[r as usize].unbound() { bail!(self.unbound_local::<()>(co, r, n).unwrap_err()) },
+                Op::Check { r, n } => if f.regs[r as usize].unbound() {
+                    // (in a generator expression it is a variable of the function around that)
+                    let at = pc as u32 - 1;
+                    if code.inner.iter().any(|x| x.start <= at && at < x.end) { let t = free_text(self.nm(n)); bail!(self.err::<()>(s::NameError, t).unwrap_err()) }
+                    bail!(self.unbound_local::<()>(co, r, n).unwrap_err())
+                },
                 Op::Unset { r } => if r < CONST { f.regs[r as usize] = Val::Unbound } else if r >= GLOBAL { self.st.mods[module].g[(r - GLOBAL) as usize] = Val::Unbound },
                 Op::DelGlobal { g } => {
                     let i = (g - GLOBAL) as usize;
@@ -1048,10 +1333,10 @@ impl<'h> Vm<'h> {
                         if let Val::Str(t) = get!(b).clone() {
                             let slot = if d < CONST { &mut f.regs[d as usize] } else { &mut self.st.mods[module].g[(d - GLOBAL) as usize] };
                             if let Val::Str(x) = slot { if let Some(x) = Rc::get_mut(x) {
-                                let grow = x.s.len() + t.s.len() > x.s.capacity();
-                                let n = x.s.len();
+                                let (n, m) = (x.s.len(), t.s.len());
+                                let grow = n + m > x.s.capacity();
                                 x.append(&t);
-                                if grow && n > 1 << 16 { f.pc = pc; tri!(sandbox::reserve(0).map_err(Box::<Er>::from)); tri!(self.tick(n as u64 / 64)) }
+                                if n + m > LONG { f.pc = pc; tri!(self.longer(n, m)); if grow { tri!(sandbox::reserve(0).map_err(Box::<Er>::from)); tri!(self.toil(n)) } }
                                 continue;
                             } }
                         }
@@ -1080,8 +1365,8 @@ impl<'h> Vm<'h> {
                     let v = match (get!(a), get!(b)) {
                         (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => Val::Bool(Flag::new(int_cmp(op, *x, *y))),
                         (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => Val::bool(float_cmp(op, x.get(), y.get())),
-                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => Val::bool(x.s == y.s),
-                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne => Val::bool(x.s != y.s),
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq && x.brief(y) => Val::bool(x.s == y.s),
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne && x.brief(y) => Val::bool(x.s != y.s),
                         (x, y) => { let (x, y) = (x.clone(), y.clone()); f.pc = pc; tri!(self.compare(op, &x, &y)) }
                     };
                     set!(d, v);
@@ -1090,8 +1375,8 @@ impl<'h> Vm<'h> {
                     let r = match (get!(a), get!(b)) {
                         (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => int_cmp(op, *x, *y),
                         (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => float_cmp(op, x.get(), y.get()),
-                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq => x.s == y.s,
-                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne => x.s != y.s,
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq && x.brief(y) => x.s == y.s,
+                        (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne && x.brief(y) => x.s != y.s,
                         (Val::None, y) if op == CmpOp::Is => y.is_none(),
                         (x, Val::None) if op == CmpOp::Is => x.is_none(),
                         (x, Val::None) if op == CmpOp::IsNot => !x.is_none(),
@@ -1112,7 +1397,24 @@ impl<'h> Vm<'h> {
                     set!(d, v);
                 }
                 Op::Jmp { t } => pc = t as usize,
-                Op::Loop { t } => { pc = t as usize; if self.st.fuel < 0 { tri!(self.refill()) } }
+                Op::Loop { t } => {
+                    let span = pc as i32 - t as i32;
+                    pc = t as usize;
+                    if self.st.fuel < 0 { tri!(self.refill()) }
+                    if cfg!(feature = "jit") && M != ONE {
+                        let h = co.heat.get().saturating_add(span);
+                        co.heat.set(h);
+                        #[cfg(feature = "jit")]
+                        if h > crate::jit::HOT {
+                            f.pc = pc;
+                            match self.hot_loop(f, pc)? {
+                                crate::jit::Hot::On => if (M == NOTE) != (self.st.looking > 0) { return Ok(Flow::Again) },
+                                crate::jit::Hot::Moved => { if (M == NOTE) != (self.st.looking > 0) { return Ok(Flow::Again) } continue 'frame }
+                                crate::jit::Hot::Flow(fl) => enter!(fl),
+                            }
+                        }
+                    }
+                }
                 Op::JT { a, t } => {
                     let v = match get!(a) { Val::Bool(b) => b.get(), Val::Int(n) => *n != 0, Val::None => false, v => { let v = v.clone(); f.pc = pc; tri!(self.truth(&v)) } };
                     if v { pc = t as usize }
@@ -1227,6 +1529,37 @@ impl<'h> Vm<'h> {
                     while let (Some(k), Some(v)) = (it.next(), it.next()) { tri!(self.dict_set(&o, k, v)) }
                     set!(d, Val::Dict(o));
                 }
+                Op::Eats { a, w, t } => if !crate::comp::is_eater(get!(a), w) { pc = t as usize },
+                Op::Sum { s, a } => {
+                    let s = s as usize;
+                    let sum = match (&f.regs[s], get!(a)) { (Val::Int(x), Val::Int(y)) => x.checked_add(*y), (Val::Int(x), Val::Bool(y)) => x.checked_add(y.get() as i64), _ => None };
+                    if let Some(z) = sum { f.regs[s] = Val::Int(z); continue }
+                    let v = get!(a).clone();
+                    let acc = std::mem::take(&mut f.regs[s]);
+                    let mut lost = if let Val::Float(x) = &f.regs[s + 1] { x.get() } else { 0.0 };
+                    f.pc = pc;
+                    f.regs[s] = tri!(self.sum_item(&acc, &v, &mut lost));
+                    f.regs[s + 1] = Val::float(lost);
+                }
+                Op::SumEnd { d, s } => {
+                    let v = match (&f.regs[s as usize], &f.regs[s as usize + 1]) { (Val::Float(x), Val::Float(y)) if y.get() != 0.0 && y.get().is_finite() => Val::float(x.get() + y.get()), (x, _) => x.clone() };
+                    set!(d, v);
+                }
+                Op::Best { s, a, max } => {
+                    let v = get!(a).clone();
+                    let better = match (&f.regs[s as usize], &v) {
+                        (Val::Unbound, _) => true,
+                        (Val::Int(x), Val::Int(y)) => if max { x < y } else { y < x },
+                        (Val::Float(x), Val::Float(y)) => if max { x.get() < y.get() } else { y.get() < x.get() },
+                        (x, y) => { let x = x.clone(); f.pc = pc; if max { let r = tri!(self.compare(CmpOp::Gt, y, &x)); tri!(self.truth(&r)) } else { tri!(self.lt(y, &x)) } }
+                    };
+                    if better { f.regs[s as usize].put(v) }
+                }
+                Op::BestEnd { d, s, b, max } => {
+                    let v = match &f.regs[s as usize] { Val::Unbound => get!(b).clone(), v => v.clone() };
+                    if v.unbound() { bail!(self.error(s::ValueError, if max { "max() iterable argument is empty" } else { "min() iterable argument is empty" })) }
+                    set!(d, v);
+                }
                 Op::ListAppend { l, a } => { let v = get!(a).clone(); if let Val::List(l) = &f.regs[l as usize] { l.v.borrow_mut().push(v) } }
                 Op::SetAdd { l, a } => { let v = get!(a).clone(); if let Val::Set(o) = f.regs[l as usize].clone() { f.pc = pc; tri!(self.set_add(&o, v)); } }
                 Op::DictPut { d, k, v } => { let (k, v) = (get!(k).clone(), get!(v).clone()); if let Val::Dict(o) = f.regs[d as usize].clone() { f.pc = pc; tri!(self.dict_set(&o, k, v)) } }
@@ -1243,27 +1576,29 @@ impl<'h> Vm<'h> {
                 Op::SetUpdate { l, a } => { let v = get!(a).clone(); if let Val::Set(o) = f.regs[l as usize].clone() { f.pc = pc; tri!(self.set_update(&o, &v)) } }
                 Op::DictMerge { d, a, call } => {
                     let v = get!(a).clone();
-                    if let Val::Dict(o) = f.regs[d as usize].clone() {
-                        f.pc = pc;
-                        if call {
-                            let Some(t) = tri!(self.mapping_items(&v)) else { let t = self.type_name(&v); bail!(self.error(s::TypeError, &format!("argument after ** must be a mapping, not {t}"))) };
-                            for (k, v) in t {
-                                let Some(ks) = k.as_str().cloned() else { bail!(self.error(s::TypeError, "keywords must be strings")) };
-                                if o.d.borrow().get_str(&ks.s).is_some() { bail!(self.error(s::TypeError, &format!("got multiple values for keyword argument '{}'", ks.s))) }
-                                tri!(self.dict_set(&o, k, v));
-                            }
-                        } else if !tri!(self.dict_copy(&o, &v)) {
-                            let Some(t) = tri!(self.mapping_items(&v)) else { let t = self.type_name(&v); bail!(self.error(s::TypeError, &format!("'{t}' object is not a mapping"))) };
-                            for (k, v) in t { tri!(self.dict_set(&o, k, v)) }
-                        }
-                    }
+                    if let Val::Dict(o) = f.regs[d as usize].clone() { f.pc = pc; tri!(self.merge_into(&o, &v, call)) }
                 }
                 Op::ListToTuple { d, a } => { let v = if let Val::List(l) = &f.regs[a as usize] { std::mem::take(&mut *l.v.borrow_mut()) } else { vec![] }; set!(d, Val::tuple(v)) }
 
                 Op::Call { d, s, n } => {
                     f.pc = pc;
                     if self.st.fuel < 0 { tri!(self.refill()) }
+                    #[cfg(feature = "jit")]
+                    if M != ONE { if let Val::Func(func) = &f.regs[s as usize] {
+                        let h = func.code.heat.get().saturating_add(12);
+                        func.code.heat.set(h);
+                        if h > crate::jit::HOT && func.code.code().simple && func.code.code().npos == n {
+                            let func = func.clone();
+                            match self.hot_call(f, d, s as usize + 1, n as usize, &func)? {
+                                // (the same call again, in the other mode)
+                                crate::jit::Hot::On => if (M == NOTE) != (self.st.looking > 0) { self.st.fuel += 1; f.pc = pc - 1; return Ok(Flow::Again) },
+                                crate::jit::Hot::Moved => { if (M == NOTE) != (self.st.looking > 0) { return Ok(Flow::Again) } continue 'frame }
+                                crate::jit::Hot::Flow(fl) => enter!(fl),
+                            }
+                        }
+                    } }
                     if let Some(fl) = tri!(self.op_call(f, co, d, s, n as usize, 1, NO_KW)) { enter!(fl) }
+                    if M == NOTE { co.note_result(pc - 1, get!(d)) }
                 }
                 Op::CallKw { d, s, n, kw } => {
                     f.pc = pc;
@@ -1305,7 +1640,8 @@ impl<'h> Vm<'h> {
                         continue;
                     }
                     let o = std::mem::take(&mut f.regs[si]);
-                    let v = tri!(self.call_method(&o, name, &f.regs[si + 1..si + 1 + n as usize], NO_KW));
+                    let a = &f.regs[si + 1..si + 1 + n as usize];
+                    let v = tri!(self.call_method(&o, name, a, NO_KW));
                     drop(o);
                     set!(d, v);
                 }
@@ -1334,7 +1670,7 @@ impl<'h> Vm<'h> {
                     f.pc = pc;
                     if self.st.prof.is_none() {
                         match f.ret {
-                            Ret::Reg(d) => { self.st.depth -= 1; self.pop_frame(f); self.put(f, d, v) }
+                            Ret::Reg(d) => { self.st.depth -= 1; self.pop_frame(f); if M == NOTE { f.code.note_result(f.pc.wrapping_sub(1), &v) } self.put(f, d, v) }
                             Ret::For(_, t) => {
                                 self.st.depth -= 1;
                                 if let Some(g) = &f.gen { g.state.set(GenState::Done) }
@@ -1374,7 +1710,11 @@ impl<'h> Vm<'h> {
                     f.pc = pc;
                     if let Some(g) = &f.gen { g.sub.set(false) }
                     self.st.agen_item = false;
-                    match tri!(self.step_sub(&it, sent, throw)) {
+                    let thrown = throw.is_some();
+                    let r = self.step_sub(&it, sent, throw);
+                    // what was thrown in and comes out again: the exception that is handled here is its context
+                    if let (true, Err(e), Some(c)) = (thrown, &r, f.excs.last()) { if let Er::Exc(x) = &**e { set_context_to(x, c) } }
+                    match tri!(r) {
                         Some(v) => { f.pc = pc - 1; if let Some(g) = &f.gen { g.sub.set(true) } self.st.agen_item = false; return Ok(Flow::Yield(v)) }
                         None => { let v = std::mem::take(&mut self.st.retval); set!(d, v) }
                     }
@@ -1424,6 +1764,12 @@ impl<'h> Vm<'h> {
                             }
                         }
                         // (at the depth limit `next` raises and leaves the generator as it was)
+                        #[cfg(feature = "jit")]
+                        Val::Gen(g) if g.code.gen_unit.get() != 0 && g.state.get() == GenState::Suspended && g.kind == Bt::Generator => {
+                            let g = g.clone();
+                            f.pc = pc;
+                            match tri!(self.next(&Val::Gen(g))) { Some(v) => Some(v), None => { pc = t as usize; continue } }
+                        }
                         Val::Gen(g) if g.kind == Bt::Generator && matches!(g.state.get(), GenState::New | GenState::Suspended) && self.st.depth < self.st.limit => {
                             let g = g.clone();
                             let fr = g.frame.borrow_mut().take();
@@ -1446,7 +1792,7 @@ impl<'h> Vm<'h> {
                 Op::ForPair { a, b, it, t } => {
                     let p = match &f.regs[it as usize] { Val::Iter(i) => self.pair(i), _ => Pair::Slow };
                     match p {
-                        Pair::Two(x, y) => { set!(a, x); set!(b, y) }
+                        Pair::Two(x, y) => { #[cfg(feature = "jit")] if M == NOTE { self.note_outs(co, pc - 1, &[x.tag(), y.tag()]) } set!(a, x); set!(b, y) }
                         Pair::End => { pc = t as usize; continue }
                         Pair::Slow => {
                             let i = f.regs[it as usize].clone();
@@ -1472,6 +1818,8 @@ impl<'h> Vm<'h> {
                         _ => false,
                     };
                     if !fast { f.pc = pc; let xs = tri!(self.unpack(&v, n)); for (i, x) in xs.into_iter().enumerate() { f.regs[s + i] = x } }
+                    #[cfg(feature = "jit")]
+                    if M == NOTE { let t: Vec<u8> = f.regs[s..s + n].iter().map(Val::tag).collect(); self.note_outs(co, pc - 1, &t) }
                 }
                 Op::UnpackEx { s, before, after, a } => {
                     let v = get!(a).clone();
@@ -1529,6 +1877,11 @@ impl<'h> Vm<'h> {
                 Op::Reraise { a } => { f.pc = pc; let e = f.regs[a as usize].clone(); return Err(Box::new(Er::Exc(e))) }
                 Op::AssertFail { a } => { let v = get!(a).clone(); f.pc = pc; let args = if v.unbound() { vec![] } else { vec![v] }; let e = self.exc(s::AssertionError, args); return Err(Box::new(Er::Exc(e))) }
                 Op::ExcMatch { d, e, t } => { let (e, t) = (get!(e).clone(), get!(t).clone()); f.pc = pc; let r = tri!(self.exc_match(&e, &t)); set!(d, Val::Bool(Flag::new(r))) }
+                Op::ExcJoin { d, e, r, l } => {
+                    let (e, r, l) = (get!(e).clone(), f.regs[r as usize].clone(), get!(l).clone());
+                    f.pc = pc;
+                    f.regs[d as usize] = tri!(self.exc_join(&e, r, &l));
+                }
                 Op::ExcStar { d, e, t } => {
                     let (x, t) = (f.regs[e as usize].clone(), get!(t).clone());
                     f.pc = pc;
@@ -1536,8 +1889,8 @@ impl<'h> Vm<'h> {
                     f.regs[e as usize] = rest;
                     set!(d, m);
                 }
-                Op::PushExc { a } => { let e = f.regs[a as usize].clone(); f.excs.push(e) }
-                Op::PopExc => { f.excs.pop(); }
+                Op::PushExc { a } => { let e = f.regs[a as usize].clone(); f.excs.push(e); f.pc = pc; return Ok(Flow::Again) }
+                Op::PopExc => { f.excs.pop(); f.pc = pc; return Ok(Flow::Again) }
                 Op::WithEnter { d, m } => {
                     let o = f.regs[m as usize].clone();
                     f.pc = pc;
@@ -1635,22 +1988,28 @@ impl<'h> Vm<'h> {
         }
     }
 
+    /// One instruction of `f`, for machine code.
+    #[cfg(feature = "jit")]
+    pub fn single(&mut self, f: &mut Box<Frame>) -> R<Flow> {
+        let at = f.pc;
+        loop {
+            let r = self.step::<ONE>(f)?;
+            // (again: it bound a global first)
+            if matches!(r, Flow::Again) && f.pc == at { continue }
+            return Ok(r);
+        }
+    }
+
     #[cold]
     /// Bind a global that has no value yet, or fail with NameError.
     fn missing_global(&mut self, m: usize, n: Sym) -> R<()> {
-        if self.st.globals_taken {
-            // a name that only `globals()[...] = ...` made
-            let k = self.nm(n).to_string();
-            let v = self.st.mods[m].dict.as_ref().and_then(|d| d.d.borrow().get_str(&k).cloned());
-            if let Some(v) = v { self.st.mods[m].set(n, v); return Ok(()) }
-        }
         if let Some(v) = crate::mods::provided(self, m as u32, n)? { self.st.mods[m].set(n, v); return Ok(()) }
         self.name_error(n)
     }
 
     /// `(type, value, traceback)` of an exception, or three Nones.
     pub fn exc_info(&mut self, e: &Val) -> [Val; 3] {
-        match e { Val::Inst(i) => [Val::Class(i.cls()), e.clone(), Val::other(Other::Traceback(e.clone()))], _ => [Val::None, Val::None, Val::None] }
+        match e { Val::Inst(i) => [Val::Class(i.cls()), e.clone(), Val::other(Other::Traceback(e.clone(), 0))], _ => [Val::None, Val::None, Val::None] }
     }
 
     /// A call instruction: callee in register `s`, `n` arguments from `s + off`.
@@ -1709,6 +2068,286 @@ impl<'h> Vm<'h> {
     }
 }
 
+impl Vm<'_> {
+    /// `{**v}` into `o`; `call`: the keywords of a call.
+    fn merge_into(&mut self, o: &Rc<DictObj>, v: &Val, call: bool) -> R<()> {
+        if !call && (self.dict_copy(o, v)? || self.dict_merge(o, v)?) { return Ok(()) }
+        if let Val::Dict(t) = v { if t.d.borrow().iter().next().is_none() { return Ok(()) } }
+        // (an error of its own `__getattr__` goes on)
+        if let Val::Inst(_) = v { self.getattr_opt(v, s::keys)?; }
+        let Some(t) = self.mapping_items(v)? else {
+            let t = self.type_name(v);
+            return Err(self.error(s::TypeError, &if call { format!("argument after ** must be a mapping, not {t}") } else { format!("'{t}' object is not a mapping") }));
+        };
+        for (k, v) in t {
+            if call {
+                let Some(ks) = k.as_str() else { return Err(self.error(s::TypeError, "keywords must be strings")) };
+                if o.d.borrow().get_str(&ks.s).is_some() { return Err(self.error(s::TypeError, &format!("got multiple values for keyword argument '{}'", ks.s))) }
+            }
+            self.dict_set(o, k, v)?;
+        }
+        Ok(())
+    }
+}
+
+/// What became of an instruction that machine code asked for.
+#[cfg(feature = "jit")]
+pub enum Sure { /// Its result.
+    Val(Val), Two(Val, Val), /// No result: go on.
+    Next, /// Go to its target.
+    Jump, /// It needs the frame: the interpreter does it.
+    Frame }
+#[cfg(feature = "jit")]
+impl Vm<'_> {
+    /// Do what `op` does, with its operands in `a` (they stay), as `step` does it.
+    pub fn sure(&mut self, co: &Rc<CodeRt>, op: Op, a: &[Val]) -> R<Sure> {
+        let v = match op {
+            Op::Call { .. } | Op::CallMethod { .. } | Op::CallKw { .. } | Op::CallEx { .. } => return self.sure_call(co, op, a),
+            Op::GetAttr { n, .. } => self.getattr(&a[0], n)?,
+            Op::SetAttr { n, .. } => { self.sure_set(&a[0], n, &a[1])?; return Ok(Sure::Next) }
+            Op::DelAttr { n, .. } => { self.delattr(&a[0], n)?; return Ok(Sure::Next) }
+            Op::GetItem { .. } => {
+                let v = match (&a[0], &a[1]) {
+                    (Val::List(l), Val::Int(i)) => { let l = l.v.borrow(); let k = if *i < 0 { *i + l.len() as i64 } else { *i }; l.get(k as usize).cloned() }
+                    (Val::Tuple(l), Val::Int(i)) => { let k = if *i < 0 { *i + l.len() as i64 } else { *i }; l.get(k as usize).cloned() }
+                    (Val::Dict(t), Val::Str(k)) => { let t = t.d.borrow(); t.find_str(k.hash(), &k.s).map(|i| t.e[i].v.clone()) }
+                    _ => None,
+                };
+                match v { Some(v) => v, None => self.getitem(&a[0], &a[1])? }
+            }
+            Op::SetItem { .. } => {
+                if let (Val::List(l), Val::Int(i)) = (&a[0], &a[1]) {
+                    l.note(&a[2]);
+                    let mut b = l.v.borrow_mut();
+                    let k = if *i < 0 { *i + b.len() as i64 } else { *i };
+                    if let Some(x) = b.get_mut(k as usize) { let old = std::mem::replace(x, a[2].clone()); drop(b); drop(old); return Ok(Sure::Next) }
+                }
+                self.setitem(&a[0], &a[1], a[2].clone())?;
+                return Ok(Sure::Next);
+            }
+            Op::DelItem { .. } => { self.delitem(&a[0], &a[1])?; return Ok(Sure::Next) }
+            Op::Add { .. } => self.sure_sum(BinOp::Add, &a[0], &a[1], false)?,
+            Op::Sub { .. } => self.sure_sum(BinOp::Sub, &a[0], &a[1], false)?,
+            Op::Mul { .. } => self.sure_sum(BinOp::Mul, &a[0], &a[1], false)?,
+            // (a long text grows in place there)
+            Op::IAdd { .. } if matches!((&a[0], &a[1]), (Val::Str(x), Val::Str(_)) if x.s.len() > 1000) => return Ok(Sure::Frame),
+            Op::IAdd { .. } => self.sure_sum(BinOp::Add, &a[0], &a[1], true)?,
+            Op::Bin { op, .. } => self.sure_sum(op, &a[0], &a[1], false)?,
+            Op::IBin { op, .. } => self.sure_sum(op, &a[0], &a[1], true)?,
+            Op::Un { op, .. } => match (op, &a[0]) {
+                (UnOp::Neg, Val::Int(n)) if *n != i64::MIN => Val::Int(-n),
+                (UnOp::Neg, Val::Float(x)) => Val::float(-x.get()),
+                (op, v) => self.unary(op, v)?,
+            },
+            Op::Cmp { op, .. } => match (&a[0], &a[1]) {
+                (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => Val::bool(int_cmp(op, *x, *y)),
+                (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => Val::bool(float_cmp(op, x.get(), y.get())),
+                (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq && x.brief(y) => Val::bool(x.s == y.s),
+                (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne && x.brief(y) => Val::bool(x.s != y.s),
+                (x, y) => self.compare(op, x, y)?,
+            },
+            Op::JCmp { op, want, .. } => {
+                let r = match (&a[0], &a[1]) {
+                    (Val::Int(x), Val::Int(y)) if (op as u8) < CmpOp::In as u8 => int_cmp(op, *x, *y),
+                    (Val::Float(x), Val::Float(y)) if (op as u8) < CmpOp::Is as u8 => float_cmp(op, x.get(), y.get()),
+                    (Val::Str(x), Val::Str(y)) if op == CmpOp::Eq && x.brief(y) => x.s == y.s,
+                    (Val::Str(x), Val::Str(y)) if op == CmpOp::Ne && x.brief(y) => x.s != y.s,
+                    (x, y) => { let v = self.compare(op, x, y)?; self.truth(&v)? }
+                };
+                return Ok(if r == want { Sure::Jump } else { Sure::Next });
+            }
+            Op::JT { .. } | Op::JF { .. } => { let r = self.truth(&a[0])?; return Ok(if r == matches!(op, Op::JT { .. }) { Sure::Jump } else { Sure::Next }) }
+            Op::Not { .. } => Val::bool(!self.truth(&a[0])?),
+            Op::SetAdd { .. } => { if let Val::Set(o) = &a[0] { self.set_add(o, a[1].clone())?; } return Ok(Sure::Next) }
+            Op::DictPut { .. } => { if let Val::Dict(o) = &a[0] { self.dict_set(o, a[1].clone(), a[2].clone())? } return Ok(Sure::Next) }
+            Op::DictMerge { call, .. } => { if let Val::Dict(o) = &a[0] { self.merge_into(o, &a[1], call)? } return Ok(Sure::Next) }
+            Op::ListExtend { .. } => {
+                let xs = match self.collect(&a[1]) {
+                    Ok(xs) => xs,
+                    Err(e) if self.is_exc(&e, s::TypeError) && !self.is_iterable(&a[1]) => { let t = self.type_name(&a[1]); return Err(self.error(s::TypeError, &format!("Value after * must be an iterable, not {t}"))) }
+                    Err(e) => return Err(e),
+                };
+                if let Val::List(l) = &a[0] { l.v.borrow_mut().extend(xs) }
+                return Ok(Sure::Next);
+            }
+            Op::GetIter { .. } => match &a[0] {
+                Val::List(l) => Val::iter(It::List(l.clone(), 0)),
+                Val::Range(r) => Val::iter(It::Range(r.start, r.step, r.len())),
+                v => self.iter(v)?,
+            },
+            Op::Format { conv, .. } => match (&a[0], &a[1], conv) {
+                (Val::Str(x), Val::Str(p), 0) if p.s.is_empty() => Val::Str(x.clone()),
+                (Val::Int(n), Val::Str(p), 0) if p.s.is_empty() => { let mut b = String::with_capacity(20); push_int(&mut b, *n); Val::string(b) }
+                (v, p, _) => self.format_conv(v, p, conv)?,
+            },
+            Op::ForIter { .. } => match self.next(&a[0])? { Some(v) => v, None => return Ok(Sure::Jump) },
+            Op::ForPair { .. } => {
+                let p = match &a[0] { Val::Iter(i) => self.pair(i), _ => Pair::Slow };
+                match p {
+                    Pair::Two(x, y) => return Ok(Sure::Two(x, y)),
+                    Pair::End => return Ok(Sure::Jump),
+                    Pair::Slow => { let Some(v) = self.next(&a[0])? else { return Ok(Sure::Jump) }; return self.sure_two(&v) }
+                }
+            }
+            Op::Unpack { n: 2, .. } => return self.sure_two(&a[0]),
+            _ => return Ok(Sure::Frame),
+        };
+        Ok(Sure::Val(v))
+    }
+    fn sure_two(&mut self, v: &Val) -> R<Sure> {
+        let two = match v {
+            Val::Tuple(t) if t.len() == 2 => Some((t[0].clone(), t[1].clone())),
+            Val::List(l) => match &l.v.borrow()[..] { [x, y] => Some((x.clone(), y.clone())), _ => None },
+            _ => None,
+        };
+        let (x, y) = match two { Some(p) => p, None => { let mut xs = self.unpack(v, 2)?.into_iter(); (xs.next().unwrap_or_default(), xs.next().unwrap_or_default()) } };
+        Ok(Sure::Two(x, y))
+    }
+    fn sure_set(&mut self, o: &Val, n: Sym, v: &Val) -> R<()> {
+        if let Val::Inst(i) = o {
+            let c = i.cls();
+            let fl = c.flags.get();
+            if c.cache_ver.get() == self.st.class_ver && fl.desc >> (n & 63) & 1 == 0 && !fl.setattr {
+                let mut old = None;
+                if let Attrs::Vec(xs) = &mut *i.attrs.borrow_mut() { if let Some(x) = xs.iter_mut().find(|x| x.0 == n) { i.note(v); old = Some(std::mem::replace(&mut x.1, v.clone())) } }
+                if old.is_some() { return Ok(()) }
+            }
+        }
+        self.setattr(o, n, v.clone())
+    }
+    /// An operator on two values, as `step` does it.
+    fn sure_sum(&mut self, op: BinOp, x: &Val, y: &Val, inplace: bool) -> R<Val> {
+        Ok(match (op, x, y) {
+            (BinOp::Add, Val::Int(a), Val::Int(b)) if a.checked_add(*b).is_some() => Val::Int(a + b),
+            (BinOp::Sub, Val::Int(a), Val::Int(b)) if a.checked_sub(*b).is_some() => Val::Int(a - b),
+            (BinOp::Mul, Val::Int(a), Val::Int(b)) if a.checked_mul(*b).is_some() => Val::Int(a * b),
+            (BinOp::Add | BinOp::Sub | BinOp::Mul, Val::Float(_) | Val::Int(_), Val::Float(_)) | (BinOp::Add | BinOp::Sub | BinOp::Mul, Val::Float(_), Val::Int(_)) => {
+                let f = |v: &Val| match v { Val::Float(x) => x.get(), Val::Int(n) => *n as f64, _ => 0.0 };
+                let (a, b) = (f(x), f(y));
+                Val::float(match op { BinOp::Add => a + b, BinOp::Sub => a - b, _ => a * b })
+            }
+            (BinOp::Div, Val::Float(x), Val::Float(y)) if y.get() != 0.0 => Val::float(x.get() / y.get()),
+            (BinOp::Div, Val::Int(x), Val::Int(y)) if *y != 0 && x.unsigned_abs() < 1 << 53 && y.unsigned_abs() < 1 << 53 => Val::float(*x as f64 / *y as f64),
+            (BinOp::FloorDiv, Val::Int(x), Val::Int(y)) if *y > 0 => Val::Int(x.div_euclid(*y)),
+            (BinOp::Mod, Val::Int(x), Val::Int(y)) if *y > 0 => Val::Int(x.rem_euclid(*y)),
+            (BinOp::And, Val::Int(x), Val::Int(y)) => Val::Int(x & y),
+            (BinOp::Or, Val::Int(x), Val::Int(y)) => Val::Int(x | y),
+            (BinOp::Xor, Val::Int(x), Val::Int(y)) => Val::Int(x ^ y),
+            (BinOp::Shr, Val::Int(x), Val::Int(y)) if *y >= 0 => Val::Int(x >> (*y).min(63)),
+            _ => self.binop(op, x, y, inplace)?,
+        })
+    }
+    fn sure_call(&mut self, co: &Rc<CodeRt>, op: Op, a: &[Val]) -> R<Sure> {
+        if self.st.fuel < 0 { self.refill()? }
+        match op {
+            Op::Call { .. } => self.call_here(&a[0], None, &a[1..], NO_KW),
+            Op::CallKw { kw, .. } => {
+                let names = &co.code().kwnames[kw as usize];
+                let np = a.len() - 1 - names.len();
+                for (i, k) in names.iter().enumerate() { if names[..i].contains(k) { return Err(self.error(s::SyntaxError, "keyword argument repeated")) } }
+                let kws: Vec<(Sym, Val)> = names.iter().copied().zip(a[1 + np..].iter().cloned()).collect();
+                self.call_here(&a[0], None, &a[1..1 + np], &kws)
+            }
+            Op::CallMethod { name, .. } => {
+                let mut look = false;
+                match &a[0] {
+                    Val::Inst(i) => {
+                        let c = i.cls();
+                        let own = match &*i.attrs.borrow() { Attrs::Vec(v) => v.iter().any(|x| x.0 == name), Attrs::Dict(_) => true };
+                        if !own { if let Some(m) = self.class_get(&c, name).filter(|m| matches!(m, Val::Func(_)) && !c.flags.get().getattribute) { return self.call_here(&m, Some(&a[0]), &a[1..], NO_KW) } }
+                        look = c.flags.get().getattribute;
+                    }
+                    Val::Other(o) => if let Other::Super { cls, me, ty } = &o.o {
+                        if !matches!(me, Val::Class(_)) { if let Some(x @ Val::Func(_)) = self.super_get(ty, cls, name) { return self.call_here(&x, Some(me), &a[1..], NO_KW) } }
+                    },
+                    Val::Module(_) | Val::Class(_) => look = true,
+                    _ => {}
+                }
+                if look { let c = self.getattr(&a[0], name)?; return self.call_here(&c, None, &a[1..], NO_KW) }
+                if self.names_callers() { return Ok(Sure::Frame) }
+                Ok(Sure::Val(self.call_method(&a[0], name, &a[1..], NO_KW)?))
+            }
+            _ => {
+                if matches!(&a[0], Val::NFunc(i) if *i < crate::builtins::FRAME_FUNCS as u64) || self.names_callers() { return Ok(Sure::Frame) }
+                let args = if let Val::List(l) = &a[1] { std::mem::take(&mut *l.v.borrow_mut()) } else { vec![] };
+                let mut kws = vec![];
+                if let Val::Dict(t) = &a[2] { for e in t.d.borrow().iter() { if let Some(n) = e.k.as_str() { kws.push((self.st.names.sym(&n.s), e.v.clone())) } } }
+                let v = self.call(&a[0], &args, &kws)?;
+                drop(args);
+                if self.st.fin && has_final() { self.finalize()? }
+                Ok(Sure::Val(v))
+            }
+        }
+    }
+    /// Call `f` (on `me`) as `op_call` does it, but run Python code to its end.
+    fn call_here(&mut self, f: &Val, me: Option<&Val>, args: &[Val], kw: Kw) -> R<Sure> {
+        if let Val::NFunc(i) = f {
+            if *i < crate::builtins::FRAME_FUNCS as u64 { return Ok(Sure::Frame) }
+            self.st.fuel -= 4;
+            return Ok(Sure::Val(self.guard(|vm| (crate::builtins::FUNCS[*i as usize].2)(vm, args, kw))?));
+        }
+        // (a module that asks for the line of its caller)
+        if self.names_callers() { return Ok(Sure::Frame) }
+        let v = match f {
+            Val::Func(func) => self.call_func(func, me, args, kw)?,
+            Val::Bound(b) if matches!(b.f, Val::Func(_)) => { let Val::Func(func) = &b.f else { return Ok(Sure::Frame) }; self.call_func(func, Some(&b.me), args, kw)? }
+            Val::Class(c) if !c.builtin && c.native == Bt::Object => {
+                self.refresh(c);
+                let fl = c.flags.get();
+                let init = if !fl.new && fl.init && !fl.abstract_ && !self.meta_call(c) { self.class_get(c, s::__init__) } else { None };
+                if let Some(Val::Func(init)) = init {
+                    let inst = Val::Inst(InstObj::new(c.clone(), Load::None));
+                    let r = self.call_func(&init, Some(&inst), args, kw)?;
+                    if !r.is_none() { let t = self.type_name(&r); return Err(self.error(s::TypeError, &format!("__init__() should return None, not '{t}'"))) }
+                    inst
+                } else { self.instantiate(c, args, kw)? }
+            }
+            _ => self.call(f, args, kw)?,
+        };
+        if self.st.fin && has_final() { self.finalize()? }
+        Ok(Sure::Val(v))
+    }
+    fn call_func(&mut self, func: &Rc<FuncObj>, me: Option<&Val>, args: &[Val], kw: Kw) -> R<Val> {
+        if kw.is_empty() { if let Some(r) = self.hot_native(func, me, args) { return r } }
+        let f = self.bind(func, me, args, kw)?;
+        self.start(f, Some(func))
+    }
+    /// `x += y` for a text that nobody else holds grows it in place. The sum, and what happened.
+    pub fn grow_text(&mut self, mut x: Val, y: &Val) -> (Val, R<()>) {
+        if let (Val::Str(a), Val::Str(b)) = (&mut x, y) {
+            if !Rc::ptr_eq(a, b) { if let Some(a) = Rc::get_mut(a) {
+                let (n, m) = (a.s.len(), b.s.len());
+                let grow = n + m > a.s.capacity();
+                a.append(b);
+                if n + m > LONG { if let Err(e) = self.longer(n, m).and_then(|()| if grow { sandbox::reserve(0).map_err(Box::<Er>::from)?; self.toil(n) } else { Ok(()) }) { return (x, Err(e)) } }
+                return (x, Ok(()));
+            } }
+        }
+        match self.binop(BinOp::Add, &x, y, true) { Ok(v) => (v, Ok(())), Err(e) => (x, Err(e)) }
+    }
+}
+
+fn free_text(n: &str) -> String { format!("cannot access free variable '{n}' where it is not associated with a value in enclosing scope") }
+/// `c` is handled while `e` is raised: `e` gets it as its context, also in place of an older one.
+fn set_context_to(e: &Val, c: &Val) {
+    if c.is(e) { return }
+    let Val::Inst(i) = e else { return };
+    let Load::Exc(d) = &i.load else { return };
+    if d.borrow().context.as_ref().is_some_and(|x| x.is(c)) { return }
+    // no ring: where the contexts of `c` lead back to `e`, they end. (`slow` finds a ring that
+    // was there before.)
+    let next = |v: &Val| match v { Val::Inst(i) => match &i.load { Load::Exc(d) => d.borrow().context.clone(), _ => None }, _ => None };
+    let (mut at, mut slow, mut odd) = (c.clone(), c.clone(), false);
+    while let Some(n) = next(&at) {
+        if n.is(e) { if let Val::Inst(i) = &at { if let Load::Exc(d) = &i.load { let old = d.borrow_mut().context.take(); drop(old) } } break }
+        at = n;
+        if odd { match next(&slow) { Some(s) => slow = s, None => break } if slow.is(&at) { break } }
+        odd = !odd;
+    }
+    let old = d.borrow_mut().context.replace(c.clone());
+    drop(old);
+    i.note(c);
+}
 pub fn gen_word(k: Bt) -> &'static str { match k { Bt::Coroutine => "coroutine", Bt::AsyncGen => "async generator", _ => "generator" } }
 pub fn push_int(b: &mut String, n: i64) { use std::fmt::Write; let _ = write!(b, "{n}"); }
 #[inline]

@@ -2444,7 +2444,9 @@ fn run_python(p: &ptl_py::Program, policy: &SandboxPolicy, state: &SandboxState,
         state.start_clock();
     }
     let before = if timed { state.elapsed() } else { Duration::ZERO };
+    let was = ptl_py::allow_jit(policy.jit);
     let o = ptl_py::run(p, host, &[], policy.seed);
+    ptl_py::allow_jit(was);
     python_run(o, if timed { state.elapsed().saturating_sub(before) } else { Duration::ZERO })
 }
 
@@ -2563,7 +2565,7 @@ fn run_program(
                     // `Local::tier` is declared before them, so the tier drops first.
                     let (p, h): (&'static ptl_vm::Program, &'static crate::yukon::hir::Hir) =
                         unsafe { (&*(&*local.program as *const ptl_vm::Program), &*(&*local.hir as *const crate::yukon::hir::Hir)) };
-                    slot.insert(crate::jit::tier::Tiered::new(p, h).with_background(false).with_cache_dir(None))
+                    slot.insert(rt_sandbox::uncounted(|| crate::jit::tier::Tiered::new(p, h).with_background(false).with_cache_dir(None)))
                 }
             };
             let stats = tier.stats.clone();

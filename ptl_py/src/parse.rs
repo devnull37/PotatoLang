@@ -337,36 +337,70 @@ impl Parser {
         Ok(Func { id, name, params, body, is_async, is_lambda: false, decorators, returns, tparams })
     }
 
-    /// `[T, *Ts, **P]` (names only; they are bound as plain globals by the compiler's fallback).
+    /// A function without parameters that gives `e`: the value is made on first use.
+    fn later(&mut self, name: Sym, params: Params, e: E) -> P<E> {
+        let (id, at, line, col, depth) = (self.id(), (e.line, e.col), e.line, e.col, e.h);
+        let f = Func { id, name, params, body: vec![S { k: Sk::Return(Some(e)), line, col }], is_async: false, is_lambda: false, decorators: vec![], returns: None, tparams: vec![] };
+        self.mk(Ek::Lambda(Box::new(f)), at, depth)
+    }
     /// `type N[T] = v` is `N = __type_alias__(f)` with `def N(T): return v`, so that `v` is
-    /// made on first use with the type parameters as variables.
-    fn type_alias(&mut self, name: Sym, params: Vec<Sym>) -> P<Sk> {
+    /// made on first use with the type parameters as variables. The second argument has the
+    /// parameters that are more than a plain `T`.
+    fn type_alias(&mut self, name: Sym, types: Vec<TParam>) -> P<Sk> {
         let at = self.pos();
-        let id = self.id();
         let value = self.test()?;
-        let (line, col, depth) = (value.line, value.col, value.h);
-        let params = Params { pos: params.into_iter().map(|n| Param { name: n, default: None, ann: None }).collect(), ..Default::default() };
-        let thunk = Func { id, name, params, body: vec![S { k: Sk::Return(Some(value)), line, col }], is_async: false, is_lambda: false, decorators: vec![], returns: None, tparams: vec![] };
-        let thunk = self.mk(Ek::Lambda(Box::new(thunk)), at, depth)?;
+        let depth = value.h;
+        let params = Params { pos: types.iter().map(|t| Param { name: t.name, default: None, ann: None }).collect(), ..Default::default() };
+        let thunk = self.later(name, params, value)?;
         let helper = self.mk(Ek::Name(s::__type_alias__), at, 0)?;
-        let call = self.mk(Ek::Call(Box::new(helper), vec![Arg::Pos(thunk)]), at, depth)?;
+        let mut args = vec![Arg::Pos(thunk)];
+        if types.iter().any(|t| t.make.is_some()) {
+            let mut made = vec![];
+            for t in types { made.push(match t.make { Some(m) => m, None => self.mk(Ek::Const(K::None), at, 0)? }) }
+            let h = hs(&made);
+            args.push(Arg::Pos(self.mk(Ek::Tuple(made), at, h)?));
+        }
+        let call = self.mk(Ek::Call(Box::new(helper), args), at, depth + 1)?;
         let target = self.mk(Ek::Name(name), at, 0)?;
         Ok(Sk::Assign(vec![target], call))
     }
-    fn type_params(&mut self) -> P<Vec<Sym>> {
+    /// `[T, U: bound = default, *Ts, **P]`.
+    fn type_params(&mut self) -> P<Vec<TParam>> {
         self.need("[")?;
-        let mut d = 1;
-        let mut out = vec![];
-        while d > 0 {
-            match self.cur() {
-                Tok::Op("[") => d += 1,
-                Tok::Op("]") => d -= 1,
-                Tok::End | Tok::Newline => return self.fail("invalid syntax"),
-                Tok::Name(n) if d == 1 && matches!(self.t[self.i - 1].t, Tok::Op("[" | "," | "*" | "**")) => out.push(*n),
-                _ => {}
-            }
-            self.i += 1;
+        let mut out: Vec<TParam> = vec![];
+        let mut defaults = false;
+        while !self.is("]") {
+            let at = self.pos();
+            let kind = if self.eat("**") { 2 } else if self.eat("*") { 1 } else { 0 };
+            let name = self.name()?;
+            if out.iter().any(|t| t.name == name) { return self.fail_at(at.0, at.1, "duplicate type parameter") }
+            // (what the first argument says: 0 a bound, 1 `*Ts`, 2 `**P`, 3 constraints, 4 no bound)
+            let mut shape = if kind == 0 { 4 } else { kind };
+            let none = self.mk(Ek::Const(K::None), at, 0)?;
+            let bound = if kind == 0 && self.eat(":") {
+                let e = self.test()?;
+                shape = if matches!(e.k, Ek::Tuple(_)) { 3 } else { 0 };
+                self.later(name, Params::default(), e)?
+            } else { self.later(name, Params::default(), none.clone())? };
+            let default = if self.eat("=") {
+                defaults = true;
+                let e = if kind == 1 && self.eat("*") { let e = self.test()?; let h = e.h; self.mk(Ek::Tuple(vec![E { k: Ek::Star(Box::new(e)), line: at.0, col: at.1, h }]), at, h + 1)? } else { self.test()? };
+                self.later(name, Params::default(), e)?
+            } else {
+                if defaults { return self.fail_at(at.0, at.1, "non-default type parameter follows default type parameter") }
+                none
+            };
+            let make = if shape == 4 && matches!(default.k, Ek::Const(_)) { None } else {
+                let h = bound.h.max(default.h) + 1;
+                let args = vec![Arg::Pos(self.mk(Ek::Const(K::Int(shape)), at, 0)?), Arg::Pos(bound), Arg::Pos(default)];
+                let helper = self.mk(Ek::Name(s::__type_param__), at, 0)?;
+                Some(self.mk(Ek::Call(Box::new(helper), args), at, h)?)
+            };
+            out.push(TParam { name, kind: kind as u8, make });
+            if !self.eat(",") { break }
         }
+        if out.is_empty() { return self.fail("Type parameter list cannot be empty") }
+        self.need("]")?;
         Ok(out)
     }
 
@@ -632,7 +666,7 @@ impl Parser {
 
     fn match_stmt(&mut self) -> P<Sk> {
         self.i += 1;
-        let subject = self.testlist_star()?;
+        let subject = self.testlist(true)?;
         self.need(":")?;
         if !matches!(self.cur(), Tok::Newline) || !matches!(self.at(1), Tok::Indent) { return self.fail("invalid syntax") }
         self.i += 2;
@@ -746,9 +780,12 @@ impl Parser {
     // --------------------------------------------------------------------------------- expressions
 
     /// `a, *b, c` or one expression (also `yield`).
-    pub fn testlist_star(&mut self) -> P<E> {
+    pub fn testlist_star(&mut self) -> P<E> { self.testlist(false) }
+    /// `walrus`: `name := value` may stand here without parentheses.
+    fn testlist(&mut self, walrus: bool) -> P<E> {
         if self.is_kw(s::kw_yield) { return self.yield_expr() }
         let at = self.pos();
+        self.no_walrus(walrus)?;
         let first = self.star_or_named()?;
         if !self.is(",") {
             if matches!(first.k, Ek::Star(_)) && !self.is("=") { return self.fail_at(at.0, at.1, "can't use starred expression here") }
@@ -757,10 +794,15 @@ impl Parser {
         let mut xs = vec![first];
         while self.eat(",") {
             if matches!(self.cur(), Tok::Newline | Tok::End | Tok::Op(")" | "]" | "}" | "=" | ":" | ";")) { break }
+            self.no_walrus(walrus)?;
             xs.push(self.star_or_named()?);
         }
         let hh = hs(&xs);
         self.mk(Ek::Tuple(xs), at, hh)
+    }
+    fn no_walrus(&mut self, ok: bool) -> P<()> {
+        if !ok && matches!((self.cur(), self.at(1)), (Tok::Name(_), Tok::Op(":="))) { self.i += 1; return self.fail("invalid syntax") }
+        Ok(())
     }
     fn star_or_named(&mut self) -> P<E> {
         let at = self.pos();
@@ -911,8 +953,8 @@ impl Parser {
         let mut e = self.power()?;
         while let Some(o) = ops.pop() {
             e = match (o, &e.k) {
-                (UnOp::Neg, Ek::Const(K::Int(n))) if *n != i64::MIN => self.mk(Ek::Const(K::Int(-n)), at, 0)?,
-                (UnOp::Neg, Ek::Const(K::Float(f))) => self.mk(Ek::Const(K::Float(-f)), at, 0)?,
+                (UnOp::Neg, Ek::Const(K::Int(n))) if *n > 0 => self.mk(Ek::Const(K::Int(-n)), at, 0)?,
+                (UnOp::Neg, Ek::Const(K::Float(f))) if f.is_sign_positive() => self.mk(Ek::Const(K::Float(-f)), at, 0)?,
                 _ => { let hh = e.h; self.mk(Ek::Un(o, Box::new(e)), at, hh)? }
             };
         }
@@ -1177,7 +1219,7 @@ impl Parser {
             }
             self.i += 1;
         }
-        if !is_f || parts.iter().all(|p| matches!(p, FPart::Lit(_))) {
+        if !is_f {
             let s = match parts.pop() { Some(FPart::Lit(l)) => l, _ => String::new() };
             return self.mk(Ek::Const(K::Str(s.into())), at, 0);
         }

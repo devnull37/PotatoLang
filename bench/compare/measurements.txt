@@ -1,0 +1,13 @@
+How long from a saved file to the test result, measured by bench/compare/edit_loop.py on 23 December 2026.
+Machine: a shared virtual server, 16 threads, with other programs running at the same time (load about 19 to 21), so the
+numbers are for comparison only. The tools ran in turns, 7 rounds, in a closed box without network. Blood 0.0.19 with
+Clang 19.1.7; potato 2.0.0, release build.
+
+blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1); Linux x86_64, 16 threads, load 19
+                                      wall ms: first     min  median     cpu ms: first     min  median
+   4 tests, one edit, blood test                 3693     600     730              1562     517     628
+   4 tests, one edit, potato verify               180      37      64               151      35      56
+   4 tests, one edit, potato, no cache            187     151     194               156     133     155
+ 301 tests, one edit, blood test                 2211     452     639              2206     547     686
+ 301 tests, one edit, potato verify              1728      59      82              1675      57      66
+ 301 tests, one edit, potato, no cache           2016    1444    1689              1922    1386    1619

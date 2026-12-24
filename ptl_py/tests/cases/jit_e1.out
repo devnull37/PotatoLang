@@ -1,0 +1,10 @@
+(339900, ['Sub(238, 2)', 'Sub(259, 2)', 'Sub(280, 2)'])
+([('KeyError(199)', True), ('KeyError(199)', 'KeyError(199)', 1), 199, '1', ("invalid literal for int() with base 10: 'x'", [35]), 'neg'], 1200)
+([('IndexError', 'list index out of range', 'mid'), ('KeyError', '156', 'mid'), ('integer division or modulo by zero', 'mid'), ('TypeError', "unsupported operand type(s) for +: 'int' and 'str'", 'mid'), ('AttributeError', "'NoneType' object has no attribute 'foo'", 'mid'), ('ValueError', "invalid literal for int() with base 10: 'q'", 'mid'), ('ValueError', 'min() iterable argument is empty', 'mid'), ('ValueError', 'not enough values to unpack (expected 2, got 1)', 'mid'), ('NameError', "name 'undefined_name' is not defined", 'mid')], 1350)
+(-450, 2)
+4298
+[296, 'f', -297, 'f', 298, 'f', -299, 'f']
+KeyError('out') None [('<module>', 98), ('unc', 96)]
+(('ValueError(199)', 'KeyError'), (None, None, None))
+(450, ['ValueError', None, 'KeyError'])
+('ret', 199) [50, 100, 150]

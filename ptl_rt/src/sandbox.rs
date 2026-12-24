@@ -261,6 +261,9 @@ pub struct SandboxState {
     denied: Mutex<Vec<String>>,
     cancelled: AtomicBool,
     log_level: AtomicU8,
+    /// Compiled regular expressions of this execution: their memory counts for it, whatever
+    /// other programs in the process used before.
+    patterns: Mutex<HashMap<String, regex::Regex>>,
 }
 
 /// A snapshot of what an execution used so far.
@@ -291,6 +294,7 @@ impl SandboxState {
             denied: Mutex::new(Vec::new()),
             cancelled: AtomicBool::new(false),
             log_level: AtomicU8::new(30),
+            patterns: Mutex::new(HashMap::new()),
         })
     }
     /// Start a new execution on this state, in place: clocks, fuel, output, memory peak,
@@ -310,6 +314,7 @@ impl SandboxState {
         *self.fuel_used.get_mut() = 0;
         *self.output_bytes.get_mut() = 0;
         *self.memory_peak.get_mut() = 0;
+        *self.patterns.get_mut().unwrap_or_else(|p| p.into_inner()) = HashMap::new();
         *self.tripped.get_mut().unwrap_or_else(|p| p.into_inner()) = None;
         if had_denied {
             self.denied.get_mut().unwrap_or_else(|p| p.into_inner()).clear();
@@ -626,6 +631,24 @@ pub fn outside<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Run work whose result outlives this run (compiled code that the program keeps) without
+/// counting its memory. The sandbox stays installed, so code generation still sees its limits.
+pub fn uncounted<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<budget::Saved>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(saved) = self.0.take() {
+                budget::stop(saved);
+            }
+        }
+    }
+    if CURRENT.with(|c| c.get()).is_null() {
+        return f();
+    }
+    let _restore = Restore(Some(budget::start(usize::MAX)));
+    f()
+}
+
 /// The sandbox installed on this thread, if any.
 pub fn current() -> Option<Arc<SandboxState>> {
     let ptr = CURRENT.with(Cell::get);
@@ -655,6 +678,11 @@ fn with<R>(f: impl FnOnce(&SandboxState) -> R) -> Option<R> {
         // SAFETY: pointer is live for the duration of the active guard on this thread.
         Some(f(unsafe { &*ptr }))
     }
+}
+
+/// Runs `f` with the regular expressions of the installed sandbox; `None` without one.
+pub(crate) fn with_patterns<R>(f: impl FnOnce(&Mutex<HashMap<String, regex::Regex>>) -> R) -> Option<R> {
+    with(|s| f(&s.patterns))
 }
 
 /// Whether the installed sandbox (if any) runs deterministically.
@@ -853,34 +881,35 @@ const SAFE_EFFECTS: &[&str] = &[
 
 fn effect_names() -> &'static HashSet<&'static str> {
     static NAMES: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    NAMES.get_or_init(|| {
+    NAMES.get_or_init(|| outside(|| {
         crate::builtins::BUILTINS
             .iter()
             .filter(|s| s.receiver.is_empty() && s.purity == crate::builtins::Purity::Effect)
             .map(|s| s.name)
             .collect()
-    })
+    }))
 }
 
 fn pure_names() -> &'static HashSet<&'static str> {
     static NAMES: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    NAMES.get_or_init(|| {
+    NAMES.get_or_init(|| outside(|| {
         crate::builtins::BUILTINS
             .iter()
             .filter(|s| s.receiver.is_empty() && s.purity != crate::builtins::Purity::Effect)
             .map(|s| s.name)
             .collect()
-    })
+    }))
 }
 
 /// The capability a builtin needs, or `None` when it is safe inside a sandbox. Registered
 /// builtins are classified once (a table lookup per call); other names on every call.
 pub fn classify(name: &str) -> Option<Capability> {
     static TABLE: OnceLock<HashMap<&'static str, Option<Capability>, crate::builtins::BuildFnv>> = OnceLock::new();
-    let table = TABLE.get_or_init(|| {
+    // (tables that live as long as the process are not part of the memory of a run)
+    let table = TABLE.get_or_init(|| outside(|| {
         let names = crate::builtins::BUILTINS.iter().map(|s| s.name).chain(SAFE_EFFECTS.iter().copied());
         names.map(|n| (n, classify_slow(n))).collect()
-    });
+    }));
     match table.get(name) {
         Some(c) => *c,
         None => classify_slow(name),

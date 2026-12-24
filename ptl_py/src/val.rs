@@ -34,6 +34,8 @@ const _: () = { let mut i = 0; while i < BTS.len() { assert!(BTS[i] as usize == 
 
 /// A Python value. Every payload is one 64-bit word: the compiler then moves a value in two
 /// registers, which makes the whole engine faster. `Flag`, `Real` and `Meth` exist for that.
+/// (`repr`: compiled code reads the tag, see `jit::tag`.)
+#[repr(u64)]
 pub enum Val {
     Unbound,
     None,
@@ -86,6 +88,7 @@ impl Real {
     pub fn new(x: f64) -> Real { Real(x.to_bits()) }
     #[inline(always)]
     pub fn get(self) -> f64 { f64::from_bits(self.0) }
+    pub fn from_bits(x: u64) -> Real { Real(x) }
 }
 /// A method of a built-in type: the type and the name.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -97,6 +100,7 @@ impl Meth {
     pub fn of(self) -> Bt { BTS[(self.0 >> 32) as usize] }
     #[inline]
     pub fn name(self) -> Sym { self.0 as Sym }
+    pub fn from_bits(x: u64) -> Meth { Meth(x) }
 }
 
 /// A size as `usize`; one that does not fit (32-bit hosts) is larger than any limit.
@@ -114,6 +118,8 @@ impl Clone for Val {
     }
 }
 impl Val {
+    /// Which exception this is.
+    pub fn address(&self) -> usize { match self { Val::Inst(i) => Rc::as_ptr(i) as usize, _ => 0 } }
     /// Another reference to a counted value.
     #[inline(never)]
     fn share(&self) -> Val {
@@ -135,6 +141,17 @@ impl Val {
     pub fn put(&mut self, v: Val) {
         let old = std::mem::replace(self, v);
         if old.plain() { std::mem::forget(old) } else { drop(old) }
+    }
+}
+impl Val {
+    /// The number of the variant.
+    #[inline]
+    pub fn tag(&self) -> u8 {
+        match self {
+            Val::Unbound => 0, Val::None => 1, Val::NotImpl => 2, Val::Ellipsis => 3, Val::Bool(_) => 4, Val::Int(_) => 5, Val::Float(_) => 6, Val::NFunc(_) => 7, Val::NMethod(_) => 8, Val::Module(_) => 9,
+            Val::Str(_) => 10, Val::Big(_) => 11, Val::Bytes(_) => 12, Val::List(_) => 13, Val::Tuple(_) => 14, Val::Dict(_) => 15, Val::Set(_) => 16, Val::Range(_) => 17, Val::Slice(_) => 18, Val::Func(_) => 19,
+            Val::Bound(_) => 20, Val::Class(_) => 21, Val::Inst(_) => 22, Val::Iter(_) => 23, Val::Gen(_) => 24, Val::Cell(_) => 25, Val::Other(_) => 26,
+        }
     }
 }
 impl Default for Val {
@@ -228,7 +245,12 @@ fn track(t: Tracked) -> u32 {
     REG.try_with(|r| {
         let Ok(mut r) = r.try_borrow_mut() else { return 0 };
         let e = Some((OWNER.with(Cell::get), t));
-        if let Some(i) = r.free.pop() { r.slots[i as usize] = e; i + 1 } else { r.slots.push(e); r.slots.len() as u32 }
+        if let Some(i) = r.free.pop() { r.slots[i as usize] = e; i + 1 } else {
+            // the registry outlives the program: its memory must not count for the first one only
+            if r.slots.len() == r.slots.capacity() { ptl_rt::sandbox::uncounted(|| { let n = r.slots.len().max(16); r.slots.reserve(n); let n = r.slots.capacity() - r.free.len(); r.free.reserve(n) }) }
+            r.slots.push(e);
+            r.slots.len() as u32
+        }
     }).unwrap_or(0)
 }
 fn untrack(slot: u32) {
@@ -272,10 +294,17 @@ pub struct PStr {
     pub s: String,
     hash: Cell<i64>,
     chars: Cell<u32>,
+    /// Byte offset of every `MARK`th character of a long non-ASCII text, made when first asked
+    /// (boxed twice: one word, so that a string object stays small).
+    #[allow(clippy::box_collection)]
+    marks: std::cell::OnceCell<Box<Vec<u32>>>,
 }
+/// Texts from this length on are copied and compared under the eye of the clock (`Vm::toil`).
+pub const LONG: usize = 1 << 16;
 const UNKNOWN: u32 = u32::MAX;
+const MARK: usize = 64;
 impl PStr {
-    pub fn new(s: String) -> Self { PStr { s, hash: Cell::new(0), chars: Cell::new(UNKNOWN) } }
+    pub fn new(s: String) -> Self { PStr { s, hash: Cell::new(0), chars: Cell::new(UNKNOWN), marks: Default::default() } }
     #[inline]
     pub fn hash(&self) -> i64 {
         let h = self.hash.get();
@@ -298,16 +327,54 @@ impl PStr {
     /// Byte offset of character `i` (or the end).
     pub fn offset(&self, i: usize) -> usize {
         if self.ascii() { return i.min(self.s.len()) }
-        self.s.char_indices().nth(i).map_or(self.s.len(), |x| x.0)
+        let (mut from, mut skip) = (0, i);
+        if let Some(marks) = self.marks() {
+            if i >= self.len() { return self.s.len() }
+            from = marks[i / MARK] as usize;
+            skip = i % MARK;
+        }
+        self.s[from..].char_indices().nth(skip).map_or(self.s.len(), |x| from + x.0)
     }
     /// Character index of byte offset `b`.
     pub fn char_at_byte(&self, b: usize) -> usize {
-        if self.ascii() { b } else { self.s[..b].chars().count() }
+        if self.ascii() { return b }
+        let (mut from, mut before) = (0, 0);
+        if let Some(marks) = self.marks() {
+            let k = marks.partition_point(|&o| o as usize <= b) - 1;
+            from = marks[k] as usize;
+            before = k * MARK;
+        }
+        before + self.s[from..b].chars().count()
+    }
+    /// Whether `offset` walks no more than a short way, with no index left to make.
+    pub fn indexed(&self) -> bool { self.s.len() <= 4 * MARK || self.marks.get().is_some() }
+    /// The index of a long text (`None`: walk it).
+    fn marks(&self) -> Option<&[u32]> {
+        if self.s.len() <= 4 * MARK || self.s.len() >= UNKNOWN as usize { return None }
+        Some(self.marks.get_or_init(|| Box::new(self.s.char_indices().step_by(MARK).map(|(b, _)| b as u32).collect())))
+    }
+    /// Whether a comparison with `t` is over at once: one of them is not long.
+    #[inline]
+    pub fn brief(&self, t: &PStr) -> bool { self.s.len() < LONG || t.s.len() < LONG }
+    /// `self + t`; what is known about `self` stays known.
+    pub fn plus(&self, t: &PStr) -> PStr {
+        let mut s = String::with_capacity(self.s.len() + t.s.len());
+        s.push_str(&self.s);
+        let mut r = PStr { s, hash: Cell::new(0), chars: self.chars.clone(), marks: self.marks.clone() };
+        r.append(t);
+        r
     }
     pub fn append(&mut self, t: &PStr) {
         let (a, b) = (self.chars.get(), t.chars.get());
         self.chars.set(if a != UNKNOWN && b != UNKNOWN { a.saturating_add(b) } else { UNKNOWN });
         self.hash.set(0);
+        // an index stays right for the old text: only the new part is added to it
+        let marks = self.marks.take().filter(|_| self.s.len() + t.s.len() < UNKNOWN as usize);
+        if let Some(mut m) = marks {
+            let (at, before) = (self.s.len(), if a != UNKNOWN { a as usize } else { self.s.chars().count() });
+            for (k, (p, _)) in t.s.char_indices().enumerate() { if (before + k) % MARK == 0 { m.push((at + p) as u32) } }
+            let _ = self.marks.set(m);
+        }
         self.s.push_str(&t.s);
     }
 }
@@ -329,6 +396,7 @@ pub fn str_hash(b: &[u8]) -> i64 {
 // ------------------------------------------------------------------------------------- containers
 
 pub struct ListObj { pub v: RefCell<Vec<Val>>, slot: Cell<u32> }
+impl ListObj { pub const SLOT: i32 = std::mem::offset_of!(ListObj, slot) as i32; }
 impl Drop for ListObj {
     fn drop(&mut self) {
         untrack(self.slot.get());
@@ -360,9 +428,11 @@ impl RangeObj {
 
 pub struct CellObj { pub v: RefCell<Val>, slot: Cell<u32> }
 impl CellObj {
+    pub const SLOT: i32 = std::mem::offset_of!(CellObj, slot) as i32;
     pub fn new(v: Val) -> Rc<CellObj> { Rc::new(CellObj { v: RefCell::new(v), slot: Cell::new(0) }) }
+    pub fn note(self: &Rc<Self>, v: &Val) { if v.nests() && self.slot.get() == 0 { self.slot.set(track(Tracked::Cell(Rc::downgrade(self)))) } }
     pub fn set(self: &Rc<Self>, v: Val) {
-        if v.nests() && self.slot.get() == 0 { self.slot.set(track(Tracked::Cell(Rc::downgrade(self)))) }
+        self.note(&v);
         let old = std::mem::replace(&mut *self.v.borrow_mut(), v);
         drop(old);
     }
@@ -383,8 +453,13 @@ pub struct Table {
     pub live: usize,
     /// No live entry is before this one.
     pub first: usize,
+    /// No live entry is at or after this one.
+    pub end: usize,
     /// Some key is an instance (its `__eq__` may match other types).
     pub odd: bool,
+    /// How many entries, holes too, CPython's table has room for: with more it makes a new one
+    /// without holes. (An iterator that is on its way sees the difference.)
+    room: usize,
 }
 const EMPTY: u32 = u32::MAX;
 const SMALL: usize = 8;
@@ -440,10 +515,15 @@ impl Table {
     }
     /// Add a key known to be missing.
     pub fn push(&mut self, h: i64, k: Val, v: Val) {
-        if self.e.len() == self.e.capacity() && self.live < self.e.len() * 3 / 4 { self.compact() }
+        if self.e.len() >= self.room.max(5) {
+            let n = 1usize << (usize::BITS - ((self.live * 3 | 8) - 1).leading_zeros());
+            self.room = n * 2 / 3;
+            self.compact();
+        }
         let i = self.e.len();
-        if matches!(k, Val::Inst(_)) { self.odd = true }
+        if k.asks(0) { self.odd = true }
         self.e.push(Entry { h, k, v });
+        self.end = i + 1;
         self.live += 1;
         if self.index.is_empty() {
             if i >= SMALL { self.rebuild() }
@@ -468,6 +548,7 @@ impl Table {
         if self.live == self.e.len() { return }
         self.e.retain(|e| !matches!(e.k, Val::Unbound));
         self.first = 0;
+        self.end = self.e.len();
         self.rebuild();
     }
     pub fn remove(&mut self, i: usize) -> (Val, Val) {
@@ -475,11 +556,14 @@ impl Table {
         let k = std::mem::take(&mut e.k);
         let v = std::mem::take(&mut e.v);
         self.live -= 1;
-        if i + 1 == self.e.len() && self.index.is_empty() { self.e.pop(); }
-        if self.live == 0 { self.e.clear(); self.index.clear(); self.first = 0 }
+        if self.live == 0 && self.e.len() > SMALL { self.e.clear(); self.index.clear(); self.first = 0 }
+        self.end = self.end.min(self.e.len());
+        while self.end > 0 && matches!(self.e[self.end - 1].k, Val::Unbound) { self.end -= 1 }
         while self.first < self.e.len() && matches!(self.e[self.first].k, Val::Unbound) { self.first += 1 }
         (k, v)
     }
+    /// After `popitem`: the places at the end are free again.
+    pub fn trim(&mut self) { if self.index.is_empty() { self.e.truncate(self.end); self.first = self.first.min(self.end) } }
     /// The next live entry at or after `i`.
     #[inline]
     pub fn next(&self, mut i: usize) -> Option<usize> {
@@ -514,7 +598,8 @@ impl Drop for DictObj {
 
 /// CPython's set table (same probing, so small sets iterate in the same order).
 #[derive(Default, Clone)]
-pub struct SetTable { pub t: Vec<(i64, Val)>, fill: usize, pub used: usize, finger: usize }
+pub struct SetTable { pub t: Vec<(i64, Val)>, /// Some key may need user code to compare.
+    pub odd: bool, fill: usize, pub used: usize, finger: usize }
 const PROBES: usize = 9;
 impl SetTable {
     fn mask(&self) -> usize { self.t.len().max(8) - 1 }
@@ -527,15 +612,15 @@ impl SetTable {
             let probes = if i + PROBES <= mask { PROBES } else { 0 };
             for j in i..=i + probes {
                 let (eh, ek) = &self.t[j];
-                match ek {
-                    Val::Unbound => return Look::Missing,
-                    Val::Ellipsis if *eh == i64::MIN => {}
-                    _ => if *eh == h {
-                        match key_eq(ek, k) {
-                            Some(true) => return Look::Found(j),
-                            Some(false) => {}
-                            None => if !skip.contains(&j) { return Look::Ask(j) },
-                        }
+                if *eh != h { if matches!(ek, Val::Unbound) { return Look::Missing } continue }
+                match (ek, k) {
+                    (Val::Int(a), Val::Int(b)) => if a == b { return Look::Found(j) },
+                    (Val::Unbound, _) => return Look::Missing,
+                    (Val::Ellipsis, _) if h == i64::MIN => {}
+                    _ => match key_eq(ek, k) {
+                        Some(true) => return Look::Found(j),
+                        Some(false) => {}
+                        None => if !skip.contains(&j) { return Look::Ask(j) },
                     }
                 }
             }
@@ -554,28 +639,44 @@ impl SetTable {
             i = i.wrapping_mul(5).wrapping_add(1).wrapping_add(perturb as usize) & mask;
         }
     }
+    /// The slot of a removed key that a new key takes: the last one on its way to a free slot.
+    fn dead_slot(&self, h: i64) -> Option<usize> {
+        let mask = self.mask();
+        let (mut perturb, mut i, mut dead) = (h as u64, h as usize & mask, None);
+        loop {
+            let probes = if i + PROBES <= mask { PROBES } else { 0 };
+            for j in i..=i + probes { match &self.t[j] { (_, Val::Unbound) => return dead, (i64::MIN, Val::Ellipsis) => dead = Some(j), _ => {} } }
+            perturb >>= 5;
+            i = i.wrapping_mul(5).wrapping_add(1).wrapping_add(perturb as usize) & mask;
+        }
+    }
     /// Add a key known to be missing.
     pub fn push(&mut self, h: i64, k: Val) {
-        if self.t.is_empty() { self.t.resize(8, (0, Val::Unbound)) }
+        if self.t.is_empty() { self.t.resize_with(8, || (0, Val::Unbound)) }
+        if k.asks(0) { self.odd = true }
+        self.used += 1;
+        if self.fill >= self.used { if let Some(j) = self.dead_slot(h) { self.t[j] = (h, k); return } }
         self.place(h, k);
         self.fill += 1;
-        self.used += 1;
         if self.fill * 5 >= self.mask() * 3 { self.resize(if self.used > 50_000 { self.used * 2 } else { self.used * 4 }) }
     }
     pub fn resize(&mut self, min: usize) {
         let mut n = 8;
         while n <= min { n <<= 1 }
-        let old = std::mem::replace(&mut self.t, vec![(0, Val::Unbound); n]);
+        let old = std::mem::replace(&mut self.t, std::iter::repeat_with(|| (0, Val::Unbound)).take(n).collect());
         self.fill = self.used;
         for (h, k) in old { if !is_hole(h, &k) { self.place(h, k) } }
     }
+    /// After the removal of many keys: a new table when more than a quarter of the slots are dead.
+    pub fn clean(&mut self) { if self.fill - self.used > self.mask() / 4 { self.resize(if self.used > 50_000 { self.used * 2 } else { self.used * 4 }) } }
+    /// Nothing was ever put in the table.
+    pub fn fresh(&self) -> bool { self.fill == 0 && self.t.len() <= 8 }
     /// Make room before merging `n` more items (as CPython does for sets).
     pub fn presize(&mut self, n: usize) { if (self.fill + n) * 5 >= self.mask() * 3 { self.resize((self.used + n) * 2) } }
-    pub fn presize_dict(&mut self, n: usize) { self.presize(n) }
     pub fn copy_of(o: &SetTable) -> SetTable {
-        let mut r = SetTable::default();
+        let mut r = SetTable { odd: o.odd, ..SetTable::default() };
         r.presize(o.used);
-        if r.t.is_empty() { r.t.resize(8, (0, Val::Unbound)) }
+        if r.t.is_empty() { r.t.resize_with(8, || (0, Val::Unbound)) }
         if o.t.len() == r.t.len() && o.fill == o.used { return SetTable { finger: 0, ..o.clone() } }
         for (h, k) in o.iter() { r.place(*h, k.clone()); r.fill += 1; r.used += 1 }
         r
@@ -606,6 +707,17 @@ impl SetObj {
 }
 impl Drop for SetObj { fn drop(&mut self) { untrack(self.slot.get()); let t = std::mem::take(self.t.get_mut()); if t.t.iter().any(|e| e.1.nests()) { bury(t.t) } } }
 
+impl Val {
+    /// Whether a comparison with this key may need user code.
+    #[inline]
+    pub fn asks(&self, deep: u32) -> bool {
+        match self {
+            Val::Str(_) | Val::Int(_) | Val::None | Val::NotImpl | Val::Ellipsis | Val::Bool(_) | Val::Float(_) | Val::Bytes(_) | Val::Big(_) | Val::Range(_) | Val::Func(_) | Val::NFunc(_) => false,
+            Val::Tuple(t) => deep > 3 || t.iter().any(|x| x.asks(deep + 1)),
+            _ => true,
+        }
+    }
+}
 /// Equality of two keys when it needs no user code (`None`: the VM must decide).
 #[inline]
 pub fn key_eq(a: &Val, b: &Val) -> Option<bool> {
@@ -666,17 +778,25 @@ pub struct CodeRt {
     pub unit: Arc<Unit>,
     pub idx: usize,
     pub module: u32,
-    pub consts: Vec<Val>,
-    /// Attribute position seen last per instruction.
-    pub hints: Vec<Cell<u8>>,
+    pub consts: Rc<[Val]>,
+    /// Attribute position seen last per instruction (only a guess, so copies of a state share it).
+    pub hints: Rc<[Cell<u8>]>,
     /// Lazily made code objects of the same unit.
     pub siblings: CodeSet,
+    /// Work done in loops and calls of this code, about in instructions.
+    pub heat: Cell<i32>,
+    /// Machine code for a generator: its unit, plus one (0: none).
+    pub gen_unit: Cell<u32>,
+    /// What the compiler knows about it, once it is hot.
+    pub prof: crate::jit::ProfCell,
 }
 impl CodeRt {
     #[inline]
     pub fn code(&self) -> &crate::comp::Code { &self.unit.codes[self.idx] }
     #[inline]
     pub fn ops(&self) -> &[Op] { &self.unit.codes[self.idx].ops }
+    /// The same code for another state: nothing is known about it yet.
+    pub fn anew(&self, siblings: CodeSet) -> CodeRt { CodeRt { unit: self.unit.clone(), idx: self.idx, module: self.module, consts: self.consts.clone(), hints: self.hints.clone(), siblings, gen_unit: Default::default(), heat: Cell::new(crate::jit::warm()), prof: Default::default() } }
 }
 pub fn const_val(k: &K) -> Val {
     match k {
@@ -757,6 +877,10 @@ pub struct ClassObj {
     pub slot: Cell<u32>,
     /// Set when the class has `__del__`: a dropped instance is queued.
     pub del: Cell<bool>,
+    /// Shape of a new instance (0: none yet).
+    pub root: Cell<u32>,
+    /// The most attributes that an instance had so far.
+    pub most: Cell<u32>,
 }
 #[derive(Clone, Copy, Default)]
 pub struct SymHash;
@@ -779,6 +903,18 @@ impl std::hash::Hasher for SymHasher {
 /// Maps with small number keys that the engine makes itself, never values of the program.
 pub type FastMap<K, V> = std::collections::HashMap<K, V, SymHash>;
 pub type FastSet<K> = std::collections::HashSet<K, SymHash>;
+/// The same for addresses, whose low bits are all equal.
+#[derive(Clone, Copy, Default)]
+pub struct AddrHash;
+pub struct AddrHasher(u64);
+impl std::hash::BuildHasher for AddrHash { type Hasher = AddrHasher; fn build_hasher(&self) -> AddrHasher { AddrHasher(0) } }
+impl std::hash::Hasher for AddrHasher {
+    fn finish(&self) -> u64 { self.0 }
+    fn write(&mut self, b: &[u8]) { for x in b { self.write_usize(usize::from(*x)) } }
+    #[inline]
+    fn write_usize(&mut self, n: usize) { let h = (self.0 ^ n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15); self.0 = h ^ (h >> 32) }
+}
+pub type AddrMap<V> = std::collections::HashMap<usize, V, AddrHash>;
 impl ClassObj {
     pub fn track(self: &Rc<Self>) { if self.slot.get() == 0 { self.slot.set(track(Tracked::Class(Rc::downgrade(self)))) } }
     pub fn is_sub(self: &Rc<Self>, o: &Rc<ClassObj>) -> bool { Rc::ptr_eq(self, o) || self.mro.iter().any(|c| Rc::ptr_eq(c, o)) }
@@ -807,20 +943,24 @@ pub struct ExcData {
 pub enum Load { None, Val(Val), Exc(RefCell<ExcData>) }
 
 pub struct InstObj { pub class: RefCell<Rc<ClassObj>>, pub attrs: RefCell<Attrs>, pub load: Load, pub id: u32, slot: Cell<u32>, /// `__del__` ran or is queued.
-    pub fin: Cell<bool> }
+    pub fin: Cell<bool>, /// See `shape`; 0: not known.
+    pub shape: Cell<u32> }
 impl InstObj {
-    pub fn new(class: Rc<ClassObj>, load: Load) -> Rc<InstObj> { Self::with(class, Attrs::Vec(Vec::new()), load) }
+    pub const SLOT: i32 = std::mem::offset_of!(InstObj, slot) as i32;
+    pub fn new(class: Rc<ClassObj>, load: Load) -> Rc<InstObj> { let n = class.most.get() as usize; Self::with(class, Attrs::Vec(Vec::with_capacity(n)), load) }
     pub fn with(class: Rc<ClassObj>, attrs: Attrs, load: Load) -> Rc<InstObj> {
-        Rc::new(InstObj { class: RefCell::new(class), attrs: RefCell::new(attrs), load, id: next_id(), slot: Cell::new(0), fin: Cell::new(false) })
+        let shape = Cell::new(if matches!(&attrs, Attrs::Vec(v) if v.is_empty()) { class.root.get() } else { 0 });
+        Rc::new(InstObj { class: RefCell::new(class), attrs: RefCell::new(attrs), load, id: next_id(), slot: Cell::new(0), fin: Cell::new(false), shape })
     }
     #[inline]
     pub fn note(self: &Rc<Self>, v: &Val) { if v.nests() && self.slot.get() == 0 { self.slot.set(track(Tracked::Inst(Rc::downgrade(self)))) } }
     pub fn cls(&self) -> Rc<ClassObj> { self.class.borrow().clone() }
+    pub fn untracked(&self) -> bool { self.slot.get() == 0 }
 }
 impl InstObj {
     /// The last reference went but `__del__` has not run: queue the same object under a new one.
     fn revive(&mut self) {
-        let o = Rc::new(InstObj { class: RefCell::new(self.class.get_mut().clone()), attrs: RefCell::new(std::mem::take(self.attrs.get_mut())), load: std::mem::replace(&mut self.load, Load::None), id: self.id, slot: Cell::new(0), fin: Cell::new(true) });
+        let o = Rc::new(InstObj { class: RefCell::new(self.class.get_mut().clone()), attrs: RefCell::new(std::mem::take(self.attrs.get_mut())), load: std::mem::replace(&mut self.load, Load::None), id: self.id, slot: Cell::new(0), fin: Cell::new(true), shape: Cell::new(0) });
         o.slot.set(track(Tracked::Inst(Rc::downgrade(&o))));
         queue_final(Val::Inst(o));
     }
@@ -862,6 +1002,8 @@ pub enum Ret {
     Reg(u16),
     /// `__init__` of an instance made by a call: the instance is the result.
     Init(u16, Val),
+    /// The method of an operator (machine code called it): the caller's instruction gets the answer.
+    Op,
     /// A generator that a `for` loop drives: item register and exit.
     For(u16, u32),
 }
@@ -889,8 +1031,8 @@ impl GenObj {
 }
 impl GenObj {
     /// The same generator without its frame.
-    pub fn shell(&self) -> Rc<GenObj> {
-        let g = Rc::new(GenObj { code: self.code.clone(), frame: RefCell::new(None), state: self.state.clone(), kind: self.kind, id: self.id, sub: self.sub.clone(), slot: Cell::new(0), fin: self.fin.clone() });
+    pub fn shell(&self, code: Rc<CodeRt>) -> Rc<GenObj> {
+        let g = Rc::new(GenObj { code, frame: RefCell::new(None), state: self.state.clone(), kind: self.kind, id: self.id, sub: self.sub.clone(), slot: Cell::new(0), fin: self.fin.clone() });
         g.slot.set(track(Tracked::Gen(Rc::downgrade(&g))));
         g
     }
@@ -902,13 +1044,14 @@ impl Drop for GenObj {
         // dropped inside `try` or `with`: it is closed, so that its exits run
         let at = f.pc.saturating_sub(1) as u32;
         if self.state.get() != GenState::Suspended || self.fin.get() || !f.code.unit.finalize || !f.code.code().handlers.iter().any(|h| h.start <= at && at < h.end) { return bury(f) }
-        let g = self.shell();
+        let g = self.shell(self.code.clone());
         g.fin.set(true);
         *g.frame.borrow_mut() = Some(f);
         queue_final(Val::Gen(g));
     }
 }
 
+#[repr(u64)]
 pub enum It {
     Done,
     List(Rc<ListObj>, usize),
@@ -919,12 +1062,15 @@ pub enum It {
     ByteArray(Rc<OtherObj>, usize),
     Range(i64, i64, i64),
     /// dict, position, kind (keys/values/items), live entries at the start
-    Dict(Rc<DictObj>, usize, Bt, usize),
-    DictRev(Rc<DictObj>, usize, Bt),
+    /// (dict, place, what, its size at the start, items still to come)
+    Dict(Rc<DictObj>, usize, Bt, usize, usize),
+    DictRev(Rc<DictObj>, usize, Bt, usize),
     Set(Rc<SetObj>, usize, usize),
     Deque(Rc<OtherObj>, usize, usize),
-    DequeRev(Rc<OtherObj>, usize),
+    DequeRev(Rc<OtherObj>, usize, usize),
     Enumerate(Val, i64),
+    /// The same past the range of an i64.
+    EnumBig(Val, BigInt),
     Zip(Vec<Val>, bool),
     Map(Val, Vec<Val>),
     Filter(Val, Val),
@@ -958,6 +1104,7 @@ pub enum It {
 }
 pub struct TeeObj { pub it: Val, pub buf: RefCell<VecDeque<Val>>, pub base: Cell<usize> }
 pub struct IterObj { pub k: RefCell<It>, pub t: Bt, pub name: &'static str }
+impl It { pub const LIST: u64 = 1; pub const TUPLE: u64 = 3; pub const RANGE: u64 = 7; }
 impl Drop for IterObj { fn drop(&mut self) { bury(std::mem::replace(self.k.get_mut(), It::Done)) } }
 
 // ---------------------------------------------------------------------------------------- the rest
@@ -990,7 +1137,8 @@ pub enum Other {
     Deque(RefCell<VecDeque<Val>>, Option<usize>),
     ByteArray(RefCell<Vec<u8>>),
     Memory(MemView),
-    Regex(crate::regex::Regex, Rc<PStr>),
+    /// (boxed: a large variant would make every object of this enum large)
+    Regex(Box<crate::regex::Regex>, Rc<PStr>),
     Match(MatchObj),
     View(Bt, Rc<DictObj>),
     /// Text, position, closed, and the newline mode (0: only `\\n` ends a line, 1: any, 2: translate).
@@ -1001,14 +1149,15 @@ pub enum Other {
     Partial { f: Val, args: Vec<Val>, kw: Vec<(Sym, Val)>, attrs: RefCell<Option<Rc<DictObj>>> },
     Lru { f: Val, max: Option<usize>, typed: bool, map: Rc<DictObj>, hits: Cell<i64>, misses: Cell<i64>, attrs: Rc<DictObj> },
     Hash { alg: String, data: RefCell<Vec<u8>> },
-    Rng(RefCell<crate::mt::Mt>),
+    Rng(Box<RefCell<crate::mt::Mt>>),
     Proxy(Val),
     Alias { origin: Val, args: Vec<Val> },
     Union(Vec<Val>),
     Code(Rc<CodeRt>),
     /// What `compile()` returns: checked source, and whether it is an expression.
     Source(Rc<PStr>, bool),
-    Traceback(Val),
+    /// The exception and how many frames this entry is in from the outermost one.
+    Traceback(Val, usize),
     ItemGetter(Vec<Val>),
     AttrGetter(Vec<String>),
     MethodCaller(Sym, Vec<Val>, Vec<(Sym, Val)>),
@@ -1055,10 +1204,10 @@ impl Val {
     pub fn other(o: Other) -> Val { Val::Other(OtherObj::new(o)) }
     pub fn iter(k: It) -> Val {
         let (t, name) = match &k {
-            It::Enumerate(..) => (Bt::Enumerate, "enumerate"), It::Zip(..) => (Bt::Zip, "zip"), It::Map(..) => (Bt::Map, "map"), It::Filter(..) => (Bt::Filter, "filter"),
-            It::List(..) => (Bt::Iter, "list_iterator"), It::ListRev(..) => (Bt::Iter, "list_reverseiterator"), It::ByteArray(..) => (Bt::Iter, "bytearray_iterator"), It::Deque(..) => (Bt::Iter, "_deque_iterator"), It::DequeRev(..) => (Bt::Iter, "_deque_reverse_iterator"), It::DictRev(_, _, Bt::Keys) => (Bt::Iter, "dict_reversekeyiterator"), It::DictRev(_, _, Bt::Values) => (Bt::Iter, "dict_reversevalueiterator"), It::DictRev(..) => (Bt::Iter, "dict_reverseitemiterator"), It::Tuple(..) => (Bt::Iter, "tuple_iterator"),
+            It::Enumerate(..) | It::EnumBig(..) => (Bt::Enumerate, "enumerate"), It::Zip(..) => (Bt::Zip, "zip"), It::Map(..) => (Bt::Map, "map"), It::Filter(..) => (Bt::Filter, "filter"),
+            It::List(..) => (Bt::Iter, "list_iterator"), It::ListRev(..) => (Bt::Iter, "list_reverseiterator"), It::ByteArray(..) => (Bt::Iter, "bytearray_iterator"), It::Deque(..) => (Bt::Iter, "_deque_iterator"), It::DequeRev(..) => (Bt::Iter, "_deque_reverse_iterator"), It::DictRev(_, _, Bt::Keys, _) => (Bt::Iter, "dict_reversekeyiterator"), It::DictRev(_, _, Bt::Values, _) => (Bt::Iter, "dict_reversevalueiterator"), It::DictRev(..) => (Bt::Iter, "dict_reverseitemiterator"), It::Tuple(..) => (Bt::Iter, "tuple_iterator"),
             It::Str(t, _) => (Bt::Iter, if t.s.is_ascii() { "str_ascii_iterator" } else { "str_iterator" }), It::Range(..) => (Bt::Iter, "range_iterator"), It::Set(..) => (Bt::Iter, "set_iterator"),
-            It::Dict(_, _, Bt::Keys, _) => (Bt::Iter, "dict_keyiterator"), It::Dict(_, _, Bt::Values, _) => (Bt::Iter, "dict_valueiterator"), It::Dict(..) => (Bt::Iter, "dict_itemiterator"),
+            It::Dict(_, _, Bt::Keys, ..) => (Bt::Iter, "dict_keyiterator"), It::Dict(_, _, Bt::Values, ..) => (Bt::Iter, "dict_valueiterator"), It::Dict(..) => (Bt::Iter, "dict_itemiterator"),
             It::IndexRev(..) => (Bt::Reversed, "reversed"), It::Call(..) => (Bt::Iter, "callable_iterator"), It::Bytes(..) => (Bt::Iter, "bytes_iterator"),
             It::Finditer(..) => (Bt::Iter, "callable_iterator"),
             It::Count(..) => (Bt::Iter, "count"), It::Cycle(..) => (Bt::Iter, "cycle"), It::Repeat(..) => (Bt::Iter, "repeat"), It::Chain(..) => (Bt::Iter, "chain"),

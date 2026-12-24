@@ -2500,7 +2500,7 @@ impl<E> Vm<'_, E> {
         let len = hay.len();
         if !prog.required.is_empty() {
             let rest = hay.get(start..).unwrap_or("");
-            let found = rest.find(prog.required.as_str());
+            let found = crate::fast::find(rest.as_bytes(), prog.required.as_bytes());
             self.steps += found.unwrap_or(rest.len()) as u64 / 32;
             if found.is_none() {
                 return Ok(false);
@@ -2514,7 +2514,8 @@ impl<E> Vm<'_, E> {
                 }
             } else if !prog.prefix.is_empty() {
                 let rest = hay.get(pos..).unwrap_or("");
-                let found = rest.find(prog.prefix.as_str());
+                // (a match of whole UTF-8 text starts where a char does)
+                let found = crate::fast::find(rest.as_bytes(), prog.prefix.as_bytes());
                 self.steps += found.unwrap_or(rest.len()) as u64 / 32;
                 let Some(i) = found else { return Ok(false) };
                 pos += i;

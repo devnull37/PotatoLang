@@ -2256,12 +2256,18 @@ fn usage(style: Style) {
     println!("  potato sandbox [file | -e CODE | -] [--fuel n] [--memory-mb n] [--timeout-ms n]");
     println!("                                  run Python or ptl with no ambient authority and hard");
     println!("                                  budgets; --mount, --allow-host, --input, --receipt");
+    println!("  potato verify <file.py>...      property tests, contracts and model checks in the sandbox;");
+    println!("                                  --prove needs a proof for every input, --mutants finds code");
+    println!("                                  that no test covers (--json, --replay)");
+    println!("  potato effects <file.py>...     what each function can touch: files, network, environment,");
+    println!("                                  processes; --allow files,clock fails on more (--json)");
     println!("  potato fmt <file>... [--check]  format .ptl programs in canonical Yukon form");
     println!("  potato outline <file> [--json]  symbols, signatures and guarded-edit hashes");
     println!("  potato show [file::]SYMBOL      one symbol's source (--file FILE, --json)");
     println!("  potato edit --json < request    apply an atomic, guarded symbol/text edit");
     println!("  potato spec                     the whole language on one page (--section, --check, --gbnf, --lark)");
     println!("  potato docs --llms|--llms-full|--md PAGE   offline model docs");
+    println!("  potato guide [verify|traps|limits]   short cards for coding agents (--install SKILLS_DIR)");
     println!("  potato explain CODE [--json]    diagnostic explanation and wrong/right examples");
     println!("  potato migrate <old.ptl> [-o new.ptl]   rewrite 1.x or 2.0-alpha in Yukon syntax");
     println!("  potato bake <file> --to rust|js|python|asm|exe [-o out] [--run] [--stdout]");
@@ -2332,7 +2338,7 @@ fn dispatch(mut args: Vec<String>, style: Style) -> i32 {
             && (first.ends_with(".ptl") || first.ends_with(".py") || Path::new(first).is_file())
             && !matches!(
                 first.as_str(),
-                "run" | "test" | "check" | "fmt" | "bake" | "race" | "migrate" | "sandbox" | "code-mode" | "bench" | "eval" | "repl" | "menu"
+                "run" | "test" | "check" | "fmt" | "bake" | "race" | "migrate" | "sandbox" | "verify" | "effects" | "code-mode" | "bench" | "eval" | "repl" | "menu"
             )
         {
             args.insert(0, "run".into());
@@ -2345,6 +2351,8 @@ fn dispatch(mut args: Vec<String>, style: Style) -> i32 {
     if let Some(code) = potatolang::tier_race::dispatch(&args) { return code; }
     if let Some(code) = potatolang::mcp::dispatch(&args) { return code; }
     if let Some(code) = potatolang::sandbox_cli::dispatch(&args) { return code; }
+    if let Some(code) = potatolang::verify_cli::dispatch(&args) { return code; }
+    if let Some(code) = potatolang::effects_cli::dispatch(&args) { return code; }
     if let Some(code) = potatolang::code_mode::dispatch(&args) { return code; }
     if let Some(code) = potatolang::lsp::dispatch(&args) { return code; }
     if let Some(code) = potatolang::pkg::dispatch(&args) { return code; }
@@ -2504,8 +2512,8 @@ fn dispatch(mut args: Vec<String>, style: Style) -> i32 {
         _ => {
             let cmds = [
                 "run", "eval", "bench", "test", "check", "fmt", "outline", "show", "edit",
-                "spec", "docs", "explain", "migrate", "bake", "profile", "race", "repl",
-                "mcp", "code-mode", "sandbox", "lsp", "new", "examples", "menu", "fact", "help",
+                "spec", "docs", "guide", "explain", "migrate", "bake", "profile", "race", "repl",
+                "mcp", "code-mode", "sandbox", "verify", "effects", "lsp", "new", "examples", "menu", "fact", "help",
             ];
             let hint = potatolang::error::suggest(cmd, cmds.iter().copied()).map(|s| format!(" Did you mean '{}'?", s)).unwrap_or_default();
             say(&format!("I don't know the command '{}'.{} Try:  potato help", cmd, hint));

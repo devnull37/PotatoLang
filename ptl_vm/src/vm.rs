@@ -606,7 +606,7 @@ impl<'p> Vm<'p> {
         }
         let adaptive = self
             .quickening
-            .then(|| proto.adaptive.get_or_init(|| Adaptive::new(proto)));
+            .then(|| adaptive_of(proto));
         let pc = if self.native.is_none()
             && self.sampler.is_none()
             && adaptive.map_or_else(
@@ -657,7 +657,7 @@ impl<'p> Vm<'p> {
         }
         let missing = args.len() < proto.required;
         let adaptive = if QUICKEN {
-            Some(proto.adaptive.get_or_init(|| Adaptive::new(proto)))
+            Some(adaptive_of(proto))
         } else {
             None
         };
@@ -907,7 +907,7 @@ impl<'p> Vm<'p> {
         let mut adaptive: Option<&'p Adaptive> = if QUICKEN {
             Some(
                 top.adaptive
-                    .unwrap_or_else(|| proto.adaptive.get_or_init(|| Adaptive::new(proto))),
+                    .unwrap_or_else(|| adaptive_of(proto)),
             )
         } else {
             None
@@ -2931,7 +2931,7 @@ impl<'p> Vm<'p> {
                     adaptive = if QUICKEN {
                         Some(
                             f.adaptive.unwrap_or_else(|| {
-                                proto.adaptive.get_or_init(|| Adaptive::new(proto))
+                                adaptive_of(proto)
                             }),
                         )
                     } else {
@@ -4200,4 +4200,13 @@ fn scalar_compare(op: Compare, ordering: std::cmp::Ordering) -> Option<bool> {
         Compare::Gt => ordering == Greater, Compare::Ge => ordering != Less,
         _ => return None,
     })
+}
+
+/// The adaptive code of a function. The program keeps it, so no single run pays for its memory.
+#[inline]
+fn adaptive_of(proto: &Proto) -> &Adaptive {
+    match proto.adaptive.get() {
+        Some(a) => a,
+        None => ptl_rt::sandbox::outside(|| proto.adaptive.get_or_init(|| Adaptive::new(proto))),
+    }
 }

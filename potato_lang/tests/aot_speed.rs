@@ -1,6 +1,8 @@
 //! Wave-2 C-AOT optimization correctness, codegen shape, and `.py` baking parity tests.
 #![cfg(feature = "jit")]
 use std::{path::PathBuf, process::Command};
+mod support;
+use support::runtime_archive;
 
 fn scratch(name: &str) -> PathBuf {
     let root = std::env::var_os("TMPDIR")
@@ -9,22 +11,6 @@ fn scratch(name: &str) -> PathBuf {
     let path = root.join(format!("aot-speed-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&path).unwrap();
     path
-}
-
-fn runtime_archive() -> PathBuf {
-    let libdir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-    std::fs::read_dir(libdir)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name().is_some_and(|n| {
-                let s = n.to_string_lossy();
-                s.starts_with("libpotatolang-") && s.ends_with(".a")
-            })
-        })
-        .max_by_key(|p| std::fs::metadata(p).unwrap().modified().unwrap())
-        .unwrap()
 }
 
 fn parity_ext(source: &str, name: &str, ext: &str) {

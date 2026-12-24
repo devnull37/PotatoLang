@@ -1,0 +1,10 @@
+72072000 18000
+12260200 5000 12265100
+(50, 2, ['z']) (4, 1, ['k'])
+30000
+['a', 'b']
+(KeyError(2), 2)
+["f2() got multiple values for argument 'x'", "f2() missing 2 required positional arguments: 'x' and 'y'", 'f2() takes 2 positional arguments but 3 were given']
+9045003
+200
+deep

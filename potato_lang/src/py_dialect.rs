@@ -106,7 +106,13 @@ pub fn check_with_loader(
 /// A finding that also holds for Python: wrong argument counts and types, and unknown
 /// attributes. (Other codes are rules of the typed language.)
 fn is_python_mistake(d: &Diag) -> bool {
-    matches!(d.code.as_str(), "E106" | "T300" | "T302")
+    matches!(d.code.as_str(), "E106" | "T300" | "T302") && !only_full_engine_has(d)
+}
+
+/// The typed checker missed an attribute that Python's own type does have.
+fn only_full_engine_has(d: &Diag) -> bool {
+    let Some((ty, rest)) = d.msg.split_once(" has no attribute `").or_else(|| d.msg.split_once(" has no field `")) else { return false };
+    d.code == "T302" && ptl_py::builtin_has(ty.split('[').next().unwrap_or(ty), rest.split('`').next().unwrap_or(rest))
 }
 
 /// A syntax error of the full Python engine as a diagnostic.
@@ -4512,6 +4518,7 @@ impl Program {
                         let inner = &toks[i + 1..c];
                         if has_top_for(inner) && has_walrus(inner) {
                             let mut new_inner: Toks = Vec::with_capacity(inner.len() + 8);
+                            let mut changed = false;
                             let mut j = 0;
                             while j < inner.len() {
                                 if is_kw(&inner[j], "if") {
@@ -4530,6 +4537,7 @@ impl Program {
                                     }
                                     let mut cond = inner[j + 1..end].to_vec();
                                     let hoisted = extract_walrus(&mut cond);
+                                    changed |= !hoisted.is_empty();
                                     for (name, val) in hoisted {
                                         let at = name.clone();
                                         new_inner.push(this.synth(K::Name, "for", &at));
@@ -4547,8 +4555,11 @@ impl Program {
                                 new_inner.push(inner[j].clone());
                                 j += 1;
                             }
-                            toks.splice(i + 1..c, new_inner);
-                            continue;
+                            // (a walrus in another part of the comprehension stays: go on behind it)
+                            if changed {
+                                toks.splice(i + 1..c, new_inner);
+                                continue;
+                            }
                         }
                     }
                 }

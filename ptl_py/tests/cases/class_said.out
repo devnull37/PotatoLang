@@ -1,0 +1,10 @@
+True False True True True
+True True False True True
+True False True True
+False True
+True
+ValueError no class
+True False
+[('int', 'Proxy'), 'base', 'bool', 'str', 'other', ('int', 'int'), 'base']
+int any
+120800 800

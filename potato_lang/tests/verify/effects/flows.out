@@ -1,0 +1,109 @@
+effects/flows.py
+  connect  read, write
+    read: sqlite3.connect('app.db')  (effects/flows.py:31)
+    write: sqlite3.connect('app.db')  (effects/flows.py:31)
+  uses_session  network
+    network: session.get(url)  (effects/flows.py:34)
+  uses_later  read, write
+    read: later.execute('select 1').fetchall()  (effects/flows.py:35)
+    write: later.execute('select 1').fetchall()  (effects/flows.py:35)
+  uses_log  write
+    write: open('app.log', 'a')  (effects/flows.py:23, through LOG)
+  uses_table  read
+    read: open(path).read()  (effects/flows.py:24, through OPS)
+  uses_key  nothing
+  uses_root  read
+    read: (ROOT / 'a.txt').read_text()  (effects/flows.py:39)
+  uses_root_only  nothing
+  logged  write
+    write: open('calls.log', 'a')  (effects/flows.py:46)
+  add  write
+    write: open('calls.log', 'a')  (effects/flows.py:46, through logged)
+  total  write
+    write: open('calls.log', 'a')  (effects/flows.py:46, through logged)
+  reads  read, write
+    read: open  (effects/flows.py:55)
+    write: open  (effects/flows.py:55)
+  save  write
+    write: open('C:/x', 'w').write(text)  (effects/flows.py:60)
+  save  write
+    write: open('/tmp/x', 'w').write(text)  (effects/flows.py:62)
+  fast_load  read
+    read: open(path).read()  (effects/flows.py:66)
+  both  read, write, unknown
+    read: open(path).read()  (effects/flows.py:66, through fast_load)
+    write: open('/tmp/x', 'w').write(text)  (effects/flows.py:62, through save)
+    unknown: fast_load('a')  (effects/flows.py:67)
+  stored  read
+    read: open('x').read()  (effects/flows.py:71)
+  Table.__init__  read, write
+    read: sqlite3.connect(path)  (effects/flows.py:85)
+    write: sqlite3.connect(path)  (effects/flows.py:85)
+  Table.rows  read, write
+    read: self.con.execute('select 1').fetchall()  (effects/flows.py:87)
+    write: self.con.execute('select 1').fetchall()  (effects/flows.py:87)
+  Table.size  nothing
+  Table.help  nothing
+  Remote.rows  network
+    network: requests.get('x')  (effects/flows.py:94)
+  Client.get  network
+    network: requests.get(url)  (effects/flows.py:98)
+  makes_row  read
+    read: open('x').read()  (effects/flows.py:71, through stored)
+  makes_named  read
+    read: open('store.db')  (effects/base.py:3, through Store.__init__)
+  makes_star  read
+    read: open('store.db')  (effects/base.py:3, through Store.__init__)
+  static  nothing
+  known  read, write, network
+    read: self.con.execute('select 1').fetchall()  (effects/flows.py:87, through Table.rows)
+    write: self.con.execute('select 1').fetchall()  (effects/flows.py:87, through Table.rows)
+    network: requests.get('x')  (effects/flows.py:94, through Remote.rows)
+  plain  nothing
+  unknown_get  nothing
+    perhaps network: when `user` can be the object of Client.get
+  star_import  write
+    write: unlink('x')  (effects/flows.py:111)
+  log_file  write
+    write: logging.basicConfig(filename='app.log')  (effects/flows.py:112)
+  log_plain  nothing
+  config  read
+    read: c.read(path)  (effects/flows.py:116)
+  array  read, write
+    read: np.fromfile('x.bin')  (effects/flows.py:118)
+    write: a.tofile('x.bin')  (effects/flows.py:118)
+  moves  write
+    write: path.replace('y')  (effects/flows.py:119)
+  text  nothing
+  path_home  environment
+    environment: Path(path).expanduser()  (effects/flows.py:121)
+  packs  nothing
+  catches  nothing
+  finds  anything
+    anything: getattr(os, name)  (effects/flows.py:128)
+  modes  read, write
+    read: Path('a').open('r')  (effects/flows.py:129)
+    write: open('a', 'w')  (effects/flows.py:129)
+  note  nothing
+  note_uses  network
+    network: s.get('x')  (effects/flows.py:131)
+  limit_other_name  read
+    read: open('x')  (effects/flows.py:136)
+    more than it may: read
+  Limited.reads  read
+    read: open('x')  (effects/flows.py:139)
+  Limited.asks  network
+    network: requests.get('x')  (effects/flows.py:140)
+    more than it may: network
+  (the file itself)  read, write, network, environment
+    read: open(path).read()  (effects/flows.py:24)
+    write: open('app.log', 'a')  (effects/flows.py:23)
+    network: requests.Session()  (effects/flows.py:25)
+    environment: os.environ  (effects/flows.py:21)
+effects/base.py
+  Store.__init__  read
+    read: open('store.db')  (effects/base.py:3)
+  ready  nothing
+  (the file itself)  nothing
+
+2 functions can touch more than allowed

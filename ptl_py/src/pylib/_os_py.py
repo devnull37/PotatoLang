@@ -20,6 +20,8 @@ terminal_size = namedtuple('terminal_size', ['columns', 'lines'])
 
 
 class PathLike(ABC):
+    __class_getitem__ = classmethod(type(list[int]))
+
     @abstractmethod
     def __fspath__(self):
         raise NotImplementedError
@@ -94,6 +96,8 @@ def uname():
 
 
 class DirEntry:
+    __class_getitem__ = classmethod(type(list[int]))
+
     def __init__(self, folder, name):
         self.name = name
         self.path = os.path.join(folder, name)

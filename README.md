@@ -16,24 +16,35 @@ or classic PotatoLang (`.ptl`). There is no CPython inside, no containers and no
 - **Real Python.** Classes, inheritance, generators, `async`, `match`, exceptions, big integers and
   more than 110 standard library modules work as in CPython 3.13. Programs that an analysis proves
   equal run on a typed bytecode VM with a fuel-metered JIT; everything else runs on a complete
-  dynamic engine in the same sandbox ([what differs](docs/guides/sandbox.md#python-support)).
-- **Fast to start.** A strict in-process sandbox eval of a small expression takes a median of 4.1 us
-  with parse and compile, and 0.86 us for a program compiled once with `Sandbox::compile`
-  (`SandboxRunner::run_value`: 0.68 us); a fresh `potato sandbox` process takes 5.05 ms against
-  17.77 ms for `python3`. From Python, the `potatolang_sandbox` package runs a compiled program in
-  5.5 us (3.0 us for the value only with `eval_compiled_value`) on a cached native `PtlRunner`.
-  Typed loops run about 99 times faster than CPython on the JIT. Programs with many objects or much text run
-  on the full engine, where warm CPython is up to 2.6 times faster
+  dynamic engine with its own JIT in the same sandbox ([what differs](docs/guides/sandbox.md#python-support)).
+- **Fast to start.** A strict in-process sandbox eval of a small expression takes a median of 3.2 us
+  with parse and compile, and 0.66 us for a program compiled once with `Sandbox::compile`
+  (`SandboxRunner::run_value`: 0.48 us); a fresh `potato sandbox` process takes 4.88 ms against
+  17.52 ms for `python3`. From Python, the `potatolang_sandbox` package runs a compiled program in
+  5.1 us (2.8 us for the value only with `eval_compiled_value`) on a cached native `PtlRunner`.
+- **Fast to run.** Typed loops run about 91 times faster than CPython on the JIT. Programs that need the
+  full engine get machine code too when they run long enough: a shop simulation with many objects is
+  1.36 times faster than warm CPython. Short programs with many objects and programs with much text
+  are still slower there, 1.28 and 2.0 times in our measurements
   ([sandbox measurements](bench/sandbox/measurements.txt)).
 - **Stateful and transactional.** A workspace keeps variables, functions, classes, imports and
   virtual files from one turn to the next, and a failed turn changes nothing. Copy-on-write
-  snapshots and forks take 0.05 us each in Rust and 1.67 us from Python, on a workspace that
+  snapshots and forks take 0.04 us each in Rust and about 2 us from Python, on a workspace that
   holds a 100,000-element list, a 10,000-entry dict and a 256x256 tensor
   ([sandbox measurements](bench/sandbox/measurements.txt)).
 - **Deny by default.** Files, network, environment, subprocesses, threads, native code and the Python
   bridge are off. Fuel, memory, wall-time and output budgets stop runaway code, and `try`/`except` cannot
   catch those faults. 29 of 29 escape and exhaustion attacks are blocked in the
   [security matrix](bench/sandbox/measurements.txt).
+- **Tests that look for the bug.** `potato verify` reads plain Python, makes inputs from the annotations
+  and shows the smallest one that breaks a rule. It runs `async` tests with the tasks in other orders,
+  checks every state of a small model and that the real code does the same, and `--mutants` lists the
+  changes to your code that no test notices ([how it works](skills/ptl/references/verify.md)).
+- **Proofs where they are possible.** After the random cases it looks for a proof for every input, of any
+  size. It knows whole numbers, conditions, loops with an invariant and short lists, and says why when it
+  finds none. The proof is about the Python code, not about the machine below it.
+- **What code can touch, before it runs.** `potato effects` lists files, network, environment and more for
+  each function; `@needs('files')` sets a limit. The sandbox still enforces its own limits.
 - **Batteries included.** `json`, `csv`, `re`, `datetime`, `collections`, `dataclasses`, `decimal`,
   `pathlib`, `unittest`, NumPy arrays and many more modules are built in.
 - **Receipts.** Every run returns a `ptl.receipt/1` JSON receipt with the result, output, error position,
@@ -98,7 +109,21 @@ See [`bindings/python`](bindings/python), [`bindings/node`](bindings/node) and
 - [From Python](docs/guides/from-python.md)
 - [Performance](docs/guides/performance.md)
 - [Coding agents](docs/guides/agents.md)
+- [Tests with made inputs: `potato verify`](skills/ptl/references/verify.md)
+- [PotatoLang, Blood and Rattle](docs/guides/compare.md)
 - [Team adoption](docs/guides/team-adoption.md)
+
+## Set up with your agent
+
+Paste this into your coding agent:
+
+```text
+Set up PotatoLang from https://github.com/devnull37/PotatoLang and read its skill in
+skills/ptl/SKILL.md. From now on, run and test Python that you write with it.
+```
+
+`potato guide` prints the same skill offline, and `potato guide --install ~/.claude/skills` (or the
+skills folder of another agent) writes it as files.
 
 ## Install and build
 
@@ -114,7 +139,7 @@ potato spec                          # the whole language on one page
 
 For a pinned version, set `PTL_VERSION=v2.0.0` before `sh` in the install command. See [install details](docs/install.md) for checksums, offline installs, upgrades and source builds. `potato bake --to exe` also needs GCC on Linux.
 
-Or try the [playground](https://devnull37.github.io/PotatoLang/) in your browser (WebAssembly). Its
+Or try the [playground](https://devnull37.github.io/PotatoLang/playground.html) in your browser (WebAssembly). Its
 **Python Sandbox** mode runs Python 3 in the deny-by-default sandbox and shows the receipt of every
 run; **Classic PotatoLang** mode runs `.ptl` programs.
 
@@ -172,31 +197,35 @@ every process at `nice -n 19`; reproduce with `python3 bench/sandbox/run.py`):
 
 | Workload | PotatoLang sandbox | CPython | Ratio |
 |---|---|---|---|
-| In-process eval of `1 + 2 * 3`, a new source text each time (Rust `Sandbox::eval`) | 4.1 us | (no in-process sandbox) | |
-| Same, compiled once, then `eval_compiled` (Rust) | 0.86 us | (no in-process sandbox) | |
-| Same on a reusable `SandboxRunner`: `run` / `run_value` (value only) | 1.06 us / 0.68 us | (no in-process sandbox) | |
-| Same from Python (`potatolang_sandbox`): `eval` / `eval_compiled` / `eval_compiled_value` | 10.8 us / 5.5 us / 3.0 us | (no in-process sandbox) | |
-| Workspace snapshot / fork (100,000-element list, 10,000-entry dict, 256x256 tensor), Rust | 0.05 us / 0.05 us | (no in-process sandbox) | |
-| Same workspace snapshot / fork from Python | 1.67 us / 1.67 us | (no in-process sandbox) | |
-| Fresh process, print one expression | 5.05 ms | 17.77 ms | 3.5x faster |
-| 100 small scripts on 2 threads (each parsed and compiled) vs 2 worker processes | 68.2 ms | 1180.1 ms | 17.3x faster |
-| The same 100 scripts from one shared compiled program (27,778 scripts/s) | 3.60 ms | 1180.1 ms | 328x faster |
-| Typed numeric loop on the JIT, fuel metered, warm | 2.56 ms | 253.02 ms | 98.9x faster |
-| The same loop compiled once, then `eval_compiled` | 2.16 ms | 253.02 ms | 117x faster |
-| 64x64 matmul + normalize + mean, warm (CPython uses lists; NumPy was not installed) | 1.10 ms | 19.90 ms | 18.2x faster |
-| The same tensor workload compiled once, then `eval_compiled` | 1.32 ms | 19.90 ms | 15.1x faster |
-| The same tensor workload compiled once, run from Python | 0.92 ms | 20.35 ms | 22.0x faster |
-| CSV + JSON filter and aggregate, 1,000 rows each, compiled once, then `eval_compiled` | 5.45 ms | 3.65 ms | 1.49x slower |
-| The same CSV + JSON workload, warm, with parse and compile on every run | 5.28 ms | 3.65 ms | 1.45x slower |
-| The same CSV + JSON workload, fresh process each run | 13.22 ms | 40.74 ms | 3.1x faster |
-| Classes: dataclasses, enums, inheritance, properties, 500 objects, warm | 12.51 ms | 11.57 ms | 1.08x slower |
-| The same class workload, fresh process each run | 21.28 ms | 52.73 ms | 2.5x faster |
-| Text: regular expressions, formats and dates over log lines, warm | 30.24 ms | 11.63 ms | 2.6x slower |
-| The same text workload, fresh process each run | 35.41 ms | 46.42 ms | 1.3x faster |
+| In-process eval of `1 + 2 * 3`, a new source text each time (Rust `Sandbox::eval`) | 3.2 us | (no in-process sandbox) | |
+| Same, compiled once, then `eval_compiled` (Rust) | 0.66 us | (no in-process sandbox) | |
+| Same on a reusable `SandboxRunner`: `run` / `run_value` (value only) | 0.74 us / 0.48 us | (no in-process sandbox) | |
+| Same from Python (`potatolang_sandbox`): `eval` / `eval_compiled` / `eval_compiled_value` | 10.0 us / 5.1 us / 2.8 us | (no in-process sandbox) | |
+| Workspace snapshot / fork (100,000-element list, 10,000-entry dict, 256x256 tensor), Rust | 0.04 us / 0.04 us | (no in-process sandbox) | |
+| Same workspace snapshot / fork from Python | 2.19 us / 1.58 us | (no in-process sandbox) | |
+| Fresh process, print one expression | 4.88 ms | 17.52 ms | 3.6x faster |
+| 100 small scripts on 2 threads (each parsed and compiled) vs 2 worker processes | 43.8 ms | 1038.3 ms | 23.7x faster |
+| The same 100 scripts from one shared compiled program (29,326 scripts/s) | 3.41 ms | 1038.3 ms | 304x faster |
+| Typed numeric loop on the JIT, fuel metered, warm | 2.05 ms | 187.26 ms | 91.4x faster |
+| The same loop compiled once, then `eval_compiled` | 1.82 ms | 187.26 ms | 103x faster |
+| 64x64 matmul + normalize + mean, warm (CPython uses lists; NumPy was not installed) | 0.88 ms | 19.26 ms | 22.0x faster |
+| The same tensor workload compiled once, then `eval_compiled` | 0.83 ms | 19.26 ms | 23.2x faster |
+| The same tensor workload compiled once, run from Python | 1.02 ms | 20.17 ms | 19.9x faster |
+| CSV + JSON filter and aggregate, 1,000 rows each, compiled once, then `eval_compiled` | 2.90 ms | 3.30 ms | 1.14x faster |
+| The same CSV + JSON workload, warm, with parse and compile on every run | 3.02 ms | 3.30 ms | 1.09x faster |
+| The same CSV + JSON workload, fresh process each run | 12.37 ms | 39.82 ms | 3.2x faster |
+| Classes: dataclasses, enums, inheritance, properties, 500 objects, warm | 10.70 ms | 8.39 ms | 1.28x slower |
+| The same class workload, fresh process each run | 21.86 ms | 46.45 ms | 2.1x faster |
+| Text: regular expressions, formats and dates over log lines, warm | 23.20 ms | 11.62 ms | 2.0x slower |
+| The same text workload, fresh process each run | 36.78 ms | 43.40 ms | 1.2x faster |
+| Shop simulation: 30,000 orders with classes, `super()`, generators, dicts and a heap, warm | 165.01 ms | 224.89 ms | 1.36x faster |
+| The same simulation, fresh process each run | 159.71 ms | 246.51 ms | 1.5x faster |
 
 Sandbox times include parsing, checking and compiling on every run, except the compiled-program
 rows. The typed loop and the 100 scripts run on the typed engine; the other workloads need the full
-Python engine. Warm CPython is faster there: its `csv`, `json`, `re` and `datetime` are C modules. The
+Python engine. That engine compiles a hot loop or function only after the program has done enough work
+to pay for it, so the simulation gains from machine code and the short class workload does not. The text
+workload is slower because `re` and `datetime` are C modules in CPython. The
 snapshot and fork rows time one call each; the values are shared, and the first write on either
 side copies only what it changes. The security matrix in the same
 [measurements file](bench/sandbox/measurements.txt) blocks 29 of 29 escape and exhaustion attacks, including memory, combinatorial and exponential DAG bombs,
@@ -333,6 +362,7 @@ potato_lang/          the Rust crate: parser, checker, VM, JIT glue, CLI, bakers
 ptl_rt/ ptl_vm/       runtime values and the register VM
 ptl_jit/              the Cranelift JIT and code cache
 ptl_py/               the full Python 3.13 engine and its standard library (no unsafe code)
+ptl_pyjit/            machine code for that engine: a small unsafe layer over Cranelift
 ptl_tensor/           tensor kernels and autodiff
 bench/                sandbox, perf, speed, native and agents suites
 examples/             example programs with .out golden output

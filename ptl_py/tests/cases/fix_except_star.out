@@ -1,0 +1,29 @@
+again ('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('TypeError(2)', None, None), ('ExceptionGroup', 'in', [('KeyError(3)', None, None), ('ValueError(4)', None, None)], None, None)], None, None)
+named ('ExceptionGroup', '', [('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('ExceptionGroup', 'in', [('ValueError(4)', None, None)], None, None)], None, None), ('ExceptionGroup', 'g', [('TypeError(2)', None, None), ('ExceptionGroup', 'in', [('KeyError(3)', None, None)], None, None)], None, None)], None, None)
+type (TypeError(2),)
+new ('ExceptionGroup', '', [("OSError('new')", None, ('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('ExceptionGroup', 'in', [('ValueError(4)', None, None)], None, None)], None, None)), ('ExceptionGroup', 'g', [('ExceptionGroup', 'in', [('KeyError(3)', None, None)], None, None)], None, None)], None, None)
+two ('ExceptionGroup', '', [("OSError('new')", ('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('ExceptionGroup', 'in', [('ValueError(4)', None, None)], None, None)], None, None), ('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('ExceptionGroup', 'in', [('ValueError(4)', None, None)], None, None)], None, None)), ("OSError('newer')", None, ('ExceptionGroup', 'g', [('TypeError(2)', None, None)], None, None))], None, None)
+both ('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('TypeError(2)', None, None), ('ExceptionGroup', 'in', [('KeyError(3)', None, None), ('ValueError(4)', None, None)], None, None)], None, None)
+all_ ('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('ExceptionGroup', 'in', [('KeyError(3)', None, None), ('ValueError(4)', None, None)], None, None)], None, None)
+True
+None
+cannot access local variable 'e' where it is not associated with a value
+none ok None
+('ExceptionGroup', '', [("ValueError('one')", None, None)], None, None)
+single ok None
+single2 ('ExceptionGroup', '', [("ValueError('one')", None, None)], None, None)
+single3 ("ValueError('one')", None, None)
+single4 ("ZeroDivisionError('division by zero')", None, ('ExceptionGroup', '', [("ValueError('one')", None, None)], None, None))
+inner ("KeyError('x')", None, ('ExceptionGroup', 'g', [('TypeError(2)', None, None)], None, None))
+1
+finally
+('ExceptionGroup', 'g', [('ExceptionGroup', 'in', [('KeyError(3)', None, None)], None, None)], None, None)
+inner ('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('ExceptionGroup', 'in', [('ValueError(4)', None, None)], None, None)], None, None)
+els ok else
+outer ('ExceptionGroup', '', [("OSError('new')", None, ('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('ExceptionGroup', 'in', [('ValueError(4)', None, None)], None, None)], None, ("IndexError('out')", None, None))), ('ExceptionGroup', 'g', [('TypeError(2)', None, None), ('ExceptionGroup', 'in', [('KeyError(3)', None, None)], None, None)], None, ("IndexError('out')", None, None))], None, None)
+loop ok 30300
+['n'] ('ExceptionGroup', 'g', [('TypeError(2)', None, None)], None, None)
+notes ('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('ExceptionGroup', 'in', [('ValueError(4)', None, None)], None, None)], None, None)
+mine ('My', 'm!', [('ValueError(1)', None, None), ('TypeError(2)', None, None)], None, None)
+bad ("TypeError('catching ExceptionGroup with except* is not allowed. Use except instead.')", None, ('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('TypeError(2)', None, None), ('ExceptionGroup', 'in', [('KeyError(3)', None, None), ('ValueError(4)', None, None)], None, None)], None, None))
+bad2 ("TypeError('catching classes that do not inherit from BaseException is not allowed')", None, ('ExceptionGroup', 'g', [('ValueError(1)', None, None), ('TypeError(2)', None, None), ('ExceptionGroup', 'in', [('KeyError(3)', None, None), ('ValueError(4)', None, None)], None, None)], None, None))

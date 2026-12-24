@@ -1,0 +1,47 @@
+3 0 4 2 2
+1 2 3
+VE 7 is not in list
+VE tuple.index(x): x not in tuple
+VE 2 is not in list
+VE 'x' is not in list
+[1, 3, 2]
+VE list.remove(x): x not in list
+1 0
+3 2 2
+0 1
+0
+2 9999 0 2
+True 1 1
+0 6 16 1.0 0.6 6.5 4.5
+9223372036854775808 4611686018427387904 6 45 707 27 0 3.5
+[1, 2] (1, 2) inf inf nan
+4 1180591620717411303428 1.3 3.5 9007199254740992.0
+3 6
+TE unsupported operand type(s) for +: 'int' and 'str'
+TE unsupported operand type(s) for +: 'int' and 'str'
+TE unsupported operand type(s) for +: 'float' and 'NoneType'
+TE sum() can't sum strings [use ''.join(seq) instead]
+499999500000 -5 13835058055282163715
+13835058055282163706 0
+1 3 1 2.5 a c
+0 4 1 5 0 9
+0 3 0 1 1 1.0 1.0 1
+nan 1.0 nan 1.0 2.0 1.0
+1 2 1.5 2.5 1 1 a [2] 3 nan 1.0
+ValueError max() iterable argument is empty
+TypeError '>' not supported between instances of 'str' and 'int'
+TypeError '>' not supported between instances of 'int' and 'str'
+TypeError '>' not supported between instances of 'NoneType' and 'int'
+7 None 1 a
+-1000 999 -31117 -1 999
+4.6748765641924095e-06 0.9998963226797789 5000.026172891406 5001.026172891406 -1 2
+100374405 999895278 100374405 999895278
+True False True False False True True False
+False True True False True
+bool
+bool
+True False
+True False False True
+2 1 1 2 True True True
+2 1
+5 0

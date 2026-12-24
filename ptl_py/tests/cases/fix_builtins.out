@@ -1,0 +1,851 @@
+-- csv
+[{'name': 'a', 'n': '1'}, {'name': 'b', 'n': '2'}] 3
+{'a': '1', 'b': '2'}
+{'a': 'x', 'b': 'y'} {'a': 'z', 'b': 'w'} 2
+[{'a': '1', 'b': '2'}, {'a': '3', 'b': '4', 'k': ['5']}, {'a': '6', 'b': 'v'}]
+limit => TypeError: limit must be an integer
+limit => TypeError: limit must be an integer
+limit => TypeError: limit must be an integer
+limit => TypeError: limit must be an integer
+limit => TypeError: limit must be an integer
+limit => OverflowError: Python int too large to convert to C ssize_t
+limit => OverflowError: Python int too large to convert to C ssize_t
+131072 [['a', 'b']]
+131072 3
+long field => Error: field larger than field limit (3)
+3
+-- order of sets
+{9, 2, 3, 4}
+{33, 3, 50, 40, 60}
+4 5 665989286 [0, -11, -5, -3, -2]
+9 4 316855010 [-27, 19, 4, 37]
+30 0 522504511 []
+90 0 701942115 []
+200 849 350146656 [6, 7, 8, 9, 11, 12, 14, 21]
+4 3 775768522 [9, -1, 7]
+9 11 240826547 [33, -26, 12, 13, -17, 15, 17, -9]
+30 13 104593894 [-32, -119, 76, 12, 173, 15, 51, 179]
+90 450 515104627 [-2044, 4101, -1019, -2039, 4106, -1015, 1034, -1007]
+200 915 801146750 [1, 4, 8, 11, 12, 15, 17, 18]
+4 1 365985029 [-7]
+9 8 285112721 [1, -30, 3, 36, -25, 10, 26, -4]
+30 3 678848081 [-46, -145, 135]
+90 178 22650448 [-4096, 4102, 12, 3092, 1049, 4123, -3031, -982]
+200 0 951773212 []
+4 3 15344083 [0, 11, -5]
+9 22 959395393 [0, 1, 6, 9, 11, 17, 21, 29]
+30 0 339610384 []
+90 88 201279203 [1, 6, -2040, 26, 2599, -2519, 4141, 1081]
+200 0 312994977 []
+4 2 48234392 [-8, 11]
+9 30 12901459 [8, 9, 11, 13, 14, 15, 16, 17]
+30 8 793062869 [80, 48, -125, 101, -139, -25, -39, 9]
+90 145 80169410 [-510, 516, -1019, -3064, 10, -4079, -4077, 4119]
+200 203 115237085 [510, -505, -504, 8, -502, 17, -494, -493]
+4 3 858591140 [8, 11, 6]
+9 11 310806378 [33, 35, -22, 12, -19, 15, 18, 21]
+30 57 377545278 [-126, -124, 133, -122, 134, 139, 12, 141]
+90 142 119037744 [-256, 5, 3846, -3067, 3085, 2318, 1549, -2033]
+200 126 472807204 [515, 6, 8, 526, -496, -495, -494, 531]
+set()
+set() frozenset({3}) frozenset
+-- enumerate
+[(9223372036854775807, 'a'), (9223372036854775808, 'b')]
+[(1180591620717411303424, 'a'), (1180591620717411303425, 'b')] [(-9223372036854775809, 'a'), (-9223372036854775808, 'b')] [(1180591620717411303424, 'a'), (1180591620717411303425, 'b')]
+9223372036854775806 a
+9223372036854775807 b
+9223372036854775808 c
+(9223372036854775807, 5) (9223372036854775808, 6) None enumerate
+{9223372036854775806: 'a', 9223372036854775807: 'b', 9223372036854775808: 'c'}
+start => TypeError: 'float' object cannot be interpreted as an integer
+-- bounds
+find => 2
+find => 2
+find => -1
+find => 2
+find => -1
+find => 2
+find => 2
+rfind => 2
+rfind => 2
+rfind => -1
+rfind => 2
+rfind => -1
+rfind => 2
+rfind => 2
+index => 2
+index => 2
+index => ValueError: substring not found
+index => 2
+index => ValueError: substring not found
+index => 2
+index => 2
+rindex => 2
+rindex => 2
+rindex => ValueError: substring not found
+rindex => 2
+rindex => ValueError: substring not found
+rindex => 2
+rindex => 2
+count => 1
+count => 1
+count => 0
+count => 1
+count => 0
+count => 1
+count => 1
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+endswith => True
+endswith => True
+endswith => False
+endswith => True
+endswith => False
+endswith => True
+endswith => True
+find => 2
+find => 2
+find => -1
+find => 2
+find => -1
+find => 2
+find => 2
+rfind => 2
+rfind => 2
+rfind => -1
+rfind => 2
+rfind => -1
+rfind => 2
+rfind => 2
+index => 2
+index => 2
+index => ValueError: subsection not found
+index => 2
+index => ValueError: subsection not found
+index => 2
+index => 2
+rindex => 2
+rindex => 2
+rindex => ValueError: subsection not found
+rindex => 2
+rindex => ValueError: subsection not found
+rindex => 2
+rindex => 2
+count => 1
+count => 1
+count => 0
+count => 1
+count => 0
+count => 1
+count => 1
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+endswith => True
+endswith => True
+endswith => False
+endswith => True
+endswith => False
+endswith => True
+endswith => True
+find => 2
+find => 2
+find => -1
+find => 2
+find => -1
+find => 2
+find => 2
+rfind => 2
+rfind => 2
+rfind => -1
+rfind => 2
+rfind => -1
+rfind => 2
+rfind => 2
+index => 2
+index => 2
+index => ValueError: subsection not found
+index => 2
+index => ValueError: subsection not found
+index => 2
+index => 2
+rindex => 2
+rindex => 2
+rindex => ValueError: subsection not found
+rindex => 2
+rindex => ValueError: subsection not found
+rindex => 2
+rindex => 2
+count => 1
+count => 1
+count => 0
+count => 1
+count => 0
+count => 1
+count => 1
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+startswith => False
+endswith => True
+endswith => True
+endswith => False
+endswith => True
+endswith => False
+endswith => True
+endswith => True
+index => 1
+index => 1
+index => ValueError: 2 is not in list
+index => 1
+index => ValueError: 2 is not in list
+index => 1
+index => TypeError: slice indices must be integers or have an __index__ method
+index => TypeError: slice indices must be integers or have an __index__ method
+index => TypeError: slice indices must be integers or have an __index__ method
+index => 1
+index => 1
+index => ValueError: tuple.index(x): x not in tuple
+index => 1
+index => ValueError: tuple.index(x): x not in tuple
+index => 1
+index => TypeError: slice indices must be integers or have an __index__ method
+index => TypeError: slice indices must be integers or have an __index__ method
+index => TypeError: slice indices must be integers or have an __index__ method
+index => 1
+index => 1
+index => ValueError: 2 is not in deque
+index => 1
+index => ValueError: 2 is not in deque
+index => 1
+index => TypeError: slice indices must be integers or have an __index__ method
+index => TypeError: slice indices must be integers or have an __index__ method
+index => TypeError: slice indices must be integers or have an __index__ method
+[1, 2, 3] bc
+3
+3
+3
+-- percent
+str => 'a'
+bytes => b'a'
+str => 'a'
+bytes => b'a'
+str => 'a'
+bytes => b'a'
+str => 'a'
+bytes => b'a'
+str => 'a'
+bytes => b'a'
+str => 'a'
+bytes => b'a'
+str => 'a'
+bytes => b'a'
+str => 'a'
+bytes => b'a'
+str => 'a'
+bytes => b'a'
+str => 'a'
+bytes => b'a'
+str => TypeError: not all arguments converted during string formatting
+bytes => TypeError: not all arguments converted during bytes formatting
+str => TypeError: not all arguments converted during string formatting
+bytes => TypeError: not all arguments converted during bytes formatting
+str => TypeError: not all arguments converted during string formatting
+bytes => TypeError: not all arguments converted during bytes formatting
+str => TypeError: not all arguments converted during string formatting
+bytes => TypeError: not all arguments converted during bytes formatting
+str => TypeError: not all arguments converted during string formatting
+bytes => TypeError: not all arguments converted during bytes formatting
+str => TypeError: not all arguments converted during string formatting
+bytes => TypeError: not all arguments converted during bytes formatting
+str => 'a'
+bytes => TypeError: not all arguments converted during bytes formatting
+str => 'a'
+bytes => TypeError: not all arguments converted during bytes formatting
+str => TypeError: not all arguments converted during string formatting
+bytes => TypeError: not all arguments converted during bytes formatting
+str => 'a'
+bytes => b'a'
+str => TypeError: not all arguments converted during string formatting
+bytes => TypeError: not all arguments converted during bytes formatting
+str => TypeError: not all arguments converted during string formatting
+bytes => TypeError: not all arguments converted during bytes formatting
+str => TypeError: not all arguments converted during string formatting
+bytes => TypeError: not all arguments converted during bytes formatting
+str => TypeError: not all arguments converted during string formatting
+bytes => TypeError: not all arguments converted during bytes formatting
+key => TypeError: list indices must be integers or slices, not str
+key => 'item a'
+key => '1'
+key => '1'
+key => '1 2'
+key => b'1'
+Counter({'a': 1}) D! D! R! 1-2 [1]
+%5% => TypeError: not enough arguments for format string
+%5% => TypeError: not enough arguments for format string
+%5% => ValueError: unsupported format character '%' (0x25) at index 2
+%5% => ValueError: unsupported format character '%' (0x25) at index 2
+%5% => ValueError: unsupported format character '%' (0x25) at index 2
+%5% => ValueError: unsupported format character '%' (0x25) at index 2
+%5% => ValueError: unsupported format character '%' (0x25) at index 2
+%5% => ValueError: unsupported format character '%' (0x25) at index 2
+%-% => TypeError: not enough arguments for format string
+%-% => TypeError: not enough arguments for format string
+%-% => ValueError: unsupported format character '%' (0x25) at index 2
+%-% => ValueError: unsupported format character '%' (0x25) at index 2
+%-% => ValueError: unsupported format character '%' (0x25) at index 2
+%-% => ValueError: unsupported format character '%' (0x25) at index 2
+%-% => ValueError: unsupported format character '%' (0x25) at index 2
+%-% => ValueError: unsupported format character '%' (0x25) at index 2
+%.3% => TypeError: not enough arguments for format string
+%.3% => TypeError: not enough arguments for format string
+%.3% => ValueError: unsupported format character '%' (0x25) at index 3
+%.3% => ValueError: unsupported format character '%' (0x25) at index 3
+%.3% => ValueError: unsupported format character '%' (0x25) at index 3
+%.3% => ValueError: unsupported format character '%' (0x25) at index 3
+%.3% => ValueError: unsupported format character '%' (0x25) at index 3
+%.3% => ValueError: unsupported format character '%' (0x25) at index 3
+%l% => TypeError: not enough arguments for format string
+%l% => TypeError: not enough arguments for format string
+%l% => ValueError: unsupported format character '%' (0x25) at index 2
+%l% => ValueError: unsupported format character '%' (0x25) at index 2
+%l% => ValueError: unsupported format character '%' (0x25) at index 2
+%l% => ValueError: unsupported format character '%' (0x25) at index 2
+%l% => ValueError: unsupported format character '%' (0x25) at index 2
+%l% => ValueError: unsupported format character '%' (0x25) at index 2
+% % => TypeError: not enough arguments for format string
+% % => TypeError: not enough arguments for format string
+% % => ValueError: unsupported format character '%' (0x25) at index 2
+% % => ValueError: unsupported format character '%' (0x25) at index 2
+% % => ValueError: unsupported format character '%' (0x25) at index 2
+% % => ValueError: unsupported format character '%' (0x25) at index 2
+% % => ValueError: unsupported format character '%' (0x25) at index 2
+% % => ValueError: unsupported format character '%' (0x25) at index 2
+%0% => TypeError: not enough arguments for format string
+%0% => TypeError: not enough arguments for format string
+%0% => ValueError: unsupported format character '%' (0x25) at index 2
+%0% => ValueError: unsupported format character '%' (0x25) at index 2
+%0% => ValueError: unsupported format character '%' (0x25) at index 2
+%0% => ValueError: unsupported format character '%' (0x25) at index 2
+%0% => ValueError: unsupported format character '%' (0x25) at index 2
+%0% => ValueError: unsupported format character '%' (0x25) at index 2
+%y => TypeError: not enough arguments for format string
+%y => TypeError: not enough arguments for format string
+%y => ValueError: unsupported format character 'y' (0x79) at index 1
+%y => ValueError: unsupported format character 'y' (0x79) at index 1
+%y => ValueError: unsupported format character 'y' (0x79) at index 1
+%y => ValueError: unsupported format character 'y' (0x79) at index 1
+%y => ValueError: unsupported format character 'y' (0x79) at index 1
+%y => ValueError: unsupported format character 'y' (0x79) at index 1
+% => ValueError: incomplete format
+% => ValueError: incomplete format
+% => ValueError: incomplete format
+% => ValueError: incomplete format
+% => ValueError: incomplete format
+% => ValueError: incomplete format
+% => ValueError: incomplete format
+% => ValueError: incomplete format
+%5 => ValueError: incomplete format
+%5 => ValueError: incomplete format
+%5 => ValueError: incomplete format
+%5 => ValueError: incomplete format
+%5 => ValueError: incomplete format
+%5 => ValueError: incomplete format
+%5 => ValueError: incomplete format
+%5 => ValueError: incomplete format
+%% => '%'
+%% => b'%'
+%% => TypeError: not all arguments converted during string formatting
+%% => TypeError: not all arguments converted during bytes formatting
+%% => TypeError: not all arguments converted during string formatting
+%% => TypeError: not all arguments converted during bytes formatting
+%% => '%'
+%% => b'%'
+%d%% => TypeError: not enough arguments for format string
+%d%% => TypeError: not enough arguments for format string
+%d%% => '1%'
+%d%% => b'1%'
+%d%% => '1%'
+%d%% => b'1%'
+%d%% => TypeError: %d format: a real number is required, not dict
+%d%% => TypeError: %d format: a real number is required, not dict
+%(a)% => ValueError: unsupported format character '%' (0x25) at index 4
+%*% => ValueError: unsupported format character '%' (0x25) at index 2
+%c => '\x01'
+%3c => '  \x01|'
+%c => 'A'
+%3c => '  A|'
+%c => 'B'
+%3c => '  B|'
+%c => 'x'
+%3c => '  x|'
+%c => TypeError: %c requires int or char
+%3c => TypeError: %c requires int or char
+%c => TypeError: %c requires int or char
+%3c => TypeError: %c requires int or char
+%c => TypeError: %c requires int or char
+%3c => TypeError: %c requires int or char
+%c => TypeError: %c requires int or char
+%3c => TypeError: %c requires int or char
+%c => TypeError: %c requires int or char
+%3c => TypeError: %c requires int or char
+%c => TypeError: %c requires int or char
+%3c => TypeError: %c requires int or char
+%c => OverflowError: %c arg not in range(0x110000)
+%3c => OverflowError: %c arg not in range(0x110000)
+%c => OverflowError: %c arg not in range(0x110000)
+%3c => OverflowError: %c arg not in range(0x110000)
+%c => OverflowError: %c arg not in range(0x110000)
+%3c => OverflowError: %c arg not in range(0x110000)
+%c => OverflowError: %c arg not in range(0x110000)
+%3c => OverflowError: %c arg not in range(0x110000)
+b%c => b'\x01'
+b%c => b'A'
+b%c => b'B'
+b%c => TypeError: %c requires an integer in range(256) or a single byte
+b%c => b'x'
+b%c => TypeError: %c requires an integer in range(256) or a single byte
+b%c => b'z'
+b%c => TypeError: %c requires an integer in range(256) or a single byte
+b%c => TypeError: %c requires an integer in range(256) or a single byte
+b%c => OverflowError: %c arg not in range(256)
+b%c => OverflowError: %c arg not in range(256)
+b%c => OverflowError: %c arg not in range(256)
+b%c => OverflowError: %c arg not in range(256)
+-- reversed deque
+append => RuntimeError: deque mutated during iteration
+pop => RuntimeError: deque mutated during iteration
+2 1
+at the end => []
+['c', 'b', 'a']
+-- numbers in bytes
+int => ValueError: invalid literal for int() with base 10: b'\xd9\xa3\xd9\xa4'
+int 16 => ValueError: invalid literal for int() with base 16: b'\xd9\xa3\xd9\xa4'
+float => ValueError: could not convert string to float: b'\xd9\xa3\xd9\xa4'
+int => ValueError: invalid literal for int() with base 10: b'1\xc2\xa0'
+int 16 => ValueError: invalid literal for int() with base 16: b'1\xc2\xa0'
+float => ValueError: could not convert string to float: b'1\xc2\xa0'
+int => ValueError: invalid literal for int() with base 10: b'1\xc2\x85'
+int 16 => ValueError: invalid literal for int() with base 16: b'1\xc2\x85'
+float => ValueError: could not convert string to float: b'1\xc2\x85'
+int => ValueError: invalid literal for int() with base 10: b'\xe2\x80\x831'
+int 16 => ValueError: invalid literal for int() with base 16: b'\xe2\x80\x831'
+float => ValueError: could not convert string to float: b'\xe2\x80\x831'
+int => ValueError: invalid literal for int() with base 10: b'\xff1'
+int 16 => ValueError: invalid literal for int() with base 16: b'\xff1'
+float => ValueError: could not convert string to float: b'\xff1'
+int => ValueError: invalid literal for int() with base 10: b'\x1c12'
+int 16 => ValueError: invalid literal for int() with base 16: b'\x1c12'
+float => ValueError: could not convert string to float: b'\x1c12'
+int => ValueError: invalid literal for int() with base 10: b''
+int 16 => ValueError: invalid literal for int() with base 16: b''
+float => ValueError: could not convert string to float: b''
+int => ValueError: invalid literal for int() with base 10: b'zz'
+int 16 => ValueError: invalid literal for int() with base 16: b'zz'
+float => ValueError: could not convert string to float: b'zz'
+int => 12
+int 16 => 18
+float => 12.0
+int => 10
+int 16 => 16
+float => 10.0
+int => ValueError: invalid literal for int() with base 10: b'1\x00'
+int 16 => ValueError: invalid literal for int() with base 16: b'1\x00'
+float => ValueError: could not convert string to float: b'1\x00'
+int => ValueError: invalid literal for int() with base 10: b'\xb2'
+int 16 => ValueError: invalid literal for int() with base 16: b'\xb2'
+float => ValueError: could not convert string to float: bytearray(b'\xb2')
+int => ValueError: invalid literal for int() with base 10: b'zz'
+int 16 => ValueError: invalid literal for int() with base 16: b'zz'
+float => ValueError: could not convert string to float: bytearray(b'zz')
+int 0 => ValueError: invalid literal for int() with base 0: b''
+int => 12
+int => ValueError: invalid literal for int() with base 10: 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+int => ValueError: invalid literal for int() with base 10: b'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+int => ValueError: invalid literal for int() with base 10: 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'
+int => ValueError: invalid literal for int() with base 10: 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+int => 34
+int => 1
+int => ValueError: invalid literal for int() with base 16: '???????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????
+-- texts of errors
+find => TypeError: find() argument 1 must be str, not None
+find => TypeError: find() argument 1 must be str, not int
+find => TypeError: find() argument 1 must be str, not bytes
+rfind => TypeError: rfind() argument 1 must be str, not None
+rfind => TypeError: rfind() argument 1 must be str, not int
+rfind => TypeError: rfind() argument 1 must be str, not bytes
+index => TypeError: index() argument 1 must be str, not None
+index => TypeError: index() argument 1 must be str, not int
+index => TypeError: index() argument 1 must be str, not bytes
+rindex => TypeError: rindex() argument 1 must be str, not None
+rindex => TypeError: rindex() argument 1 must be str, not int
+rindex => TypeError: rindex() argument 1 must be str, not bytes
+count => TypeError: count() argument 1 must be str, not None
+count => TypeError: count() argument 1 must be str, not int
+count => TypeError: count() argument 1 must be str, not bytes
+partition => TypeError: must be str, not NoneType
+partition => TypeError: must be str, not int
+partition => TypeError: must be str, not bytes
+rpartition => TypeError: must be str, not NoneType
+rpartition => TypeError: must be str, not int
+rpartition => TypeError: must be str, not bytes
+removeprefix => TypeError: removeprefix() argument must be str, not None
+removeprefix => TypeError: removeprefix() argument must be str, not int
+removeprefix => TypeError: removeprefix() argument must be str, not bytes
+removesuffix => TypeError: removesuffix() argument must be str, not None
+removesuffix => TypeError: removesuffix() argument must be str, not int
+removesuffix => TypeError: removesuffix() argument must be str, not bytes
+replace => TypeError: replace() argument 1 must be str, not None
+replace => TypeError: replace() argument 2 must be str, not None
+replace => TypeError: replace() argument 2 must be str, not int
+find => TypeError: argument should be integer or bytes-like object, not 'str'
+find => TypeError: argument should be integer or bytes-like object, not 'NoneType'
+find => TypeError: argument should be integer or bytes-like object, not 'float'
+find => -1
+find => 1
+find => 1
+find => ValueError: byte must be in range(0, 256)
+find => ValueError: byte must be in range(0, 256)
+find => ValueError: byte must be in range(0, 256)
+find => TypeError: argument should be integer or bytes-like object, not 'list'
+rfind => TypeError: argument should be integer or bytes-like object, not 'str'
+rfind => TypeError: argument should be integer or bytes-like object, not 'NoneType'
+rfind => TypeError: argument should be integer or bytes-like object, not 'float'
+rfind => -1
+rfind => 1
+rfind => 1
+rfind => ValueError: byte must be in range(0, 256)
+rfind => ValueError: byte must be in range(0, 256)
+rfind => ValueError: byte must be in range(0, 256)
+rfind => TypeError: argument should be integer or bytes-like object, not 'list'
+index => TypeError: argument should be integer or bytes-like object, not 'str'
+index => TypeError: argument should be integer or bytes-like object, not 'NoneType'
+index => TypeError: argument should be integer or bytes-like object, not 'float'
+index => ValueError: subsection not found
+index => 1
+index => 1
+index => ValueError: byte must be in range(0, 256)
+index => ValueError: byte must be in range(0, 256)
+index => ValueError: byte must be in range(0, 256)
+index => TypeError: argument should be integer or bytes-like object, not 'list'
+rindex => TypeError: argument should be integer or bytes-like object, not 'str'
+rindex => TypeError: argument should be integer or bytes-like object, not 'NoneType'
+rindex => TypeError: argument should be integer or bytes-like object, not 'float'
+rindex => ValueError: subsection not found
+rindex => 1
+rindex => 1
+rindex => ValueError: byte must be in range(0, 256)
+rindex => ValueError: byte must be in range(0, 256)
+rindex => ValueError: byte must be in range(0, 256)
+rindex => TypeError: argument should be integer or bytes-like object, not 'list'
+count => TypeError: argument should be integer or bytes-like object, not 'str'
+count => TypeError: argument should be integer or bytes-like object, not 'NoneType'
+count => TypeError: argument should be integer or bytes-like object, not 'float'
+count => 0
+count => 1
+count => 1
+count => ValueError: byte must be in range(0, 256)
+count => ValueError: byte must be in range(0, 256)
+count => ValueError: byte must be in range(0, 256)
+count => TypeError: argument should be integer or bytes-like object, not 'list'
+find => TypeError: slice indices must be integers or None or have an __index__ method
+find => TypeError: slice indices must be integers or None or have an __index__ method
+startswith => TypeError: slice indices must be integers or None or have an __index__ method
+slice => TypeError: slice indices must be integers or None or have an __index__ method
+sort => TypeError: sort() takes no positional arguments
+sort => TypeError: sort() takes no positional arguments
+sort => TypeError: sort() takes no positional arguments
+sort => TypeError: sort() got an unexpected keyword argument 'foo'
+-- hash of keys that are known
+hash 1
+hash 2
+hash 3
+hash 4
+hash 5
+known
+{K1: 1, K2: 2, K3: 3} {K1: 1, K2: 2, K3: 3} {K2: None, K3: None} {K2: 7, K3: 7} 2 2 2
+{K1: 1, K2: 2, K3: 3}
+3 5 3 5
+asked
+hash 1
+hash 2
+hash 6
+2 1
+{1: None} {3: 4} OrderedDict({1: None}) defaultdict(None, {1: None})
+-- format of complex numbers
+ => '(1.5-2j)'
+.1 => '(2-2j)'
+.0 => '(2-2j)'
++ => '(+1.5-2j)'
+  => '( 1.5-2j)'
+- => '(1.5-2j)'
+, => '(1.5-2j)'
+_ => '(1.5-2j)'
+# => '(1.5-2.j)'
+z => '(1.5-2j)'
+#.0f => '2.-2.j'
+z.0f => '2-2j'
+.2f => '1.50-2.00j'
++.2f => '+1.50-2.00j'
+#g => '1.50000-2.00000j'
+#.3 => '(1.50-2.00j)'
++.2 => '(+1.5-2j)'
+20 => '            (1.5-2j)'
+<20 => '(1.5-2j)            '
+^+20.3 => '     (+1.5-2j)      '
+*>20,.1f => '************1.5-2.0j'
+e => '1.500000e+00-2.000000e+00j'
+.3E => '1.500E+00-2.000E+00j'
+12, => '    (1.5-2j)'
+ => '2j'
+.1 => '2j'
+.0 => '2j'
++ => '+2j'
+  => ' 2j'
+- => '2j'
+, => '2j'
+_ => '2j'
+# => '2.j'
+z => '2j'
+#.0f => '0.+2.j'
+z.0f => '0+2j'
+.2f => '0.00+2.00j'
++.2f => '+0.00+2.00j'
+#g => '0.00000+2.00000j'
+#.3 => '2.00j'
++.2 => '+2j'
+20 => '                  2j'
+<20 => '2j                  '
+^+20.3 => '        +2j         '
+*>20,.1f => '************0.0+2.0j'
+e => '0.000000e+00+2.000000e+00j'
+.3E => '0.000E+00+2.000E+00j'
+12, => '          2j'
+ => '(-0+1.5j)'
+.1 => '(-0+2j)'
+.0 => '(-0+2j)'
++ => '(-0+1.5j)'
+  => '(-0+1.5j)'
+- => '(-0+1.5j)'
+, => '(-0+1.5j)'
+_ => '(-0+1.5j)'
+# => '(-0.+1.5j)'
+z => '(0+1.5j)'
+#.0f => '-0.+2.j'
+z.0f => '0+2j'
+.2f => '-0.00+1.50j'
++.2f => '-0.00+1.50j'
+#g => '-0.00000+1.50000j'
+#.3 => '(-0.00+1.50j)'
++.2 => '(-0+1.5j)'
+20 => '           (-0+1.5j)'
+<20 => '(-0+1.5j)           '
+^+20.3 => '     (-0+1.5j)      '
+*>20,.1f => '***********-0.0+1.5j'
+e => '-0.000000e+00+1.500000e+00j'
+.3E => '-0.000E+00+1.500E+00j'
+12, => '   (-0+1.5j)'
+ => '(12345+1j)'
+.1 => '(1e+04+1j)'
+.0 => '(1e+04+1j)'
++ => '(+12345+1j)'
+  => '( 12345+1j)'
+- => '(12345+1j)'
+, => '(12,345+1j)'
+_ => '(12_345+1j)'
+# => '(12345.+1.j)'
+z => '(12345+1j)'
+#.0f => '12345.+1.j'
+z.0f => '12345+1j'
+.2f => '12345.00+1.00j'
++.2f => '+12345.00+1.00j'
+#g => '12345.0+1.00000j'
+#.3 => '(1.23e+04+1.00j)'
++.2 => '(+1.2e+04+1j)'
+20 => '          (12345+1j)'
+<20 => '(12345+1j)          '
+^+20.3 => '   (+1.23e+04+1j)   '
+*>20,.1f => '*******12,345.0+1.0j'
+e => '1.234500e+04+1.000000e+00j'
+.3E => '1.234E+04+1.000E+00j'
+12, => ' (12,345+1j)'
+ => '(1e+20-0j)'
+.1 => '(1e+20-0j)'
+.0 => '(1e+20-0j)'
++ => '(+1e+20-0j)'
+  => '( 1e+20-0j)'
+- => '(1e+20-0j)'
+, => '(1e+20-0j)'
+_ => '(1e+20-0j)'
+# => '(1.e+20-0.j)'
+z => '(1e+20+0j)'
+#.0f => '100000000000000000000.-0.j'
+z.0f => '100000000000000000000+0j'
+.2f => '100000000000000000000.00-0.00j'
++.2f => '+100000000000000000000.00-0.00j'
+#g => '1.00000e+20-0.00000j'
+#.3 => '(1.00e+20-0.00j)'
++.2 => '(+1e+20-0j)'
+20 => '          (1e+20-0j)'
+<20 => '(1e+20-0j)          '
+^+20.3 => '    (+1e+20-0j)     '
+*>20,.1f => '100,000,000,000,000,000,000.0-0.0j'
+e => '1.000000e+20-0.000000e+00j'
+.3E => '1.000E+20-0.000E+00j'
+12, => '  (1e+20-0j)'
+ => '(nan+0j)'
+.1 => '(nan+0j)'
+.0 => '(nan+0j)'
++ => '(+nan+0j)'
+  => '( nan+0j)'
+- => '(nan+0j)'
+, => '(nan+0j)'
+_ => '(nan+0j)'
+# => '(nan+0.j)'
+z => '(nan+0j)'
+#.0f => 'nan+0.j'
+z.0f => 'nan+0j'
+.2f => 'nan+0.00j'
++.2f => '+nan+0.00j'
+#g => 'nan+0.00000j'
+#.3 => '(nan+0.00j)'
++.2 => '(+nan+0j)'
+20 => '            (nan+0j)'
+<20 => '(nan+0j)            '
+^+20.3 => '     (+nan+0j)      '
+*>20,.1f => '************nan+0.0j'
+e => 'nan+0.000000e+00j'
+.3E => 'NAN+0.000E+00j'
+12, => '    (nan+0j)'
+ => '(-1e-09+infj)'
+.1 => '(-1e-09+infj)'
+.0 => '(-1e-09+infj)'
++ => '(-1e-09+infj)'
+  => '(-1e-09+infj)'
+- => '(-1e-09+infj)'
+, => '(-1e-09+infj)'
+_ => '(-1e-09+infj)'
+# => '(-1.e-09+infj)'
+z => '(-1e-09+infj)'
+#.0f => '-0.+infj'
+z.0f => '0+infj'
+.2f => '-0.00+infj'
++.2f => '-0.00+infj'
+#g => '-1.00000e-09+infj'
+#.3 => '(-1.00e-09+infj)'
++.2 => '(-1e-09+infj)'
+20 => '       (-1e-09+infj)'
+<20 => '(-1e-09+infj)       '
+^+20.3 => '   (-1e-09+infj)    '
+*>20,.1f => '***********-0.0+infj'
+e => '-1.000000e-09+infj'
+.3E => '-1.000E-09+INFj'
+12, => '(-1e-09+infj)'
+ => '0j'
+.1 => '0j'
+.0 => '0j'
++ => '+0j'
+  => ' 0j'
+- => '0j'
+, => '0j'
+_ => '0j'
+# => '0.j'
+z => '0j'
+#.0f => '0.+0.j'
+z.0f => '0+0j'
+.2f => '0.00+0.00j'
++.2f => '+0.00+0.00j'
+#g => '0.00000+0.00000j'
+#.3 => '0.00j'
++.2 => '+0j'
+20 => '                  0j'
+<20 => '0j                  '
+^+20.3 => '        +0j         '
+*>20,.1f => '************0.0+0.0j'
+e => '0.000000e+00+0.000000e+00j'
+.3E => '0.000E+00+0.000E+00j'
+12, => '          0j'
+010 => ValueError: Zero padding is not allowed in complex format specifier
+=10 => ValueError: '=' alignment flag is not allowed in complex format specifier
+d => ValueError: Unknown format code 'd' for object of type 'complex'
+s => ValueError: Unknown format code 's' for object of type 'complex'
+-- sort
+list modified during sort [1, 2, 3]
+list modified during sort [1, 2, 3]
+list modified during sort [1, 2, 3]
+list modified during sort [1, 2, 3]
+list modified during sort [1, 2, 3]
+list modified during sort [1, 2, 3]
+list modified during sort [1, 2, 3]
+list modified during sort [1, 2, 3]
+list modified during sort [1, 2, 3]
+ok [1, 2, 3]
+ok [1, 2, 3]
+ok [1, 2, 3]
+ok [1, 2, 3]
+ok [1, 2, 3]
+ok [1, 2, 3]
+ok [1, 2, 3]
+ok [1, 2, 3]
+ok [1, 2, 3]
+[] [5]
+lt 1 3
+lt 1 3
+gt 3 1
+lt 2 1
+lt 2 1
+gt 1 2
+lt 1 2
+lt 1 2
+gt 2 1
+lt 2 3
+lt 2 3
+gt 3 2
+lt 2 3
+lt 2 3
+gt 3 2
+lt 2 1
+lt 2 1
+gt 1 2
+[1, 2, 3]
+lt 1 3
+lt 1 3
+gt 3 1
+[1, 3]
+lt 1 3
+gt 3 1
+[1, 3]
+2
+-- slices, None and ranges
+get => KeyError: slice(1, 2, None)
+{slice(1, 2, None): 'a'} a True {slice(None, 1, None): 2}
+{} -2178470213028018262 4032618106351268893 True
+hash => TypeError: unhashable type: 'list'
+or => TypeError: unsupported operand type(s) for |: 'NoneType' and 'NoneType'
+None | int int | None
+range(0, 9, 2) range(2, 9) range(5, 2) range(8, -1, -2) range(0, 3) range(8, -1, -1) range(1, 7, 3) range(9, -1, -1) range(-1, -1, -1)
+range(7, 15, 4) range(23, 23, 4) range(19, -1, -12) range(20, 0, -8) range(4, 16, 4)
+390317198
+-- iter with a sentinel
+eq 1 end
+eq 1 2
+eq 1 1
+end 2 None
+eq end 1
+next => ValueError: eq
+eq end 1
+next => ValueError: eq
+eq end 1
+next => ValueError: eq

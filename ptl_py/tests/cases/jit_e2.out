@@ -1,0 +1,14 @@
+(225048911, {'MyErr': 6667})
+(30907, 37919) 0
+[('<module>', 55), ('deep', 15), ('deep', 15), ('deep', 15), ('deep', 12)] v19992 None
+[('<module>', 55), ('deep', 15), ('deep', 15), ('deep', 15), ('deep', 13)] (19993, [0, 19993]) None
+[('<module>', 55), ('deep', 15), ('deep', 15), ('deep', 15), ('deep', 12)] v19995 None
+[('<module>', 55), ('deep', 15), ('deep', 15), ('deep', 15), ('deep', 13)] (19996, [0, 19996]) None
+[('<module>', 55), ('deep', 15), ('deep', 15), ('deep', 15), ('deep', 12)] v19998 None
+[('<module>', 55), ('deep', 15), ('deep', 15), ('deep', 15), ('deep', 13)] (19999, [0, 19999]) None
+['KeyError(14998)']
+20250000
+(40414608, 'exceptions must derive from BaseException')
+20254500
+(0, 13500)
+37502500 0

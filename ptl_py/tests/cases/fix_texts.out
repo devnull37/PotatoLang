@@ -1,0 +1,77 @@
+TypeError unsupported operand type(s) for |: 'NoneType' and 'str'
+TypeError unsupported operand type(s) for |: 'str' and 'NoneType'
+TypeError unsupported operand type(s) for |: 'NoneType' and 'NoneType'
+None | int
+TypeError unsupported operand type(s) for |: 'type' and 'str'
+TypeError startswith first arg must be str or a tuple of str, not int
+True
+TypeError startswith first arg must be str or a tuple of str, not bytes
+TypeError tuple for endswith must only contain str, not int
+TypeError must be str or None, not int
+TypeError must be str or None, not int
+TypeError The fill character must be a unicode character, not NoneType
+TypeError The fill character must be a unicode character, not int
+TypeError The fill character must be exactly one character long
+TypeError strip arg must be None or str
+TypeError replace() argument 1 must be str, not int
+TypeError find() argument 1 must be str, not None
+TypeError count() argument 1 must be str, not None
+TypeError can only join an iterable
+TypeError must be str, not int
+TypeError index() argument 1 must be str, not list
+TypeError 'str' object cannot be interpreted as an integer
+TypeError 'str' object cannot be interpreted as an integer
+TypeError encode() argument 'encoding' must be str, not None
+TypeError encode() argument 'encoding' must be str, not int
+TypeError decode() argument 'encoding' must be str, not None
+TypeError encode() argument 'errors' must be str, not None
+TypeError str() argument 'encoding' must be str, not int
+ValueError chr() arg not in range(0x110000)
+ValueError chr() arg not in range(0x110000)
+ValueError chr() arg not in range(0x110000)
+ValueError chr() arg not in range(0x110000)
+ValueError chr() arg not in range(0x110000)
+ValueError Zero padding is not allowed in complex format specifier
+ValueError Unknown format code 'b' for object of type 'complex'
+ValueError Unknown format code 's' for object of type 'complex'
+ValueError Unknown format code 's' for object of type 'complex'
+ValueError '=' alignment flag is not allowed in complex format specifier
+ValueError Zero padding is not allowed in complex format specifier
+ValueError Unknown format code 'x' for object of type 'complex'
+ValueError Unknown format code 'd' for object of type 'complex'
+ValueError Unknown format code 'c' for object of type 'complex'
+ValueError Unknown format code 'b' for object of type 'float'
+ValueError Unknown format code 's' for object of type 'int'
+ValueError Unknown format code 'd' for object of type 'str'
+ValueError '=' alignment not allowed in string format specifier
+TypeError unsupported format string passed to list.__format__
+TypeError unsupported format string passed to NoneType.__format__
+ValueError __length_hint__() should return >= 0
+TypeError __length_hint__ must be an integer, not str
+OverflowError Python int too large to convert to C ssize_t
+0
+TypeError __length_hint__ must be an integer, not float
+3
+2
+7
+JSONDecodeError Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)
+[]
+JSONDecodeError Expecting value: line 1 column 5001 (char 5000)
+JSONDecodeError Expecting value: line 1 column 25001 (char 25000)
+TypeError '<' not supported between instances of 'S' and 'F'
+TypeError '<' not supported between instances of 'int' and 'S'
+TypeError '>' not supported between instances of 'str' and 'int'
+TypeError can only concatenate str (not "int") to str
+TypeError unsupported operand type(s) for +: 'F' and 'str'
+TypeError unsupported operand type(s) for ** or pow(): 'NoneType', 'int', 'int'
+TypeError pow() 3rd argument not allowed unless all arguments are integers
+1
+TypeError unsupported operand type(s) for ** or pow(): 'str', 'int', 'int'
+TypeError unsupported operand type(s) for ** or pow(): 'int', 'str', 'int'
+ValueError sequence.index(x): x not in sequence
+ValueError 9 is not in range
+ValueError sequence.index(x): x not in sequence
+ValueError sequence.index(x): x not in sequence
+AttributeError can't set attribute
+AttributeError 'N' object has no attribute 'c' and no __dict__ for setting new attributes
+AttributeError can't delete attribute

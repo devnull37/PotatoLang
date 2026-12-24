@@ -1,12 +1,12 @@
 # Changelog
 
-## 2.0.0 "Yukon" (2026-10)
+## 2.0.0 "Yukon" (2026-12)
 
 The one built for agents. PotatoLang 2.0 is a breaking release: the language got smaller and
 stricter so that an AI agent (or a human in a hurry) writes the right program on the first try,
 in the fewest tokens, with exactly one way to write each thing. The jokes stayed.
 
-### Work packages (WPs) done
+### What is new
 
 - **Complete Python 3.13 in the sandbox.** A new crate, `ptl_py` (no `unsafe` code), is a full
   dynamic Python engine: inheritance, descriptors, metaclasses, special methods, generators,
@@ -20,6 +20,70 @@ in the fewest tokens, with exactly one way to write each thing. The jokes stayed
   engine, so correct Python no longer gives false errors. The engine is compared with CPython
   3.13.5 on recorded case programs, and with random programs.
   A traceback of an exception group shows the tree of its members.
+
+- **Machine code for the full Python engine.** Hot loops, functions and generators of the full engine
+  are now compiled with Cranelift while the program runs: calls, methods, attributes, `super()`,
+  properties, `with`, containers and numbers. The code is made for the types a program really uses
+  and goes back to the interpreter when they change. Output, errors, tracebacks and fuel are the same
+  with and without it. The compiler works on background threads, so short programs start as fast as
+  before. `--no-jit` (`jit: false` in a policy) turns it off, and builds without the `jit` feature do
+  not contain it. The new crate `ptl_pyjit` holds the `unsafe` code this needs; `ptl_py` itself still
+  has none. Many built-in functions and text methods are faster too, `dict.popitem()` takes constant
+  time, and `__context__` of exceptions that pass through built-in functions is now correct.
+  A program pays for the compiler only after it has done enough work itself, so short programs do not
+  get slower.
+
+- **`potato verify`: tests with made inputs for plain Python.** Functions named `prop_*` run with
+  inputs made from their annotations, and a failure is made as small as possible and can run again
+  from its `replay:` line. A small finite set of inputs runs completely. `@requires` and `@ensures`
+  are contracts, classes of `Model` are checked in every state, `async` tests run with other orders
+  of the ready tasks, and `--mutants` lists the changes to the code that no test finds. A file is loaded once
+  and every test gets its own copy of that sandbox, so tests share nothing, a file with hundreds of tests
+  stays fast, and an endless loop or a denied capability stops one test and is reported with its inputs. The Python module is `ptl_verify`; it also works in `potato sandbox` and in the browser.
+- **Proofs.** After the random cases, `potato verify` looks for a proof that a property holds for every input, also
+  for whole numbers of any size: `proved for every input`. It follows each path of the code with unknown numbers and
+  solves what is left. A loop that starts with `assert` uses these as its invariant. The search can also end with an input that
+  fails. `--prove` searches longer and says why there is no proof: floats, text and long lists are outside of it.
+- **Models say what happens in the end, and compare with the real code.** `eventually`, `waits` and `fair` in a
+  `Model` find runs that never come to a good state. With `real`, `do` and `view`, every move of the model also runs in the
+  real code.
+- **Tests that an edit cannot change do not run again.** They show `(saved)`. The key of a result covers the
+  code that the test can reach, the flags and the program itself. `--no-cache` runs everything.
+- **`potato effects`: what each function can touch, without a run.** Files, network, environment, processes, clock,
+  random numbers and more, also through other functions, objects and decorators. `--allow` and `@needs(...)` make it a check.
+- **`potato guide` and an agent skill.** `skills/ptl/SKILL.md` with cards for tests, traps and limits is in
+  the repository and in the binary. The web site has a start page with live demos; the playground
+  is now `playground.html`, and old links to shared programs still work.
+- **`ast` is closer to CPython.** `-1` is a `UnaryOp`, an f-string without values stays a `JoinedStr`, and
+  `ast.unparse` and `ast.dump` give the same text as CPython 3.13 for the library files that we compared.
+- **Type parameters keep their bounds.** `def f[T: str]`, constraints, defaults, `*Ts` and `**P` work, and the
+  values are made on first use. An f-string can have strings with its own quotes inside.
+- **Dates are faster.** `datetime` plus or minus `timedelta`, and `timedelta(...)`, are one step in the engine.
+- **Type annotations work as in CPython in more places.** `typing.get_type_hints` evaluates annotations that
+  are text, also inside other types, with the names of the class or function they come from. The classes of
+  `collections.abc` take types (`Sequence[int]`, `Callable[[int], str]`), annotations in a function or class
+  can name what is defined there, and `from __future__ import annotations` keeps the full text.
+
+- **Closer to CPython in rare cases.** Sets iterate in CPython's order also after keys were removed.
+  Exceptions get the right `__context__` when they are raised again, thrown into a generator or raised
+  in a handler of a coroutine. `!=`, reflected operators of subclasses, `__getattribute__` of
+  metaclasses, `locals()` and `eval` in comprehensions, `sum`, `any`, `all`, `min`, `max` and
+  `str.join` over generator expressions, `%` formats, `complex` formats, slices of huge ranges, `csv`
+  and `sorted` with keys that change the list now give the same results and the same error texts.
+  `except*` raises the errors of its handlers together, a deleted global name stays deleted, and a slice
+  with an `int` subclass as a bound no longer ends the process.
+  The name of `except ... as name` goes also when the handler raises, `close()` of a generator closes what
+  it delegates to and gives back its value, operators ask built-in and own methods in CPython's order,
+  dicts that change under an iterator behave the same, and wrong `match`, `:=` and `global` statements
+  are syntax errors. New: `sys.exception()`, `tb_next`, `tb_frame`, `anext` with a default, `|` of
+  `ChainMap` and `UserDict`, and objects from `__prepare__`.
+- **Tighter limits.** The price of `s += text` depends only on the lengths, so fuel is the same on every
+  run; work on very long texts stays under the clock; memory and depth limits also hold inside machine
+  code; and copies of a session no longer share compiled code.
+
+- **`check` agrees with the full engine.** `potato check --dialect py` accepts methods that only the
+  full engine knows (`str.encode`, `str.rpartition`, `int.bit_length` and others), and it no longer
+  runs forever on `:=` in the element of a comprehension.
 
 - **One result value for every host.** The receipt, `run_value`, the C ABI, Python, Node.js and
   workspaces give the same value for the same program. NumPy arrays arrive as nested lists and

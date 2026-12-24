@@ -1116,7 +1116,7 @@ fn listdir(vm: &mut Vm, a: &[Val]) -> R<Val> {
 
 // ------------------------------------------------------------------------------------ random, time
 
-pub fn new_rng(vm: &mut Vm, a: &[Val]) -> R<Val> { let m = rng_seed(vm, a.first())?; Ok(Val::other(Other::Rng(RefCell::new(m)))) }
+pub fn new_rng(vm: &mut Vm, a: &[Val]) -> R<Val> { let m = rng_seed(vm, a.first())?; Ok(Val::other(Other::Rng(Box::new(RefCell::new(m))))) }
 fn rng_seed(vm: &mut Vm, v: Option<&Val>) -> R<crate::mt::Mt> {
     let n = match v {
         None | Some(Val::None) => BigInt::from_u64(if sandbox::deterministic() { vm.st.seed } else { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) }),
@@ -1212,6 +1212,148 @@ fn literal(vm: &mut Vm, e: &crate::ast::E) -> R<Val> {
 fn count_arg(vm: &mut Vm, v: Option<&Val>, d: i64) -> R<i64> { match v { Some(v) if !v.is_none() => vm.index(v), _ => Ok(d) } }
 fn pool(vm: &mut Vm, a: &[Val]) -> R<Rc<TupObj>> { let v = a.first().cloned().unwrap_or(Val::None); Ok(Rc::new(TupObj { v: vm.collect(&v)? })) }
 
+/// `_csv.parse(line, (delimiter, quotechar, escapechar, doublequote, strict, skipinitialspace), limit)`.
+/// The states are those of the Python reader (see `csv.py`).
+fn csv_parse(vm: &mut Vm, a: &[Val]) -> R<Val> {
+    let [Val::Str(line), Val::Tuple(spec), Val::Int(limit)] = a else { return Ok(Val::None) };
+    let [Val::Str(d), Val::Str(q), Val::Str(e), Val::Bool(dq), Val::Bool(strict), Val::Bool(skip)] = &spec.v[..] else { return Ok(Val::None) };
+    let one = |t: &Rc<PStr>| -> Option<Option<u8>> { match t.s.as_bytes() { [] => Some(None), [c] if c.is_ascii() => Some(Some(*c)), _ => None } };
+    let (Some(Some(d)), Some(q), Some(e)) = (one(d), one(q), one(e)) else { return Ok(Val::None) };
+    let (dq, strict, skip) = (dq.get(), strict.get(), skip.get());
+    let text: &str = &line.s;
+    let b = text.as_bytes();
+    let n = b.len();
+    let limit = (*limit).max(0) as usize;
+    const SF: u8 = 0; const IF: u8 = 1; const IQ: u8 = 2; const QQ: u8 = 3; const EC: u8 = 4; const EQ: u8 = 5; const EAT: u8 = 6;
+    let special = |c: u8| c == d || c == b'\n' || c == b'\r' || Some(c) == e;
+    let mut row: Vec<Val> = Vec::with_capacity(8);
+    let mut acc = String::new();
+    let (mut i, mut fs, mut st) = (0usize, 0usize, SF);
+    // the text of a field: what was gathered plus the plain run `text[fs..j]`
+    macro_rules! field { ($j:expr) => {{
+        let plain = &text[fs..$j];
+        let t = if acc.is_empty() { match plain.as_bytes() { [c] => vm.chr(*c as char), _ => Val::str(plain) }
+        } else { acc.push_str(plain); Val::string(std::mem::take(&mut acc)) };
+        if let Val::Str(x) = &t { if x.s.len() > limit { return Ok(Val::None) } }
+        row.push(t);
+    }}; }
+    if n == 0 { return Ok(Val::list(vec![])) }
+    if b[0] == b'\n' || b[0] == b'\r' { st = EAT; i = 1 }
+    while i < n {
+        let c = b[i];
+        match st {
+            SF => {
+                if c == b'\n' || c == b'\r' { fs = i; field!(i); st = EAT; i += 1 }
+                else if Some(c) == q { st = IQ; i += 1; fs = i }
+                else if Some(c) == e { st = EC; i += 1; fs = i }
+                else if c == b' ' && skip { i += 1 }
+                else if c == d { fs = i; field!(i); i += 1 }
+                else { st = IF; fs = i; i += 1 }
+            }
+            IF => {
+                let mut j = i;
+                while j < n && !special(b[j]) { j += 1 }
+                if j == n { field!(n); st = EAT; break }
+                let c = b[j];
+                if c == b'\n' || c == b'\r' { field!(j); st = EAT }
+                else if Some(c) == e { acc.push_str(&text[fs..j]); st = EC }
+                else { field!(j); st = SF }
+                i = j + 1; fs = i;
+            }
+            IQ => {
+                let mut j = i;
+                while j < n && Some(b[j]) != q && Some(b[j]) != e { j += 1 }
+                if j == n { return Ok(Val::None) }
+                acc.push_str(&text[fs..j]);
+                st = if Some(b[j]) == q { if dq { QQ } else { IF } } else { EQ };
+                i = j + 1; fs = i;
+            }
+            QQ => {
+                if Some(c) == q { acc.push(c as char); st = IQ; i += 1; fs = i }
+                else if c == d { fs = i; field!(i); st = SF; i += 1 }
+                else if c == b'\n' || c == b'\r' { fs = i; field!(i); st = EAT; i += 1 }
+                else if !strict { st = IF; fs = i; i += text[i..].chars().next().map_or(1, |c| c.len_utf8()) }
+                else { return Ok(Val::None) }
+            }
+            EC | EQ => {
+                if c == b'\n' || c == b'\r' { return Ok(Val::None) }
+                let ch = text[i..].chars().next().unwrap_or(' ');
+                acc.push(ch);
+                i += ch.len_utf8(); fs = i;
+                st = if st == EC { IF } else { IQ };
+            }
+            _ => { if c != b'\n' && c != b'\r' { return Ok(Val::None) } i += 1 }
+        }
+    }
+    match st {
+        SF => { fs = n; field!(n) }
+        IF => { field!(n) }
+        QQ => { fs = n; field!(n) }
+        EAT => {}
+        _ => return Ok(Val::None),
+    }
+    vm.room(n + row.len() * 64)?;
+    vm.tick(row.len() as u64 + n as u64 / 32)?;
+    Ok(Val::list(row))
+}
+/// The next record of a reader. `st` is `[lines, spec, limit cell, line count cell, slow]`.
+fn csv_record(vm: &mut Vm, st: &Val) -> R<Option<Val>> {
+    let Val::List(sl) = st else { return vm.type_err("bad csv reader state") };
+    let (lines, spec, limit, cnt, slow) = {
+        let b = sl.v.borrow();
+        let [lines, spec, limit, cnt, slow] = &b[..] else { drop(b); return vm.type_err("bad csv reader state") };
+        (lines.clone(), spec.clone(), limit.clone(), cnt.clone(), slow.clone())
+    };
+    vm.st.retval = Val::None;
+    let Some(line) = vm.next(&lines)? else { return Ok(None) };
+    if let Val::List(c) = &cnt { if let Some(Val::Int(n)) = c.v.borrow_mut().get_mut(0) { *n += 1 } }
+    if let Val::Str(_) = &line {
+        let lim = match &limit { Val::List(l) => l.v.borrow().first().cloned().unwrap_or(Val::Int(131072)), v => v.clone() };
+        let r = csv_parse(vm, &[line.clone(), spec, lim])?;
+        if !r.is_none() { return Ok(Some(r)) }
+    }
+    Ok(Some(vm.nested(|vm| vm.call(&slow, std::slice::from_ref(&line), NO_KW))?))
+}
+/// The next row of a DictReader. `st` is `[names, restkey, restval, line_num, reader state, first, rest]`.
+fn csv_next_dict(vm: &mut Vm, st: &Val) -> R<Val> {
+    let Val::List(sl) = st else { return vm.type_err("bad csv reader state") };
+    let (names, restkey, restval, started, rs, first, rest) = {
+        let b = sl.v.borrow();
+        let [names, restkey, restval, ln, rs, first, rest] = &b[..] else { drop(b); return vm.type_err("bad csv reader state") };
+        (names.clone(), restkey.clone(), restval.clone(), matches!(ln, Val::Int(n) if *n != 0), rs.clone(), first.clone(), rest.clone())
+    };
+    // the header and odd cases are the Python code's
+    if !started || rs.is_none() || !matches!(names, Val::List(_) | Val::Tuple(_)) { return vm.nested(|vm| vm.call(&first, &[], NO_KW)) }
+    let Some(row) = csv_record(vm, &rs)? else { return Ok(Val::None) };
+    // DictReader.line_num = reader.line_num
+    if let Val::List(r) = &rs { let n = r.v.borrow().get(3).cloned(); if let Some(Val::List(c)) = n { let n = c.v.borrow().first().cloned(); if let Some(n) = n { if let Some(x) = sl.v.borrow_mut().get_mut(3) { *x = n } } } }
+    let d = csv_dict_row(vm, &[names, row.clone(), restkey, restval])?;
+    if d.is_none() { return vm.nested(|vm| vm.call(&rest, std::slice::from_ref(&row), NO_KW)) }
+    Ok(d)
+}
+/// `_csv.dict_row(names, row, restkey, restval)`
+fn csv_dict_row(vm: &mut Vm, a: &[Val]) -> R<Val> {
+    let [names, Val::List(row), restkey, restval] = a else { return Ok(Val::None) };
+    let names: Vec<Val> = match names { Val::List(l) => l.v.borrow().clone(), Val::Tuple(t) => t.v.clone(), _ => return Ok(Val::None) };
+    let row: Vec<Val> = row.v.borrow().clone();
+    if row.is_empty() { return Ok(Val::None) }
+    // names that are different strings go in without a lookup
+    let hs: Vec<i64> = names.iter().filter_map(|k| if let Val::Str(s) = k { Some(s.hash()) } else { None }).collect();
+    let distinct = hs.len() == names.len() && if hs.len() <= 16 { hs.iter().enumerate().all(|(i, h)| !hs[..i].contains(h)) } else { let mut seen = std::collections::HashSet::with_capacity(hs.len()); hs.iter().all(|h| seen.insert(*h)) };
+    let d = Val::dict(Table::default());
+    let Val::Dict(dd) = &d else { return Ok(Val::None) };
+    if distinct {
+        let mut t = Table::default();
+        for ((k, v), h) in names.iter().zip(row.iter()).zip(hs.iter()) { dd.note(v); t.push(*h, k.clone(), v.clone()) }
+        *dd.d.borrow_mut() = t;
+    } else {
+        for (k, v) in names.iter().zip(row.iter()) { vm.dict_set(dd, k.clone(), v.clone())? }
+    }
+    if names.len() < row.len() { vm.dict_set(dd, restkey.clone(), Val::list(row[names.len()..].to_vec()))? }
+    else { for k in &names[row.len()..] { vm.dict_set(dd, k.clone(), restval.clone())? } }
+    vm.tick((names.len() + row.len()) as u64 + 2)?;
+    Ok(d)
+}
 fn need(vm: &mut Vm, a: &[Val], n: usize, name: &str) -> R<()> { if a.len() >= n { return Ok(()) } vm.type_err(if n == 1 { format!("{name}() takes exactly one argument ({} given)", a.len()) } else { format!("{name} expected {n} arguments, got {}", a.len()) }) }
 pub const FUNCS: &[(&str, &str, F)] = &[
     ("builtins", "tool_call", tool_call), ("_legacy", "tool", tool_named), ("builtins", "tools", |vm, _, _| vm.type_err("'tools' is not callable; call tools.<name>(...)")),
@@ -1261,7 +1403,7 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     }), ("operator", "contains", |vm, a, k| { vm.arity("contains", a, 2, 2, k, &[])?; Ok(Val::bool(vm.contains(&a[0], &a[1])?)) }),
     ("operator", "getitem", |vm, a, k| { vm.arity("getitem", a, 2, 2, k, &[])?; vm.getitem(&a[0], &a[1]) }), ("operator", "setitem", |vm, a, k| { vm.arity("setitem", a, 3, 3, k, &[])?; vm.setitem(&a[0], &a[1], a[2].clone())?; Ok(Val::None) }), ("operator", "delitem", |vm, a, k| { vm.arity("delitem", a, 2, 2, k, &[])?; vm.delitem(&a[0], &a[1])?; Ok(Val::None) }),
     ("operator", "countOf", |vm, a, _| { need(vm, a, 2, "countOf")?; { let mut n = 0; for x in vm.collect(&a[0])? { if vm.eq(&x, &a[1])? { n += 1 } } Ok(Val::Int(n)) } }), ("operator", "indexOf", |vm, a, _| { need(vm, a, 2, "indexOf")?; { for (i, x) in vm.collect(&a[0])?.iter().enumerate() { if vm.eq(x, &a[1])? { return Ok(Val::Int(i as i64)) } } vm.value_err("sequence.index(x): x not in sequence") } }),
-    ("operator", "length_hint", |vm, a, _| { need(vm, a, 1, "length_hint")?; { let r = vm.len(&a[0]); Ok(Val::Int(vm.catch(r, s::TypeError)?.unwrap_or(0) as i64)) } }), ("operator", "call", |vm, a, k| { let Some((f, r)) = a.split_first() else { return vm.type_err("call() needs a callable") }; vm.call(f, r, k) }),
+    ("operator", "length_hint", |vm, a, _| { need(vm, a, 1, "length_hint")?; length_hint(vm, &a[0], a.get(1)) }), ("operator", "call", |vm, a, k| { let Some((f, r)) = a.split_first() else { return vm.type_err("call() needs a callable") }; vm.call(f, r, k) }),
     ("operator", "methodcaller", |vm, a, k| { let Some((n, r)) = a.split_first() else { return vm.type_err("methodcaller needs at least one argument, the method name") }; let n = vm.want_str(n, "method name")?; let n = vm.st.names.sym(&n.s); Ok(Val::other(Other::MethodCaller(n, r.to_vec(), k.to_vec()))) }), ("operator", "_same", |vm, a, _| { need(vm, a, 1, "_same")?; Ok(a[0].clone()) }),
     // functools
     ("functools", "reduce", |vm, a, k| { vm.arity("reduce", a, 2, 3, k, &[s::initial])?; let it = vm.iter(&a[1])?; let mut acc = match a.get(2).or_else(|| kw_get(k, s::initial)) { Some(v) => v.clone(), None => match vm.next(&it)? { Some(v) => v, None => return vm.type_err("reduce() of empty iterable with no initial value") } }; while let Some(x) = vm.next(&it)? { vm.tick(1)?; acc = vm.call(&a[0], &[acc, x], NO_KW)? } Ok(acc) }),
@@ -1288,6 +1430,9 @@ pub const FUNCS: &[(&str, &str, F)] = &[
         }
         Ok(Val::None)
     }),
+    // (`OrderedDict` calls these)
+    ("collections", "_move_to_end", |vm, a, _| { let Val::Dict(d) = a[0].base() else { return vm.type_err("a dict is needed") }; crate::types::dict_method(vm, &a[0], &d.clone(), s::move_to_end, &a[1..], NO_KW).map(Option::unwrap_or_default) }),
+    ("collections", "_popitem", |vm, a, _| { let Val::Dict(d) = a[0].base() else { return vm.type_err("a dict is needed") }; crate::types::dict_method(vm, &a[0], &d.clone(), s::popitem, &a[1..], NO_KW).map(Option::unwrap_or_default) }),
     // itertools
     ("itertools", "count", |vm, a, k| { vm.arity("count", a, 0, 2, k, &[s::start, s::step])?; let g = |i: usize, n: Sym, d: i64| a.get(i).or_else(|| kw_get(k, n)).cloned().unwrap_or(Val::Int(d)); let (x, y) = (g(0, s::start, 0), g(1, s::step, 1)); if (x.num().is_none() && !matches!(x, Val::Inst(_))) || (y.num().is_none() && !matches!(y, Val::Inst(_))) { return vm.type_err("a number is required") } Ok(Val::iter(It::Count(x, y))) }),
     ("itertools", "cycle", |vm, a, k| { vm.arity("cycle", a, 1, 1, k, &[])?; let it = iter_arg(vm, a, 0)?; Ok(Val::iter(It::Cycle(it, vec![], 0))) }),
@@ -1295,6 +1440,9 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("itertools", "chain", |_, a, _| Ok(Val::iter(It::Chain(Val::vals(a.to_vec()), None)))), ("itertools", "_chain_from", |vm, a, k| { vm.arity("from_iterable", a, 1, 1, k, &[])?; let it = iter_arg(vm, a, 0)?; Ok(Val::iter(It::Chain(it, None))) }),
     ("itertools", "islice", |vm, a, k| {
         vm.arity("islice", a, 2, 4, k, &[])?;
+        let mut own = a.to_vec();
+        for v in &mut own[1..] { if matches!(v, Val::Inst(_)) && vm.dunder(v, s::__index__).is_some() { *v = Val::Int(vm.index(v)?) } }
+        let a = &own[..];
         let bad = |v: &Val| !v.is_none() && v.small().is_none_or(|n| n < 0);
         let (st, end, step) = if a.len() == 2 { (0, a[1].clone(), 1) } else { if bad(&a[1]) { return vm.value_err("Indices for islice() must be None or an integer: 0 <= x <= sys.maxsize.") } (a[1].small().unwrap_or(0), a[2].clone(), match a.get(3) { Some(v) if !v.is_none() => v.small().unwrap_or(0), _ => 1 }) };
         if bad(&end) { return vm.value_err("Stop argument for islice() must be None or an integer: 0 <= x <= sys.maxsize.") }
@@ -1351,7 +1499,8 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     // sys and os
     ("sys", "exit", |vm, a, _| Err(crate::builtins::system_exit(vm, a))), ("sys", "getrecursionlimit", |vm, _, _| Ok(Val::Int(vm.st.limit as i64))),
     ("sys", "setrecursionlimit", |vm, a, _| { need(vm, a, 1, "setrecursionlimit")?; { let n = vm.index(&a[0])?; if n < 1 { return vm.value_err("recursion limit must be greater or equal than 1") } vm.st.limit = n.min(1_000_000) as usize; Ok(Val::None) } }), ("sys", "getsizeof", |vm, a, _| { need(vm, a, 1, "getsizeof")?; Ok(Val::Int(getsizeof(vm, &a[0])?)) }),
-    ("sys", "intern", |vm, a, _| { need(vm, a, 1, "intern")?; Ok(a[0].clone()) }), ("sys", "getdefaultencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getfilesystemencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getrefcount", |_, _, _| Ok(Val::Int(2))), ("sys", "set_int_max_str_digits", |vm, a, k| { let v = match a.first().or_else(|| kw_get(k, s::maxdigits)) { Some(v) => vm.index(v)?, None => return vm.type_err("set_int_max_str_digits() missing required argument 'maxdigits'") }; if v != 0 && !(640..=i32::MAX as i64).contains(&v) { return vm.value_err("maxdigits must be 0 or larger than 640") } vm.st.max_digits = v as usize; Ok(Val::None) }), ("sys", "get_int_max_str_digits", |vm, _, _| Ok(Val::Int(vm.st.max_digits as i64))),
+    // (the text of the program, for proofs of its own functions; nothing when earlier turns belong to it)
+    ("sys", "intern", |vm, a, _| { need(vm, a, 1, "intern")?; Ok(a[0].clone()) }), ("sys", "getdefaultencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getfilesystemencoding", |_, _, _| Ok(Val::str("utf-8"))), ("sys", "getrefcount", |_, _, _| Ok(Val::Int(2))), ("sys", "_source", |vm, _, _| { let t = if vm.st.sources.len() > 1 { String::new() } else { vm.st.source.clone() }; Ok(Val::string(t)) }), ("sys", "set_int_max_str_digits", |vm, a, k| { let v = match a.first().or_else(|| kw_get(k, s::maxdigits)) { Some(v) => vm.index(v)?, None => return vm.type_err("set_int_max_str_digits() missing required argument 'maxdigits'") }; if v != 0 && !(640..=i32::MAX as i64).contains(&v) { return vm.value_err("maxdigits must be 0 or larger than 640") } vm.st.max_digits = v as usize; Ok(Val::None) }), ("sys", "get_int_max_str_digits", |vm, _, _| Ok(Val::Int(vm.st.max_digits as i64))),
     ("sys", "settrace", |_, _, _| Ok(Val::None)), ("sys", "gettrace", |_, _, _| Ok(Val::None)), ("sys", "is_finalizing", |_, _, _| Ok(Val::Bool(Flag::F))), ("sys", "getswitchinterval", |_, _, _| Ok(Val::float(0.005))),
     ("os", "getcwd", |vm, _, _| if sandbox::policy().is_some_and(|p| !p.filesystem) { Ok(Val::str(&vm.st.cwd.clone())) } else { legacy(vm, "os.getcwd", &[], &[]) }), ("os", "listdir", |vm, a, _| listdir(vm, a)), ("os", "chdir", |vm, a, _| chdir(vm, a)), ("os", "getpid", |_, _, _| Ok(Val::Int(1))), ("os", "cpu_count", |_, _, _| Ok(Val::Int(1))),
     ("os", "urandom", |vm, a, _| { need(vm, a, 1, "urandom")?; { let n = crate::val::us(vm.index(&a[0])?.max(0)); vm.room(n)?; vm.st.urandom = vm.st.urandom.wrapping_add(1); let mut m = if sandbox::deterministic() { crate::mt::Mt::seed_int(&BigInt::from_u64(vm.st.seed ^ vm.st.urandom.wrapping_mul(0x9e37_79b9_7f4a_7c15))) } else { rng_seed(vm, None)? }; Ok(Val::bytes((0..n).map(|_| m.next_u32() as u8).collect())) } }),
@@ -1364,7 +1513,7 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("os", "_stat", |vm, a, _| { need(vm, a, 2, "_stat")?; { let n = vm.want_str(&a[0], "name")?; let p = path_of(vm, &a[1])?; let name = match n.s.as_str() { "os.path.isfile" => "os.path.isfile", "os.path.isdir" => "os.path.isdir", "os.path.getsize" => "os.path.getsize", _ => "os.path.exists" }; let (f, d, z) = stat(vm, name, &p)?; Ok(Val::tuple(vec![Val::bool(f), Val::bool(d), Val::Int(z as i64)])) } }), ("os", "_path", |vm, a, _| { need(vm, a, 1, "_path")?; Ok(Val::string(path_of(vm, &a[0])?)) }),
     ("_legacy", "call", |vm, a, k| { need(vm, a, 1, "call")?; { let n = vm.want_str(&a[0], "name")?; let mut args = vec![]; for x in &a[1..] { args.push(crate::conv::to_value(vm, x)?) } let mut kws = vec![]; for (k, x) in k { kws.push((vm.nm(*k).to_string(), crate::conv::to_value(vm, x)?)) } legacy(vm, &n.s, &args, &kws) } }),
     ("_legacy", "require", |vm, a, _| { need(vm, a, 2, "require")?; { let n = vm.want_str(&a[0], "name")?; let w = vm.want_str(&a[1], "what")?; let c = match n.s.as_str() { "filesystem" => Capability::Filesystem, "env" => Capability::Env, "subprocess" => Capability::Subprocess, "network" => Capability::Network, "threads" => Capability::Threads, _ => Capability::Native }; match sandbox::require(c, &w.s) { Ok(()) => Ok(Val::None), Err(f) => vm.fault(f, None) } } }),
-    ("_traceback", "entries", |vm, a, _| { let Some(Val::Inst(i)) = a.first() else { return Ok(Val::list(vec![])) }; let Load::Exc(d) = &i.load else { return Ok(Val::list(vec![])) }; let tb = d.borrow().tb.clone(); Ok(Val::list(tb.into_iter().rev().map(|(n, l, m)| { let f = vm.st.file_of(m); Val::tuple(vec![Val::string(f), Val::Int(l as i64), Val::Str(n)]) }).collect())) }),
+    ("_traceback", "entries", |vm, a, _| { let (e, at) = match a.first() { Some(Val::Other(o)) => match &o.o { Other::Traceback(e, at) => (Some(e), *at), _ => (None, 0) }, e => (e, 0) }; let Some(Val::Inst(i)) = e else { return Ok(Val::list(vec![])) }; let Load::Exc(d) = &i.load else { return Ok(Val::list(vec![])) }; let tb = d.borrow().tb.clone(); Ok(Val::list(tb.into_iter().rev().skip(at).map(|(n, l, m)| { let f = vm.st.file_of(m); Val::tuple(vec![Val::string(f), Val::Int(l as i64), Val::Str(n)]) }).collect())) }),
     ("_traceback", "source_line", |vm, a, _| { need(vm, a, 1, "source_line")?; { let n = vm.index(&a[0])?; let f = a.get(1).and_then(|f| f.as_str()).map_or("main.py".to_string(), |f| f.s.clone()); let t = vm.st.line_of(&f, n.max(0) as usize).to_string(); Ok(Val::string(t)) } }),
     ("_traceback", "source", |vm, a, _| { need(vm, a, 1, "source")?; let f = vm.want_str(&a[0], "filename")?; let t = vm.st.source_of(&f.s).to_string(); vm.tick(t.len() as u64 / 64)?; Ok(Val::string(t)) }),
     // the function and line of the closest frame outside `logging`
@@ -1397,6 +1546,14 @@ pub const FUNCS: &[(&str, &str, F)] = &[
         vm.tick(v.len() as u64 + t.len() as u64 / 32)?;
         Ok(Val::list(v))
     }),
+    // one record of a line of a reader; None: the Python code does it (several lines, errors, other modes)
+    ("_csv", "parse", |vm, a, _| csv_parse(vm, a)),
+    // the next record of a reader (None at the end); the state is a list made by csv.py
+    ("_csv", "next_row", |vm, a, _| { let [st] = a else { return Ok(Val::None) }; Ok(csv_record(vm, st)?.unwrap_or(Val::None)) }),
+    // the next row of a DictReader (None at the end)
+    ("_csv", "next_dict", |vm, a, _| { let [st] = a else { return Ok(Val::None) }; csv_next_dict(vm, st) }),
+    // a row of a DictReader; None: the Python code does it (empty row)
+    ("_csv", "dict_row", |vm, a, _| csv_dict_row(vm, a)),
     ("_csv", "join", |vm, a, _| {
         let [row, Val::Str(by), Val::Str(q), Val::Str(end)] = a else { return Ok(Val::None) };
         let held;
@@ -1438,19 +1595,31 @@ pub const FUNCS: &[(&str, &str, F)] = &[
     ("_datetime", "ymd2ord", |_, a, _| Ok(match dt_ints::<3>(a) { Some([y, m, d]) if (0..=10_000).contains(&y) && (1..=12).contains(&m) => Val::Int(ymd2ord(y, m, d)), _ => Val::None })),
     ("_datetime", "ord2ymd", |_, a, _| Ok(match dt_ints::<1>(a) { Some([n]) if (-4_000_000..=8_000_000).contains(&n) => dt_tuple(&ord2ymd(n)), _ => Val::None })),
     ("_datetime", "valid", |_, a, _| Ok(Val::bool(dt_ints::<7>(a).is_some_and(|f| dt_valid(&f))))),
-    ("_datetime", "delta", |_, a, _| {
+    // `delta(cls, days, seconds, ..)`: a new `timedelta`
+    ("_datetime", "delta", |vm, a, _| {
         const F: [i64; 7] = [86_400_000_000, 1_000_000, 1, 1_000, 60_000_000, 3_600_000_000, 604_800_000_000];
-        let Some(v) = dt_ints::<7>(a) else { return Ok(Val::None) };
-        Ok(v.iter().zip(F).try_fold(0i64, |t, (x, f)| t.checked_add(x.checked_mul(f)?)).map_or(Val::None, Val::Int))
+        let Some((Val::Class(c), Some(v))) = a.split_first().map(|(c, a)| (c, dt_ints::<7>(a))) else { return Ok(Val::None) };
+        let Some(us) = v.iter().zip(F).try_fold(0i64, |t, (x, f)| t.checked_add(x.checked_mul(f)?)) else { return Ok(Val::None) };
+        Ok(dt_span(vm, c, us))
     }),
-    ("_datetime", "micros", |_, a, _| Ok(match dt_ints::<7>(a) { Some(f) if dt_valid(&f) => Val::Int(((ymd2ord(f[0], f[1], f[2]) - 1) * 86_400 + f[3] * 3600 + f[4] * 60 + f[5]) * 1_000_000 + f[6]), _ => Val::None })),
-    ("_datetime", "split", |_, a, _| {
-        let Some([us]) = dt_ints::<1>(a) else { return Ok(Val::None) };
-        let (days, rest) = (us.div_euclid(86_400_000_000), us.rem_euclid(86_400_000_000));
-        if !(0..3_652_059).contains(&days) { return Ok(Val::None) }
-        let [y, m, d] = ord2ymd(days + 1);
-        let s = rest / 1_000_000;
-        Ok(dt_tuple(&[y, m, d, s / 3600, s / 60 % 60, s % 60, rest % 1_000_000]))
+    ("_datetime", "span", |vm, a, _| Ok(match a { [Val::Class(c), Val::Int(us)] => dt_span(vm, c, *us), _ => Val::None })),
+    ("_datetime", "micros", |_, a, _| Ok(match dt_ints::<7>(a) { Some(f) if dt_valid(&f) => Val::Int(dt_micros(&f)), _ => Val::None })),
+    ("_datetime", "split", |_, a, _| Ok(dt_ints::<1>(a).and_then(|[us]| dt_split(us)).map_or(Val::None, |f| dt_tuple(&f)))),
+    // `shift(datetime, us)`: the same kind of object, `us` later
+    ("_datetime", "shift", |_, a, _| {
+        let [Val::Inst(o), Val::Int(us)] = a else { return Ok(Val::None) };
+        let attrs = o.attrs.borrow();
+        let Attrs::Vec(old) = &*attrs else { return Ok(Val::None) };
+        if old.len() != 9 { return Ok(Val::None) }
+        let mut f = [0; 7];
+        for (f, (_, v)) in f.iter_mut().zip(old) { let Val::Int(n) = v else { return Ok(Val::None) }; *f = *n }
+        let Some(new) = dt_valid(&f).then(|| dt_micros(&f)).and_then(|t| dt_split(t.checked_add(*us)?)) else { return Ok(Val::None) };
+        let mut out: Vec<_> = old.iter().zip(new).map(|((n, _), v)| (*n, Val::Int(v))).collect();
+        out.extend([(old[7].0, old[7].1.clone()), (old[8].0, Val::Int(0))]);
+        let new = InstObj::with(o.cls(), Attrs::Vec(out), Load::None);
+        new.shape.set(o.shape.get());
+        new.note(&old[7].1);
+        Ok(Val::Inst(new))
     }),
     ("_datetime", "text", |_, a, _| {
         let (Some(f), Some(Val::Str(sep))) = (a.get(..7).and_then(dt_ints::<7>), a.get(7)) else { return Ok(Val::None) };
@@ -1489,6 +1658,23 @@ fn dt_ints<const N: usize>(a: &[Val]) -> Option<[i64; N]> {
     Some(o)
 }
 fn dt_tuple(v: &[i64]) -> Val { Val::tuple(v.iter().map(|n| Val::Int(*n)).collect()) }
+/// A `timedelta` of `us` microseconds, or None when it is out of range.
+fn dt_span(vm: &mut Vm, c: &Rc<ClassObj>, us: i64) -> Val {
+    if !(-999_999_999..=999_999_999).contains(&us.div_euclid(86_400_000_000)) || vm.flags(c).abstract_ || c.native != Bt::Object { return Val::None }
+    let o = InstObj::new(c.clone(), Load::None);
+    let n = vm.st.names.sym("_us");
+    vm.set_own(&o, n, Val::Int(us));
+    Val::Inst(o)
+}
+/// Microseconds from 0001-01-01 00:00 to a valid time, and back.
+fn dt_micros(f: &[i64; 7]) -> i64 { ((ymd2ord(f[0], f[1], f[2]) - 1) * 86_400 + f[3] * 3600 + f[4] * 60 + f[5]) * 1_000_000 + f[6] }
+fn dt_split(us: i64) -> Option<[i64; 7]> {
+    let (days, rest) = (us.div_euclid(86_400_000_000), us.rem_euclid(86_400_000_000));
+    if !(0..3_652_059).contains(&days) { return None }
+    let [y, m, d] = ord2ymd(days + 1);
+    let s = rest / 1_000_000;
+    Some([y, m, d, s / 3600, s / 60 % 60, s % 60, rest % 1_000_000])
+}
 fn dt_leap(y: i64) -> bool { y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) }
 /// Days before each month of a year without a leap day.
 const DT_BEFORE: [i64; 13] = [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
@@ -1531,4 +1717,31 @@ fn dt_parse(t: &[u8]) -> Option<[i64; 7]> {
         }
     }
     dt_valid(&f).then_some(f)
+}
+
+/// `operator.length_hint`: the length, or what the object expects it to be.
+fn length_hint(vm: &mut Vm, v: &Val, other: Option<&Val>) -> R<Val> {
+    let r = vm.len(v);
+    if let Some(n) = vm.catch(r, s::TypeError)? { return Ok(Val::Int(n as i64)) }
+    let other = other.cloned().unwrap_or(Val::Int(0));
+    let h = match v {
+        Val::Iter(i) => match &*i.k.borrow() {
+            It::List(l, i) => Val::Int(l.v.borrow().len().saturating_sub(*i) as i64),
+            It::Tuple(t, i) => Val::Int(t.len().saturating_sub(*i) as i64),
+            It::Range(_, _, n) => Val::Int(*n),
+            It::Str(t, i) => Val::Int(t.s[(*i).min(t.s.len())..].chars().count() as i64),
+            It::Bytes(b, i) => Val::Int(b.len().saturating_sub(*i) as i64),
+            It::ListRev(_, i) => Val::Int(*i as i64),
+            It::Set(x, i, _) => Val::Int({ let t = x.t.borrow(); let (mut n, mut at) = (0, *i); while let Some(j) = t.next(at) { n += 1; at = j + 1 } n }),
+            It::Dict(d, i, ..) => Val::Int(d.d.borrow().e.iter().skip(*i).filter(|e| !e.k.unbound()).count() as i64),
+            _ => return Ok(other),
+        },
+        _ => { let r = vm.call_dunder(v, s::__length_hint__, &[]); match vm.catch(r, s::TypeError)?.flatten() { None | Some(Val::NotImpl) => return Ok(other), Some(h) => h } }
+    };
+    match h.num() {
+        Some(Num::I(n)) if n >= 0 => Ok(Val::Int(n)),
+        Some(Num::I(_)) => vm.value_err("__length_hint__() should return >= 0"),
+        Some(Num::B(_)) => vm.err(s::OverflowError, "Python int too large to convert to C ssize_t"),
+        _ => { let t = vm.type_name(&h); vm.type_err(format!("__length_hint__ must be an integer, not {t}")) }
+    }
 }

@@ -1,0 +1,24 @@
+2024-02-29 00:00:00 2024-02-29 00:00:00 2024-02-28 23:59:59.999998 datetime.timedelta(microseconds=1)
+2024-02-29 23:59:59.999999 2024-02-29 23:59:59.999999 2024-02-27 23:59:59.999999 datetime.timedelta(days=1)
+2023-12-31 04:59:59.999999 2023-12-31 04:59:59.999999 2024-04-28 18:59:59.999999 datetime.timedelta(days=-60, seconds=18000)
+2123-10-27 23:59:59.999999 2123-10-27 23:59:59.999999 1924-07-02 23:59:59.999999 datetime.timedelta(days=36400)
+2024-02-28 23:59:59.999999 2024-02-28 23:59:59.999999 2024-02-28 23:59:59.999999 datetime.timedelta(0)
+0001-01-01 00:00:00 9999-12-31 23:59:59.999999
+OverflowError date value out of range
+OverflowError date value out of range
+OverflowError date value out of range
+OverflowError date value out of range
+OverflowError days=1000000000; must have magnitude <= 999999999
+OverflowError days=-1000000000; must have magnitude <= 999999999
+OverflowError Python int too large to convert to C int
+TypeError unsupported type for timedelta days component: str
+OverflowError days=1000000000; must have magnitude <= 999999999
+OverflowError days=-1000000000; must have magnitude <= 999999999
+TypeError unsupported operand type(s) for +: 'datetime.datetime' and 'int'
+2024-03-02 06:00:00+04:00 True 0 1 1 day, 6:00:00
+Stamp 2024-01-02 00:00:00 3
+Span 2:00:00 timedelta 4:00:00 2024-02-29 01:59:59.999999 0 7200
+1 day, 12:00:00.250000 1 day, 0:00:00 0:00:00.001000 23:59:59
+True True False True 1 0:00:00 True
+(True, True, False, datetime.timedelta(days=5), datetime.timedelta(days=-5))
+2024-03-01 2024-01-01 04:01:00

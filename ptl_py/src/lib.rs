@@ -11,8 +11,16 @@ pub mod comp;
 mod cplx;
 mod conv;
 mod digest;
+mod fast;
+mod timsort;
 mod iters;
 mod json;
+#[cfg(feature = "jit")]
+mod jit;
+mod shape;
+#[cfg(not(feature = "jit"))]
+#[path = "nojit.rs"]
+mod jit;
 pub mod lex;
 mod mods;
 pub mod mt;
@@ -52,6 +60,15 @@ pub fn compile(source: &str) -> Result<Program, CompileError> { compile_with(sou
 
 /// Every module of the library by import name, internal ones too (for tests and tools).
 pub fn modules() -> Vec<String> { mods::all_modules() }
+
+/// Whether the built-in type `ty` (`str`, `list`, ...) has the attribute `name` in Python.
+pub fn builtin_has(ty: &str, name: &str) -> bool {
+    use val::Bt;
+    let t = match ty { "str" => Bt::Str, "bytes" => Bt::Bytes, "int" => Bt::Int, "bool" => Bt::Bool, "float" => Bt::Float, "list" => Bt::List, "dict" => Bt::Dict, "set" => Bt::Set, "tuple" => Bt::Tuple, _ => return false };
+    let number = matches!(t, Bt::Int | Bt::Bool | Bt::Float);
+    name.starts_with("__") && name.ends_with("__") || number && matches!(name, "real" | "imag") || number && t != Bt::Float && matches!(name, "numerator" | "denominator") || sym::known(name).is_some_and(|n| types::has_method(t, n) || types::has_class_method(t, n))
+}
+
 /// The modules that a program can import, without the internal ones.
 pub fn library() -> Vec<&'static str> { let mut v: Vec<_> = mods::library().collect(); v.sort_unstable(); v.dedup(); v }
 
@@ -131,6 +148,11 @@ pub struct Outcome {
     pub tool_calls: u64,
 }
 
+thread_local! { static JIT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) } }
+/// Whether what this thread runs from now on may become machine code (the default, where the crate
+/// has the `jit` feature). Results and fuel are the same either way. Returns the old setting.
+pub fn allow_jit(on: bool) -> bool { JIT.replace(on) }
+
 /// Run `p` once with fresh state. Call inside an active sandbox to have budgets.
 /// `seed` starts `random` in deterministic mode.
 pub fn run(p: &Program, host: &mut dyn Host, argv: &[String], seed: u64) -> Outcome {
@@ -171,6 +193,8 @@ impl Session {
         st.fatal_at = None;
         st.err_text.clear();
         st.tool_calls = 0;
+        #[cfg(feature = "jit")]
+        { st.jit_off = st.jit_dead || !JIT.get() }
         // put the thread's registry back even when an engine bug unwinds through here
         struct Back { owner: u32, ids: u32 }
         impl Drop for Back { fn drop(&mut self) { set_owner(self.owner); swap_ids(self.ids); } }
@@ -186,8 +210,11 @@ impl Session {
         st.cur_locals = None;
         st.depth = 0;
         st.nest = 0;
+        #[cfg(debug_assertions)] // (tests compare single steps)
+        if std::env::var_os("PTL_STEPS").is_some() { eprintln!("[steps {}]", st.fuel.rem_euclid(vm::STEPS as i64)) }
         if st.fuel > 0 { sandbox::refund(st.fuel as u64 / vm::STEPS) }
         if let Some(p) = &mut st.prof { p.granted -= st.fuel; p.finish(0) }
+        st.granted -= st.fuel;
         st.fuel = 0;
         st.ids = swap_ids(0);
         self.st = Some(st);

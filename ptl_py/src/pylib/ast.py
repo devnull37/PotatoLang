@@ -23,8 +23,9 @@ alias: alias(name asname?)
 withitem: withitem(context_expr optional_vars?)
 match_case: match_case(pattern guard? body*)
 pattern: MatchValue(value) MatchSingleton(value) MatchSequence(patterns*) MatchMapping(keys* patterns* rest?) MatchClass(cls patterns* kwd_attrs* kwd_patterns*) MatchStar(name?) MatchAs(pattern? name?) MatchOr(patterns*)
+type_param: TypeVar(name bound? default_value?) ParamSpec(name default_value?) TypeVarTuple(name default_value?)
 '''
-_LOCATED = ('stmt', 'expr', 'excepthandler', 'arg', 'keyword', 'alias', 'pattern')
+_LOCATED = ('type_param', 'stmt', 'expr', 'excepthandler', 'arg', 'keyword', 'alias', 'pattern')
 _ATTRS = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
 
 
@@ -348,21 +349,53 @@ def _text(value):
     return repr(value)
 
 
-def _fstring(node):
+def _fpart(part, spec=False):
+    if isinstance(part, Constant):
+        text = part.value.replace('{', '{{').replace('}', '}}')
+        if spec:
+            for a, b in (('\\', '\\\\'), ("'", "\\'"), ('"', '\\"'), ('\n', '\\n')):
+                text = text.replace(a, b)
+        return text
+    if isinstance(part, JoinedStr):
+        return ''.join(_fpart(p, spec) for p in part.values)
+    inner = _expr(part.value, 3)
+    if inner.startswith('{'):
+        inner = ' ' + inner
+    if part.conversion != -1:
+        inner += '!' + chr(part.conversion)
+    if part.format_spec is not None:
+        inner += ':' + _fpart(part.format_spec, True)
+    return '{' + inner + '}'
+
+
+def _escape(c):
+    return c.encode('unicode_escape').decode('ascii') if c == '\\' or not c.isprintable() else c
+
+
+def _fstring(parts):
+    """The text of an f-string, with quotes that fit every part."""
+    quotes = ["'", '"', '"""', "'''"]
+    texts = [(_fpart(p), isinstance(p, Constant)) for p in parts]
     out = []
-    for part in node.values:
-        if isinstance(part, Constant):
-            out.append(part.value.replace('{', '{{').replace('}', '}}'))
-            continue
-        inner = _expr(part.value, 3)
-        if inner.startswith('{'):
-            inner = ' ' + inner
-        if part.conversion != -1:
-            inner += '!' + chr(part.conversion)
-        if part.format_spec is not None:
-            inner += ':' + _fstring(part.format_spec)
-        out.append('{' + inner + '}')
-    return ''.join(out)
+    for text, plain in texts:
+        if plain:
+            text = ''.join(map(_escape, text))
+            fit = [q for q in quotes if q not in text]
+            if not fit:
+                break
+            if text:
+                fit.sort(key=lambda q: q[0] == text[-1])
+                if fit[0][0] == text[-1]:
+                    text = text[:-1] + '\\' + text[-1]
+            quotes = fit
+        else:
+            if '\n' in text:
+                quotes = [q for q in quotes if len(q) == 3]
+            quotes = [q for q in quotes if q not in text] or quotes
+        out.append(text)
+    else:
+        return f'f{quotes[0]}{"".join(out)}{quotes[0]}'
+    return "f'''" + ''.join(repr('"' + text)[2:-1] if plain else text for text, plain in texts) + "'''"
 
 
 def _comprehensions(generators):
@@ -390,7 +423,7 @@ def _params(a):
         if p.annotation is not None:
             text += f': {_expr(p.annotation, 2)}'
         if default is not None:
-            text += ('=' if p.annotation is None else ' = ') + _expr(default, 2)
+            text += '=' + _expr(default, 2)
         return text
 
     for i, p in enumerate(positional):
@@ -473,7 +506,7 @@ def _expr(node, need=0):
         params = _params(node.args)
         return _wrap(f'lambda{" " if params else ""}{params}: {_expr(node.body, 2)}', 2, need)
     if kind == 'NamedExpr':
-        return _wrap(f'{_expr(node.target, 16)} := {_expr(node.value, 2)}', 1, need)
+        return f'({_expr(node.target, 16)} := {_expr(node.value, 16)})'
     if kind in ('ListComp', 'SetComp', 'GeneratorExp'):
         left, right = {'ListComp': '[]', 'SetComp': '{}', 'GeneratorExp': '()'}[kind]
         return f'{left}{_expr(node.elt, 2)}{_comprehensions(node.generators)}{right}'
@@ -482,13 +515,13 @@ def _expr(node, need=0):
     if kind == 'Await':
         return _wrap(f'await {_expr(node.value, 16)}', 15, need)
     if kind == 'Yield':
-        return _wrap('yield' if node.value is None else f'yield {_expr(node.value, 0)}', 0, need)
+        return _wrap('yield' if node.value is None else f'yield {_expr(node.value, 16)}', 0, need)
     if kind == 'YieldFrom':
-        return _wrap(f'yield from {_expr(node.value, 2)}', 0, need)
+        return _wrap(f'yield from {_expr(node.value, 16)}', 0, need)
     if kind == 'JoinedStr':
-        return 'f' + repr(_fstring(node))
+        return _fstring(node.values)
     if kind == 'FormattedValue':
-        return 'f' + repr(_fstring(JoinedStr(values=[node])))
+        return _fstring([node])
     raise ValueError(f'cannot unparse {kind}')
 
 
@@ -548,10 +581,18 @@ def _statement(node, depth, out):
         _block(body, depth + 1, out)
 
     def types(params):
-        return f'[{", ".join(params)}]' if params else ''
+        texts = []
+        for p in params:
+            text = {'TypeVarTuple': '*', 'ParamSpec': '**'}.get(type(p).__name__, '') + p.name
+            if getattr(p, 'bound', None) is not None:
+                text += f': {_expr(p.bound, 2)}'
+            if p.default_value is not None:
+                text += f' = {_expr(p.default_value, 2)}'
+            texts.append(text)
+        return f'[{", ".join(texts)}]' if texts else ''
 
     if kind == 'Expr':
-        line(_expr(node.value, 2 if isinstance(node.value, NamedExpr) else 0))
+        line(_expr(node.value, 0))
     elif kind == 'Assign':
         line(''.join(f'{_target(t)} = ' for t in node.targets) + _expr(node.value, 1))
     elif kind == 'AugAssign':

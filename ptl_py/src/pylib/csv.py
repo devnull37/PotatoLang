@@ -55,10 +55,13 @@ class _Options:
         _check_char('delimiter', values['delimiter'], False)
         _check_char('escapechar', values['escapechar'], True)
         _check_char('quotechar', values['quotechar'], True)
-        if not isinstance(values['lineterminator'], str):
+        lineterminator = values['lineterminator']
+        if lineterminator is None:
+            raise TypeError('lineterminator must be set')
+        if not isinstance(lineterminator, str):
             raise TypeError('"lineterminator" must be a string')
         quoting = values['quoting']
-        if not isinstance(quoting, int):
+        if type(quoting) is not int:
             raise TypeError('"quoting" must be an integer')
         if quoting < 0 or quoting > 5:
             raise TypeError('bad "quoting" value')
@@ -67,6 +70,19 @@ class _Options:
                 quoting = values['quoting'] = QUOTE_NONE
             if quoting != QUOTE_NONE:
                 raise TypeError('quotechar must be set if quoting enabled')
+        # characters that mean something else cannot do a job of their own
+        spaces = not values['skipinitialspace']
+        for name, space_ok in (('delimiter', True), ('escapechar', spaces), ('quotechar', spaces)):
+            c = values[name]
+            if c is None:
+                continue
+            if c in '\r\n' or (c == ' ' and not space_ok):
+                raise ValueError('bad %s value' % name)
+            if c in lineterminator:
+                raise ValueError('bad %s or lineterminator value' % name)
+        for one, two in (('delimiter', 'escapechar'), ('delimiter', 'quotechar'), ('escapechar', 'quotechar')):
+            if values[one] is not None and values[one] == values[two]:
+                raise ValueError('bad %s or %s value' % (one, two))
         self.delimiter = values['delimiter']
         self.doublequote = bool(values['doublequote'])
         self.escapechar = values['escapechar']
@@ -137,9 +153,13 @@ def list_dialects():
     return list(_dialects)
 
 
-def field_size_limit(new_limit=None):
+def field_size_limit(new_limit=_field_limit):
     old = _field_limit[0]
-    if new_limit is not None:
+    if new_limit is not _field_limit:
+        if type(new_limit) is not int:
+            raise TypeError('limit must be an integer')
+        if not -2**63 <= new_limit < 2**63:
+            raise OverflowError('Python int too large to convert to C ssize_t')
         _field_limit[0] = new_limit
     return old
 
@@ -156,33 +176,44 @@ class _Reader:
     def __init__(self, iterable, options):
         self._lines = iter(iterable)
         self.dialect = options
-        self.line_num = 0
-        # Lines without quotes or escapes are split in one step.
-        self._fast = (not options.skipinitialspace
-                      and options.quoting in (QUOTE_MINIMAL, QUOTE_ALL, QUOTE_NONE))
+        self._cnt = [0]
+        # Records of one line are parsed in one step (by _csv).
+        spec = None
+        if options.quoting in (QUOTE_MINIMAL, QUOTE_ALL, QUOTE_NONE):
+            spec = (options.delimiter,
+                    '' if options.quoting == QUOTE_NONE else options.quotechar,
+                    options.escapechar or '', options.doublequote, options.strict,
+                    options.skipinitialspace)
         self._quote = None if options.quoting == QUOTE_NONE else options.quotechar
+        self._state = [self._lines, spec, _field_limit, self._cnt, self._slow]
+
+    @property
+    def line_num(self):
+        return self._cnt[0]
 
     def __iter__(self):
         return self
+
+    def __next__(self):
+        # one native call: the whole record (None at the end of the lines)
+        row = _csv.next_row(self._state)
+        if row is None:
+            raise StopIteration
+        return row
 
     def _line(self):
         line = next(self._lines)
         if not isinstance(line, str):
             raise Error('iterator should return strings, not %s (the file should be opened in '
                         'text mode)' % type(line).__name__)
-        self.line_num += 1
+        self._cnt[0] += 1
         return line
 
-    def __next__(self):
-        line = self._line()
-        options = self.dialect
-        quote = self._quote
-        escape = options.escapechar
-        if (self._fast and (quote is None or quote not in line)
-                and (escape is None or escape not in line)):
-            row = _csv.split(line, options.delimiter)
-            if row is not None:
-                return row
+    def _slow(self, line):
+        if not isinstance(line, str):
+            self._cnt[0] -= 1
+            raise Error('iterator should return strings, not %s (the file should be opened in '
+                        'text mode)' % type(line).__name__)
         return self._parse(line)
 
     def _parse(self, line):
@@ -425,39 +456,87 @@ def writer(csvfile, dialect='excel', **fmtparams):
 
 
 class DictReader:
+    __class_getitem__ = classmethod(type(list[int]))
+
     def __init__(self, f, fieldnames=None, restkey=None, restval=None, dialect='excel', *args,
                  **kwds):
         if fieldnames is not None and iter(fieldnames) is fieldnames:
             fieldnames = list(fieldnames)
-        self._fieldnames = fieldnames
-        self.restkey = restkey
-        self.restval = restval
-        self.reader = reader(f, dialect, *args, **kwds)
+        self._reader = r = reader(f, dialect, *args, **kwds)
         self.dialect = dialect
-        self.line_num = 0
+        # names, restkey, restval, line_num: what _csv.next_dict reads and writes
+        self._d = [fieldnames, restkey, restval, 0, r._state, self._first, self._rest]
 
     def __iter__(self):
         return self
 
     @property
+    def reader(self):
+        return self._reader
+
+    @reader.setter
+    def reader(self, value):
+        # the native step knows only the first reader: without its state it asks _first
+        self._reader = value
+        self._d[4] = None
+
+    @property
     def fieldnames(self):
-        if self._fieldnames is None:
+        d = self._d
+        if d[0] is None:
             try:
-                self._fieldnames = next(self.reader)
+                d[0] = next(self.reader)
             except StopIteration:
                 pass
-        self.line_num = self.reader.line_num
-        return self._fieldnames
+        d[3] = self.reader.line_num
+        return d[0]
 
     @fieldnames.setter
     def fieldnames(self, value):
-        self._fieldnames = value
+        self._d[0] = value
+
+    @property
+    def restkey(self):
+        return self._d[1]
+
+    @restkey.setter
+    def restkey(self, value):
+        self._d[1] = value
+
+    @property
+    def restval(self):
+        return self._d[2]
+
+    @restval.setter
+    def restval(self, value):
+        self._d[2] = value
+
+    @property
+    def line_num(self):
+        return self._d[3]
+
+    @line_num.setter
+    def line_num(self, value):
+        self._d[3] = value
 
     def __next__(self):
+        # a method of the class, so that a subclass can take over the iteration;
+        # a subclass may also replace `fieldnames`, which the native step does not read
+        if type(self) is not DictReader:
+            return self._first()
+        row = _csv.next_dict(self._d)
+        if row is None:
+            raise StopIteration
+        return row
+
+    def _first(self):
         if self.line_num == 0:
             self.fieldnames
         row = next(self.reader)
         self.line_num = self.reader.line_num
+        return self._rest(row)
+
+    def _rest(self, row):
         while row == []:
             row = next(self.reader)
         names = self.fieldnames

@@ -8,6 +8,7 @@ class _Missing:
 
 
 class Token:
+    __class_getitem__ = classmethod(type(list[int]))
     MISSING = _Missing()
 
     def __init__(self, var, ctx, old):

@@ -42,6 +42,7 @@ def _kind(path):
 
 class dircmp:
     """Compare two directory trees; attributes are computed when first read."""
+    __class_getitem__ = classmethod(type(list[int]))
 
     def __init__(self, a, b, ignore=None, hide=None, *, shallow=True):
         self.left, self.right = a, b

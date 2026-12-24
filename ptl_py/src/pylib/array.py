@@ -56,6 +56,7 @@ def _converter(code):
 
 
 class array:
+    __class_getitem__ = classmethod(type(list[int]))
     __hash__ = None
 
     def __init__(self, typecode, initializer=None):

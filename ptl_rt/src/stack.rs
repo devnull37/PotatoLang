@@ -59,6 +59,13 @@ pub fn remaining() -> Option<usize> {
     None
 }
 
+/// The lowest address of this thread's stack, when the platform can tell.
+pub fn bottom() -> Option<usize> {
+    let left = remaining()?;
+    let local = 0usize;
+    Some(((&local as *const usize) as usize).saturating_sub(left))
+}
+
 /// Whether fewer than `bytes` of native stack are left (never, when the platform cannot tell).
 #[inline]
 pub fn low(bytes: usize) -> bool {

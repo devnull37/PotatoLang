@@ -1,0 +1,128 @@
+effects/answers.py
+  names  nothing
+  good  nothing
+  text_of  nothing
+  tidy  nothing
+  (the file itself)  nothing
+effects/bus.py
+  fetch  network
+    network: requests.get(u)  (effects/bus.py:5)
+  pure  nothing
+  by_name  network
+    network: requests.get(u)  (effects/bus.py:5, through fetch)
+  hooks  nothing
+  each  network
+    network: requests.get(u)  (effects/bus.py:5, through fetch)
+  Bus.__init__  nothing
+  Bus.on  nothing
+  Bus.hook  nothing
+  Bus.emit  write, network
+    write: open('x', 'w').write(d)  (effects/bus.py:26, through on_save)
+    network: requests.get(u)  (effects/bus.py:5, through fetch)
+  on_save  write
+    write: open('x', 'w').write(d)  (effects/bus.py:26)
+  setup  network
+    network: requests.get(u)  (effects/bus.py:5, through fetch)
+  run  write, network
+    write: open('x', 'w').write(d)  (effects/bus.py:26, through on_save)
+    network: requests.get(u)  (effects/bus.py:5, through fetch)
+  make  network
+    network: requests.Session()  (effects/bus.py:33)
+  use  network
+    network: make().http.get('u')  (effects/bus.py:36)
+  Shape.area  nothing
+  Shape.dump  write
+    write: open('y', 'w')  (effects/bus.py:39)
+  fields  nothing
+    perhaps write: when `getattr(s, n)` can be the object of Shape.dump
+  kind  write
+    write: open('y', 'w')  (effects/bus.py:39, through Shape.dump)
+  P.__truediv__  read
+    read: open(o)  (effects/bus.py:43)
+  slash  read
+    read: open(o)  (effects/bus.py:43, through P.__truediv__)
+  show  nothing
+  (the file itself)  network
+    network: requests.get(u)  (effects/bus.py:5, through fetch)
+effects/clients.py
+  send  network
+    network: smtplib.SMTP(host)  (effects/clients.py:6)
+  upload  network
+    network: ftplib.FTP(host)  (effects/clients.py:11)
+  native  anything
+    anything: ctypes.CDLL('libc.so.6').getpid()  (effects/clients.py:17)
+  (the file itself)  nothing
+effects/hooks.py
+  Downloader.__init__  nothing
+  Downloader.run  network
+    network: httpx.get(self.url)  (effects/hooks.py:12)
+  download  network
+    network: httpx.get(self.url)  (effects/hooks.py:12, through Downloader.run)
+  Encoder.default  read
+    read: open(o).read()  (effects/hooks.py:23)
+  encode  read
+    read: open(o).read()  (effects/hooks.py:23, through Encoder.default)
+  Pages.__aiter__  nothing
+  Pages.__anext__  network
+    network: httpx.AsyncClient()  (effects/hooks.py:35)
+  count  network
+    network: httpx.AsyncClient()  (effects/hooks.py:35, through Pages.__anext__)
+  FileCache.__missing__  read
+    read: open(key).read()  (effects/hooks.py:45)
+  cached  read
+    read: open(key).read()  (effects/hooks.py:45, through FileCache.__missing__)
+  (the file itself)  nothing
+effects/notes.py
+  NoteStore.__init__  nothing
+  NoteStore.save  write
+    write: (self.root / f'{name}.json').write_text(json.dumps(note))  (effects/notes.py:9)
+  NoteStore.save_there  write
+    write: self.root.write_text(json.dumps(note))  (effects/notes.py:12)
+  export  write
+    write: target.write_text(json.dumps(rows))  (effects/notes.py:17)
+  (the file itself)  nothing
+effects/protocol.py
+  Storage.fetch  nothing
+  HttpStorage.fetch  network
+    network: requests.get('http://x/' + key)  (effects/protocol.py:11)
+  Service.__init__  nothing
+  Service.show  network
+    network: requests.get('http://x/' + key)  (effects/protocol.py:11, through HttpStorage.fetch)
+  main  network
+    network: requests.get('http://x/' + key)  (effects/protocol.py:11, through HttpStorage.fetch)
+  (the file itself)  nothing
+effects/registry.py
+  command  nothing
+  clean  write
+    write: shutil.rmtree('build')  (effects/registry.py:14)
+  dispatch  write
+    write: shutil.rmtree('build')  (effects/registry.py:14, through clean)
+  Shell.do_test  processes
+    processes: subprocess.run(['pytest', *args])  (effects/registry.py:23)
+  Shell.run_line  processes
+    processes: subprocess.run(['pytest', *args])  (effects/registry.py:23, through Shell.do_test)
+  (the file itself)  nothing
+effects/tables.py
+  unpack  read, write
+    read: tarfile.open(archive)  (effects/tables.py:12)
+    write: tar.extractall(dest)  (effects/tables.py:13)
+  unzip  read, write
+    read: zipfile.ZipFile(archive)  (effects/tables.py:17)
+    write: z.extractall(dest)  (effects/tables.py:18)
+  download  write, network
+    write: urllib.request.urlretrieve(url, out)  (effects/tables.py:22)
+    network: urllib.request.urlretrieve(url, out)  (effects/tables.py:22)
+  plot  write
+    write: plt.savefig(out)  (effects/tables.py:27)
+  thumb  read, write
+    read: Image.open(src)  (effects/tables.py:31)
+    write: img.save(out)  (effects/tables.py:32)
+  blank  write
+    write: Image.new('RGB', (64, 64)).save(out)  (effects/tables.py:36)
+  frame  write
+    write: pd.DataFrame(rows).to_json(out)  (effects/tables.py:40)
+  run_name  clock
+    clock: time.strftime('%Y%m%d-%H%M%S')  (effects/tables.py:44)
+  timed  clock
+    clock: timeit.default_timer()  (effects/tables.py:48)
+  (the file itself)  nothing

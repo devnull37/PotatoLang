@@ -131,6 +131,18 @@ window.POTATO_SANDBOX_EXAMPLES = [
     "title": "CSV + Counter Data Script",
     "description": "Data script: read a CSV, filter rows, count with collections.Counter and",
     "source": "# Data script: read a CSV, filter rows, count with collections.Counter and\n# rank with heapq.nlargest. sales.csv is a read-only virtual file.\nimport csv\nimport heapq\nfrom collections import Counter\n\nwith open(\"sales.csv\") as f:\n    rows = list(csv.DictReader(f))\n\nbig = [r for r in rows if int(r[\"qty\"]) >= 3]\nby_region = Counter(r[\"region\"] for r in big)\ntop = heapq.nlargest(3, big, key=lambda r: int(r[\"qty\"]) * float(r[\"price\"]))\n\nprint(len(rows), \"rows,\", len(big), \"with qty >= 3\")\nfor region, n in by_region.most_common():\n    print(f\"{region:<6} {n}\")\nfor r in top:\n    print(f\"{r['date']} {r['item']:<10} {int(r['qty']) * float(r['price']):.2f}\")\n{\"regions\": dict(by_region), \"best\": top[0][\"item\"]}\n"
+  },
+  {
+    "name": "find_the_bug",
+    "title": "Find the bug",
+    "description": "Find the bug: `check` makes inputs from the annotations and shows the smallest one that fails",
+    "source": "# Find the bug: `check` makes inputs from the annotations and shows the smallest one that fails\nfrom typing import Annotated\nfrom ptl_verify import check\n\n\ndef split_bill(cents: int, people: int) -> list[int]:\n    share = cents // people\n    return [share] * people          # who pays the rest?\n\n\ndef prop_split(cents: Annotated[int, range(0, 100_000)], people: Annotated[int, range(1, 10)]):\n    shares = split_bill(cents, people)\n    assert len(shares) == people\n    assert sum(shares) == cents\n\n\nprint(check(prop_split))\n\n\ndef split_fair(cents: int, people: int) -> list[int]:\n    share, rest = divmod(cents, people)\n    return [share + (i < rest) for i in range(people)]\n\n\ndef prop_fair(cents: Annotated[int, range(0, 100_000)], people: Annotated[int, range(1, 10)]):\n    shares = split_fair(cents, people)\n    assert len(shares) == people and sum(shares) == cents and max(shares) - min(shares) <= 1\n\n\nprint(check(prop_fair))\n"
+  },
+  {
+    "name": "river_puzzle",
+    "title": "River puzzle",
+    "description": "The wolf, the goat and the cabbage: a model visits every state and finds out if there is a way",
+    "source": "# The wolf, the goat and the cabbage: a model visits every state and finds out if there is a way\nfrom ptl_verify import Model, check\n\nNAMES = ['farmer', 'wolf', 'goat', 'cabbage']\n\n\nclass River(Model):\n    def init(self):\n        return (0, 0, 0, 0)          # 0: this side of the river, 1: the other side\n\n    def actions(self, state):\n        return range(4)              # the farmer crosses alone (0) or with one of them\n\n    def step(self, state, who):\n        if state[who] != state[0]:\n            return None\n        after = list(state)\n        after[0] = after[who] = 1 - state[0]\n        farmer, wolf, goat, cabbage = after\n        if wolf == goat != farmer or goat == cabbage != farmer:\n            return None              # somebody eats somebody\n        return tuple(after)\n\n    def goal(self, state):           # from every state there must be a way to this one\n        return state == (1, 1, 1, 1)\n\n\nclass Solve(River):\n    goal = None\n\n    def check(self, state):          # \"this never happens\": the failure is the shortest solution\n        return state != (1, 1, 1, 1)\n\n\nprint(check(River))\nprint()\nreport = check(Solve)\nfor step in report.trace[1:]:\n    who, state = step.split(' -> ')\n    print('with', NAMES[int(who)] if who != '0' else 'nobody', state)\n"
   }
 ];
 window.POTATO_SANDBOX_FILES = {

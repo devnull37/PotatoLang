@@ -1,0 +1,61 @@
+prop_days: ok, all 24 cases 
+prop_sort: ok, 200 random cases 
+prop_bad_sum: failed
+  xs = [100]
+  AssertionError (file:22) 1.5j.0
+prop_magic: failed
+  n = 123457
+  ValueError: found it (file:26) 5aip
+prop_text: failed
+  s = 'x'
+  returned False 1.n.0
+prop_strip: failed
+  s = 'aaa'
+  AssertionError (file:32) 1.0.1.0.1.0.0
+prop_float: failed
+  a = 1.0
+  b = 9007199254740992.0
+  AssertionError (file:35) 3.es4ppa7oet9
+prop_div: ok, 200 random cases 
+discount: failed
+  price = 0
+  percent = 100
+  ContractError: ensures of discount: the condition in line 42 is false 0.2s
+biggest: failed
+  xs = [-1]
+  ContractError: ensures of biggest: the condition in line 46 is false 2.0
+prop_items: failed
+  items = [Item(name='a', qty=1, tag=None), Item(name='a', qty=1, tag=None)]
+  lookup = {}
+  pair = (0, '')
+  AssertionError (file:61) 1.0.0.0.0.1.0.0.0.0.0.0.0.0
+prop_tree: failed
+  t = Tree(value=0, left=None, right=Tree(value=0, left=None, right=Tree(value=0, left=None, right=Tree(value=0, left=None, right=None))))
+  AssertionError (file:73) 0.0.1.0.0.1.0.0.1.0
+prop_enum: ok, all 8 cases 
+test_unit: ok, 1 run 
+test_broken: failed
+  AssertionError (file:87) 0
+Airlock: failed
+  start: (False, False)
+  'inner' -> (True, False)
+  'outer' -> (True, True)
+  check returned False 
+Rivers: ok, all 10 states, 20 moves 
+Two: failed
+  start: ((), ())
+  0 -> (('a',), ())
+  1 -> (('a',), ('b',))
+  deadlock: no action is possible and `done` is false 
+prop_bad_sum: failed
+  xs = [100]
+  AssertionError (file:22)
+{'name': 'prop_days', 'kind': 'property', 'status': 'passed', 'cases': 10, 'count': '10 random cases'}
+prop_limits: ok, 200 random cases
+<lambda>: error
+  parameter `x` needs an annotation, like `x: int`
+test: error
+  5 is not a callable object
+prop_kind: error
+  cannot make values for the annotation open; use Annotated[..., From(build)]
+ContractError requires of root: n is not negative

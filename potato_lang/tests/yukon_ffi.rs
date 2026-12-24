@@ -9,10 +9,8 @@ fn scratch(name:&str)->PathBuf{
     let dir=root.join(format!("{name}-{}",std::process::id()));std::fs::create_dir_all(&dir).unwrap();dir
 }
 fn success(o:Output)->String{assert!(o.status.success(),"status {:?}\nstdout {}\nstderr {}",o.status,String::from_utf8_lossy(&o.stdout),String::from_utf8_lossy(&o.stderr));String::from_utf8(o.stdout).unwrap()}
-fn runtime()->PathBuf{
-    let root=std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-    std::fs::read_dir(root).unwrap().flatten().map(|e|e.path()).filter(|p|p.file_name().is_some_and(|n|n.to_string_lossy().starts_with("libpotatolang-")&&n.to_string_lossy().ends_with(".a"))).max_by_key(|p|std::fs::metadata(p).unwrap().modified().unwrap()).unwrap()
-}
+mod support;
+use support::runtime_archive as runtime;
 fn potato()->Command{let mut c=Command::new(env!("CARGO_BIN_EXE_potato"));c.env("TMPDIR",scratch("compiler-temporaries")).env("PTL_TIER_AFTER","0,0").env("PTL_JIT_THREADS","0").env("PTL_JIT_CACHE","0");c}
 fn library(dir:&Path)->PathBuf{
     let source=dir.join("fixture.c");let so=dir.join("libfixture.so");
@@ -112,7 +110,7 @@ use std::ffi::{c_char,CStr};
 unsafe extern "C" { fn ptl_add(a:i64,b:i64)->i64; fn ptl_greet(s:*const c_char)->*mut c_char; fn ptl_ffi_string_free(s:*mut c_char); }
 fn main(){unsafe{println!("{}",ptl_add(20,22));let p=ptl_greet(c"Rust".as_ptr());println!("{}",CStr::from_ptr(p).to_str().unwrap());ptl_ffi_string_free(p);}}
 "#).unwrap();
-    success(Command::new("/root/.cargo/bin/rustc").env("TMPDIR",&dir).arg("--edition=2021").arg(&rust).arg("-L").arg(format!("native={}",dir.display())).args(["-l","static=yukon","-l","m","-l","dl","-l","pthread","-o"]).arg(&rust_binary).output().unwrap());assert_eq!(success(Command::new(rust_binary).output().unwrap()),"42\nhello Rust\n");
+    success(Command::new(std::env::var_os("RUSTC").unwrap_or_else(||"rustc".into())).env("TMPDIR",&dir).arg("--edition=2021").arg(&rust).arg("-L").arg(format!("native={}",dir.display())).args(["-l","static=yukon","-l","m","-l","dl","-l","pthread","-o"]).arg(&rust_binary).output().unwrap());assert_eq!(success(Command::new(rust_binary).output().unwrap()),"42\nhello Rust\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
