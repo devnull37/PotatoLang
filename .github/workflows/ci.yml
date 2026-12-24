@@ -152,13 +152,7 @@ jobs:
       - name: Run the release binary
         if: matrix.mode == 'check'
         shell: bash
-        run: |
-          set -euo pipefail
-          ./target/release/potato --version
-          test "$(./target/release/potato sandbox -e 'sum(x * x for x in range(10))' | tr -d '\r')" = 285
-          ./target/release/potato sandbox -e 'class A: pass
-          print(type(A()).__name__, 2 ** 100)' | grep "A 1267650600228229401496703205376"
-          if ./target/release/potato sandbox -e 'open("/etc/passwd").read()'; then exit 1; fi
+        run: sh ../scripts/smoke.sh ./target/release/potato
 
   wasm:
     name: wasm build

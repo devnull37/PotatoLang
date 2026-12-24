@@ -1,8 +1,11 @@
 name: Release
 
+# A pull request that changes this file or the build builds and tests all archives, without a release.
 on:
   push:
     tags: ['v*']
+  pull_request:
+    paths: ['.github/workflows/release.yml', 'potato_lang/build.rs', 'scripts/install.sh']
 
 permissions:
   contents: write
@@ -19,13 +22,14 @@ jobs:
       max-parallel: 3
       matrix:
         include:
+          # the oldest runner: a program needs at least the glibc of the system that built it
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-22.04
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
             musl: true
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
           - target: x86_64-apple-darwin
             os: macos-15-intel
           - target: aarch64-apple-darwin
@@ -45,8 +49,10 @@ jobs:
           python - <<'PY'
           import os, re, tomllib
           from pathlib import Path
-          tag = os.environ["GITHUB_REF_NAME"]
           version = tomllib.loads(Path("potato_lang/Cargo.toml").read_text())["package"]["version"]
+          tag = os.environ["GITHUB_REF_NAME"] if os.environ["GITHUB_REF_TYPE"] == "tag" else "v" + version
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"VERSION={tag}\n")
           if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", tag):
               raise SystemExit(f"release tag must be a SemVer tag beginning with v: {tag}")
           if tag[1:] != version:
@@ -84,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           target='${{ matrix.target }}'
-          version="$GITHUB_REF_NAME"
+          version="$VERSION"
           name="potato-${version}-${target}"
           target_dir="potato_lang/target/${target}/release"
           bundle="dist/${name}"
@@ -122,7 +128,7 @@ jobs:
         shell: pwsh
         run: |
           $target = '${{ matrix.target }}'
-          $name = "potato-$env:GITHUB_REF_NAME-$target"
+          $name = "potato-$env:VERSION-$target"
           $targetDir = "potato_lang/target/$target/release"
           $bundle = "dist/$name"
           New-Item -ItemType Directory -Force -Path $bundle, "$bundle/lib", "$bundle/include" | Out-Null
@@ -132,6 +138,34 @@ jobs:
           Copy-Item "ptl_sandbox_c/include/ptl_sandbox.h" "$bundle/include"
           Compress-Archive -Path $bundle -DestinationPath "dist/$name.zip"
           Remove-Item -Recurse -Force $bundle
+
+      # Each archive must work on the system it is for, also on older ones.
+      - name: Test the archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir unpacked
+          case '${{ matrix.target }}' in
+            *windows*) (cd unpacked && 7z x -y ../dist/*.zip > /dev/null) ;;
+            *) tar -C unpacked -xzf dist/*.tar.gz ;;
+          esac
+          mv unpacked/potato-* unpacked/potato
+          cp scripts/smoke.sh unpacked/
+          case '${{ matrix.target }}' in
+            *linux-gnu) for image in debian:12 ubuntu:22.04; do docker run --rm -v "$PWD/unpacked:/w:ro" "$image" sh /w/smoke.sh /w/potato/potato; done ;;
+            *linux-musl) for image in alpine:3.20 debian:11; do docker run --rm -v "$PWD/unpacked:/w:ro" "$image" sh /w/smoke.sh /w/potato/potato; done ;;
+            *) sh unpacked/smoke.sh ./unpacked/potato/potato ;;
+          esac
+
+      - name: Test the installer
+        if: runner.os != 'Windows' && matrix.musl != true
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && for f in *.tar.gz; do printf '%s  %s\n' "$(shasum -a 256 "$f" | awk '{print $1}')" "$f"; done > "$RUNNER_TEMP/SHA256SUMS")
+          mkdir "$RUNNER_TEMP/assets" && cp dist/*.tar.gz "$RUNNER_TEMP/SHA256SUMS" "$RUNNER_TEMP/assets/"
+          HOME="$RUNNER_TEMP/home" PTL_VERSION="$VERSION" PTL_RELEASE_BASE_URL="file://$RUNNER_TEMP/assets" sh scripts/install.sh
+          sh scripts/smoke.sh "$RUNNER_TEMP/home/.local/bin/potato"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -143,6 +177,7 @@ jobs:
   publish:
     name: Assemble and publish GitHub release
     needs: binaries
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
