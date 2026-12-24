@@ -23,9 +23,9 @@ The installer selects these assets:
 
 | System | Release target |
 |---|---|
-| Linux x86-64 with glibc | `x86_64-unknown-linux-gnu` |
-| Linux x86-64 with musl | `x86_64-unknown-linux-musl` |
-| Linux ARM64 with glibc | `aarch64-unknown-linux-gnu` |
+| Linux x86-64 with glibc 2.35 or newer | `x86_64-unknown-linux-gnu` |
+| Linux x86-64 with musl or an older glibc | `x86_64-unknown-linux-musl` (a static program, without the C sandbox library) |
+| Linux ARM64 with glibc 2.35 or newer | `aarch64-unknown-linux-gnu` |
 | macOS Intel | `x86_64-apple-darwin` |
 | macOS Apple silicon | `aarch64-apple-darwin` |
 

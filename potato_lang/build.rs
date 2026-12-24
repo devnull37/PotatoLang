@@ -41,7 +41,9 @@ fn main() {
     version_info();
     // S1: a fixed-address executable needs no startup relocations (the PIE build carried ~26k
     // relative relocations that ld.so applied on every launch).
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
+    // Not for musl: its static start code relocates itself, and crashes in an executable that is not PIE.
+    let is = |k: &str, v: &str| env::var(k).as_deref() == Ok(v);
+    if is("CARGO_CFG_TARGET_OS", "linux") && is("CARGO_CFG_TARGET_ARCH", "x86_64") && is("CARGO_CFG_TARGET_ENV", "gnu") {
         println!("cargo:rustc-link-arg-bins=-no-pie");
         println!("cargo:rustc-link-arg-bins=-Wl,-z,lazy");
     }

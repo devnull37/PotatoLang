@@ -22,15 +22,22 @@ case "$(uname -s)" in
     if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
       linux_musl=1
     fi
+    # the glibc programs need 2.35 or newer; the static one runs on every x86-64 Linux
+    old_glibc=0
+    glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}') || glibc=""
+    case "$glibc" in
+      2.[0-9]|2.[0-9].*|2.[12][0-9]*|2.3[0-4]*) old_glibc=1 ;;
+    esac
     case "$(uname -m)" in
       x86_64|amd64)
         target="x86_64-unknown-linux-gnu"
-        if [ "$linux_musl" -eq 1 ]; then
+        if [ "$linux_musl" -eq 1 ] || [ "$old_glibc" -eq 1 ]; then
           target="x86_64-unknown-linux-musl"
         fi
         ;;
       aarch64|arm64)
         [ "$linux_musl" -eq 0 ] || fail "Linux ARM64 musl is not a release target yet"
+        [ "$old_glibc" -eq 0 ] || fail "the Linux ARM64 release needs glibc 2.35 or newer; this system has $glibc"
         target="aarch64-unknown-linux-gnu"
         ;;
       *) fail "unsupported Linux architecture: $(uname -m)" ;;
