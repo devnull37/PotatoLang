@@ -1,12 +1,12 @@
 # Changelog
 
-## 2.0.0 "Yukon" (2026-10)
+## 2.0.0 "Yukon" (2026-12)
 
 The one built for agents. PotatoLang 2.0 is a breaking release: the language got smaller and
 stricter so that an AI agent (or a human in a hurry) writes the right program on the first try,
 in the fewest tokens, with exactly one way to write each thing. The jokes stayed.
 
-### Work packages (WPs) done
+### What is new
 
 - **Complete Python 3.13 in the sandbox.** A new crate, `ptl_py` (no `unsafe` code), is a full
   dynamic Python engine: inheritance, descriptors, metaclasses, special methods, generators,
