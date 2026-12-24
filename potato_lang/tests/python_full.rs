@@ -33,8 +33,13 @@ fn cases() -> Vec<(String, String, String)> {
     v.iter().map(|p| (p.file_stem().unwrap().to_string_lossy().into_owned(), read(p), read(&p.with_extension("out")))).collect()
 }
 
+/// On a thread with the stack of a main program: some of them nest values thousands of levels deep,
+/// and the 2 MB of a test thread are only just enough for that.
 #[test]
 fn whole_programs_match_cpython_and_check_finds_nothing_wrong() {
+    std::thread::Builder::new().stack_size(8 << 20).spawn(whole_programs).unwrap().join().unwrap();
+}
+fn whole_programs() {
     let cases = cases();
     assert!(cases.len() > 40);
     let mut bad = vec![];
